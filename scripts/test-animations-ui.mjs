@@ -9,7 +9,7 @@ import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mj
 // Every mark of work in progress moves for as long as its work runs, in
 // production components on the isolated live workflow fixture: the sweep
 // over each call running at once and over agents started together, a
-// spinner, and the rail's worker-painted orb. Each is read as the browser
+// spinner, a loading bar's glint, and the rail's worker-painted orb. Each is read as the browser
 // runs it (its animation's name, play state and clock, a sweep's crest as
 // its own clock moves it, or the orb's pixels)
 // while it is on screen, after its window is hidden and shown again, left
@@ -231,6 +231,21 @@ async function check() {
     }
     return seen.size
   }
+  /**
+   * The loading bar's glint (`.skeleton::after`), as the browser runs it: its play state and how far its clock moved
+   * over 400 ms, once its play state reads `state`.
+   */
+  const glint = "[data-fixture=skeleton] .skeleton"
+  const readGlint = async (state) => {
+    await until(`(() => { const bar = document.querySelector(${JSON.stringify(glint)}); const animation = bar?.getAnimations({ subtree: true }).find((each) => each.effect?.pseudoElement === '::after'); return Boolean(animation) && getComputedStyle(bar, '::after').animationPlayState === ${JSON.stringify(state)} && !animation.pending })()`, `the loading glint ready to be ${state}`)
+    return evaluate(`(async () => {
+      const bar = document.querySelector(${JSON.stringify(glint)})
+      const animation = bar.getAnimations({ subtree: true }).find((each) => each.effect?.pseudoElement === '::after')
+      const before = animation.currentTime
+      await new Promise((done) => setTimeout(done, 400))
+      return { name: animation.animationName, state: getComputedStyle(bar, '::after').animationPlayState, moved: animation.currentTime - before }
+    })()`)
+  }
   /** The page told its window was hidden, then shown, as a covered or minimized window is. */
   const visibility = (state) => evaluate(`Object.defineProperty(document, "visibilityState", { configurable: true, get: () => ${JSON.stringify(state)} }); document.dispatchEvent(new Event("visibilitychange")); true`)
 
@@ -248,6 +263,8 @@ async function check() {
   const inPhase = `(() => { const animation = document.querySelector(${JSON.stringify(fin)}).getAnimations()[0]; const period = animation.effect.getComputedTiming().duration; return Math.abs((animation.currentTime % period) - (document.timeline.currentTime % period)) < 20 })()`
   moving(await read(spinner), "a spinner", "spinner-turn")
   moving(await read(fin), "the working fin", "live-mark-bob")
+  const loading = await readGlint("running")
+  assert.ok(loading.name === "mako-skeleton-glint" && loading.moved > 200, `a loading bar's glint moves: ${JSON.stringify(loading)}`)
   assert.ok((await pictures(fin)) > 1, "the working fin moves")
   assert.equal(await evaluate(inPhase), true, "the fin runs on the shared clock")
   // Each moves 30 times a second, not at the display's rate, on one grid of steps: every loop's steps fall on the same
@@ -269,10 +286,12 @@ async function check() {
   stillSweeps(await readSweeps(rows, "paused"), "a running call, hidden")
   resting(await read(spinner, "paused"), "a spinner, hidden")
   resting(await read(fin, "paused"), "the working fin, hidden")
+  assert.equal((await readGlint("paused")).moved, 0, "a loading bar's glint, hidden, stands still")
   await visibility("visible")
   sweeping(await readSweeps(rows, "running"), "a running call, shown again")
   moving(await read(spinner), "a spinner, shown again", "spinner-turn")
   moving(await read(fin), "the working fin, shown again", "live-mark-bob")
+  assert.ok((await readGlint("running")).moved > 200, "a loading bar's glint, shown again, moves")
   assert.equal(await evaluate(inPhase), true, "shown again, the fin is back on the shared clock rather than where it rested")
 
   // Unattended (no focus, and no pointer, key or wheel in the window, here for 300 ms rather than two minutes), they

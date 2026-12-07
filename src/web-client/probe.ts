@@ -5,6 +5,7 @@
 import { LIVE_LAG_PER_MINUTE, MAX_BATCH_EVENTS, scrub, WEB_READING_EVENT, type TelemetryApp, type WebActivity, type WebDiagnosticEvents, type WebReading } from "@mako/host/contracts/telemetry"
 import { z } from "zod"
 import { SCROLL_WRITE_EVENT } from "@/components/transcript/transcript-end"
+import { onWindowShown, windowShown } from "@/lib/window-shown"
 import { createHook, createStore } from "@/state/store"
 
 type Name = keyof WebDiagnosticEvents
@@ -50,6 +51,24 @@ export function note<Key extends Name>(name: Key, props: WebDiagnosticEvents[Key
   recentByName.set(name, [...minute, at])
   readingsStore.set({ readings: [...readingsStore.get().readings, reading].slice(-KEPT) })
   pending = [...pending, reading].slice(-PENDING_MAX)
+  sendSoon()
+}
+
+/** Sends to the gateway once the probe has started there and may (`startProbe`). */
+let sender: Sender | undefined
+let sendTimer: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * The next batch, `SEND_EVERY_MS` after a reading waits and again for as long as any still does (the gateway out of
+ * reach, or asking for a pause); none while the page is hidden, which sent what it had as it went. Nothing waiting,
+ * nothing wakes: an interval sent every 30 s for as long as the page lived.
+ */
+function sendSoon(): void {
+  if (!sender || sendTimer !== undefined || !pending.length || !windowShown()) return
+  sendTimer = setTimeout(() => {
+    sendTimer = undefined
+    void sender?.send().finally(sendSoon)
+  }, SEND_EVERY_MS)
 }
 
 /** What dictation says of each step (`DictationStep`). */
@@ -192,11 +211,16 @@ export function startProbe(options: ProbeOptions): void {
   if (optedOut) return
   const version = options.build && /^[\w.+-]{1,40}$/.test(options.build) ? options.build : "web"
   const app: TelemetryApp = { version, ...(version !== "web" && { build: version }), distribution: "web", os: device.os, ...(device.osVersion && { osVersion: device.osVersion }), arch: "other" }
-  const sender = new Sender(new URL("/v1/telemetry", options.origin), app, installId(), options.token)
-  setInterval(() => void sender.send(), SEND_EVERY_MS)
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void sender.send()
+  const sending = new Sender(new URL("/v1/telemetry", options.origin), app, installId(), options.token)
+  sender = sending
+  // Hidden, what's waiting goes at once (the browser finishes it if the page goes); shown again, the next waits its turn.
+  onWindowShown((shown) => {
+    if (shown) return sendSoon()
+    clearTimeout(sendTimer)
+    sendTimer = undefined
+    void sending.send()
   })
+  sendSoon()
 }
 
 function installId(): string {
@@ -298,19 +322,26 @@ function watchBusy(): void {
     }).observe({ type: "longtask", buffered: true })
     return
   }
-  // Safari measures no long tasks: a timer that fires late, while the page is in view, was held up by one.
-  let expected = performance.now() + TIMER_MS
-  let visible = document.visibilityState === "visible"
-  document.addEventListener("visibilitychange", () => {
-    visible = document.visibilityState === "visible"
-    expected = performance.now() + TIMER_MS
-  })
-  setInterval(() => {
+  // Safari measures no long tasks: a timer that fires late, while the page is in view, was held up by one. It runs only
+  // while the page shows: a hidden page's timers are held back by the browser, which isn't the page being busy.
+  let expected = 0
+  let timer: ReturnType<typeof setInterval> | undefined
+  const tick = () => {
     const now = performance.now()
     const late = now - expected
     expected = now + TIMER_MS
-    if (visible && late >= LATE_TIMER_MS && late < 10_000) note("web.long-task", { ms: Math.round(late), during: activity(), source: "timer" })
-  }, TIMER_MS)
+    if (late >= LATE_TIMER_MS && late < 10_000) note("web.long-task", { ms: Math.round(late), during: activity(), source: "timer" })
+  }
+  const start = () => {
+    expected = performance.now() + TIMER_MS
+    timer ??= setInterval(tick, TIMER_MS)
+  }
+  if (windowShown()) start()
+  onWindowShown((shown) => {
+    if (shown) return start()
+    clearInterval(timer)
+    timer = undefined
+  })
   if (PerformanceObserver.supportedEntryTypes?.includes("layout-shift"))
     new PerformanceObserver((list) => {
       // SAFETY: a `layout-shift` observer is given layout-shift entries, each with its `value` and `hadRecentInput`.

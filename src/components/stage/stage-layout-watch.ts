@@ -1,8 +1,7 @@
-import { useEffect, type RefObject } from "react"
-import { everyWhileShown } from "@/lib/window-shown"
+import { onWindowShown, windowShown } from "@/lib/window-shown"
 
-/** How often the stage's layout is read: a few rects, while the window is in front. */
-const CHECK_EVERY_MS = 2_000
+/** How long after a change the stage's layout is read: a split arriving or a pane resizing moves several boxes at once. */
+const SETTLE_MS = 250
 /** Off for this long before it's said: a split arriving or a window being resized settles well within it. */
 const OFF_FOR_MS = 3_000
 /** A composer this far above the bottom of its pane isn't sitting at the bottom. */
@@ -87,32 +86,100 @@ export function readStageLayout(stage: HTMLElement): LayoutReading | undefined {
   }
 }
 
+/** The boxes a layout reading measures, and the lists whose children it reads. */
+interface LayoutBoxes {
+  sized: Set<Element>
+  lists: Set<Element>
+}
+
+/**
+ * What a check reads its layout from, inside `stage`: the stage, its workbench, each pane and what's directly in it,
+ * each composer and every box between it and its pane, and the dock. A layout can only go off or come right by one of
+ * them changing size, or a pane or a box on a composer's way coming or going.
+ */
+function layoutBoxes(stage: HTMLElement): LayoutBoxes {
+  const sized = new Set<Element>([stage])
+  const lists = new Set<Element>()
+  const workbench = stage.querySelector<HTMLElement>("[data-workbench]")
+  if (workbench) {
+    sized.add(workbench)
+    lists.add(workbench)
+    for (const pane of workbench.querySelectorAll<HTMLElement>(".workbench-pane")) {
+      sized.add(pane)
+      lists.add(pane)
+      for (const child of pane.children) sized.add(child)
+      for (const composer of pane.querySelectorAll<HTMLElement>("[data-composer]"))
+        for (let box: HTMLElement | null = composer; box && box !== pane; box = box.parentElement) {
+          sized.add(box)
+          lists.add(box)
+        }
+    }
+  }
+  const dock = stage.querySelector(".terminal-panel")
+  if (dock) sized.add(dock)
+  return { sized, lists }
+}
+
 /**
  * The desk says when its stage is laid out wrong, so the next time it happens there's evidence without anyone
  * catching it: a layout off for `OFF_FOR_MS` is logged once (`Stage layout off`, which the window's warnings carry to
  * the host's log, `renderer-health`) with the window's size, the workbench's, the dock's, and each pane's size and
  * what it shows, and said again only once the layout changes. A person saw the transcript squeezed into the top of
  * the window above blank space on 2026-11-11, and nothing recorded why.
+ *
+ * It reads the layout when it changes, never on a clock: a `ResizeObserver` on the boxes the reading measures
+ * (`layoutBoxes`) and a `MutationObserver` on the lists panes and composers stand in, neither of which a streamed word
+ * reaches. A layout found off is read once more when `OFF_FOR_MS` has passed; a settled one, right or already said,
+ * wakes for nothing. It read every two seconds while the window showed.
  */
-export function useStageLayoutWatch(stage: RefObject<HTMLElement | null>): void {
-  useEffect(() => {
-    let since: number | undefined
-    let said = ""
-    const check = () => {
-      const node = stage.current
-      const reading = node && document.visibilityState === "visible" ? readStageLayout(node) : undefined
-      if (!reading?.why.length) {
-        since = undefined
-        return
-      }
-      const now = performance.now()
-      since ??= now
-      if (now - since < OFF_FOR_MS) return
-      const key = JSON.stringify([reading.why, reading.window, reading.panes.map((pane) => [pane.shows, pane.height, pane.width])])
-      if (key === said) return
-      said = key
-      console.warn(`Stage layout off ${JSON.stringify(reading)}`)
+export function watchStageLayout(node: HTMLElement): () => void {
+  let since: number | undefined
+  let said = ""
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let sized = new Set<Element>()
+  const resized = new ResizeObserver(() => soon())
+  const listed = new MutationObserver(() => soon())
+  /** Watches what the layout is read from now: panes and composers come and go. */
+  const watch = () => {
+    const next = layoutBoxes(node)
+    for (const box of sized) if (!next.sized.has(box)) resized.unobserve(box)
+    for (const box of next.sized) if (!sized.has(box)) resized.observe(box)
+    sized = next.sized
+    listed.disconnect()
+    for (const box of next.lists) listed.observe(box, { childList: true })
+  }
+  const check = () => {
+    timer = undefined
+    if (!windowShown()) return
+    watch()
+    const reading = readStageLayout(node)
+    if (!reading?.why.length) {
+      since = undefined
+      return
     }
-    return everyWhileShown(CHECK_EVERY_MS, check)
-  }, [stage])
+    const now = performance.now()
+    since ??= now
+    if (now - since < OFF_FOR_MS) {
+      timer = setTimeout(check, OFF_FOR_MS - (now - since))
+      return
+    }
+    const key = JSON.stringify([reading.why, reading.window, reading.panes.map((pane) => [pane.shows, pane.height, pane.width])])
+    if (key === said) return
+    said = key
+    console.warn(`Stage layout off ${JSON.stringify(reading)}`)
+  }
+  /** A change, read once what moved with it has settled: a burst of them (a window being resized) is one reading. */
+  const soon = () => {
+    timer ??= setTimeout(check, SETTLE_MS)
+  }
+  soon()
+  const unheard = onWindowShown((shown) => {
+    if (shown) soon()
+  })
+  return () => {
+    unheard()
+    clearTimeout(timer)
+    resized.disconnect()
+    listed.disconnect()
+  }
 }

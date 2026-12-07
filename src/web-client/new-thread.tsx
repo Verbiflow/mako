@@ -12,6 +12,7 @@ import { startFailure } from "@mako/host/contracts/cloud-threads"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { formatRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -297,11 +298,11 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
       </Chip>
       <Chip label="Project" disabled={Boolean(adding)} onClick={pick("project")} quiet>
         <FolderIcon className="size-3" />
-        {projectName ? <span>{projectName}</span> : projects === undefined && place && startable(place) ? <span className="skeleton h-3 w-12" /> : <span>Choose a project</span>}
+        {projectName ? <span>{projectName}</span> : projects === undefined && place && startable(place) ? <Skeleton className="h-3 w-12" /> : <span>Choose a project</span>}
       </Chip>
       <Chip label={access ? `Access: ${access.label}` : "Access"} disabled={!harness} onClick={pick("access")} quiet access={access?.tier ?? (access ? "default" : undefined)}>
         {access?.tier === "full" ? <ShieldAlertIcon className="size-3" /> : <ShieldIcon className="size-3" />}
-        {access ? <span>{access.label}</span> : <span className="skeleton h-3 w-14" />}
+        {access ? <span>{access.label}</span> : <Skeleton className="h-3 w-14" />}
       </Chip>
     </>
   )
@@ -309,7 +310,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const how = (
     <Chip label="Harness and model" onClick={pick("loadout")} shrinks>
       {preferred ? <WebHarnessIcon harness={preferred.harness} className="size-3.5" /> : null}
-      {chosenHarness ? <span className="font-semibold text-foreground">{modelLabel ?? webHarnessLabel(chosenHarness.harness)}</span> : preferred?.pending || !catalog ? <span className="skeleton h-3 w-16" /> : <span>Choose a model</span>}
+      {chosenHarness ? <span className="font-semibold text-foreground">{modelLabel ?? webHarnessLabel(chosenHarness.harness)}</span> : preferred?.pending || !catalog ? <Skeleton className="h-3 w-16" /> : <span>Choose a model</span>}
     </Chip>
   )
 
