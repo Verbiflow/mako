@@ -303,6 +303,11 @@ export type HostEventBody =
   | { type: "appshot-shortcut"; exclude: number[]; /** The app in front when the keys went down, before anything reacted to them. */ front?: number }
   /** What the desktop client knows of the Appshot shortcut since it was set (a later check, a press); to every window. Never from a host. */
   | { type: "appshot-shortcut-watch"; watch: AppshotShortcutWatch }
+  /**
+   * Whether this window is wholly covered by other windows, from the desktop client's Mac helper (`window-cover-electron.ts`):
+   * said as the page loads and at each change; `null` once the helper is gone. Never from a host.
+   */
+  | { type: "window-covered"; covered: boolean | null }
 
 /**
  * Every event says which tab it came from.

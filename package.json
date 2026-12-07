@@ -492,6 +492,7 @@
     "test:orch-ui": "node scripts/test-orch-ui.mjs",
     "test:animations-ui": "node scripts/test-animations-ui.mjs",
     "test:desk-performance": "node scripts/audit-desk-performance.mjs --check",
+    "test:window-cover": "node scripts/test-window-cover.mjs",
     "test:fin-words": "tsx scripts/test-fin-words.ts",
     "test:setup": "tsx scripts/test-setup.ts && tsx scripts/test-setup-host.ts && tsx --tsconfig tsconfig.app.json scripts/test-setup-source.ts && esbuild scripts/test-setup-away.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-setup-away.mjs --log-level=warning && node node_modules/.tmp/test-setup-away.mjs",
     "test:fin-row-time": "tsx --tsconfig tsconfig.app.json scripts/test-fin-row-time.ts",

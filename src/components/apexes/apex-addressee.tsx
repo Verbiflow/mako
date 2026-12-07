@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { XIcon } from "lucide-react"
 import { ApexMark } from "@/components/ui/apex-mark"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
@@ -53,11 +53,12 @@ export function ApexRouteNote({ draft, draftKey, folder, active }: { draft: stri
   const apexes = useApexList()
   const addressed = useApexAddressee((state) => state.to[draftKey])
   const dismissed = useRouteDismissed((state) => state.drafts[draftKey])
-  const words = useDeferredValue(draft)
   const project = useWorktrees((state) => (folder ? state.folderMap(folder) ?? folder : undefined))
   const [answer, setAnswer] = useState<{ text: string; route: RouteAnswer } | undefined>(undefined)
   const [offerClosed, setOfferClosed] = useState<string | null>(null)
-  const text = words.trim()
+  // The draft as it is: the ask waits for it to be still a moment anyway, and a deferred copy drew this note again in
+  // a second commit after every key.
+  const text = draft.trim()
   const wanted = active && text.split(/\s+/).length >= ROUTE_MIN_WORDS && apexes.some((apex) => apex.conversation && apex.description)
   useEffect(() => {
     if (!wanted) return
@@ -80,7 +81,7 @@ export function ApexRouteNote({ draft, draftKey, folder, active }: { draft: stri
   const to = route && "to" in route ? apexes.find((apex) => apex.thread === route.to && apex.conversation) : undefined
   const also = route && "also" in route ? apexes.find((apex) => apex.thread === route.also && apex.conversation) : undefined
   // What the router says of the words in the draft now, once it has said it: a stale answer moves nothing.
-  const settled = words === draft && (!wanted || answer?.text === text)
+  const settled = !wanted || answer?.text === text
   // Clear: addressed to it, unless the person took it off this draft already or chose an Apex themselves. A chip the
   // router set goes again once the words no longer say so; one the person chose stays.
   useEffect(() => {

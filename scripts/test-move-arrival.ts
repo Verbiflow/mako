@@ -10,6 +10,11 @@ import { arriveMove, MoveArrivalInputSchema, readyForMove, type ArrivingSession,
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { DeviceIdSchema, HandoffSchema, MoveIdSchema, RuntimeIdSchema } from "@mako/host/contracts/thread-execution"
 import { ThreadStore } from "@mako/host/threads/store"
+import { RuntimeUpdates } from "@mako/host/harnesses/runtime-updates"
+import type { ProviderUpdateSource } from "@mako/host/harnesses/update-source"
+import { installedReading } from "@mako/host/conversations/kept-resume"
+import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
+import { joinSpans, restoreGate } from "@mako/sessions/record-writers"
 
 /**
  * A Thread arriving on a cloud machine opens each Session there before it answers, so the device asks the cloud to
@@ -95,6 +100,57 @@ try {
     assert.deepEqual(order, ["receive", "open cursor"], "only the session the build here reads is opened")
     assert.deepEqual(arrival.sessions.map((session) => [session.harness, session.restored]), [["codex", "transcript"], ["cursor", "restored"]])
   }
+
+  // A device whose Mako moved a harness on (OpenCode 2.4.5, 2026-12-06) writes with a build this machine's older Mako
+  // never measured: its own span stops at the build it runs. The device's Mako measured that build against this one and
+  // sends its span with the session, which the machine joins to its own before the records are weighed, so the session
+  // is written and opened natively, as one the same build wrote is. Without it, the machine left it to its transcript,
+  // unopened: no native session there to take, bring back or list, and its hand-over's start failed (#2016's proof).
+  {
+    const devices = (sent: { from: string; through: string } | undefined) => {
+      const move = randomUUID()
+      arrivedMove(move)
+      const { deps, order } = arriving({}, {})
+      // This machine's OpenCode, as its Mako declares it: 2.4.4, proved to read 2.2.2 through 2.4.4. The build its
+      // sessions run is Mako's own, so the declaration is what a restore weighs.
+      const opencode: ProviderUpdateSource = {
+        provider: "opencode", binary: async () => null, install: [],
+        versions: { tested: "2.4.4", interchangeable: { from: "2.2.2", through: "2.4.4", how: "fixture" }, checked: { on: "2026-12-03", how: "fixture" }, feed: { npm: "@opencode/cli" }, bundled: { package: "@opencode/cli", version: "2.4.4" } },
+      }
+      const runtime = new RuntimeUpdates({ path: join(root, `readings-${move}.json`), processes: new DiscoveryProcesses(), sources: () => [opencode], emit: () => {} })
+      deps.installed = (harness) => installedReading(runtime.restoreRuntime(harness))
+      deps.learnSpan = (harness, span) => runtime.learnSpan(harness, span)
+      // The records name the build that wrote them on the device; the machine's gate weighs them against its install.
+      deps.receive = async (_link, sessions, installed) => sessions.map((session): ReceivedRecords => {
+        order.push("receive")
+        const gate = restoreGate({ record: ["2.4.5"], observed: [] }, installed[session.harness])
+        return {
+          harness: session.harness, nativeId: session.nativeId,
+          pulled: { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 },
+          ...gate.kind === "older"
+            ? { restored: { kind: "outdated", wrote: gate.wrote, installed: gate.installed }, kept: `/kept/${session.nativeId}` }
+            : { restored: { kind: "restored", path: `/home/node/opencode/${session.nativeId}`, files: 1, rows: 0, ms: 1 } },
+        }
+      })
+      const asked = { move, folder, checkpoint, sessions: [{ harness: "opencode", nativeId: "ses_1", open: { conversationId: randomUUID() }, ...sent && { interchangeable: sent } }] }
+      // Through the generated wire schema, as the machine's host takes it: a field it drops is a span never learned.
+      const [wired] = hostCallSchema("mako:move-arrive").parse([JSON.parse(JSON.stringify(asked))])
+      return { arrival: arriveMove(deps, MoveArrivalInputSchema.parse(wired)), order, runtime }
+    }
+    const told = devices({ from: "2.2.2", through: "2.4.5" })
+    const arrival = await told.arrival
+    assert.deepEqual(arrival.sessions.map((session) => [session.harness, session.restored]), [["opencode", "restored"]], "written into its store, as the sender's Mako proved this build reads it")
+    assert.deepEqual(told.order, ["receive", "open opencode"], "and opened natively")
+    assert.deepEqual(told.runtime.restoreRuntime("opencode").interchangeable, { from: "2.2.2", through: "2.4.5" }, "every resume here weighs it the same after")
+    const untold = devices(undefined)
+    assert.deepEqual((await untold.arrival).sessions.map((session) => [session.harness, session.restored]), [["opencode", "transcript"]], "from a device before it: its transcript, as before")
+    const apart = devices({ from: "2.4.5", through: "2.5.0" })
+    assert.deepEqual((await apart.arrival).sessions.map((session) => session.restored), ["transcript"], "a span that doesn't meet this build's joins nothing")
+    assert.deepEqual(apart.runtime.restoreRuntime("opencode").interchangeable, { from: "2.2.2", through: "2.4.4" }, "this build's own span stands")
+  }
+  assert.deepEqual(joinSpans({ from: "2.2.2", through: "2.4.4" }, { from: "2.4.4", through: "2.4.5" }), { from: "2.2.2", through: "2.4.5" }, "spans that share a build join")
+  assert.deepEqual(joinSpans({ from: "2.2.2", through: "2.4.4" }, { from: "2.4.5", through: "2.4.6" }), { from: "2.2.2", through: "2.4.4" }, "spans that share none don't")
+  assert.deepEqual(joinSpans(undefined, { from: "1.0.0", through: "1.0.1" }), { from: "1.0.0", through: "1.0.1" }, "a build that declares none takes the sender's")
 
   // With the device's handoff: the machine's store takes the Thread under the device's IDs before any session opens,
   // so each conversation's journal joins its own Session there, in the same Thread the device's store names.

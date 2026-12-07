@@ -53,7 +53,7 @@ async function review() {
       const draft = `${harness}: keep this unsent draft through raw reload`
       await evaluate("document.querySelector('.composer-input').focus()")
       await page.debugger.sendCommand('Input.insertText', { text: draft })
-      await until(`localStorage.getItem('mako.session-drafts.v1')?.includes(${JSON.stringify(draft)})`)
+      await until(`Object.keys(localStorage).some((key) => key.startsWith('mako.session-draft.v2:') && localStorage.getItem(key).includes(${JSON.stringify(draft)}))`)
       const reload = new Promise(resolve => page.once('did-finish-load', resolve))
       page.reload(); await reload
       await until(`document.querySelector('[data-provider="${harness}"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.composer-input')?.value === ${JSON.stringify(draft)}`)

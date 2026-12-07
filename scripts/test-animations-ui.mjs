@@ -98,7 +98,13 @@ async function check() {
 
   /**
    * The marks `selector` finds, each as the browser runs it: its first
-   * animation's name and play state, and how far its clock moved over 400 ms.
+   * animation's name and play state, and how far its clock moved while the
+   * page's timeline moved 400 ms. An animation's clock moves only with the
+   * timeline, which moves only with the frames the page draws, and the runner
+   * once drew none for the whole of a 400 ms wait (its timeline read 2661.8
+   * ms at both ends): a running spinner "moved 0 ms", and a resting one would
+   * have passed for still whatever it did. So the wait is the timeline's 400
+   * ms, however long the frames take to come (5 s at most).
    * A paused animation's ready promise resolves before its intersection gate
    * has opened. Wait for the requested state on every mark before sampling;
    * reduced-motion samples pass null because their animations may be absent.
@@ -126,12 +132,17 @@ async function check() {
     }
     const initial = elements.map(snapshot)
     const before = elements.map(clock)
-    await new Promise((done) => setTimeout(done, 400))
+    const from = document.timeline.currentTime
+    const started = performance.now()
+    while (document.timeline.currentTime - from < 400 && performance.now() - started < 5000)
+      await new Promise((done) => { requestAnimationFrame(done); setTimeout(done, 100) })
+    const timelineMoved = Math.round(document.timeline.currentTime - from)
+    const waited = Math.round(performance.now() - started)
     const marks = elements.map((element, index) => {
       const style = getComputedStyle(element)
       const animation = element.getAnimations()[0]
       const after = clock(element)
-      return { initial: initial[index], final: snapshot(element), text: element.textContent.trim().slice(0, 60), name: style.animationName, state: style.animationPlayState, running: animation?.playState, moved: before[index] === null || after === null ? 0 : after - before[index] }
+      return { initial: initial[index], final: snapshot(element), text: element.textContent.trim().slice(0, 60), name: style.animationName, state: style.animationPlayState, running: animation?.playState, moved: before[index] === null || after === null ? 0 : after - before[index], timelineMoved, waited }
     })
     ;(window.animationSamples ??= []).push({ selector: ${JSON.stringify(selector)}, expected: ${JSON.stringify(state)}, marks })
     return marks
@@ -143,12 +154,13 @@ async function check() {
       assert.equal(mark.name, name, `${what} "${mark.text}" runs ${name}`)
       assert.equal(mark.state, "running", `${what} "${mark.text}" plays`)
       assert.equal(mark.running, "running", `${what} "${mark.text}" is running`)
-      assert.ok(mark.moved > 200, `${what} "${mark.text}" moved ${mark.moved} ms in 400 ms`)
+      assert.ok(mark.moved > 200, `${what} "${mark.text}" moved ${mark.moved} ms while the page's timeline moved ${mark.timelineMoved} ms (${mark.waited} ms waited)`)
     }
   }
   const resting = (marks, what) => {
     for (const mark of marks) {
       assert.equal(mark.state, "paused", `${what} "${mark.text}" rests`)
+      assert.ok(mark.timelineMoved >= 400, `${what} "${mark.text}": the page drew no frames to rest through (its timeline moved ${mark.timelineMoved} ms in ${mark.waited} ms)`)
       assert.equal(mark.moved, 0, `${what} "${mark.text}" stands still while it rests`)
     }
   }
@@ -280,6 +292,24 @@ async function check() {
   assert.ok(woken.length > 3 && woken.every((state) => state === "running"), `pointed at, every running call and the spinner move again: ${woken}`)
   await attendedFor(120_000)
   sweeping(await readSweeps(rows, "running"), "a running call, attended again")
+  moving(await read(spinner), "a spinner, attended again", "spinner-turn")
+
+  // Covered, as the desktop app reads it on a Mac (`window-cover-electron.ts`), they rest at once; in view they move,
+  // and while the app says either, the unattended stand-in stays off. Said nothing again, the stand-in is back.
+  const coveredAs = (value) => evaluate(`import("/src/lib/visible-animation.ts").then((gate) => (gate.setWindowCovered(${JSON.stringify(value)}), true))`)
+  await coveredAs(true)
+  stillSweeps(await readSweeps(rows, "paused"), "a running call, covered")
+  resting(await read(spinner, "paused"), "a spinner, covered")
+  resting(await read(fin, "paused"), "the working fin, covered")
+  await coveredAs(false)
+  await attendedFor(300)
+  await pause(600)
+  sweeping(await readSweeps(rows, "running"), "a running call, in view without focus past the stand-in's wait")
+  moving(await read(spinner), "a spinner, in view without focus past the stand-in's wait", "spinner-turn")
+  await coveredAs(null)
+  await pause(600)
+  resting(await read(spinner, "paused"), "a spinner, the stand-in back and unattended")
+  await attendedFor(120_000)
   moving(await read(spinner), "a spinner, attended again", "spinner-turn")
 
   // Scrolled out of view the rows rest; scrolled back they sweep again.

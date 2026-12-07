@@ -124,7 +124,7 @@ async function checkReadingAndDraft(item) {
   const draft = `History verification ${item.provider} — unsent`
   await evaluate(`document.querySelector('.composer-input').focus()`)
   await command('Input.insertText', { text: draft })
-  await until(() => evaluate(`document.querySelector('.composer-input')?.value === ${JSON.stringify(draft)} && localStorage.getItem('mako.session-drafts.v1')?.includes(${JSON.stringify(draft)})`), `${item.provider} durable draft`)
+  await until(() => evaluate(`document.querySelector('.composer-input')?.value === ${JSON.stringify(draft)} && Object.keys(localStorage).some((key) => key.startsWith('mako.session-draft.v2:') && localStorage.getItem(key).includes(${JSON.stringify(draft)}))`), `${item.provider} durable draft`)
   await selectConversation(cases[(cases.indexOf(item) + 1) % cases.length])
   await selectConversation(item)
   assert.equal(await evaluate(`document.querySelector('.composer-input').value`), draft, 'Switching away/back preserves the draft')

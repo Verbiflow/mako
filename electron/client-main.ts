@@ -48,6 +48,7 @@ import { guardDeskNavigation } from "./desk-browser-navigation.js"
 import { installDevEval } from "./dev-eval.js"
 import { AppshotShortcutHolder } from "./appshot-shortcut-electron.js"
 import { AppshotFeedbackWindows } from "./appshot-feedback-electron.js"
+import type { WindowCovers } from "./window-cover-electron.js"
 
 const directory = dirname(fileURLToPath(import.meta.url))
 /**
@@ -166,6 +167,28 @@ const appshotShortcut = new AppshotShortcutHolder(
     store: join(uiRoot, "appshot-shortcut.json"),
   },
 )
+
+/**
+ * Which desk windows are wholly covered (`window-cover-electron.ts`), from the Mac helper the host's sleep watch is: a
+ * packaged app's beside its executable, a checkout's where `build:electron` built it. Loaded with the first desk
+ * window, on a Mac only: the first window doesn't wait on it.
+ */
+let windowCovers: Promise<WindowCovers> | undefined
+
+function trackCover(window: BrowserWindow): void {
+  if (process.platform !== "darwin") return
+  windowCovers ??= import("./window-cover-electron.js").then(
+    ({ WindowCovers }) =>
+      new WindowCovers({
+        helper: app.isPackaged ? join(dirname(process.execPath), "mako-sleep-watch") : join(app.getAppPath(), "build", "mako-sleep-watch"),
+        send: (shown, covered) => sendEvent(shown.webContents, { type: "window-covered", covered }),
+        log: (message) => hostLog("desktop", message),
+      }),
+  )
+  void windowCovers.then((covers) => {
+    if (!window.isDestroyed()) covers.track(window)
+  })
+}
 
 /** Every event crosses to a window as JSON text, which its preload decodes: the host's forwarded unread, this process's own encoded here. */
 function sendEvent(contents: Electron.WebContents, event: HostEvent): void {
@@ -453,7 +476,10 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
     agentViews.add(window.webContents.id)
     clearTimeout(agentViewsIdle)
     guardDeskNavigation(window.webContents, isDeskUrl, (url) => hostLog("desktop", "blocked agent view navigation", { url }))
-  } else watchRendererHealth(window, crashes, { closing: () => shuttingDown || closingLocally || shutdownAction !== null })
+  } else {
+    watchRendererHealth(window, crashes, { closing: () => shuttingDown || closingLocally || shutdownAction !== null })
+    trackCover(window)
+  }
   // Shown on the first paint rather than on load: `loadURL` settles on
   // `did-finish-load`, which can precede the first frame, and `--background`
   // keeps test windows hidden until something activates them explicitly.
