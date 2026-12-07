@@ -4863,7 +4863,11 @@ window's wakes, and the restyles of a working Apex. Raise a budget only with
 the measured reason in its comment. The December 2026 numbers and what each
 fix moved are in `docs/public-audits/2026-12-06/desk-performance-2026-12.md`. Detached DOM
 nodes are read once, at the end: DevTools keeps every node it is handed, so
-asking each round looked like a leak.
+asking each round looked like a leak. The desk's first render is a
+transition (`src/main.tsx`), so React draws it in slices; a layout read in a
+row or pane's first layout effect forces the whole desk's first layout into
+that one task, so a measurement nothing uses until something moves waits for
+idle (`use-row-flip.ts`).
 
 ## Hosted service boundary
 
