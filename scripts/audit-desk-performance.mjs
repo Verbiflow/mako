@@ -13,7 +13,8 @@ import { parseArgs } from "node:util"
  *
  * - start: from the navigation to the first contentful paint, to the frame that first holds a transcript's turn, and to
  *   the end of the last long task in the five seconds after (the desk is interactive from there); the long tasks, the
- *   script and task time, and React's commits up to the first turn. `perf:mock-ready` is where the mock's own modules
+ *   script and task time, and React's commits up to the first turn; and in a load of its own, the components rendered
+ *   to a second after it. `perf:mock-ready` is where the mock's own modules
  *   had loaded, which the app never loads: `fromMock` numbers count from there.
  * - switch: a click on another Thread's row to the frame that paints its turns, and React's commits and rendered
  *   components for it.
@@ -56,8 +57,11 @@ const BUDGETS = {
   // again for every key (134), and a key took three commits: a deferred copy of the draft drew the Apex route note
   // again, and the key's release set the mention to what it was (150 components with the list open).
   typing: { draftCommitsPerKey: 1, draftComponentsPerKey: 60, mentionCommitsPerKey: 1, mentionComponentsPerKey: 100 },
-  // About 2,560 components a switch; every rail row drew again for every switch, 3,730.
-  switch: { componentsPerSwitch: 3_000 },
+  // About 2,440 components a switch; every rail row drew again for every switch, 3,730, and with its closed menus
+  // mounted, 2,550.
+  switch: { componentsPerSwitch: 2_600 },
+  // About 4,040 components rendered to a second after the first turn; with every rail row's closed menus mounted, 5,200.
+  start: { startComponents: 4_500 },
   // A minimized window wakes for nothing of the desk's in ten seconds (it took 23: the row check and its frame each
   // second); the mock's own replies set a timer or two. Shown with Fins working, the stepped shimmer and the live
   // marks restyle about 210 times in ten seconds, stepped 30 a second on one grid; it was 1,230, then 400.
@@ -341,7 +345,7 @@ async function audit() {
  * and painting as if it were (no background throttling), unless `shown`: then it is a desk window as the app makes one,
  * throttled when hidden, and the caller shows it.
  */
-async function open(query = "", { ready = true, shown = false, profile = "" } = {}) {
+async function open(query = "", { ready = true, shown = false, profile = "", walk = false } = {}) {
   const window = new BrowserWindowClass({ width: 1440, height: 900, show: false, ...(!shown && { webPreferences: { backgroundThrottling: false } }) })
   const page = window.webContents
   // Commands to a window that has loaded nothing yet wait for it: load a blank page first.
@@ -350,6 +354,8 @@ async function open(query = "", { ready = true, shown = false, profile = "" } = 
   const send = (method, params) => page.debugger.sendCommand(method, params)
   await send("Page.enable")
   await send("Page.addScriptToEvaluateOnNewDocument", { source: INSTRUMENT })
+  // Counting what renders from the page's first commit: the start's own components, in a load that isn't timed.
+  if (walk) await send("Page.addScriptToEvaluateOnNewDocument", { source: "window.__perf.walk = true" })
   await send("Performance.enable", { timeDomain: "threadTicks" })
   if (settings.cpu > 1) await send("Emulation.setCPUThrottlingRate", { rate: settings.cpu })
   const evaluate = (code) => page.executeJavaScript(code)
@@ -459,7 +465,13 @@ const PHASES = {
         domNodes: read.nodes,
       })
     }
-    return { ...medians(runs), commitsToFirstTurn: median(commitsToTurn), runs }
+    // What the start renders, to the first turn and a second after it, in a load of its own: the fiber walk costs time.
+    const walked = await open("", { ready: false, walk: true })
+    await walked.until("window.__perf.firstTurn > 0", "the first turn", 60_000)
+    await wait(1_000)
+    const rendered = await walked.evaluate("(window.__perf.walk = false, window.__perf.snapshot())")
+    walked.close()
+    return { ...medians(runs), commitsToFirstTurn: median(commitsToTurn), startComponents: sum(Object.values(rendered.rendered)), startTopRendered: top(rendered.rendered, 15), runs }
   },
 
   async switch() {

@@ -4934,9 +4934,10 @@ commits and rendered components from a commit hook; and reads idle cost shown
 and hidden, the heap over five rounds of switching, and (`--phases bundle`)
 where the start set's bytes are. `npm run test:desk-performance` (`--check`, a
 Mac CI suite) holds counts, never times, to the budgets at the top of the
-script: components per streamed batch, per key and per switch, commits per key, a
-settled desk's wakes shown and a hidden window's, and the restyles of a working Apex. Raise a budget only with
-the measured reason in its comment. The December 2026 numbers and what each
+script: components per streamed batch, per key and per switch and at start,
+commits per key, a settled desk's wakes shown and a hidden window's, and the
+restyles of a working Apex. Raise a budget only with the measured reason in its
+comment. The December 2026 numbers and what each
 fix moved are in `docs/public-audits/2026-12-06/desk-performance-2026-12.md`. Detached DOM
 nodes are read once, at the end: DevTools keeps every node it is handed, so
 asking each round looked like a leak. The desk's first render is a
