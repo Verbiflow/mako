@@ -21,8 +21,7 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  *
  * The Mac runner's screen is 1024×768 and it asks for reduced motion; a UI test sizes its window and turns motion on
  * itself (`lib/test-window.mjs`), or its window is cut to the screen and its marks stand still. Not here yet, each
- * for a reason of its own: `test:orch-ui` reads the Agents panel's groups from the rows drawn, and the runner's
- * panel leaves its last group undrawn; `test:live-refresh`'s page fails as Vite bundles its dependencies again
+ * for a reason of its own: `test:live-refresh`'s page fails as Vite bundles its dependencies again
  * while it loads; `test:terminal-live-ui` timed out waiting for both terminals' output in one run of six.
  *
  * Each suite is `[seconds, script, where]`: its time on a macos-15 runner (CI's runs of 2026-11-20 to 12-05), which
@@ -141,6 +140,9 @@ const SUITES = [
   [10, "test:needs-you-ui", MAC],
   [20, "test:stopped-turn-ui", MAC],
   [12, "test:fork-opening-ui", MAC],
+  // Out of CI until 2026-12-07: it read the rail as #338 drew it, the Fins that need the person alone under their Apex;
+  // an opened Apex hangs its open Fins since #1444, and the runner's window was cut before atSize.
+  [45, "test:orch-ui", MAC],
   // Passed on this Mac and not on the runner until each was fixed for it: the mock sent the proposing Thread's
   // ask before a slow page had read the boot; the cloud desk and app setup windows were cut to the runner's screen,
   // and pressed what hadn't drawn or held still yet; git-ui pressed a file's More while Review's stream, just
