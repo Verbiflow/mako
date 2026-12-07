@@ -1,17 +1,17 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.4"
+    "version": "1.5.5"
   },
   "about": "Run exactly one subagent in the background (do not wait for it) whose whole task is to reply with a marker, then end your turn at once. A subagent left running in the background reports after the turn that started it; the harness runs a turn of its own on the report, or takes it into the turn still running.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-9e626f9f16bc508f965aa45b85ab1e8f6bef9715843a49b0e86162de6f1b0b01/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-64c3ef8c34542b86cbb7d046449d40bbcaa3609eff340c50278b5ebccfd1892e/store.db",
       "known": [],
       "children": [
         {
-          "nativeId": "2d568d9f-b2e0-41d3-8037-8a3e563979d4",
+          "nativeId": "d22fa51d-77e9-434c-8834-846d313eb325",
           "state": "missing",
           "reason": "The SDK keeps no store for a subagent; its only record is the plain transcript Cursor writes under ~/.cursor/projects, which the recorder doesn't keep with the pair."
         }

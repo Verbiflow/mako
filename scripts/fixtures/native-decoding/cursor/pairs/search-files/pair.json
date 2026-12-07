@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.4"
+    "version": "1.5.5"
   },
   "about": "Without the shell, use your file search tools to find the Markdown files in this project, then search them for the word Friday and tell me which ones mention it. A file search matching in two files of three, one in a subdirectory, then the answer naming them.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-253ddc1eda29cb8968232e569db5924071cba7fe50ad2026d7b8a7cc678cf9d9/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-50f27e4ab712459a3731a92ead2e6b2a8bbdaf80caa7e2a8e092dec6d3022192/store.db",
       "known": []
     }
   ]
