@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.4"
+    "version": "1.5.5"
   },
   "about": "What colour is the attached image? Don't run commands. A prompt that carries an image, answered without a tool.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-bc60e457c1b69449c9a1db951a97304466678acc143879383f7dae87ef3b8e9c/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-402939d3576afb03d9028219dbcbdd703df7e1d2de943a79f5010965a9e51494/store.db",
       "known": [
         {
           "side": "-",
