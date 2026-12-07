@@ -315,6 +315,15 @@ export function Composer() {
   }, [labelKey, attachments.items])
   const view = useMemo(() => draftView(draft, labels), [draft, labels])
   const viewRef = useRef(view)
+  /**
+   * While an IME composes, the field is the IME's: the draft waits for the commit, which is one edit, so nothing sets
+   * the field's text or caret under it. A chip's spacing (`editDraftView`) is the edit's, so it lands with the commit.
+   * Setting the field mid-composition ended the composition, and Japanese, Chinese or Korean typed straight after a
+   * chip came out broken. `composingText` is the field's text meanwhile.
+   */
+  const composing = useRef(false)
+  const [composingText, setComposingText] = useState<string | null>(null)
+  const editFromFieldRef = useRef<(node: HTMLTextAreaElement) => void>(() => {})
   /** A caret for the textarea once its new text is in, when that text isn't what was typed. */
   const pendingCaret = useRef<number | null>(null)
   /** A selection, in the draft, for the textarea once an undo or redo's text is in. */
@@ -473,27 +482,38 @@ export function Composer() {
         if (travelRef.current(event.inputType === "historyUndo" ? "undo" : "redo")) event.preventDefault()
         return
       }
-      noteReplacing(node, event.inputType)
+      // A composition replaces what was selected when it started, whatever it shows on the way.
+      if (!composing.current || !replacing.current) noteReplacing(node, event.inputType)
     }
     // The Edit menu's Undo and Redo, sent to whatever has focus (`mako:edit` in `draft-history.ts`).
     const menu = (event: Event) => {
       if (event instanceof CustomEvent && (event.detail === "undo" || event.detail === "redo") && travelRef.current(event.detail))
         event.preventDefault()
     }
-    const composing = () => history().startComposition()
-    const composed = () => history().endComposition()
+    const startComposing = () => {
+      composing.current = true
+      replacing.current = null
+      history().startComposition()
+    }
+    // The commit is the draft's one edit, the chip's spacing with it, before the composition's step closes.
+    const endComposing = () => {
+      composing.current = false
+      if (node.value !== viewRef.current.text) editFromFieldRef.current(node)
+      setComposingText(null)
+      history().endComposition()
+    }
     const seal = () => history().seal()
     node.addEventListener("beforeinput", before)
     node.addEventListener("mako:history", menu)
-    node.addEventListener("compositionstart", composing)
-    node.addEventListener("compositionend", composed)
+    node.addEventListener("compositionstart", startComposing)
+    node.addEventListener("compositionend", endComposing)
     node.addEventListener("pointerdown", seal)
     node.addEventListener("blur", seal)
     return () => {
       node.removeEventListener("beforeinput", before)
       node.removeEventListener("mako:history", menu)
-      node.removeEventListener("compositionstart", composing)
-      node.removeEventListener("compositionend", composed)
+      node.removeEventListener("compositionstart", startComposing)
+      node.removeEventListener("compositionend", endComposing)
       node.removeEventListener("pointerdown", seal)
       node.removeEventListener("blur", seal)
     }
@@ -530,7 +550,7 @@ export function Composer() {
     const before = viewRef.current
     viewRef.current = view
     const node = textarea.current
-    if (!node) return
+    if (!node || composing.current) return
     const selection = pendingSelection.current
     pendingSelection.current = null
     if (selection) {
@@ -1479,6 +1499,44 @@ export function Composer() {
           ? `Start a ${harnessTitle(newHarness)} session in this Thread`
           : "Ask anything"
 
+  /** The field's text as an edit of the draft: typed, deleted, pasted or composed. */
+  const editFromField = (node: HTMLTextAreaElement) => {
+    promptHistory.current = null
+    // Typing anything puts the suggestion aside: it doesn't come back when the words go.
+    if (suggested && node.value) dismissSuggestion(suggested.conversation, suggested.after)
+    const replaced = replacing.current?.text === view.text ? replacing.current : undefined
+    replacing.current = null
+    // A chip an edit reached into went whole; its record goes with
+    // it, and one whose anchor came back returns.
+    const typed = editDraftView(draft, view, node.value, node.selectionEnd, replaced)
+    // Typed and deleted characters run on as one undo step; a paste, a cut or a chip taken out is one.
+    const step = clipboard.inserting.current
+      ? "whole"
+      : draftStepKind(replaced?.inputType, !replaced || replaced.start === replaced.end)
+    update(
+      typed.draft,
+      step,
+      replaced && { start: toDraftOffset(view, replaced.start, true), end: toDraftOffset(view, replaced.end) }
+    )
+    attachments.restoreRemoved(typed.draft)
+    for (const id of clipboard.edit(typed.draft)) attachments.remove(id)
+    const next = draftView(typed.draft, labels)
+    const caret = toViewOffset(next, typed.caret)
+    keptSelection.current = null
+    if (next.text !== node.value) {
+      // The draft didn't change, so nothing will render: put the
+      // textarea back by hand.
+      if (typed.draft === draft) {
+        node.value = next.text
+        node.setSelectionRange(caret, caret)
+      } else pendingCaret.current = caret
+    }
+    setMention(mentionIn(typed.draft, next, caret))
+  }
+  useEffect(() => {
+    editFromFieldRef.current = editFromField
+  })
+
   // The composer has no line over it. What waits on the person (asks, the
   // queue, notices) sits flat on the conversation's surface, and the input
   // with its control row is one framed box in the transcript's column, with
@@ -1606,43 +1664,14 @@ export function Composer() {
             />
             <textarea
               ref={textarea}
-              value={view.text}
+              value={composingText ?? view.text}
               rows={1}
               onChange={(event) => {
-                promptHistory.current = null
-                const node = event.target
-                // Typing anything puts the suggestion aside: it doesn't come back when the words go.
-                if (suggested && node.value) dismissSuggestion(suggested.conversation, suggested.after)
-                const replaced = replacing.current?.text === view.text ? replacing.current : undefined
-                replacing.current = null
-                // A chip an edit reached into went whole; its record goes with
-                // it, and one whose anchor came back returns.
-                const typed = editDraftView(draft, view, node.value, node.selectionEnd, replaced)
-                // Typed and deleted characters run on as one undo step; a paste, a cut or a chip taken out is one.
-                const step = clipboard.inserting.current
-                  ? "whole"
-                  : draftStepKind(replaced?.inputType, !replaced || replaced.start === replaced.end)
-                update(
-                  typed.draft,
-                  step,
-                  replaced && { start: toDraftOffset(view, replaced.start, true), end: toDraftOffset(view, replaced.end) }
-                )
-                attachments.restoreRemoved(typed.draft)
-                for (const id of clipboard.edit(typed.draft)) attachments.remove(id)
-                const next = draftView(typed.draft, labels)
-                const caret = toViewOffset(next, typed.caret)
-                keptSelection.current = null
-                if (next.text !== node.value) {
-                  // The draft didn't change, so nothing will render: put the
-                  // textarea back by hand.
-                  if (typed.draft === draft) {
-                    node.value = next.text
-                    node.setSelectionRange(caret, caret)
-                  } else pendingCaret.current = caret
-                }
-                setMention(mentionIn(typed.draft, next, caret))
+                if (composing.current) setComposingText(event.target.value)
+                else editFromField(event.target)
               }}
               onSelect={(event) => {
+                if (composing.current) return
                 // A label is one unit: the caret steps over it, never into it.
                 const node = event.currentTarget
                 const current = viewRef.current
