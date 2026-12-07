@@ -113,11 +113,21 @@ docker build -f runtime/host/Dockerfile --target device -t mako-device /tmp/mako
 ```
 
 Run it with a volume for its data, which holds its sign-in and its key, so a
-new container of the image is the same device:
+new container of the image is the same device. On a machine whose Docker has
+AppArmor (Ubuntu, Debian), first load the container's AppArmor profile, once;
+it goes into `/etc/apparmor.d`, so it loads again at boot:
 
 ```sh
-docker run -d --init --name mako-device -v mako-device:/data \
-  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device.apparmor | \
+  sudo sh -c 'tee /etc/apparmor.d/mako-device | apparmor_parser -r'
+```
+
+Then start it:
+
+```sh
+docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device-seccomp.json | \
+  docker run -d --init --name mako-device -v mako-device:/data \
+  --security-opt seccomp=/dev/stdin --security-opt apparmor=mako-device \
   -e MAKO_CLOUD_URL=https://api.runmako.co mako-device --name build-box
 docker logs -f mako-device      # shows the page and code to confirm
 docker exec mako-device mako-host status
@@ -135,15 +145,61 @@ set up over SSH runs the same, and on arm64 with glibc 2.38 or later (Ubuntu
 24.04, Debian 13) the pointer-compressed build, which held an idle host in
 about a fifth less memory (182 MB against 230, 2026-12-06).
 
-The two `--security-opt` lines let the container make unprivileged user
-namespaces, which Docker's default seccomp and AppArmor profiles refuse. The
-image has bubblewrap, and Codex's sandbox runs each command of its sandboxed
-access levels (Ask, Edits, Auto) in a namespace of its own under it, as
-Chromium's sandbox does its pages. Without them Codex can't sandbox anything
-there: each command it runs sandboxed fails ("No permissions to create a new
-namespace"), so it can only ask to run it outside the sandbox, and it warns on
-each of its Threads that its sandbox needs user namespaces. Full access runs
-unsandboxed either way.
+### The container's profiles
+
+The image has bubblewrap, and Codex's sandbox runs each command of its
+sandboxed access levels (Ask, Edits, Auto) under it, in user namespaces of
+its own, as Chromium's sandbox runs its pages. Docker's default profiles
+refuse what they need, so the container runs with two of its own, which the
+image carries in `/usr/local/share/mako` (from `runtime/host`). Each is
+Docker's default with only that added:
+
+- **seccomp** (`device-seccomp.json`): Docker 29.9's default
+  ([moby/profiles](https://github.com/moby/profiles) seccomp v0.2.4) and four
+  rules, each with a comment saying why, found by tracing bubblewrap, Codex's
+  sandbox and Chromium with `strace`:
+  - `clone` making user, mount, PID, network or IPC namespaces (UTS and cgroup
+    ones stay refused);
+  - `unshare` of a user namespace alone;
+  - `mount`, `umount2` and `pivot_root`, which bubblewrap builds its
+    sandbox's root with; the kernel lets a container's process make them only
+    inside a user namespace it made, so they change nothing outside it.
+
+  `clone3` still answers "not implemented", as in Docker's, so callers use
+  `clone`, whose flags the profile can read. `setns`, `keyctl`, `add_key`,
+  `bpf`, `io_uring_setup`, `perf_event_open` and the rest stay refused.
+  Docker reads the profile when the container is made and keeps it with it,
+  so `docker start` needs nothing more.
+- **AppArmor** (`device.apparmor`): Docker's `docker-default`, with its
+  `deny mount` replaced by the kinds of mount bubblewrap makes (bind mounts,
+  read-only remounts, tmpfs, devpts, proc, its root's propagation) and
+  `pivot_root`. Under `docker-default` every command Codex sandboxes fails
+  ("bwrap: Failed to make / slave: Permission denied"). Chromium needs only
+  the seccomp profile, except on Debian 13, whose AppArmor 4.1 has
+  `docker-default` refuse making user namespaces at all; this profile
+  declares AppArmor's 3.0 policy, as Docker's newer releases do, so they're
+  made. Docker ignores the option where it has no AppArmor, as Docker
+  Desktop and OrbStack on a Mac haven't.
+
+Measured on 2026-12-06 with Codex 0.174.0 and the image's bubblewrap and
+Chromium, as a user who isn't root: Ubuntu on GitHub's runners (Docker 28),
+Debian's cloud images under KVM with their own `docker.io` (20.10 and 26.1),
+and OrbStack:
+
+| Host | Docker's defaults | the device's profiles | `seccomp=unconfined apparmor=unconfined` |
+|---|---|---|---|
+| Ubuntu 24.04, x64 and arm64 | Codex's sandbox and Chromium's fail | both work | both fail: Ubuntu gives an unconfined process's user namespace no capabilities (`kernel.apparmor_restrict_unprivileged_userns`), so bubblewrap can't set up its network |
+| Ubuntu 22.04, x64 | both fail | both work | both work |
+| Debian 12 and 13, x64 | both fail | both work | both work |
+| OrbStack on a Mac, arm64 | both fail | both work | both work |
+
+Under the device's profiles a container still can't call `keyctl` or
+`io_uring_setup`, make a UTS or cgroup namespace, `unshare` a mount
+namespace, or mount anything outside a user namespace of its own (root in it
+can't mount the host's proc), all of which `unconfined` allows but the last.
+Under Docker's defaults Codex can't sandbox anything: each command it runs
+sandboxed fails, so it can only ask to run it outside the sandbox. Full access
+runs unsandboxed either way.
 
 ## Codex's sandbox
 

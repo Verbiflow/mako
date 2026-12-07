@@ -4066,7 +4066,8 @@ followed again; on a Mac, while its own link to the account is up
 lists). Otherwise the counts stay and each record speaks for itself),
 whether its Mako is behind (`needsMakoUpdate` against `DEVICE_MAKO_NEEDED`; a
 checkout's 0.0.1 is never judged), and the lines Add a machine shows
-(`joinCommand`, `containerCommand`), which are `docs/linux-device.md`'s and
+(`joinCommand`, `containerCommand` after `CONTAINER_APPARMOR_COMMAND`, which read the container's profiles from its
+image), which are `docs/linux-device.md`'s and
 change with it. Every line runs as it's written: where a window can't name
 the cloud the container's line passes the shell's own `MAKO_CLOUD_URL` on,
 never a placeholder a shell would read as a redirection. A Mac names the

@@ -25,10 +25,12 @@ import { othersRunning, sharedDaemon, startHost, until } from "./host-process.mj
  *
  *   node prove.mjs <evidence directory>
  *
- * The image's entry point runs it. As a machine is a VM, with no syscall filter
- * to refuse the browser's sandbox its namespaces, the container runs without one:
+ * The image's entry point runs it, in a container with the device's profiles
+ * (docs/linux-device.md), which let Chromium's sandbox and Codex's make their
+ * namespaces, as a VM does:
  *
- *   docker run --rm --security-opt seccomp=unconfined -v <dir>:/evidence <image>
+ *   docker run --rm --security-opt seccomp=runtime/host/device-seccomp.json \
+ *     --security-opt apparmor=mako-device -v <dir>:/evidence <image>
  */
 const evidence = process.argv[2]
 assert.ok(evidence, "Pass the evidence directory")
@@ -152,8 +154,21 @@ try {
   assert.equal(await promisify(execFile)("sh", ["-c", "command -v ffmpeg ffprobe"]).then(({ stdout }) => stdout.trim(), () => ""), "", "no FFmpeg is installed")
   passed("the video helper is installed, and no FFmpeg")
 
-  // Each harness, started as a window starts one, to ready or signed out.
+  // Codex's own sandbox, which runs each command of its sandboxed access levels (Ask, Edits, Auto) under bubblewrap in
+  // user namespaces of its own: its workspace is written, the home isn't, and Codex warns of nothing (bubblewrap
+  // missing, or no user namespaces for it). Under the device container's profiles, as test-host-linux.mjs runs this.
   const installed = JSON.parse(await readFile(join(homedir(), "harnesses.json"), "utf8"))
+  const workspace = join(homedir(), "work", "codex-sandbox")
+  await mkdir(workspace, { recursive: true })
+  const outside = join(homedir(), "codex-sandbox-outside")
+  const tries = `touch inside && echo wrote-workspace; touch ${outside} 2>/dev/null && echo wrote-home; echo ran`
+  const sandboxed = await run(installed.codex.binary, ["sandbox", "-c", "sandbox_mode=workspace-write", "--", "sh", "-c", tries], { cwd: workspace, timeout: 60_000 })
+    .then(({ stdout, stderr }) => `${stdout}${stderr}`, (error) => `${error.stdout ?? ""}${error.stderr ?? error.message}`)
+  assert.deepEqual(sandboxed.match(/wrote-workspace|wrote-home|ran/g), ["wrote-workspace", "ran"], `Codex's sandbox writes its workspace and nothing else: ${sandboxed}`)
+  assert.doesNotMatch(sandboxed, /bubblewrap|user namespace/i, "Codex warns of nothing about its sandbox")
+  passed("Codex's sandbox writes its workspace and not the home", { note: `codex ${installed.codex.version}` })
+
+  // Each harness, started as a window starts one, to ready or signed out.
   const harnesses = await host.call("mako:harness-descriptors")
   // The image installs every harness the host has (install-harnesses.mjs), so the record names each one the host lists.
   assert.deepEqual(harnesses.map((harness) => harness.provider).sort(), Object.keys(installed).sort(), `the image's harnesses, not ${harnesses.map((harness) => harness.provider).join(", ")}`)

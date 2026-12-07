@@ -97,10 +97,10 @@ FROM node AS system
 # has one; and fonts for the pages it renders. Bubblewrap, which Codex's
 # sandbox runs each command of its sandboxed access levels under: without
 # `bwrap` on PATH Codex warns on every Thread and falls back to a copy of its
-# own. Both sandboxes need user namespaces: a VM gives them, Docker's default
-# seccomp and AppArmor profiles refuse them, so a container runs with
-# `--security-opt seccomp=unconfined --security-opt apparmor=unconfined`
-# (docs/linux-device.md), or Codex's sandboxed commands fail.
+# own. Both sandboxes need user namespaces, and bubblewrap mounts in its own: a
+# VM gives them, Docker's default seccomp and AppArmor profiles refuse them, so
+# the device's container runs with profiles of its own that allow only those
+# (the device stage below, docs/linux-device.md), or Codex's sandboxed commands fail.
 RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji bubblewrap \
       libopenh264-7 libyuv0 libturbojpeg0 libx11-6 libxext6 libxdamage1 libxfixes3 libxcomposite1 libxi6 libxkbcommon0 \
     && rm -rf /var/lib/apt/lists/* \
@@ -174,6 +174,10 @@ RUN node scripts/linux-host/keep-harnesses.mjs /opt/mako ${HARNESSES}
 FROM system AS device
 ARG HARNESSES=opencode
 COPY --from=device-install /opt/mako /opt/mako
+# The container's seccomp and AppArmor profiles (runtime/host/device-seccomp.json, device.apparmor): Docker's own
+# defaults, plus the user namespaces and mounts Codex's sandbox and Chromium's make. The lines that start it read them
+# from here (`containerCommand`, `CONTAINER_APPARMOR_COMMAND`), so they're always the ones this image needs.
+COPY device/ /usr/local/share/mako/
 RUN chmod 755 /opt/mako/packages/host/dist/mako-host.js && mako-host --help >/dev/null
 USER node
 COPY proof/host-process.mjs proof/install-harnesses.mjs /opt/mako/install/
