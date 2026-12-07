@@ -26,7 +26,7 @@ working.
 | --- | --- | --- | --- |
 | Working Apex covered by another app's window, GPU process | 13% of a core | 0 (after 2 min unattended) | #1944 |
 | Same, its renderer | 6–16% of a core | 0 | #1944 |
-| Working Apex under a window of its own size (macOS) | 6.3% GPU until 2 min unattended | 0.2% at once | #PRNUM |
+| Working Apex under a window of its own size (macOS) | 6.3% GPU until 2 min unattended | 0.2% at once | #2019 |
 | Working Apex shown, main-thread task time | 70–75 ms/s | 32–38 ms/s | #1944 |
 | Working Apex shown and looked at, GPU process | 14.5–15.5% of a core | 6.5–7% | #2000 |
 | Working Apex shown, restyles in 10 s | 1,230 | 356–375 | #1944 |
