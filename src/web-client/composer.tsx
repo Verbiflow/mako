@@ -336,13 +336,15 @@ export function Composer({
    * The mic: pressed, it starts listening at once. Let go within `HOLD_MS`, it listens on until stopped (a tap); held
    * longer, it stops on release (push-to-talk). Listening puts the recording in the mic's place, so the button pressed
    * is out of the page before the finger lifts: the release is heard on the window, where a browser that hit-tests it
-   * again sends it, and on the button itself, where Safari sends a touch's every event, attached or not.
+   * again sends it, and on the button itself, where Safari sends a touch's every event, attached or not. The press is
+   * timed by its events' own times, when the finger went down and came up, not when the page got to them: a page busy
+   * starting the recording heard a 60 ms tap's release late and took it for a hold (test:phone-composer-ui, CI).
    */
   const release = useRef<AbortController | null>(null)
   useEffect(() => () => release.current?.abort(), [])
   const micDown = (event: React.PointerEvent) => {
     if (dictation.listening) return
-    const pressed = performance.now()
+    const pressed = event.timeStamp
     const pointer = event.pointerId
     const button = event.currentTarget
     release.current?.abort()
@@ -351,7 +353,7 @@ export function Composer({
     const lifted = (up: Event) => {
       if (up instanceof PointerEvent && up.pointerId !== pointer) return
       watch.abort()
-      if (performance.now() - pressed >= HOLD_MS) dictation.stop()
+      if (up.timeStamp - pressed >= HOLD_MS) dictation.stop()
     }
     for (const target of [window, button]) for (const type of ["pointerup", "pointercancel"]) target.addEventListener(type, lifted, { signal: watch.signal })
     for (const type of ["touchend", "touchcancel"]) button.addEventListener(type, lifted, { signal: watch.signal })
