@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { actions } from "@/state/session"
+import { copyWithAttachments } from "@/state/prompt-copy"
 import type { Attachment } from "@/lib/attachments"
 import { toast } from "sonner"
 
@@ -26,7 +26,7 @@ export function useCopy(text: string, attachments?: readonly Attachment[], resol
       return
     }
     if (current !== generation.current) return
-    const success = await actions.copy(complete, { notify: false, attachments })
+    const success = await copyWithAttachments(complete, attachments ?? [], { notify: false })
     if (current !== generation.current || !success) return
     setResult({ text, copied: true })
     timer.current = setTimeout(() => setResult({ text, copied: false }), 1400)

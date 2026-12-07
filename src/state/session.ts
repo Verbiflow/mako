@@ -12,8 +12,6 @@ import { revealWorkedProject } from "@/state/prefs"
 import { revealFolder } from "@/state/rail-ranks"
 import { playFeedback } from "@/state/feedback"
 import { workspaceTransitionStore } from "@/state/workspace-transition"
-import { promptClipboard } from "@/lib/prompt-clipboard"
-import type { Attachment } from "@/lib/attachments"
 import { applyThreadArchives, threadLifecycle } from "@/state/thread-lifecycle"
 import { applyThreadGroupChange, loadThreadGroups } from "@/state/thread-groups"
 import { applyThreadPurposes, loadThreadPurposes } from "@/state/thread-purposes"
@@ -1387,35 +1385,25 @@ export const actions = {
     text: string,
     {
       notify = true,
-      attachments = [],
-      plainText,
+      rich,
     }: {
       notify?: boolean
-      attachments?: readonly Attachment[]
-      /** What apps other than Mako paste, when the draft's own wording would point them at a file they cannot read. */
-      plainText?: string
+      /**
+       * The copy in Mako's own form, its attachments with it (`copyWithAttachments`): `text` is what other apps paste,
+       * `html` what a composer reads the chips back from.
+       */
+      rich?: { text: string; html: string }
     } = {}
   ): Promise<boolean> {
     try {
-      if (attachments.length) {
-        let payload: ReturnType<typeof promptClipboard> | undefined
+      if (rich) {
         try {
-          payload = promptClipboard(text, attachments)
+          await navigator.clipboard.write([new ClipboardItem({
+            "text/plain": new Blob([rich.text], { type: "text/plain" }),
+            "text/html": new Blob([rich.html], { type: "text/html" }),
+          })])
         } catch {
-          // Imported inline media may have no reusable local file. Its words
-          // must remain copyable even when rich attachment metadata cannot be.
-          await getMako().copy(plainText ?? text)
-        }
-        if (payload) {
-          if (plainText !== undefined) payload.text = plainText
-          try {
-            await navigator.clipboard.write([new ClipboardItem({
-              "text/plain": new Blob([payload.text], { type: "text/plain" }),
-              "text/html": new Blob([payload.html], { type: "text/html" }),
-            })])
-          } catch {
-            await getMako().copy(payload.text)
-          }
+          await getMako().copy(rich.text)
         }
       } else await getMako().copy(text)
       toast.dismiss("clipboard-error")
@@ -1428,7 +1416,7 @@ export const actions = {
       toast.error("Could not copy", {
         id: "clipboard-error",
         duration: ACTION_TOAST_MS,
-        action: { label: "Retry", onClick: () => void actions.copy(text, { notify, attachments, plainText }) },
+        action: { label: "Retry", onClick: () => void actions.copy(text, { notify, rich }) },
       })
       return false
     }

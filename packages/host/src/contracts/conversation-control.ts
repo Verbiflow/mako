@@ -12,6 +12,7 @@ import { ActorSchema } from "./thread-identity.js"
 import { INTERRUPTION_REASONS, readReason, type InterruptionReason } from "./live-conversations.js"
 import { OutdatedRestoreSchema, type OutdatedRestore } from "./restore-plan.js"
 export { PromptAttachmentSchema } from "./prompt-attachments.js"
+export { compactionPending, compactionRecovering, quietSwitch } from "./conversation-control-states.js"
 
 export const ProviderSelectionSchema = SessionSettingsSchema
 export const TransferInputSchema = z.lazy(() => z.object({
@@ -227,14 +228,6 @@ export const NativeCompactionRecoverySchema = CompactionRecoveryBaseSchema.exten
 })
 export const CompactionRecoverySchema = z.lazy(() => z.union([ActionCompactionRecoverySchema, NativeCompactionRecoverySchema]))
 export type CompactionRecovery = z.infer<typeof CompactionRecoverySchema>
-export function compactionRecovering(recovery: CompactionRecovery | undefined): recovery is CompactionRecovery & { state: Extract<CompactionRecovery["state"], { kind: "retry" | "reconcile" | "replace" }> } {
-  return recovery?.state.kind === "retry" || recovery?.state.kind === "reconcile" || recovery?.state.kind === "replace"
-}
-
-/** Recovery also owns the backlog between a committed replacement and native delivery. */
-export function compactionPending(recovery: CompactionRecovery | undefined): boolean {
-  return compactionRecovering(recovery) || recovery?.state.kind === "completed" && Boolean(recovery.state.waiting?.length)
-}
 
 export const ContextTransferSchema = z.lazy(() => z.object({
   inputDigest: z.string().optional(),
@@ -270,10 +263,6 @@ export const ContextTransferSchema = z.lazy(() => z.object({
   reconnects: z.literal(true).optional(),
 }))
 export type ContextTransfer = z.infer<typeof ContextTransferSchema>
-/** A switch with no message of its own: the Thread moves, and what next goes there carries its history. */
-export function quietSwitch(transfer: Pick<ContextTransfer, "input">): boolean {
-  return !transfer.input.text.trim() && !transfer.input.attachments.length
-}
 /** A switch's input saying what its message in the queue says now. */
 export function carryingWords(input: TransferInput, message: Pick<TransferInput, "text" | "displayText" | "attachments">): TransferInput {
   return { ...input, text: message.text, displayText: message.displayText, attachments: message.attachments }

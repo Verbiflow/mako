@@ -8,7 +8,8 @@ import { Divider } from "@/components/shell/divider"
 import { OceanScene } from "@/components/ui/ocean-scene"
 import { Transcript } from "@/components/transcript/transcript"
 import { Composer } from "@/components/composer/composer"
-import { actions, store as sessionStore } from "@/state/session"
+import { store as sessionStore } from "@/state/session"
+import { copyWithAttachments } from "@/state/prompt-copy"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Toaster } from "@/components/ui/sonner"
 import { installMockBridge } from "./mock-bridge"
@@ -419,9 +420,9 @@ async function attachmentClipboard() {
     const copiedFiles: string[] = []
     bridge.copy = async (text) => { copiedFiles.push(text) }
     const imported = { id: "imported", index: 1, name: "imported.png", mimeType: "image/png", kind: "image" as const, stagedPath: "/retained/imported.png" }
-    check(await actions.copy("Inspect [imported.png]", { notify: false, attachments: [imported] }), "an imported file with unknown size can be copied")
+    check(await copyWithAttachments("Inspect [imported.png]", [imported], { notify: false }), "an imported file with unknown size can be copied")
     check(copiedFiles.at(-1)?.includes("/retained/imported.png") === true, "plain clipboard fallback preserves the actual file reference")
-    check(await actions.copy("Inline image commentary", { notify: false, attachments: [{ ...imported, stagedPath: undefined }] }), "inline media without a reusable path leaves its words copyable")
+    check(await copyWithAttachments("Inline image commentary", [{ ...imported, stagedPath: undefined }], { notify: false }), "inline media without a reusable path leaves its words copyable")
     check(copiedFiles.at(-1) === "Inline image commentary", "unavailable metadata never empties the clipboard")
   } finally {
     bridge.copy = original
