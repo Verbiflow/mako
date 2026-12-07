@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { createRequire } from "node:module"
 import { z } from "zod"
 import { invokeRuntime, probeRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { runtimeLocation } from "@mako/host/transport/service"
@@ -24,6 +25,7 @@ import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { followHostLoadOutputs } from "./lib/host-load-output.ts"
 import { openFiles, openFilesUnder } from "./lib/open-files.ts"
+import { helperOf } from "./bench-host-headless.mjs"
 
 /**
  * Whether the host keeps answering while many Fins work: `npm run bench:host-load`.
@@ -75,11 +77,16 @@ import { openFiles, openFilesUnder } from "./lib/open-files.ts"
  * in memory, its resident memory); `--max-journal-files` fails on more descriptors on journals than that for each
  * conversation in memory.
  *
- *   npm run bench:host-load [-- --scale today|ci|person] [--seconds 60] [--warmup 20] [--host <mako-host.js>] [--cpu-prof <dir>] [--out <file>] [--keep]
+ * `--runtime helper` runs the host under Electron's Helper, as a Mac runs it: its memory is kept by Chromium's allocator.
+ *
+ *   npm run bench:host-load [-- --scale today|ci|person] [--runtime node|helper] [--seconds 60] [--warmup 20] [--host <mako-host.js>] [--cpu-prof <dir>] [--out <file>] [--keep]
  */
 const { values } = parseArgs({
   options: {
     scale: { type: "string", default: "today" },
+    // `helper` runs the host under Electron's Helper in Node mode, as the app runs it on a Mac: its allocator is
+    // Chromium's (PartitionAlloc), not the system's, so what memory it keeps is measured there.
+    runtime: { type: "string", default: "node" },
     seconds: { type: "string", default: "60" },
     warmup: { type: "string", default: "20" },
     host: { type: "string" },
@@ -160,6 +167,11 @@ const SCALES = {
 } satisfies Record<string, WorldScale>
 const scale: WorldScale = z.enum(["today", "ci", "tiny", "person", "tiny-person"]).transform((name) => SCALES[name]).parse(values.scale)
 const hostScript = resolve(values.host ?? join(import.meta.dirname, "../packages/host/dist/mako-host.js"))
+if (!["node", "helper"].includes(values.runtime)) throw new Error(`--runtime is node or helper, not ${values.runtime}`)
+const electronBinary = values.runtime === "helper" ? z.string().parse(createRequire(import.meta.url)("electron")) : undefined
+/** What runs the host: this Node, or Electron's Helper in Node mode (`--runtime helper`). */
+const hostExecutable = electronBinary ? helperOf(electronBinary) : process.execPath
+const runtimeEnv = electronBinary ? { ELECTRON_RUN_AS_NODE: "1", MAKO_HOST_EXECUTABLE: electronBinary } : {}
 if (!existsSync(hostScript)) throw new Error(`${hostScript} isn't built: npx tsgo -b packages/host`)
 const budget = Number(values["budget-ms"])
 /** `--record <dir>`: where the run's recording, its profiles, every hold and the host's log are kept. */
@@ -375,11 +387,11 @@ if (model) {
   }
   const earlyYardstick = record ? startYardstick() : undefined
   if (earlyYardstick) await delay(1_500)
-  const hostEnv = { ...env, HOME: world.home, TMPDIR: world.temporary, MAKO_DATA_ROOT: world.dataRoot, MAKO_WEB_SOCKET: socket, MAKO_PROD: "1", MAKO_TELEMETRY: "off" }
+  const hostEnv = { ...env, ...runtimeEnv, HOME: world.home, TMPDIR: world.temporary, MAKO_DATA_ROOT: world.dataRoot, MAKO_WEB_SOCKET: socket, MAKO_PROD: "1", MAKO_TELEMETRY: "off" }
   // `--warm-start`: the host is started and stopped once on this world before the start that is measured, as an
   // installed host is one that ran before: its compiled code is in the data root's cache and its stores were opened.
   if (values["warm-start"]) {
-    host = spawn("nice", ["-n", values.nice, process.execPath, ...HOST_NODE_OPTIONS, hostScript], { env: hostEnv, stdio: ["ignore", "ignore", "inherit"] })
+    host = spawn("nice", ["-n", values.nice, hostExecutable, ...HOST_NODE_OPTIONS, hostScript], { env: hostEnv, stdio: ["ignore", "ignore", "inherit"] })
     const first = host
     const gone = new Promise<void>((done) => first.once("exit", () => done()))
     for (const deadline = Date.now() + 60_000; ; await delay(100)) {
@@ -400,10 +412,10 @@ if (model) {
   }
   const phases: Phase[] = []
   const spawnedAt = Date.now()
-  host = spawn("nice", ["-n", values.nice, process.execPath, ...nodeArgs, ...(profileDir ? ["--cpu-prof", "--cpu-prof-dir", profileDir, "--cpu-prof-interval", "1000"] : []), hostScript], {
+  host = spawn("nice", ["-n", values.nice, hostExecutable, ...nodeArgs, ...(profileDir ? ["--cpu-prof", "--cpu-prof-dir", profileDir, "--cpu-prof-interval", "1000"] : []), hostScript], {
     // Claude Code's config folder named outright: its login, and so its keychain item, are the world's own
     // (`Claude Code-credentials-<hash of the folder>`), never the person's.
-    env: { ...env, HOME: world.home, TMPDIR: world.temporary, MAKO_DATA_ROOT: world.dataRoot, ...harness === "claude" && { CLAUDE_CONFIG_DIR: join(world.home, ".claude") },
+    env: { ...env, ...runtimeEnv, HOME: world.home, TMPDIR: world.temporary, MAKO_DATA_ROOT: world.dataRoot, ...harness === "claude" && { CLAUDE_CONFIG_DIR: join(world.home, ".claude") },
       // A sealed OpenCode (`--harness opencode`): Anthropic's models only, through the stand-in, as `pointAt` points it.
       ...harness === "opencode" && model && {
         OPENCODE_CONFIG_CONTENT: JSON.stringify({ enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "mako-host-load" } } } }),

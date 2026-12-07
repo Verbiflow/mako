@@ -225,7 +225,10 @@ conversations?.live`) rather than a domain importing another's files.
   the scratch, worktree, record and collector passes and Settings › Storage
   ask of every Thread, is read on a worker and kept while the file's stat
   stands (`JournalRetirements`); read on the thread, the hourly cold pass held
-  the person's host 5.5 to 6.6 s. Awaiting a step that finishes within its slice
+  the person's host 5.5 to 6.6 s. That worker lives while reads come
+  (`READER_REST_MS`, three minutes) and takes each batch over its port: started
+  for every read, it loaded its modules again about once a minute while Fins
+  worked. Awaiting a step that finishes within its slice
   doesn't leave the thread: a loop over many such steps keeps one slice's
   time for all of them.
 - **A journal keeps a turn index** (`turn_index`, `turnRowOf`): a line for
@@ -342,6 +345,23 @@ conversations?.live`) rather than a domain importing another's files.
   `bench:host-load --memory` writes what the host's memory is made of
   (`regions-*.txt`, each thread's heap, a sample of the live heap by the
   function that allocated it).
+- **A worker loads only what it uses.** Each worker thread reads its own
+  modules, so an import that reaches a package's index there loads the whole
+  package again: the journal's workers (the listers a start runs, the
+  retirement reader, the cold reader) each loaded 412 modules, 3.9 MB, while
+  `live-journal.ts` took three names from `@mako/sessions`' index, and 211,
+  1.7 MB, from their own modules (`@mako/sessions/thread-schema`,
+  `/entry-sink`). The host's log finds its owner through `base/host-scope.ts`,
+  not `host-stopping.ts` and the process runners it loads. `check:host-headless`
+  holds every worker entry to its bytes (`WORKER_BYTES`; `bench:host-headless
+  --workers` lists each one's).
+- **What a start peaks at, the host keeps.** On a Mac the host runs under
+  Electron's Helper, whose allocator (PartitionAlloc, shared with V8) holds on
+  to what a worker's SQLite and heap took after the worker ends;
+  `MallocSpaceEfficient` and `malloc_zone_pressure_relief` don't reach it.
+  So work run at once at start is paid for at rest: four journal listers left
+  117 MB, two leave 82 MB and list faster (`LISTERS`,
+  `journal-listing.ts`). Run fewer workers at once rather than freeing later.
 - **A worker that can reach zlib ends itself.** It is a `StoppableWorker`
   (`base/worker-stop.ts`) whose entry calls `exitWhenStopped()`; the host
   `stop()`s it and terminates it only past a 10 s grace. `terminate()` that
@@ -3052,9 +3072,11 @@ A preload records it (`scripts/lib/host-start-recorder.mjs`), so the host runs
 as built. `check:host-headless`, in the PR gate, holds that start to its
 budgets: the JavaScript read once it settles, its start, its idle timers,
 which come only from `HostJobs` and the loop's watch while a job runs (a timer
-of its own that fires again and again is a poll outside them), and the file
+of its own that fires again and again is a poll outside them), the file
 events its threads hear while idle (`--fs-sites` also names where each file
-system request was asked). In an empty home only the host writes, so a watch
+system request was asked), its open descriptors and its own memory once idle
+(`OPEN_FILES`, `FOOTPRINT_MB`: a Mac's physical footprint, Linux's PSS), and
+each worker entry's JavaScript (`WORKER_BYTES`). In an empty home only the host writes, so a watch
 that hears anything hears the host's own files: the catalog's worker waited
 for a missing store Mako places (`cursor-sdk`, the record store's `streams`) by
 watching the user root above it, and every write to the files there woke it:
@@ -3350,7 +3372,10 @@ phone, or a Mac whose helper is gone: `covered: null`), the gate falls
 back to a stand-in: two minutes with neither focus nor a pointer, key or
 wheel in the window, the marks stand on a still frame, and the first focus
 or pointer over it moves them again. Clocks that age labels keep running in
-a covered window; only motion rests. `npm run test:window-cover` covers a
+a covered window; only motion rests. A loading bar's glint (`Skeleton`,
+`.skeleton::after`) is on the same gate as the spinners, so a placeholder
+left on screen in a hidden window draws nothing either; `test:animations-ui`
+holds it. `npm run test:window-cover` covers a
 window with another app's of its exact bounds and holds what the page hears.
 
 Four rules hold this together, and each has a specific failure it prevents:
@@ -3608,7 +3633,11 @@ list says so with Close. A pane with nothing to show says so with Close
 workbench, a composer above its pane's bottom, a pane showing nothing) the desk
 logs `Stage layout off` once with the window's, workbench's and each pane's size
 and what each shows (`stage-layout-watch.ts`), carried to the host's log as
-row-check's warnings are. `test:stage-panes-ui` holds both.
+row-check's warnings are. It reads the layout only when a box it measures
+changes size or a pane or a box around a composer comes or goes (a
+`ResizeObserver` and a non-subtree `MutationObserver`, which no streamed word
+reaches), and once more 3 s after finding it off; a settled stage wakes it for
+nothing. `test:stage-panes-ui` holds both.
 
 The stage's surfaces — Changes, Files, Terminal, Control, Agents —
 are all registered through `registerSurface` on exactly the same footing as
@@ -3886,7 +3915,11 @@ and nothing after: it keeps its place and what's behind it waits too
 (`keepsLine`). Its words, files and chips go in the composer under a draft of
 their own (`queuedEditKey`), and the draft being written waits under its own
 key exactly as it was (words, files, chips and, from the textarea, the
-caret), so ending the edit is switching back. The edit is kept with the
+caret), so ending the edit is switching back. A caret the composer places a
+frame later (`focusComposerSoon`) belongs to the draft it was placed in, and
+is dropped once the field holds another: the edit's words asked for one at
+their end, and an edit ended before the next frame drew put it in the draft
+brought back. The edit is kept with the
 drafts (`QueuedEditRecord`), so another Thread opened mid-edit, or a reload,
 comes back to it. Enter or ✓ saves it in its place (`edit` carries the files
 the composer sends now), and the queue goes on; ⌘↩ saves it and sends it
@@ -4901,8 +4934,8 @@ commits and rendered components from a commit hook; and reads idle cost shown
 and hidden, the heap over five rounds of switching, and (`--phases bundle`)
 where the start set's bytes are. `npm run test:desk-performance` (`--check`, a
 Mac CI suite) holds counts, never times, to the budgets at the top of the
-script: components per streamed batch, per key and per switch, commits per key, a hidden
-window's wakes, and the restyles of a working Apex. Raise a budget only with
+script: components per streamed batch, per key and per switch, commits per key, a
+settled desk's wakes shown and a hidden window's, and the restyles of a working Apex. Raise a budget only with
 the measured reason in its comment. The December 2026 numbers and what each
 fix moved are in `docs/public-audits/2026-12-06/desk-performance-2026-12.md`. Detached DOM
 nodes are read once, at the end: DevTools keeps every node it is handed, so
