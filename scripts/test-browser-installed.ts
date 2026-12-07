@@ -85,7 +85,7 @@ try {
     service.status().find((b) => b.preferred)?.connection.status,
     "setup-required"
   )
-  assert.throws(() => service.connect(definition.id), /Mako Browser extension/)
+  await assert.rejects(service.connect(definition.id), /Mako Browser extension/)
   catalog = mergeInstalledBrowsers(installed, [live])
   assert.equal(catalog.filter((b) => b.applicationPath === unknown).length, 1)
   assert.equal((await service.refresh()).find((b) => b.preferred)?.id, live.id)

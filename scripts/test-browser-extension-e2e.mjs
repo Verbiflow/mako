@@ -775,7 +775,7 @@ try {
       const persistent = BrowserTargetSchema.parse(
         await run({ action: "open", browser: value.id, lifetime: "persistent" })
       )
-      service.disconnect(value.id)
+      await service.disconnect(value.id)
       await run({ action: "connect", browser: value.id })
       await assert.rejects(
         run({ action: "observe", target: persistent }),

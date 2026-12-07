@@ -96,7 +96,7 @@ try {
   // other clients remain running; old handles must fail without replay.
   await cell(`state.interrupted=await state.tab.record({directory:${JSON.stringify(root)},name:'Interrupted installed job'});await state.tab.screenshot();return true`)
   await new Promise((done) => setTimeout(done, 300))
-  service.disconnect(browser)
+  await service.disconnect(browser)
   const refused = await cell(`try{await state.tab.observe();return false}catch{return true}`)
   assert.equal(refused, true)
   for (let i = 0; i < 300; i++) {

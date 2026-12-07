@@ -570,8 +570,8 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
     await browser.connect(name)
     return browser.status()
   })
-  methods.handle("mako:browser-control-disconnect", (name: string) => {
-    browser.disconnect(name)
+  methods.handle("mako:browser-control-disconnect", async (name: string) => {
+    await browser.disconnect(name)
     return browser.status()
   })
   methods.handle("mako:computer-permissions-request", async () => {
