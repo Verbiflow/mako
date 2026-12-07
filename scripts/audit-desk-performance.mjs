@@ -62,6 +62,9 @@ const BUDGETS = {
   // second); the mock's own replies set a timer or two. Shown with Fins working, the stepped shimmer and the live
   // marks restyle about 210 times in ten seconds, stepped 30 a second on one grid; it was 1,230, then 400.
   idleLong: { hiddenWakes: 3, shownStyleCount: 320 },
+  // A settled desk, shown, wakes ten times in ten seconds, all the mock's own; the stage's layout check read on a
+  // two-second clock and made it 14. Hidden, nothing wakes it.
+  idle: { shownWakes: 12, hiddenWakes: 1 },
 }
 
 if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {

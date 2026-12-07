@@ -264,6 +264,7 @@ so a slower runner can't fail it. It is a Mac suite in `ci-suites.mjs`.
 | Components per key, mention list open ≤ 100 | 83 | 312 |
 | Components per switch ≤ 3,000 | 2,560 | 3,730 |
 | Hidden window's wakes in 10 s ≤ 3 | 2 | 23 |
+| Settled desk shown, wakes in 10 s ≤ 12; hidden ≤ 1 | 10; 0 | 14; 0 |
 | Working Apex's restyles in 10 s ≤ 800 | 356–394 | 1,230 |
 
 ## What's left
@@ -285,10 +286,15 @@ so a slower runner can't fail it. It is a Mac suite in `ci-suites.mjs`.
   working Apex the person is looking at costs 6.5–7% of a core in the GPU
   process, from 15%. Under 4% would take fewer moving marks at once (one
   per Thread rather than per Fin); that is a design call.
-- **Smaller wakes.** `.skeleton::after` animates without the visibility gate;
-  `stage-layout-watch.ts` reads `innerText` every 2 s while shown; two
-  MutationObservers in `conversation-timeline.tsx` fire per streamed token;
-  the phone's `web-client/probe.ts` intervals never stop.
+- **Smaller wakes.** Two MutationObservers in `conversation-timeline.tsx`
+  fire per streamed token. The rest are done: a loading bar's glint
+  (`Skeleton`, `.skeleton::after`) is on the visibility gate; the stage's
+  layout check (`stage-layout-watch.ts`, loaded after the first paint) reads
+  when a box it measures resizes or a pane comes or goes, not every 2 s, so a
+  settled desk shown wakes 10 times in 10 s instead of 14 (1.6 → 0.9 ms/s of
+  task; `idle` holds it under 12); and the phone's probe sends only while a
+  reading waits and the page shows, and its Safari late-timer runs only while
+  shown (`test-web-probe-timers.ts`).
 - **A behaviour bug seen on the way, fixed.** `project-drag.ts` left a
   capture-phase click blocker when a drag ended without a click (let go
   outside the window, or over a header that moved away), and it swallowed the
