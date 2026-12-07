@@ -42,6 +42,12 @@ The Linux host image installs from the same manifest. `scripts/linux-host/instal
 
 A cloud machine runs exactly what a Mac on the same release runs. A move installs nothing. `RuntimePins`, `prebaked.json`, `prebake-runtimes.mjs` and `seed-harnesses.mjs` are gone, and the image's build context carries no harness archives.
 
+"The same release" is a promise kept by hand. The image is built from the Mako revision the hosted service pins, and a harness bump lands here first, so until the image is pinned again a Mac and a machine run different builds. On 2026-12-06 that was OpenCode 2.4.5 on Macs and 2.4.4 on machines. Both sides now say it in their logs, and neither refuses anything:
+
+- **The Mac.** `HarnessCheck` reads the cloud's image record before each move. It logs any harness a Thread moves on whose build here isn't the image's (`harnessSkew`, the `moves` log, once per image and harness): "opencode 2.4.5 here, 2.4.4 in the cloud".
+- **The machine.** Its arrival logs each harness whose sender's span (`interchangeable.through`) isn't its own installed build.
+- **The hosted service.** Its CI fails while staging's image runs other builds than Mako's main.
+
 ## Sessions another build wrote
 
 The rule every native resume, restore and move already takes (`restoreGate`) now weighs Mako's copy (`RuntimeUpdates.restoreRuntime`: the pinned version, the only install, owned by Mako), with the harness's measured span (`versions.interchangeable`).

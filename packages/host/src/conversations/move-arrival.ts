@@ -14,6 +14,7 @@ import { QUIET_OTHERS_MAX, QuietRepositorySchema, type QuietRepository } from "@
 import { MoveCarryRefSchema, MoveCheckpointSchema, type MoveCarry, type MoveCarryRef, type MoveCheckpoint, type MoveTree } from "@mako/protocol/moves"
 import { RecordSessionSchema } from "@mako/protocol/records"
 import type { InstalledReading } from "@mako/sessions/record-writers"
+import { compareVersions } from "../contracts/runtime-version.js"
 import { RecordHoldingsSchema, describeSync, withFreshLink, type ReceivedRecords, type ReceivingSession, type RecordsLink, type StagedRecords } from "@mako/sessions/record-sync"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -447,6 +448,14 @@ export async function openArrivedSessions(
   }
   const installed: Record<string, InstalledReading | null> = {}
   for (const session of input.sessions) installed[session.harness] = deps.installed(session.harness)
+  // The newest build the device's Mako measured is the one it pins: pinned builds are meant to be this machine's too, so
+  // a difference is this image built from another Mako, said by name before any session is weighed across it.
+  for (const harness of new Set(input.sessions.map((session) => session.harness))) {
+    const sent = input.sessions.find((session) => session.harness === harness && session.interchangeable)?.interchangeable
+    const here = installed[harness]?.version
+    if (sent && here && compareVersions(sent.through, here) !== 0)
+      hostWarn("moves", "the device's Mako pins another build of a harness than this machine's image, which pinned builds keep the same on both", { harness, device: sent.through, here })
+  }
   // Under the machine's newest credential if the last one lapsed on the way, once each harness's first launch made its store.
   await pulledAhead(deps, input.folder)
   await launchedAhead(deps, input.folder)

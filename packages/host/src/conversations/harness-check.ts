@@ -43,6 +43,36 @@ export type HarnessCheckOptions = {
   updates(): HarnessUpdates
   /** A harness's name as the person reads it, for a refusal's words. */
   label(harness: string): string
+  /**
+   * Harnesses a Thread moves on whose build here isn't the one the cloud's machines run (`harnessSkew`), each said once
+   * per image: pinned builds are meant to be the same on the Mac and in the cloud, so one is the image lagging or
+   * leading this Mako. Said beside the check, never instead of it: the move goes as the weighing says.
+   */
+  skewed?(skew: readonly HarnessSkew[], cloud: CloudHarnesses): void
+}
+
+/**
+ * A harness whose build here isn't the one the cloud's machines run. Mako pins one build of each harness per release,
+ * on the Mac and in the cloud's image alike (`docs/pinned-harness-builds.md`), so this is the image built from another
+ * Mako than this one: what a session moving between them is weighed across, and, where it reaches past what either
+ * side's Mako measured, what makes it go on from Mako's transcript there.
+ */
+export type HarnessSkew = { harness: string; here: string; cloud: string }
+
+/** Each of `harnesses` whose version here (as a restore reads it) isn't the cloud's; one whose version here is unknown says nothing. */
+export function harnessSkew(cloud: CloudHarnesses, harnesses: Iterable<string>, installed: (harness: string) => InstalledRuntime): HarnessSkew[] {
+  const skew: HarnessSkew[] = []
+  for (const harness of new Set(harnesses)) {
+    const there = cloud.harnesses[harness]
+    const here = installed(harness).version
+    if (there && here && compareVersions(here, there) !== 0) skew.push({ harness, here, cloud: there })
+  }
+  return skew
+}
+
+/** How a skew is written in the log: "opencode 2.4.5 here, 2.4.4 in the cloud". */
+export function skewText(skew: readonly HarnessSkew[]): string {
+  return skew.map((each) => `${each.harness} ${each.here} here, ${each.cloud} in the cloud`).join("; ")
 }
 
 /** A Session a check weighs: its harness, and its native session's path here when it has one (a Thread still here). */
@@ -54,6 +84,8 @@ export class HarnessCheck {
   readonly #options: HarnessCheckOptions
   #held: Held | undefined
   #asking: Promise<Held> | undefined
+  /** Each skew said already, by image, harness and the version here: said once, not at every check. */
+  readonly #said = new Set<string>()
 
   constructor(options: HarnessCheckOptions) {
     this.#options = options
@@ -65,9 +97,20 @@ export class HarnessCheck {
     if ("missed" in held) return { kind: "unknown", reason: held.missed }
     const weighed = new Set(sessions.map((session) => session.harness).filter((harness) => held.cloud.harnesses[harness]))
     await Promise.all([...weighed].map((harness) => this.#options.reread(harness)))
+    this.#sayNewSkew(held.cloud, weighed)
     // A Session the cloud's build may not read moves all the same: it goes on there from Mako's transcript
     // (`openArrivedSessions`), so `ahead` refuses nothing; the arrival logs it.
     return weighHarnesses(held.cloud, sessions, this.#options)
+  }
+
+  #sayNewSkew(cloud: CloudHarnesses, harnesses: Iterable<string>): void {
+    const fresh = harnessSkew(cloud, harnesses, this.#options.installed).filter((each) => {
+      const key = `${cloud.image}\0${each.harness}\0${each.here}`
+      if (this.#said.has(key)) return false
+      this.#said.add(key)
+      return true
+    })
+    if (fresh.length) this.#options.skewed?.(fresh, cloud)
   }
 
   async #cloud(): Promise<Held> {
