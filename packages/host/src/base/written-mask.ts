@@ -1,4 +1,4 @@
-import { hostStopping } from "./host-stopping.js"
+import { hostStopping } from "./host-scope.js"
 
 /*
  * What a host writes beside its records with the person's variables masked (`HeldRedaction.maskText`, each value the

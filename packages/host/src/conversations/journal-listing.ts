@@ -6,8 +6,13 @@ import { StoppableWorker } from "../base/worker-stop.js"
 import { journalIds } from "./journal-files.js"
 import type { ListedJournal } from "./live-journal.js"
 
-/** At most this many listers, fewer on a machine with fewer cores. */
-const LISTERS = Math.max(1, Math.min(4, availableParallelism() - 1))
+/**
+ * At most this many listers, fewer on a machine with fewer cores. Each lister's SQLite and V8 memory comes out of the
+ * process's own allocator, which keeps it once the lister ends: on a Mac, listing 379 journals (796 MB) left the
+ * Helper's footprint 117 MB up with four listers, 82 MB with two and 53 MB with one (5 trials each, ±1 MB), and two
+ * listed fastest (median 308 ms, against 438 ms for four and 364 ms for one).
+ */
+const LISTERS = Math.max(1, Math.min(2, availableParallelism() - 1))
 /** Journals a lister takes at least: fewer aren't worth a thread of their own. */
 const PER_LISTER = 40
 /** How long a lister has for its share: past it, what it hasn't listed is listed on the host's thread. */
