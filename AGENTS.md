@@ -3150,7 +3150,11 @@ never spread over the rest). Each model row keeps its own `periods`, so the
 dialog a Breakdown row opens (`usage-model-dialog.tsx`, loaded on hover or
 focus) charts that model alone. The share bars and the chart
 (`usage-share-bar.tsx`, `usage-chart.tsx`) size by their container, so a
-phone draws them as the desk does. A model no list prices can have the
+phone draws them as the desk does. A share bar's parts are the share ramp's
+steps in the bar's order (`--share-1`…`--share-4`, the text colour faint to
+full, set per theme so each step is about 1.9:1 from the one before), the
+unsplit cost dithered after them, and each legend swatch is its segment's
+own ink at the bar's 8px height (`test-usage-spend-ui.tsx`, in `test:usage`). A model no list prices can have the
 person's own price (`usage.prices`, which follows the account: rates per
 million tokens, or a listed model's price, `contracts/own-prices.ts`, apart
 from the model picker's `model-prices.ts` so the first paint doesn't load it). It applies
