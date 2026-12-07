@@ -35,7 +35,7 @@ export const loadMachineRuntime = () => import("./machine-runtime.js")
 export type { HostTelemetry } from "./host-telemetry.js"
 export { usageSummary, type UsageHarness } from "./summary.js"
 export { UsageLedger } from "./ledger.js"
-export { UsageDigestUpload } from "./account-digest.js"
+export { UsageDigestUpload, digestFollowsReadings } from "./account-digest.js"
 export { HelperRuns, helperRunsRoot, helperSource } from "./helper-runs.js"
 export { UsageReadSchema, UsageWorkerDataSchema, type UsageWorkerReply } from "./worker-contract.js"
 export { priceEstimate, type UsageTokenCounts } from "./pricing.js"

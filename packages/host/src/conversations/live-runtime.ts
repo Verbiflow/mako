@@ -623,6 +623,8 @@ export interface LiveAccess {
   actor(explicit?: Actor): Actor | undefined
   register(snapshot: LiveSnapshot, actor: Actor | undefined): void
   markPurpose(conversationId: string, purpose: StartPurpose, options: LiveStartOptions): void
+  /** The name a new Thread was started under, kept as its own (`LiveThreads.markTitle`). */
+  markTitle(conversationId: string, title: string): void
   markParent(conversationId: string, parent: import("../contracts/agents.js").ChildStart): void
   markApex(conversationId: string, apex: import("../contracts/apexes.js").ApexStart): void
   startingSession(session: string): string

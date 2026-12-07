@@ -221,8 +221,14 @@ try {
   await profiles.forSend(profile.id, workspace("busy"))
   await quiet()
   assert.equal(loads, busyLoads + 1)
-  const askedWhileBusy = await Promise.race([profiles.get(profile.id, true, workspace("busy")), new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 300))])
-  assert.notEqual(askedWhileBusy, "waited", "a caller that waits on a discovery never waits for the foreground it may itself hold")
+  // Answered while the start still holds the foreground, which it does until `releaseAgain` below: a caller that waited
+  // for it would wait out the hold. Raced against 300 ms instead, the answer, which writes and syncs the account's
+  // snapshot first (`ProviderProfileCache.persist`), lost to a busy runner's disk with nothing waiting on the foreground
+  // (PR #1992's gate, 2026-12-06).
+  let askedWhileBusy = false
+  void profiles.get(profile.id, true, workspace("busy")).then(() => { askedWhileBusy = true })
+  await until(() => askedWhileBusy)
+  assert.ok(foreground.busy, "a caller that waits on a discovery never waits for the foreground it may itself hold")
   assert.equal(loads, busyLoads + 2, "and it is the one discovery, not a second")
   releaseAgain()
 

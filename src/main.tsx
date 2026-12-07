@@ -1,4 +1,4 @@
-import { StrictMode } from "react"
+import { StrictMode, startTransition } from "react"
 import { createRoot } from "react-dom/client"
 
 import "./index.css"
@@ -30,12 +30,17 @@ async function start() {
   }
   watchForFailures()
 
-  createRoot(document.getElementById("root")!).render(
-    <StrictMode>
-      <ErrorBoundary>
-        <App />
-      </ErrorBoundary>
-    </StrictMode>
+  // The first render is a transition, so React draws the whole desk in slices and the window stays free between
+  // them: rendered at once, it was most of one 107–109 ms task before the first Thread (`npm run audit:desk`, `start`).
+  const root = createRoot(document.getElementById("root")!)
+  startTransition(() =>
+    root.render(
+      <StrictMode>
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
+      </StrictMode>
+    )
   )
 }
 

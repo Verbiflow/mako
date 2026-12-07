@@ -267,3 +267,29 @@ async function wheeling(contents, read, timeout, what) {
     if (!attached && !contents.isDestroyed()) contents.debugger.detach()
   }
 }
+
+/**
+ * Where a person would press `selector` in `contents` (a WebContents): its middle, once that's the topmost thing there
+ * and stayed put a frame. A test that pressed where a node first showed pressed where it no longer was: a popover is in
+ * the page before it's placed (Radix holds it off-screen until it's measured), and the Local chip's popover lists the
+ * account's places above its cloud row as they load. On a busy runner cloud-machine-ui's press on Move to the cloud
+ * missed, and the move never started (main, 2026-12-06). Fails after 10 s with what was under the point.
+ */
+export async function pressPoint(contents, selector) {
+  const deadline = Date.now() + 10_000
+  let last
+  for (;;) {
+    const at = await contents.executeJavaScript(`new Promise(resolve => requestAnimationFrame(() => {
+      const node = document.querySelector(${JSON.stringify(selector)})
+      if (!node) return resolve(null)
+      const r = node.getBoundingClientRect()
+      const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2)
+      const top = document.elementFromPoint(x, y)
+      resolve({ x, y, top: Boolean(top && node.contains(top)), under: top ? top.outerHTML.slice(0, 120) : "nothing" })
+    }))`)
+    if (!at) throw new Error(`Missing target ${selector}`)
+    if (at.top && last?.x === at.x && last.y === at.y) return { x: at.x, y: at.y }
+    if (Date.now() > deadline) throw new Error(`${selector} never held still under the pointer: ${at.under} at ${at.x}, ${at.y}`)
+    last = at
+  }
+}
