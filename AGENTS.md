@@ -3234,10 +3234,12 @@ identity menu, the meter's popover) is shown in a window someone can see, the
 window says so as it opens and each minute after (`useUsageShown`,
 `mako:usage-shown`), and one host job for every window (`watchShown`, keyed by
 `UsageViewers`, which lets a window's word lapse after 150 s or with its stream)
-reads the accounts in use each minute and tells every window: through the
+reads the accounts in use at once as the first look begins, then each minute,
+and tells every window (another look while one holds reads nothing more): through the
 harness's cheaper reader where it declares one (`usedElsewhere`), else its own,
 no more often than its read's cost allows (`shownReads`: Antigravity's starts
-agy, Grok's a Grok agent, so five minutes). And a harness whose plan is spent
+agy, Grok's a Grok agent, so five minutes, and at a look's start only if its
+last reading is older than that). And a harness whose plan is spent
 where Mako can't see it (`usedElsewhere`: Claude on the web and the phone,
 Codex in ChatGPT and its own CLI) has its account in use read every five
 minutes while any window listens. What a cheaper read can't say (the plan's
@@ -3248,11 +3250,15 @@ The phone's and the browser's Settings › Usage say the same word to every Mac
 of the account that's up, through the gateway (`mako:usage-shown`, allowed in
 `gateway-allowed.ts`, `passive` so it wakes none): it counts as a window looking,
 on the same minute and 150 s lapse, under the caller's `gateway:` client. While
-another device looks (`UsageViewers.remote`), what the host reads reaches the
-account within seconds (`UsageDigestUpload.soon`: a 3 s settle, at most each
-half minute) instead of at a spend's ten minutes, and the screen reads the
-account again 6 s after each word, so its readings' ages are the host's.
-`test-account-usage-places.ts` holds it.
+another device looks (`UsageViewers.remote`), a round of `watchShown` that
+read an account anew goes to the account straight after (`onShownRound`,
+`UsageDigestUpload.fresh`), and any other change within seconds
+(`UsageDigestUpload.soon`: a 3 s settle, at most each half minute) instead of
+at a spend's ten minutes (`digestFollowsReadings`). The look's first round is
+read at once, so the screen's read of the account 6 s after its word finds the
+host's fresh reading; its readings' ages are the host's.
+`test-account-usage.ts` (a look read within a second and told straight after)
+and `test-account-usage-places.ts` hold it.
 
 ## The hot path
 
