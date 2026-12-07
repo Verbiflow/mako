@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 
 // Both ends of a handoff between Apexes on the mock bridge (design §8.6, §33.3). In the sender's transcript, its
 // `agents_send` with kind handoff is one quiet divider, "Handed off to Backend", with its first words and task and
@@ -79,20 +79,10 @@ async function shoot() {
    */
   const shown = (selector) => `[...document.querySelectorAll(${JSON.stringify(selector)})].find((node) => node.getClientRects().length > 0)`
   const box = (selector) => evaluate(`(() => { const r = ${shown(selector)}?.getBoundingClientRect(); if (!r) return undefined; const x = Math.max(0, Math.floor(r.x) - 16), y = Math.max(0, Math.floor(r.y) - 16); return { x, y, width: Math.min(Math.ceil(r.width) + 32, innerWidth - x), height: Math.min(Math.ceil(r.height) + 32, innerHeight - y) } })()`)
-  // Its transcript's scroller moved so it stands mid-view: a wheel first, as the person's would, lets go of the
-  // timeline's hold on its newest turn.
-  const into = async (selector) => {
-    await evaluate(`(() => {
-      const el = ${shown(selector)}
-      let scroller = el?.parentElement
-      while (scroller && !(scroller.scrollHeight > scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement
-      if (!el || !scroller) return false
-      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }))
-      scroller.scrollTop += el.getBoundingClientRect().top - innerHeight / 2
-      return true
-    })()`)
-    await pause(250)
-  }
+  // Wheeled to mid-view, as the person's wheel brings it (`wheelIntoView`). It was moved by script after one synthetic
+  // wheel: nothing checked it stood in view after, and on the runner (main, a567a9ffda) the delivered line was off
+  // screen when read, its turn's drawing skipped, so innerText read it empty though its text was there.
+  const into = (selector) => wheelIntoView(page, shown(selector))
   const capture = async (name, selector) => {
     await evaluate("document.fonts.ready.then(() => true)")
     await pause(400)
@@ -104,7 +94,10 @@ async function shoot() {
   // Brought into view first: a turn off screen skips its rendering (`contain-turn`), and its text with it.
   const text = async (selector) => {
     await into(selector)
-    const read = await evaluate(`${shown(selector)}?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+    // In view, it's drawn by the next frame; until then innerText reads nothing of it.
+    const end = Date.now() + 2000
+    let read = ""
+    while (!(read = await evaluate(`${shown(selector)}?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)) && Date.now() < end) await pause(50)
     // Empty, it says what the page held, so a failure says whether the line went or was there and not drawn.
     if (!read) console.error(`${selector} read empty: ${await evaluate(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(selector)})].map((node) => ({ drawn: node.getClientRects().length > 0, text: node.textContent.slice(0, 80) })))`)}`)
     return read

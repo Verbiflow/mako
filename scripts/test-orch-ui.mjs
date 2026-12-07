@@ -7,7 +7,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
 import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 
 // An Apex's Fins on the desk and the phone, through production components on the mock bridge (`?mock&app=apex&apexes=none`):
-// the rail lists only the Fins that need the person, under the Apex's row and its pips; a Fin's tab opens it in place with its brief and its
+// the rail lists a Fin only under its Apex's row, never as a Thread, and an opened Apex its open Fins, those that need the person
+// first; a Fin's tab opens it in place with its brief and its
 // breadcrumb, and Back returns; Stop in the Apex's composer asks first; the Agents panel groups the Fins; a message
 // the person wrote to a Fin straight stands as its own routing line, and Reply or `@` writes the next one to a Fin
 // with no turn of the Apex's; the phone's list, chips, Fin, Reply and stop. Screenshots of each, dark and light, land
@@ -26,8 +27,8 @@ if (process.versions.electron) {
   const given = process.argv.slice(2).find((arg) => /^https?:/.test(arg))
   let server
   if (!given) {
-    const { createServer } = await import("vite")
-    server = await createServer({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] } } })
+    const { uiVite } = await import("./lib/ui-vite.mjs")
+    server = await uiVite({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] } } })
     await server.listen()
   }
   const env = { ...process.env, MAKO_ORCH_UI_ROOT: root, MAKO_ORCH_UI_URL: given ?? server.resolvedUrls.local[0], MAKO_ORCH_UI_BENCH: process.argv.includes("--bench") ? "1" : "" }
@@ -110,12 +111,25 @@ async function check() {
   await evaluate("import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })")
   await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the Apex's pips and asking Fins in the rail")
 
-  // The rail lists the Apex once, and of its Fins only those that need the person, under it.
-  const children = await evaluate("window.apexScene.children().map((agent) => agent.title)")
+  // The rail lists a Fin only under its Apex, never as a Thread of its own (`listedAsThread`). Opened, the Apex hangs its
+  // open Fins (#1444): those that need the person first, then the rest, six at most and the others as "N more"; an
+  // ended Fin isn't listed, the Apex's line counts it.
+  const children = await evaluate("window.apexScene.children().map((agent) => ({ title: agent.title, ended: agent.state.kind === 'ended' || agent.child?.state?.kind === 'ended' }))")
   assert.equal(children.length, 12)
-  const nested = await evaluate(`(() => { const rail = document.querySelector('.thread-jump-scope').cloneNode(true); const asking = [...rail.querySelectorAll('[data-asking-fin]')].map((node) => node.querySelector('[data-asking-title]').textContent); rail.querySelectorAll('[data-asking-fin]').forEach((node) => node.remove()); return { text: rail.innerText, asking } })()`)
-  assert.deepEqual(nested.asking.sort(), ["Quiet-hours push wording", "Sheet motion on iPad"], "the Fins that need the person hang under the Apex")
-  for (const title of children) assert.ok(!nested.text.includes(title), `the rail lists no other Fin: ${title}`)
+  const ended = children.filter((child) => child.ended).map((child) => child.title)
+  assert.deepEqual(ended.sort(), ["Pull to refresh", "Thread list swipe"], "the scene's two finished Fins")
+  const nested = await evaluate(`(() => {
+    const rail = document.querySelector('.thread-jump-scope').cloneNode(true)
+    const hung = [...rail.querySelectorAll('[data-hung-fins] [data-fin-row]')].map((node) => ({ title: node.querySelector('[data-asking-title]').textContent, asks: node.hasAttribute('data-asking-fin') }))
+    const more = Number(rail.querySelector('[data-hung-fins] [data-fins-more]')?.dataset.finsMore ?? 0)
+    rail.querySelectorAll('[data-hung-fins]').forEach((node) => node.remove())
+    return { text: rail.innerText, hung, more }
+  })()`)
+  assert.deepEqual(nested.hung.slice(0, 2).map((row) => row.title).sort(), ["Quiet-hours push wording", "Sheet motion on iPad"], "the Fins that need the person hang first")
+  assert.deepEqual(nested.hung.map((row) => row.asks), [true, true, false, false, false, false], "six hang, the two that ask marked so")
+  assert.equal(nested.more, 12 - ended.length - 6, "the rest of the open Fins wait behind N more")
+  for (const title of ended) assert.ok(!nested.hung.some((row) => row.title === title), `an ended Fin doesn't hang: ${title}`)
+  for (const { title } of children) assert.ok(!nested.text.includes(title), `no Fin is a row of its own: ${title}`)
   // The calm rail: one Apex row, its Fins counted in its tip (`data-fin-counts`), the pips being the Overview's.
   assert.equal(await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-apex-row]')].length"), 1, "one Apex row")
   const label = await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').dataset.finCounts")
@@ -124,13 +138,13 @@ async function check() {
   await both("rail")
 
   // Recent (the filter menu's choice) and search list no other either; the Apex is there in each.
-  for (const [scope, heading] of [["recent", "Recent"], ["project", "Projects"]]) {
+  for (const [scope, heading] of [["recent", "Recent"], ["project", "By project"]]) {
     await evaluate(`import('/src/state/prefs.ts').then(({setPref}) => setPref('railGrouping', ${JSON.stringify(scope)}))`)
     await until(`document.querySelector('[data-rail-threads-heading]')?.textContent === ${JSON.stringify(heading)}`, `the rail's ${heading}`)
     await settle()
-    const listed = await evaluate("(() => { const rail = document.querySelector('.thread-jump-scope').cloneNode(true); rail.querySelectorAll('[data-asking-fin]').forEach((node) => node.remove()); return rail.innerText })()")
+    const listed = await evaluate("(() => { const rail = document.querySelector('.thread-jump-scope').cloneNode(true); rail.querySelectorAll('[data-hung-fins]').forEach((node) => node.remove()); return rail.innerText })()")
     assert.match(listed, /Mobile polish/, `${scope} lists the Apex`)
-    for (const title of children) assert.ok(!listed.includes(title), `${scope} lists no Fin but those under the Apex: ${title}`)
+    for (const { title } of children) assert.ok(!listed.includes(title), `${scope} lists no Fin but those under the Apex: ${title}`)
   }
   await evaluate("window.dispatchEvent(new CustomEvent('mako:search-threads')); true")
   await until("Boolean(document.querySelector('[aria-label=\"Search every thread\"]'))", "the rail's search")
@@ -241,8 +255,10 @@ async function check() {
   console.log("PANEL", JSON.stringify(panel))
   assert.match(panel.heading, /12 Fins · 2 need you · 5 working · 2 queued · 1 idle · 2 done/)
   assert.match(panel.heading, /Stop all/)
-  // The Overview's sections, each only while it holds something: the queued and the idle wait, and the finished are listed.
-  assert.deepEqual(panel.groups, ["Needs you 2", "Working 5", "Waiting 3", "Done 2"])
+  // The Overview's Fins by group, each only while it holds something: the queued and the idle wait, and the finished are
+  // listed. Then the Apex's plan, shown with nothing open in it so it can be written, and its rules (#1204), whose
+  // headings are sections of the same kind.
+  assert.deepEqual(panel.groups, ["Needs you 2", "Working 5", "Waiting 3", "Done 2", "Plan 0", "Rules 2"])
   assert.deepEqual(
     await evaluate("['waiting', 'done'].map((section) => document.querySelectorAll('[data-apex-fins] [data-overview-section=' + section + '] [data-child-row]').length)"),
     [3, 2],
@@ -357,7 +373,7 @@ async function check() {
   // The calm list: the Apex is one row, its Fins that need the person hung under it (folded), its counts its own.
   const list = await evaluate(`(() => { const rows = document.querySelector('[data-list]').cloneNode(true); const asking = [...rows.querySelectorAll('[data-asking-fin]')].map((node) => node.querySelector('[data-asking-title]').textContent); rows.querySelectorAll('[data-fin-row]').forEach((node) => node.remove()); return { text: rows.innerText, asking, apexRows: document.querySelectorAll('[data-thread][data-apex-row]').length, label: document.querySelector('[data-thread][data-apex-row]').dataset.finCounts } })()`)
   assert.deepEqual(list.asking.sort(), ["Quiet-hours push wording", "Sheet motion on iPad"], "the phone lists the Fins that need the person, each a row")
-  for (const title of children) assert.ok(!list.text.includes(title), `the phone's list lists no other Fin (${title})`)
+  for (const { title } of children) assert.ok(!list.text.includes(title), `the phone's list lists no other Fin (${title})`)
   assert.equal(list.apexRows, 1, "the Apex is one row")
   assert.equal(list.label, "12 Fins: 2 need you · 5 working · 2 queued · 1 idle · 2 done")
   await both("phone-list")

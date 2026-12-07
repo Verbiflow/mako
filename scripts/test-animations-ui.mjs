@@ -154,22 +154,42 @@ async function check() {
   }
   /**
    * The sweeps `selector` finds (`.shimmer-text`), each as its clock moves it (`visible-animation.ts`): its gate, and how many
-   * places its crest (`--shimmer-at`) took over 1.3 s, more than one cycle's rest. Waits for the gate to say `state` on
-   * every one first.
+   * places its crest (`--shimmer-at`) took. Waits for the gate to say `state` on every one first and, to be running, for
+   * the clock to have placed each one's crest: the gate is set at once, but the clock (`shimmer-sweep.ts`) is imported
+   * with the first label that sweeps, and a cold dev server on the runner took longer than a sample to serve it.
+   * The places are the clock's own writes, heard as they're made, not read once a frame: a loaded runner drew few
+   * frames a second, and a crest read at three of them took three places in 1.3 s though its clock moved it nine
+   * times a second. A resting one is heard for 1.3 s, more than one cycle's rest; a running one until it has taken four
+   * places, or 5 s.
    */
   const readSweeps = async (selector, state) => {
     await until(`(() => {
       const elements = [...document.querySelectorAll(${JSON.stringify(selector)})]
-      return elements.length > 0 && elements.every((element) => getComputedStyle(element).getPropertyValue('--visible-animation-state').trim() === ${JSON.stringify(state)})
+      return elements.length > 0 && elements.every((element) => getComputedStyle(element).getPropertyValue('--visible-animation-state').trim() === ${JSON.stringify(state)}
+        && (${JSON.stringify(state)} !== 'running' || element.style.getPropertyValue('--shimmer-at') !== ''))
     })()`, `${selector} ready to be ${state}`)
     return evaluate(`(async () => {
       const elements = [...document.querySelectorAll(${JSON.stringify(selector)})]
-      const seen = elements.map(() => new Set())
-      for (const end = performance.now() + 1300; performance.now() < end; ) {
-        elements.forEach((element, index) => seen[index].add(element.style.getPropertyValue('--shimmer-at')))
-        await new Promise((done) => requestAnimationFrame(done))
-      }
-      const marks = elements.map((element, index) => ({ text: element.textContent.trim().slice(0, 60), gate: getComputedStyle(element).getPropertyValue('--visible-animation-state').trim(), places: seen[index].size, animation: getComputedStyle(element).animationName, clip: getComputedStyle(element).backgroundClip.split(',')[0].trim() }))
+      const seen = elements.map((element) => new Set([element.style.getPropertyValue('--shimmer-at')]))
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          const index = elements.indexOf(record.target)
+          if (index >= 0) seen[index].add(record.target.style.getPropertyValue('--shimmer-at'))
+        }
+      })
+      for (const element of elements) observer.observe(element, { attributes: true, attributeFilter: ['style'] })
+      const started = performance.now()
+      // What the page drew meanwhile, for the evidence: its frames, and its longest wait between two.
+      let frames = 0, last = started, longest = 0
+      const counting = () => { const at = performance.now(); frames += 1; longest = Math.max(longest, at - last); last = at; if (!stopped) requestAnimationFrame(counting) }
+      let stopped = false
+      requestAnimationFrame(counting)
+      const enough = () => ${JSON.stringify(state)} === 'running' ? seen.every((places) => places.size > 3) || performance.now() - started > 5000 : performance.now() - started > 1300
+      while (!enough()) await new Promise((done) => setTimeout(done, 50))
+      observer.disconnect()
+      stopped = true
+      const heard = Math.round(performance.now() - started)
+      const marks = elements.map((element, index) => ({ text: element.textContent.trim().slice(0, 60), gate: getComputedStyle(element).getPropertyValue('--visible-animation-state').trim(), places: seen[index].size, heard, frames, longestFrameMs: Math.round(longest), animation: getComputedStyle(element).animationName, clip: getComputedStyle(element).backgroundClip.split(',')[0].trim() }))
       ;(window.animationSamples ??= []).push({ selector: ${JSON.stringify(selector)}, expected: ${JSON.stringify(state)}, marks })
       return marks
     })()`)
@@ -180,13 +200,13 @@ async function check() {
       assert.equal(mark.gate, "running", `${what} "${mark.text}" is on its gate`)
       assert.equal(mark.animation, "none", `${what} "${mark.text}" is no CSS animation, which restyles every frame`)
       assert.equal(mark.clip, "text", `${what} "${mark.text}" draws its sweep through its words`)
-      assert.ok(mark.places > 3, `${what} "${mark.text}" moved its crest (${mark.places} places in 1.3 s)`)
+      assert.ok(mark.places > 3, `${what} "${mark.text}" moved its crest (${mark.places} places in ${mark.heard} ms)`)
     }
   }
   const stillSweeps = (marks, what) => {
     for (const mark of marks) {
       assert.equal(mark.gate, "paused", `${what} "${mark.text}" rests`)
-      assert.equal(mark.places, 1, `${what} "${mark.text}" holds its crest while it rests`)
+      assert.equal(mark.places, 1, `${what} "${mark.text}" holds its crest while it rests (${mark.places} places in ${mark.heard} ms)`)
     }
   }
   /** Distinct pictures of the element `selector` finds, over `count` frames 150 ms apart. */
