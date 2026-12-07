@@ -3372,7 +3372,10 @@ phone, or a Mac whose helper is gone: `covered: null`), the gate falls
 back to a stand-in: two minutes with neither focus nor a pointer, key or
 wheel in the window, the marks stand on a still frame, and the first focus
 or pointer over it moves them again. Clocks that age labels keep running in
-a covered window; only motion rests. `npm run test:window-cover` covers a
+a covered window; only motion rests. A loading bar's glint (`Skeleton`,
+`.skeleton::after`) is on the same gate as the spinners, so a placeholder
+left on screen in a hidden window draws nothing either; `test:animations-ui`
+holds it. `npm run test:window-cover` covers a
 window with another app's of its exact bounds and holds what the page hears.
 
 Four rules hold this together, and each has a specific failure it prevents:
@@ -3630,7 +3633,11 @@ list says so with Close. A pane with nothing to show says so with Close
 workbench, a composer above its pane's bottom, a pane showing nothing) the desk
 logs `Stage layout off` once with the window's, workbench's and each pane's size
 and what each shows (`stage-layout-watch.ts`), carried to the host's log as
-row-check's warnings are. `test:stage-panes-ui` holds both.
+row-check's warnings are. It reads the layout only when a box it measures
+changes size or a pane or a box around a composer comes or goes (a
+`ResizeObserver` and a non-subtree `MutationObserver`, which no streamed word
+reaches), and once more 3 s after finding it off; a settled stage wakes it for
+nothing. `test:stage-panes-ui` holds both.
 
 The stage's surfaces — Changes, Files, Terminal, Control, Agents —
 are all registered through `registerSurface` on exactly the same footing as
@@ -4928,8 +4935,9 @@ and hidden, the heap over five rounds of switching, and (`--phases bundle`)
 where the start set's bytes are. `npm run test:desk-performance` (`--check`, a
 Mac CI suite) holds counts, never times, to the budgets at the top of the
 script: components per streamed batch, per key and per switch and at start,
-commits per key, a hidden window's wakes, and the restyles of a working Apex.
-Raise a budget only with the measured reason in its comment. The December 2026 numbers and what each
+commits per key, a settled desk's wakes shown and a hidden window's, and the
+restyles of a working Apex. Raise a budget only with the measured reason in its
+comment. The December 2026 numbers and what each
 fix moved are in `docs/public-audits/2026-12-06/desk-performance-2026-12.md`. Detached DOM
 nodes are read once, at the end: DevTools keeps every node it is handed, so
 asking each round looked like a leak. The desk's first render is a

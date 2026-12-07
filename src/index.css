@@ -1109,6 +1109,9 @@ diffs-container {
     transform: translateX(-100%);
     animation: mako-skeleton-glint 2.2s cubic-bezier(0.45, 0, 0.3, 1) infinite;
     animation-delay: calc(140ms + var(--skeleton-row) * 80ms);
+    /* On the gate its bar carries (`Skeleton`): it rests off screen and in a window nobody can see. */
+    animation-play-state: var(--visible-animation-state, running);
+    will-change: var(--visible-animation-will-change, auto);
   }
 
   /*

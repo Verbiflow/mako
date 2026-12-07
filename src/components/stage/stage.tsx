@@ -47,7 +47,7 @@ import { Action, Blank } from "@/components/ui/kit"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { ChildBreadcrumb } from "@/components/stage/child-view"
 import { SideRail } from "@/components/stage/side-rail"
-import { useStageLayoutWatch } from "@/components/stage/stage-layout-watch"
+import { useStageLayoutWatch } from "@/components/stage/use-stage-layout-watch"
 import type { TabStage } from "@/state/stage"
 
 /** Identity-stable fallback so the selector never allocates per render. */
