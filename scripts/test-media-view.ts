@@ -3,8 +3,8 @@ import type { Element, Root } from "hast"
 import { unified } from "unified"
 import { visit } from "unist-util-visit"
 import { parseProse } from "../src/lib/parsed-markdown"
-import { plainMediaPaths } from "../src/lib/file-citations"
-import { inlineFileLinks, inlineFileSpellings } from "../src/lib/inline-file-links"
+import { markdownFileTarget, plainMediaPaths } from "../src/lib/file-citations"
+import { inlineFileLinks, inlineFileSpellings, pageLink, withPageQuery } from "../src/lib/inline-file-links"
 import { rehypeAssetGroups } from "../src/lib/markdown-asset-groups"
 import { VideoPlayback, type PlaybackDocument, type PlayableVideo } from "../src/lib/video-playback"
 import { MEDIA_GRID_TILES, mediaBox, mediaGridColumns, mediaRows, naturalSize, tileAspect, visualAsset } from "../src/components/viewer/media-tile-layout"
@@ -41,6 +41,19 @@ assert.deepEqual(inlineFileSpellings(firstParagraph("Made `home.png` and `notes.
 ])
 assert.deepEqual(inlineFileLinks(firstParagraph("Made `home.png` and `/tmp/flow.mp4`.")), ["/tmp/flow.mp4"], "bare names wait on the host")
 assert.deepEqual(inlineFileSpellings(firstParagraph("Edited `utils.ts`.")), [], "a bare source file stays a link")
+
+// A page's link keeps what it asks of the page, apart from the page's name: the page is read without it, shown with it.
+assert.deepEqual(markdownFileTarget("file:///work/walk/objview.html?f=chair.glb&webgl=1"), { path: "/work/walk/objview.html", line: undefined, endLine: undefined, query: "?f=chair.glb&webgl=1" })
+assert.deepEqual(markdownFileTarget("walk/viewer.html?model=chair.json#top"), { path: "walk/viewer.html", line: undefined, endLine: undefined, anchor: "top", query: "?model=chair.json" })
+assert.equal(markdownFileTarget("file:///work/shots/home.png?v=2")?.query, undefined, "only a page's link carries a query")
+assert.deepEqual(inlineFileSpellings(firstParagraph("See [a](walk/viewer.html?id=1) and [b](walk/viewer.html?id=2).")), [
+  { spelling: "walk/viewer.html", bare: false, query: "?id=1" },
+  { spelling: "walk/viewer.html", bare: false, query: "?id=2" },
+], "one page asked two things is two pages")
+assert.deepEqual(pageLink("walk/viewer.html?id=1"), { path: "walk/viewer.html", query: "?id=1" })
+assert.deepEqual(pageLink("shots/odd?name.png"), { path: "shots/odd?name.png" }, "a picture's `?` is its name's")
+assert.equal(withPageQuery("mako-app://desk/__mako_file/asset/p/s/viewer.html?client=c1", "?id=1"), "mako-app://desk/__mako_file/asset/p/s/viewer.html?id=1&client=c1")
+assert.equal(withPageQuery("https://files.example/file/asset/p/s/viewer.html", "?id=1"), "https://files.example/file/asset/p/s/viewer.html?id=1")
 
 // One list item's files are found as a paragraph's are.
 const item = elements(parseProse("- Home: /tmp/shots/home.png\n- Flow: `./out/flow.mp4`"), "li")

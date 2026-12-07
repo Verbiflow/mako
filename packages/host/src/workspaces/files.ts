@@ -279,7 +279,7 @@ export class WorkspaceFiles {
         truncated: info.size > FILE_VIEW_LIMIT,
         artifactPreview,
         // A page is shown by URL, so it loads the styles, scripts and pictures beside it.
-        ...(page && { mimeType, previewUrl: filePreviewUrl(absolute, identity, { folder: true }) }),
+        ...(page && { mimeType, previewUrl: filePreviewUrl(absolute, identity, { folder: true, root: await this.rootOf(absolute, options?.dataDir) }) }),
       }
     } finally {
       if (!held) await handle.close()
@@ -288,14 +288,19 @@ export class WorkspaceFiles {
 
   /** Whether `absolute` sits in the folders this conversation works in: its checkout, its folder, or its Thread's data folder. */
   private async inside(absolute: string, dataDir?: ConversationDataDir): Promise<boolean> {
-    const roots = [this.cwdValue, await this.git.root().catch(() => null), await dataDir?.()].flat()
+    return (await this.rootOf(absolute, dataDir)) !== undefined
+  }
+
+  /** Which of the folders this conversation works in holds `absolute`, as its real path: the widest, its checkout first. */
+  private async rootOf(absolute: string, dataDir?: ConversationDataDir): Promise<string | undefined> {
+    const roots = [await this.git.root().catch(() => null), this.cwdValue, await dataDir?.()].flat()
     const real = await realpath(absolute).catch(() => absolute)
     for (const root of roots) {
       if (!root) continue
       const folder = await realpath(resolve(root)).catch(() => resolve(root))
-      if (real === folder || real.startsWith(folder + sep)) return true
+      if (real === folder || real.startsWith(folder + sep)) return folder
     }
-    return false
+    return undefined
   }
 
   private async dimensions(absolute: string, prefix: Buffer, size: number, mimeType: string | undefined, held?: FileHandle) {

@@ -3,6 +3,7 @@ import { AssetPreviewCollection } from "@/components/viewer/asset-preview-collec
 import type { MediaSize } from "@/components/viewer/media-tile-layout"
 import { TranscriptAttachment } from "./attachment"
 import { InlineFilePreview } from "./file-preview"
+import { pageLink } from "@/lib/inline-file-links"
 
 /**
  * Native blocks share the same collection as file links, regardless of
@@ -21,8 +22,9 @@ export function TranscriptAttachments({ attachments, captions, sizes, caption, o
   return below ? <figure className="m-0 flex flex-col gap-2">{collection}{below}</figure> : collection
 }
 
-/** A paragraph/list item remains a local group, including in the middle of a reply. */
+/** A paragraph/list item remains a local group, including in the middle of a reply. A page's path may carry its link's query (`pageLink`). */
 export function FilePreviewCollection({ paths }: { paths: string[] }) {
-  if (paths.length === 1) return <InlineFilePreview path={paths[0]} name={paths[0].split("/").at(-1) ?? paths[0]} purpose="preview" />
-  return <AssetPreviewCollection items={paths.map(path => ({ id: path, name: path.split("/").at(-1) ?? path, path }))} render={item => <InlineFilePreview path={item.path} name={item.name} initiallyOpen purpose="preview" />} />
+  const named = (path: string) => pageLink(path).path.split("/").at(-1) ?? path
+  if (paths.length === 1) return <InlineFilePreview path={paths[0]} name={named(paths[0])} purpose="preview" />
+  return <AssetPreviewCollection items={paths.map(path => ({ id: path, name: named(path), path }))} render={item => <InlineFilePreview path={item.path} name={item.name} initiallyOpen purpose="preview" />} />
 }

@@ -114,9 +114,10 @@ export function useFileReference(source: FileReferenceSource, spelling: string |
  * file at its path now, a spelling the host can't check as written, and
  * nothing for a spelling with no file or a tie. Undefined while asking, so
  * previews appear once instead of one by one. A `bare` name (`shot.png`)
- * previews only as a file the Thread touched: never unchecked.
+ * previews only as a file the Thread touched: never unchecked. `queries`,
+ * by index: what each page's link asked of it, kept on its path.
  */
-export function useResolvedPaths(source: FileReferenceSource, spellings: readonly string[], bare?: ReadonlySet<string>): string[] | undefined {
+export function useResolvedPaths(source: FileReferenceSource, spellings: readonly string[], bare?: ReadonlySet<string>, queries?: readonly (string | undefined)[]): string[] | undefined {
   const keys = spellings.map((spelling) => keyOf(source, spelling))
   const signature = useSyncExternalStore(
     (listener) => {
@@ -138,8 +139,8 @@ export function useResolvedPaths(source: FileReferenceSource, spellings: readonl
         if (!entry) return ASKING
         if (bare?.has(spelling)) {
           if (entry.answer?.kind === "file" && entry.answer.file.touch) paths.push(entry.answer.file.path)
-        } else if (entry.answer === null) paths.push(spelling)
-        else if (entry.answer.kind === "file") paths.push(entry.answer.file.path)
+        } else if (entry.answer === null) paths.push(spelling + (queries?.[i] ?? ""))
+        else if (entry.answer.kind === "file") paths.push(entry.answer.file.path + (queries?.[i] ?? ""))
       }
       return paths.join("\u0000")
     },

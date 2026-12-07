@@ -15,6 +15,7 @@ import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
 import { useTranscriptSource } from "./source-context"
 import { InlineMedia } from "./inline-media"
 import { InlinePage } from "./inline-page"
+import { pageLink, withPageQuery } from "@/lib/inline-file-links"
 import type { MediaSize } from "@/components/viewer/media-tile-layout"
 
 const RichFilePreview = lazy(
@@ -27,10 +28,12 @@ const RichFilePreview = lazy(
  * and opens in the enclosing gallery; a page served by URL draws as the
  * page (`InlinePage`); anything else is a card that expands.
  * `purpose: "preview"`: the transcript shows it unasked, so a file outside
- * the Thread's folders that isn't media, a page or a PDF stays a link.
+ * the Thread's folders that isn't media, a page or a PDF stays a link. A
+ * page's `path` may carry what its link asked of it (`objview.html?f=chair.glb`):
+ * the page is read without it and shown with it, inline and full screen.
  */
 export function InlineFilePreview({
-  path,
+  path: spelled,
   name,
   mimeType,
   initiallyOpen = false,
@@ -51,6 +54,7 @@ export function InlineFilePreview({
   /** A picture's pixels, known before it is read: its place is held at its shape. */
   size?: MediaSize
 }) {
+  const { path, query } = useMemo(() => pageLink(spelled), [spelled])
   const context = useTranscriptSource()
   const tile = useContext(MediaTileContext)
   const [requested, setRequested] = useState(false)
@@ -191,24 +195,26 @@ export function InlineFilePreview({
         {file && !collection && !openInGallery ? <ExpandedFilePreview file={file} name={name} mode={mode} open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>("button") ?? null} /> : null}
       </PreviewRecoveryContext>
     )
-  // A page by URL, or one about to be read from a path: the page itself, never a card first.
-  if (format === "html" && (file ? Boolean(file.previewUrl && !file.previewUrl.startsWith("data:")) : !resolvedFile))
+  // A page by URL, or one about to be read from a path: the page itself, never a card first, asked what its link asked.
+  if (format === "html" && (file ? Boolean(file.previewUrl && !file.previewUrl.startsWith("data:")) : !resolvedFile)) {
+    const page = file?.previewUrl && query ? { ...file, previewUrl: withPageQuery(file.previewUrl, query) } : file
     return (
       <>
         <InlinePage
           hostRef={host}
-          path={path}
+          path={spelled}
           name={name}
-          file={file}
+          file={page}
           error={result?.error}
           openPath={openPath}
           onExpand={() => changeEnlarged(true)}
           onOpen={() => void viewer.open(path, undefined, context.threadPath, context.liveId)}
           onRetry={() => setAttempt(attempt + 1)}
         />
-        {file && !collection ? <ExpandedFilePreview file={file} name={name} mode="preview" open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>('button[title="Full screen"]') ?? null} /> : null}
+        {page && !collection ? <ExpandedFilePreview file={page} name={name} mode="preview" open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>('button[title="Full screen"]') ?? null} /> : null}
       </>
     )
+  }
   if (file?.withheld)
     return (
       <div ref={host} data-inline-file-preview={path} className="not-prose my-2 flex min-w-0 items-center gap-2 text-ui">
