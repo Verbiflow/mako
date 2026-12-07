@@ -732,6 +732,16 @@ try {
     assert.equal("account" in StartOptions.parse(ArgsSchema.parse(unpinned?.args)[2]), false, "an unpinned one names none")
   }
 
+  // Each session goes with the span of its harness's versions this Mako proved read each other's sessions, so a
+  // machine on an older Mako, which never measured the build that wrote it, opens it natively (`learnSpan`).
+  {
+    const spanned = setup("spanned", { make: (base) => ({ ...base, interchangeable: (harness) => (harness === "codex" ? { from: "0.150.0", through: "0.180.0" } : undefined) }) })
+    assert.equal((await spanned.moves.move(spanned.conversation, move(), { why: "asked" })).kind, "moved")
+    const Arrival = z.object({ sessions: z.array(z.object({ interchangeable: z.unknown().optional() }).loose()) }).loose()
+    const arrive = spanned.gateway.calls.find((call) => call.channel === "mako:move-arrive")
+    assert.deepEqual(Arrival.parse(ArgsSchema.parse(arrive?.args)[0]).sessions.map((session) => session.interchangeable), [{ from: "0.150.0", through: "0.180.0" }], "the arrival names the span")
+  }
+
   // A turn wait the Thread's agent armed ends with the move, and its agent hears so there: named among what the handoff
   // stopped when its turn goes on there, else as one message of its own, under the move's id, sent once.
   {

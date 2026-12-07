@@ -2158,6 +2158,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ready: { take: (thread, folder, repository) => readinessOnce?.take(thread, folder, repository) ?? Promise.resolve(undefined) },
     carried: async (folder, why) => void (await carriedFiles?.sync(folder, why)),
     harnesses: harnessCheck,
+    interchangeable: (harness) => harnesses.updates.restoreRuntime(harness).interchangeable,
   })
   late.cloudMoves = cloudMoves || undefined
   /** What this Mac last kept in the account of each Thread (`CloudCheckpoints`). */
@@ -3535,6 +3536,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     receive: (link, sessions, installed) => catalog.receiveRecords(link, sessions, installed, { keepOutdated: true }),
     stage: (link, sessions) => catalog.stageRecords(link, sessions),
     installed: (harness) => installedReading(harnesses.updates.restoreRuntime(harness)),
+    learnSpan: (harness, span) => harnesses.updates.learnSpan(harness, span),
     open: async (session) => {
       // Settled as every start's are: the harness's catalog fills what the device's settings leave out.
       const tuning = await harnesses.profiles.resolveLaunch(session.harness, session.folder, session.tuning)
@@ -3597,6 +3599,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         receive: (records, sessions, installed) => catalog.receiveRecords(records, sessions, installed, { keepOutdated: true }),
         stage: (records, sessions) => catalog.stageRecords(records, sessions),
         installed: (harness) => installedReading(harnesses.updates.restoreRuntime(harness)),
+        learnSpan: (harness, span) => harnesses.updates.learnSpan(harness, span),
         open: async (session) => {
           const tuning = await harnesses.profiles.resolveLaunch(session.harness, session.folder, session.tuning)
           await live.start(session.harness, session.folder, {
