@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import type { SessionWriters } from "@mako/sessions/record-writers"
 import type { CloudHarnesses } from "@mako/host/contracts/cloud-harnesses"
 import type { HarnessUpdates } from "@mako/host/contracts/harness-updates"
-import { HarnessCheck, weighHarnesses, type HarnessCheckOptions } from "@mako/host/conversations/harness-check"
+import { HarnessCheck, harnessSkew, skewText, weighHarnesses, type HarnessCheckOptions } from "@mako/host/conversations/harness-check"
 import type { InstalledRuntime } from "@mako/host/conversations/kept-resume"
 import { behindWords } from "@/lib/harness-check"
 
@@ -174,6 +174,29 @@ const options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates"> = 
   assert.deepEqual(await signedOut.check([{ harness: "codex" }]), { kind: "unknown", reason: "This Mac isn't signed in to Mako Cloud." })
 }
 
+// A skew said by name, once per image: pinned builds are the same on the Mac and in the cloud, so a harness whose build
+// here isn't the image's is an image built from another Mako (OpenCode 2.4.5 here and 2.4.4 in the cloud, 2026-12-06).
+// Only harnesses a Thread moves on, and only where both versions are known; the check answers as it did without it.
+{
+  const said: Array<{ image: string; skew: string }> = []
+  const check = new HarnessCheck({
+    ...options,
+    reread: async () => {},
+    label: (harness) => harness,
+    account: () => ({ cloudHarnesses: async () => cloud }),
+    skewed: (skew, there) => void said.push({ image: there.image, skew: skewText(skew) }),
+  })
+  const without = new HarnessCheck({ ...options, reread: async () => {}, label: (harness) => harness, account: () => ({ cloudHarnesses: async () => cloud }) })
+  const sessions = [{ harness: "codex", path: "/codex/new.jsonl" }, { harness: "claude" }, { harness: "cursor" }]
+  assert.deepEqual(await check.check(sessions), await without.check(sessions), "saying it changes nothing the check answers")
+  assert.deepEqual(said, [{ image: cloud.image, skew: "codex 0.159.3 here, 0.164.0 in the cloud" }], "Claude's build is the cloud's; Cursor's here is unknown")
+  await check.check([{ harness: "codex" }])
+  assert.equal(said.length, 1, "said once for the image")
+  await check.check([{ harness: "grok" }, { harness: "opencode" }])
+  assert.deepEqual(said.slice(1), [{ image: cloud.image, skew: "grok 1.0.46 here, 1.0.70 in the cloud; opencode 2.0.1 here, 2.1.4 in the cloud" }], "each harness as a Thread moves on it")
+  assert.deepEqual(harnessSkew(cloud, ["claude", "devin"], (harness) => ({ version: harness === "devin" ? "3000.11.205" : "2.1.310", offer: { kind: "manual" } })), [], "the same builds: no skew")
+}
+
 // The window's words for what's behind: one harness named with the version its update installs, several listed, and
 // what to do for each Mako can't update.
 {
@@ -201,4 +224,4 @@ const options: Pick<HarnessCheckOptions, "writers" | "installed" | "updates"> = 
   assert.equal(behindWords([{ harness: "devin", here: "3000.10.23", cloud: "3000.11.205", offer: { kind: "owner", owner: "Devin" } }], label, "back").update, undefined, "nothing for Mako to update: no update choice")
 }
 
-console.log("PASS: a Thread's harnesses weighed against the cloud's: a Session written here newer than the cloud's moves all the same, to go on there from Mako's transcript; each harness here older than the cloud's named with the offer that reaches it (Mako's update, a newer Mako, or its app); nothing blocked by what's unknown; the cloud asked once and held, and asked again behind what it said last")
+console.log("PASS: a Thread's harnesses weighed against the cloud's: a build here that isn't the cloud's said by name, once per image; a Session written here newer than the cloud's moves all the same, to go on there from Mako's transcript; each harness here older than the cloud's named with the offer that reaches it (Mako's update, a newer Mako, or its app); nothing blocked by what's unknown; the cloud asked once and held, and asked again behind what it said last")
