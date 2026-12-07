@@ -40,7 +40,6 @@ import { receiveControlActivity } from "@/state/control-preview"
 import { hostConnectionStore, hostDisconnected } from "@/state/host-connection"
 import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
-import { bootMachine } from "@mako/host/contracts/desktop-boot"
 import type { ProcessPlatform } from "@mako/host/contracts/platform"
 import { hostSaidPlatform } from "@mako/protocol/computer-words"
 import { admitProfile, admitRuntimeUpdates, providers } from "@/state/providers"
@@ -854,7 +853,8 @@ function adoptBoot(boot: BootPayload) {
     models: boot.models,
     capabilities: active.capabilities,
     platform: boot.platform,
-    ...bootMachine(boot),
+    machine: boot.machine ?? UNSTATED_MACHINE_OFFER,
+    sourceRoot: boot.sourceRoot,
   })
   hostConnectionStore.set({ kind: "connected" })
   void actions.refreshGit()
