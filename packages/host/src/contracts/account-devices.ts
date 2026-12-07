@@ -209,10 +209,11 @@ export const MACHINE_IMAGE = "mako-device"
  * The same in a container of the host's image, its data on a volume so a new container is the same device: it joins on
  * its first start, then runs. Where the window doesn't know the cloud, the line passes the shell's own
  * `MAKO_CLOUD_URL` on, for the person to set: every line here runs as it's written, so none holds a placeholder a
- * shell would read as something else.
+ * shell would read as something else. It lets the container make the user namespaces that Codex's sandbox (bubblewrap)
+ * and Chromium's need, which Docker's default seccomp and AppArmor profiles refuse (docs/linux-device.md).
  */
 export function containerCommand(cloud: string | undefined): string {
-  return `docker run -d --init --name ${MACHINE_IMAGE} -v ${MACHINE_IMAGE}:/data \\\n  -e MAKO_CLOUD_URL=${cloud ? cloudAddress(cloud) : '"$MAKO_CLOUD_URL"'} ${MACHINE_IMAGE}`
+  return `docker run -d --init --name ${MACHINE_IMAGE} -v ${MACHINE_IMAGE}:/data \\\n  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \\\n  -e MAKO_CLOUD_URL=${cloud ? cloudAddress(cloud) : '"$MAKO_CLOUD_URL"'} ${MACHINE_IMAGE}`
 }
 
 /**

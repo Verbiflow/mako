@@ -27,6 +27,8 @@ export type { MachineSetup, MachineSetupFix, MachineSetupInput, MachineSetupProb
  *   gives the image), installed there by `npm ci` for the machine's own system, so its host is the Mac's to the commit;
  * - the join: the machine shows a code, which the person approves on the account's own page, signed in, exactly as
  *   `mako-host join` asks. Nothing here, nor the agent who asked, can approve it;
+ * - bubblewrap, which Codex's sandbox runs commands under, by the machine's package manager where its user is root or
+ *   sudo asks no password (the one thing done as root, and only then);
  * - the host as a systemd user service (or a process where there's no user systemd), and the harnesses asked for,
  *   installed through that host as Settings › Harnesses installs them.
  *
@@ -101,6 +103,8 @@ export interface MachineSetupStopped {
 /*
  * What the machine's script says, each line parsed where it arrives (`machine-setup-script.ts`).
  */
+/** What the machine's sandbox step says: bubblewrap had, installed or missing, whether this user could act as root, and whether it runs. */
+const SandboxSaidSchema = z.lazy(() => z.object({ bubblewrap: z.enum(["had", "installed", "missing"]), root: z.boolean(), works: z.boolean() }))
 const ProbeSchema = z.lazy(() => z.object({ os: z.string(), arch: z.string(), glibc: z.string(), systemd: z.boolean(), build: z.string(), node: z.string(), host: z.string(), user: z.string() }))
 const StartedSchema = z.lazy(() => z.object({ service: z.enum(["systemd", "process"]), linger: z.boolean() }))
 const LeftSchema = z.lazy(() => z.object({ left: z.boolean() }))
@@ -394,6 +398,12 @@ export class MachineSetups {
       const installed = await this.#script(target, ["install", build, MACHINE_NODE.version], { signal })
       if (signal.aborted) return fail("stopped", "Stopped.")
       if (installed.code !== 0) return this.#scriptFailed(installed, target.destination, "Installing Mako's host there stopped", fail)
+      // Bubblewrap for Codex's sandbox, where the machine lets this user install it without a password. Without it
+      // Codex says so itself, with its fix, on the machine's Threads; nothing here holds the setup up for it.
+      const sandbox = await this.#script(target, ["sandbox"], { signal })
+      if (signal.aborted) return fail("stopped", "Stopped.")
+      const bubblewrap = said(sandbox.lines, "MAKO-SANDBOX ", SandboxSaidSchema)
+      this.#deps.log?.("machine setup sandbox", { setup: setup.id, ...(bubblewrap ?? { said: sandbox.stderr.trim().split("\n").at(-1) ?? "nothing" }) })
 
       at = "approve"
       let joined: { id: string; name: string; already: boolean } | undefined
