@@ -3884,7 +3884,11 @@ and nothing after: it keeps its place and what's behind it waits too
 (`keepsLine`). Its words, files and chips go in the composer under a draft of
 their own (`queuedEditKey`), and the draft being written waits under its own
 key exactly as it was (words, files, chips and, from the textarea, the
-caret), so ending the edit is switching back. The edit is kept with the
+caret), so ending the edit is switching back. A caret the composer places a
+frame later (`focusComposerSoon`) belongs to the draft it was placed in, and
+is dropped once the field holds another: the edit's words asked for one at
+their end, and an edit ended before the next frame drew put it in the draft
+brought back. The edit is kept with the
 drafts (`QueuedEditRecord`), so another Thread opened mid-edit, or a reload,
 comes back to it. Enter or ✓ saves it in its place (`edit` carries the files
 the composer sends now), and the queue goes on; ⌘↩ saves it and sends it
