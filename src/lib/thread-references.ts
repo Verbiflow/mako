@@ -4,7 +4,7 @@ import {
   tokenize,
 } from "@/lib/mentions"
 import type { ThreadRef } from "@/lib/types"
-import { threadLabel } from "@/lib/draft-view"
+import { threadLabel } from "@/lib/chip-label"
 import {
   findThreadReference,
   locateTokens,

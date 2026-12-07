@@ -52,6 +52,9 @@ async function checkClipboard() {
     const window = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
     windows.push(window)
     const page = window.webContents
+    // A script that throws in the page names itself, not only "Script failed to execute".
+    const run = page.executeJavaScript.bind(page)
+    page.executeJavaScript = (code) => run(code).catch((error) => { throw new Error(`${error.message}: ${code.slice(0, 240)}`) })
     page.debugger.attach("1.3")
     await navigate(window, new URL(`${host ? "" : "scripts/live-workflow.html"}?preview=clipboard-${windows.length}`, host ?? base).href)
     await until(page, "Boolean(document.querySelector('.composer-input:not([readonly])'))")
@@ -142,10 +145,15 @@ async function checkClipboard() {
     assert.ok(!(await draft(source)).includes(original), "The pasted chip replaces the selected one")
     await preview(source)
     const inDraft = (anchor) => `import('/src/state/drafts.ts').then(({draftsStore}) => (draftsStore.get().drafts.at(-1)?.text ?? '').includes(${JSON.stringify(anchor)}))`
-    source.undo()
+    // ⌘Z and ⇧⌘Z, pressed: the composer answers them from its draft's own history (`draft-history.ts`), since the
+    // field's text set from the draft leaves Chromium's undo with nothing.
+    const historyKey = async (page, modifiers) => {
+      for (const type of ["rawKeyDown", "keyUp"]) await page.debugger.sendCommand("Input.dispatchKeyEvent", {type,key:"z",code:"KeyZ",windowsVirtualKeyCode:90,modifiers})
+    }
+    await historyKey(source, 4)
     await until(source, inDraft(original))
     await preview(source)
-    source.redo()
+    await historyKey(source, 4 | 8)
     await until(source, `${inDraft(original)}.then(found => !found)`)
     await preview(source)
     const copiedText = clipboard.readText()
@@ -154,7 +162,8 @@ async function checkClipboard() {
     await question.executeJavaScript(`import('/src/dev/clipboard-check.tsx').then(({mountClipboardQuestion}) => mountClipboardQuestion(${JSON.stringify(`Question @src/index.css $review @thread:claude:clipboard-test\n${copiedText}`)}))`)
     await until(question, "Boolean(document.querySelector('#clipboard-question [aria-label=\"Copy question\"]'))")
     await click(question, '#clipboard-question [aria-label="Copy question"]')
-    await until(question, "document.querySelector('#clipboard-question [aria-label=\"Copy question\"]').textContent.includes('Copied question')")
+    // Copied, the button says so in its label.
+    await until(question, "Boolean(document.querySelector('#clipboard-question [aria-label=\"Copied question\"]'))")
     const fromQuestion = await createPage()
     await select(fromQuestion)
     await paste(fromQuestion)
@@ -163,11 +172,16 @@ async function checkClipboard() {
     await question.executeJavaScript("(() => {document.activeElement?.blur(); const node=document.querySelector('#clipboard-question .prompt-prose'); const range=document.createRange(); range.selectNodeContents(node); const selection=window.getSelection(); selection.removeAllRanges(); selection.addRange(range);})()")
     question.copy()
     await new Promise(resolve => setTimeout(resolve, 100))
-    assert.match(clipboard.readText(), /@src\/index.css \$review @thread:claude:clipboard-test/, "Selected transcript chips retain their full reference tokens")
+    // The plain text is the message as the agent reads it (markers and a context block, `writeDraft`), which still
+    // names every reference; the rich text brings the chips back as their tokens.
+    const selectedText = clipboard.readText()
+    for (const named of ["src/index.css", "clipboard-test"]) assert.ok(selectedText.includes(named), `Selected transcript text names ${named}: ${selectedText.slice(0, 400)}`)
     const selectedQuestion = await createPage()
     await select(selectedQuestion)
     await paste(selectedQuestion)
     await preview(selectedQuestion)
+    // The skill comes back in its `/` form, as the transcript draws it; `$review` is the same skill.
+    assert.match(await draft(selectedQuestion), /@src\/index.css [$/]review @thread:claude:clipboard-test/, "Selected transcript chips retain their full reference tokens")
     await writeFile(join(root, "question-selection.png"), (await capturedPage(selectedQuestion)).toPNG())
     const plain = await createPage()
     clipboard.writeText(copiedText)
@@ -179,7 +193,8 @@ async function checkClipboard() {
     clipboard.write({text:copiedText,html:copiedHtml})
     await select(missing)
     await paste(missing)
-    await until(missing, "document.querySelector('[aria-label=\"Attachments\"]').textContent.includes('Preview unavailable')")
+    // A tile whose file can't be read says so in its title, beside its name and size (#1889).
+    await until(missing, "[...document.querySelectorAll('[aria-label=\"Attachments\"] [title]')].some(tile => tile.title.includes('Preview unavailable'))")
     console.log("PASS: native screenshots, mixed paste, cross-window clipboard, references, cut/paste, repeated paste, selection replacement, undo/redo, Copy question, transcript selection, plain-text fallback, and unavailable previews")
     const pending = await createPage()
     await pending.executeJavaScript("window.mako.stageFile = name => new Promise(resolve => {window.finishClipboardStage = () => resolve({path:'/clipboard-fixture/pending-'+name,name,size:1})}); void 0")
