@@ -15,7 +15,7 @@ import { UsageMeter } from "../src/components/usage/usage-meter"
 import { MeterBar, WindowBar, WindowResets } from "../src/components/usage/meter-bar"
 import { PoolMeter, SegmentDetail } from "../src/components/usage/pool-meter"
 import { PlanLimitMeters } from "../src/components/settings/usage-limits"
-import { UsageScreen } from "../src/web-client/usage-settings"
+import { UsageFrame, UsageScreen } from "../src/web-client/usage-settings"
 import { phoneUsageAnswer } from "../src/dev/phone-usage-fixture"
 import { poolWindows, refillWords, shortLabel, spanWords, type PoolAccount } from "../src/lib/usage-pool"
 
@@ -358,6 +358,12 @@ assert.match(phone, />24 hours<[^]*>7 days</)
 assert.match(phone, /data-phone-usage-total="true">≈ \$[\d,]+</, "the span's spend, marked as partly estimated")
 assert.match(phone, /data-usage-chart="month"/, "the desk's own chart, from the digests")
 assert.match(phone, />Studio Mac<[^]*>Cloud machines</)
+// The address has the room: the reset's column gives way first, and the name truncates only after it.
+assert.match(phone, /class="max-w-\[calc\(100%-4\.5rem\)\] shrink-0 truncate[^"]*" data-pool-account-name="true">personal@example.com</)
+assert.match(phone, /class="flex min-w-0 flex-\[0_1_7rem\][^"]*" data-pool-account-when="true"/)
+// Under a finger it's a screen of its own, titled Usage, Back to Settings.
+const screen = renderToStaticMarkup(<UsageFrame onBack={() => undefined}><UsageScreen read={{ kind: "none", at: pooledAt }} /></UsageFrame>)
+assert.match(screen, /aria-label="Back to Settings"[^]*<h1[^>]*>Usage<\/h1>/)
 assert.match(renderToStaticMarkup(<UsageScreen read={{ kind: "none", at: pooledAt }} />), /No plan limits read yet/)
 assert.match(renderToStaticMarkup(<UsageScreen read={{ kind: "failed", why: "The account couldn't be reached." }} />), /Usage couldn(&#x27;|')t be read/)
 
