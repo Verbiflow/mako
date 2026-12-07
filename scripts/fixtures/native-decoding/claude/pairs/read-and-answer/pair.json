@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.336"
+    "version": "2.1.337"
   },
   "about": "What do the notes in notes.md say? Reasoning, text, a file read, then the answer.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/43b0002e-4940-4382-a4c7-f42eaa6668ff.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/dd8549aa-54d7-4393-ad1e-483b80bac577.jsonl",
       "known": []
     }
   ]

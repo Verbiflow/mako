@@ -168,6 +168,24 @@ export function claudeStopReason(message: SDKResultMessage): string | undefined 
     (message.stop_reason ? STOPS.get(message.stop_reason) : undefined)
 }
 
+/**
+ * Since 2.1.337 a turn whose auto mode refused calls it couldn't check ends `is_error` with the model's last answer as
+ * its `result` (`permission_denials`' `auto_mode_unchecked`): the turn didn't do all it was asked, so it fails, but
+ * what failed is the refused calls, not the answer. Undefined for every other result.
+ */
+export function claudeUncheckedActions(message: SDKResultMessage): string | undefined {
+  if (!message.is_error) return undefined
+  const unchecked = message.permission_denials.filter((denial) => denial.auto_mode_unchecked !== undefined)
+  if (!unchecked.length) return undefined
+  const tools = [...new Set(unchecked.map((denial) => denial.tool_name))]
+  const named = tools.length === 1 ? tools[0]! : `${tools.slice(0, -1).join(", ")} and ${tools.at(-1)!}`
+  // A check that never runs here refuses the same call again; one that gave no verdict (an outage) may answer later.
+  const why = unchecked.every((denial) => denial.auto_mode_unchecked === "no_check_in_session")
+    ? "its safety check doesn't run in this session"
+    : "its safety check gave no verdict"
+  return `Auto mode didn't run ${named}: ${why}`
+}
+
 const TERMINAL = {
   blocking_limit: "The context window is full",
   rapid_refill_breaker: "The context refilled too fast after compaction",
