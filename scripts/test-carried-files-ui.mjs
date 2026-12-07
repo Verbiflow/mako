@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, pressPoint, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A project's carried files in Mako Cloud, against the production components and the fixture desk signed in with
@@ -107,8 +107,7 @@ async function checkWindow() {
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))
     }
   }
-  const point = (selector) =>
-    evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw new Error('Missing target ' + ${JSON.stringify(selector)}); const r = node.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+  const point = (selector) => pressPoint(page, selector)
   const press = async (selector, button) => {
     const at = await point(selector)
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })

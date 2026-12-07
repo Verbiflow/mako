@@ -274,17 +274,23 @@ try {
 
   {
     // Stop while the helper starts up: it's ended, told nothing, and nothing is said of it.
+    // Stopped once the helper is spawned, not 5 ms after the count began: the count reads the settings file first, and
+    // a stop that came before the spawn tested a stop before the helper starts instead.
     const helper = standIn()
     const shown: KeepAwakeState[] = []
+    let spawned = false
     const awake = new KeepAwake({
       file: join(root, "stopped-starting.json"),
       helper: async () => "/helper",
       working: () => 1,
       changed: (state) => shown.push(state),
-      spawn: () => helper.process,
+      spawn: () => {
+        spawned = true
+        return helper.process
+      },
     })
     const refreshed = awake.refresh()
-    await settle()
+    await until(() => spawned, "the helper's start")
     awake.stop()
     helper.say("ready")
     helper.say("power ac")
