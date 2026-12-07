@@ -162,13 +162,6 @@ const { values } = parseArgs({
      */
     "scripted-opencode": { type: "boolean", default: false },
     /**
-     * `--scripted-opencode`'s model at this public address rather than one on this computer's network: for a deployed
-     * cloud, whose machines can't reach this computer. Whatever serves the address forwards it to `--scripted-port` on
-     * this computer's loopback, where the model listens.
-     */
-    "scripted-at": { type: "string" },
-    "scripted-port": { type: "string" },
-    /**
      * `--every-kind`'s Threads start in their own worktree rather than the main checkout: everything else as it is. For
      * a harness whose session can't go on in another folder from a scratch home, as OpenCode's can't while the person's
      * own OpenCode service runs on this Mac (its registry is in their home, so the scratch host can't tell it holds
@@ -1432,12 +1425,10 @@ function everyKindScript(heard: string): ScriptedReply | undefined {
  * the Thread's worktree and its machine have it. The model a Thread starts on is the profile's first Anthropic one.
  */
 async function scriptedOpenCode(cwd: string, reply: (heard: string) => ScriptedReply | undefined = everyKindScript): Promise<{ model: string; close(): Promise<void> }> {
-  const at = values["scripted-at"]
-  if (at && !values["scripted-port"]) throw new Error("--scripted-at needs --scripted-port, the port on this computer its address forwards to")
-  const address = at ? "127.0.0.1" : Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address
+  const address = Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address
   if (!address) throw new Error("this computer has no network address a cloud machine reaches it at")
-  const model = await scriptedModel({ reply, host: address, ...at && { port: Number(values["scripted-port"]) } })
-  await writeFile(join(cwd, "opencode.json"), `${JSON.stringify({ provider: { anthropic: { options: { baseURL: `${at?.replace(/\/$/, "") ?? model.url}/v1`, apiKey: "mako-moves-proof" } } } }, null, 2)}\n`)
+  const model = await scriptedModel({ reply, host: address })
+  await writeFile(join(cwd, "opencode.json"), `${JSON.stringify({ provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "mako-moves-proof" } } } }, null, 2)}\n`)
   await git(cwd, "add", "opencode.json")
   await git(cwd, "-c", "user.name=Mako proof", "-c", "user.email=proof@mako.invalid", "commit", "-q", "-m", "OpenCode answered by the proof's scripted model")
   const profile = z.object({ models: z.array(z.object({ id: z.string() }).loose()).default([]) }).loose().parse(await call("mako:harness-tuning", ["opencode", cwd]))
