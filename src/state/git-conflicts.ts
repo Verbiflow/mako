@@ -3,7 +3,8 @@ import { getMako } from "@/lib/bridge"
 import { attachmentReference } from "@/lib/attachment-references"
 import { gitConflictContext } from "@/lib/git-conflict-context"
 import type { Attachment, AttachmentInput } from "@/lib/attachments"
-import { actions, store } from "@/state/session"
+import { store } from "@/state/session"
+import { copyWithAttachments } from "@/state/prompt-copy"
 
 export function gitConflictAttachment(): AttachmentInput | null {
   const status = store.get().git
@@ -22,5 +23,5 @@ export async function copyGitConflictContext(): Promise<boolean> {
     id: crypto.randomUUID(), index: 1, name: context.name, contextLabel: context.label, origin: "git-conflicts",
     mimeType: "text/markdown", kind: "text", size: bytes.length, stagedPath: staged.path,
   }
-  return actions.copy(attachmentReference(attachment), { attachments: [attachment], notify: false })
+  return copyWithAttachments(attachmentReference(attachment), [attachment], { notify: false })
 }

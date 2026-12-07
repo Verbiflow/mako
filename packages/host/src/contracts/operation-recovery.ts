@@ -1,5 +1,6 @@
 import { sentByMako } from "./children.js"
-import { quietSwitch, type ContextTransfer } from "./conversation-control.js"
+import type { ContextTransfer } from "./conversation-control.js"
+import { quietSwitch } from "./conversation-control-states.js"
 import type { LiveAction } from "./live-actions.js"
 import type { LiveRequest } from "./live-conversations.js"
 import { describePromptRecovery } from "./prompt-recovery.js"

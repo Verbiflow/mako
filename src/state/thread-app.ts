@@ -3,6 +3,7 @@ import { attachmentReference } from "@/lib/attachment-references"
 import type { Attachment } from "@/lib/attachments"
 import { getMako } from "@/lib/bridge"
 import { actions } from "@/state/session"
+import { copyWithAttachments } from "@/state/prompt-copy"
 import { createHook, createStore } from "@/state/store"
 import { stage } from "@/state/stage"
 import { causeText } from "@/lib/mend"
@@ -383,8 +384,7 @@ export async function copyAppFailure(cwd: string, failed: AppFailure, { notify =
     id: crypto.randomUUID(), index: 1, name: report.file, contextLabel: report.label, origin: "terminal",
     mimeType: "text/plain", kind: "text", size: bytes.length, stagedPath: staged.path,
   }
-  return actions.copy(report.prompt(attachmentReference(attachment)), {
-    attachments: [attachment],
+  return copyWithAttachments(report.prompt(attachmentReference(attachment)), [attachment], {
     plainText: report.standalone(),
     notify,
   })
