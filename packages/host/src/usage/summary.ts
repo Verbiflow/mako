@@ -12,7 +12,6 @@ import { USAGE_DIGEST_HOURS } from "@mako/protocol/account-usage"
 import { HELPER_RUNS } from "./helper-runs.js"
 import { JOURNALS, UsageLedger, type LedgerEvent } from "./ledger.js"
 import { CallPricer } from "./pricing.js"
-import { OWN_PRICE_TABLE, type OwnPrices } from "../contracts/own-prices.js"
 import { addBilled, BILLING_UNITS, type BilledUnits } from "../contracts/usage-ledger.js"
 import {
   DAYS,
@@ -39,15 +38,12 @@ interface Bucket extends UsageTotals {
   billed?: BilledUnits
   cacheSavings: number
   typeCost: UsageTypeCost
-  ownCost: number
 }
 
 /** What one call adds beyond its tokens: its cost by type, scaled to the cost it counts as, and what its cache saved. */
 interface Split {
   typeCost: UsageTypeCost
   saved: number
-  /** The call's cost, when it's at the person's own price. */
-  own?: number
 }
 
 /** A harness the usage table counts, under the name Settings shows for it. */
@@ -66,8 +62,6 @@ export interface UsageSummaryOptions {
   env?: NodeJS.ProcessEnv
   /** Where the host keeps the model calls Mako made on its own behalf (`HelperRuns`). */
   helperRuns?: string
-  /** The person's own prices for models no list names (`usage.prices`), applied as the summary reads, never kept. */
-  prices?: OwnPrices
 }
 
 /** Where the harnesses' stores are: the home, the variables that move a store from it, and Mako's user root. */
@@ -99,7 +93,7 @@ export async function usageSummary(
   const ledger = options.ledger ?? new UsageLedger()
   try {
     const env = options.env ?? (homeRoot === homedir() ? process.env : {})
-    return await ledger.exclusive(() => summarize(ledger, harnesses, { homeRoot, env, userRoot }, conversationsRoot, options.helperRuns, options.now ?? Date.now(), options.prices))
+    return await ledger.exclusive(() => summarize(ledger, harnesses, { homeRoot, env, userRoot }, conversationsRoot, options.helperRuns, options.now ?? Date.now()))
   } finally {
     if (!options.ledger) ledger.close()
   }
@@ -111,8 +105,7 @@ async function summarize(
   home: UsageHome,
   conversationsRoot: string | undefined,
   helperRuns: string | undefined,
-  now: number,
-  prices: OwnPrices | undefined
+  now: number
 ): Promise<HostUsageSummary> {
   const spans = windowSpans(now)
   const since = spans.at(-1)?.since ?? now
@@ -133,7 +126,7 @@ async function summarize(
   const harnessOf = new Map(harnesses.map(({ provider, label }) => [label, provider]))
   const hours = new HourDigest(now, spans.at(-1)?.starts ?? [])
   return {
-    windows: aggregate(spans, ledger.events(since), ledger.sessions(since), harnessOf, new CallPricer(prices), hours),
+    windows: aggregate(spans, ledger.events(since), ledger.sessions(since), harnessOf, new CallPricer(), hours),
     truncated: unread.length > 0 || ledger.unreadFiles() > 0,
     ...hours.done(),
   }
@@ -398,7 +391,7 @@ function aggregate(
   sessions: Iterable<{ source: string; at: number }>,
   /** Each harness's id by the label its events carry as their source. */
   harnessOf: ReadonlyMap<string, string>,
-  /** Prices each call no harness priced, at the person's own prices for models no list names. */
+  /** Prices each call no harness priced. */
   pricer: CallPricer,
   /** The account's digest, summed from the same pass. */
   digest?: HourDigest
@@ -420,8 +413,7 @@ function aggregate(
     const tokens = tokenTotal(event)
     const priced = event.reportedCost === undefined ? event.estimate ?? pricer.estimate(event.model, event, at) : null
     const estimate = priced?.amount ?? null
-    const own = priced?.table === OWN_PRICE_TABLE
-    const split = splitOf(pricer, event, at, event.reportedCost ?? estimate, own)
+    const split = splitOf(pricer, event, at, event.reportedCost ?? estimate)
     digest?.add(event, at, tokens, estimate)
     const modelKey = `${event.source}\u0000${event.model}`
     for (const window of windows) {
@@ -444,7 +436,7 @@ function aggregate(
         model.days.set(index, day)
       }
       if (event.incomplete) window.incomplete.add(event.source)
-      if (priced && !own) window.tables.add(priced.table)
+      if (priced) window.tables.add(priced.table)
     }
   }
   for (const session of sessions)
@@ -526,7 +518,7 @@ function addAmount(target: UsageAmount, event: LedgerEvent, tokens: number, esti
  * add up to the cost the call counts as, and what its cache reads saved at list prices. Nothing for a model the table
  * doesn't list.
  */
-function splitOf(pricer: CallPricer, event: LedgerEvent, at: number, counted: number | null, own: boolean): Split | undefined {
+function splitOf(pricer: CallPricer, event: LedgerEvent, at: number, counted: number | null): Split | undefined {
   const parts = pricer.parts(event.model, event, at)
   if (!parts) return undefined
   const listed = parts.input + parts.cacheRead + parts.cacheWrite + parts.output
@@ -534,14 +526,12 @@ function splitOf(pricer: CallPricer, event: LedgerEvent, at: number, counted: nu
   return {
     typeCost: { input: parts.input * scale, cacheRead: parts.cacheRead * scale, cacheWrite: parts.cacheWrite * scale, output: parts.output * scale },
     saved: parts.saved,
-    ...own && counted !== null && { own: counted },
   }
 }
 
 function merge(target: Bucket, bucket: Bucket): void {
   target.cost += bucket.cost
   target.cacheSavings += bucket.cacheSavings
-  target.ownCost += bucket.ownCost
   addTypes(target.typeCost, bucket.typeCost)
   target.reportedCost += bucket.reportedCost
   target.estimatedCost += bucket.estimatedCost
@@ -573,7 +563,6 @@ function empty(key: string): Bucket {
   return {
     key,
     cacheSavings: 0,
-    ownCost: 0,
     typeCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
     cost: 0,
     reportedCost: 0,
@@ -592,7 +581,6 @@ function add(bucket: Bucket, event: LedgerEvent, tokens: number, estimate: numbe
   if (split) {
     bucket.cacheSavings += split.saved
     addTypes(bucket.typeCost, split.typeCost)
-    if (split.own) bucket.ownCost += split.own
   }
   if (event.reportedCost !== undefined) {
     bucket.reportedCost += event.reportedCost
@@ -633,7 +621,6 @@ function totalsOf(bucket: Bucket): UsageTotals {
     unpricedTokens: bucket.unpricedTokens,
     cacheSavings: bucket.cacheSavings,
     typeCost: { ...bucket.typeCost },
-    ...bucket.ownCost > 0 && { ownCost: bucket.ownCost },
     ...bucket.billed && { billed: { ...bucket.billed } },
   }
 }

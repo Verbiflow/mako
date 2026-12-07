@@ -4,7 +4,6 @@
 // totals agree as they do on a real host. Deterministic for a given `now`.
 import { USAGE_WINDOWS, type UsageAmount, type UsageSummary, type UsageTotals, type UsageWindow } from "@mako/host/contracts/automations-usage-updates"
 import { CURRENT_PRICE_TABLE } from "@mako/host/contracts/usage-ledger"
-import { ownPrice, type OwnPrices } from "@mako/host/contracts/own-prices"
 
 interface FixtureSource {
   source: string
@@ -21,11 +20,9 @@ interface FixtureSource {
   credits?: number
   /** The harness prices a model no list price names (Cursor's Composer, Grok's): no split by type, no cache savings. */
   unlisted?: boolean
-  /** Priced at the person's own price: what each type of a million tokens of its mix costs. */
-  own?: { input: number; cacheRead: number; cacheWrite: number; output: number; saved: number }
 }
 
-const BASE_SOURCES: FixtureSource[] = [
+const SOURCES: FixtureSource[] = [
   { source: "Codex", harness: "codex", models: [["gpt-6.1-sol", 0.82], ["gpt-6.1-sol-mini", 0.18]], price: 0.3, reported: false, weight: 1 },
   { source: "Claude Code", harness: "claude", models: [["claude-opus-5-5", 0.7], ["claude-haiku-5-5", 0.3]], price: 0.34, reported: true, weight: 0.8 },
   { source: "Cursor", harness: "cursor", models: [["composer-2", 1]], price: 0.46, reported: true, weight: 0.35, unlisted: true },
@@ -58,20 +55,7 @@ function random(seed: number): () => number {
   }
 }
 
-/** The share of a source's tokens each type is, in every hour. */
-const MIX = { input: 0.04, cacheRead: 0.9, cacheWrite: 0.03, output: 0.03 }
-
-/** A source no table prices, at the person's own price for its model when they set one. */
-function ownPriced(source: FixtureSource, prices: OwnPrices | undefined): FixtureSource {
-  const price = source.price === undefined ? ownPrice(source.models[0]?.[0], prices) : null
-  if (!price) return source
-  const own = { input: MIX.input * price.input, cacheRead: MIX.cacheRead * price.cacheRead, cacheWrite: MIX.cacheWrite * price.cacheWrite, output: MIX.output * price.output, saved: MIX.cacheRead * Math.max(0, price.input - price.cacheRead) }
-  return { ...source, price: own.input + own.cacheRead + own.cacheWrite + own.output, reported: false, own }
-}
-
-/** Ninety days of every source's spend; a model no table prices costs the person's own price for it, where `prices` names one. */
-export function fixtureUsageSummary(now = Date.now(), prices?: OwnPrices): UsageSummary {
-  const fixtureSources = BASE_SOURCES.map((source) => ownPriced(source, prices))
+export function fixtureUsageSummary(now = Date.now()): UsageSummary {
   const top = new Date(now)
   top.setMinutes(0, 0, 0)
   const first = new Date(now)
@@ -85,7 +69,7 @@ export function fixtureUsageSummary(now = Date.now(), prices?: OwnPrices): Usage
     const working = at.getHours() >= 9 && at.getHours() < 19 ? 1 : at.getHours() >= 7 && at.getHours() < 23 ? 0.35 : 0.04
     const weekday = at.getDay() === 0 || at.getDay() === 6 ? 0.3 : 1
     const burst = next() < 0.06 ? 3 : 1
-    hours.push({ start, tokens: fixtureSources.map((source) => Math.round(source.weight * working * weekday * burst * next() * 60_000_000)) })
+    hours.push({ start, tokens: SOURCES.map((source) => Math.round(source.weight * working * weekday * burst * next() * 60_000_000)) })
   }
 
   const windows = USAGE_WINDOWS.map((id): UsageWindow => {
@@ -98,15 +82,15 @@ export function fixtureUsageSummary(now = Date.now(), prices?: OwnPrices): Usage
           return day.getTime()
         })
     const inWindow = hours.filter((hour) => hour.start >= since)
-    const bySource = fixtureSources.map((_, index) => inWindow.reduce((sum, hour) => sum + (hour.tokens[index] ?? 0), 0))
-    const sources = fixtureSources.map((source, index) => ({ source, totals: totalsOf(source, bySource[index] ?? 0) }))
+    const bySource = SOURCES.map((_, index) => inWindow.reduce((sum, hour) => sum + (hour.tokens[index] ?? 0), 0))
+    const sources = SOURCES.map((source, index) => ({ source, totals: totalsOf(source, bySource[index] ?? 0) }))
     const total = sumTotals(sources.map(({ totals }) => totals))
     const credits = sources.reduce((sum, { totals }) => sum + (totals.billed?.credits ?? 0), 0)
     if (credits) total.billed = { credits }
     const projectRows = PROJECTS.map(([cwd, share]) => ({ cwd, ...sumTotals(sources.map(({ totals }) => scaled(totals, share))) }))
     const daily = starts.map((start, index) => {
       const end = starts[index + 1] ?? Infinity
-      return fixtureSources.map((source, sourceIndex) => amountOf(source, inWindow.filter((hour) => hour.start >= start && hour.start < end).reduce((sum, hour) => sum + (hour.tokens[sourceIndex] ?? 0), 0)))
+      return SOURCES.map((source, sourceIndex) => amountOf(source, inWindow.filter((hour) => hour.start >= start && hour.start < end).reduce((sum, hour) => sum + (hour.tokens[sourceIndex] ?? 0), 0)))
     })
     return {
       id,
@@ -116,7 +100,7 @@ export function fixtureUsageSummary(now = Date.now(), prices?: OwnPrices): Usage
       total,
       sessions: sources.reduce((sum, { totals }) => sum + Math.ceil(totals.messages / 60), 0),
       periods: starts.map((start, index) => {
-        const parts = fixtureSources.map((source, sourceIndex) => [source.source, daily[index]?.[sourceIndex] ?? amountOf(source, 0)] as const).filter(([, amount]) => amount.tokens > 0)
+        const parts = SOURCES.map((source, sourceIndex) => [source.source, daily[index]?.[sourceIndex] ?? amountOf(source, 0)] as const).filter(([, amount]) => amount.tokens > 0)
         return {
           start,
           total: parts.reduce((sum, [, amount]) => ({ cost: sum.cost + amount.cost, estimatedCost: sum.estimatedCost + amount.estimatedCost, tokens: sum.tokens + amount.tokens }), { cost: 0, estimatedCost: 0, tokens: 0 }),
@@ -172,19 +156,14 @@ function totalsOf(source: FixtureSource, tokens: number): UsageTotals {
   const listed = priced && !source.unlisted
   // A million tokens' input at the source's rates, then what its cache reads would have cost more uncached.
   const inputRate = listed ? (source.price ?? 0) / WEIGHT : 0
-  const own = source.own
-  const millions = tokens / 1_000_000
   return {
-    cacheSavings: own ? millions * own.saved : listed ? (Math.round(tokens * 0.9) / 1_000_000) * inputRate * 0.9 : 0,
-    typeCost: own
-      ? { input: millions * own.input, cacheRead: millions * own.cacheRead, cacheWrite: millions * own.cacheWrite, output: millions * own.output }
-      : {
-          input: listed ? cost * (TYPE_WEIGHT.input / WEIGHT) : 0,
-          cacheRead: listed ? cost * (TYPE_WEIGHT.cacheRead / WEIGHT) : 0,
-          cacheWrite: listed ? cost * (TYPE_WEIGHT.cacheWrite / WEIGHT) : 0,
-          output: listed ? cost * (TYPE_WEIGHT.output / WEIGHT) : 0,
-        },
-    ...own && cost > 0 && { ownCost: cost },
+    cacheSavings: listed ? (Math.round(tokens * 0.9) / 1_000_000) * inputRate * 0.9 : 0,
+    typeCost: {
+      input: listed ? cost * (TYPE_WEIGHT.input / WEIGHT) : 0,
+      cacheRead: listed ? cost * (TYPE_WEIGHT.cacheRead / WEIGHT) : 0,
+      cacheWrite: listed ? cost * (TYPE_WEIGHT.cacheWrite / WEIGHT) : 0,
+      output: listed ? cost * (TYPE_WEIGHT.output / WEIGHT) : 0,
+    },
     cost,
     reportedCost: cost - estimatedCost,
     estimatedCost,
@@ -213,9 +192,7 @@ function sumTotals(rows: readonly UsageTotals[]): UsageTotals {
 function combine(rows: readonly UsageTotals[], map: (value: number, key: (typeof FIELDS)[number]) => number): UsageTotals {
   const field = (key: (typeof FIELDS)[number]) => map(rows.reduce((sum, row) => sum + (row[key] ?? 0), 0), key)
   const part = (type: keyof NonNullable<UsageTotals["typeCost"]>) => map(rows.reduce((sum, row) => sum + (row.typeCost?.[type] ?? 0), 0), "cost")
-  const own = rows.reduce((sum, row) => sum + (row.ownCost ?? 0), 0)
   return {
-    ...own > 0 && { ownCost: map(own, "cost") },
     cacheSavings: map(rows.reduce((sum, row) => sum + (row.cacheSavings ?? 0), 0), "cost"),
     typeCost: { input: part("input"), cacheRead: part("cacheRead"), cacheWrite: part("cacheWrite"), output: part("output") },
     cost: field("cost"),

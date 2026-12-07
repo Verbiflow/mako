@@ -46,7 +46,6 @@ import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-h
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
 import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
 import { priceEstimate } from "../usage/index.js"
-import type { OwnPrices } from "../contracts/own-prices.js"
 import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
@@ -317,8 +316,6 @@ export interface ConversationsDeps {
   invoke: HostMethods["invoke"]
   /** The person's model choices for Fins (Settings › Fins) and what they use on each harness. */
   finDefaults?: Pick<FinDefaultsStore, "reading">
-  /** The person's own prices for models no list names (the `usage.prices` preference), as each figure is worked out. */
-  prices?(): OwnPrices | undefined
   /** On a cloud machine: the person's rules and lessons for a folder's project, from their account (`ApexesDeps.accountRules`). */
   accountRules?(folder: string): ProjectRules | undefined
   /** The person's own instruction files for cloud machines, once they said so (`AgentsDeps.globalInstructions`). */
@@ -689,7 +686,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       catalogOf: (harness) => harnesses.profiles.held(harness)?.models,
       limited: async (harness) => (await harnesses.accounts.limited(harness)) ?? undefined,
       standing: (harness, account) => harnesses.accounts.heldStanding(harness, account),
-      price: (model, tokens, at) => priceEstimate(model, tokens, at, deps.prices?.())?.amount,
+      price: (model, tokens, at) => priceEstimate(model, tokens, at)?.amount,
       finPolicy: () => deps.finDefaults?.reading().policy,
       ...(deps.globalInstructions && { globalInstructions: deps.globalInstructions }),
       ...(deps.carryHome && { carryHome: deps.carryHome }),

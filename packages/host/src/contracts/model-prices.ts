@@ -142,14 +142,6 @@ export function listedPrice(key: string | null, at = Date.now()): ModelPrice | n
 /** The table a `listPrice` reads, for a line that names where a price came from. */
 export const LIST_PRICE_TABLE = CURRENT_PRICE_TABLE.id
 
-/**
- * Every model the table lists, by its key, for a person choosing which listed model's price another model takes. A
- * function, so the desk's first paint, which reads this module for the model picker, doesn't build the list.
- */
-export function listedModels(): string[] {
-  return [...CLAUDE_PRICES.keys(), ...OPENAI_PRICES.keys(), ...GOOGLE_PRICES.keys()]
-}
-
 /** A tier of `priceTier`: how dear a model is, 1 the cheapest. */
 export type PriceTier = 1 | 2 | 3 | 4
 

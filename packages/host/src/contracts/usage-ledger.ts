@@ -203,33 +203,20 @@ export function conversationSpend(
   requests: readonly LiveRequest[],
   usage?: LiveSessionUsage,
   harness?: string,
-  outside: {
-    harnessTurns?: readonly HarnessTurn[]
-    spentThrough?: SpentThrough
-    running?: boolean
-    /** Prices a turn its record left unpriced: the person's own price for a model no list names (`ownEstimate`). */
-    price?: (model: string | undefined, tokens: TokenCounts & { summed: true }, at: number) => CostEstimate | undefined
-  } = {}
+  outside: { harnessTurns?: readonly HarnessTurn[]; spentThrough?: SpentThrough; running?: boolean } = {}
 ): ConversationSpend {
   const total: ConversationSpend = { turns: 0, unpriced: 0, unrecorded: { tokens: 0, cost: 0 } }
-  const priced = (spend: TurnSpend): TurnSpend => {
-    if (spend.cost !== undefined || spend.estimate || !spend.tokens || !outside.price) return spend
-    const estimate = outside.price(spend.model, { ...spend.tokens, summed: true }, spend.at)
-    return estimate ? { ...spend, estimate } : spend
-  }
-  const add = (turn: TurnSpend, counts = true) => {
-    const spend = priced(turn)
+  const add = (spend: TurnSpend, counts = true) => {
     if (!spend.tokens && spend.cost === undefined && !spend.estimate && !spend.billed) return
     if (counts) total.turns += 1
     if (spend.tokens) total.tokens = addTokens(total.tokens, spend.tokens)
     if (spend.billed) total.billed = addBilled(total.billed, spend.billed)
-    const estimate = spend.cost === undefined ? spend.estimate : undefined
     if (spend.cost !== undefined) total.cost = (total.cost ?? 0) + spend.cost
-    else if (estimate) {
+    else if (spend.estimate) {
       const tables = total.estimate?.tables ?? []
       total.estimate = {
-        amount: (total.estimate?.amount ?? 0) + estimate.amount,
-        tables: tables.includes(estimate.table) ? tables : [...tables, estimate.table],
+        amount: (total.estimate?.amount ?? 0) + spend.estimate.amount,
+        tables: tables.includes(spend.estimate.table) ? tables : [...tables, spend.estimate.table],
       }
     } else if (spend.tokens) total.unpriced += 1
     if (spend.unrecorded) total.unrecorded[spend.unrecorded] += 1
@@ -240,7 +227,7 @@ export function conversationSpend(
   ].sort((a, b) => a.at - b.at)
   for (const spend of ended) {
     add(spend)
-    total.last = priced(spend)
+    total.last = spend
   }
   const dispatching = requests.find((request) => request.status === "dispatching")
   if (harness && dispatching) {

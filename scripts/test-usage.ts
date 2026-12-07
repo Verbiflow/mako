@@ -12,10 +12,7 @@ import { UsageLedger } from "@mako/host/usage/ledger"
 import { digestOf } from "@mako/host/usage/account-digest"
 import { placeTotals, usageWindowSince } from "@mako/protocol/account-usage"
 import { discover, readAppended } from "@mako/host/usage/scan"
-import { estimateUsageCost, priceEstimate } from "@mako/host/usage/pricing"
-import { OWN_PRICE_TABLE, OwnPricesSchema, ownEstimate, type OwnPrices } from "@mako/host/contracts/own-prices"
-import { conversationSpend } from "@mako/host/contracts/usage-ledger"
-import { readPreference } from "@mako/host/contracts/preferences"
+import { estimateUsageCost } from "@mako/host/usage/pricing"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { SqliteLocalAgentStore } from "@cursor/sdk/sqlite"
 
@@ -262,7 +259,6 @@ try {
   await keptLedger(join(root, "ledger"))
   await ninetyDays(join(root, "ninety-days"))
   await savingsAndSplit(join(root, "savings"))
-  await ownPrices(join(root, "own-prices"))
   await invalidLedgerState(join(root, "invalid-ledger"))
 } finally {
   await rm(root, { recursive: true, force: true })
@@ -774,77 +770,6 @@ async function savingsAndSplit(root: string): Promise<void> {
   assert.equal(month.periods[gpt?.periods?.[0]?.[0] ?? -1]?.sources.Bench?.tokens !== undefined, true, "its period is the day it spent in")
   ledger.close()
   console.log("Savings and split: the cache's savings at list prices, each call's cost by type scaled to the cost it counts as, an unlisted model unsplit, and each model's own periods")
-}
-
-/**
- * The person's own prices for models no list names (`usage.prices`): a model they priced costs its tokens at their
- * rates, or at the listed model they named, wherever a cost is worked out (the summary, the account's digest, the
- * composer's popover), marked as theirs; a listed model keeps its list price; nothing kept in a record changes.
- */
-async function ownPrices(root: string): Promise<void> {
-  await mkdir(root, { recursive: true })
-  const prices: OwnPrices = { "swe-1.6": { input: 2, output: 8 }, "grok-build": { as: "claude-sonnet-5" }, "claude-opus-5-5": { input: 0, output: 0 } }
-  assert.deepEqual(OwnPricesSchema.parse(prices), prices)
-  assert.deepEqual(readPreference("usage.prices", prices), prices, "the preference reads them")
-  assert.equal(readPreference("usage.prices", { "swe-1.6": { input: -1, output: 2 } }), undefined, "a price below zero isn't one")
-  assert.equal(readPreference("usage.prices", { "swe-1.6": { as: "x", input: 1 } }), undefined, "a price is rates or a model, never both")
-
-  const tokens = { input: 1_000_000, output: 100_000, cacheRead: 2_000_000, cacheWrite: 0 }
-  const own = priceEstimate("swe-1.6", tokens, Date.now(), prices)
-  // A cache read with no rate of its own is priced as input: (1M + 2M) x $2 + 0.1M x $8.
-  near(own?.amount ?? null, 6.8, "its own rates, a cache read as input")
-  assert.equal(own?.table, OWN_PRICE_TABLE)
-  near(estimateUsageCost("grok-build", tokens, Date.now(), prices), estimateUsageCost("claude-sonnet-5", tokens) ?? -1, "the listed model's price it was given")
-  near(estimateUsageCost("claude-opus-5-5", tokens, Date.now(), prices), estimateUsageCost("claude-opus-5-5", tokens) ?? -1, "a listed model keeps its list price")
-  assert.equal(priceEstimate("swe-1.6", tokens), null, "without the person's prices it has none")
-  assert.equal(priceEstimate("swe-1.6", { ...tokens, fast: true }, Date.now(), prices)?.amount, own?.amount, "own rates are what a fast call costs too")
-  assert.equal(ownEstimate("claude-opus-5-5", tokens, prices), undefined, "the popover prices only what no list names")
-  near(ownEstimate("swe-1.6", tokens, prices)?.amount ?? null, 6.8)
-
-  // The summary and the digest, from the same ledger, with and without them.
-  const now = Date.now()
-  const ledger = new UsageLedger(join(root, "ledger.sqlite"))
-  ledger.advanceStore("Another harness", "one", 1, [
-    { key: "d", source: "Another harness", session: "s", timestamp: new Date(now - 60_000).toISOString(), model: "swe-1.6", cwd: "/work/own", ...tokens },
-    { key: "c", source: "Another harness", session: "s", timestamp: new Date(now - 120_000).toISOString(), model: "claude-opus-5-5", cwd: "/work/own", input: 100_000, output: 0, cacheRead: 0, cacheWrite: 0 },
-  ])
-  const read = (with_?: OwnPrices) => usageSummary([], join(root, "no-mako-user"), join(root, "home"), undefined, { now, ledger, env: {}, ...with_ && { prices: with_ } })
-  const plain = usageWindow(await read(), "month")
-  assert.equal(plain.total.unpricedTokens, 3_100_000)
-  assert.equal(plain.total.ownCost, undefined)
-  const priced = await read(prices)
-  const month = usageWindow(priced, "month")
-  near(month.total.ownCost ?? null, 6.8, "the part at the person's price, said apart")
-  near(month.total.cost, 6.8 + 0.4)
-  near(month.total.estimatedCost ?? null, 6.8 + 0.4)
-  assert.equal(month.total.unpricedTokens, 0)
-  assert.deepEqual(month.priceTables, plain.priceTables, "the person's price is no list's table")
-  const swe = month.models.find((model) => model.model === "swe-1.6")
-  near(swe?.ownCost ?? null, 6.8)
-  near(swe?.typeCost?.input ?? null, 2, "split at their rates")
-  near(swe?.cacheSavings ?? null, 0, "a cache read at input's rate saves nothing")
-  assert.equal(month.models.find((model) => model.model === "claude-opus-5-5")?.ownCost, undefined)
-  const digest = digestOf(priced, [], "Studio Mac", now)
-  near(digest.hours.reduce((sum, row) => sum + row[3], 0), 7.2, "the account's digest says the same cost")
-  near(digest.hours.reduce((sum, row) => sum + row[4], 0), 7.2, "as an estimate")
-  ledger.close()
-
-  // The composer's popover: a turn its record left unpriced, at the person's price; a recorded estimate stays.
-  const at = now - 60_000
-  const spend = conversationSpend(
-    [
-      { id: "r1", text: "", attachments: [], status: "completed", spend: { provider: "another", model: "swe-1.6", at, tokens } },
-      { id: "r2", text: "", attachments: [], status: "completed", spend: { provider: "another", model: "claude-opus-5-5", at: at + 1, tokens, estimate: { amount: 1, currency: "USD", table: "listed" } } },
-    ],
-    undefined,
-    "another",
-    { price: (model, counts, when) => ownEstimate(model, counts, prices, when) }
-  )
-  near(spend.estimate?.amount ?? null, 7.8)
-  assert.deepEqual(spend.estimate?.tables, [OWN_PRICE_TABLE, "listed"])
-  assert.equal(spend.unpriced, 0)
-  assert.equal(conversationSpend([{ id: "r1", text: "", attachments: [], status: "completed", spend: { provider: "another", model: "swe-1.6", at, tokens } }]).unpriced, 1)
-  console.log("Own prices: a model no list names costs the person's rates or a listed model's, in the summary, the digest and the popover, marked as theirs; a listed model keeps its list price")
 }
 
 async function putOpenCodeDatabases(homeRoot: string): Promise<void> {

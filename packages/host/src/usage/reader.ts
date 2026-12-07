@@ -1,7 +1,6 @@
 import { StoppableWorker } from "../base/worker-stop.js"
 import type { HostUsageSummary as UsageSummary } from "./worker-contract.js"
-import { UsageWorkerReplySchema, type UsageRead, type UsageWorkerData } from "./worker-contract.js"
-import type { OwnPrices } from "../contracts/own-prices.js"
+import { UsageWorkerReplySchema, type UsageWorkerData } from "./worker-contract.js"
 
 interface Pending {
   promise: Promise<UsageSummary>
@@ -27,11 +26,11 @@ export class UsageReader {
     this.data = data
   }
 
-  /** Concurrent views share one read; the next read resumes the durable ledger's cursors. `prices` are the person's own. */
-  read(prices?: OwnPrices): Promise<UsageSummary> {
+  /** Concurrent views share one read; the next read resumes the durable ledger's cursors. */
+  read(): Promise<UsageSummary> {
     if (this.closed) return Promise.reject(new Error("Usage history reader is closed"))
     if (this.pending) return this.pending.promise
-    if (this.stopping) return this.stopping.then(() => this.read(prices))
+    if (this.stopping) return this.stopping.then(() => this.read())
     clearTimeout(this.idle)
     let reader: StoppableWorker
     try {
@@ -45,8 +44,7 @@ export class UsageReader {
     const promise = new Promise<UsageSummary>((yes, no) => { resolve = yes; reject = no })
     const timer = setTimeout(() => this.stop(reader, new Error("Usage history could not be read in time")), 120_000)
     this.pending = { promise, resolve, reject, timer }
-    const request: UsageRead = { type: "read", ...prices && { prices } }
-    try { reader.postMessage(request) }
+    try { reader.postMessage({ type: "read" }) }
     catch (error) { void this.stop(reader, error instanceof Error ? error : new Error(String(error))) }
     return promise
   }

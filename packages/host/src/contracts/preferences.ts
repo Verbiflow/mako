@@ -6,7 +6,6 @@ import { SettingsPreferenceSchema } from "@mako/sessions/settings"
 import { ModelOrderSchema } from "./model-order.js"
 import { ApexPlacesSchema } from "./apex-places.js"
 import { McpListServerSchema } from "./config-kinds.js"
-import { OwnPricesSchema } from "./own-prices.js"
 
 /** An MCP server as it follows the account: its definition with the names of what it reads, never a value. */
 const AccountMcpServerSchema = z.lazy(() => z.object({
@@ -110,11 +109,6 @@ export const PREFERENCE_SCHEMAS = {
    * committed recipe only as the person approved it, and their other Macs don't ask again (`RecipeApprovals`).
    */
   "recipes.approved": RecipeApprovedSchema,
-  /**
-   * Settings › Usage: the person's own price for each model no list names, by model id (`OwnPriceSchema`), so its
-   * tokens have a cost wherever one is worked out, on every device: each figure it's in says "your price".
-   */
-  "usage.prices": OwnPricesSchema,
 } as const
 
 export type PreferenceName = keyof typeof PREFERENCE_SCHEMAS

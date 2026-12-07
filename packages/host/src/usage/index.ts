@@ -7,7 +7,6 @@ import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { HostUsageSummary as UsageSummary } from "./worker-contract.js"
 import { classifyProviderFailure, type ProviderFailureKind } from "../contracts/provider-failure.js"
 import { limitKind, type TurnEnd } from "../contracts/limit-cooldown.js"
-import type { OwnPrices } from "../contracts/own-prices.js"
 
 export { declareTelemetryMethods } from "./telemetry-methods.js"
 export { declareStorageMethods } from "./storage-methods.js"
@@ -37,7 +36,7 @@ export { usageSummary, type UsageHarness } from "./summary.js"
 export { UsageLedger } from "./ledger.js"
 export { UsageDigestUpload } from "./account-digest.js"
 export { HelperRuns, helperRunsRoot, helperSource } from "./helper-runs.js"
-export { UsageReadSchema, UsageWorkerDataSchema, type UsageWorkerReply } from "./worker-contract.js"
+export { UsageWorkerDataSchema, type UsageWorkerReply } from "./worker-contract.js"
 export { priceEstimate, type UsageTokenCounts } from "./pricing.js"
 export {
   fingerprint,
@@ -72,11 +71,9 @@ export interface UsageDeps {
   worker: URL
   /** Whether the worker opens the harnesses' stores strictly (`NativeStores`). */
   strictStores: boolean
-  /** The person's own prices for models no list names (the `usage.prices` preference), as each read finds them. */
-  prices?: () => OwnPrices | undefined
 }
 
-export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, worker, strictStores, prices }: UsageDeps): Usage {
+export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, worker, strictStores }: UsageDeps): Usage {
   let reader: UsageReader | undefined
   const read = () => {
     reader ??= new UsageReader(worker, {
@@ -87,7 +84,7 @@ export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, 
       conversationsRoot: join(dataRoot, "conversations"),
       helperRuns: helperRunsRoot(dataRoot),
     })
-    return reader.read(prices?.())
+    return reader.read()
   }
   methods.handle("mako:usage", read)
   return { read, close: async () => reader?.close() }
