@@ -665,12 +665,27 @@ try {
       } finally { chmodSync(path, 0o600) }
       const previous = snapshot
       snapshot = { ...snapshot, revision: snapshot.revision + 1 }
-      journal.commit({ ...snapshot, requests: [{ id: randomUUID(), text: "fixture", createdAt: 1, status: "queued", attachments: [] }] }, previous)
+      const queued = { ...snapshot, requests: [{ id: randomUUID(), text: "fixture", createdAt: 1, status: "queued" as const, attachments: [] }] }
+      journal.commit(queued, previous)
       assert.equal(retirements.state(path), undefined, "written since: unknown again")
       assert.equal(state.quietSince(thread), undefined)
       await retirements.settled()
       assert.equal(retirements.state(path)?.finished, false, "read again: its queued message keeps it")
       assert.equal(state.quietSince(thread), undefined)
+      // One reader for both reads: it waits for the next batch (`READER_REST_MS`) rather than loading its modules again.
+      assert.equal(retirements.started, 1, "both reads went to the one reader, left waiting between them")
+      // Left alone past its rest it ends, and the next read starts another.
+      const brief = new JournalRetirements(undefined, 20)
+      try {
+        brief.warm([path])
+        await brief.settled()
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        journal.commit({ ...queued, revision: queued.revision + 1 }, queued)
+        brief.warm([path])
+        await brief.settled()
+        assert.equal(brief.state(path)?.finished, false)
+        assert.equal(brief.started, 2, "a reader left alone past its rest ended; the next read started another")
+      } finally { await brief.stop() }
     } finally {
       await journal.close()
       await retirements.stop()

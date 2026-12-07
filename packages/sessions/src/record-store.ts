@@ -1169,16 +1169,16 @@ export class RecordStore {
    * the history it continues is the one it was. Nothing is compared or
    * forked: `home` is Mako's own, made for the read.
    */
-  async restoreAsOf(input: { harness: string; nativeId: string; home: string; asOf: number }): Promise<RestoreReport> {
+  async restoreAsOf(input: { harness: string; nativeId: string; home: string; asOf: number; roots?: RecordRoot[] }): Promise<RestoreReport> {
     await this.capturing.get(`${input.harness}\n${input.nativeId}`)?.catch(() => undefined)
     return this.serially(() => this.restoreAsOfNow(input))
   }
 
-  private async restoreAsOfNow(input: { harness: string; nativeId: string; home: string; asOf: number }): Promise<RestoreReport> {
+  private async restoreAsOfNow(input: { harness: string; nativeId: string; home: string; asOf: number; roots?: RecordRoot[] }): Promise<RestoreReport> {
     const found = SessionRowSchema.optional().parse(this.prepared("SELECT id, layout FROM sessions WHERE harness = ? AND native_id = ?").get(input.harness, input.nativeId))
     if (!found?.layout) throw new Error(`Mako holds no records of ${input.harness} session ${input.nativeId}`)
     const layout = SessionLayoutSchema.parse(JSON.parse(found.layout))
-    const places = new RootPlaces({ home: layout.home, roots: new Map(Object.entries(layout.roots)) }, { home: input.home })
+    const places = new RootPlaces({ home: layout.home, roots: new Map(Object.entries(layout.roots)) }, { home: input.home, roots: input.roots })
     const report: RestoreReport = { actions: [], rows: [], diverged: places.missing.map(({ root, reason }) => ({ unit: `${root}:`, reason })), kept: [], movedPaths: 0, written: false }
     if (report.diverged.length) return report
     const pinned = PinnedUnitSchema.array().parse(this.prepared(`
@@ -1391,6 +1391,15 @@ export class RecordStore {
         throw error
       }
     })
+  }
+
+  /**
+   * Whether the session was taken whole from another store (`importSession` with the remote it came from): a pull
+   * commits a session's versions together once every chunk is here, so what it took is a finished copy, as a capture's.
+   */
+  pulled(harness: string, nativeId: string): boolean {
+    const session = this.sessionId(harness, nativeId, false)
+    return session !== null && Boolean(this.prepared("SELECT 1 FROM remote_sessions WHERE session = ? LIMIT 1").get(session))
   }
 
   /** Whether a capture of the session ever finished: one kept its stamp, or recorded itself. Slices of a capture that stopped don't count. */
@@ -2862,7 +2871,11 @@ export class RecordStore {
       const session = this.sessionId(bundle.harness, bundle.nativeId, true)!
       // This store's own layout stands where it captured the session itself; a restore moves paths from whichever it kept.
       this.prepared("UPDATE sessions SET layout = ? WHERE id = ? AND layout IS NULL").run(JSON.stringify(bundle.layout), session)
+      // Each version names the builds that wrote it: what the session's writers become with them, whatever the bundle's
+      // own mark says, since a mark is only taken where this store has none.
+      const wrote = { record: new Array<string>(), observed: new Array<string>() }
       for (const { unit: arriving, version } of taking) {
+        if (version.writer && version.writerSource) wrote[version.writerSource].push(...version.writer.split(" ").filter(Boolean))
         const unit = this.unit(bundle.harness, arriving.key, arriving.role, session)
         // Where its root names it: this store's own sight of the file, which its captures stamp, stays where it has one.
         if (arriving.path !== null) this.prepared("UPDATE units SET seen_path = coalesce(seen_path, ?), places = coalesce(places, ?) WHERE id = ?").run(arriving.path, arriving.places, unit.id)
@@ -2875,6 +2888,13 @@ export class RecordStore {
       for (const unit of bundle.units) this.unit(bundle.harness, unit.key, unit.role, session)
       for (const [name, fingerprint] of Object.entries(bundle.marks))
         if (name !== HELD_STAMP && this.mark(session, name) === undefined) this.setMark(session, name, fingerprint)
+      // A session pulled once and pulled again, or a bundle whose mark predates its newest versions: without its versions'
+      // writers, a restore here weighed the build that wrote the session's start, not its newest, and wrote records the
+      // build here may not read into its store (a machine resumed an OpenCode session its newer build had written, 2026-12-06).
+      if (wrote.record.length || wrote.observed.length) {
+        const known = this.mark(session, WRITERS)
+        this.setMark(session, WRITERS, JSON.stringify(mergeWriters(known ? SessionWritersSchema.parse(JSON.parse(known)) : null, wrote)))
+      }
       if (from) {
         // A schema unit kept as this store's own numbers its versions apart from the remote's: nothing of it is noted.
         for (const unit of bundle.units) {

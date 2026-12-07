@@ -225,7 +225,10 @@ conversations?.live`) rather than a domain importing another's files.
   the scratch, worktree, record and collector passes and Settings › Storage
   ask of every Thread, is read on a worker and kept while the file's stat
   stands (`JournalRetirements`); read on the thread, the hourly cold pass held
-  the person's host 5.5 to 6.6 s. Awaiting a step that finishes within its slice
+  the person's host 5.5 to 6.6 s. That worker lives while reads come
+  (`READER_REST_MS`, three minutes) and takes each batch over its port: started
+  for every read, it loaded its modules again about once a minute while Fins
+  worked. Awaiting a step that finishes within its slice
   doesn't leave the thread: a loop over many such steps keeps one slice's
   time for all of them.
 - **A journal keeps a turn index** (`turn_index`, `turnRowOf`): a line for
@@ -342,6 +345,23 @@ conversations?.live`) rather than a domain importing another's files.
   `bench:host-load --memory` writes what the host's memory is made of
   (`regions-*.txt`, each thread's heap, a sample of the live heap by the
   function that allocated it).
+- **A worker loads only what it uses.** Each worker thread reads its own
+  modules, so an import that reaches a package's index there loads the whole
+  package again: the journal's workers (the listers a start runs, the
+  retirement reader, the cold reader) each loaded 412 modules, 3.9 MB, while
+  `live-journal.ts` took three names from `@mako/sessions`' index, and 211,
+  1.7 MB, from their own modules (`@mako/sessions/thread-schema`,
+  `/entry-sink`). The host's log finds its owner through `base/host-scope.ts`,
+  not `host-stopping.ts` and the process runners it loads. `check:host-headless`
+  holds every worker entry to its bytes (`WORKER_BYTES`; `bench:host-headless
+  --workers` lists each one's).
+- **What a start peaks at, the host keeps.** On a Mac the host runs under
+  Electron's Helper, whose allocator (PartitionAlloc, shared with V8) holds on
+  to what a worker's SQLite and heap took after the worker ends;
+  `MallocSpaceEfficient` and `malloc_zone_pressure_relief` don't reach it.
+  So work run at once at start is paid for at rest: four journal listers left
+  117 MB, two leave 82 MB and list faster (`LISTERS`,
+  `journal-listing.ts`). Run fewer workers at once rather than freeing later.
 - **A worker that can reach zlib ends itself.** It is a `StoppableWorker`
   (`base/worker-stop.ts`) whose entry calls `exitWhenStopped()`; the host
   `stop()`s it and terminates it only past a 10 s grace. `terminate()` that
@@ -3052,9 +3072,11 @@ A preload records it (`scripts/lib/host-start-recorder.mjs`), so the host runs
 as built. `check:host-headless`, in the PR gate, holds that start to its
 budgets: the JavaScript read once it settles, its start, its idle timers,
 which come only from `HostJobs` and the loop's watch while a job runs (a timer
-of its own that fires again and again is a poll outside them), and the file
+of its own that fires again and again is a poll outside them), the file
 events its threads hear while idle (`--fs-sites` also names where each file
-system request was asked). In an empty home only the host writes, so a watch
+system request was asked), its open descriptors and its own memory once idle
+(`OPEN_FILES`, `FOOTPRINT_MB`: a Mac's physical footprint, Linux's PSS), and
+each worker entry's JavaScript (`WORKER_BYTES`). In an empty home only the host writes, so a watch
 that hears anything hears the host's own files: the catalog's worker waited
 for a missing store Mako places (`cursor-sdk`, the record store's `streams`) by
 watching the user root above it, and every write to the files there woke it:
@@ -3233,8 +3255,10 @@ screen of its own (`UsagePage`, `settings/usage`), titled Usage and opened
 from Settings' Usage row or a `mako:settings` asking for usage, so it has the
 screen to itself and the account's Macs are told only while it's open; a
 laptop's browser shows it as Settings' Usage section, and `settings/usage`
-opens that section there. On a phone's account rows the address has the room:
-the reset's column is a set width while there's space and gives way first.
+opens that section there. A window's account rows on a phone are one grid
+(each row a subgrid), so "58% left" and "out" share one right edge: the
+names' column as wide as the longest, the figures' as wide as the widest, and
+the reset's column what's left, so it gives way before an address does.
 `scripts/phone-usage.html` draws it from a fixture (`src/dev/phone-usage-fixture.ts`).
 `test-account-limits-ui.tsx` (in `test:accounts`) holds it.
 
@@ -3884,7 +3908,11 @@ and nothing after: it keeps its place and what's behind it waits too
 (`keepsLine`). Its words, files and chips go in the composer under a draft of
 their own (`queuedEditKey`), and the draft being written waits under its own
 key exactly as it was (words, files, chips and, from the textarea, the
-caret), so ending the edit is switching back. The edit is kept with the
+caret), so ending the edit is switching back. A caret the composer places a
+frame later (`focusComposerSoon`) belongs to the draft it was placed in, and
+is dropped once the field holds another: the edit's words asked for one at
+their end, and an edit ended before the next frame drew put it in the draft
+brought back. The edit is kept with the
 drafts (`QueuedEditRecord`), so another Thread opened mid-edit, or a reload,
 comes back to it. Enter or ✓ saves it in its place (`edit` carries the files
 the composer sends now), and the queue goes on; ⌘↩ saves it and sends it
@@ -4873,7 +4901,11 @@ handlers as the host's own table is) and forwards every other call as the
 window sent it, for the host to check (`HostMethods`); it registers each call
 by name from `host-channels.ts`, so the whole table (`host-call-inputs.ts`,
 190 KB) stays out of its start. The check keeps that table out and holds
-main's start to a budget of files and source bytes. Client windows are
+main's start to a budget of files and source bytes. A window's `mako:boot`
+crosses main unread too: main adds what the desktop answers itself (its folder
+chooser, and in development its source root) as one more field by text
+(`withDesktopBoot`, `BootPayload.desktop`), and the window reads the two
+together (`bootMachine`). Client windows are
 created with the shell colour as `backgroundColor` and shown on
 `ready-to-show`, so neither the first frame nor a maximize flashes white.
 

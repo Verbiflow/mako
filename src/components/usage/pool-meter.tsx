@@ -157,28 +157,27 @@ function Segments({ pool, now, form, manage }: { pool: PoolWindow; now: number; 
       </div>
       {form === "phone" ? (
         // A phone's parts are too narrow to name their accounts: a row each under the bar, a finger's height, each
-        // opening the same card. The account's name has the room: it never shrinks while the figures beside it can,
-        // so the reset's column (a set width while there's space, so the rows' figures line up) gives way first, and
-        // the name truncates only past what leaves "58% left" its place. A shrink shared by weight won't do: a name
-        // taking a tenth of a pixel of it already ends in "…".
-        <div className="flex flex-col">
+        // opening the same card. The window's rows share one grid (each row a subgrid), so the figures are a column
+        // whose right edge is the same on every row: the names' column as wide as the longest name, the figures'
+        // column as wide as the widest figure and never narrower, and the reset's column whatever is left (a fraction,
+        // sized only after the others reach their widths). Short of room the reset gives way first, and a name
+        // truncates only once the reset's column is gone.
+        <div className="grid grid-cols-[minmax(0,max-content)_auto_minmax(0,1fr)] gap-x-3" data-pool-rows>
           {pool.segments.map((segment) => {
             const words = legend(segment, now)
             return (
               <SegmentCard key={segment.account.key} segment={segment} pool={pool} now={now} manage={manage} row>
                 {() => (
-                  <span className="flex min-h-11 w-full items-center gap-3 text-row">
-                    <span className={cn("max-w-[calc(100%-4.5rem)] shrink-0 truncate", segment.account.active ? "text-foreground" : "text-muted-foreground")} data-pool-account-name>{segment.account.label}</span>
-                    <span className="flex min-w-0 flex-1 items-center justify-end gap-3">
-                      <span className={cn("shrink-0 tabular", TONE_TEXT[segment.reading.tone])}>{words.left}</span>
-                      {words.when ? (
-                        <span className="flex min-w-0 flex-[0_1_7rem] items-center justify-end gap-1 overflow-hidden text-label text-faint tabular" data-pool-account-when>
-                          <RotateCcwIcon aria-hidden className="size-3 shrink-0" />
-                          <span className="truncate">{words.when}</span>
-                        </span>
-                      ) : <span className="min-w-0 flex-[0_1_7rem]" />}
-                    </span>
-                  </span>
+                  <>
+                    <span className={cn("min-w-0 truncate", segment.account.active ? "text-foreground" : "text-muted-foreground")} data-pool-account-name>{segment.account.label}</span>
+                    <span className={cn("justify-self-end whitespace-nowrap tabular", TONE_TEXT[segment.reading.tone])} data-pool-account-left>{words.left}</span>
+                    {words.when ? (
+                      <span className="flex min-w-0 items-center justify-end gap-1 overflow-hidden text-label text-faint tabular" data-pool-account-when>
+                        <RotateCcwIcon aria-hidden className="size-3 shrink-0" />
+                        <span className="truncate">{words.when}</span>
+                      </span>
+                    ) : <span />}
+                  </>
                 )}
               </SegmentCard>
             )
@@ -249,7 +248,7 @@ function SegmentCard({
           }}
           className={cn(
             "group/segment pressable min-w-0 outline-none focus-visible:ring-1 focus-visible:ring-ring",
-            row ? "-mx-1 flex w-full px-1 text-left hover:bg-fill-hover" : "flex-1 basis-0 text-left"
+            row ? "-mx-1 col-span-full grid min-h-11 grid-cols-subgrid items-center px-1 text-left text-row hover:bg-fill-hover" : "flex-1 basis-0 text-left"
           )}
           style={row ? undefined : { flexGrow: segment.share, minWidth: "3.5rem" }}
         >
