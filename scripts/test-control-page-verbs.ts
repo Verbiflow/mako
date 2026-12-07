@@ -108,6 +108,41 @@ const client = new Client({ name: "page-verbs", version: "1" })
 const [agentTransport, serverTransport] = InMemoryTransport.createLinkedPair()
 await server.connect(serverTransport)
 await client.connect(agentTransport)
+const cdpReply = z.object({ id: z.number(), result: z.json().optional(), error: z.object({ message: z.string() }).optional() })
+const cdpTargets = z.object({ targetInfos: z.array(z.object({ targetId: z.string(), type: z.string(), title: z.string() })) })
+const cdpAttached = z.object({ sessionId: z.string() })
+/** A CDP command's parameters, as this test sends them. */
+type CdpParams = Record<string, string | number | boolean>
+/** Runs one script in the page titled `title` over the browser's own CDP socket, beside the session, which takes a
+ * tab's calls one at a time and would hold this behind a wait on the same tab. */
+async function pageScript(title: string, expression: string) {
+  const socket = new WebSocket(endpoint)
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve
+    socket.onerror = reject
+  })
+  const pending = new Map<number, (message: z.infer<typeof cdpReply>) => void>()
+  socket.onmessage = (event) => {
+    const parsed = cdpReply.safeParse(JSON.parse(String(event.data)))
+    if (parsed.success) pending.get(parsed.data.id)?.(parsed.data)
+  }
+  let next = 0
+  const send = (method: string, params: CdpParams, sessionId?: string) =>
+    new Promise<unknown>((resolve, reject) => {
+      const id = ++next
+      pending.set(id, (message) => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result)))
+      socket.send(JSON.stringify({ id, method, params, ...(sessionId && { sessionId }) }))
+    })
+  try {
+    const { targetInfos } = cdpTargets.parse(await send("Target.getTargets", {}))
+    const target = targetInfos.find((info) => info.type === "page" && info.title === title)
+    assert.ok(target, `a page titled ${title}`)
+    const { sessionId } = cdpAttached.parse(await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }))
+    await send("Runtime.evaluate", { expression }, sessionId)
+  } finally {
+    socket.close()
+  }
+}
 const toolResult = z.object({
   isError: z.boolean().optional(),
   content: z.array(z.looseObject({ type: z.string(), text: z.string().optional() })),
@@ -152,11 +187,23 @@ try {
   )
   assert.equal(missed.error, true)
   assert.match(missed.text, /^Error assertion-failed \(nothing dispatched\): Not established within 300 ms/)
-  const lag = await js(
-    `await tab.evaluate("setTimeout(()=>{document.body.append('Appeared late');window.appearedAt=Date.now()},300)"); await tab.waitFor({text:"Appeared late"},{timeoutMs:5000}); [Date.now() - await tab.evaluate("window.appearedAt"), await tab.evaluate("document.visibilityState")]`
+  // A hidden tab runs its timers about once a second, so a wait that polled with the page's own timers would be a
+  // second late. This Chromium runs with that throttling off, so a tab whose timers never fire stands in for it: text
+  // put there mid-wait, from outside the session, is seen only by a wait that polls from the session. It judges no
+  // wall time; a 400 ms bound on a hidden tab here measured a busy runner's round trips once the throttling was off.
+  const still = await js(
+    `const still = await control.openTab({browser:"live", url:"data:text/html,<title>Still</title>"}); await still.cdp("Emulation.setVirtualTimePolicy", {policy:"pause"}); await still.evaluate("setTimeout(()=>{window.timerRan=true},0)")`
   )
-  const [lagMs, visibility] = z.tuple([z.number(), z.string()]).parse(lag.value())
-  assert.ok(lagMs < 400, `a ${visibility} tab's wait sees new text within one poll, not at its throttled timers: ${lagMs} ms`)
+  assert.equal(still.error, false, still.text)
+  const appended = (async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await pageScript("Still", "document.body.append('Appeared late')")
+  })()
+  const stillWaited = await js(`await still.waitFor({text:"Appeared late"},{timeoutMs:20000})`)
+  await appended
+  assert.equal(stillWaited.error, false, `a wait sees new text on a tab whose own timers don't run: ${stillWaited.text}`)
+  const stillAfter = await js(`const ran = await still.evaluate("window.timerRan === true"); await still.close(); ran`)
+  assert.equal(stillAfter.value(), false, "the stand-in tab's timers stayed still through the wait")
   const badSelector = await js(`await tab.waitFor({selector:"[[bad"},{timeoutMs:500})`)
   assert.match(badSelector.text, /^Error invalid-request \(nothing dispatched\): selector "\[\[bad" is not valid CSS: /, badSelector.text)
   const titled = await js(`await tab.expect({title:"Live"})`)
