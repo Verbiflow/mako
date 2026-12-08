@@ -31,8 +31,11 @@ await fins.read()
 assert.deepEqual(fins.held(), limits, "the account's limits, held")
 assert.deepEqual(asked.at(-1), { method: "GET", path: machineCloudFinsPath(link.machine), authorization: "Bearer machine-secret", body: undefined })
 
-const reserved = await fins.reserveCloudFin(start)
+// Taken off the object, as the host's cloud Fins call them.
+const { reserveCloudFin } = fins
+const reserved = await reserveCloudFin(start)
 assert.equal(reserved.ok, true)
+assert.deepEqual(fins.held(), limits, "while it's read again after a step, the last reading stands: a placement then isn't told the room is unknown")
 assert.deepEqual(asked.find((each) => each.path.endsWith("/reserve")), { method: "POST", path: `${machineCloudFinsPath(link.machine)}/reserve`, authorization: "Bearer machine-secret", body: start })
 await new Promise((resolve) => setTimeout(resolve, 0))
 assert.equal(asked.filter((each) => each.method === "GET").length, 2, "a step has the limits read again")
@@ -56,8 +59,15 @@ answer = () => ({ status: 200, body: { image: "img", revision: "abc", harnesses:
 assert.deepEqual(Object.keys((await fins.cloudHarnesses())?.harnesses ?? {}), ["opencode"])
 assert.equal(asked.at(-1)?.path, `${machineCloudFinsPath(link.machine)}/harnesses`)
 
-// Not linked yet: said, never answered as nothing.
-const unlinked = new MachineCloudFins(() => null, { fetch: fetching })
+// Not linked yet: said, never answered as nothing; its limits are read on their own once it is.
+let linked: typeof link | null = null
+answer = () => ({ status: 200, body: limits })
+const unlinked = new MachineCloudFins(() => linked, { fetch: fetching, retryMs: { first: 20, most: 40 } })
 await assert.rejects(unlinked.reserveCloudFin(start), /isn't linked to Mako's cloud yet/)
+await unlinked.read()
+assert.equal(unlinked.held(), undefined)
+linked = link
+await new Promise((resolve) => setTimeout(resolve, 150))
+assert.deepEqual(unlinked.held(), limits, "a failed read is tried again until it's read")
 
-console.log("Machine cloud Fins: each step on the machine's credential at its path, limits held and read again, refusals said")
+console.log("Machine cloud Fins: each step on the machine's credential at its path, callable off the object, limits held through a step and read again until read, refusals said")
