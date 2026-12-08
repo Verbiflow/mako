@@ -59,6 +59,15 @@ async function sameProjectConfiguration(left: string, right: string, files: read
   }
 }
 
+/** Whether any of `files` is in `folder` or a folder above it within its checkout (only `folder`, outside one). */
+function configuresFolder(folder: string, files: readonly string[]): boolean {
+  const root = checkoutRoot(folder) ?? folder
+  for (let at = folder; ; at = dirname(at)) {
+    if (files.some((file) => existsSync(join(at, file)))) return true
+    if (at === root || dirname(at) === at) return false
+  }
+}
+
 export interface HarnessProfileEvent {
   profile: HarnessProfile
   cwd?: string
@@ -386,6 +395,14 @@ export class HarnessProfiles {
       if (held && usable && !held.borrowed && !held.failed && Date.now() - held.loadedAt < ASKED_AGAIN_MS) return held.profile
       return this.awaited(scope)
     }
+    if (mode === "send" && held?.borrowed && usable && this.listsOwnModels(loader, scope.folder)) {
+      // The account's list was read in another folder, and this one configures models of its own (a project's
+      // providers): a send held to that list would pass over the very model the project names. Its own list is read,
+      // or lent by a folder of the same repository whose configuration is the same bytes.
+      const lent = await this.folderModels(scope)
+      this.assertRevision(harness, revision)
+      return lent ?? this.awaited(scope)
+    }
     if (mode === "send" && held?.borrowed && usable && scope.folder && this.folderDecides(loader, held.profile)) {
       // The account's list validates the send, but this harness launches on what the folder itself configures, and
       // nothing of this folder is held. Mako's defaults in its place would start a project on a model it didn't choose.
@@ -439,7 +456,9 @@ export class HarnessProfiles {
    */
   private async answer(scope: ProfileScope): Promise<Answer | undefined> {
     let own = this.cache.get(scope.key)
-    if (!own) {
+    // The disk keeps the account's list and each folder's defaults, never a folder's own list: a folder that configures
+    // its own models has its list from its own discovery alone.
+    if (!own && !this.listsOwnModels(scope.loader, scope.folder)) {
       const kept = await this.store.get(scope.account, scope.key)
       own = this.cache.get(scope.key)
       if (!own && kept?.profile.available) {
@@ -462,11 +481,32 @@ export class HarnessProfiles {
     return { profile: this.current(models.profile), loadedAt: own?.loadedAt ?? models.loadedAt, due, borrowed: true, failed }
   }
 
+  /** Whether `folder` configures models of its own for this harness (`FolderConfiguration.models`). */
+  private listsOwnModels(loader: ProviderProfileLoader, folder: string | undefined): boolean {
+    return loader.folder?.models === true && folder !== undefined && configuresFolder(folder, loader.folder.files)
+  }
+
   /** Whether this harness's profile says anything of the folder's own configuration, given the models it lists. */
   private folderDecides(loader: ProviderProfileLoader, listed: HarnessProfile): boolean {
     if (!loader.folder) return false
     // Where Mako's default is offered it is the profile's `settings` in every folder (`availableProviderProfile`).
     return loader.folder.configuredModel === true || workDefault(loader.defaults, listed.models) === undefined
+  }
+
+  /**
+   * A folder's own list, lent by a folder of the same account and repository that discovered its own and whose project
+   * configuration is the same bytes; undefined when none can, and the folder's own discovery answers.
+   */
+  private async folderModels(scope: ProfileScope): Promise<HarnessProfile | undefined> {
+    const { loader, folder } = scope
+    if (!loader.folder || !folder) return undefined
+    for (const [key, entry] of this.cache) {
+      if (entry.account !== scope.account || entry.retryAt !== undefined || key.length === scope.account.length) continue
+      if (!entry.profile.available || entry.profile.configurationError || !entry.profile.models.length) continue
+      const lender = key.slice(scope.account.length)
+      if (lender !== folder && await sameProjectConfiguration(folder, lender, loader.folder.files)) return entry.profile
+    }
+    return undefined
   }
 
   /**
@@ -541,6 +581,8 @@ export class HarnessProfiles {
   private shareModels(scope: ProfileScope, models: AccountModels): void {
     for (const [key, entry] of this.cache) {
       if (key === scope.key || entry.account !== scope.account) continue
+      // A folder that lists its own models keeps them.
+      if (this.listsOwnModels(scope.loader, key.slice(scope.account.length) || undefined)) continue
       const before = entry.profile
       let next: HarnessProfile = { ...before, ...models.profile }
       if (models.profile.defaultModel === undefined) delete next.defaultModel
@@ -616,7 +658,10 @@ export class HarnessProfiles {
       // Only a working profile is worth answering with before discovery runs;
       // a transient failure must not greet the next launch as fact, and is
       // never the account's list.
-      if (!failed) {
+      if (!failed && this.listsOwnModels(loader, scope.folder)) {
+        // A project's own providers are that project's: its list is neither the account's nor any other folder's.
+        hostLog("discovery", "a folder's own models kept to it", { harness: loader.provider, models: profile.models.length })
+      } else if (!failed) {
         const models: AccountModels = { harness: loader.provider, profile: accountCatalog(profile), loadedAt, staleAt: loadedAt + DISPLAY_TTL_MS }
         if (stamp !== undefined) models.stamp = stamp
         this.catalogs.set(scope.account, models)

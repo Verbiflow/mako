@@ -27,6 +27,11 @@ export interface FolderConfiguration {
   /** The profile names the model the folder is configured with, whatever Mako's defaults are. */
   configuredModel?: true
   /**
+   * The files can add providers and models to what the harness lists (OpenCode's `provider`): a folder that has any of
+   * them lists its own models, which the account's list, read in another folder, may lack.
+   */
+  models?: true
+  /**
    * The folder's fields read without starting a process, where the harness's configuration can be parsed as the
    * harness itself resolves it. Undefined when it can't say.
    */
