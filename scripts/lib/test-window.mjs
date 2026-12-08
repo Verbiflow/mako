@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs"
+import { copyFileSync, mkdirSync, readdirSync, rmSync, writeSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
@@ -145,9 +145,18 @@ export async function navigate(target, url) {
   try {
     await contents.loadURL("about:blank")
     await releaseLeftPage(contents)
+    const kept = consoles.get(contents)
+    kept.url = short(url)
+    // Listening as soon as the page's document is in (`PAGE_ERRORS`): what its first scripts threw, its console says.
+    const listen = () => void contents.executeJavaScript(PAGE_ERRORS).catch(() => undefined)
+    contents.once("dom-ready", listen)
     const loading = contents.loadURL(url)
     if (kill) setTimeout(() => contents.isDestroyed() || contents.forcefullyCrashRenderer(), 20)
-    await loading
+    try {
+      await loading
+    } finally {
+      contents.off("dom-ready", listen)
+    }
   } catch (error) {
     // The load fails before Chromium says its renderer went: give that word a moment to come.
     if (error?.code === "ERR_FAILED") for (const end = Date.now() + 3_000; !gone && !contents.isCrashed() && Date.now() < end; ) await new Promise((done) => setTimeout(done, 25))
@@ -178,7 +187,7 @@ export async function rendererDeath(contents, gone, when) {
   } catch {}
   const dumps = crashDumps && deathDumps.get(contents)
   if (dumps) lines.push(dumpsSaid(await dumps))
-  const said = consoles.get(contents) ?? []
+  const said = (consoles.get(contents)?.lines ?? []).slice(-DEATH_LINES).map((line) => `[${line.level}] ${line.message.replace(/\s*\n\s*/g, " ").slice(0, 300)}`)
   lines.push(said.length ? `the page's last console lines:\n${said.map((line) => `  ${line}`).join("\n")}` : "the page said nothing to its console")
   return lines.join("\n")
 }
@@ -186,20 +195,112 @@ export async function rendererDeath(contents, gone, when) {
 /** Kilobytes, as Electron reads memory, in whole megabytes. */
 const mb = (kilobytes) => Math.round(kilobytes / 1024)
 
-/** Each page's last console lines, kept from when it was first watched, for `rendererDeath`. */
+/**
+ * Each watched page's console, kept from when it was first watched: its last lines, and where it was last sent. A UI
+ * check that fails says them as its Electron exits (`saidOnFailure`), and a renderer's death says its last few
+ * (`rendererDeath`). Before, a failed check's log held only its own error: orch-ui's "Script failed to execute" on
+ * #2075 (2026-12-08) named no script and no error, and the page's word for it stayed in a console nobody read.
+ */
 const consoles = new WeakMap()
-const CONSOLE_KEPT = 20
+const watched = []
+const CONSOLE_KEPT = 60
+const DEATH_LINES = 20
+/** Electron's own advice on a dev page's missing Content-Security-Policy, said on every page: nothing of the check's. */
+const NOT_THE_PAGES = /Electron Security Warning/
 
-/** Keeps `contents`' last `CONSOLE_KEPT` console lines from now on, once however often it's asked. */
+/**
+ * Keeps `contents`' console from now on, once however often it's asked, and makes its `executeJavaScript` say what
+ * the page threw (`explainingScriptErrors`).
+ */
 export function watchConsole(contents) {
   if (consoles.has(contents)) return
-  const said = []
-  consoles.set(contents, said)
+  const kept = { lines: [], url: "" }
+  consoles.set(contents, kept)
+  watched.push(kept)
   contents.on("console-message", (event) => {
-    said.push(`[${event.level}] ${String(event.message).replace(/\s*\n\s*/g, " ").slice(0, 300)}`)
-    if (said.length > CONSOLE_KEPT) said.shift()
+    const message = String(event.message)
+    if (NOT_THE_PAGES.test(message)) return
+    kept.lines.push({ level: event.level, message: message.slice(0, 2_000), where: event.sourceId ? `${short(event.sourceId)}:${event.lineNumber}` : "", at: Date.now() })
+    if (kept.lines.length > CONSOLE_KEPT) kept.lines.shift()
   })
+  contents.executeJavaScript = explainingScriptErrors(contents, contents.executeJavaScript, kept)
 }
+
+/**
+ * `contents.executeJavaScript` that, when the script fails, says what it was, what the page threw and where the check
+ * asked for it. Electron rejects a script that throws with "Script failed to execute, this normally means an error was
+ * thrown. Check the renderer console for the error." and a stack of its own IPC alone; the page reports the error to its
+ * console ("Uncaught TypeError: …") and to its `error` listeners, with its stack (`PAGE_ERRORS`). A promise the script
+ * returns that rejects keeps its message. Either way the error's first line stays Electron's (or the page's), so a check
+ * that matches it still does.
+ */
+function explainingScriptErrors(contents, execute, kept) {
+  return async function executeJavaScript(code, userGesture) {
+    const asked = new Error("executeJavaScript")
+    const began = Date.now()
+    try {
+      return await execute.call(contents, code, userGesture)
+    } catch (error) {
+      if (contents.isDestroyed()) throw error
+      const message = error instanceof Error ? error.message : String(error)
+      const threw = message.startsWith("Script failed to execute")
+      // The console's word comes over another channel than the script's answer: give it a moment to come.
+      const uncaught = () => kept.lines.findLast((line) => line.at >= began - 50 && line.level === "error" && line.message.startsWith("Uncaught"))
+      for (const end = Date.now() + 500; threw && !uncaught() && Date.now() < end; ) await new Promise((done) => setTimeout(done, 25))
+      const stack = threw ? await execute.call(contents, `window.__makoTestErrors?.findLast((each) => each.at >= ${began - 50})?.stack`).catch(() => undefined) : undefined
+      const line = uncaught()
+      const said = [
+        message,
+        ...(line ? [`the page threw: ${line.message}${line.where ? ` (${line.where})` : ""}`] : []),
+        ...(typeof stack === "string" ? [`its stack in the page:\n${indent(stack)}`] : []),
+        `the script:\n${indent(String(code).trim().slice(0, 600))}${String(code).trim().length > 600 ? " …" : ""}`,
+      ].join("\n")
+      const explained = new Error(said, { cause: error })
+      explained.stack = `Error: ${said}\n${asked.stack.split("\n").slice(2).join("\n")}`
+      throw explained
+    }
+  }
+}
+
+/** A page's address in a line: a fixture's `data:` page is its whole source. */
+const short = (address) => (address.length > 200 ? `${address.slice(0, 200)}…` : address)
+
+const indent = (text) => text.split("\n").map((line) => `    ${line}`).join("\n")
+
+/**
+ * Keeps the page's uncaught errors and rejections with their stacks (`window.__makoTestErrors`, the last ten), which
+ * its console says without: added to each page `navigate` loads once its document is in, and read when a script
+ * fails. A listener only: the page reports them as it would, to its console and its own listeners.
+ */
+const PAGE_ERRORS = `(() => {
+  if (window.__makoTestErrors) return true
+  const kept = window.__makoTestErrors = []
+  const keep = (what, error) => {
+    kept.push({ what, at: Date.now(), stack: String(error?.stack ?? error).slice(0, 4000) })
+    if (kept.length > 10) kept.shift()
+  }
+  addEventListener('error', (event) => keep('error', event.error ?? event.message))
+  addEventListener('unhandledrejection', (event) => keep('rejection', event.reason))
+  return true
+})()`
+
+/**
+ * A failed check's pages' consoles, said as its Electron exits with a failure: the last lines of each page it watched,
+ * with where each was said. Written straight to stderr, which on a Mac is a pipe that `console.error` writes to later,
+ * and an exiting process has no later.
+ */
+function saidOnFailure(code) {
+  if (!code) return
+  const said = watched.filter((page) => page.lines.length).map((page) => {
+    const lines = page.lines.map((line) => `  [${line.level}]${line.where ? ` ${line.where}` : ""} ${line.message.split("\n").join("\n    ")}`)
+    return `The page's console${page.url ? ` at ${page.url}` : ""}, its last ${page.lines.length} lines:\n${lines.join("\n")}\n`
+  })
+  if (!said.length) return
+  try {
+    writeSync(2, said.join(""))
+  } catch {}
+}
+if (process.versions.electron && process.type === "browser") process.on("exit", saidOnFailure)
 
 /**
  * Collects the garbage of the page `contents` just left (call it at about:blank, before the next load), so the next

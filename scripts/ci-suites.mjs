@@ -108,6 +108,8 @@ const SUITES = [
   [8, "test:grok-trust-ui", LINUX],
   [7, "test:sent-attachment-ui", LINUX],
   [3, "test:highlight-pool-ui", LINUX],
+  // What a failed check says in the log: the script that threw, the page's error and stack, its console.
+  [4, "test:ui-failure-evidence", LINUX],
   // Run by no CI job until 2026-12-06, and several had rotted unseen (a check's words, a row's size, a selector #337
   // took away): each passed alone on a Mac, its seconds from there.
   [57, "test:phone-open-ui", MAC],

@@ -12,9 +12,12 @@ import { removeScratch } from "./remove-scratch.mjs"
  *
  * `MAKO_KEEP_TEST_SCRATCH=1` keeps it all, for a person reading a run. A folder the caller names (`given`) is the
  * caller's: it's used as it is and left, as CI's upload is.
+ *
+ * In CI what's kept goes under `MAKO_TEST_EVIDENCE/kept`, which the job uploads when it fails. Kept in the temporary
+ * folder, it stayed on the runner: web-desk-ui's failure.png on #2075 (2026-12-08) was kept where nobody could read it.
  */
 const OWNED = join(tmpdir(), "mako-test-owned")
-export const KEPT = join(tmpdir(), "mako-test-kept")
+export const KEPT = process.env.MAKO_TEST_EVIDENCE ? join(process.env.MAKO_TEST_EVIDENCE, "kept") : join(tmpdir(), "mako-test-kept")
 /** What a kept run and all kept runs may hold. A run past the first is cut, the oldest runs past the second go. */
 export const KEPT_RUN_BYTES = 25 * 1024 * 1024
 export const KEPT_BYTES = 200 * 1024 * 1024
