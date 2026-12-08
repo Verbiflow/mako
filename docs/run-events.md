@@ -42,7 +42,7 @@ the entry's last event, and `<seq>:<index>` for those before it. A reader that c
 | `artifact.added` | `name`, `mime`, `tool?` | A file the agent sent or a call made; the run's result says where to fetch it. |
 | `turn.completed` | `outcome`, `error?`, `spend` | `completed`, `failed`, `stopped` or `limited`; `spend` is `{usd, estimated, harness?, model?, tokens?}`, `usd` null where neither the harness nor a price table said. |
 | `run.result` | `outcome`, `reply`, `spend` | After each turn: how it went, its last answer, and what the run's turns spent so far. |
-| `fin.started` | `fin`, `name`, `model?`, `place?`, `tuned?` | The run's agent started a Fin, a run of its own under `fin` with its own stream. `tuned` says why it runs on another model than it was started for: a choice its harness doesn't list was passed over for the next. |
+| `fin.started` | `fin`, `name`, `model?`, `place?` | The run's agent started a Fin, a run of its own under `fin` with its own stream. |
 | `fin.reported` | `fin`, `name`, `status`, `line` | A Fin's report reached the run's agent, in the words its digest gives it. |
 | `fin.asked` | `fin`, `name`, `ask`, `question`, `decides` | A Fin waits on a question; `decides` is `lead`, `person` or `approval`. |
 | `fin.ended` | `fin`, `name`, `outcome` | `done`, `failed` or `stopped`. |

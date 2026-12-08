@@ -96,8 +96,7 @@
    "type": "fin.started",
    "fin": "8c2f5d3b-4e6a-4b7c-8d9e-2f3a4b5c6d7e",
    "name": "ui-test",
-   "model": "claude-opus-5-5",
-   "tuned": "The model of the Thread that started it, claude-sonnet-9, isn't listed by Claude Code anymore: it runs on Claude Opus 5.5 instead."
+   "model": "claude-opus-5-5"
   },
   {
    "v": 1,

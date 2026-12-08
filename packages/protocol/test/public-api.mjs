@@ -68,7 +68,7 @@ test("a run reads with its result's artifacts kept loose, so later kinds and fie
   assert.equal(read.result.artifacts[0].poster, "x")
   assert.deepEqual(RunSchema.parse({ ...run(), result: { outcome: "failed", summary: null, reply: null } }).result.artifacts, [])
   assert.equal(RunSchema.safeParse({ ...run(), status: "paused" }).success, false)
-  const lead = RunSchema.parse({ ...run(), status: "running", waiting: { on: "fins", detail: "2 Fins working" }, fins: [{ run: "t-fedcba9876543210", name: "tests", harness: "codex", model: "gpt-5.5", tuned: "Your Fins default for Codex, gpt-4, isn't listed by Codex anymore: it runs on GPT-5.5 instead.", place: "cloud", state: "working", last_report: null }] })
+  const lead = RunSchema.parse({ ...run(), status: "running", waiting: { on: "fins", detail: "2 Fins working" }, fins: [{ run: "t-fedcba9876543210", name: "tests", harness: "codex", model: null, place: "cloud", state: "working", last_report: null }] })
   assert.equal(lead.fins[0].run, "t-fedcba9876543210")
   assert.deepEqual(lead.turns, [])
   assert.equal(RunSchema.parse({ ...run(), parent: "t-0123456789abcdef", id: "t-fedcba9876543210" }).parent, "t-0123456789abcdef", "a Fin reads as a run that names its lead")
