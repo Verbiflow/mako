@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
+import { CloudSpendCeilingSchema, FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
 import type { JsonValue } from "./json.js"
 import type { McpListServer } from "./mcp-skills-integrations.js"
 import { SettingsPreferenceSchema } from "@mako/sessions/settings"
@@ -54,6 +54,8 @@ export const PREFERENCE_SCHEMAS = {
   "fins.forApexes": z.string().trim().max(ROLE_RULES_CHARS),
   /** Fins at once across every place. */
   "fins.ceiling": FinCeilingSchema,
+  /** A day's cloud spend, in cents: the ceiling the account holds its cloud machines to (`CLOUD_SPEND_DEFAULT_CENTS`). */
+  "cloud.dailySpendCents": CloudSpendCeilingSchema,
   /** When a plan runs out mid-work: continue on the next tool, wait for the reset, or ask (`RunOut`). */
   "limits.onRunOut": RunOutSchema,
   /**

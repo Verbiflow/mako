@@ -6,6 +6,7 @@ import { applyProjectOrder } from "@/state/project-order"
 import { applyProjectIcons } from "@/state/repo-avatars"
 import { applyModelOrder } from "@/state/model-order"
 import { applyUsagePrices } from "@/state/usage-prices"
+import { applyCloudSpend } from "@/state/cloud-spend"
 import { NO_APEX_PLACES } from "@mako/host/contracts/apex-places"
 
 /**
@@ -81,6 +82,7 @@ export function applyPreferences(values: PreferenceValues): void {
   applyProjectIcons(values["rail.projectIcons"])
   applyModelOrder(values["models.order"])
   applyUsagePrices(values["usage.prices"])
+  applyCloudSpend(values["cloud.dailySpendCents"])
   // One the account holds none of: this window keeps its own until the person chooses one somewhere.
   for (const followed of FOLLOWED) {
     if (values[followed.name] === undefined) continue

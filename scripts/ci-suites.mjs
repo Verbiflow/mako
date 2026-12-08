@@ -175,6 +175,8 @@ const SUITES = [
   // Left out until the composer kept its own undo (2026-12-06): ⌘Z did nothing after a pasted chip.
   [20, "test:clipboard-ui", MAC],
   [20, "test:composer-undo-ui", MAC],
+  // Settings › Fins' cloud spend a day (2026-12-07): a short check, by its time on this Mac.
+  [15, "test:cloud-spend-ui", MAC],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
   [150, "test:moves-ui", MAIN],
   [41, "test:placed-fin-ui", MAIN],

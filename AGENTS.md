@@ -718,7 +718,11 @@ demand): an idle host reads no load and no process table. The one other
 reader is the warm providers' watch, which reads memory pressure alone while
 more than two idle providers are warm (`FinCapacity.look`). The cloud, a
 machine per Fin, is bounded by the plan and the daily spend ceiling only
-(`cloudCapacity`, `AgentsDeps.cloudLimits`), for when placement lands. Over
+(`cloudCapacity`, `AgentsDeps.cloudLimits`), for when placement lands. Until
+billing installs a plan, every account with the cloud has the gateway's
+default: 8 sandboxes, and a day's spend at the person's ceiling
+(`cloud.dailySpendCents`, Settings › Fins' "Cloud spend a day", $20 unless they
+set one, `CLOUD_SPEND_DEFAULT_CENTS`), which the account reads at each start. Over
 every place the person's ceiling (`FIN_CEILING`, 64) is a safety net, and a
 tree's running budget (32) caps one Apex's fan-out. Finished Fins cost
 nothing, so no limit counts a tree's starts over its life; a start rate
