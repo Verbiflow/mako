@@ -30,6 +30,7 @@ import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type Waiti
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
 import { artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
+import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
 import { ThreadTakingSchema, type ThreadTaking } from "@mako/protocol/thread-taking"
@@ -154,16 +155,21 @@ type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELET
 
 /**
  * A file's bytes as a request's body, such as a move's checkpoint: read afresh for each attempt, its length given.
- * `sent`, told how many bytes have gone into the request so far, as they go.
+ * `sent`, told how many bytes have gone into the request so far, as they go. `start`: a span of the file from there,
+ * such as one part of an artifact, with `headers` of its own.
  */
 class FileBody {
   readonly file: string
   readonly bytes: number
   readonly sent: ((bytes: number) => void) | undefined
-  constructor(file: string, bytes: number, sent?: (bytes: number) => void) {
+  readonly start: number
+  readonly headers: Record<string, string>
+  constructor(file: string, bytes: number, sent?: (bytes: number) => void, span: { start?: number; headers?: Record<string, string> } = {}) {
     this.file = file
     this.bytes = bytes
     this.sent = sent
+    this.start = span.start ?? 0
+    this.headers = span.headers ?? {}
   }
 }
 
@@ -1458,9 +1464,13 @@ export class CloudAccounts {
     return ArtifactKeepSchema.parse(await response.json())
   }
 
-  /** One file a turn made, sent once by its hash: one the account holds already is answered without its bytes. */
-  async sendArtifact(file: { sha256: string; bytes: number; mime: string; path: string }): Promise<void> {
-    await this.#sendCheckpointAt(artifactBlobPath(file.sha256), file, file.path, undefined, "artifacts.blob")
+  /**
+   * One request on the blob of a file a turn made (`ArtifactBlobRequest`): asked whether it's held, sent whole, or sent
+   * in parts. Each is the same sent again, so a store's passing failure is tried again.
+   */
+  async artifactBlob(sha256: string, method: Parameters<ArtifactBlobRequest>[0], path: string, body?: ArtifactBlobBody): Promise<CloudResponse> {
+    const sent = !body ? undefined : "json" in body ? { bytes: body.json.bytes } : new FileBody(body.file, body.bytes, undefined, { start: body.start, ...(body.headers && { headers: body.headers }) })
+    return this.#againOn5xx(() => this.#call("artifacts.blob", method, `${artifactBlobPath(sha256)}${path}`, sent, false, "any"))
   }
 
   /** A turn's manifest, once its files are sent: what the account keeps, lacks and skipped. */
@@ -2417,7 +2427,8 @@ export class CloudAccounts {
       // Bytes, such as a move's checkpoint: streamed with their length, given as long as their size needs.
       init.headers["content-type"] = "application/octet-stream"
       init.headers["content-length"] = String(body.bytes)
-      init.body = body.sent ? Readable.from(countedFile(body.file, body.sent)) : createReadStream(body.file)
+      Object.assign(init.headers, body.headers)
+      init.body = body.sent ? Readable.from(countedFile(body.file, body.sent)) : createReadStream(body.file, body.start || body.bytes ? { start: body.start, end: body.start + body.bytes - 1 } : {})
       init.duplex = "half"
       init.signal = AbortSignal.timeout(REQUEST_MS + Math.ceil(body.bytes / UPLOAD_BYTES_PER_MS))
     } else if (body !== undefined) {

@@ -69,9 +69,9 @@ export const ARTIFACT_KINDS = ["image", "video", "audio", "document", "archive",
 export const ArtifactKindSchema = z.enum(ARTIFACT_KINDS)
 export type ArtifactKind = z.infer<typeof ArtifactKindSchema>
 
-/** Kinds hosts before 2026-12-08 sent, as the broad ones. */
-const LEGACY_KINDS: Record<string, ArtifactKind> = { screenshot: "image", page: "document", pdf: "document", file: "other", "test-run": "data", diff: "code" }
-const SentKindSchema = z.preprocess((kind) => (typeof kind === "string" ? (LEGACY_KINDS[kind] ?? kind) : kind), ArtifactKindSchema)
+/** Kinds hosts before 2026-12-08 sent, read as the broad ones. */
+const LEGACY_KINDS = { screenshot: "image", page: "document", pdf: "document", file: "other", "test-run": "data", diff: "code" } as const satisfies Record<string, ArtifactKind>
+const SentKindSchema = z.lazy(() => z.union([ArtifactKindSchema, z.enum(["screenshot", "page", "pdf", "file", "test-run", "diff"]).transform((kind): ArtifactKind => LEGACY_KINDS[kind])]))
 
 /** A folder's type: its files are listed (`ArtifactEntry.files`), each its own object. */
 export const FOLDER_MIME = "inode/directory"

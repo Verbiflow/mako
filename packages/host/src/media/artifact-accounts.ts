@@ -1,6 +1,10 @@
 import { createReadStream } from "node:fs"
-import { artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, machineArtifactBlobPath, machineArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
+import {
+  ARTIFACT_PART_BYTES, ARTIFACT_PART_SHA256_HEADER, artifactKeepQuery, ArtifactKeepSchema, artifactPartPath, artifactParts, ArtifactRecordAnswerSchema, artifactUploadPath, ArtifactUploadSchema,
+  machineArtifactBlobPath, machineArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer, type ArtifactUpload,
+} from "@mako/protocol/run-artifacts"
 import { hostFetch } from "../base/host-stopping.js"
+import type { ArtifactBlobAnswer, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import type { ArtifactAccount, ArtifactFile } from "./run-artifacts.js"
 
 /** Where a cloud machine reaches the account, and as whom: its machine's link. */
@@ -37,13 +41,13 @@ export function machineArtifactAccount(link: () => MachineArtifactLink | null, o
       return ArtifactKeepSchema.parse(await response.json())
     },
     async send(file: ArtifactFile): Promise<void> {
-      const path = (linked: MachineArtifactLink) => machineArtifactBlobPath(linked.machine, file.sha256)
-      const held = await call("HEAD", path)
-      if (held.status === 200) return
-      if (held.status !== 404) throw await failed(held, "a file's hash")
-      const body = createReadStream(file.path)
-      const put = await call("PUT", path, { body, headers: { "content-type": "application/octet-stream", "content-length": String(file.bytes) }, ms: CALL_MS + Math.ceil(file.bytes / BYTES_PER_MS) })
-      if (!put.ok) throw await failed(put, "a file's bytes")
+      await sendArtifactFile(file, async (method, path, body) => {
+        const at = (linked: MachineArtifactLink) => `${machineArtifactBlobPath(linked.machine, file.sha256)}${path}`
+        if (!body) return call(method, at)
+        if ("json" in body) return call(method, at, { body: JSON.stringify(body.json), headers: { "content-type": "application/json" } })
+        const stream = createReadStream(body.file, { start: body.start, end: body.start + body.bytes - 1 })
+        return call(method, at, { body: stream, headers: { "content-type": "application/octet-stream", "content-length": String(body.bytes), ...body.headers }, ms: CALL_MS + Math.ceil(body.bytes / BYTES_PER_MS) })
+      })
     },
     async record(manifest: ArtifactManifest): Promise<ArtifactRecordAnswer> {
       const response = await call("POST", (linked) => machineArtifactsPath(linked.machine), { body: JSON.stringify(manifest), headers: { "content-type": "application/json" } })
@@ -58,7 +62,8 @@ export function machineArtifactAccount(link: () => MachineArtifactLink | null, o
 export type DeviceArtifactCloud = {
   accountHeard?(): boolean
   artifactKeep?(thread: string, parent: string | undefined): Promise<ArtifactKeep>
-  sendArtifact?(file: ArtifactFile): Promise<void>
+  /** One request on a file's blob path, on the device's token (`ArtifactBlobRequest`), its file's SHA-256 first. */
+  artifactBlob?(sha256: string, ...request: Parameters<ArtifactBlobRequest>): ReturnType<ArtifactBlobRequest>
   recordArtifacts?(manifest: ArtifactManifest): Promise<ArtifactRecordAnswer>
 }
 
@@ -66,8 +71,59 @@ export type DeviceArtifactCloud = {
 export function deviceArtifactAccount(cloud: () => DeviceArtifactCloud | undefined): () => ArtifactAccount | undefined {
   return () => {
     const account = cloud()
-    const { artifactKeep, sendArtifact, recordArtifacts } = account ?? {}
-    if (!account?.accountHeard?.() || !artifactKeep || !sendArtifact || !recordArtifacts) return undefined
-    return { keep: (thread, parent) => artifactKeep(thread, parent), send: (file) => sendArtifact(file), record: (manifest) => recordArtifacts(manifest) }
+    const { artifactKeep, artifactBlob, recordArtifacts } = account ?? {}
+    if (!account?.accountHeard?.() || !artifactKeep || !artifactBlob || !recordArtifacts) return undefined
+    return {
+      keep: (thread, parent) => artifactKeep(thread, parent),
+      send: (file) => sendArtifactFile(file, (method, path, body) => artifactBlob(file.sha256, method, path, body)),
+      record: (manifest) => recordArtifacts(manifest),
+    }
+  }
+}
+
+/**
+ * One file's bytes to the account, by its hash, as a machine and a device both send them: nothing when it's held; whole
+ * up to `ARTIFACT_PART_BYTES`; else in parts, each read from the file as it's sent and checked by its SHA-256, the
+ * parts the account holds already (an upload a host before a restart, or a machine before a pause, began) skipped.
+ */
+export async function sendArtifactFile(file: ArtifactFile, request: ArtifactBlobRequest): Promise<void> {
+  const failed = async (answer: ArtifactBlobAnswer, what: string) => new Error(`Mako's cloud answered ${answer.status} to ${what}: ${(await answer.text().catch(() => "")).slice(0, 300)}`)
+  const held = await request("HEAD", "")
+  if (held.status === 200) return
+  if (held.status !== 404) throw await failed(held, "a file's hash")
+  if (file.bytes <= ARTIFACT_PART_BYTES || !file.parts) {
+    const put = await request("PUT", "", { file: file.path, start: 0, bytes: file.bytes })
+    if (!put.ok) throw await failed(put, "a file's bytes")
+    return
+  }
+  const parts = file.parts
+  if (parts.length !== artifactParts(file.bytes)) throw new Error("a file's parts weren't measured whole")
+  // 204: held after all. 201: begun. 200: the upload under way, with the parts it holds.
+  const begin = async (): Promise<ArtifactUpload | undefined> => {
+    const started = await request("POST", artifactUploadPath(""), { json: { bytes: file.bytes } })
+    if (started.status === 204) return undefined
+    if (!started.ok) throw await failed(started, "an upload in parts")
+    return ArtifactUploadSchema.parse(JSON.parse(await started.text()))
+  }
+  let upload = await begin()
+  // Once more from the start when the account let the upload go (404), or lost a part (409): then it's a failure.
+  for (let round = 0; upload; round++) {
+    const have = new Set(upload.parts)
+    let gone = false
+    for (let part = 1; part <= parts.length && !gone; part++) {
+      if (have.has(part)) continue
+      const start = (part - 1) * ARTIFACT_PART_BYTES
+      const sent = await request("PUT", artifactPartPath("", upload.upload, part), { file: file.path, start, bytes: Math.min(ARTIFACT_PART_BYTES, file.bytes - start), headers: { [ARTIFACT_PART_SHA256_HEADER]: parts[part - 1]! } })
+      if (sent.status === 404 && round === 0) gone = true
+      else if (!sent.ok) throw await failed(sent, `part ${part} of ${parts.length}`)
+    }
+    if (gone) {
+      upload = await begin()
+      continue
+    }
+    const done = await request("POST", `${artifactUploadPath("")}/${encodeURIComponent(upload.upload)}`)
+    if (done.ok) return
+    if (round > 0 || (done.status !== 409 && done.status !== 404)) throw await failed(done, "an upload's end")
+    upload = done.status === 409 ? ArtifactUploadSchema.parse(JSON.parse(await done.text())) : await begin()
   }
 }
