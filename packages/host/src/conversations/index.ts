@@ -68,6 +68,7 @@ import { placeLink, type DeviceCallSigner } from "./place-link.js"
 import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.js"
 import type { PlaceLink } from "./agent-places.js"
 export { deviceNamed } from "./agent-places.js"
+import { MachineCloudFins } from "./machine-cloud-fins.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
@@ -632,6 +633,10 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   // The person's other devices, reached through the account; a Fin placed here works in this device's checkout of its project.
   // A cloud machine has no device: the account relays its Apex's calls to the Fins it placed on devices (`machinePlaceLink`).
   const away: (PlaceLink & { close?(): void }) | undefined = deps.machineNotices ? machinePlaceLink(deps.machineNotices, fetch, deps.machineRunner) : deps.account && placeLink(deps.account, deps.deviceSigner)
+  // A cloud machine's Fins in the cloud, through the account on its credential; its limits read from the start, so its
+  // first Fin with no room here finds the cloud's room said.
+  const machineFins = deps.machineNotices && !deps.cloudFinProof ? new MachineCloudFins(deps.machineNotices) : undefined
+  void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
   const checkouts = new PlacedCheckouts({
     git: deps.git,
@@ -716,7 +721,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         finLimit: () => deps.finCapacity!.atOnce(),
         observeCapacity: (working: number, mix: Readonly<Record<string, number>>, fins?: readonly { conversation: string; harness: string }[]) => deps.finCapacity!.observe(working, mix, fins),
       }),
-      cloudLimits: () => cloudFinLimits(deps.account?.()?.heldCloudFinLimits?.()),
+      cloudLimits: () => cloudFinLimits(deps.account?.()?.heldCloudFinLimits?.() ?? machineFins?.held()),
       finCeiling: () => deps.finDefaults?.reading().ceiling ?? FIN_CEILING,
       capacity: new MacCapacity(),
       heldPulls: (repoRoot, branch) => workspaces.worktrees?.heldPulls(repoRoot, branch) ?? [],
@@ -759,8 +764,10 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       // A device takes a Thread moved from another (`DeviceArrivals`); a cloud machine takes them from its cloud Thread alone.
       ...(deps.account && !deps.machineNotices && { deviceMoves: DEVICE_MOVES_VERSION }),
       instructionEdits: (folder) => instructionEdits(deps.git, folder),
-      // Cloud Fins, through the account a device is signed in to (a proof host's own account first); a machine starts none.
-      ...((deps.cloudFinProof || (deps.account && !deps.machineNotices)) && { cloudFins: accountCloudFins(deps.git, () => deps.cloudFinProof?.() ?? deps.account?.()) }),
+      // Cloud Fins, through the account a device is signed in to (a proof host's own account first), or on a cloud
+      // machine through the account on the machine's credential: a Fin there with no room for it goes to a machine of
+      // its own, held by the account to the Thread's key where it's an API run's.
+      ...((deps.cloudFinProof || (deps.account && !deps.machineNotices)) ? { cloudFins: accountCloudFins(deps.git, () => deps.cloudFinProof?.() ?? deps.account?.()) } : machineFins ? { cloudFins: accountCloudFins(deps.git, () => machineFins) } : {}),
     })
     deps.finCapacity?.subscribe(() => agents?.capacityChanged())
     const engine = agents
