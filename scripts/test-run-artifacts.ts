@@ -365,6 +365,52 @@ test("what a shell left, named by no call, is read from the disk: untracked and 
   assert.equal(manifests[0]!.entries.find((entry) => entry.label === "chart.png")?.kind, "image")
 })
 
+test("a Fin here shares its lead's folder and /tmp, and the run lists each file once: what a turn named is its Thread's, what only the disk shows is the Fin's", async () => {
+  const repo = await mkdtemp(join(scratch, "tree-"))
+  execFileSync("git", ["-C", repo, "init", "-q"], { stdio: "ignore" })
+  const tmp = await mkdtemp(join(scratch, "tree-tmp-"))
+  await new Promise((done) => setTimeout(done, 2_500))
+  const began = Date.now()
+  const leadShot = join(tmp, "lead.png")
+  const both = join(tmp, "both.png")
+  await writeFile(leadShot, Buffer.concat([PNG, Buffer.from("lead")]))
+  await writeFile(both, Buffer.concat([PNG, Buffer.from("both")]))
+  // The Fin's turn, from a script: nothing names these.
+  await writeFile(join(tmp, "fin.png"), Buffer.concat([PNG, Buffer.from("fin")]))
+  await writeFile(join(repo, "fin.csv"), "a,b\n1,2\n")
+  const lead: Entry[] = [prompt(began), { type: "tool", id: "l1", name: "write", status: "completed", at: began + 10, endedAt: began + 20, effects: [{ kind: "write", path: leadShot }, { kind: "write", path: both }] }]
+  const fin: Entry[] = [prompt(began + 5), { type: "tool", id: "f1", name: "write", status: "completed", at: began + 30, endedAt: began + 40, effects: [{ kind: "write", path: both }] }]
+  const listed = async (order: string[]) => {
+    const { account, manifests } = fakeAccount({ keep: true, by: "api", used: { bytes: 0, files: 0 } })
+    const git = new Git()
+    const turns = new Map([["c-lead", lead], ["c-fin", fin]])
+    const read: RunArtifactSources = {
+      account: () => account,
+      thread: (conversation) => (conversation === "c-lead" ? "t-lead" : "t-fin"),
+      parent: (thread) => (thread === "t-fin" ? "t-lead" : undefined),
+      turn: async (conversation, window) => turnOf(conversation === "c-lead" ? "t-lead" : "t-fin", conversation, "opencode", turns.get(conversation)!, repo, window),
+      reported: () => [],
+      diff: async () => undefined,
+      unsaved: (cwd, paths) => unsavedPaths(git, cwd, paths),
+      changed: (cwd, startedAt) => turnChanges(git, cwd, startedAt, [tmp]),
+      finsHere: (thread) => (thread === "t-lead" ? [{ thread: "t-fin", createdAt: began + 1, reads: [repo, tmp] }] : []),
+      namedBy: async (thread) => (thread === "t-lead" ? [leadShot, both] : []),
+    }
+    const artifacts = new RunArtifacts({ sources: read, media: new TurnMedia(join(scratch, `media-tree-${order[0]}`)), scratch: join(scratch, `out-tree-${order[0]}`) })
+    for (const conversation of order) {
+      artifacts.turnEnded(conversation)
+      await artifacts.settled()
+    }
+    const by = (thread: string) => manifests.filter((manifest) => manifest.thread === thread).flatMap((manifest) => manifest.entries.map((entry) => entry.label)).sort()
+    return { lead: by("t-lead"), fin: by("t-fin") }
+  }
+  // Either turn's copy first: the lead's named file the lead's, the script's files the Fin's, each once.
+  const leadFirst = await listed(["c-lead", "c-fin"])
+  assert.deepEqual(leadFirst, { lead: ["both.png", "lead.png"], fin: ["fin.csv", "fin.png"] }, "a file both turns named stays the first copy's")
+  const finFirst = await listed(["c-fin", "c-lead"])
+  assert.deepEqual(finFirst, { lead: ["lead.png"], fin: ["both.png", "fin.csv", "fin.png"] })
+})
+
 test("a big file goes up in parts, each checked, the parts the account holds skipped, memory never holding it whole", async () => {
   const big = join(scratch, "big.bin")
   const handle = await open(big, "w")
@@ -424,6 +470,9 @@ test("a host restarted carries on with the turns it hadn't copied", async () => 
   await artifacts.settled()
   assert.equal(manifests.length, 1)
   assert.equal(manifests[0]!.entries[0]!.label, "one.png")
-  assert.deepEqual(JSON.parse(await readFile(join(out, "queue.json"), "utf8")), { queue: [], copied: { "c-r": "req-1" } }, "nothing left to copy, and the turn copied once")
+  // SAFETY: the host wrote this file in the test above, with its claims as [key, Thread] pairs.
+  const { claims, ...left } = JSON.parse(await readFile(join(out, "queue.json"), "utf8")) as { claims: Array<[string, string]> }
+  assert.deepEqual(left, { queue: [], copied: { "c-r": "req-1" } }, "nothing left to copy, and the turn copied once")
+  assert.ok(claims.length === 1 && claims[0]![1] === "t-c-r", "and which Thread listed its file, kept for the host after this one")
   await assert.rejects(readFile(join(out, "left-by-a-crash")), "a crashed copy's scratch is gone")
 })

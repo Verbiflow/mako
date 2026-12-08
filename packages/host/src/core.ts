@@ -101,7 +101,7 @@ import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, 
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
-import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, unsavedPaths } from "./media/index.js"
+import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, turnWrites, unsavedPaths } from "./media/index.js"
 import { terminalShell, type TerminalClients } from "./terminals/index.js"
 import { declareApplicationMethods, declarePlaceUpdateMethods, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
@@ -3739,7 +3739,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     return snapshot ? { harness: snapshot.session.harness, entries: [...snapshot.base?.entries ?? [], ...snapshot.blocks] } : null
   })
   declareConversationMediaMethods(methods, conversationMedia)
-  late.runArtifacts = new RunArtifacts({
+  /** A Thread's newest conversation on this host, when it has one here. */
+  const conversationOfThread = (thread: string): string | undefined => {
+    const id = ThreadIdSchema.safeParse(thread)
+    const record = id.success ? threads.store?.thread(id.data) : undefined
+    return record?.sessions.flatMap((session) => threads.store?.conversationsOf(session).slice(-1) ?? []).at(-1)
+  }
+    late.runArtifacts = new RunArtifacts({
     media: turnMedia,
     scratch: join(environment.dataRoot, "artifacts-out"),
     sources: {
@@ -3758,6 +3764,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       unsaved: (cwd, paths) => unsavedPaths(git, cwd, paths),
       // A cloud machine's /tmp holds only what its own Threads made; a person's computer's holds everything's.
       changed: (cwd, startedAt) => turnChanges(git, cwd, startedAt, config.machineAgentFd !== undefined ? ["/tmp"] : []),
+      finsHere: (thread) => (threads.store?.edges().children(thread) ?? []).flatMap((edge) => {
+        const conversation = conversationOfThread(edge.child)
+        const cwd = conversation ? live.session(conversation)?.cwd : undefined
+        if (!cwd) return []
+        return [{ thread: edge.child, createdAt: edge.createdAt, ...(edge.closedAt !== undefined && { closedAt: edge.closedAt }), reads: [cwd, ...(config.machineAgentFd !== undefined ? ["/tmp"] : [])] }]
+      }),
+      namedBy: async (thread, since) => {
+        const conversation = conversationOfThread(thread)
+        const snapshot = conversation ? await opened.live.historySnapshot(conversation) : null
+        return snapshot ? turnWrites(snapshot.blocks.filter((entry) => (entry.at ?? 0) >= since), since) : []
+      },
     },
   })
   // What a host before this one left to copy goes up now, from the parts the account holds.

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { z } from "zod"
 import { basename, join } from "node:path"
 import type { Entry } from "@mako/sessions/entries"
@@ -79,7 +79,17 @@ export interface RunArtifactSources {
   unsaved?(cwd: string | undefined, paths: readonly string[]): Promise<Set<string>>
   /** The files the turn left in its repository and scratch folders that Git doesn't track (`turnChanges`). */
   changed?(cwd: string | undefined, startedAt: number): Promise<string[]>
+  /** The Thread's Fins whose turns this host runs, with the folders their turn-end reads of the disk cover. */
+  finsHere?(thread: string): FinHere[]
+  /** The paths a Thread's turns since `since` named or stated they wrote (its tool effects), as its record has them now. */
+  namedBy?(thread: string, since: number): Promise<string[]>
 }
+
+/**
+ * A Fin whose turns run on this host: since when (`createdAt`), until its delegation closed (`closedAt`), and the
+ * folders its own turns' reads of the disk cover (`reads`: its folder, and the scratch folders `changed` reads).
+ */
+export type FinHere = { thread: string; createdAt: number; closedAt?: number; reads: readonly string[] }
 
 /** A cloud machine's work while a turn's copies go up: never stopped by a person, and never a wait on one. */
 export const ARTIFACTS_WORK: LifecycleWork = { id: "artifacts:copy", token: "artifacts:copy", title: "Keeping what the turn made", provider: "", cwd: "", status: "finishing", stoppable: false }
@@ -97,11 +107,14 @@ export type TurnWindow = { after?: string; endedAt: number }
 /** A file or folder the turn made, by what named it. */
 type Found = { path: string; label: string; digest?: string }
 
+/** The most files a host remembers having listed for a tree of Threads (`#claims`), the newest kept. */
+const CLAIMS_KEPT = 5_000
+
 /** One artifact ready to record, and the files whose bytes it needs sent first. */
 type Ready = { entry: ArtifactEntry; files: ArtifactFile[] }
 
 /** The turns still to copy, as kept on disk. */
-const SavedSchema = z.lazy(() => z.object({ queue: z.array(z.object({ conversation: z.string(), endedAt: z.number() })), copied: z.record(z.string(), z.string()) }))
+const SavedSchema = z.lazy(() => z.object({ queue: z.array(z.object({ conversation: z.string(), endedAt: z.number() })), copied: z.record(z.string(), z.string()), claims: z.array(z.tuple([z.string(), z.string()])).optional() }))
 type Saved = z.infer<typeof SavedSchema>
 
 export class RunArtifacts {
@@ -112,6 +125,11 @@ export class RunArtifacts {
   readonly #queue: Array<{ conversation: string; endedAt: number }> = []
   /** Each conversation's last copied turn, so a copy covers the turns since and not one twice. */
   readonly #copied = new Map<string, string>()
+  /**
+   * Which Thread listed each file of a tree (a lead and its Fins), by the tree's top Thread and the file's SHA-256: a
+   * Fin here shares its lead's folder and /tmp, so both turns' reads find the same file, and a run lists it once.
+   */
+  readonly #claims = new Map<string, string>()
   readonly #now: () => number
   readonly #wait: (ms: number) => Promise<void>
   #draining: Promise<void> | undefined
@@ -136,6 +154,7 @@ export class RunArtifacts {
       for (const child of await readdir(this.#scratch).catch(() => [])) if (child !== "queue.json") await rm(join(this.#scratch, child), { recursive: true, force: true })
       if (!saved) return
       for (const [conversation, turn] of Object.entries(saved.copied)) if (!this.#copied.has(conversation)) this.#copied.set(conversation, turn)
+      for (const [key, thread] of saved.claims ?? []) if (!this.#claims.has(key)) this.#claims.set(key, thread)
       const queued = saved.queue
       if (!queued.length) return
       hostLog("artifacts", "turns a restarted host hadn't copied, copied now", { turns: queued.length })
@@ -165,7 +184,7 @@ export class RunArtifacts {
 
   /** The queue and what's copied, on disk, written whole and renamed into place. */
   async #save(current?: { conversation: string; endedAt: number }): Promise<void> {
-    const saved: Saved = { queue: [...(current ? [current] : []), ...this.#queue], copied: Object.fromEntries(this.#copied) }
+    const saved: Saved = { queue: [...(current ? [current] : []), ...this.#queue], copied: Object.fromEntries(this.#copied), claims: [...this.#claims].slice(-CLAIMS_KEPT) }
     await mkdir(this.#scratch, { recursive: true })
     const next = `${this.#savedPath()}.${process.pid}.next`
     await writeFile(next, JSON.stringify(saved))
@@ -207,6 +226,22 @@ export class RunArtifacts {
     await this.#save().catch(() => undefined)
   }
 
+  /** The top of a Thread's tree as this host knows it: its lead's lead, and so on. */
+  #top(thread: string): string {
+    let top = thread
+    for (let parent = this.#sources.parent(top), hops = 0; parent && hops < 32; parent = this.#sources.parent(top), hops++) top = parent
+    return top
+  }
+
+  #claim(key: string, thread: string): void {
+    this.#claims.delete(key)
+    this.#claims.set(key, thread)
+    for (const oldest of this.#claims.keys()) {
+      if (this.#claims.size <= CLAIMS_KEPT) break
+      this.#claims.delete(oldest)
+    }
+  }
+
   #fresh(thread: string): boolean {
     const kept = this.#keeps.get(thread)
     return kept !== undefined && this.#now() - kept.at < KEEP_MS
@@ -235,7 +270,13 @@ export class RunArtifacts {
     const scratch = join(this.#scratch, crypto.randomUUID())
     try {
       const found = await this.#found(turn, scratch)
-      const { ready, skipped } = await this.#measured(found, keep, scratch)
+      // Each file once in the run: one another Thread of its tree here listed already stays that Thread's.
+      const tree = this.#top(thread)
+      const listedByAnother = (sha256: string) => {
+        const by = this.#claims.get(`${tree}\0${sha256}`)
+        return by !== undefined && by !== thread
+      }
+      const { ready, skipped } = await this.#measured(found, keep, scratch, listedByAnother)
       if (!ready.length && !skipped.length) {
         this.#copied.set(conversation, turn.turn)
         return
@@ -265,6 +306,7 @@ export class RunArtifacts {
       this.#keeps.set(thread, { at: this.#now(), keep: { ...keep, keep: answer.keep, used: answer.used } })
       if (answer.missing.length) throw new Error(`the account still lacks ${answer.missing.length} of the turn's files`)
       this.#copied.set(conversation, turn.turn)
+      for (const each of ready) this.#claim(`${tree}\0${each.entry.sha256}`, thread)
       hostLog("artifacts", "a turn's artifacts kept", { thread, turn: turn.turn, kept: answer.kept.length, skipped: answer.skipped.length, usedMB: Math.round(answer.used.bytes / 1_048_576) })
       if (answer.skipped.length) hostWarn("artifacts", "some of a turn's files weren't kept", { thread, turn: turn.turn, skipped: answer.skipped.map((skip) => `${skip.label}: ${skip.why}`).join("; ").slice(0, 500) })
     } finally {
@@ -341,8 +383,26 @@ export class RunArtifacts {
       })
       const shownPaths = new Set(shows.map(({ media }) => media.path))
       const within = (path: string) => [...named].some((other) => path.startsWith(`${other}/`))
+      // Read from the disk, a file says nothing of which turn wrote it, and a Fin here reads the same folders as its
+      // lead. Its lead's tool effects name what the lead wrote, so the rest is the Fin's: a Fin leaves what its lead's
+      // turns named to its lead, and a lead leaves to a Fin here what changed where the Fin's own read will look, while
+      // the Fin worked.
+      const lead = this.#sources.parent(turn.thread)
+      const leadNamed = new Set(lead && this.#sources.namedBy ? await this.#sources.namedBy(lead, turn.startedAt - 2_000).catch(() => []) : [])
+      const fins = (this.#sources.finsHere?.(turn.thread) ?? []).filter((fin) => fin.createdAt <= this.#now() && (fin.closedAt === undefined || fin.closedAt >= turn.startedAt - 2_000))
+      // Compared with links resolved: Git names a repository's files so (macOS's /var is /private/var).
+      const reads = await Promise.all(fins.map(async (fin) => ({ fin, folders: await Promise.all(fin.reads.map((folder) => realpath(folder).catch(() => folder))) })))
+      const finsRead = async (path: string) => {
+        const real = await realpath(path).catch(() => path)
+        const covering = reads.filter(({ folders }) => folders.some((folder) => real === folder || real.startsWith(`${folder}/`))).map(({ fin }) => fin)
+        if (!covering.length) return false
+        const info = await lstat(path).catch(() => undefined)
+        const changedAt = info ? Math.max(info.mtimeMs, info.ctimeMs) : 0
+        return covering.some((fin) => changedAt >= fin.createdAt - 2_000)
+      }
       for (const path of changed) {
-        if (named.has(path) || shownPaths.has(path) || within(path)) continue
+        if (named.has(path) || shownPaths.has(path) || within(path) || leadNamed.has(path)) continue
+        if (await finsRead(path)) continue
         named.add(path)
         found.push({ path, label: basename(path) })
       }
@@ -361,7 +421,7 @@ export class RunArtifacts {
    * Each file and folder measured, typed and hashed, the same bytes once; a video's or PDF's preview made where it's
    * cheap; past a cap, named as skipped with its size.
    */
-  async #measured(found: readonly Found[], keep: ArtifactKeep, scratch: string): Promise<{ ready: Ready[]; skipped: ArtifactSkip[] }> {
+  async #measured(found: readonly Found[], keep: ArtifactKeep, scratch: string, listedByAnother: (sha256: string) => boolean): Promise<{ ready: Ready[]; skipped: ArtifactSkip[] }> {
     const ready: Ready[] = []
     const skipped: ArtifactSkip[] = []
     const seen = new Set<string>()
@@ -387,7 +447,7 @@ export class RunArtifacts {
       const info = await stat(each.path).catch(() => undefined)
       if (info?.isDirectory()) {
         const folder = await this.#folder(each.path, label, skip)
-        if (!folder || seen.has(folder.entry.sha256)) continue
+        if (!folder || seen.has(folder.entry.sha256) || listedByAnother(folder.entry.sha256)) continue
         seen.add(folder.entry.sha256)
         if (fits(label, folder.entry.bytes, folder.files.length)) ready.push(folder)
         continue
@@ -406,7 +466,7 @@ export class RunArtifacts {
         continue
       }
       if (each.digest && each.digest !== measured.sha256) hostLog("artifacts", "a file changed since the turn's records named it; kept as it is now", { path: each.path })
-      if (seen.has(measured.sha256)) continue
+      if (seen.has(measured.sha256) || listedByAnother(measured.sha256)) continue
       seen.add(measured.sha256)
       const { mime, kind } = await fileType(each.path)
       if (!fits(label, measured.bytes, 1)) continue
