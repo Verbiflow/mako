@@ -40,11 +40,13 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  *   `MOVE {"answer"}`;
  * - `RUNS`: the API runs each device's host started, from its log: `RUNS {"studio":[…],"laptop":[…]}`;
  * - `HEARD`: the words each device's model was asked for: `HEARD {"studio":[…],"laptop":[…]}`;
- * - `RELEASE`: the held word's turn answers;
+ * - `RELEASE`: the held words' turns answer, and the next held word waits again;
  * - `END`, or stdin's close: both devices leave the account, their hosts stop, and the root goes unless `--keep`.
  *
  * Its model answers "Reply with the single word X." with X; a word that starts `FILE` first runs a shell command that
- * writes `/tmp/mako-proof-<word>.txt`, a file the run's artifacts carry; a word that starts `HOLD` waits for `RELEASE`.
+ * writes `/tmp/mako-proof-<word>.txt`, a file the run's artifacts carry; a word that starts `HOLD` waits for `RELEASE`;
+ * a word that starts `STEP` runs a shell command first, then waits for `RELEASE` with its tool call done, so a run's
+ * event stream has a turn half done when its device drops off the network.
  *
  *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-api-device-runs.ts --root <empty folder> --out <folder> \
  *     --cloud https://… --relay-port <port> [--keep]
@@ -118,19 +120,31 @@ const cut = () => {
 await listen()
 const relayUrl = `http://127.0.0.1:${relayPort}`
 
-/** A gate the held word's turn waits at, so a stop lands while it works. */
+/** A gate the held words' turns wait at, so a stop or a cut lands while one works; `RELEASE` opens it and sets another. */
 let releaseHeld: () => void = () => {}
-const heldGate = new Promise<void>((resolve) => {
-  releaseHeld = resolve
-})
+let heldGate: Promise<void> = Promise.resolve()
+const arm = () => {
+  heldGate = new Promise<void>((resolve) => {
+    releaseHeld = resolve
+  })
+}
+arm()
 
 /** What a device's model answers: the word asked for, noted in `heard`; a `FILE` word writes its file first, a `HOLD` word waits. */
 function answers(heard: string[]): (text: string) => Promise<ScriptedReply> {
   const wrote = new Set<string>()
+  const stepped = new Set<string>()
   return async (text) => {
     const word = [...text.matchAll(ONE_WORD)].at(-1)?.[1]
     if (!word) return { text: "OK" }
     if (word.startsWith("HOLD")) await heldGate
+    if (word.startsWith("STEP")) {
+      if (!stepped.has(word)) {
+        stepped.add(word)
+        return { text: "Looking first.", call: { id: `call_${word.toLowerCase()}`, name: "shell", arguments: { command: `echo ${word}` } } }
+      }
+      await heldGate
+    }
     if (word.startsWith("FILE") && !wrote.has(word)) {
       wrote.add(word)
       return { text: "Writing it.", call: { id: `call_${word.toLowerCase()}`, name: "shell", arguments: { command: `echo ${word} > /tmp/mako-proof-${word}.txt` } } }
@@ -260,7 +274,11 @@ try {
           await connected(studio, true)
           return say("RESTORED", {})
         }
-        if (word === "RELEASE") return (releaseHeld(), say("RELEASED", {}))
+        if (word === "RELEASE") {
+          releaseHeld()
+          arm()
+          return say("RELEASED", {})
+        }
         if (word === "HEARD") return say("HEARD", { studio: studio.heard, laptop: laptop.heard })
         if (word === "RUNS") return say("RUNS", { studio: await runsOn(studio), laptop: await runsOn(laptop) })
         if (word === "FILE") {

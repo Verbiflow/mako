@@ -1540,6 +1540,15 @@ runs (`apiRunUnreachable` in `@mako/protocol/device-runs`). The checks are:
   (`ThreadMoveToolDeps.apiRunRefusal`). The person's own move isn't held.
 `test:fins-placed api-run` and `test:automations`
 (`test-api-run-access.ts`) hold these rules.
+The run's tree's live batches go into the run's log in the account, the
+Thread the account makes for it before the start (`apiRunLog`), as a cloud
+machine's do into its Thread (`conversations/run-logs.ts`, `RunLogs`, fed
+from the host's `emit` beside `SessionPublisher.own`). Only that tree's
+batches go: the run's conversations and its Fins' here, never the person's
+other Threads. Its numbers and unacknowledged events are on disk
+(`RunLogStore`, an `OwedEventStore` for `RuntimeThreads`), and the device's
+`RuntimeThreads` outlives its links, so a dropped link or a restarted host
+loses nothing and sends nothing twice (`test-api-run-logs.ts`).
 
 What an Apex and its Fins tell each other is kept short without dropping
 what the reader needs. Every `agents_*` answer is its JSON on one line
