@@ -26,6 +26,11 @@ export const TransferInputSchema = z.lazy(() => z.object({
   attachments: z.array(PromptAttachmentSchema).max(100),
   tuning: ProviderSelectionSchema.optional(),
   modeId: z.string().optional(),
+  /**
+   * Without `modeId`: the access tier its new harness's mode is chosen at (`childMode`: that harness's own mode at the
+   * tier, else its widest below it), so a run the account started keeps its access across a switch of harness.
+   */
+  access: z.enum(["plan", "chat", "ask", "edits", "auto", "full"]).optional(),
   /** The account it goes on, for a Thread moved to another account of its harness: its binding's pin. */
   account: z.string().optional(),
   /** What its message may attach (`LiveRequest.grants`), kept with the words it carries. */

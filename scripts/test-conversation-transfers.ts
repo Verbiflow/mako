@@ -769,6 +769,17 @@ try {
   owner.continueBinding(exactId, firstBinding, coldRequest, "Cold current binding")
   assert.equal(sent.filter((item) => item.text.includes("Cold current binding")).length, 1, "cold current-binding retries retain their command fingerprint")
 
+  // A run the account started switches harness at its access tier: the new harness's own mode at it (`childMode`).
+  const tiered = randomUUID()
+  await owner.start("alpha", root, { conversationId: tiered })
+  await until(() => owner.snapshot(tiered)?.session.status === "ready")
+  const atAccess = command("beta", "Go on in beta")
+  atAccess.access = "auto"
+  const before = openedModes.length
+  owner.transfer(tiered, atAccess)
+  await until(() => openedModes.length > before)
+  assert.equal(openedModes.at(-1), "access:auto", "a transfer at an access tier, with no mode named, starts its harness in that tier's mode")
+
   console.log(
     "Transfers verified: stable identity, exact attachments, A→B→A delta, duplicate receipts, late events, busy ordering, startup refusal, close-during-start, lazy forks, merge-back, control grant authorization, journals from the retired Delegate flow read as forks, and restart recovery"
   )

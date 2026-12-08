@@ -1,3 +1,6 @@
+import type { AccessTier } from "../contracts/access.js"
+import { childMode } from "../contracts/agents.js"
+import type { LiveSessionMode } from "../contracts/providers-acp.js"
 import { resumes, verifyRecoveredSession, departedBinding, restorableTotals, ProviderProcessOutlivedError } from "../harnesses/index.js"
 import { retireQuestionsForInput } from "../contracts/live-questions.js"
 import { knownApprovalOccurrences } from "./live-approvals.js"
@@ -477,7 +480,7 @@ export class LiveTransfers {
         ? transfer.input.modeId ??
           source.session.currentMode ??
           currentBinding?.modeId
-        : transfer.input.modeId ?? prior?.modeId ?? (forking ? source.session.currentMode ?? undefined : undefined)
+        : transfer.input.modeId ?? accessMode(driver.modes, transfer.input.access, transfer.input.provider) ?? prior?.modeId ?? (forking ? source.session.currentMode ?? undefined : undefined)
       const connection = prior ? resident.connections.get(prior.id) : undefined
       if (connection) {
         prepared = connection
@@ -1005,4 +1008,15 @@ function undoSwitch(current: LiveSnapshot, control: ConversationControl, before:
       }),
     },
   }
+}
+
+/**
+ * The mode a transfer asked at an access tier starts its new harness in: that harness's own mode at the tier, else its
+ * widest below it (`childMode`, as a cloud run's start chooses). Refused, saying why, where the harness has none.
+ */
+function accessMode(ladder: readonly LiveSessionMode[] | undefined, access: AccessTier | undefined, provider: string): string | undefined {
+  if (!access) return undefined
+  const mode = childMode(ladder, access)
+  if (!mode) throw new Error(`${provider} has no access level at or below ${access}`)
+  return mode.id
 }
