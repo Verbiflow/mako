@@ -1122,6 +1122,8 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   // lists one Apex in the cloud, Ops.
   const posted: string[] = []
   const mail: MailAccount = { open: () => true, account: () => "33333333-3333-4333-8333-333333333333", post: async (body) => (posted.push(body), { kind: "answered", answer: { admitted: true, seq: posted.length } }) }
+  // And one on Studio, listed without its device's name, as an Apex's own listing may be.
+  const elsewhere: AccountApex[] = []
   const ops: AccountApex = { session: "11111111-1111-4111-8111-111111111111", thread: "22222222-2222-4222-8222-222222222222", name: "Ops", description: "Deploys.", place: { kind: "cloud" } }
   const handedTo = new Map<string, { bound: ApiRunBound; access: AccessTier }>()
   const apiRunHanded = async (handed: { sender: string; apex: string; mail: string; key: string }) => {
@@ -1130,8 +1132,9 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     handedTo.set(`${handed.apex}:${handed.mail}`, run)
     return undefined
   }
-  const mac = await device(cloud, "MacBook", async (turn) => (turn.text.includes("HOLD-TURN") ? (await held, "Done.") : "Noted."), { finLimit: () => macRoom.slots, apiRunHere: async () => ({ id: mac.id, name: "MacBook", apiRuns: macAccepts.on }), mail, accountApexes: () => [ops], apiRunHanded })
+  const mac = await device(cloud, "MacBook", async (turn) => (turn.text.includes("HOLD-TURN") ? (await held, "Done.") : "Noted."), { finLimit: () => macRoom.slots, apiRunHere: async () => ({ id: mac.id, name: "MacBook", apiRuns: macAccepts.on }), mail, accountApexes: () => [ops, ...elsewhere], apiRunHanded })
   const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
+  elsewhere.push({ session: "44444444-4444-4444-8444-444444444444", thread: "55555555-5555-4555-8555-555555555555", name: "Desk", description: "Desk work.", place: { kind: "device", device: studio.id } })
   // The account's own word on a lead's tree, by its Thread, as each device checks a start's binding with it.
   // A lead outside any run whose turn answers work a run handed it names the run's key and that message: the account
   // answers with the run its host registered the message from, when that sender is the run's on that device.
@@ -1270,6 +1273,11 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     const toOps = refused(await mac.world.agents.send(runApex.caller, { to: "apex:Ops", text: "Deploy it.", clientKey: "ops-off" }))
     assert.equal(toOps.refused, "place-unavailable", toOps.why)
     assert.match(toOps.why, /Ops runs on the cloud: .*its key doesn't name the cloud/, toOps.why)
+    assert.equal(posted.length, 0, "nothing was posted")
+    // An Apex on a device the key names that doesn't accept API runs: refused naming the device, not the Apex.
+    const toDesk = refused(await mac.world.agents.send(runApex.caller, { to: "apex:Desk", text: "Look.", clientKey: "desk-off" }))
+    assert.equal(toDesk.refused, "place-unavailable", toDesk.why)
+    assert.match(toDesk.why, /Studio doesn't accept API runs/, toDesk.why)
     assert.equal(posted.length, 0, "nothing was posted")
     const cloudKey = { key: "key-3", name: "Deploys", places: ["cloud"] }
     const cloudApex = await mac.world.apex("codex", "full", undefined, "cloud run apex")
