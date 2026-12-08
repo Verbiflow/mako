@@ -34,7 +34,11 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  *   again in #1792, in about the time a Mac takes. The rest fail there on what a Mac does otherwise (⌘ rather than
  *   Ctrl, "this Mac", a frame's timing in software GL, a touch), or pass four to eight times slower (shiver-card-ui
  *   317 s against 70, transcript-send-ui 285 against 39). A Linux runner starts in seconds and there are hundreds; the
- *   org's Macs are 50.
+ *   org's Macs are 50. On 2026-12-08 every Mac suite ran on Linux twice, on GitHub's ubuntu-24.04 runner and on a
+ *   32-core EC2 machine (docs/ci-runners.md): the 38 that passed both, whose every part took 150 s or less there and
+ *   whose checks run there rather than skip (window-cover's helper is the Mac's alone), moved here. Their Linux seconds
+ *   are that run's. The 46 that failed both, and the four that passed slower than that (transcript-send-ui,
+ *   session-picker-ui, orch-ui, image-markup-ui), stay on the Mac.
  * - `MAIN`: on main alone, on a Mac. In the four weeks to 2026-12-04 it failed no pull request, or one, while it took
  *   20 s or more; main still runs it after every merge.
  * - `QUARANTINED`: on main alone, failing there more than on pull requests: a flake to fix, named with its record,
@@ -57,16 +61,16 @@ const SUITES = [
   [211, "test:limit-notice-ui", MAC],
   [195, "test:follow-ui", MAC],
   [170, "test:rail-ui", MAC],
-  [180, "test:lazy-pieces-ui", MAC],
+  [180, "test:lazy-pieces-ui", LINUX],
   [91, "test:account-devices-ui", MAC],
   [84, "test:agent-ask-ui", MAC],
   [71, "test:cloud-turn-on-ui", MAC],
   [73, "test:phone-scroll-ui", MAC],
   [83, "test:inbox-ui", MAC],
-  [64, "test:fin-transitions-ui", MAC],
+  [64, "test:fin-transitions-ui", LINUX],
   [43, "test:workspace-ui", MAC],
   [49, "test:side-rail-ui", MAC],
-  [40, "test:account-threads-ui", MAC],
+  [40, "test:account-threads-ui", LINUX],
   [23, "test:apex-folders-ui", MAC],
   // Its hidden window's capture timed out on every mac-host gate run (GPU or software, hidden or shown), while the
   // hidden windows of the UI suites here capture on the same macos-15 image.
@@ -79,17 +83,17 @@ const SUITES = [
   // Under 20 s, or too new to have a record, so they stay at review.
   // The desk's render, wake and restyle counts against their budgets (`audit-desk-performance.mjs --check`).
   [90, "test:desk-performance", MAC],
-  [30, "test:queued-edit-ui", MAC],
+  [30, "test:queued-edit-ui", LINUX],
   [20, "test:background-work-ui", MAC],
   [25, "test:search-keys-ui", MAC],
-  [18, "test:mend-ui", MAC],
+  [18, "test:mend-ui", LINUX],
   [22, "test:fin-view-keeps-ui", MAC],
   [20, "test:ask-steps-ui", MAC],
   [10, "test:model-connections-ui", MAC],
   [8, "test:terminal-ui", MAC],
-  [15, "test:shell-run-ui", MAC],
+  [15, "test:shell-run-ui", LINUX],
   [8, "test:fins-fresh-on-return-ui", MAC],
-  [12, "test:recipe-approval-ui", MAC],
+  [12, "test:recipe-approval-ui", LINUX],
   // Its flake (a fixed 150 ms wait, #1518) is fixed: none since 2026-12-02.
   [10, "test:apex-adopt-ui", MAC],
   [42, "test:cloud-start-ui", MAC],
@@ -99,15 +103,15 @@ const SUITES = [
   [17, "test:agent-load-ui", LINUX],
   // Drawn with ⌘ chords and a finger's touches, as the desk and a phone take them.
   [25, "test:image-markup-ui", MAC],
-  [15, "test:animations-ui", MAC],
+  [15, "test:animations-ui", LINUX],
   // A desk window under another app's of its own size hears it's covered, through the Mac helper.
   [15, "test:window-cover", MAC],
   [40, "test:fin-decision-ui", LINUX],
   [14, "test:show-versions-ui", LINUX],
-  [20, "test:preview-recovery-ui", MAC],
+  [20, "test:preview-recovery-ui", LINUX],
   [20, "test:page-assets-ui", MAC],
   [22, "test:opening-send-ui", LINUX],
-  [19, "test:browser-settings-ui", MAC],
+  [19, "test:browser-settings-ui", LINUX],
   [10, "test:changes-steps-ui", LINUX],
   [9, "test:internal-review-ui", LINUX],
   [8, "test:grok-trust-ui", LINUX],
@@ -119,36 +123,36 @@ const SUITES = [
   // took away): each passed alone on a Mac, its seconds from there.
   [57, "test:phone-open-ui", MAC],
   [22, "test:web-desk-ui", MAC],
-  [15, "test:apex-dialog-ui", MAC],
-  [22, "test:apex-proposal-ui", MAC],
-  [38, "test:apex-route-ui", MAC],
-  [6, "test:apex-suggestions-ui", MAC],
-  [14, "test:automation-routing-ui", MAC],
-  [5, "test:led-apex-notes-ui", MAC],
+  [15, "test:apex-dialog-ui", LINUX],
+  [22, "test:apex-proposal-ui", LINUX],
+  [38, "test:apex-route-ui", LINUX],
+  [6, "test:apex-suggestions-ui", LINUX],
+  [14, "test:automation-routing-ui", LINUX],
+  [5, "test:led-apex-notes-ui", LINUX],
   [10, "test:rail-health-ui", MAC],
-  [16, "test:surfaces-ui", MAC],
+  [16, "test:surfaces-ui", LINUX],
   [7, "test:quote-reply-ui", MAC],
   [25, "test:session-picker-ui", MAC],
-  [16, "test:transcript-events-ui", MAC],
-  [5, "test:rail-focus-ui", MAC],
-  [5, "test:line-comments-ui", MAC],
-  [17, "test:continue-checkpoint-ui", MAC],
+  [16, "test:transcript-events-ui", LINUX],
+  [5, "test:rail-focus-ui", LINUX],
+  [5, "test:line-comments-ui", LINUX],
+  [17, "test:continue-checkpoint-ui", LINUX],
   [21, "test:reload-selection-ui", MAC],
-  [15, "test:stream-originals-ui", MAC],
+  [15, "test:stream-originals-ui", LINUX],
   [16, "test:carried-history-ui", MAC],
-  [30, "test:account-kinds-ui", MAC],
+  [30, "test:account-kinds-ui", LINUX],
   [21, "test:application-ui", MAC],
-  [21, "test:diff-comments-ui", MAC],
-  [26, "test:folder-hold-ui", MAC],
+  [21, "test:diff-comments-ui", LINUX],
+  [26, "test:folder-hold-ui", LINUX],
   [43, "test:palette-ui", MAC],
   [37, "test:phone-rail-ui", MAC],
-  [20, "test:project-settings-ui", MAC],
-  [19, "test:prompt-suggestions-ui", MAC],
+  [20, "test:project-settings-ui", LINUX],
+  [19, "test:prompt-suggestions-ui", LINUX],
   // Rotted unseen until 2026-12-06: a folded Apex hangs no Fins since #1444, and needs-you never unfolded it; a stopped
   // turn's words fold behind its stopped line since #1024, and its fixture's entries were the shape from before Entry
   // (2b5bdbe4c8); a sent message is held near the top since #1022, a fork's parent's turns above it, out of view.
-  [10, "test:needs-you-ui", MAC],
-  [20, "test:stopped-turn-ui", MAC],
+  [10, "test:needs-you-ui", LINUX],
+  [20, "test:stopped-turn-ui", LINUX],
   [12, "test:fork-opening-ui", MAC],
   // Out of CI until 2026-12-07: it read the rail as #338 drew it, the Fins that need the person alone under their Apex;
   // an opened Apex hangs its open Fins since #1444, and the runner's window was cut before atSize.
@@ -160,30 +164,30 @@ const SUITES = [
   // before Settings had scrolled its group into place. Each loads from the job's dev server. Seconds from eight runner
   // runs each.
   [120, "test:commit-authorship-ui", MAC],
-  [40, "test:automations-ui", MAC],
+  [40, "test:automations-ui", LINUX],
   [40, "test:cloud-desk-ui", MAC],
   [30, "test:app-setup-ui", MAC],
   [25, "test:git-ui", MAC],
   // Each passed here but not on the runner until it asked for motion, sized its window past the runner's screen and
   // said the step it was on when stopped: the notices waited on animations reduced motion held still, and hung there
   // with no word; the phone's flick read the runner's pauses between its touches as a slow finger.
-  [10, "test:recovery-notice-ui", MAC],
+  [10, "test:recovery-notice-ui", LINUX],
   [41, "test:machine-notice-ui", MAC],
   [36, "test:phone-composer-ui", MAC],
-  [32, "test:apex-handoff-ui", MAC],
+  [32, "test:apex-handoff-ui", LINUX],
   // Left out of the above as over a minute on this Mac (65 to 82 s), which was each compiling its pages cold in a Vite
   // server of its own. On the runner, from the job's shared server (`ui-vite.mjs`, which stage-panes and turn-wait
   // didn't use), they took the seconds here (runs 47685433796 and 47710466322).
-  [32, "test:project-variables-ui", MAC],
-  [8, "test:pulls-ui", MAC],
-  [22, "test:stage-panes-ui", MAC],
-  [6, "test:turn-fold-ui", MAC],
-  [15, "test:turn-wait-ui", MAC],
+  [32, "test:project-variables-ui", LINUX],
+  [8, "test:pulls-ui", LINUX],
+  [22, "test:stage-panes-ui", LINUX],
+  [6, "test:turn-fold-ui", LINUX],
+  [15, "test:turn-wait-ui", LINUX],
   // Left out until the composer kept its own undo (2026-12-06): ⌘Z did nothing after a pasted chip.
   [20, "test:clipboard-ui", MAC],
   [20, "test:composer-undo-ui", MAC],
   // Settings › Fins' cloud spend a day (2026-12-07): a short check, by its time on this Mac.
-  [15, "test:cloud-spend-ui", MAC],
+  [15, "test:cloud-spend-ui", LINUX],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
   [150, "test:moves-ui", MAIN],
   [41, "test:placed-fin-ui", MAIN],
