@@ -166,7 +166,7 @@ function relayedValue(called: { status: number; text: string }, forbidden: strin
 }
 
 /** A start's or a cancel's lead, as its input names it. */
-const ParentNamedSchema = z.object({ parent: z.object({ thread: z.string(), session: z.string(), conversation: z.string().optional(), access: z.string() }) })
+const ParentNamedSchema = z.lazy(() => z.object({ parent: z.object({ thread: z.string(), session: z.string(), conversation: z.string().optional(), access: z.string() }) }))
 
 /**
  * A call of this machine's Apex on a Fin it started in the cloud, to that Fin's machine through the account. What it

@@ -234,13 +234,16 @@ export function apexCloudFinCallFits(json: string): boolean {
   return new TextEncoder().encode(json).byteLength <= APEX_CLOUD_FIN_CALL_BYTES
 }
 
+/** A start's or a cancel's `parent`, as an object whatever else it holds. */
+const ParentObjectSchema = z.lazy(() => z.looseObject({}))
+
 /**
  * A cloud call as the Fin's machine hears it: the caller's device, and a start's or a cancel's `parent.device`, are the
  * cloud Thread the account says the Apex runs in; a start or a cancel whose `parent` isn't the caller's Thread and
  * Session is the account's to refuse before this.
  */
 export function apexCloudFinCallStamped(call: ApexCloudFinCall, cloudThread: string): ApexCloudFinCall {
-  const parent = z.looseObject({}).safeParse(call.input.parent).data
+  const parent = ParentObjectSchema.safeParse(call.input.parent).data
   const stamped = parent ? { ...call.input, parent: { ...parent, device: cloudThread } } : call.input
   return { ...call, ...(call.caller && { caller: { ...call.caller, device: cloudThread } }), input: call.channel === "mako:agents-place" || call.channel === "mako:agents-cancel" ? stamped : call.input }
 }
