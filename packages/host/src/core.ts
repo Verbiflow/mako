@@ -1,5 +1,5 @@
 import type { PeerAgent } from "./transport/index.js"
-import { ApiRunStarts, RunLogs, RunLogStore, boundTreeOf, cloudFinLimits, declareApiRunMethods, type AccountApex, type ListedJournal } from "./conversations/index.js"
+import { ApiRunStarts, boundTreeOf, cloudFinLimits, declareApiRunMethods, type AccountApex, type ListedJournal } from "./conversations/index.js"
 import { apiRunUnreachable } from "@mako/protocol/device-runs"
 import { cloneableRemote } from "./contracts/place-checkout.js"
 import { untilStopped, type HostStopping } from "./base/host-stopping.js"
@@ -335,8 +335,6 @@ interface LateParts {
   awayNotes?: AwayNotes
   /** This host's Sessions on the account's list: told again when one is archived here. */
   sessions?: SessionPublisher
-  /** The event logs of the public API runs on this device, which their trees' batches go into (`RunLogs`). */
-  runLogs?: RunLogs
   /** The keys of the account's archived cloud Threads' Sessions, told to every window (`ThreadArchives.account`). */
   archivedKeys?: () => void
   /** Whether a conversation of this host's is archived here, by its owner's own word. */
@@ -525,8 +523,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // A conversation another device watches goes to it as it changes (`SessionPublisher`), and its row, a Session
     // archived here or a Thread renamed here changes what every device lists.
     late.sessions?.own(event)
-    // A batch of a public API run's tree here goes into the run's log in the account, as a cloud run's machine's does.
-    late.runLogs?.own(event)
     // The account and the agents' sign-ins say each change here; turning the cloud on reads them again then.
     if (event.type === "cloud-account" || event.type === "cloud-sign-ins") {
       void late.turnOn?.changed()
@@ -1467,20 +1463,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // Every check run holds one of the builds capacity keeps room for, and the rest wait their turn.
   const buildSlots = new BuildSlots(() => finCapacity.builds())
   finCapacity.subscribe(() => buildSlots.changed())
-  // A device's own host writes its API runs' events into their logs in the account; a cloud machine's Thread hears all
-  // of its events anyway, and a fixture desk runs none.
-  const runLogStore = fixtureDesk || config.machineAgentFd !== undefined ? undefined : new RunLogStore(join(environment.dataRoot, "cloud", "run-logs"))
-  if (runLogStore) {
-    late.runLogs = new RunLogs(runLogStore, {
-      threadOf: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
-      ancestors: (thread) => threads.store?.ancestors(thread) ?? [],
-      emit: (log, event, correlationId, compact) => late.cloud?.runLogEmit?.(log, event, correlationId, compact) ?? false,
-      release: (log) => late.cloud?.runLogRelease?.(log) ?? false,
-    })
-    shell.jobs.every("let go of idle API run logs", 60_000, () => late.runLogs?.sweep())
-  }
   late.cloud = declareCloudAccountMethods(methods, {
-    ...(runLogStore && { runLogs: { numbers: runLogStore, owed: runLogStore, held: () => runLogStore.held() } }),
     deviceTrust: () => deviceTrust?.trust,
     // A device's own host is reached directly on its network and tailnet; a fixture desk's and a cloud machine's never
     // are. `MAKO_DIRECT_ROUTES=0` turns them off; `MAKO_DIRECT_ADDRESSES` names the addresses a proof's hosts listen on
@@ -3074,7 +3057,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (!threads.store) throw new Error("This device's Thread store didn't open, so an API run's key can't be kept on its Thread.")
       threads.store.keepApiRun(thread, bound)
     },
-    ...(late.runLogs && { logs: late.runLogs }),
   }))
   late.automations = workspaceAutomations
   // A routed run the person moves follows its new message, or starts as a Thread of its own.

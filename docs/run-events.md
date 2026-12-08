@@ -10,10 +10,6 @@ which change between builds; the projection (`RunProjection`) reads only what it
 Session's batch it isn't asked to follow, a host's own events, anything it can't read), never passing any of it through.
 The projection is deterministic: the same log always gives the same events, which is what lets a reader resume anywhere.
 
-A run on one of the person's devices has the same log: its device's host writes its tree's live batches into a Thread
-the account made for it (`apiRunLog` in `@mako/protocol/device-runs`), so its events, cursors and results are the same
-as a cloud run's, wherever it ran.
-
 ## Every event
 
 ```json

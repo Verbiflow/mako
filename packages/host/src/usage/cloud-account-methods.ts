@@ -11,13 +11,13 @@ import type { SourceProjectCommand, SourceProjectReceipt } from "@mako/protocol/
 import type { TreeEdgeAnswer, TreeEdgeAsk, TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import type { ApexMailAnswer } from "@mako/protocol/apex-mail"
 import type { JsonValue } from "../contracts/json.js"
-import type { Advertisement, ClientSessionOverSockets, Payload } from "@mako/protocol"
+import type { Advertisement, ClientSessionOverSockets } from "@mako/protocol"
 import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import { FileAccountEventCursors, memoryAccountEventCursors } from "./account-event-cursor.js"
 import type { UsageDigest } from "@mako/protocol/account-usage"
 import type { MachineTime, ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
-import { CLOUD_FIN_LIMITS_MS, CloudAccounts, cloudLegacyFiles, cloudSignInName, type BorrowArtifact, type CloudAccountOptions, type CloudThreadMaking, type RuntimeOutbox, type WaitingClaim } from "./cloud-account.js"
+import { CLOUD_FIN_LIMITS_MS, CloudAccounts, cloudLegacyFiles, cloudSignInName, type BorrowArtifact, type CloudAccountOptions, type CloudThreadMaking, type WaitingClaim } from "./cloud-account.js"
 import { isAccountListEvent, type AccountListHeard } from "@mako/protocol/account-sessions"
 import type { SessionListings } from "@mako/protocol/thread-listing"
 import type { WaitingInput, WaitingMessage } from "@mako/protocol/waiting"
@@ -240,10 +240,6 @@ export interface CloudAccount {
   /** This Mac's claim on a message that waited for one of its Sessions, before it runs it here (`CloudAccount.claimWaiting`). */
   claimWaiting?(session: string, id: string): Promise<WaitingClaim>
   /** The account's devices, by ID and name, and which is this one. */
-  /** An API run's event into its log on this device's runtime link (`CloudAccounts.runLogEmit`). */
-  runLogEmit?(log: string, event: Payload, correlationId: string | undefined, compact: Payload | undefined): boolean
-  /** Stops claiming an API run's log owed nothing (`CloudAccounts.runLogRelease`). */
-  runLogRelease?(log: string): boolean
   devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string } & Partial<Pick<CloudDevice, "link" | "wake" | "apiRuns">>>; current: string }>
   /** The harness versions the cloud's machines run, or null from a cloud that doesn't say (`CloudAccounts.cloudHarnesses`). */
   cloudHarnesses?(): Promise<CloudHarnesses | null>
@@ -403,10 +399,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   removed,
   deviceTrust,
   directRoutes,
-  runLogs,
 }: {
-  /** Where this device's API run logs outlive its runtime's link and the process (`RunLogStore`); a fixture desk keeps none. */
-  runLogs?: RuntimeOutbox
   /**
    * This device's direct routes (`transport/direct-network.ts`), on while it's signed in with its runtime: a Mac's or
    * a Linux machine's own host, never a fixture desk's nor a cloud machine's, whose only way in is the gateway. A test
@@ -614,7 +607,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onRequest: request,
     sessions,
     ...(lending && { lending }),
-    ...(runLogs && { outbox: runLogs }),
     // With the cloud entitlement, this Mac answers its account's other devices and the cloud through the same
     // dispatcher as its own windows: the same schemas, the same refusals, the same logs.
     runtime: {
@@ -777,8 +769,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     beat: (lease, progress, streams) => cloud.beat(lease, progress, streams),
     liveSent: () => cloud.liveSent(),
     devices: () => cloud.devices(),
-    runLogEmit: (log, event, correlationId, compact) => cloud.runLogEmit(log, event, correlationId, compact),
-    runLogRelease: (log) => cloud.runLogRelease(log),
     cloudHarnesses: () => cloud.cloudHarnesses(),
     cloudFinLimits: () => cloud.cloudFinLimits(),
     heldCloudFinLimits: () => cloud.currentCloudFinLimits(),

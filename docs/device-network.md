@@ -370,24 +370,6 @@ move by its own agent, or `control.device` aimed anywhere else is refused with w
 key, or turn on Accept API runs for the device. The binding travels with a Fin placed on another device or the cloud,
 and a device that doesn't accept API runs refuses it there too. The person's own Threads are untouched by any of it.
 
-A run on a device streams and reports exactly as a cloud run does: a caller can't tell where it ran from its events. A
-cloud run's events are its Thread's log in the account, which its machine's host fills with every live batch over the
-runtime link (`MachineRuntime.event`, `RuntimeThreads`). A device run uses that same path, for its own tree only. The
-account makes a Thread for the run's log before it sends the start (`apiRunLog` in `@mako/protocol/device-runs`, named
-from the run's conversation), run by the device's runtime under the first generation for good. The device's host keeps
-that log for the run's conversation before its harness starts, and for its Thread once placed (`RunLogs`). It then
-writes each live batch of the run's tree into it: the run's own conversations (a harness switch's too) and its Fins'
-there. Nothing else of the device goes. Each batch is cut to what the gateway carries, as a machine's is
-(`gatewayEventLine`). The start's answer names the log (`log`), and the account reads the run's events, its replies and
-its Fins' reports from it. A host from before names none, and its runs' events aren't read.
-
-What the device owes the log outlives a dropped link and a restarted host. The runtime's `RuntimeThreads` now lives
-across links, so a link that drops mid-turn resends what wasn't acknowledged, in order, once it's back. The log's numbers
-and the events not yet acknowledged are kept on disk (`RunLogStore`, `<data>/cloud/run-logs`, an `OwedEventStore`). A
-host that restarts mid-turn claims the log again as it starts and sends what it owed under the same numbers, which the
-log records once. A log owed nothing that took no batch for ten minutes is let go of, and its next batch holds it again.
-`test:automations` (`test-api-run-logs.ts`) and the protocol's outbox tests hold this.
-
 ## Order of work
 
 1. This page; the protocol's destination; the host's move to a device, both ends, and a test of two hosts.

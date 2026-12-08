@@ -1,6 +1,6 @@
 import { type Problem, problemType } from "./envelope.js"
 import { COMPACT_LIVE_FORM, type LiveForm, WHOLE_LIVE_FORM } from "./live-form.js"
-import { Payload } from "./payload.js"
+import type { Payload } from "./payload.js"
 import type { GatewayFrame, RuntimeFrame } from "./runtime-frames.js"
 import { COMPACT_LIVE_VERSION, PASSING_THREAD_VERSION } from "./version.js"
 
@@ -19,33 +19,10 @@ export interface LocalSeqStore {
   reserve(threadId: string, generation: number, upTo: number): Promise<void>
 }
 
-/** An event a runtime owes a Thread, as kept on disk: its number, its line, and the same in the compact live form. */
-export type OwedEvent = { localSeq: number; event: string; compact?: string; correlationId?: string }
-
-/**
- * Where a runtime keeps what it owes the Threads it chooses until each acknowledges it, so a runtime that restarted
- * sends it again under its own numbers: the gateway records a resend once, and nothing is lost to the restart. Writes
- * are made as each event is numbered, before it's sent.
- */
-export interface OwedEventStore {
-  /** Whether the Thread's owed events are kept: only those are written. */
-  keeps(threadId: string): boolean
-  /** What the Thread was owed under `generation` when the runtime last stopped, oldest first. */
-  owed(threadId: string, generation: number): OwedEvent[]
-  /** An event numbered for the Thread, kept before it goes. */
-  owe(threadId: string, generation: number, event: OwedEvent): void
-  /** The Thread took the event (or it was given up): it's owed no more. */
-  paid(threadId: string, generation: number, localSeq: number): void
-  /** The Thread was taken from this runtime: nothing it was owed will be recorded. */
-  dropped(threadId: string): void
-}
-
 export type RuntimeThreadsOptions = {
   claims?: ThreadClaim[]
   /** Without one, numbers live as long as the process, which suits a runtime whose Threads move when it restarts. */
   numbers?: LocalSeqStore
-  /** Where what's owed the Threads it keeps outlives the process (`OwedEventStore`); without one, nothing does. */
-  owed?: OwedEventStore
   /** What may wait for acknowledgement, across every Thread, before the oldest is given up. */
   maxBytes?: number
   /** The largest event sent; a larger one is refused as it's emitted, since the gateway can't take it. */
@@ -88,8 +65,6 @@ type Waiting = { localSeq: number; event: Payload; compact: Payload | undefined;
 
 type Run = {
   generation: number
-  /** Its owed events are kept on disk (`OwedEventStore.keeps`). */
-  kept: boolean
   next: number
   reserved: number
   reserving: boolean
@@ -122,15 +97,12 @@ export const MAX_EVENT_BYTES = 768 * 1024
  *   generation would be recorded.
  * - Memory is bounded: past `maxBytes` the oldest events are given up and counted as lost, rather than the runtime
  *   running out of memory while its link is down.
- * - What's owed a Thread the `owed` store keeps is on disk too, under its numbers, so a runtime that restarts sends it
- *   again as it claims the Thread, and the gateway records each number once.
  * - An event emitted with its compact form goes in it only while the gateway says every reader of its Thread reads it
  *   (`live-form`, link version 13), chosen as it's sent: an event sent again on a new link goes in what that link says.
  */
 export class RuntimeThreads {
   readonly #runs = new Map<string, Run>()
   readonly #numbers: LocalSeqStore | undefined
-  readonly #owed: OwedEventStore | undefined
   readonly #maxBytes: number
   readonly #maxEventBytes: number
   readonly #options: RuntimeThreadsOptions
@@ -144,7 +116,6 @@ export class RuntimeThreads {
   constructor(options: RuntimeThreadsOptions = {}) {
     this.#options = options
     this.#numbers = options.numbers
-    this.#owed = options.owed
     this.#maxBytes = options.maxBytes ?? MAX_BYTES
     this.#maxEventBytes = options.maxEventBytes ?? MAX_EVENT_BYTES
     this.#now = options.now ?? Date.now
@@ -172,45 +143,13 @@ export class RuntimeThreads {
     return true
   }
 
-  /**
-   * Runs the Thread under `generation` from now on. The same generation again keeps what it's owed. A Thread whose
-   * owed events are kept (`owed`) takes back what it was owed under that generation when the runtime last stopped,
-   * under the same numbers, and sends it on the link attached.
-   */
+  /** Runs the Thread under `generation` from now on. The same generation again keeps what it's owed. */
   assign(threadId: string, generation: number): void {
     const held = this.#runs.get(threadId)
     if (held?.generation === generation) return
     if (held) this.#forget(threadId, held)
     const reserved = this.#numbers ? this.#numbers.reserved(threadId, generation) : Number.MAX_SAFE_INTEGER
-    const kept = this.#owed?.keeps(threadId) === true
-    const owed = kept ? this.#owed!.owed(threadId, generation) : []
-    const at = this.#now()
-    const waiting: Waiting[] = owed.map((each) => {
-      const event = Payload.encoded(each.event)
-      const compact = each.compact === undefined ? undefined : Payload.encoded(each.compact)
-      return { localSeq: each.localSeq, event, compact, correlationId: each.correlationId, bytes: event.text.length + (compact?.text.length ?? 0), at, sent: false }
-    })
-    // Past whatever it was owed too: a number given out before its block's reservation was written is never given again.
-    const next = Math.max(this.#numbers ? reserved : 0, waiting.at(-1)?.localSeq ?? 0) + 1
-    const run: Run = { generation, kept, next, reserved, reserving: false, waiting, resentFrom: undefined, sent: 0, acked: 0, resent: 0, lost: 0, seq: undefined, compact: 0 }
-    this.#runs.set(threadId, run)
-    if (!waiting.length) return
-    this.#bytes += waiting.reduce((total, each) => total + each.bytes, 0)
-    this.#options.log?.("a Thread's owed events were taken back after a restart; they go again under their own numbers", { threadId, generation, events: waiting.length })
-    if (next - 1 > reserved) this.#reserve(threadId, run)
-    this.#flush(threadId, run)
-  }
-
-  /**
-   * Stops holding a Thread it owes nothing, so it's no longer claimed; an `assign` holds it again, under the numbers
-   * kept for it. False, and nothing changed, while it's owed anything.
-   */
-  release(threadId: string): boolean {
-    const run = this.#runs.get(threadId)
-    if (!run || run.waiting.length || run.reserving) return false
-    this.#runs.delete(threadId)
-    this.#forms.delete(threadId)
-    return true
+    this.#runs.set(threadId, { generation, next: (this.#numbers ? reserved : 0) + 1, reserved, reserving: false, waiting: [], resentFrom: undefined, sent: 0, acked: 0, resent: 0, lost: 0, seq: undefined, compact: 0 })
   }
 
   /** Stops running the Thread under any generation below `generation`. */
@@ -235,7 +174,6 @@ export class RuntimeThreads {
     }
     const bytes = event.text.length + (compact?.text.length ?? 0)
     const waiting: Waiting = { localSeq: run.next++, event, compact, correlationId, bytes, at: this.#now(), sent: false }
-    if (run.kept) this.#owed!.owe(threadId, run.generation, { localSeq: waiting.localSeq, event: event.text, ...(compact && { compact: compact.text }), ...(correlationId && { correlationId }) })
     run.waiting.push(waiting)
     this.#bytes += bytes
     this.#bound()
@@ -315,7 +253,6 @@ export class RuntimeThreads {
     const [done] = run.waiting.splice(index, 1)
     this.#bytes -= done!.bytes
     run.acked += 1
-    if (run.kept) this.#owed!.paid(frame.threadId, run.generation, frame.localSeq)
   }
 
   #rejected(frame: Extract<GatewayFrame, { type: "rejected" }>): void {
@@ -398,9 +335,7 @@ export class RuntimeThreads {
       const [threadId, run] = oldest
       let lost = 0
       while (this.#bytes > this.#maxBytes && run.waiting.length) {
-        const given = run.waiting.shift()!
-        this.#bytes -= given.bytes
-        if (run.kept) this.#owed!.paid(threadId, run.generation, given.localSeq)
+        this.#bytes -= run.waiting.shift()!.bytes
         lost += 1
       }
       run.lost += lost
@@ -412,7 +347,6 @@ export class RuntimeThreads {
   #forget(threadId: string, run: Run): void {
     for (const waiting of run.waiting) this.#bytes -= waiting.bytes
     this.#runs.delete(threadId)
-    if (run.kept) this.#owed!.dropped(threadId)
     // A Thread taken again starts in form 1: the gateway says its readers' form with each assignment.
     this.#forms.delete(threadId)
   }
