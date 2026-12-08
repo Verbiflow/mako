@@ -311,8 +311,8 @@ jobs:
     if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
     runs-on: macos-15
     timeout-minutes: 30
-    # Eighteen Macs for a pull request, each about three and a half minutes of suites as CI measured them
-    # (`ci-suites-times.json`); eight on main, which runs them all. The org's Macs are 50 and peaked at all 50 busy on
+    # Eighteen Macs for a pull request, each about 165 s of suites as CI measured them (`ci-suites-times.json`), since
+    # the suites that pass on Linux left for it (2026-12-08); eight on main, which runs them all. The org's Macs are 50 and peaked at all 50 busy on
     # 2026-12-08, so a pull request's suites end sooner by evener shards, not more Macs.
     strategy:
       fail-fast: false
@@ -370,7 +370,8 @@ jobs:
           retention-days: 7
 
   # A pull request's UI suites that pass on Linux as on a Mac (`ci-suites.mjs`'s `LINUX`), under Xvfb with Electron
-  # compositing in software, as the gate's windows do. On main the Mac runs them with the rest.
+  # compositing in software, as the gate's windows do. On main the Mac runs them with the rest. Fourteen shards of about
+  # 140 s: Linux runners are free for this public repository and start in seconds, where the Macs queue (docs/ci-runners.md).
   suites-linux:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
@@ -379,7 +380,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     env:
       MAKO_UI_VITE_URL: http://127.0.0.1:5310/
       MAKO_UI_VITE_MANUAL_URL: http://127.0.0.1:5311/
@@ -408,7 +409,7 @@ jobs:
           cat "$RUNNER_TEMP/ui-vite.log" "$RUNNER_TEMP/ui-vite-manual.log"
           exit 1
       # No XDG_CONFIG_HOME: the runner points it at its own home, which a scratch-home test rightly refuses to write outside.
-      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-suites.mjs --linux --pr ${{ matrix.shard }} 3
+      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-suites.mjs --linux --pr ${{ matrix.shard }} 14
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
           MAKO_SEND_SHOTS: ${{ runner.temp }}/test-evidence/transcript-send
