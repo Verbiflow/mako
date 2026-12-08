@@ -261,7 +261,7 @@ export function ToolWords({ call }: { call: ToolCall }) {
         {call.startedAt !== undefined ? <RunningFor since={call.startedAt} /> : null}
       </>
     )
-  const tone = call.isError && !stopped ? "text-negative" : "text-muted-foreground"
+  const tone = call.isError && !stopped && !links.over.has(call.id) ? "text-negative" : "text-muted-foreground"
   // A program's last caption (`say`) is its line once its live steps are gone: what it said it did last.
   const said = callCaptions(call).at(-1)
   return (
@@ -327,7 +327,7 @@ export function LeadSlot({ glyph, open = false, opens = true }: { glyph: ReactNo
  */
 export function CallGlyph({ call, icon }: { call: ToolCall; icon?: ComponentType<{ className?: string }> }) {
   const links = useBackgroundLinks()
-  const tone = call.isError && !makoCallRefusal(call) && !links.refused.has(call.id) && !stoppedByAct(links, call) ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
+  const tone = call.isError && !makoCallRefusal(call) && !links.refused.has(call.id) && !stoppedByAct(links, call) && !links.over.has(call.id) ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
   if (call.tool.kind === "agent" && !icon) return <AgentMark callId={call.id} className={cn("size-3.5", tone)} />
   const mako = call.tool.server === "mako" && call.tool.tool ? makoToolGroup(call.tool.tool) : undefined
   return <ToolGlyph kind={call.tool.kind} override={icon} mako={mako} className={cn("size-3.5", tone)} />
@@ -378,6 +378,7 @@ export function Ending({ call }: { call: ToolCall }) {
 
 function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
   const steps = useRunningSteps(call)
+  const links = useBackgroundLinks()
   // A refusal opens onto its reasons in words: what was asked is its row's, and its JSON says nothing more.
   const refused = makoCallRefusal(call)
   if (refused) return <p data-tool-refusal className="max-w-prose text-ui text-muted-foreground">{refused}</p>
@@ -397,7 +398,7 @@ function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
         </CopyableBlock>
       ) : null}
       {call.result ? (
-        <Output text={call.result} dense={dense} isError={call.isError} running={call.pending} />
+        <Output text={call.result} dense={dense} isError={call.isError && !links.over.has(call.id)} running={call.pending} />
       ) : steps ? (
         <StepList steps={steps} />
       ) : call.pending ? (

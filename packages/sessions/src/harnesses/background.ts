@@ -57,7 +57,9 @@ export const BACKGROUND_ROLES = {
     // One still running after `WaitMsBeforeAsync` goes on as a background task; the model reads "Tool is running as a
     // background task with task id: <session>/task-2", which a saved conversation keeps and ACP never says.
     run_command: { handle: { result: /background task with task id: (\S+)/ } },
-    manage_task: { handle: { args: "TaskId" }, input: "Input", by: { key: "Action", values: { list: "list", status: "read", send_input: "input", kill: "stop" } } },
+    // A kill of a task that had finished fails "cannot kill task "<session>/task-11104": task is not running (status:
+    // DONE)" (1.5.25, 2026-12-08): the model sent it as the task ended.
+    manage_task: { handle: { args: "TaskId" }, input: "Input", by: { key: "Action", values: { list: "list", status: "read", send_input: "input", kill: "stop" } }, over: /task is not running \(status: DONE\)/ },
   } satisfies Roles<typeof ANTIGRAVITY_VOCABULARY>,
   // Its SDK's shell can't leave a command running; AwaitShell, in older stores, reads one by a number no call names.
   cursor: {} satisfies Roles<typeof CURSOR_VOCABULARY>,

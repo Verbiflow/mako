@@ -49,6 +49,7 @@ import { accountIdentity, sameLogin } from "../contracts/accounts.js"
 import type { MachineAccounts } from "./machine-accounts.js"
 import { clearLoginPending, loginPending, readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { childProcessEnv } from "../base/child-environment.js"
+import type { LoginPath } from "../base/login-path.js"
 import { z } from "zod"
 import { publishFile } from "../base/published-files.js"
 import type {
@@ -199,6 +200,7 @@ export class HarnessAccounts {
   private machine: MachineAccounts | undefined
   private route: ((provider: string, env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>) | undefined
   private runtime: ((provider: string, env: NodeJS.ProcessEnv, starting: boolean) => Promise<NodeJS.ProcessEnv>) | undefined
+  private login: Pick<LoginPath, "fresh" | "merge"> | undefined
   private readonly capabilities: ProviderRegistry<ProviderAccountCapability>
 
   constructor(capabilities: ProviderRegistry<ProviderAccountCapability>, root: AccountRoot, revisions = new CredentialRevisions()) {
@@ -546,6 +548,14 @@ export class HarnessAccounts {
   }
 
   /**
+   * What every launch's environment starts from: the person's login shell's `PATH` (`login-path.ts`), waited for while
+   * it's read, so the commands its agent runs find what their terminal finds.
+   */
+  launchOnLoginPath(login: Pick<LoginPath, "fresh" | "merge">): void {
+    this.login = login
+  }
+
+  /**
    * What every launch's environment goes through first: pointed at Mako's own copy of the harness (`PinnedBuilds.launch`),
    * on the Mac and on a cloud machine alike, so its sessions, discoveries and sign-ins all run that build. `starting`:
    * a session or run's launch, which waits for a download of the copy under way.
@@ -570,6 +580,11 @@ export class HarnessAccounts {
   ): Promise<AccountLaunch> {
     if (options.trackCredential !== false) await this.gate?.(provider)
     const child = childProcessEnv(base)
+    if (this.login) {
+      // Its agent's commands run on the person's PATH, read again once a profile has changed.
+      await this.login.fresh()
+      child.PATH = this.login.merge(child.PATH)
+    }
     const env = this.runtime ? await this.runtime(provider, child, options.holder !== undefined) : child
     const capability = this.capabilities.get(provider)
     if (!capability) return { env: await this.routed(provider, env), account: { name: "default" }, selection: { kind: "unavailable" } }

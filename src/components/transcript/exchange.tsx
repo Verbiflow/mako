@@ -863,7 +863,7 @@ interface WorkSummaryData extends ToolWorkSummary {
 }
 
 /** A call whose error isn't a failure: a native spawn Mako refused, a command a later call stopped. */
-const calmIn = (links: BackgroundLinks) => (call: ToolCall) => links.refused.has(call.id) || Boolean(links.acts.get(call.id)?.some((each) => each.act === "stop"))
+const calmIn = (links: BackgroundLinks) => (call: ToolCall) => links.refused.has(call.id) || links.over.has(call.id) || Boolean(links.acts.get(call.id)?.some((each) => each.act === "stop"))
 
 /** With `settled`, the running step's calls: count only calls that have finished, and none of those. */
 function summarizeWork(

@@ -84,6 +84,7 @@ export function linksOf(messages: Iterable<ChatMessage>, roster: readonly Native
   const refused = new Set<string>()
   const lists = new Map<string, "command" | "agent">()
   const entries = new Map<string, NativeAgent>()
+  const over = new Set<string>()
   const index = roster?.length ? rosterIndex(roster) : undefined
   const rostered = new Map((roster ?? []).flatMap((agent) => (agent.toolId ? [[agent.nativeId, agent.toolId] as const] : [])))
   for (const message of messages)
@@ -104,6 +105,7 @@ export function linksOf(messages: Iterable<ChatMessage>, roster: readonly Native
       }
       // A list of every task or agent names none: its row says what it did.
       if (reading.acts === "list") lists.set(call.id, reading.on === "agent" ? "agent" : "command")
+      if (reading.over) over.add(call.id)
       const handle = reading.handles[0]
       if (handle) handles.set(call.id, handle)
       // A read of several at once (Grok's `task_ids`) folds only where it reads one.
@@ -121,7 +123,7 @@ export function linksOf(messages: Iterable<ChatMessage>, roster: readonly Native
       list.push({ act: reading.acts, call })
       acts.set(origin.id, list)
     }
-  const next = { into, acts, handles, names, refused, entries, lists }
+  const next = { into, acts, handles, names, refused, entries, lists, over }
   return previous && sameLinks(previous, next) ? previous : next
 }
 
@@ -134,6 +136,7 @@ function sameLinks(one: BackgroundLinks, other: BackgroundLinks): boolean {
   }
   for (const [id, handle] of one.handles) if (other.handles.get(id) !== handle) return false
   for (const id of one.refused) if (!other.refused.has(id)) return false
+  if (one.over.size !== other.over.size || [...one.over].some((id) => !other.over.has(id))) return false
   if (one.lists.size !== other.lists.size) return false
   if (one.entries.size !== other.entries.size) return false
   for (const [id, entry] of one.entries) if (other.entries.get(id) !== entry) return false

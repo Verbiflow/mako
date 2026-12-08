@@ -15,8 +15,8 @@ import { installMockBridge } from "./mock-bridge"
 
 /**
  * One harness's turn that left a command running, read it, stopped it and tried a native subagent, from its recorded
- * calls (`scripts/fixtures/background-rows/<harness>.json`), in the Mac's conversation: `?harness=antigravity`.
- * `?theme=light` draws it light. The roster the turn left (`agents`) stands as the host would hold it.
+ * calls (`scripts/fixtures/background-rows/<harness>.json`), in the Mac's conversation: `?harness=antigravity`, or
+ * another of its fixtures by name: `?fixture=antigravity-finished-kill`. `?theme=light` draws it light. The roster the turn left (`agents`) stands as the host would hold it.
  */
 
 interface Fixture {
@@ -27,9 +27,12 @@ interface Fixture {
 
 const fixtures = import.meta.glob<Fixture>("../../scripts/fixtures/background-rows/*.json", { eager: true, import: "default" })
 const search = new URLSearchParams(location.search)
-const harness = search.get("harness") ?? "claude"
-const fixture = Object.values(fixtures).find((each) => each.harness === harness)
-if (!fixture) throw new Error(`No background rows fixture for ${harness}`)
+const named = search.get("fixture")
+const fixture = named
+  ? Object.entries(fixtures).find(([path]) => path.endsWith(`/${named}.json`))?.[1]
+  : fixtures[`../../scripts/fixtures/background-rows/${search.get("harness") ?? "claude"}.json`]
+if (!fixture) throw new Error(`No background rows fixture ${named ?? search.get("harness")}`)
+const harness = fixture.harness
 await import("../index.css")
 applyTheme(search.get("theme") === "light" ? "light" : "dark")
 

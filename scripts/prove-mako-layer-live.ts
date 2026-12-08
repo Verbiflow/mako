@@ -3,7 +3,10 @@ import "./lib/scratch-git.mjs"
 // MCP servers (`mako` and `mako-computer`) served by the real conversation server, a server on Mako's own list that
 // names a secret (reached through that server, its value in no file, command line, environment or request), Mako's
 // instructions, and the
-// Thread's environment (its `MAKO_*` values and the attribution hooks Git reads from `GIT_CONFIG_*`). Each harness
+// Thread's environment (its `MAKO_*` values and the attribution hooks Git reads from `GIT_CONFIG_*`), and the person's
+// login shell's PATH (`base/login-path.ts`): the sealed home's profile puts `/opt/homebrew/bin` on PATH in `.zprofile`
+// and `~/.local/bin` in `.zshrc`, as Homebrew and most installers do, and the host's own PATH holds neither, as an app
+// opened from the Finder has it; `--no-login-path` leaves it out, as hosts before it did. Each harness
 // runs in a sealed home against a scripted model (no account; nothing leaves this machine) for one turn: the model's
 // first request is read for Mako's tools and words, then the model calls Mako's probe tool and runs `env` in the
 // shell, and the probe and the file the shell wrote say what arrived. The probe answers past what a reply holds, so
@@ -49,12 +52,17 @@ import { pointAt, SCRIPTED_GETS, shellCall } from "./scripted-harness-env.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 import { pinnedProof } from "./lib/pinned-proof.ts"
+import { fileMark, LoginPath, runShell } from "@mako/host/base/login-path"
+import { loginShell } from "@mako/host/terminals/shell"
 import { makoToolCalls } from "./lib/mako-tool-calls.ts"
 
 const args = process.argv.slice(2)
 const evidenceAt = args.indexOf("--evidence")
 const evidence = evidenceAt === -1 ? undefined : args[evidenceAt + 1]
 const named = args.filter((arg, index) => !arg.startsWith("--") && (evidenceAt === -1 || index !== evidenceAt + 1))
+const loginPathOn = !args.includes("--no-login-path")
+/** What the sealed home's profile puts on PATH: Homebrew's folder in the login file, the installers' in the interactive one. */
+const HOMEBREW = "/opt/homebrew/bin"
 const HARNESSES = ["claude", "codex", "grok", "opencode", "antigravity", "devin"] as const
 const harnesses = named.length ? named : [...HARNESSES]
 // Mako's own builds of each, never this Mac's installs.
@@ -124,6 +132,8 @@ interface Run {
   /** Where the server's value turned up outside it: none. */
   leaked: string[]
   env: Record<string, string>
+  /** Where the profile's folders and Mako's own build sit on the PATH of the agent's shell (-1: absent). */
+  path?: { homebrew: number; local: number; build: number }
   /** What the harness's processes ran from, as `ps` saw them under this run: Mako's copy, or the run fails. */
   ran?: string[]
   failures: string[]
@@ -200,6 +210,16 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     return { text: hooked && body.includes(FIN_ASK) ? "Reported." : "Done." }
   }
   const env = await pinned.launchEnv(harness, { ...sandbox.env, ...pinned.env })
+  // The person's profile, and the login shell's PATH merged in as `childProcessEnv` does on a host.
+  const shell = loginShell(sandbox.env)
+  for (const file of [".zprofile", ".bash_profile"]) await writeFile(join(sandbox.home, file), `export PATH="${HOMEBREW}:$PATH"\n`, { flag: "a" })
+  for (const file of [".zshrc", ".bash_profile"]) await writeFile(join(sandbox.home, file), 'export PATH="$HOME/.local/bin:$PATH"\n', { flag: "a" })
+  if (loginPathOn) {
+    const login = new LoginPath({ shell: () => shell, env: () => ({ ...env }), home: () => sandbox.home, run: runShell, mark: fileMark, log: () => {}, warn: (message, fields) => console.error(message, fields), now: () => performance.now() })
+    await login.fresh()
+    env.PATH = login.merge(env.PATH)
+  }
+  const launchPath = env.PATH
   // What actually ran: every harness process this run starts must be Mako's copy (`assertRanPinned`).
   const watch = pinned.watch()
   let close: () => Promise<void>
@@ -290,6 +310,10 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
       for (const line of readFileSync(file, "utf8").split("\n")) {
         const [name, ...value] = line.split("=")
         if (name && (/^MAKO_(THREAD|APP)_/.test(name) || name.startsWith("GIT_CONFIG_") || name === VARIABLE)) run.env[name] = value.join("=")
+        if (name === "PATH") {
+          const folders = value.join("=").split(":")
+          run.path = { homebrew: folders.indexOf(HOMEBREW), local: folders.indexOf(join(sandbox.home, ".local", "bin")), build: folders.findIndex((folder) => folder.startsWith(pinned.folder)) }
+        }
       }
     }
     try { run.ran = pinned.assertRanPinned(harness, await watch.stop()) }
@@ -340,6 +364,15 @@ async function prove(harness: string, driver: ProviderLiveDriver, sandbox: Sandb
     if (!hooks?.ranAfter) run.failures.push("the writing call didn't run once its checkpoint let go")
     if (hooks?.asked !== 1) run.failures.push(`the Fin's ask to report reached the model ${hooks?.asked ?? 0} times, not once`)
   }
+  if (loginPathOn) {
+    if (!run.path || run.path.homebrew === -1) run.failures.push(`the shell's PATH lacks ${HOMEBREW}, which the login shell's has`)
+    if (!run.path || run.path.local === -1) run.failures.push("the shell's PATH lacks ~/.local/bin, which the interactive login shell's has")
+    // Mako's own folders lead the PATH it starts the harness with. A harness whose own shell is a login shell (Codex's,
+    // Grok's and Devin's) has its profile reorder it there, as it did before the login shell's PATH reached it.
+    const launched = (launchPath ?? "").split(":")
+    const build = launched.findIndex((folder) => folder.startsWith(pinned.folder))
+    if (build !== -1 && build > launched.indexOf(HOMEBREW)) run.failures.push(`Mako's build of ${harness} comes after ${HOMEBREW} on the PATH Mako starts it with`)
+  }
   if (run.env.MAKO_THREAD_PORT !== "45000") run.failures.push("the shell has no MAKO_THREAD_PORT")
   if (run.env[VARIABLE] !== "set") run.failures.push("the shell lacks the Thread's own variable")
   const count = Number(run.env.GIT_CONFIG_COUNT ?? 0)
@@ -359,7 +392,7 @@ try {
     const run = await sandboxed("mako-layer", harness, (sandbox) => prove(harness, driver, sandbox))
     runs.push(run)
     const hooks = run.hooks && `; hooks: refused ${run.hooks.denied}, noted ${run.hooks.noted}, write held ${run.hooks.heldMs} ms then ran ${run.hooks.ranAfter}, Fin asked ${run.hooks.asked}x (${run.hooks.heard.join(", ")})`
-    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} ${run.build ?? "(no pinned build)"}: probe called ${run.probeCalled}x, its long answer kept ${run.retained ? "in scratch" : "nowhere"}, ${KEYED} answered with its value ${run.keyed}, value seen outside it ${run.leaked.length ? run.leaked.join(", ") : "nowhere"}${hooks ?? ""}; ran ${run.ran?.join(", ") ?? "unseen"}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
+    console.log(`${run.failures.length ? "FAIL" : "PASS"} ${harness} ${run.build ?? "(no pinned build)"}: probe called ${run.probeCalled}x, its long answer kept ${run.retained ? "in scratch" : "nowhere"}, ${KEYED} answered with its value ${run.keyed}, value seen outside it ${run.leaked.length ? run.leaked.join(", ") : "nowhere"}${hooks ?? ""}; shell PATH has ${HOMEBREW} ${run.path ? run.path.homebrew !== -1 : "unread"}, ~/.local/bin ${run.path ? run.path.local !== -1 : "unread"}${run.path && run.path.build !== -1 ? `, Mako's build at ${run.path.build}` : ""}; ran ${run.ran?.join(", ") ?? "unseen"}${run.failures.map((failure) => `\n  - ${failure}`).join("")}`)
   }
 } finally {
   await tools.close?.()
