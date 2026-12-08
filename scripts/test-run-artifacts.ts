@@ -2,21 +2,17 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, open, readFile, rm, truncate, utimes, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, truncate, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import type { Entry } from "@mako/sessions/entries"
-import { ARTIFACT_DIFF_MAX_BYTES, ARTIFACT_FILE_MAX_BYTES, ARTIFACT_PART_BYTES, ARTIFACT_PART_SHA256_HEADER, ARTIFACT_RUN_MAX_BYTES, FOLDER_MIME, folderListing, type ArtifactKeep, type ArtifactUpload, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
+import { ARTIFACT_DIFF_MAX_BYTES, ARTIFACT_FILE_MAX_BYTES, ARTIFACT_RUN_MAX_BYTES, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import { Git } from "@mako/git"
 import { TurnMedia } from "@mako/host/media/turn-media"
 import { ARTIFACTS_WORK, diffText, RunArtifacts, turnOf, type ArtifactAccount, type ArtifactFile, type ReportedFile, type RunArtifactSources, type TurnWindow } from "@mako/host/media/run-artifacts"
 import { branchDiff } from "@mako/host/media/branch-diff"
-import { machineArtifactAccount, sendArtifactFile } from "@mako/host/media/artifact-accounts"
-import type { ArtifactBlobBody } from "@mako/host/contracts/artifact-blobs"
-import { measure, unsavedPaths } from "@mako/host/media/artifact-files"
-import { fileSpan } from "@mako/host/base/file-span"
-import { sniffMime, kindOfMime } from "@mako/host/media/file-type"
+import { machineArtifactAccount } from "@mako/host/media/artifact-accounts"
 
 /**
  * What a turn made, copied to the account as it ends (`run-artifacts.ts`), for a Thread that keeps them: the images a
@@ -62,7 +58,7 @@ function fakeAccount(keep: ArtifactKeep, options: { failSends?: number } = {}) {
 
 type Turn = { entries: Entry[]; cwd?: string }
 
-function sources(account: ArtifactAccount | undefined, turns: Map<string, Turn>, more: { reported?: ReportedFile[]; parent?: string; diff?: string; git?: Git } = {}): RunArtifactSources & { reads: number } {
+function sources(account: ArtifactAccount | undefined, turns: Map<string, Turn>, more: { reported?: ReportedFile[]; parent?: string; diff?: string } = {}): RunArtifactSources & { reads: number } {
   const counted = {
     reads: 0,
     account: () => account,
@@ -75,7 +71,6 @@ function sources(account: ArtifactAccount | undefined, turns: Map<string, Turn>,
     },
     reported: () => more.reported ?? [],
     diff: async () => (more.diff ? { label: "Changes on fix (1 commit past main)", text: more.diff } : undefined),
-    ...(more.git && { unsaved: (cwd: string | undefined, paths: readonly string[]) => unsavedPaths(more.git!, cwd, paths) }),
   }
   return counted
 }
@@ -115,10 +110,10 @@ test("a keeping Thread's turn: a returned screenshot, a written and an embedded 
   assert.equal(manifest!.turn, "req-1", "a turn is named by the request it answered")
   const byLabel = (a: string[], b: string[]) => (a[1]! < b[1]! ? -1 : 1)
   assert.deepEqual(manifest!.entries.map((entry) => [entry.kind, entry.label, entry.mime]).sort(byLabel), [
-    ["code", "Changes on fix (1 commit past main)", "text/x-diff"],
+    ["diff", "Changes on fix (1 commit past main)", "text/x-diff"],
     ["image", "The settings page", "image/png"],
-    ["data", "The test run", "application/xml"],
-    ["image", "screenshot.png", "image/png"],
+    ["test-run", "The test run", "application/xml"],
+    ["screenshot", "screenshot.png", "image/png"],
     ["image", "shot.png", "image/png"],
   ])
   assert.equal(manifest!.entries.length, 5)
@@ -246,138 +241,4 @@ test("a branch's diff: only a branch with commits of its own past the default br
   assert.match(diff?.text ?? "", /a\.txt \| 2 \+-/)
   assert.match(diff?.text ?? "", /^-one$/m)
   assert.match(diff?.text ?? "", /^\+two$/m)
-})
-
-const gitIn = (repo: string) => (...args: string[]) => execFileSync("git", args, { cwd: repo, env: { ...process.env, GIT_AUTHOR_NAME: "A", GIT_AUTHOR_EMAIL: "a@example.com", GIT_COMMITTER_NAME: "A", GIT_COMMITTER_EMAIL: "a@example.com" } })
-
-test("a file's type is read from its bytes and its name, never the agent's word", () => {
-  const PDF = Buffer.from("%PDF-1.7\n%\xe2\xe3\n1 0 obj", "latin1")
-  const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from("ftypisom\0\0\x02\0isomiso2", "latin1")])
-  const cases: Array<[Buffer, string, string, string]> = [
-    [PNG, "x.png", "image/png", "image"],
-    [PDF, "report.png", "application/pdf", "document"],
-    [MP4, "rec.mp4", "video/mp4", "video"],
-    [MP4, "rec.m4a", "audio/mp4", "audio"],
-    [Buffer.from("PK\x03\x04rest", "latin1"), "slides.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "document"],
-    [Buffer.from("PK\x03\x04rest", "latin1"), "out.zip", "application/zip", "archive"],
-    [Buffer.from("glTF\x02\0\0\0", "latin1"), "chair.glb", "model/gltf-binary", "model"],
-    [Buffer.from("PAR1\0\0", "latin1"), "rows.parquet", "application/vnd.apache.parquet", "data"],
-    [Buffer.from("a,b\n1,2\n"), "rows.csv", "text/csv", "data"],
-    [Buffer.from('{"cells":[]}'), "nb.ipynb", "application/x-ipynb+json", "code"],
-    [Buffer.from("<!doctype html><p>hi"), "page", "text/html", "document"],
-    [Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"), "logo", "image/svg+xml", "image"],
-    [Buffer.from("fn main() {}\n"), "main.rs", "text/x-rust", "code"],
-    [Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]), "tool", "application/x-elf", "other"],
-    [Buffer.from([0, 1, 2, 3, 0, 9]), "blob.png", "application/octet-stream", "other"],
-  ]
-  for (const [head, name, mime, kind] of cases) {
-    assert.equal(sniffMime(head, name), mime, name)
-    assert.equal(kindOfMime(mime, name), kind, `${name}'s kind`)
-  }
-})
-
-test("any file a turn wrote that its save won't carry: in /tmp, outside the repository, an ignored folder as one artifact; not what Git keeps", async () => {
-  const repo = await mkdtemp(join(scratch, "any-"))
-  const sh = gitIn(repo)
-  sh("init", "-q", "-b", "main")
-  await writeFile(join(repo, ".gitignore"), "out/\n")
-  await writeFile(join(repo, "kept.txt"), "one\n")
-  sh("add", ".")
-  sh("commit", "-qm", "one")
-  const outside = await mkdtemp(join(scratch, "tmp-"))
-  const pdf = join(outside, "report.pdf")
-  await writeFile(pdf, "%PDF-1.4\n1 0 obj\n")
-  await mkdir(join(repo, "out", "deep"), { recursive: true })
-  await writeFile(join(repo, "out", "rows.csv"), "a,b\n1,2\n")
-  await writeFile(join(repo, "out", "deep", "plot.png"), PNG)
-  await writeFile(join(repo, "out", "empty.txt"), "")
-  await writeFile(join(repo, "kept.txt"), "two\n")
-  await writeFile(join(repo, "small-new.txt"), "untracked, carried by the save\n")
-  const entries: Entry[] = [
-    prompt(),
-    { type: "tool", id: "c1", name: "bash", status: "completed", at: NOW - 40_000, endedAt: NOW - 39_000, effects: [{ kind: "command", command: "mkdir -p out", cwd: repo, named: [join(repo, "out")] }] },
-    { type: "tool", id: "c2", name: "write", status: "completed", at: NOW - 31_000, endedAt: NOW - 29_000, effects: [{ kind: "write", path: pdf }, { kind: "write", path: join(repo, "out", "rows.csv") }, { kind: "modify", path: join(repo, "kept.txt") }, { kind: "create", path: join(repo, "small-new.txt") }] },
-  ]
-  const { account, manifests, held } = fakeAccount({ keep: true, by: "api", used: { bytes: 0, files: 0 } })
-  const artifacts = new RunArtifacts({ sources: sources(account, new Map([["c-any", { entries, cwd: repo }]]), { git: new Git() }), media: new TurnMedia(join(scratch, "media")), scratch: join(scratch, "out-any") })
-  artifacts.turnEnded("c-any")
-  await artifacts.settled()
-  const entriesOf = manifests[0]!.entries
-  const byLabel = new Map(entriesOf.map((entry) => [entry.label, entry]))
-  assert.deepEqual([...byLabel.keys()].sort(), ["out", "report.pdf"])
-  assert.equal(byLabel.get("report.pdf")?.mime, "application/pdf")
-  assert.equal(byLabel.get("report.pdf")?.kind, "document")
-  assert.ok(!byLabel.has("kept.txt") && !byLabel.has("small-new.txt"), "what the save carries isn't copied")
-  const folder = entriesOf.find((entry) => entry.mime === FOLDER_MIME)
-  assert.ok(folder, "the ignored folder is one artifact")
-  assert.equal(folder.label, "out")
-  assert.deepEqual(folder.files?.map((file) => [file.path, file.mime]), [["deep/plot.png", "image/png"], ["empty.txt", "text/plain"], ["rows.csv", "text/csv"]], "its files, by path, an empty one listed too")
-  assert.equal(folder.kind, "other", "a folder of several kinds")
-  assert.equal(folder.sha256, createHash("sha256").update(folderListing(folder.files!)).digest("hex"))
-  assert.equal(folder.bytes, PNG.length + 8)
-  assert.ok(held.has(sha(PNG)) && held.has(sha(Buffer.from("a,b\n1,2\n"))), "each of its files' bytes sent")
-  assert.ok(!entriesOf.some((entry) => entry.label === "rows.csv"), "a file inside a named folder goes with it")
-})
-
-test("a big file goes up in parts, each checked, the parts the account holds skipped, memory never holding it whole", async () => {
-  const big = join(scratch, "big.bin")
-  const handle = await open(big, "w")
-  const block = Buffer.alloc(1024 * 1024)
-  for (let mb = 0; mb < 70; mb++) {
-    block.fill(mb)
-    await handle.write(block)
-  }
-  await handle.close()
-  const measured = await measure(big)
-  assert.equal(measured.parts?.length, 3)
-  assert.equal(measured.sha256, createHash("sha256").update(await readFile(big)).digest("hex"))
-  const partSha = async (n: number) => {
-    const bytes = (await readFile(big)).subarray((n - 1) * ARTIFACT_PART_BYTES, n * ARTIFACT_PART_BYTES)
-    return createHash("sha256").update(bytes).digest("hex")
-  }
-  assert.deepEqual(measured.parts, [await partSha(1), await partSha(2), await partSha(3)])
-  const sent: string[] = []
-  const answer = (status: number, upload?: ArtifactUpload) => ({ status, ok: status < 300, text: async () => JSON.stringify(upload ?? {}) })
-  let completes = 0
-  await sendArtifactFile({ path: big, mime: "application/octet-stream", ...measured, parts: measured.parts! }, async (method, path, body?: ArtifactBlobBody) => {
-    sent.push(`${method} ${path}${body && "start" in body ? ` ${body.start}+${body.bytes} ${body.headers?.[ARTIFACT_PART_SHA256_HEADER]?.slice(0, 8) ?? ""}` : ""}`)
-    if (method === "HEAD") return answer(404)
-    if (path === "/uploads") return answer(200, { upload: "u1", part_bytes: ARTIFACT_PART_BYTES, parts: [1] })
-    if (method === "POST") return ++completes === 1 ? answer(409, { upload: "u1", part_bytes: ARTIFACT_PART_BYTES, parts: [1, 3] }) : answer(201)
-    return answer(200)
-  })
-  const P = ARTIFACT_PART_BYTES
-  assert.deepEqual(sent, [
-    "HEAD ",
-    "POST /uploads",
-    `PUT /uploads/u1/2 ${P}+${P} ${(await partSha(2)).slice(0, 8)}`,
-    `PUT /uploads/u1/3 ${2 * P}+${70 * 1024 * 1024 - 2 * P} ${(await partSha(3)).slice(0, 8)}`,
-    "POST /uploads/u1",
-    `PUT /uploads/u1/2 ${P}+${P} ${(await partSha(2)).slice(0, 8)}`,
-    "POST /uploads/u1",
-  ], "the held part is skipped, a part the account lost sent once more")
-  // A part's body is the file's span, read only as it's taken.
-  const read = createHash("sha256")
-  for await (const chunk of fileSpan(big, P, P)) read.update(chunk)
-  assert.equal(read.digest("hex"), await partSha(2))
-  await rm(big)
-})
-
-test("a host restarted carries on with the turns it hadn't copied", async () => {
-  const folder = await mkdtemp(join(scratch, "restart-"))
-  const one = join(folder, "one.png")
-  await writeFile(one, PNG)
-  await utimes(one, new Date(NOW - 30_000), new Date(NOW - 30_000))
-  const entries: Entry[] = [prompt(), { type: "tool", id: "c1", name: "write", status: "completed", at: NOW - 31_000, endedAt: NOW - 29_000, effects: [{ kind: "write", path: one }] }]
-  const out = join(scratch, "out-restart")
-  await mkdir(join(out, "left-by-a-crash"), { recursive: true })
-  await writeFile(join(out, "queue.json"), JSON.stringify({ queue: [{ conversation: "c-r", endedAt: NOW }], copied: {} }))
-  const { account, manifests } = fakeAccount({ keep: true, by: "api", used: { bytes: 0, files: 0 } })
-  const artifacts = new RunArtifacts({ sources: sources(account, new Map([["c-r", { entries }]])), media: new TurnMedia(join(scratch, "media")), scratch: out })
-  await artifacts.restore()
-  await artifacts.settled()
-  assert.equal(manifests.length, 1)
-  assert.equal(manifests[0]!.entries[0]!.label, "one.png")
-  assert.deepEqual(JSON.parse(await readFile(join(out, "queue.json"), "utf8")), { queue: [], copied: { "c-r": "req-1" } }, "nothing left to copy, and the turn copied once")
-  await assert.rejects(readFile(join(out, "left-by-a-crash")), "a crashed copy's scratch is gone")
 })

@@ -101,8 +101,7 @@ FROM node AS system
 # VM gives them, Docker's default seccomp and AppArmor profiles refuse them, so
 # the device's container runs with profiles of its own that allow only those
 # (the device stage below, docs/linux-device.md), or Codex's sandboxed commands fail.
-# poppler-utils: a PDF a run keeps gets its first page as a preview (`media/artifact-files.ts`).
-RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji bubblewrap poppler-utils \
+RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-noto-color-emoji bubblewrap \
       libopenh264-7 libyuv0 libturbojpeg0 libx11-6 libxext6 libxdamage1 libxfixes3 libxcomposite1 libxi6 libxkbcommon0 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 node && useradd --uid 1000 --gid node --shell /bin/bash --create-home node \

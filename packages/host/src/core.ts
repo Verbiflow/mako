@@ -99,7 +99,7 @@ import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, 
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
-import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnOf, unsavedPaths } from "./media/index.js"
+import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnOf } from "./media/index.js"
 import { terminalShell, type TerminalClients } from "./terminals/index.js"
 import { declareApplicationMethods, declarePlaceUpdateMethods, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
@@ -3705,11 +3705,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       reported: (thread, since) => (threads.store?.reportsOf(thread) ?? []).filter((report) => report.at >= since).flatMap((report) => report.artifacts ?? [])
         .flatMap((artifact) => (artifact.kind === "file" || artifact.kind === "screenshot" || artifact.kind === "test-run") && artifact.ref.startsWith("/") ? [{ path: artifact.ref, kind: artifact.kind, ...(artifact.label && { label: artifact.label }) }] : []),
       diff: (cwd) => branchDiff(git, cwd),
-      unsaved: (cwd, paths) => unsavedPaths(git, cwd, paths),
     },
   })
-  // What a host before this one left to copy goes up now, from the parts the account holds.
-  void late.runArtifacts.restore().catch((error: Error) => hostWarn("artifacts", "the turns left to copy weren't read back", { error: errorMessage({ error }) }))
   declareConversationMethods(methods, {
     heldRedaction: () => variableValues.redaction(),
     // An Apex on another of the person's devices on its Fins here: held to this device's grant first.

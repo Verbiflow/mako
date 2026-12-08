@@ -3,7 +3,6 @@ import { describe, test } from "node:test"
 import {
   ARTIFACT_FILE_MAX_BYTES, ARTIFACT_MANIFEST_MAX, ARTIFACT_RUN_MAX_BYTES, ARTIFACT_RUN_MAX_FILES, ArtifactKeepSchema, ArtifactListSchema, ArtifactManifestSchema, ArtifactRecordAnswerSchema,
   artifactBlobPath, artifactId, artifactKeepQuery, artifactsFit, machineArtifactBlobPath, machineArtifactsPath, threadArtifactsPath,
-  ARTIFACT_PART_BYTES, FOLDER_MIME, ArtifactUploadSchema, RunArtifactSchema, artifactPartPath, artifactParts, artifactUploadPath, folderListing,
 } from "../dist/run-artifacts.js"
 
 const sha = (char) => char.repeat(64)
@@ -39,7 +38,7 @@ describe("a turn's artifacts on the wire", () => {
   test("the account's answers parse, and a run's list marks a Fin's artifacts with its Thread", () => {
     assert.ok(ArtifactKeepSchema.safeParse({ keep: true, by: "api", used: { bytes: 10, files: 1 } }).success)
     assert.ok(ArtifactRecordAnswerSchema.safeParse({ keep: true, kept: [{ id: artifactId(sha("a")), sha256: sha("a") }], missing: [], skipped: [], used: { bytes: 1_024, files: 1 } }).success)
-    const artifact = { id: artifactId(sha("a")), kind: "image", label: "The settings page", mime: "image/png", bytes: 1_024, sha256: sha("a"), turn: "req-1" }
+    const artifact = { id: artifactId(sha("a")), kind: "screenshot", label: "The settings page", mime: "image/png", bytes: 1_024, sha256: sha("a"), turn: "req-1" }
     const listed = { ...artifact, url: "https://a2-abc-def.usercontent.example/art_x/shot.png", expires_at: "2026-12-07T12:00:00.000Z" }
     assert.ok(ArtifactKeepSchema.safeParse({ keep: true, by: "lead", lead: "t-0123456789abcdef", used: { bytes: 0, files: 0 } }).success, "a Fin keeps for its lead's run")
     assert.ok(ArtifactListSchema.safeParse({ keep: { keep: true, by: "api", used: { bytes: 1, files: 1 } }, artifacts: [{ ...listed, fin: "t-fedcba9876543210" }], skipped: [] }).success, "a Fin's artifact is marked with its Thread")
@@ -54,43 +53,5 @@ describe("a turn's artifacts on the wire", () => {
     assert.equal(artifactKeepQuery("t-1", undefined), "?thread=t-1")
     assert.equal(artifactKeepQuery("t-fin", "t-lead 1"), "?thread=t-fin&parent=t-lead+1", "a Fin's host names the Thread that started it")
     assert.equal(artifactKeepQuery(undefined, undefined), "", "a cloud machine's own Thread is named by its credential")
-  })
-
-  test("any file: a broad kind, a hosts' older kinds read as the broad ones, and a size up to the file cap", () => {
-    const parsed = ArtifactManifestSchema.parse(manifest())
-    assert.equal(parsed.entries[0].kind, "image", "an older host's screenshot is an image")
-    for (const [old, broad] of [["pdf", "document"], ["page", "document"], ["file", "other"], ["test-run", "data"], ["diff", "code"]]) {
-      assert.equal(ArtifactManifestSchema.parse(manifest({ entries: [{ ...manifest().entries[0], kind: old }] })).entries[0].kind, broad)
-    }
-    const video = { sha256: sha("e"), bytes: 3 * 1024 ** 3, mime: "video/mp4", kind: "video", label: "Screen recording" }
-    assert.ok(ArtifactManifestSchema.safeParse(manifest({ entries: [video] })).success, "a 3 GiB recording is one entry")
-    assert.equal(ArtifactManifestSchema.safeParse(manifest({ entries: [{ ...video, kind: "film" }] })).success, false)
-    assert.equal(ArtifactKeepSchema.safeParse({ keep: true, used: { bytes: 0, files: 0 }, left: 5 }).success, true, "the account says the room it has left")
-  })
-
-  test("a folder lists its files, each by its hash within it, and its hash is its listing's", () => {
-    const file = (path, char) => ({ path, sha256: sha(char), bytes: 3, mime: "text/csv", crc32: 7 })
-    const folder = { sha256: sha("f"), bytes: 6, mime: FOLDER_MIME, kind: "data", label: "out", files: [file("a.csv", "1"), file("deep/b.csv", "2")] }
-    assert.ok(ArtifactManifestSchema.safeParse(manifest({ entries: [folder] })).success)
-    for (const path of ["../x", "/etc/passwd", "a/../../b", "a//b", "./a"]) {
-      assert.equal(ArtifactManifestSchema.safeParse(manifest({ entries: [{ ...folder, files: [file(path, "1")] }] })).success, false, `${path} stays in the folder`)
-    }
-    assert.equal(ArtifactManifestSchema.safeParse(manifest({ entries: [{ ...folder, files: undefined }] })).success, false, "a folder lists its files")
-    assert.equal(ArtifactManifestSchema.safeParse(manifest({ entries: [{ ...manifest().entries[0], files: [file("a", "1")] }] })).success, false, "only a folder does")
-    assert.equal(folderListing([file("b", "2"), file("a", "1")]), folderListing([file("a", "1"), file("b", "2")]), "the same files are the same folder")
-    const listed = { id: artifactId(sha("f")), kind: "data", label: "out", mime: FOLDER_MIME, bytes: 6, sha256: sha("f"), turn: "req-1", url: "https://a2-x.example/art_f/out.zip", expires_at: "2026-12-07T12:00:00.000Z" }
-    assert.ok(RunArtifactSchema.safeParse({ ...listed, files: [{ path: "a.csv", mime: "text/csv", bytes: 3, sha256: sha("1"), url: "https://a2-x.example/art_f/files/0/a.csv" }] }).success)
-    assert.ok(RunArtifactSchema.safeParse({ ...listed, preview_url: "https://a2-x.example/art_f/preview" }).success)
-  })
-
-  test("a big file goes up in parts, each named on the blob's path", () => {
-    assert.equal(artifactParts(1), 1)
-    assert.equal(artifactParts(ARTIFACT_PART_BYTES), 1)
-    assert.equal(artifactParts(ARTIFACT_PART_BYTES + 1), 2)
-    assert.equal(artifactParts(ARTIFACT_FILE_MAX_BYTES), ARTIFACT_FILE_MAX_BYTES / ARTIFACT_PART_BYTES)
-    const blob = machineArtifactBlobPath("m-1", sha("a"))
-    assert.equal(artifactUploadPath(blob), `${blob}/uploads`)
-    assert.equal(artifactPartPath(blob, "up/1", 3), `${blob}/uploads/up%2F1/3`)
-    assert.ok(ArtifactUploadSchema.safeParse({ upload: "up-1", part_bytes: ARTIFACT_PART_BYTES, parts: [1, 2] }).success)
   })
 })

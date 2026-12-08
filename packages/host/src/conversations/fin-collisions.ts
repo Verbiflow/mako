@@ -1,3 +1,4 @@
+import type { ToolEffect } from "@mako/sessions/tool-effects"
 import { COLLIDE_BURST_MS } from "../contracts/children.js"
 
 /** A Thread another may collide with, and from when a change of either counts: the later of their starts. */
@@ -39,6 +40,21 @@ interface Pair extends Collided {
   fresh: string[]
   told: boolean
   cancel?: () => void
+}
+
+/**
+ * The files a finished call states it wrote: created, changed, written, deleted or renamed by the tool itself. What its
+ * harness only saw change while it ran (`seen`) may be another Thread's write, and a command names no file it wrote, so
+ * neither counts: a collision is never one Thread's change read as two.
+ */
+export function statedWrites(effects: readonly ToolEffect[]): string[] {
+  const paths: string[] = []
+  for (const effect of effects) {
+    if ("seen" in effect && effect.seen) continue
+    if (effect.kind === "create" || effect.kind === "modify" || effect.kind === "write" || effect.kind === "delete") paths.push(effect.path)
+    else if (effect.kind === "rename") paths.push(effect.from, effect.to)
+  }
+  return paths
 }
 
 /**
