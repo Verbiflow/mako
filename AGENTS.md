@@ -9171,7 +9171,10 @@ which includes the packaged build ID because every local build reports the
 same version. A host from another build retires the daemon on first contact
 and respawns it from its own executable, so an update never keeps serving from
 the bundle it replaced. Terminal scrollback is persisted first; live shells
-are reported interrupted.
+are reported interrupted. The sync daemon is asked to `retire`, then sent
+SIGTERM if it stays (`retireForeignDaemon`); `scripts/test-daemon-vintage.ts`
+starts a daemon of another protocol, one that leaves and one that doesn't, and
+shows this build's daemon then takes the links the other refused.
 
 The terminal daemon frames a shell's output (`frameOutput`): output after a quiet
 spell goes at once, so a keystroke's echo waits for nothing, and what follows
@@ -9185,7 +9188,13 @@ a save, the shell's exit and its removal frame what's waiting first.
 
 A request the sync daemon can't read is never dropped: it's logged
 (`mako-syncd: refused a request it couldn't read`) and answered with an error
-its sender shows at once, not at its 3 s timeout. `daemonIsForeign` keeps
+its sender shows at once, not at its 3 s timeout. Both say which check failed
+(`refusedRequest`): an op this build doesn't know comes from another build; a
+known op names the field, such as `link.authorization: Too big`, never its
+value. Refusals used to put every failure down to another build, and on
+2026-12-07 a host and its daemon of one build looked mismatched for over a day while
+the cause was the cloud's ML-DSA-65 connection tokens (about 4.7 KB) outgrowing
+an installed build's 4 KB link limit. `daemonIsForeign` keeps
 builds apart, but the wire still reads an earlier build's sync words: the
 sync window was 30 days before it was 7 (`SYNC_WINDOW_MS`), so a scope naming
 a `month` tier reads as `week`, and the status carries an empty `month` for a

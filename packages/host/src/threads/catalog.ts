@@ -59,7 +59,7 @@ import type {
   CatalogWorkerData,
   CatalogWorkerMessage,
 } from "./catalog-worker.js"
-import { daemonIsForeign } from "./daemon-vintage.js"
+import { daemonIsForeign, retireForeignDaemon } from "./daemon-vintage.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { StoppableWorker } from "../base/worker-stop.js"
@@ -146,15 +146,6 @@ function catalogTask(
  * each RPC behind it, so it is only for a worker that keeps dying young.
  */
 const CATALOG_WORKER_STEADY_MS = 10 * 60_000
-
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 
 export type TranscriptArtifact = ThreadFileContext
 const MAX_TRANSCRIPT_ARTIFACTS = 32
@@ -980,29 +971,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
           return false
         }
         signal.throwIfAborted()
-        const pid = client.stats.pid
-        readers.note("retired", "process", { reason: "another build's", pid })
-        await Promise.race([
-          client.retire().catch(() => {}),
-          new Promise((resolve) => setTimeout(resolve, 150)),
-        ])
-        client.close()
-        await new Promise((resolve) => setTimeout(resolve, 50))
-        signal.throwIfAborted()
-        if (pid !== process.pid && processIsAlive(pid)) {
-          try {
-            process.kill(pid, "SIGTERM")
-          } catch {
-            // It exited between the liveness check and the signal.
-          }
-        }
-        for (
-          let attempt = 0;
-          attempt < 100 && processIsAlive(pid);
-          attempt += 1
-        ) {
-          await new Promise((resolve) => setTimeout(resolve, 50))
-        }
+        readers.note("retired", "process", { reason: "another build's", pid: client.stats.pid })
+        await retireForeignDaemon(client, signal)
         return false
       }
       const loginPid = await daemonLoginProcess()

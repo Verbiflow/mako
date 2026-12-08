@@ -294,16 +294,31 @@ export function syncStatusOnWire(status: CatalogSyncStatus): CatalogSyncStatus &
   return { ...status, tiers: { ...status.tiers, month: emptyTier() } }
 }
 
-/** What can be read of a request `parseDaemonRequest` refused: its id, to answer, and its op, to say which. */
+/**
+ * What can be read of a request `parseDaemonRequest` refused: its id, to answer, its op, to say which, and why, in the
+ * words of the check that failed. An op this build doesn't know comes from another build; a known op whose arguments
+ * don't read names the field. On 2026-12-07 every refusal said "it may come from another Mako build" while the host and
+ * its daemon were one build: the cloud's connection tokens had grown past the link's length limit, and the guess sent
+ * the search to the wrong place.
+ */
 export interface RefusedRequest {
   id: number | undefined
   op: string | undefined
+  why: string
 }
 
 export function refusedRequest(raw: string): RefusedRequest {
   const record = parseJsonRecord(raw)
-  const id = record ? readNumber(record, "id") : undefined
-  return { id: id !== undefined && Number.isInteger(id) && id >= 0 ? id : undefined, op: record ? readString(record, "op") : undefined }
+  if (!record) return { id: undefined, op: undefined, why: "it isn't a JSON object" }
+  const number = readNumber(record, "id")
+  const id = number !== undefined && Number.isInteger(number) && number >= 0 ? number : undefined
+  const op = readString(record, "op")
+  if (id === undefined || !op) return { id, op, why: "it carries no request id or op" }
+  if (!isDaemonOp(op)) return { id, op, why: "this build has no such request: it comes from another Mako build" }
+  const schema = REQUEST_ARGUMENTS.get(op)
+  const issue = schema?.safeParse(record).error?.issues[0]
+  // Zod's messages say what was expected, never the value: a link's credential stays out of the log.
+  return { id, op, why: issue ? `${issue.path.join(".") || "its arguments"}: ${issue.message}` : "its arguments don't read" }
 }
 
 export function parseJsonRecord(raw: string): JsonRecord | null {
@@ -338,6 +353,33 @@ const HeldVerdictList = z.lazy(() => z.array(HeldVerdictSchema))
 const ColdRecordsRequest = z.lazy(() => z.object({ sessions: z.array(HeldQuerySchema).max(HELD_QUERY_MOST), evict: z.boolean() }))
 const ColdOutcomeList = z.lazy(() => z.array(ColdOutcomeSchema))
 const CopyPageRequest = z.lazy(() => z.object({ link: RecordsLinkSchema, harness: z.string().min(1), nativeId: z.string().min(1), before: z.number().int().nonnegative().optional(), limit: z.number().int().positive().max(1_000) }))
+
+/** Every op this build reads: one outside it is another build's (`refusedRequest`). */
+const DAEMON_OPS = {
+  ping: true, list: true, open: true, page: true, entry: true, original: true, children: true, hold: true, restore: true,
+  follow: true, unfollow: true, retire: true, records: true, copies: true, originals: true, "sync-scope": true,
+  "sync-status": true, "verify-held": true, "cold-records": true, "send-records": true, "receive-records": true,
+  "stage-records": true, "copy-page": true,
+} as const satisfies Record<DaemonRequestFrame["op"], true>
+
+function isDaemonOp(op: string): op is DaemonRequestFrame["op"] {
+  return Object.hasOwn(DAEMON_OPS, op)
+}
+
+const LinkArgument = z.lazy(() => z.object({ link: RecordsLinkSchema.nullable() }))
+/** The arguments of the ops `parseDaemonRequest` reads by schema, checked again to say why one was refused. */
+const REQUEST_ARGUMENTS = new Map<DaemonRequestFrame["op"], z.ZodType>([
+  ["records", LinkArgument],
+  ["copies", LinkArgument],
+  ["originals", LinkArgument],
+  ["sync-scope", z.lazy(() => z.object({ scope: SyncScopeWireSchema }))],
+  ["verify-held", VerifyHeldRequest],
+  ["cold-records", ColdRecordsRequest],
+  ["send-records", SendRecordsSchema],
+  ["receive-records", ReceiveRecordsSchema],
+  ["stage-records", StageRecordsSchema],
+  ["copy-page", CopyPageRequest],
+])
 
 export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
   const record = parseJsonRecord(raw)
