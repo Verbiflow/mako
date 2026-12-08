@@ -1,4 +1,5 @@
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
+import { API_RUN_LOG_GENERATION } from "@mako/protocol/device-runs"
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
@@ -55,6 +56,11 @@ import {
   type GoingQuietReason,
   type RuntimeOptions,
   type ServedRuntime,
+  RuntimeThreads,
+  type LocalSeqStore,
+  type OwedEventStore,
+  type Payload,
+  type ThreadClaim,
   WireError,
   decodeGatewayClientFrame,
   encodeClientFrame,
@@ -329,13 +335,19 @@ export function cloudLegacyFiles(dataRoot: string): LegacyFiles {
 /** A Thread this Mac's runtime runs, and under which generation: claimed again when its link comes back. */
 export type RuntimeClaim = { threadId: string; generation: number }
 
+/**
+ * Where this Mac's runtime keeps the numbers and owed events of the API run logs it writes (`RunLogStore`), and which
+ * of them it owes anything as it starts, so they go at its first enrolment.
+ */
+export type RuntimeOutbox = { numbers: LocalSeqStore; owed: OwedEventStore; held(): ThreadClaim[] }
+
 /** A file a lent session made, as its lease lists it (the contract's `Artifact`): by name, hash and size, never contents. */
 export const BorrowArtifactSchema = ArtifactSchema
 export type BorrowArtifact = Artifact
 
 /** How this Mac serves the host to the cloud as a runtime: the host's own dispatcher, behind the protocol. */
 export type CloudRuntime = {
-  serve(link: RuntimeLink, options: { runtimeId: string; credential: ConnectionCredential; threads: RuntimeClaim[]; watch?: RuntimeOptions["watch"]; lending?: RuntimeOptions["lending"] }): Promise<ServedRuntime>
+  serve(link: RuntimeLink, options: { runtimeId: string; credential: ConnectionCredential; threads: RuntimeThreads; watch?: RuntimeOptions["watch"]; lending?: RuntimeOptions["lending"] }): Promise<ServedRuntime>
 }
 
 /** How a cloud Thread is made: ahead of its first message (`prepare`), and the harness that message is for. */
@@ -385,6 +397,8 @@ export type CloudAccountOptions = {
   onRequest?: (call: DiagnosticEvents["cloud.request"]) => void
   /** With the cloud entitlement, this Mac is reachable from the cloud as a runtime, `d-<device>`. */
   runtime?: CloudRuntime
+  /** Where its runtime's API run logs outlive the link and the process (`RuntimeOutbox`); without it, nothing does. */
+  outbox?: RuntimeOutbox
   /** What tells the account's list of this Mac's Sessions over that runtime's link, and relays what's watched. */
   sessions?: SessionPublishing | undefined
   /**
@@ -514,8 +528,11 @@ export class CloudAccounts {
   #tokenRequest: Promise<string> | undefined
   #accountLink: CloudLink | undefined
   #runtimeLink: CloudLink | undefined
-  /** The Threads this Mac's runtime ran when its link last ended, claimed again when it comes back. */
-  #claims: RuntimeClaim[] = []
+  /**
+   * The Threads this Mac's runtime runs and what it owes each, across its links: claimed again when a link comes back,
+   * which resends what the last one left unacknowledged. Made again at a sign-out, with only the run logs still owed.
+   */
+  #threads: RuntimeThreads
   /**
    * The link version this Mac's runtime link last agreed with the gateway, kept after the link drops (a Mac going away
    * often has none by then); none before its first enrolment, and again once signed out.
@@ -540,6 +557,7 @@ export class CloudAccounts {
 
   constructor(options: CloudAccountOptions) {
     this.#options = options
+    this.#threads = this.#runtimeThreads()
     this.#eventClock = options.eventClock ?? accountEventClock()
     const parsed = parseCloud(options.url, options.fixture === true)
     this.#cloud = parsed.url
@@ -550,6 +568,33 @@ export class CloudAccounts {
 
   account(): CloudAccount {
     return { cloud: this.#cloud ? this.#cloud.host : null, state: this.#state }
+  }
+
+  /** The runtime's Threads as it starts or signs out: none but the API run logs it still owes anything. */
+  #runtimeThreads(): RuntimeThreads {
+    const outbox = this.#options.outbox
+    const log = this.#options.log
+    return new RuntimeThreads({
+      ...(outbox && { numbers: outbox.numbers, owed: outbox.owed, claims: outbox.held() }),
+      ...(log && { log: (message: string, fields: Record<string, string | number | boolean | undefined>) => log(message, Object.fromEntries(Object.entries(fields).filter((entry): entry is [string, string | number | boolean] => entry[1] !== undefined))) }),
+      onLost: (threadId, count) => log?.("a Thread's events waited too long on this Mac's runtime and were given up", { threadId, count }),
+    })
+  }
+
+  /**
+   * One of an API run's events into its log (`@mako/protocol/device-runs`' `apiRunLog`): held on this runtime from the
+   * first, under the generation the account made it with, and sent on the link up now or kept for the next. False
+   * where this Mac serves no runtime.
+   */
+  runLogEmit(log: string, event: Payload, correlationId: string | undefined, compact: Payload | undefined): boolean {
+    if (!this.#options.runtime) return false
+    if (this.#threads.generation(log) === undefined) this.#threads.assign(log, API_RUN_LOG_GENERATION)
+    return this.#threads.emit(log, event, correlationId, compact) !== undefined
+  }
+
+  /** Stops claiming an API run's log owed nothing (`RuntimeThreads.release`). */
+  runLogRelease(log: string): boolean {
+    return this.#threads.release(log)
   }
 
   /** Settles once a saved sign-in has been read back, so the first answer isn't a false "signed out". */
@@ -2508,7 +2553,7 @@ export class CloudAccounts {
     } else if (!wanted && this.#runtimeLink) {
       this.#runtimeLink.stop()
       this.#runtimeLink = undefined
-      this.#claims = []
+      this.#threads = this.#runtimeThreads()
       this.#options.log?.("cloud runtime link stopped")
     }
     this.#reportConnection()
@@ -2606,7 +2651,7 @@ export class CloudAccounts {
     let served: ServedRuntime | undefined
     let closed = false
     if (runtime)
-      runtime.serve(link, { runtimeId, credential: this.#credential(), threads: this.#claims, watch: (conversations, after, forms) => this.#options.sessions?.watch(link, conversations, after, forms), ...(this.#options.lending && { lending: this.#options.lending.frames }) }).then(
+      runtime.serve(link, { runtimeId, credential: this.#credential(), threads: this.#threads, watch: (conversations, after, forms) => this.#options.sessions?.watch(link, conversations, after, forms), ...(this.#options.lending && { lending: this.#options.lending.frames }) }).then(
         (started) => {
           served = started
           if (closed) return started.close()
@@ -2616,10 +2661,9 @@ export class CloudAccounts {
           const advertisement = this.#options.lending?.advertisement()
           if (advertisement) started.advertise(advertisement)
           this.#options.lending?.enrolled()
-          this.#options.log?.("cloud runtime enrolled", { runtimeId, claims: this.#claims.length })
+          this.#options.log?.("cloud runtime enrolled", { runtimeId, claims: this.#threads.claims().length })
           this.#options.onRuntimeLinked?.()
           void started.ended.then((problem) => {
-            this.#claims = started.claims()
             if (this.#served?.served === started) {
               this.#served = undefined
               this.#options.sessions?.report(undefined)
@@ -2632,7 +2676,6 @@ export class CloudAccounts {
     return {
       close: () => {
         closed = true
-        if (served) this.#claims = served.claims()
         if (served && this.#served?.served === served) {
           this.#served = undefined
           this.#options.sessions?.report(undefined)
@@ -2672,7 +2715,7 @@ export class CloudAccounts {
     this.#accountLink = undefined
     this.#runtimeLink?.stop()
     this.#runtimeLink = undefined
-    this.#claims = []
+    this.#threads = this.#runtimeThreads()
     this.#agreed = undefined
     for (const session of this.#sessions) session.close()
     this.#sessions.clear()

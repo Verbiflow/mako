@@ -1,4 +1,4 @@
-import { ApiRunStartSchema, type ApiRunBound, type ApiRunStart, type ApiRunStarted } from "@mako/protocol/device-runs"
+import { ApiRunStartSchema, apiRunLog, type ApiRunBound, type ApiRunStart, type ApiRunStarted } from "@mako/protocol/device-runs"
 import type { AccessTier } from "../contracts/access.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import type { PlaceCheckout } from "../contracts/place-checkout.js"
@@ -14,6 +14,10 @@ import type { JsonValue } from "../contracts/json.js"
  * never in the person's own checkout, with its harness, model and mode settled as an automation's run here settles
  * them (`planAutomationStart`) at the access its key allows. Its Thread is bound to its key before its harness starts
  * (`LiveStartOptions.apiRun`), so no Fin of its tree goes anywhere its key doesn't allow.
+ *
+ * Its tree's live batches go into the run's log in the account (`RunLogs`), kept for its conversation before its
+ * harness starts and for its Thread once that's placed, so its events and replies are read as a cloud run's are. The
+ * answer names that log (`log`), which the account reads from then on.
  *
  * A repeat (an answer lost on the way back, the account asking again under the same conversation) answers the run
  * that started, never starting another or making a second worktree.
@@ -33,6 +37,8 @@ export interface ApiRunStartPorts {
   thread(conversationId: string): string | undefined
   /** Binds a Thread to its run's key (`ThreadStore.keepApiRun`); the first binding stands. */
   bind(thread: string, bound: ApiRunBound): void
+  /** Where its tree's batches go (`RunLogs`); without it (a fixture desk), the run writes no log and says none. */
+  logs?: { open(log: string, conversation: string): Promise<void>; placed(log: string, thread: string): Promise<void> }
 }
 
 /**
@@ -76,6 +82,9 @@ export class ApiRunStarts {
     const self = await ports.self().catch(() => undefined)
     if (!self?.apiRuns) throw new Error(notAccepting(self?.name ?? "This device"))
     const id = launch.conversationId
+    const log = apiRunLog(id)
+    // Kept before its harness starts, so the run's first batch goes into its log.
+    await ports.logs?.open(log, id)
     let planned: { harness: string; options: LiveStartOptions; access: AccessTier } | undefined
     if (!ports.running(id)) {
       const checkout = await ports.checkout(launch.remote)
@@ -102,8 +111,10 @@ export class ApiRunStarts {
     if (!now || !thread) throw new Error("The API run's conversation didn't open here, so it didn't start.")
     // Kept on its start before its harness ran; a repeat keeps it again, in case that one's answer was all that was lost.
     ports.bind(thread, launch.bound)
+    // Its Thread's other conversations (a harness switch's) and its Fins' write into the same log from now on.
+    await ports.logs?.placed(log, thread)
     // Its harness's modes may not be read yet: the access its plan granted, or the run's own.
-    return { harness: now.harness, modeId: now.modeId || (planned?.options.modeId ?? ""), access: now.access ?? planned?.access ?? launch.access, thread, folder: now.folder }
+    return { harness: now.harness, modeId: now.modeId || (planned?.options.modeId ?? ""), access: now.access ?? planned?.access ?? launch.access, thread, folder: now.folder, ...(ports.logs && { log }) }
   }
 }
 

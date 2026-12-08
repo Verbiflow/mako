@@ -49,8 +49,36 @@ export const ApiRunStartedSchema = z.lazy(() => z.object({
   /** The device's Thread ID for the run, which its rows, artifacts and links name. */
   thread: z.string(),
   folder: z.string(),
+  /**
+   * The run's event log this host writes its tree's events into (`apiRunLog`): said by a host that does, so the account
+   * reads the run's events and replies from it. A host from before says none, and its runs' events aren't read.
+   */
+  log: z.string().optional(),
 }))
 export type ApiRunStarted = z.infer<typeof ApiRunStartedSchema>
+
+/**
+ * A device run's event log: a Thread the account makes before it sends the run's start, which the device's runtime
+ * (`d-<device>`) runs from then on under `API_RUN_LOG_GENERATION` and nothing ever moves. The device's host writes the
+ * live batches of the run's tree into it, as a cloud machine writes its Thread's, so the run's events, its replies and
+ * its Fins' reports are read from it exactly as a cloud run's are. Only those Threads' batches leave the device this way.
+ *
+ * Named from the run's conversation, so the account and the device name it alike with nothing said between them.
+ */
+export function apiRunLog(conversationId: string): string {
+  return `${API_RUN_LOG_PREFIX}${conversationId.replaceAll("-", "").toLowerCase()}`
+}
+
+/** What every device run's log is named with; a gateway tells none of them of its runtime's link coming and going. */
+export const API_RUN_LOG_PREFIX = "rl-"
+
+/** The generation a device run's log is run under: the first, which the account's making of it assigns. */
+export const API_RUN_LOG_GENERATION = 1
+
+/** Whether a Thread is a device run's event log (`apiRunLog`). */
+export function isApiRunLog(threadId: string): boolean {
+  return threadId.startsWith(API_RUN_LOG_PREFIX)
+}
 
 /** A place a bound tree's Fin may go to, as the host knows it: the cloud, or one of the account's devices. */
 export type ApiRunPlace = { kind: "cloud" } | { kind: "device"; id: string; name: string; apiRuns?: boolean }
