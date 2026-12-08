@@ -1,0 +1,281 @@
+{
+ "about": "codex/plan-mode",
+ "events": [
+  {
+   "v": 1,
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 15,
+   "at": "2026-12-07T12:00:14.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.opened",
+   "ask": "approval-call_1",
+   "kind": "approval",
+   "title": "cat /tmp/mako-pair/project/notes.md",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "kind": "allow_once"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "kind": "reject_once"
+    }
+   ],
+   "questions": []
+  },
+  {
+   "v": 1,
+   "seq": 15,
+   "at": "2026-12-07T12:00:14.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "needs_input",
+   "waiting": {
+    "on": "answer",
+    "detail": "cat /tmp/mako-pair/project/notes.md",
+    "ask": "approval-call_1"
+   }
+  },
+  {
+   "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "call_1",
+   "name": "exec_command",
+   "kind": "shell",
+   "title": "cat /tmp/mako-pair/project/notes.md",
+   "input": "$ cat /tmp/mako-pair/project/notes.md"
+  },
+  {
+   "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "call_1",
+   "name": "exec_command",
+   "kind": "shell",
+   "title": "cat /tmp/mako-pair/project/notes.md",
+   "input": "$ cat /tmp/mako-pair/project/notes.md",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.closed",
+   "ask": "approval-call_1",
+   "outcome": "answered"
+  },
+  {
+   "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": null,
+    "estimated": false,
+    "harness": "codex",
+    "tokens": {
+     "input": 2400,
+     "output": 80,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": null,
+   "spend": {
+    "usd": null,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 51,
+   "at": "2026-12-07T12:00:50.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 51,
+   "at": "2026-12-07T12:00:50.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 62,
+   "at": "2026-12-07T12:01:01.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "62.0",
+   "text": "Change "
+  },
+  {
+   "v": 1,
+   "seq": 65,
+   "at": "2026-12-07T12:01:04.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "62.0",
+   "text": "Friday "
+  },
+  {
+   "v": 1,
+   "seq": 66,
+   "at": "2026-12-07T12:01:05.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "62.0",
+   "text": "to "
+  },
+  {
+   "v": 1,
+   "seq": 67,
+   "at": "2026-12-07T12:01:06.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "62.0",
+   "text": "Monday "
+  },
+  {
+   "v": 1,
+   "seq": 69,
+   "at": "2026-12-07T12:01:08.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "62.0",
+   "text": "in "
+  },
+  {
+   "v": 1,
+   "seq": 70,
+   "at": "2026-12-07T12:01:09.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "62.0",
+   "text": "notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 81,
+   "at": "2026-12-07T12:01:20.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.completed",
+   "message": "62.0",
+   "text": "Change Friday to Monday in notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 81,
+   "at": "2026-12-07T12:01:20.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": null,
+    "estimated": false,
+    "harness": "codex",
+    "tokens": {
+     "input": 1200,
+     "output": 40,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 81,
+   "at": "2026-12-07T12:01:20.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "Change Friday to Monday in notes.md.",
+   "spend": {
+    "usd": null,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 81,
+   "at": "2026-12-07T12:01:20.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}

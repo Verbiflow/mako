@@ -1,0 +1,391 @@
+{
+ "about": "antigravity/plan-mode",
+ "events": [
+  {
+   "v": 1,
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 10,
+   "at": "2026-12-07T12:00:09.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "8098dd9b-a76d-47f9-b582-c86c9457229b",
+   "name": "read_file",
+   "kind": "read",
+   "title": "File notes.md",
+   "input": ""
+  },
+  {
+   "v": 1,
+   "seq": 11,
+   "at": "2026-12-07T12:00:10.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "8098dd9b-a76d-47f9-b582-c86c9457229b",
+   "name": "read_file",
+   "kind": "read",
+   "title": "File notes.md",
+   "input": "",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 12,
+   "at": "2026-12-07T12:00:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.opened",
+   "ask": "approval-59cbd65b-9650-444b-b7b5-32d552239947",
+   "kind": "approval",
+   "title": "File ../home/.gemini/mako-antigravity-key/brain/debfc336-5023-4ec5-8b75-a36b421d95e5/implementation_plan.md",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "kind": "allow_once"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "kind": "reject_once"
+    }
+   ],
+   "questions": []
+  },
+  {
+   "v": 1,
+   "seq": 12,
+   "at": "2026-12-07T12:00:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "needs_input",
+   "waiting": {
+    "on": "answer",
+    "detail": "File ../home/.gemini/mako-antigravity-key/brain/debfc336-5023-4ec5-8b75-a36b421d95e5/implementation_plan.md",
+    "ask": "approval-59cbd65b-9650-444b-b7b5-32d552239947"
+   }
+  },
+  {
+   "v": 1,
+   "seq": 14,
+   "at": "2026-12-07T12:00:13.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "59cbd65b-9650-444b-b7b5-32d552239947",
+   "name": "write_file",
+   "kind": "write",
+   "title": "File ../home/.gemini/mako-antigravity-key/brain/debfc336-5023-4ec5-8b75-a36b421d95e5/implementation_plan.md",
+   "input": ""
+  },
+  {
+   "v": 1,
+   "seq": 14,
+   "at": "2026-12-07T12:00:13.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.closed",
+   "ask": "approval-59cbd65b-9650-444b-b7b5-32d552239947",
+   "outcome": "answered"
+  },
+  {
+   "v": 1,
+   "seq": 14,
+   "at": "2026-12-07T12:00:13.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 15,
+   "at": "2026-12-07T12:00:14.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "59cbd65b-9650-444b-b7b5-32d552239947",
+   "name": "write_file",
+   "kind": "write",
+   "title": "File ../home/.gemini/mako-antigravity-key/brain/debfc336-5023-4ec5-8b75-a36b421d95e5/implementation_plan.md",
+   "input": "",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "16.0",
+   "text": "The "
+  },
+  {
+   "v": 1,
+   "seq": 17,
+   "at": "2026-12-07T12:00:16.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "16.0",
+   "text": "plan "
+  },
+  {
+   "v": 1,
+   "seq": 19,
+   "at": "2026-12-07T12:00:18.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "16.0",
+   "text": "is "
+  },
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "16.0",
+   "text": "ready "
+  },
+  {
+   "v": 1,
+   "seq": 21,
+   "at": "2026-12-07T12:00:20.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "16.0",
+   "text": "for "
+  },
+  {
+   "v": 1,
+   "seq": 22,
+   "at": "2026-12-07T12:00:21.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "16.0",
+   "text": "your "
+  },
+  {
+   "v": 1,
+   "seq": 24,
+   "at": "2026-12-07T12:00:23.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "16.0",
+   "text": "review."
+  },
+  {
+   "v": 1,
+   "seq": 27,
+   "at": "2026-12-07T12:00:26.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "16.0",
+   "text": "The plan is ready for your review."
+  },
+  {
+   "v": 1,
+   "seq": 27,
+   "at": "2026-12-07T12:00:26.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": null,
+    "estimated": false,
+    "harness": "antigravity",
+    "model": "gemini-3.1-pro",
+    "tokens": {
+     "input": 3600,
+     "output": 120,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 27,
+   "at": "2026-12-07T12:00:26.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "The plan is ready for your review.",
+   "spend": {
+    "usd": null,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 27,
+   "at": "2026-12-07T12:00:26.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 29,
+   "at": "2026-12-07T12:00:28.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "turn.started",
+   "cause": "message",
+   "model": "gemini-3.1-pro"
+  },
+  {
+   "v": 1,
+   "seq": 29,
+   "at": "2026-12-07T12:00:28.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 31,
+   "at": "2026-12-07T12:00:30.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "31.0",
+   "text": "Change "
+  },
+  {
+   "v": 1,
+   "seq": 32,
+   "at": "2026-12-07T12:00:31.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "31.0",
+   "text": "Friday "
+  },
+  {
+   "v": 1,
+   "seq": 34,
+   "at": "2026-12-07T12:00:33.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "31.0",
+   "text": "to "
+  },
+  {
+   "v": 1,
+   "seq": 35,
+   "at": "2026-12-07T12:00:34.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "31.0",
+   "text": "Monday "
+  },
+  {
+   "v": 1,
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "31.0",
+   "text": "in "
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "31.0",
+   "text": "notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 41,
+   "at": "2026-12-07T12:00:40.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.completed",
+   "message": "31.0",
+   "text": "Change Friday to Monday in notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 41,
+   "at": "2026-12-07T12:00:40.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": null,
+    "estimated": false,
+    "harness": "antigravity",
+    "model": "gemini-3.1-pro",
+    "tokens": {
+     "input": 1200,
+     "output": 40,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 41,
+   "at": "2026-12-07T12:00:40.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "Change Friday to Monday in notes.md.",
+   "spend": {
+    "usd": null,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 41,
+   "at": "2026-12-07T12:00:40.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}

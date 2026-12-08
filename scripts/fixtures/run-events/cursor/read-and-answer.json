@@ -1,0 +1,404 @@
+{
+ "about": "cursor/read-and-answer",
+ "events": [
+  {
+   "v": 1,
+   "seq": 1,
+   "at": "2026-12-07T12:00:00.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 1,
+   "at": "2026-12-07T12:00:00.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 14,
+   "at": "2026-12-07T12:00:13.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "call-9d1b2e79-930a-40cf-9218-d15e944267a2-composer_call_Otcpnjwp\nfc_dcff542e-bcf8-4604-bc5e-4e1a1e17cc59_0",
+   "name": "read",
+   "kind": "read",
+   "title": "Read notes.md",
+   "input": "/tmp/mako-pair/project/notes.md"
+  },
+  {
+   "v": 1,
+   "seq": 17,
+   "at": "2026-12-07T12:00:16.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "call-9d1b2e79-930a-40cf-9218-d15e944267a2-composer_call_Otcpnjwp\nfc_dcff542e-bcf8-4604-bc5e-4e1a1e17cc59_0",
+   "name": "read",
+   "kind": "read",
+   "title": "Read notes.md",
+   "input": "/tmp/mako-pair/project/notes.md",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 27,
+   "at": "2026-12-07T12:00:26.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "**"
+  },
+  {
+   "v": 1,
+   "seq": 30,
+   "at": "2026-12-07T12:00:29.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "`"
+  },
+  {
+   "v": 1,
+   "seq": 32,
+   "at": "2026-12-07T12:00:31.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "notes"
+  },
+  {
+   "v": 1,
+   "seq": 35,
+   "at": "2026-12-07T12:00:34.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": ".md"
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "`**"
+  },
+  {
+   "v": 1,
+   "seq": 40,
+   "at": "2026-12-07T12:00:39.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " contains"
+  },
+  {
+   "v": 1,
+   "seq": 42,
+   "at": "2026-12-07T12:00:41.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " two"
+  },
+  {
+   "v": 1,
+   "seq": 45,
+   "at": "2026-12-07T12:00:44.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " short"
+  },
+  {
+   "v": 1,
+   "seq": 47,
+   "at": "2026-12-07T12:00:46.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " scheduling"
+  },
+  {
+   "v": 1,
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " notes"
+  },
+  {
+   "v": 1,
+   "seq": 52,
+   "at": "2026-12-07T12:00:51.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": ":\n\n"
+  },
+  {
+   "v": 1,
+   "seq": 55,
+   "at": "2026-12-07T12:00:54.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "1"
+  },
+  {
+   "v": 1,
+   "seq": 57,
+   "at": "2026-12-07T12:00:56.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "."
+  },
+  {
+   "v": 1,
+   "seq": 60,
+   "at": "2026-12-07T12:00:59.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " **"
+  },
+  {
+   "v": 1,
+   "seq": 62,
+   "at": "2026-12-07T12:01:01.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "The"
+  },
+  {
+   "v": 1,
+   "seq": 65,
+   "at": "2026-12-07T12:01:04.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " release"
+  },
+  {
+   "v": 1,
+   "seq": 67,
+   "at": "2026-12-07T12:01:06.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " ships"
+  },
+  {
+   "v": 1,
+   "seq": 70,
+   "at": "2026-12-07T12:01:09.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " on"
+  },
+  {
+   "v": 1,
+   "seq": 72,
+   "at": "2026-12-07T12:01:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " Friday"
+  },
+  {
+   "v": 1,
+   "seq": 75,
+   "at": "2026-12-07T12:01:14.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "."
+  },
+  {
+   "v": 1,
+   "seq": 77,
+   "at": "2026-12-07T12:01:16.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "**\n"
+  },
+  {
+   "v": 1,
+   "seq": 80,
+   "at": "2026-12-07T12:01:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "2"
+  },
+  {
+   "v": 1,
+   "seq": 82,
+   "at": "2026-12-07T12:01:21.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "."
+  },
+  {
+   "v": 1,
+   "seq": 85,
+   "at": "2026-12-07T12:01:24.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " **"
+  },
+  {
+   "v": 1,
+   "seq": 87,
+   "at": "2026-12-07T12:01:26.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": "QA"
+  },
+  {
+   "v": 1,
+   "seq": 90,
+   "at": "2026-12-07T12:01:29.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " signs"
+  },
+  {
+   "v": 1,
+   "seq": 92,
+   "at": "2026-12-07T12:01:31.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " off"
+  },
+  {
+   "v": 1,
+   "seq": 95,
+   "at": "2026-12-07T12:01:34.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " on"
+  },
+  {
+   "v": 1,
+   "seq": 97,
+   "at": "2026-12-07T12:01:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": " Thursday"
+  },
+  {
+   "v": 1,
+   "seq": 100,
+   "at": "2026-12-07T12:01:39.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.2",
+   "text": ".**"
+  },
+  {
+   "v": 1,
+   "seq": 109,
+   "at": "2026-12-07T12:01:48.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "27.2",
+   "text": "**`notes.md`** contains two short scheduling notes:\n\n1. **The release ships on Friday.**\n2. **QA signs off on Thursday.**"
+  },
+  {
+   "v": 1,
+   "seq": 109,
+   "at": "2026-12-07T12:01:48.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": null,
+    "estimated": false,
+    "harness": "cursor",
+    "tokens": {
+     "input": 4554,
+     "output": 101,
+     "cache_read": 12672,
+     "cache_write": 0,
+     "reasoning": 34
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 109,
+   "at": "2026-12-07T12:01:48.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "**`notes.md`** contains two short scheduling notes:\n\n1. **The release ships on Friday.**\n2. **QA signs off on Thursday.**",
+   "spend": {
+    "usd": null,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 109,
+   "at": "2026-12-07T12:01:48.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}

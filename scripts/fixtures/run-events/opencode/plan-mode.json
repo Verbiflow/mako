@@ -1,0 +1,184 @@
+{
+ "about": "opencode/plan-mode",
+ "events": [
+  {
+   "v": 1,
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 12,
+   "at": "2026-12-07T12:00:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "ses_db2810ca0ffeSVAP9U3GM5FRjj:call_1",
+   "name": "read",
+   "kind": "read",
+   "title": "read",
+   "input": ""
+  },
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "ses_db2810ca0ffeSVAP9U3GM5FRjj:call_1",
+   "name": "read",
+   "kind": "read",
+   "title": "/tmp/mako-pair/project/notes.md",
+   "input": "/tmp/mako-pair/project/notes.md",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 27,
+   "at": "2026-12-07T12:00:26.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.0",
+   "text": "1. Change Friday to Monday in notes.md.\n2. Tell QA the new day."
+  },
+  {
+   "v": 1,
+   "seq": 35,
+   "at": "2026-12-07T12:00:34.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": 0.0224,
+    "estimated": false,
+    "harness": "opencode",
+    "tokens": {
+     "input": 2400,
+     "output": 80,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 35,
+   "at": "2026-12-07T12:00:34.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": null,
+   "spend": {
+    "usd": 0.0224,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 35,
+   "at": "2026-12-07T12:00:34.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 47,
+   "at": "2026-12-07T12:00:46.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "47.0",
+   "text": "Change Friday to Monday in notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 55,
+   "at": "2026-12-07T12:00:54.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.completed",
+   "message": "47.0",
+   "text": "Change Friday to Monday in notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 55,
+   "at": "2026-12-07T12:00:54.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": 0.0112,
+    "estimated": false,
+    "harness": "opencode",
+    "tokens": {
+     "input": 1200,
+     "output": 40,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 55,
+   "at": "2026-12-07T12:00:54.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "Change Friday to Monday in notes.md.",
+   "spend": {
+    "usd": 0.0336,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 55,
+   "at": "2026-12-07T12:00:54.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}

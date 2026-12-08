@@ -62,7 +62,8 @@
     "./wake": "./dist/wake.js",
     "./wake-facts": "./dist/wake-facts.js",
     "./connection-token": "./dist/connection-token.js",
-    "./public-api": "./dist/public-api.js"
+    "./public-api": "./dist/public-api.js",
+    "./run-events": "./dist/run-events.js"
   },
   "files": [
     "dist"

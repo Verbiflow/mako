@@ -85,6 +85,8 @@ export const STEPS = [
   [4, "npm run test:live-prompt-delivery"],
   [2, "npm run test:control-cadence"],
   [1, "npm run test:live-form"],
+  // A run's public events from every harness's recorded streams and a lead with two Fins, against their golden fixtures.
+  [6, "npm run test:run-events"],
   [22, "npm run test:send-race"],
   [12, "npm run test:durable-outbox"],
   [15, "npm run test:tuning"],

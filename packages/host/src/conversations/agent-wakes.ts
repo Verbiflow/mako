@@ -6,6 +6,7 @@ import { FROM_AGENTS } from "../contracts/children.js"
 import { collisionLine, FOCUS_MS, HOLD_RESULTS_MS, quietLine, scopeDriftLine, WAKE_COALESCE_MS } from "../contracts/children.js"
 import { SessionIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { namedUuid } from "./cloud-moves.js"
+import { digestLine } from "@mako/protocol/run-events"
 
 export { DIGEST_WAITS, FROM_AGENTS, fromAgent, HOLD_RESULTS_MS, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
 
@@ -719,23 +720,12 @@ export function decidedLine(report: Report, on: "lead" | "person"): string {
 
 /**
  * A finished report as its digest line says it: its first paragraph past any heading, on one line, at most
- * `FINISHED_CHARS`, and how much more `agents_read` gives when there is more.
+ * `DIGEST_LINE_CHARS`, and how much more `agents_read` gives when there is more.
  */
 export function finishedLine(report: Report): string {
-  const summary = report.summary.trim()
-  if (!summary) return report.status === "done" ? "it finished." : "it failed."
-  return firstParagraph(summary)
+  return digestLine(report.summary, report.status)
 }
 
-/** Words as a line of a digest carries them: the first paragraph past any heading, at most `FINISHED_CHARS`, and how much more there is. */
-export function firstParagraph(text: string): string {
-  const summary = text.trim()
-  const paragraphs = paragraphsOf(summary)
-  const first = opening(summary)
-  if (paragraphs.length <= 1 && first.length <= FINISHED_CHARS) return first
-  const shown = first.length > FINISHED_CHARS ? `${first.slice(0, FINISHED_CHARS - 1).trimEnd()}…` : first
-  return `${shown} (+${Math.max(1, summary.length - shown.length).toLocaleString("en-US")} chars)`
-}
-/** The most of a finished report's first paragraph its digest line carries. */
-const FINISHED_CHARS = 480
+/** Words as a line of a digest carries them, read the same in a run's public events (`@mako/protocol/run-events`). */
+export { firstParagraph } from "@mako/protocol/run-events"
 

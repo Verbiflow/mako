@@ -1,0 +1,133 @@
+{
+ "about": "opencode/read-and-answer",
+ "events": [
+  {
+   "v": 1,
+   "seq": 1,
+   "at": "2026-12-07T12:00:00.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 1,
+   "at": "2026-12-07T12:00:00.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "16.1",
+   "text": "I'll read the notes."
+  },
+  {
+   "v": 1,
+   "seq": 19,
+   "at": "2026-12-07T12:00:18.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "16.1",
+   "text": "I'll read the notes."
+  },
+  {
+   "v": 1,
+   "seq": 19,
+   "at": "2026-12-07T12:00:18.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "ses_db2813dabffejzUJ2a2jJvZ5Kd:call_1",
+   "name": "read",
+   "kind": "read",
+   "title": "read",
+   "input": ""
+  },
+  {
+   "v": 1,
+   "seq": 25,
+   "at": "2026-12-07T12:00:24.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "ses_db2813dabffejzUJ2a2jJvZ5Kd:call_1",
+   "name": "read",
+   "kind": "read",
+   "title": "/tmp/mako-pair/project/notes.md",
+   "input": "/tmp/mako-pair/project/notes.md",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "36.3",
+   "text": "The notes say the release ships on Friday, after QA signs off on Thursday."
+  },
+  {
+   "v": 1,
+   "seq": 44,
+   "at": "2026-12-07T12:00:43.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "36.3",
+   "text": "The notes say the release ships on Friday, after QA signs off on Thursday."
+  },
+  {
+   "v": 1,
+   "seq": 44,
+   "at": "2026-12-07T12:00:43.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": 0.0224,
+    "estimated": false,
+    "harness": "opencode",
+    "tokens": {
+     "input": 2400,
+     "output": 80,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 44,
+   "at": "2026-12-07T12:00:43.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "The notes say the release ships on Friday, after QA signs off on Thursday.",
+   "spend": {
+    "usd": 0.0224,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 44,
+   "at": "2026-12-07T12:00:43.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}
