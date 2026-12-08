@@ -38,6 +38,15 @@ export const SERVICE_ACTORS = [
 ] as const
 
 /**
+ * Mako's own notes of what happened, which go with the turn they wait for (`foldQueued`): a pull request's outcome, a
+ * wait that fired. They tell a Thread news; they don't give it new work, so they don't end the Done that the same news
+ * set (`doneEndsAtWork`).
+ */
+export function isMakoNote(actor: Actor | undefined): boolean {
+  return actor?.kind === "service" && (actor.name === "pull-watch" || actor.name === "turn-wait")
+}
+
+/**
  * Who initiated an operation (primitive P8). The executing harness is already
  * named by the binding; this is the initiator: a person, a harness Session
  * acting through Mako's tools, or Mako itself. The host assigns it; it is

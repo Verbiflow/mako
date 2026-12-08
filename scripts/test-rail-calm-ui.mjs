@@ -301,7 +301,11 @@ async function checkWindow() {
   await evaluate("document.querySelector('.thread-jump-scope [data-folder-done]').click(); true")
   await until(`document.querySelector('.thread-jump-scope [data-folder-done]')?.getAttribute('aria-expanded') === 'false'`, "the done line folded again")
   await until(`!document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(statusRow)}]')`, "its Thread left the list")
-  console.log("PASS: Done for three days folds into N done")
+  // Work that starts in it ends its Done (`doneEndsAtWork`): the host's word brings it back among the rows, and the
+  // "N done" line goes with nothing left under it.
+  await evaluate(`import('/src/state/thread-marks.ts').then(({applyThreadMarks}) => applyThreadMarks([{ thread: ${JSON.stringify(doneThread)}, status: null, statusAt: null, by: null, unreadAt: null }]))`)
+  await until(`document.querySelector('.thread-jump-scope [data-folder-done]') === null && document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(statusRow)}]') !== null && document.querySelector('.thread-jump-scope [data-flip-key=${JSON.stringify(statusRow)}]').dataset.workStatus === undefined`, "the Thread back among its rows, no Status")
+  console.log("PASS: Done for three days folds into N done; work starting in it brings it back")
 
   // 6. ⌘ held 200 ms shows ⌘1–9 where the times were; ⌘2 opens the second row.
   // When the keys show is timed in the page, from the key going down: a slow runner's round trips can't blur 200 ms.

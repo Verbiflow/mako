@@ -8,6 +8,7 @@ import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { IssueReading } from "@mako/host/contracts/thread-issues"
 import { HELD_BY_TABLE, ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { IssueLinks, ISSUE_WATCH_EVERY_MS, ISSUE_WATCH_MAX_MS, mentionedIssues } from "@mako/host/threads/issue-links"
+import { doneEndsAtWork } from "@mako/host/threads/mark-methods"
 import { issueReference, linkIssueTool, type IssueToolDeps } from "@mako/host/git/issue-tools"
 import { issueReadingOf, readIssue, RestIssueSchema } from "@mako/host/git/github-issues"
 import { GitHubRateLimitError } from "@mako/host/git/github-reads"
@@ -138,6 +139,11 @@ try {
 
   // #821 closes too: the second Thread is Done.
   assert.deepEqual(threads.issueRead("acme/api", 821, reading("closed", clock, "Docs")).map(({ thread }) => thread), [second.thread])
+  // Work starting in it ends that Done (`doneEndsAtWork`), and the same closing read again marks nothing.
+  doneEndsAtWork({ store: threads, emit: () => undefined }, second.conversationId, [{ status: "dispatching", actor: threads.person() }])
+  assert.equal(threads.markEntry(second.thread)?.status ?? null, null, "the person's message ends a closing's Done")
+  assert.deepEqual(threads.issueRead("acme/api", 821, reading("closed", clock, "Docs")), [], "the same closing marks nothing again")
+  threads.markThread({ operationId: randomUUID(), thread: second.thread, change: { status: "done" }, actor: threads.person() })
 
   // Reopened and closed again: a new closing marks the first Thread again.
   threads.issueRead("Acme/api", 820, reading("open"))

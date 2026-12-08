@@ -8,6 +8,7 @@ import { isBusyProviderWork } from "../contracts/native-agents.js"
 import { FRONT_DOOR_GUIDANCE } from "../contracts/agent-tools.js"
 import { foldedSeparator, JOINED_CHARS, JOINED_MAX, type FoldedBy, type LiveRequest, type LiveSnapshot } from "../contracts/live-conversations.js"
 import { fromAnotherThread } from "../contracts/children.js"
+import { isMakoNote } from "../contracts/thread-identity.js"
 import { promptFingerprint } from "./live-assets.js"
 import { quietSwitch } from "../contracts/conversation-control.js"
 import { retireQuestionsForInput } from "../contracts/live-questions.js"
@@ -65,9 +66,6 @@ function admitted(request: LiveRequest): number {
   return request.admissionOrder ?? request.createdAt ?? 0
 }
 
-/** Mako's own notes that go with the turn they wait for: a pull request's outcome, a wait that fired. */
-const FOLDED_SERVICES = new Set(["pull-watch", "turn-wait"])
-
 /** Who wrote a message that can go with others: the person, an agent by its Session, Mako, or Fins' news (a digest). */
 type Sender = { kind: "person" } | { kind: "agent"; session: string } | { kind: "mako" } | { kind: "fins" }
 
@@ -75,7 +73,7 @@ function senderOf(request: LiveRequest): Sender | undefined {
   if (request.digest) return { kind: "fins" }
   if (!request.actor || request.actor.kind === "person") return { kind: "person" }
   if (request.actor.kind === "agent") return { kind: "agent", session: request.actor.session }
-  return FOLDED_SERVICES.has(request.actor.name) ? { kind: "mako" } : undefined
+  return isMakoNote(request.actor) ? { kind: "mako" } : undefined
 }
 
 /** Whether a message is the person's own. */
@@ -124,7 +122,7 @@ export interface FoldPlan {
  * message a turn (land-2, 2026-11-16: ten of its Apex's messages, ten turns, the newest read last; a pull request's
  * outcome and a wait's note a turn each besides). Behind `next`, while nothing else stands between them (another agent,
  * a second message from the person, a paused or edited message, one with attachments or a different `notification`, one
- * `admits` refuses), go one agent's plain messages, Mako's notes (`FOLDED_SERVICES`), the person's message and Fins'
+ * `admits` refuses), go one agent's plain messages, Mako's notes (`isMakoNote`), the person's message and Fins'
  * news, a digest waiting for the turn or for its window, the one ahead of `next` too. The person's message is never
  * folded into another's: it carries the turn, its words first, and the rest follow in their order, each under a line
  * saying who and when. Without it the first that isn't a digest carries the turn; a digest never does, so one that goes
