@@ -54,6 +54,7 @@ function useDevicePlaces(owner: string | undefined, now: number): DevicePlace[] 
  */
 export function ThreadMovePlaces({ conversation, open, now, owner, blocked, cloud, onMove }: { conversation: string; open: boolean; now: number; owner?: string | undefined; blocked?: string | undefined; cloud?: string | undefined; onMove: (to?: MoveTo) => void }) {
   const places = useDevicePlaces(owner, now)
+  const devicesRead = useCloudAccount((state) => state.account?.state.status !== "signed-in" || state.devices !== undefined)
   const checks = useDeviceMoveChecks((state) => state.checks)
   const fixes = usePlaceFixes()
   const installing = useDeviceHarnesses((state) => state.installing)
@@ -61,7 +62,10 @@ export function ThreadMovePlaces({ conversation, open, now, owner, blocked, clou
   useEffect(() => {
     if (open && blocked === undefined && asked) weighDeviceMoves(conversation, targetsOf(asked))
   }, [open, blocked, asked, conversation])
-  if (!places.length && cloud === undefined) return null
+  // Still settling while the account's devices are on their way or a device's check hasn't answered: its rows grow above
+  // the cloud's as they arrive (`data-places-settling`, which a press in a UI check waits out, `pressPoint`).
+  const settling = !devicesRead || (open && blocked === undefined && places.some((each) => choosable(each.place) && !checks[moveCheckKey(conversation, each.device)]))
+  if (!places.length && cloud === undefined) return settling ? <div data-thread-move-places data-places-settling="" /> : null
   const again = () => weighDeviceMoves(conversation, targetsOf(asked))
   const rows = places.map(({ key, device, name, called, place }): PlaceRow => {
     const base = { key, name, mark: place.mark }
@@ -91,7 +95,7 @@ export function ThreadMovePlaces({ conversation, open, now, owner, blocked, clou
     return check?.kind === "harness" && check.block.kind === "sign-in" ? [{ device, harness: check.block.harness }] : []
   })[0]
   const list = (
-    <div data-thread-move-places>
+    <div data-thread-move-places data-places-settling={settling ? "" : undefined}>
       <PlaceList
         rows={cloud === undefined ? rows : [...rows, { key: CLOUD_PLACE, name: "Cloud", mark: "cloud", line: cloud }]}
         chosen={undefined}
