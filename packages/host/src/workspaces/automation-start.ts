@@ -1,4 +1,5 @@
 import { cloudUnavailableLine, runsInCloud, type CloudStanding } from "../contracts/cloud-placement.js"
+import type { AccessTier } from "../contracts/access.js"
 import { childMode } from "../contracts/agents.js"
 import type { AutomationStart } from "../contracts/automations.js"
 import type { FinChoicesReading, FinTarget } from "../contracts/fin-tuning.js"
@@ -45,7 +46,7 @@ export interface AutomationStartInput {
   tokenBudget?: number
 }
 
-export async function planAutomationStart(ports: AutomationStartPorts, input: AutomationStartInput): Promise<{ harness: string; options: LiveStartOptions }> {
+export async function planAutomationStart(ports: AutomationStartPorts, input: AutomationStartInput): Promise<{ harness: string; options: LiveStartOptions; access: AccessTier }> {
   const { start, cwd } = input
   const reading = ports.reading()
   const target = start.rule === undefined ? undefined : (input.ruled ?? reading.policy?.rules[start.rule - 1]?.target)
@@ -80,6 +81,8 @@ export async function planAutomationStart(ports: AutomationStartPorts, input: Au
   if (!mode) throw new AutomationNotStartedError(`${label} has no access level at or below ${start.access}.`)
   return {
     harness,
+    // The tier its mode grants: the asked one, or the harness's widest below it, which its asker says on the run.
+    access: mode.tier,
     options: {
       conversationId: input.conversationId,
       title: input.title.slice(0, 120),

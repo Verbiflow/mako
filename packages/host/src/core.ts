@@ -17,7 +17,7 @@ import { sessionAccessTier } from "./contracts/access.js"
 import { closedFinished, listedUnderApex } from "./contracts/agents.js"
 import type { LiveStartOptions } from "./contracts/live-conversations.js"
 import { FinTargetSchema } from "./contracts/fin-tuning.js"
-import type { CloudRunStart } from "@mako/protocol/automations-cloud"
+import type { CloudRunStart, CloudRunStarted } from "@mako/protocol/automations-cloud"
 import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
 import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions, type ThreadReturnOutcome } from "./contracts/cloud-threads.js"
@@ -2992,7 +2992,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     return { ...(start.place === "cloud" && { place: "cloud" }), ...(conversationId !== launch.conversationId && { conversation: conversationId }), ...(to && { to }) }
   }
   /** A cloud run's start on this machine's host (`mako:automations-cloud-start`): the same mapping as a run on the person's Mac. */
-  const startCloudRun = async (asked: CloudRunStart): Promise<{ harness: string; modeId: string }> => {
+  const startCloudRun = async (asked: CloudRunStart): Promise<CloudRunStarted> => {
     if (fixtureDesk) throw new AutomationNotStartedError("The fixture desk runs no automations.")
     const planned = await planAutomationStart({ ...automationStartPorts, cloud: (harness) => harnessCloud(providerHost, harness) }, {
       cwd: asked.cwd,
@@ -3006,7 +3006,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     })
     telemetry.feature("automation.ran", planned.harness)
     await methods.invoke("mako:live-start", [planned.harness, asked.cwd, planned.options])
-    return { harness: planned.harness, modeId: planned.options.modeId ?? "" }
+    return { harness: planned.harness, modeId: planned.options.modeId ?? "", access: planned.access }
   }
   late.automations = workspaceAutomations
   // A routed run the person moves follows its new message, or starts as a Thread of its own.

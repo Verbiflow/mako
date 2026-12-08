@@ -200,6 +200,18 @@ export const CloudRunStartSchema = z.lazy(() => z.object({
 }))
 export type CloudRunStart = z.infer<typeof CloudRunStartSchema>
 
+/**
+ * What a cloud Thread's host answers a start: the harness it started, its mode, and the access tier that mode grants:
+ * the one asked, or the harness's widest below it (`childMode`), which the account says on the run. A host from before
+ * the tier was said answers without it.
+ */
+export const CloudRunStartedSchema = z.lazy(() => z.object({
+  harness: z.string(),
+  modeId: z.string(),
+  access: z.enum(["plan", "chat", "ask", "edits", "auto", "full", "deny"]).optional(),
+}))
+export type CloudRunStarted = z.infer<typeof CloudRunStartedSchema>
+
 /** The client key every repeat of one occurrence starts under. */
 export function automationClientKey(id: string, occurrence: string): string {
   return `automation:${id}:${occurrence}`
