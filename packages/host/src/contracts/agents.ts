@@ -630,6 +630,9 @@ export const ThreadParentSchema = z.object({
   tuned: z
     .object({
       source: FinTuningSourceSchema,
+      /** The model it started on and its words, from the catalog of the folder its model was decided in (`Agents.tuningOf`). */
+      model: z.string().min(1).max(400).optional(),
+      words: z.object({ model: z.string().min(1).max(400), reasoning: z.string().max(200).optional(), fast: z.literal(true).optional() }).optional(),
       note: z.string().max(2_000).optional(),
       /** Its harness's account was at its limit, so it started or went on on the next step of its order (`FinRerouted`). */
       rerouted: FinReroutedSchema.optional(),
