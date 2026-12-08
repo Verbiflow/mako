@@ -892,6 +892,17 @@ const inputs = {
         model: z.string().optional(),
         reasoning: z.string().optional(),
         fast: z.boolean().optional(),
+        lead: z
+          .object({
+            harness: z.string(),
+            settings: z.object({
+              model: z.string().optional(),
+              options: z
+                .record(z.string(), z.union([z.boolean(), z.string()]))
+                .optional(),
+            }),
+          })
+          .optional(),
         touches: z.array(z.string()).optional(),
         access: z.union([
           z.literal("ask"),
@@ -3622,6 +3633,14 @@ const inputs = {
                   .optional(),
                 recorded: z.literal(true).optional(),
                 heardAt: z.number().optional(),
+                model: z.string().optional(),
+                runsOn: z
+                  .object({
+                    model: z.string(),
+                    reasoning: z.string().optional(),
+                    fast: z.literal(true).optional(),
+                  })
+                  .optional(),
               })
               .optional(),
           })
