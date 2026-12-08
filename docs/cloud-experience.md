@@ -321,6 +321,28 @@ resume, about 0.3 s, and the machine's first moments after it. A person who type
 composer's first keystroke resumes the machine (`mako:live-prewarm`), so a message written for a second or more reaches
 a machine already awake.
 
+## 9. What a run made outlives its machine
+
+A machine's save keeps the files Git sees, each up to 8 MiB. A screenshot an agent left in `/tmp`, a recording, an
+ignored folder's output or an LFS object goes with a machine that's replaced, and a device's files can't be reached
+while it sleeps. So a Thread that keeps its artifacts copies what each turn made to the account as the turn ends:
+
+- **What**: the images a call returned (a browser's or computer use's screenshots), the files a call showed, made or
+  wrote, images the answer attached or embedded, files its Fin reports name, and, for a branch with commits of its own,
+  its diff against the default branch (cut at 1 MiB). Read from the turn's records the same way for every harness.
+- **Which Threads**: API runs, by default. Any other Thread its person turns it on for. A Fin of either keeps its own,
+  copied by the host that runs it as its turns end, so a Fin on another machine or a device keeps them too, and its
+  lead's run lists them marked with the Fin. Every other Thread keeps nothing and is never read for it.
+- **Caps**: 64 MiB a file, 512 MiB and 200 files a Thread, each file counted once however often it's made. What
+  doesn't fit is named in the run as skipped, with why.
+- **Before a pause**: a cloud machine counts the copies as its work, so it goes idle, and pauses, only once they're
+  kept. A device copies them in the background; one that's signed out or offline at the turn's end keeps them where
+  they are, said in its log.
+- **Reading them**: each artifact has a URL on the user-content domain that lasts an hour; reading the run again gives
+  a fresh one.
+- **Retention**: they live as long as their Thread and are deleted with it. Copies are content-addressed per account,
+  so a file two Threads made is stored once, and the account counts what it holds.
+
 ## Scale: many projects, many Threads
 
 The person asked: "if we're keeping backups for everything, how does that affect things if a user has many projects,
