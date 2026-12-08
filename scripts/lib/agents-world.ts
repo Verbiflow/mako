@@ -273,6 +273,8 @@ export interface WorldOptions {
   away?: AgentsDeps["away"]
   /** This device's own record, as an API run's key reaches it (`AgentsDeps.apiRunHere`). */
   apiRunHere?: AgentsDeps["apiRunHere"]
+  /** What the account's runs say binds a placed Fin's lead's tree (`AgentsDeps.apiRunBound`). */
+  apiRunBound?: AgentsDeps["apiRunBound"]
   /** On a cloud machine: where a Fin's notices go, the account (`AgentsDeps.post`); without it they go to its Apex's device. */
   post?: AgentsDeps["post"]
   /** On a device: the account, for its trees (`AgentsDeps.tree`); without it every notice goes from device to device. */
@@ -509,6 +511,7 @@ export class AgentsWorld {
       ...(this.options.changedFiles && { changedFiles: this.options.changedFiles }),
       ...(this.options.away && { away: this.options.away }),
       ...(this.options.apiRunHere && { apiRunHere: this.options.apiRunHere }),
+      ...(this.options.apiRunBound && { apiRunBound: this.options.apiRunBound }),
       ...(this.options.post && { post: this.options.post }),
       ...(this.options.tree && { tree: this.options.tree }),
       ...(this.options.mail && { mail: this.options.mail }),
