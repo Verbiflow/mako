@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.25"
+    "version": "1.5.26"
   },
   "about": "Run `sleep 3` in the shell, then tell me how it went. A message steered in while a shell command runs, which the harness reads at its next step, then the answer it asked for.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/6f70e83d-a9bb-4d26-88f6-d864421df80b.db",
+      "path": ".gemini/mako-antigravity-key/conversations/e05ec409-fd8c-4520-9e61-8292249f1f13.db",
       "known": []
     }
   ]

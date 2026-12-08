@@ -9,7 +9,7 @@ const MANIFESTS = "https://antigravity-cli-auto-updater-974169037036.us-central1
  * definitions check holds the two to each other. Cloud machines' images install exactly `tested`.
  */
 export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
-  tested: "1.5.25",
+  tested: "1.5.26",
   oldest: "1.5.15",
   interchangeable: {
     from: "1.5.19",
@@ -25,5 +25,5 @@ export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
     targets: ["darwin_arm64", "darwin_amd64", "linux_amd64", "linux_arm64", "linux_amd64_musl", "linux_arm64_musl", "windows_amd64", "windows_arm64"],
     file: "builds.ts",
   },
-  checked: { on: "2026-12-06", how: "agy 1.5.25: its Gemini function declarations through harness:native-tools, harness:self-report, and its 25 decode pairs (`harness-decode-pairs.ts`), each a session against a scripted Gemini endpoint in a sealed home. Oldest stays 1.5.15, the build the handshake, model discovery and HTTP MCP were first checked on." },
+  checked: { on: "2026-12-08", how: "agy 1.5.25: its Gemini function declarations through harness:native-tools, harness:self-report, and its 25 decode pairs (`harness-decode-pairs.ts`), each a session against a scripted Gemini endpoint in a sealed home. Oldest stays 1.5.15, the build the handshake, model discovery and HTTP MCP were first checked on." },
 }
