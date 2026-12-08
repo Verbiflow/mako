@@ -59,6 +59,7 @@ import type { BorrowAnswer, Grant, Lease, Progress, SourceAnswer, Stream } from 
 import type { BorrowSnapshot } from "../contracts/setup.js"
 import type { OwnerAnswer, OwnerAsk, QuietAnswer, QuietNote } from "@mako/protocol/handoff"
 import { localWords } from "@mako/protocol/computer-words"
+import type { ArtifactKeep, ArtifactManifest, ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 
 /** The Mako account this host is signed in to, for the services that act as it. */
 /** The account's stream skipped a number, or said one was lost: the list is read whole again (`onAccountGap`). */
@@ -195,6 +196,10 @@ export interface CloudAccount {
   /** A cloud checkpoint's bundle and a Thread's record of it (`@mako/protocol/device-checkpoints`, `CloudCheckpoints`). */
   sendCloudCheckpointBundle?(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }>
   keepCloudCheckpoint?(record: DeviceCheckpoint): Promise<DeviceCheckpointAnswer>
+  /** What a Thread's turns make, kept by the account (`@mako/protocol/run-artifacts`): whether it keeps them, each file, each turn's manifest. */
+  artifactKeep?(thread: string, parent: string | undefined): Promise<ArtifactKeep>
+  sendArtifact?(file: { sha256: string; bytes: number; mime: string; path: string }): Promise<void>
+  recordArtifacts?(manifest: ArtifactManifest): Promise<ArtifactRecordAnswer>
   dropCloudCheckpoint?(thread: string): Promise<void>
   listCloudCheckpoints?(): Promise<DeviceCheckpointList>
   /** Whether the account keeps cloud checkpoints of idle Threads unless the person said; undefined from a cloud before them. */
@@ -736,6 +741,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     readDeviceCheckpoint: (sha256, file) => cloud.readDeviceCheckpoint(sha256, file),
     sendCloudCheckpointBundle: (checkpoint, file) => cloud.sendCloudCheckpointBundle(checkpoint, file),
     keepCloudCheckpoint: (record) => cloud.keepCloudCheckpoint(record),
+    artifactKeep: (thread, parent) => cloud.artifactKeep(thread, parent),
+    sendArtifact: (file) => cloud.sendArtifact(file),
+    recordArtifacts: (manifest) => cloud.recordArtifacts(manifest),
     dropCloudCheckpoint: (thread) => cloud.dropCloudCheckpoint(thread),
     listCloudCheckpoints: () => cloud.listCloudCheckpoints(),
     checkpointPolicy: () => cloud.checkpointPolicy(),

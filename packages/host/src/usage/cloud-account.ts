@@ -29,6 +29,7 @@ import { SessionListingsSchema, type SessionListings } from "@mako/protocol/thre
 import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
+import { artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
 import { ThreadTakingSchema, type ThreadTaking } from "@mako/protocol/thread-taking"
@@ -1444,6 +1445,28 @@ export class CloudAccounts {
    */
   async sendCloudCheckpointBundle(checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string): Promise<{ sent: boolean }> {
     return this.#sendCheckpointAt(deviceCheckpointBundlePath(await this.#ownDevice(), checkpoint.sha256), checkpoint, file, undefined, "checkpoints.bundle")
+  }
+
+  /**
+   * Whether one of this device's Threads keeps what its turns make (`@mako/protocol/run-artifacts`); `parent`, the
+   * Thread that started it if it's a Fin, whose run its artifacts belong to.
+   */
+  async artifactKeep(thread: string, parent?: string): Promise<ArtifactKeep> {
+    const response = await this.#call("artifacts.keep", "GET", `${threadArtifactsPath(thread)}/keep${artifactKeepQuery(thread, parent)}`, undefined, false, [404])
+    // A cloud from before artifacts keeps none.
+    if (response.status === 404) return { keep: false, used: { bytes: 0, files: 0 } }
+    return ArtifactKeepSchema.parse(await response.json())
+  }
+
+  /** One file a turn made, sent once by its hash: one the account holds already is answered without its bytes. */
+  async sendArtifact(file: { sha256: string; bytes: number; mime: string; path: string }): Promise<void> {
+    await this.#sendCheckpointAt(artifactBlobPath(file.sha256), file, file.path, undefined, "artifacts.blob")
+  }
+
+  /** A turn's manifest, once its files are sent: what the account keeps, lacks and skipped. */
+  async recordArtifacts(manifest: ArtifactManifest): Promise<ArtifactRecordAnswer> {
+    const response = await this.#call("artifacts.record", "POST", threadArtifactsPath(manifest.thread), manifest)
+    return ArtifactRecordAnswerSchema.parse(await response.json())
   }
 
   /** A Thread's newest cloud checkpoint, once its bundles are sent: kept, or refused naming a bundle the account lacks. */

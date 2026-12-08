@@ -99,7 +99,7 @@ import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, 
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
-import { ConversationMedia, declareConversationMediaMethods, declareMediaMethods, MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
+import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnOf } from "./media/index.js"
 import { terminalShell, type TerminalClients } from "./terminals/index.js"
 import { declareApplicationMethods, declarePlaceUpdateMethods, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
@@ -296,6 +296,8 @@ interface LateParts {
   /** Calls to the person's other devices from this host's Threads, once control opened. */
   remoteControl?: RemoteControl
   cloud?: CloudAccount
+  /** What a turn made, copied to the account as it ends, for a Thread that keeps its artifacts. */
+  runArtifacts?: RunArtifacts
   cloudConversations?: CloudConversations
   cloudReturns?: CloudReturns
   cloudMoves?: CloudMoves
@@ -1911,6 +1913,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       // A run's Thread ended its turn: its run settles with what it said.
       void late.automations?.turnEnded(id)
       late.checkpoints?.ended(id)
+      late.runArtifacts?.turnEnded(id)
       late.titles?.turnEnded(id)
       workspaces.worktrees?.turnEnded(cwd)
       workspaces.retention?.changed()
@@ -3686,6 +3689,24 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     return snapshot ? { harness: snapshot.session.harness, entries: [...snapshot.base?.entries ?? [], ...snapshot.blocks] } : null
   })
   declareConversationMediaMethods(methods, conversationMedia)
+  late.runArtifacts = new RunArtifacts({
+    media: turnMedia,
+    scratch: join(environment.dataRoot, "artifacts-out"),
+    sources: {
+      // A machine's own Thread is the one at the top here, with nobody above it; any other is a Fin it runs.
+      account: config.machineAgentFd !== undefined ? machineArtifactAccount(() => machineLink, (thread) => !threads.store?.edges().of(thread)?.parent) : deviceArtifactAccount(() => late.cloud),
+      thread: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
+      parent: (thread) => threads.store?.edges().of(thread)?.parent,
+      turn: async (conversation, window) => {
+        const thread = threads.store?.journalPlacement(conversation)?.thread
+        const snapshot = thread ? await opened.live.historySnapshot(conversation) : null
+        return snapshot && thread ? turnOf(thread, conversation, snapshot.session.harness, snapshot.blocks, snapshot.session.cwd ?? undefined, window) : undefined
+      },
+      reported: (thread, since) => (threads.store?.reportsOf(thread) ?? []).filter((report) => report.at >= since).flatMap((report) => report.artifacts ?? [])
+        .flatMap((artifact) => (artifact.kind === "file" || artifact.kind === "screenshot" || artifact.kind === "test-run") && artifact.ref.startsWith("/") ? [{ path: artifact.ref, kind: artifact.kind, ...(artifact.label && { label: artifact.label }) }] : []),
+      diff: (cwd) => branchDiff(git, cwd),
+    },
+  })
   declareConversationMethods(methods, {
     heldRedaction: () => variableValues.redaction(),
     // An Apex on another of the person's devices on its Fins here: held to this device's grant first.
@@ -4178,7 +4199,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     activeWork: () => application.lifecycle.snapshot().work.length > 0,
     deskBrowsing: () => control.current()?.deskBrowsing() ?? false,
     // A Fin's notice on its way to the account is work too, though no turn runs: its machine isn't paused mid-post.
-    work: () => (late.conversations?.agents?.posting() ? [...application.lifecycle.snapshot().work, NOTICE_WORK] : application.lifecycle.snapshot().work),
+    // So is a turn's artifacts going up: the machine pauses only once they're kept (`RunArtifacts`).
+    work: () => [...application.lifecycle.snapshot().work, ...(late.conversations?.agents?.posting() ? [NOTICE_WORK] : []), ...(late.runArtifacts?.copying() ? [ARTIFACTS_WORK] : [])],
     sessions,
     lifecycleBlocked: () => application.lifecycle.blocked,
     async stop() {

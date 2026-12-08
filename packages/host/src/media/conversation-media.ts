@@ -60,7 +60,7 @@ export class ConversationMedia {
 }
 
 /** A record's candidate as the check the host keeps it by; none for bytes the call returned itself. */
-function recordCheck(candidate: MediaCandidate): MediaCheck | undefined {
+export function recordCheck(candidate: MediaCandidate): MediaCheck | undefined {
   if (!candidate.path?.startsWith("/") || candidate.evidence === "attached") return undefined
   const check: MediaCheck = { callId: candidate.callId, path: candidate.path, evidence: candidate.evidence }
   if (candidate.startedAt !== undefined) check.startedAt = Math.round(candidate.startedAt)

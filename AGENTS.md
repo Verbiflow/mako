@@ -3861,6 +3861,26 @@ failed send forgets it. `scripts/test-control-cadence.ts` covers it, and
 each turn's media, so live and saved must find the same files;
 `scripts/test-turn-media.ts` covers each source and the host.
 
+What a turn made outlives the place it ran when its Thread keeps its
+artifacts (`media/run-artifacts.ts`, `@mako/protocol/run-artifacts`): a
+machine's save keeps only files Git sees, each at most 8 MiB, so a
+screenshot in `/tmp` or a recording would go with a replaced machine. At a
+turn's end its host reads the turn from the records as the transcript does
+(`turnMedia`, confirmed by `TurnMedia`, never a harness's own shape): images
+a call returned, files a call showed, made or wrote, images the answer
+attached or embedded, files its Fin reports name, and the branch's diff when
+it has commits of its own. Each goes to the account once by its SHA-256,
+then the turn's manifest; past 64 MiB a file, or past 512 MiB and 200 files
+a Thread, is named as skipped with why, never dropped unsaid. Copies go up in
+the background, one turn at a time, every read a stream; on a cloud machine
+they're its work (`ARTIFACTS_WORK`), so it says it's idle, and pauses, only
+once they're kept. Only a Thread that keeps them is read at all: an API
+run's by default, any Thread its person turns it on for
+(`PUT /v1/threads/:id/artifacts/keep`), and a Fin of either, which its own
+host copies as its turns end and names its lead as it asks (`?parent=`), so
+its lead's run lists them marked with the Fin. Everything else keeps nothing.
+`scripts/test-run-artifacts.ts` covers it.
+
 The `mako` server's instructions reach the model only up to the shortest cut
 a harness makes: Claude Code's 4,096 characters, Grok's about 2,047. So they
 open with what agents worked around: waiting by ending the turn (`wait:`),
