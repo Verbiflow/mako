@@ -148,7 +148,7 @@ async function checkWindow() {
   const names = await evaluate(`[...document.querySelectorAll('${DEVICES} [data-device-name]')].map((each) => each.textContent)`)
   assert.equal(names[0], "Ada's MacBook Pro", "this Mac first")
   assert.match(await deviceRow("Ada's MacBook Pro"), /^Ada's MacBook Pro\nThis Mac\nMac · macOS 26\.0 · Mako 0\.4\.0\nOnline now/)
-  assert.match(await deviceRow("build-box"), /^build-box\nLinux machine · x64 · Ubuntu 24\.04 · Mako 0\.4\.0\nOnline now\nJoined .+ from Frankfurt, Germany, with a code you approved/)
+  assert.match(await deviceRow("build-box"), /^build-box\nLinux machine · x64 · Ubuntu 24\.04 · Mako 0\.4\.0\nOnline now\nAccept API runs\nJoined .+ from Frankfurt, Germany, with a code you approved/)
   assert.match(await deviceRow("gpu-rig"), /\nLinux machine · x64 · Debian 13 · Mako 0\.4\.0\nQuiet since (?:[A-Z][a-z]{2} \d{1,2}, )?\d{1,2}[:.]\d{2}/)
   assert.match(await deviceRow("nas"), /^nas\nNeeds Mako's update\nLinux machine · arm64 · Alpine 3\.22 · Mako 0\.1\.37\nOnline now/)
   assert.match(await deviceRow("Studio"), /\nMac · macOS 15\.5 · Mako 0\.3\.9\nQuiet since /)
@@ -164,6 +164,12 @@ async function checkWindow() {
   assert.match(await evaluate(`document.querySelector('${DEVICES}').innerText`), /^Add a machine\n/)
   assert.equal(await evaluate(`document.querySelector('${DEVICES} [data-devices-note]').textContent`), "Remove signs a device out of your account within seconds, wherever it is. To take its key off your trusted devices while it stays signed in, revoke it under Trusted devices.")
   await both("devices", [DEVICES])
+  // "Accept API runs": off by default on each device that runs Mako's host, none on a terminal; one click turns it on.
+  const apiRuns = () => evaluate(`Object.fromEntries([...document.querySelectorAll('${DEVICES} [data-device-row]')].map((each) => [each.querySelector('[data-device-name]').textContent, each.querySelector('[data-device-api-runs]')?.dataset.deviceApiRuns ?? null]))`)
+  assert.deepEqual(await apiRuns(), { "Ada's MacBook Pro": "off", "build-box": "off", "gpu-rig": "off", nas: "off", Studio: "off", "ada-terminal": null })
+  await evaluate(`(() => { const row = [...document.querySelectorAll('${DEVICES} [data-device-name]')].find((each) => each.textContent === 'build-box').closest('[data-device-row]'); row.querySelector('[data-device-api-runs] button').click(); return true })()`)
+  await until(`document.querySelector('${DEVICES} [data-device-api-runs="on"]') !== null`, "build-box accepts API runs")
+  assert.equal((await apiRuns())["build-box"], "on")
 
   // Use from elsewhere: this Mac's switch for Threads on other devices and in the cloud, and what they did here, newest
   // first, each from where, which Thread and what, secrets masked, a refusal said.

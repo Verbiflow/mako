@@ -1,0 +1,165 @@
+import { createHash } from "node:crypto"
+import { createReadStream } from "node:fs"
+import { lstat, mkdir, readdir, realpath, stat } from "node:fs/promises"
+import { homedir, tmpdir } from "node:os"
+import { basename, join, relative, sep } from "node:path"
+import { crc32 } from "node:zlib"
+import type { Entry } from "@mako/sessions/entries"
+import { ARTIFACT_FOLDER_MAX_FILES, ARTIFACT_PART_BYTES } from "@mako/protocol/run-artifacts"
+import { DEVICE_CHECKPOINT_FILE_MAX_BYTES } from "@mako/protocol/device-checkpoints"
+import type { Git } from "@mako/git"
+import { hostCommand } from "../base/host-command.js"
+import { onMac } from "../base/platform.js"
+import { statedWrites } from "@mako/sessions/tool-effects"
+
+/** One file's bytes as they're sent and checked: its SHA-256, CRC-32, and, past one part, each part's SHA-256. */
+export type Measured = { bytes: number; sha256: string; crc32: number; parts?: string[] }
+
+/**
+ * A file read once, as a stream, for everything its copy needs: its SHA-256 (its name in the account), its CRC-32 (a
+ * folder's zip names it), and each `ARTIFACT_PART_BYTES` part's SHA-256 when it goes up in parts. Nothing is held but
+ * the chunk in hand, however large the file.
+ */
+export async function measure(path: string): Promise<Measured> {
+  const whole = createHash("sha256")
+  const parts: string[] = []
+  let part = createHash("sha256")
+  let inPart = 0
+  let bytes = 0
+  let crc = 0
+  for await (const read of createReadStream(path, { highWaterMark: 1024 * 1024 })) {
+    // SAFETY: a file stream with no encoding yields Buffers.
+    let chunk = read as Buffer
+    whole.update(chunk)
+    crc = crc32(chunk, crc)
+    bytes += chunk.length
+    while (chunk.length) {
+      const take = Math.min(chunk.length, ARTIFACT_PART_BYTES - inPart)
+      part.update(chunk.subarray(0, take))
+      inPart += take
+      chunk = chunk.subarray(take)
+      if (inPart === ARTIFACT_PART_BYTES) {
+        parts.push(part.digest("hex"))
+        part = createHash("sha256")
+        inPart = 0
+      }
+    }
+  }
+  if (inPart) parts.push(part.digest("hex"))
+  return { bytes, sha256: whole.digest("hex"), crc32: crc >>> 0, ...(bytes > ARTIFACT_PART_BYTES && { parts }) }
+}
+
+/** Folders a folder's files are never taken from: what tools rebuild, and Git's own. */
+const UNKEPT_FOLDERS = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", ".cache", ".mypy_cache", ".pytest_cache"])
+
+/**
+ * A folder's files, by their paths in it, the first `ARTIFACT_FOLDER_MAX_FILES` by name, never through a link or into a
+ * folder tools rebuild (`UNKEPT_FOLDERS`); `more`, how many past them weren't listed.
+ */
+export async function folderFiles(folder: string): Promise<{ files: Array<{ path: string; file: string }>; more: number }> {
+  const files: Array<{ path: string; file: string }> = []
+  let more = 0
+  const walk = async (at: string): Promise<void> => {
+    const children = (await readdir(at, { withFileTypes: true }).catch(() => [])).sort((a, b) => (a.name < b.name ? -1 : 1))
+    for (const child of children) {
+      const full = join(at, child.name)
+      if (child.isDirectory()) {
+        if (!UNKEPT_FOLDERS.has(child.name)) await walk(full)
+      } else if (child.isFile()) {
+        if (files.length < ARTIFACT_FOLDER_MAX_FILES) files.push({ path: relative(folder, full).split(sep).join("/"), file: full })
+        else more++
+      }
+    }
+  }
+  await walk(folder)
+  return { files, more }
+}
+
+/**
+ * The paths a turn's calls stated they wrote (created, changed, written, renamed to), and the paths its commands named
+ * (`mkdir out`, `> /tmp/log`, `cp a b`): evidence, kept only if the path was changed after the turn began. In the
+ * order the turn wrote them, each once; a path inside a folder already named goes with the folder.
+ */
+export async function turnWrites(entries: readonly Entry[], startedAt: number): Promise<string[]> {
+  const named: string[] = []
+  for (const entry of entries) {
+    if (entry.type !== "tool" || !entry.effects) continue
+    named.push(...statedWrites(entry.effects))
+    for (const effect of entry.effects) if (effect.kind === "command" && effect.named) named.push(...effect.named)
+  }
+  const fresh: string[] = []
+  // The clock a turn's start was read on and the disk's can differ by a moment.
+  const since = startedAt - 2_000
+  for (const path of new Set(named)) {
+    // Git's own files are the repository's, never an output (`>> .git/info/exclude`).
+    if (path.split("/").includes(".git")) continue
+    const info = await lstat(path).catch(() => undefined)
+    if (!info || info.isSymbolicLink() || !(info.isFile() || info.isDirectory())) continue
+    if (info.isDirectory() && !keepableFolder(path)) continue
+    if (info.mtimeMs >= since || info.ctimeMs >= since) fresh.push(path)
+  }
+  return fresh.filter((path) => !fresh.some((other) => other !== path && path.startsWith(`${other}/`)))
+}
+
+/** A folder that's an output, not a place: never `/`, a home, the temporary folder itself, or a folder tools rebuild. */
+function keepableFolder(path: string): boolean {
+  const places = new Set(["/", homedir(), tmpdir(), "/tmp", "/private/tmp", "/var/tmp", "/Users", "/home", "/root", "/workspace"])
+  return !places.has(path) && !UNKEPT_FOLDERS.has(basename(path)) && !path.split("/").includes(".git")
+}
+
+/**
+ * Which of `paths` a Thread's save won't carry, as its repository at `cwd` sees them: outside it, ignored by it, or
+ * untracked and larger than a save takes (`DEVICE_CHECKPOINT_FILE_MAX_BYTES`). A folder is unsaved when it's outside
+ * or ignored. With no repository, every path is.
+ */
+export async function unsavedPaths(git: Git, cwd: string | undefined, paths: readonly string[]): Promise<Set<string>> {
+  if (!paths.length) return new Set()
+  const read = async (args: string[], input?: string) => {
+    const ran = await git.run({ cwd: cwd!, args, read: true, idle: true, codes: [0, 1, 128], ...(input !== undefined && { input }) })
+    return ran.code === 0 ? ran.stdout.toString("utf8") : undefined
+  }
+  const root = cwd ? (await read(["rev-parse", "--show-toplevel"]))?.trim() : undefined
+  if (!root) return new Set(paths)
+  // Git names its root with links resolved (macOS's /var is /private/var): each path is compared the same way.
+  const real = new Map(await Promise.all(paths.map(async (path) => [path, await realpath(path).catch(() => path)] as const)))
+  const unsaved = new Set<string>()
+  const inside = paths.filter((path) => {
+    const within = real.get(path)!.startsWith(`${root}/`)
+    if (!within && real.get(path) !== root) unsaved.add(path)
+    return within
+  })
+  if (!inside.length) return unsaved
+  const relatives = new Map(inside.map((path) => [relative(root, real.get(path)!).split(sep).join("/"), path]))
+  const listed = (text: string | undefined) => new Set((text ?? "").split("\0").filter(Boolean).map((each) => each.replace(/\/$/, "")))
+  const ignored = listed(await read(["-C", root, "check-ignore", "-z", "--stdin"], `${[...relatives.keys()].join("\0")}\0`))
+  const tracked = listed(await read(["-C", root, "ls-files", "-z", "--", ...relatives.keys()]))
+  for (const [name, path] of relatives) {
+    if (ignored.has(name)) unsaved.add(path)
+    else if (!tracked.has(name)) {
+      const info = await stat(path).catch(() => undefined)
+      if (info?.isFile() && info.size > DEVICE_CHECKPOINT_FILE_MAX_BYTES) unsaved.add(path)
+    }
+  }
+  return unsaved
+}
+
+/** How long making one preview may take before it's let go. */
+const PREVIEW_MS = 20_000
+
+/**
+ * A small picture of a video (a frame a second in) or a PDF (its first page), when a tool that makes one is here:
+ * `ffmpeg` for a video, `pdftoppm` for a PDF, or on a Mac its own `sips`. Into `folder`; undefined when none could.
+ */
+export async function previewOf(path: string, mime: string, folder: string): Promise<string | undefined> {
+  const video = mime.startsWith("video/")
+  if (!video && mime !== "application/pdf") return undefined
+  await mkdir(folder, { recursive: true })
+  const out = join(folder, `preview-${createHash("sha256").update(path).digest("hex").slice(0, 12)}`)
+  const made = async (file: string) => ((await stat(file).catch(() => undefined))?.size ? file : undefined)
+  const run = (command: string, args: string[]) => hostCommand(command, args, { timeout: PREVIEW_MS, maxBuffer: 64 * 1024 }).then(() => true, () => false)
+  if (video && (await run("ffmpeg", ["-v", "error", "-y", "-ss", "1", "-i", path, "-frames:v", "1", "-vf", "scale='min(640,iw)':-2", `${out}.jpg`]))) return made(`${out}.jpg`)
+  if (!video && (await run("pdftoppm", ["-png", "-r", "48", "-f", "1", "-l", "1", "-singlefile", path, out]))) return made(`${out}.png`)
+  // Quick Look's `qlmanage` waits forever on a PDF it can't read; `sips` says so at once.
+  if (!video && onMac() && (await run("sips", ["-s", "format", "png", "-Z", "640", path, "--out", `${out}.png`]))) return made(`${out}.png`)
+  return undefined
+}

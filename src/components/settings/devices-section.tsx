@@ -101,7 +101,7 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       heard={heard}
       removing={busy?.startsWith("remove:") ? busy.slice("remove:".length) : undefined}
       busy={Boolean(busy)}
-      failure={failure?.action.startsWith("remove:") ? { device: failure.action.slice("remove:".length), message: failure.message } : undefined}
+      failure={failure && /^(remove|api-runs):/.test(failure.action) ? { device: failure.action.slice(failure.action.indexOf(":") + 1), message: failure.message } : undefined}
       unread={!devices && failure?.action === "devices" ? failure.message : undefined}
       eyebrow={false}
       onRemove={(id) => cloudAccount.removeDevice(id)}
@@ -114,6 +114,8 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       onTakeBack={(harness, deviceId) => void cloudAccount.takeSignInBack(harness, deviceId)}
       onThreads={(deviceId, on) => void cloudAccount.setDeviceThreads(deviceId, on)}
       threadsBusy={busy?.startsWith("threads:") ? busy.slice("threads:".length) : undefined}
+      onApiRuns={(deviceId, accept) => void cloudAccount.setDeviceApiRuns(deviceId, accept)}
+      apiRunsBusy={busy?.startsWith("api-runs:") ? busy.slice("api-runs:".length) : undefined}
       ssh={{ setups, refused, start: (input) => machineSetups.start(input), stop: (id) => machineSetups.stop(id) }}
       ownWake={ownWake}
     />

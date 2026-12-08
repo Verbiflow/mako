@@ -11,6 +11,7 @@ import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSc
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
 import { heavy } from "../base/heavy-packages.js"
 import { stoppingSignal } from "../base/host-stopping.js"
+import { fileSpan } from "../base/file-span.js"
 import { X509Certificate, createHash, randomBytes, randomUUID } from "node:crypto"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -30,6 +31,7 @@ import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type Waiti
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
 import { artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
+import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, type OwnerAnswer, type OwnerAsk, type QuietAnswer, type QuietNote } from "@mako/protocol/handoff"
 import { ThreadTakingSchema, type ThreadTaking } from "@mako/protocol/thread-taking"
@@ -150,20 +152,24 @@ export function finLimitsRefreshAt(status: CloudFinStatus, now: number): number 
 /** The slowest upload a move waits for before giving up: 100 KB a second. */
 const UPLOAD_BYTES_PER_MS = 100
 /** A call to the cloud: JSON in and out, never redirected, bounded in time. */
-type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body?: string | Readable; duplex?: "half"; redirect: "error"; signal: AbortSignal }
+type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body?: string | Readable | ReadableStream<Uint8Array>; duplex?: "half"; redirect: "error"; signal: AbortSignal }
 
 /**
  * A file's bytes as a request's body, such as a move's checkpoint: read afresh for each attempt, its length given.
- * `sent`, told how many bytes have gone into the request so far, as they go.
+ * `sent`, told how many bytes have gone into the request so far, as they go. `start`: a span of the file from there,
+ * such as one part of an artifact, with `headers` of its own.
  */
 class FileBody {
   readonly file: string
   readonly bytes: number
   readonly sent: ((bytes: number) => void) | undefined
-  constructor(file: string, bytes: number, sent?: (bytes: number) => void) {
+  /** A span of the file (an artifact's part), read only as the request takes it (`fileSpan`), with headers of its own. */
+  readonly span: { start: number; headers: Record<string, string> } | undefined
+  constructor(file: string, bytes: number, sent?: (bytes: number) => void, span?: { start: number; headers?: Record<string, string> }) {
     this.file = file
     this.bytes = bytes
     this.sent = sent
+    this.span = span && { start: span.start, headers: span.headers ?? {} }
   }
 }
 
@@ -1458,9 +1464,13 @@ export class CloudAccounts {
     return ArtifactKeepSchema.parse(await response.json())
   }
 
-  /** One file a turn made, sent once by its hash: one the account holds already is answered without its bytes. */
-  async sendArtifact(file: { sha256: string; bytes: number; mime: string; path: string }): Promise<void> {
-    await this.#sendCheckpointAt(artifactBlobPath(file.sha256), file, file.path, undefined, "artifacts.blob")
+  /**
+   * One request on the blob of a file a turn made (`ArtifactBlobRequest`): asked whether it's held, sent whole, or sent
+   * in parts. Each is the same sent again, so a store's passing failure is tried again.
+   */
+  async artifactBlob(sha256: string, method: Parameters<ArtifactBlobRequest>[0], path: string, body?: ArtifactBlobBody): Promise<CloudResponse> {
+    const sent = !body ? undefined : "json" in body ? { bytes: body.json.bytes } : new FileBody(body.file, body.bytes, undefined, { start: body.start, ...(body.headers && { headers: body.headers }) })
+    return this.#againOn5xx(() => this.#call("artifacts.blob", method, `${artifactBlobPath(sha256)}${path}`, sent, false, "any"))
   }
 
   /** A turn's manifest, once its files are sent: what the account keeps, lacks and skipped. */
@@ -1927,6 +1937,15 @@ export class CloudAccounts {
   /** Every browser signed out of the account's pages; the account's devices, this Mac included, stay signed in. */
   async endBrowserSessions(): Promise<number> {
     return EndedSchema.parse(await (await this.#call("browsers.end", "DELETE", "/v1/browser-sessions")).json()).ended
+  }
+
+  /**
+   * "Accept API runs" on one of the account's devices that runs Mako's host: runs a key that names it starts may go
+   * there. The person's own connection sets it; the account's device list says it again.
+   */
+  async setDeviceApiRuns(id: string, accept: boolean): Promise<{ accept: boolean }> {
+    await this.#call("devices.api-runs", "PUT", `/v1/devices/${encodeURIComponent(id)}/api-runs`, { accept })
+    return { accept }
   }
 
   /** Removing this Mac is signing out; any other device of the account is cut off within seconds. */
@@ -2417,7 +2436,8 @@ export class CloudAccounts {
       // Bytes, such as a move's checkpoint: streamed with their length, given as long as their size needs.
       init.headers["content-type"] = "application/octet-stream"
       init.headers["content-length"] = String(body.bytes)
-      init.body = body.sent ? Readable.from(countedFile(body.file, body.sent)) : createReadStream(body.file)
+      if (body.span) Object.assign(init.headers, body.span.headers)
+      init.body = body.span ? fileSpan(body.file, body.span.start, body.bytes) : body.sent ? Readable.from(countedFile(body.file, body.sent)) : createReadStream(body.file)
       init.duplex = "half"
       init.signal = AbortSignal.timeout(REQUEST_MS + Math.ceil(body.bytes / UPLOAD_BYTES_PER_MS))
     } else if (body !== undefined) {

@@ -33,6 +33,12 @@ export const CloudDeviceSchema = z.lazy(() => z.object({
    * a capability of the device, whatever its kind. Absent from older clouds, and for a device that never said.
    */
   wake: WakeFactsSchema.nullish().catch(undefined),
+  /**
+   * "Accept API runs" on a device that runs Mako's host (a Mac, a machine of the person's own): whether runs the
+   * public run API starts may go there, for a key that names it. Off by default. Absent from older clouds, and for a
+   * device that runs no host.
+   */
+  apiRuns: z.boolean().optional().catch(undefined),
 }))
 export type CloudDevice = z.infer<typeof CloudDeviceSchema>
 

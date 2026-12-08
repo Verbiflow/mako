@@ -130,7 +130,7 @@ function DeviceRunPlace({ name, kind, cloud }: { name: string; kind: string | un
 function ThreadRunPlace({ thread }: { thread: string }) {
   const live = useAcp((state) => {
     const active = activeLiveAcp(state)
-    return active ? { key: active.key, cwd: active.cwd, elsewhere: Boolean(active.elsewhere), placedOn: active.placedOn, running: active.session.status === "running", background: conversationWork(state, active) !== null, started: Boolean(active.session.nativeId) } : null
+    return active ? { key: active.key, cwd: active.cwd, elsewhere: Boolean(active.elsewhere), placedOn: active.placedOn, via: active.via, running: active.session.status === "running", background: conversationWork(state, active) !== null, started: Boolean(active.session.nativeId) } : null
   }, shallowEqual)
   // Its place in a tree of agents, as this window holds it (`TreePlace`): how each Fin its Thread leads stands, by its
   // roster, and the Apex it's filed under, if it's a Fin. Each a line, so the chip wakes only when one of them changes.
@@ -181,7 +181,9 @@ function ThreadRunPlace({ thread }: { thread: string }) {
       : machine
         ? localWords(`What it did on ${machine} comes into its worktree here, and every session picks up on this Mac. Its place on ${machine} is cleared.`)
         : localWords("What it did in the cloud comes into its worktree here, and every session picks up on this Mac. The cloud machine ends.")
-    const runsOn = machine ? `Runs on ${machine}` : "Runs on a cloud machine"
+    // A Thread the public run API started says the key that started it, beside its place.
+    const via = live.via ? `via ${live.via}` : undefined
+    const runsOn = `${machine ? `Runs on ${machine}` : "Runs on a cloud machine"}${via ? `, ${via}` : ""}`
     return (
       <Popover
         open={open}
@@ -191,11 +193,16 @@ function ThreadRunPlace({ thread }: { thread: string }) {
         }}
       >
         <PopoverTrigger asChild>
-          <button type="button" data-run-place={machine ? "machine" : "cloud"} disabled={returning} aria-label={returning ? localWords("Coming back to this Mac") : localWords(`${runsOn}. Bring it back to this Mac`)} title={returning ? localWords("Coming back to this Mac") : machine ? runsOn : "Runs on a cloud machine, at the same folder"} className={cn(triggerClass, "text-foreground")}>
+          <button type="button" data-run-place={machine ? "machine" : "cloud"} disabled={returning} aria-label={returning ? localWords("Coming back to this Mac") : localWords(`${runsOn}. Bring it back to this Mac`)} title={returning ? localWords("Coming back to this Mac") : machine ? runsOn : `Runs on a cloud machine, at the same folder${via ? `, ${via}` : ""}`} className={cn(triggerClass, "text-foreground")}>
             {returning ? <Spinner className="size-3 shrink-0" /> : machine ? <ServerIcon className="size-3 shrink-0" /> : <CloudIcon className="size-3 shrink-0" />}
             <span data-collapse="1" className="truncate">
               {returning ? "Coming back…" : (machine ?? "Cloud")}
             </span>
+            {via && !returning ? (
+              <span data-run-via data-collapse="2" className="truncate text-faint">
+                {via}
+              </span>
+            ) : null}
           </button>
         </PopoverTrigger>
         <PopoverContent side="top" align="start" sideOffset={8} className={cn("p-1", behind.length || !machine ? "w-96" : "w-80")}>

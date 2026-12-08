@@ -1842,6 +1842,21 @@ test("a cloud Thread on one of the person's own machines is named, marked and su
   assert.equal(listedSummary({ ...row, placedOn: undefined }, "a cloud machine", undefined).placedOn, undefined, "the cloud's own stays the cloud's")
 })
 
+test("a Thread the public run API started carries its key's name from the account's list to the window", async () => {
+  const { ListedSessionSchema } = await import("@mako/protocol/thread-listing")
+  const { sessionOf } = await import("../src/web-client/threads")
+  const row = ListedSessionSchema.parse({
+    session: "00000000-0000-4000-8000-0000000000e2", thread: "00000000-0000-4000-8000-0000000000e3", conversation: "00000000-0000-4000-8000-0000000000e4",
+    harness: "codex", state: "idle", folder: "/Users/ada/work/app", createdAt: new Date(1).toISOString(), activityAt: new Date(2).toISOString(), generation: 1,
+    runsOn: { kind: "cloud", threadId: "t-0123456789abcdee" }, listedAt: new Date(3).toISOString(), via: "CI",
+  })
+  assert.equal(row.via, "CI")
+  assert.equal(ListedSessionSchema.parse({ ...row, via: "" }).via, undefined, "a name this build can't read is passed over, never the row")
+  const session = sessionOf(row, { rows: [row], devices: new Map(), quiet: new Map(), waiting: new Map() })
+  assert.equal(session.summary.via, "CI")
+  assert.equal(sessionOf({ ...row, via: undefined }, { rows: [row], devices: new Map(), quiet: new Map(), waiting: new Map() }).summary.via, undefined, "a Thread the person started has none")
+})
+
 test("a device's harness that can't start there offers the nearest that can, so nothing is sent there to be refused", () => {
   const harness = (id: string, available: boolean, pending = false): OfferedHarness => ({ harness: id, available, pending, models: [] })
   const offered = withInstead([harness("codex", false), harness("claude", true), harness("cursor", false, true), harness("grok", false)], ["codex", "cursor", "claude", "grok"])
