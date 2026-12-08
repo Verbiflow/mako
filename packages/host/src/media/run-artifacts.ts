@@ -45,7 +45,11 @@ export interface ArtifactAccount {
 
 export type ArtifactFile = { sha256: string; bytes: number; mime: string; path: string }
 
-/** A turn that ended, as its host holds it: its entries alone, from the prompt it answered on. */
+/**
+ * The turns a copy covers, as its host holds them: their entries alone, from the first prompt not yet copied to the end
+ * of the turn that ended (`turn`, named by its prompt's request). Usually one; more when turns ended before the last
+ * one's copy ran, as a Fin's turn and the report Mako asks of it do.
+ */
 export type EndedTurn = { thread: string; conversation: string; turn: string; harness: string; entries: readonly Entry[]; startedAt: number; cwd?: string }
 
 /** A file a Fin's report names (`Report.artifacts`), when its `ref` is a path. */
@@ -58,8 +62,8 @@ export interface RunArtifactSources {
   thread(conversation: string): string | undefined
   /** The Thread that started this one, when it's a Fin (here or another place's): its artifacts belong to that run too. */
   parent(thread: string): string | undefined
-  /** The turn that just ended in the conversation; undefined when it has none. */
-  turn(conversation: string): Promise<EndedTurn | undefined>
+  /** The conversation's turns in `window` (`TurnWindow`); undefined when it has none. */
+  turn(conversation: string, window: TurnWindow): Promise<EndedTurn | undefined>
   /** Files the Thread's reports since `since` name. */
   reported(thread: string, since: number): ReportedFile[]
   /** The branch's diff from its default branch, when it has commits of its own. */
@@ -76,6 +80,9 @@ const TRIES = 3
 const RETRY_MS = [2_000, 10_000]
 const EMBEDDED = /!\[([^\]\n]{0,200})\]\((\/[^)\s]+)\)/g
 
+/** Which turns a copy covers: those after the last copied (`after`, its request), to the one that ended at `endedAt`. */
+export type TurnWindow = { after?: string; endedAt: number }
+
 type Found = { path: string; kind: ArtifactKind; label: string; mime: string; digest?: string }
 
 export class RunArtifacts {
@@ -83,7 +90,9 @@ export class RunArtifacts {
   readonly #media: Pick<TurnMedia, "confirm">
   readonly #scratch: string
   readonly #keeps = new Map<string, { at: number; keep: ArtifactKeep }>()
-  readonly #queue: string[] = []
+  readonly #queue: Array<{ conversation: string; endedAt: number }> = []
+  /** Each conversation's last copied turn, so a copy covers the turns since and not one twice. */
+  readonly #copied = new Map<string, string>()
   readonly #now: () => number
   readonly #wait: (ms: number) => Promise<void>
   #draining: Promise<void> | undefined
@@ -102,7 +111,7 @@ export class RunArtifacts {
     if (!thread || !this.#sources.account()) return
     // A Thread the account said keeps nothing isn't asked again until the answer is old.
     if (this.#fresh(thread) && !this.#keeps.get(thread)!.keep.keep) return
-    this.#queue.push(conversation)
+    this.#queue.push({ conversation, endedAt: this.#now() })
     this.#draining ??= this.#drain().finally(() => (this.#draining = undefined))
   }
 
@@ -122,10 +131,11 @@ export class RunArtifacts {
   }
 
   async #drain(): Promise<void> {
-    for (let conversation = this.#queue.shift(); conversation !== undefined; conversation = this.#queue.shift()) {
+    for (let ended = this.#queue.shift(); ended !== undefined; ended = this.#queue.shift()) {
+      const { conversation } = ended
       for (let attempt = 1; ; attempt++) {
         try {
-          await this.#copy(conversation)
+          await this.#copy(conversation, ended.endedAt)
           break
         } catch (error) {
           if (attempt >= TRIES) {
@@ -145,24 +155,32 @@ export class RunArtifacts {
 
   async #keep(account: ArtifactAccount, thread: string): Promise<ArtifactKeep> {
     if (this.#fresh(thread)) return this.#keeps.get(thread)!.keep
-    const keep = await account.keep(thread, this.#sources.parent(thread))
+    const parent = this.#sources.parent(thread)
+    const keep = await account.keep(thread, parent)
     this.#keeps.set(thread, { at: this.#now(), keep })
+    hostLog("artifacts", keep.keep ? "a Thread keeps what its turns make" : "a Thread keeps nothing of its turns", { thread, ...(parent && { parent }), ...(keep.by && { by: keep.by }) })
     return keep
   }
 
-  async #copy(conversation: string): Promise<void> {
+  async #copy(conversation: string, endedAt: number): Promise<void> {
     const account = this.#sources.account()
     const thread = this.#sources.thread(conversation)
     if (!account || !thread) return
     const keep = await this.#keep(account, thread)
     if (!keep.keep) return
-    const turn = await this.#sources.turn(conversation)
+    const after = this.#copied.get(conversation)
+    const turn = await this.#sources.turn(conversation, { ...(after !== undefined && { after }), endedAt })
     if (!turn) return
+    // Read once: a turn tried again after a failure is copied whole again, and none is read twice once it's kept.
+    if (turn.turn === after) return
     const scratch = join(this.#scratch, crypto.randomUUID())
     try {
       const found = await this.#found(turn, scratch)
       const { files, skipped } = await this.#measured(found, keep)
-      if (!files.length && !skipped.length) return
+      if (!files.length && !skipped.length) {
+        this.#copied.set(conversation, turn.turn)
+        return
+      }
       for (const file of files) await account.send(file)
       // The account's name for the Thread, which a cloud machine's own Thread has only from it.
       const manifest: ArtifactManifest = {
@@ -178,6 +196,7 @@ export class RunArtifacts {
       }
       this.#keeps.set(thread, { at: this.#now(), keep: { ...keep, keep: answer.keep, used: answer.used } })
       if (answer.missing.length) throw new Error(`the account still lacks ${answer.missing.length} of the turn's files`)
+      this.#copied.set(conversation, turn.turn)
       hostLog("artifacts", "a turn's artifacts kept", { thread, turn: turn.turn, kept: answer.kept.length, skipped: answer.skipped.length, usedMB: Math.round(answer.used.bytes / 1_048_576) })
       if (answer.skipped.length) hostWarn("artifacts", "some of a turn's files weren't kept", { thread, turn: turn.turn, skipped: answer.skipped.map((skip) => `${skip.label}: ${skip.why}`).join("; ").slice(0, 500) })
     } finally {
@@ -283,17 +302,28 @@ export class RunArtifacts {
   }
 }
 
-/** The last turn of a conversation's live entries: from the prompt it answered on, which names it by its request. */
-export function turnOf(thread: string, conversation: string, harness: string, entries: readonly Entry[], cwd: string | undefined): EndedTurn | undefined {
-  let start = -1
-  for (let at = entries.length - 1; at >= 0; at--) if (entries[at]!.type === "user") {
-    start = at
-    break
+/**
+ * A conversation's turns in `window`, from its live entries. A turn is its prompt and what followed, named by the
+ * prompt's request. It ends at the first prompt sent after `endedAt` (a turn still running isn't this copy's), and
+ * starts after the turn `after` names; with none copied yet, or `after` no longer in the entries, at the ended turn alone.
+ */
+export function turnOf(thread: string, conversation: string, harness: string, entries: readonly Entry[], cwd: string | undefined, window: TurnWindow = { endedAt: Number.POSITIVE_INFINITY }): EndedTurn | undefined {
+  const prompts: number[] = []
+  for (let at = 0; at < entries.length; at++) if (entries[at]!.type === "user") prompts.push(at)
+  const nameOf = (index: number) => {
+    const prompt = entries[index]!
+    return prompt.type === "user" ? (prompt.requestId ?? prompt.id ?? `at-${prompt.at ?? 0}`) : ""
   }
-  if (start < 0) return undefined
-  const prompt = entries[start]!
-  if (prompt.type !== "user") return undefined
-  return { thread, conversation, turn: prompt.requestId ?? prompt.id ?? `at-${prompt.at ?? 0}`, harness, entries: entries.slice(start + 1), startedAt: prompt.at ?? 0, ...(cwd && { cwd }) }
+  const atOf = (index: number) => entries[index]!.at ?? 0
+  // The ended turn: the last prompt sent by `endedAt`.
+  let last = -1
+  for (let each = 0; each < prompts.length; each++) if (atOf(prompts[each]!) <= window.endedAt) last = each
+  if (last < 0) return undefined
+  const copied = window.after === undefined ? -1 : prompts.findIndex((index) => nameOf(index) === window.after)
+  const first = copied >= 0 && copied < last ? copied + 1 : last
+  const from = prompts[first]!
+  const to = prompts[last + 1] ?? entries.length
+  return { thread, conversation, turn: nameOf(prompts[last]!), harness, entries: entries.slice(from + 1, to).filter((entry) => entry.type !== "user"), startedAt: atOf(from), ...(cwd && { cwd }) }
 }
 
 function kindOf(kind: MediaKind, attached: boolean): ArtifactKind {

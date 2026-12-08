@@ -10,7 +10,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { ARTIFACT_DIFF_MAX_BYTES, ARTIFACT_FILE_MAX_BYTES, ARTIFACT_RUN_MAX_BYTES, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import { Git } from "@mako/git"
 import { TurnMedia } from "@mako/host/media/turn-media"
-import { ARTIFACTS_WORK, diffText, RunArtifacts, turnOf, type ArtifactAccount, type ArtifactFile, type ReportedFile, type RunArtifactSources } from "@mako/host/media/run-artifacts"
+import { ARTIFACTS_WORK, diffText, RunArtifacts, turnOf, type ArtifactAccount, type ArtifactFile, type ReportedFile, type RunArtifactSources, type TurnWindow } from "@mako/host/media/run-artifacts"
 import { branchDiff } from "@mako/host/media/branch-diff"
 import { machineArtifactAccount } from "@mako/host/media/artifact-accounts"
 
@@ -64,10 +64,10 @@ function sources(account: ArtifactAccount | undefined, turns: Map<string, Turn>,
     account: () => account,
     thread: (conversation: string) => `t-${conversation}`,
     parent: () => more.parent,
-    turn: async (conversation: string) => {
+    turn: async (conversation: string, window: TurnWindow) => {
       counted.reads++
       const turn = turns.get(conversation)
-      return turn && turnOf(`t-${conversation}`, conversation, "codex", turn.entries, turn.cwd)
+      return turn && turnOf(`t-${conversation}`, conversation, "codex", turn.entries, turn.cwd, window)
     },
     reported: () => more.reported ?? [],
     diff: async () => (more.diff ? { label: "Changes on fix (1 commit past main)", text: more.diff } : undefined),
@@ -151,6 +151,30 @@ test("a Fin asks naming the Thread that started it, so its artifacts belong to i
   artifacts.turnEnded("fin")
   await artifacts.settled()
   assert.deepEqual(asked, [{ thread: "t-fin", parent: "t-lead" }])
+})
+
+test("two turns that end before the first one's copy runs (a Fin's, then the report Mako asks of it): each copied once, under its own turn", async () => {
+  const folder = await mkdtemp(join(scratch, "fin-"))
+  const shot = join(folder, "fin-shot.png")
+  await writeFile(shot, Buffer.concat([PNG, Buffer.from("fin")]))
+  await utimes(shot, new Date(NOW - 45_000), new Date(NOW - 45_000))
+  const entries: Entry[] = [
+    prompt(),
+    { type: "tool", id: "c1", name: "write", status: "completed", at: NOW - 50_000, endedAt: NOW - 40_000, effects: [{ kind: "write", path: shot }] },
+    { type: "text", id: "t1", text: "FINSHOT", at: NOW - 35_000 },
+    { type: "user", id: "u2", requestId: "req-2", text: "Report what you did", at: NOW - 20_000 },
+    { type: "text", id: "t2", text: "Done: the screenshot is saved.", at: NOW - 10_000 },
+  ]
+  const { account, manifests } = fakeAccount({ keep: true, by: "lead", lead: "t-lead", used: { bytes: 0, files: 0 } })
+  let now = NOW - 30_000
+  const artifacts = new RunArtifacts({ sources: sources(account, new Map([["fin", { entries }]])), media: new TurnMedia(join(scratch, "media")), scratch: join(scratch, "out"), now: () => now })
+  artifacts.turnEnded("fin")
+  now = NOW
+  artifacts.turnEnded("fin")
+  await artifacts.settled()
+  assert.deepEqual(manifests.map((manifest) => [manifest.turn, manifest.entries.map((entry) => entry.label)]), [["req-1", ["fin-shot.png"]]], "the screenshot under the turn that made it; the report's turn made nothing")
+  assert.deepEqual(turnOf("t", "c", "codex", entries, undefined, { after: "req-1", endedAt: NOW })?.turn, "req-2")
+  assert.equal(turnOf("t", "c", "codex", entries, undefined, { endedAt: NOW - 70_000 }), undefined, "no turn had ended by then")
 })
 
 test("a cloud machine asks for its own Thread by its credential, and names only the Fins it runs, whose answer names them as the account does", async () => {

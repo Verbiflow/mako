@@ -3697,10 +3697,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       account: config.machineAgentFd !== undefined ? machineArtifactAccount(() => machineLink, (thread) => !threads.store?.edges().of(thread)?.parent) : deviceArtifactAccount(() => late.cloud),
       thread: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
       parent: (thread) => threads.store?.edges().of(thread)?.parent,
-      turn: async (conversation) => {
+      turn: async (conversation, window) => {
         const thread = threads.store?.journalPlacement(conversation)?.thread
         const snapshot = thread ? await opened.live.historySnapshot(conversation) : null
-        return snapshot && thread ? turnOf(thread, conversation, snapshot.session.harness, snapshot.blocks, snapshot.session.cwd ?? undefined) : undefined
+        return snapshot && thread ? turnOf(thread, conversation, snapshot.session.harness, snapshot.blocks, snapshot.session.cwd ?? undefined, window) : undefined
       },
       reported: (thread, since) => (threads.store?.reportsOf(thread) ?? []).filter((report) => report.at >= since).flatMap((report) => report.artifacts ?? [])
         .flatMap((artifact) => (artifact.kind === "file" || artifact.kind === "screenshot" || artifact.kind === "test-run") && artifact.ref.startsWith("/") ? [{ path: artifact.ref, kind: artifact.kind, ...(artifact.label && { label: artifact.label }) }] : []),
