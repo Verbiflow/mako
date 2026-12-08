@@ -299,7 +299,13 @@ export const RunFinSchema = z.lazy(() => z.object({
   run: RunIdSchema,
   name: z.string(),
   harness: z.string().nullable(),
+  /** The model it runs on, as its lead's roster says it; null until the run's log has been read for it. */
   model: z.string().nullable(),
+  /**
+   * Why it runs on another model than the one it was started for: a choice its harness doesn't list was passed over
+   * for the next, as Mako said when it started it. Absent where it runs on what it was asked to.
+   */
+  tuned: z.string().optional(),
   place: z.string(),
   /** Where it stands, in the words of the lead's own roster: `starting`, `queued`, `working`, `waiting`, `done`, … */
   state: z.string(),
