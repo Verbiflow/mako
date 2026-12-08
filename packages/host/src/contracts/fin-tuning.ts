@@ -178,6 +178,15 @@ export const FinLimitSchema = z.number().int().min(1).max(FIN_LIMIT_MAX)
 export const FIN_CEILING = 64
 export const FIN_CEILING_MAX = 500
 export const FinCeilingSchema = z.number().int().min(1).max(FIN_CEILING_MAX)
+/**
+ * The person's ceiling on a day's cloud spend, in cents (`cloud.dailySpendCents`, Settings › Fins): the daily spend of
+ * the default plan the account holds every cloud Fin, automation and API run to until billing installs another
+ * (mako-backend's `identity/default-plan.ts`, which reads the same key with the same bounds). Read by the account at
+ * each start, so a change holds the next one. $20 a day for a person who never set one.
+ */
+export const CLOUD_SPEND_DEFAULT_CENTS = 2_000
+export const CLOUD_SPEND_MAX_CENTS = 1_000_000
+export const CloudSpendCeilingSchema = z.number().int().min(0).max(CLOUD_SPEND_MAX_CENTS)
 
 /** A device's capacity as Settings › Fins shows it: the number in force, the one it computed, and what it's based on. */
 export interface FinCapacityReading {

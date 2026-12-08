@@ -58,7 +58,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = SECTIONS
  * title strip with the way back, a grouped nav with a search-as-index, and
  * one section at a time in a readable column. The desk is not behind a
  * scrim; it is simply not in the way. Radix still owns Escape and the focus
- * trap, and the first Escape clears a non-empty search instead of closing.
+ * trap, and the first Escape clears a non-empty search instead of closing, or
+ * puts back a field mid-edit that takes it (`data-takes-escape`).
  */
 export function SettingsDialog({
   open,
@@ -98,6 +99,10 @@ export function SettingsDialog({
         <DialogPrimitive.Content
           aria-describedby={undefined}
           onEscapeKeyDown={(event) => {
+            if (event.target instanceof Element && event.target.closest("[data-takes-escape]")) {
+              event.preventDefault()
+              return
+            }
             if (!query) return
             event.preventDefault()
             setQuery("")

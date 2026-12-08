@@ -9,7 +9,8 @@ import { machinePreferences, machinePreferencesPath } from "@mako/host/harnesses
 import { applyPreferenceWrites, laterEdit, type Preferences } from "@mako/protocol/preferences"
 import { PreferenceStore, type AccountPreferences } from "@mako/host/harnesses/preferences"
 import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
-import type { PreferenceValues } from "@mako/host/contracts/preferences"
+import { readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
+import { CLOUD_SPEND_DEFAULT_CENTS, CLOUD_SPEND_MAX_CENTS } from "@mako/host/contracts/fin-tuning"
 import type { JsonValue } from "@mako/host/contracts/json"
 
 /**
@@ -111,6 +112,19 @@ test("an edit is in effect at once and sent; offline it's kept, and sent once th
   const sent = cloud.writes.filter((each) => each["fins.ceiling"]).length
   await again.sync()
   assert.equal(cloud.writes.filter((each) => each["fins.ceiling"]).length, sent, "and not again")
+})
+
+test("the cloud spend ceiling follows the account in cents, whole and within bounds, cleared back to Mako's $20", async () => {
+  assert.equal(readPreference("cloud.dailySpendCents", 2_500), 2_500)
+  assert.equal(readPreference("cloud.dailySpendCents", 0), 0, "nothing a day: the person's choice to keep the cloud from spending")
+  for (const value of [-1, 12.5, CLOUD_SPEND_MAX_CENTS + 1, "20"]) assert.equal(readPreference("cloud.dailySpendCents", value), undefined, String(value))
+  assert.equal(CLOUD_SPEND_DEFAULT_CENTS, 2_000, "the gateway's default plan reads the same default (identity/default-plan.ts)")
+  const cloud = account()
+  const host = store(scratch(), cloud)
+  await host.set("cloud.dailySpendCents", 5_000)
+  assert.equal(cloud.held()["cloud.dailySpendCents"]?.value, 5_000, "the account has it, and reads it at its next cloud start")
+  await host.set("cloud.dailySpendCents", null)
+  assert.equal(cloud.held()["cloud.dailySpendCents"]?.value, null, "cleared: the account's default again")
 })
 
 test("the account's events are taken in order; a skipped one has them read whole; an older one changes nothing", async () => {

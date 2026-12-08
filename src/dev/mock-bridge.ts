@@ -31,8 +31,8 @@ import type { TurnUndoScope } from "@mako/host/contracts/turn-review"
 import type { WorkspaceMoves } from "@mako/host/contracts/workspace-moves"
 import type { PlanBuilds } from "@mako/host/contracts/plan-builds"
 import type { AccessChoices } from "@mako/host/contracts/access-choices"
-import type { PreferenceValues } from "@mako/host/contracts/preferences"
-import type { FinChoicesReading } from "@mako/host/contracts/fin-tuning"
+import { readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
+import { CLOUD_SPEND_DEFAULT_CENTS, type FinChoicesReading } from "@mako/host/contracts/fin-tuning"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import type { ProjectSettingsChange, ProjectSettingsView } from "@mako/host/contracts/project-settings"
 import { worktreeSlug, type ThreadWorktree, type WorktreeStart, type WorktreeReview, type WorktreeStartPoint, type WorktreeSummary, type WorktreeUpdate } from "@mako/host/contracts/thread-worktrees"
@@ -1399,6 +1399,8 @@ export function installMockBridge() {
     ...(new URLSearchParams(globalThis.location?.search).has("memory") && { roleRulesAt: { forApexes: Date.now() - 8 * 86_400_000, forFins: Date.now() - 2 * 86_400_000 } }),
     capacity: { atOnce: 17, auto: 17, why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false },
     ceiling: 64,
+    // The account's default cloud plan: 8 at once, its daily spend the person's ceiling (`cloud.dailySpendCents`).
+    cloud: { atOnce: 8, running: 2, dailySpendCents: CLOUD_SPEND_DEFAULT_CENTS, spentTodayCents: 340, reservedTodayCents: 38 },
     onRunOut: "ask",
     onRunOutChosen: true,
   }
@@ -1632,6 +1634,8 @@ export function installMockBridge() {
     preferencesFile: async () => "/Users/you/.mako/preferences.json",
     setPreference: async (name, value) => {
       preferenceValues = { ...preferenceValues, [name]: value ?? undefined }
+      // The account holds its default plan's daily spend to the ceiling, as the gateway does at the next start.
+      if (name === "cloud.dailySpendCents" && finChoices.cloud) finChoices = { ...finChoices, cloud: { ...finChoices.cloud, dailySpendCents: readPreference("cloud.dailySpendCents", value) ?? CLOUD_SPEND_DEFAULT_CENTS } }
       emit({ type: "preferences", values: preferenceValues })
       return preferenceValues
     },

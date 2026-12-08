@@ -270,6 +270,7 @@
     "test:commit-authorship-ui": "node scripts/test-commit-authorship-ui.mjs",
     "test:account-threads-ui": "node scripts/test-account-threads-ui.mjs && node scripts/test-quiet-device-ui.mjs",
     "test:run-out-ui": "node scripts/test-run-out-ui.mjs",
+    "test:cloud-spend-ui": "node scripts/test-cloud-spend-ui.mjs",
     "test:recipe-approval-ui": "node scripts/test-recipe-approval-ui.mjs",
     "test:cloud-archive-ui": "node scripts/test-cloud-archive-ui.mjs",
     "test:telemetry": "tsx scripts/test-telemetry.ts",
