@@ -1,6 +1,6 @@
 import type { JsonValue } from "../contracts/json.js"
 import type { MethodTable } from "../base/methods.js"
-import type { AccountCatalog } from "../contracts/accounts.js"
+import { accountIdentity, type AccountCatalog } from "../contracts/accounts.js"
 import type { HarnessUpdates } from "../contracts/harness-updates.js"
 import { PlaceHarnessesSchema, PlaceInstallAnswerSchema, type PlaceHarness, type PlaceHarnesses, type PlaceInstall } from "../contracts/place-harnesses.js"
 import { PlaceSignInStartedSchema, PlaceSignInWaitedSchema, PLACE_SIGN_IN_WAIT_MS, type PlaceSignInInput, type PlaceSignInStarted, type PlaceSignInWaited } from "../contracts/place-sign-in.js"
@@ -23,8 +23,8 @@ export interface PlaceHarnessReadings {
 /**
  * This device's harnesses, as another of the person's devices offers them for a Thread it starts here
  * (`mako:place-harnesses`): installed or not, signed in (its profile refuses for want of a login, or its active
- * account is read signed out), each one's models and accounts. An account's label is its email, else its name; never
- * the folder it lives in.
+ * account is read signed out), each one's models and accounts. An account's label is what every surface names it by
+ * (`accountIdentity`): never the id Mako made for it (`key.<uuid>`), nor the folder it lives in.
  */
 export function placeHarnesses({ harnesses, updates, profiles, accounts, signsIn, resumesElsewhere }: PlaceHarnessReadings): PlaceHarnesses {
   return {
@@ -50,7 +50,7 @@ export function placeHarnesses({ harnesses, updates, profiles, accounts, signsIn
         ...(resumesElsewhere && { elsewhere: resumesElsewhere(harness) }),
         models: (profile?.models ?? []).filter((each) => !each.unavailable).map((each) => ({ id: each.id, label: each.label })),
         ...(model && { defaultModel: model }),
-        accounts: accounts.accounts.filter((account) => account.harness === harness).map((account) => ({ name: account.name, label: account.email ?? account.label ?? account.name, active: account.active })),
+        accounts: accounts.accounts.filter((account) => account.harness === harness).map((account) => ({ name: account.name, label: accountIdentity(account), active: account.active })),
       }
     }),
   }
