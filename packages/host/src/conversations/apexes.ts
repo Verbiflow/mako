@@ -5,6 +5,7 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 import type { AccountMemory, ProjectRules } from "@mako/protocol/account-rules"
 import { hostLog } from "../base/host-log.js"
+import { boundTreeOf } from "./api-runs.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
@@ -203,6 +204,8 @@ type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 /** `rule-layers.json` as the account follow reads and changes it (`tools/rules-account.ts`). */
 export type PersonRulesFile = RuleLayersFile
 
+/** The acts that change which Threads a tree holds: an API run's tree makes none of them (`boundTreeOf`). */
+const RESHAPING: ReadonlySet<ApexActInput["action"]> = new Set(["create", "demote", "gather", "hand"])
 const RULES_FILE = "RULES.md"
 const FIN_RULES_FILE = "FIN-RULES.md"
 /** A notes-file call from a Thread that keeps none. */
@@ -1570,6 +1573,10 @@ export class Apexes {
     if ("refused" in own) return own
     const by = caller.kind === "agent" ? "agent" : "person"
     const store = this.store()!
+    // An API run's tree keeps its shape: a new Apex, a Fin handed out, a lead demoted or Threads gathered in would leave
+    // Threads outside the run's binding, or bring the person's own under it.
+    const bound = by === "agent" && RESHAPING.has(input.action) ? boundTreeOf(store, own.thread) : undefined
+    if (bound) return { refused: "invalid", why: `This Thread is an API run (key "${bound.name}"): its tree keeps its shape, so it doesn't ${input.action} Threads. It starts Fins with agents_start, where its key allows. Nothing changed.` }
     switch (input.action) {
       case "create": {
         if (by === "agent" && store.edges().of(own.thread)) return { refused: "not-top-level", why: `A ${FIN_WORD} works for its lead: tell it the person wants a new ${APEX_WORD}, and it makes one.` }

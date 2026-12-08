@@ -39,6 +39,8 @@ export interface AutomationToolDeps {
   gate: AgentAskGate
   /** The deliberate Apex a conversation speaks for, by its handle: what it proposes is its own (`to: apex:<handle>`). */
   apexOf?(conversationId: string): { handle: string } | undefined
+  /** The key of the public API run whose tree a conversation's Thread is in; undefined for the person's own Threads. */
+  apiRun?(conversationId: string): { name: string } | undefined
 }
 
 const PROPOSED_NEXT = "Go on with your work: the person decides from the Inbox or Automations, and you hear the decision as Mako's note. Don't wait or ask again."
@@ -78,6 +80,9 @@ export class AutomationTool {
       const reading = await automations.reading(project)
       return { outcome: "listed", automations: listJson(reading), definitionGuide: AUTOMATION_DEFINITION_GUIDE }
     }
+    // An API run reads the person's automations and changes none: an automation's run is a Thread free of the run's key.
+    const bound = own && action !== "get" && action !== "runs" ? this.#deps.apiRun?.(own) : undefined
+    if (bound) return { refused: "invalid", why: `This Thread is an API run (key "${bound.name}"): it reads the person's automations, but doesn't propose, change or run them. Nothing changed.` }
     if (action === "create") return this.#propose(automations, caller, own, project, "create", input)
     if (!input.id) return { refused: "no-automation", why: "Name the automation: list gives each one's id." }
     const reading = await automations.reading(project)

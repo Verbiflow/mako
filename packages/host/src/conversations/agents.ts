@@ -246,6 +246,9 @@ export const FIN_ROUTING_LINE = "fin-routing"
 const NO_FIN_ROUTING = "The person has no rules now for where each Fin runs: any you read before no longer apply."
 
 const NONE: readonly NativeAgent[] = []
+/** Why a device takes no Fin of an API run's tree when its switch is off, and the one action that changes it. */
+const NOT_ACCEPTING_HERE = "this device doesn't accept API runs"
+const ACCEPT_HINT = " The person turns Accept API runs on for it in Settings › Devices."
 /** How long `agents_move` holds its answer for the switch to settle: within the door's window, and a failure later reports. */
 const MOVE_WAIT_MS = 20_000
 /** The Shiver check-in's wait ID seed (`turn_waits.id`), as stored since before the Shiver was named: kept for its stored IDs. */
@@ -535,10 +538,11 @@ export interface AgentsDeps {
   /** How this host reaches the person's other devices (`PlaceLink`); without it a Fin starts here only. */
   away?: PlaceLink
   /**
-   * On a device: whether its own record in the account says it accepts API runs, read fresh. A Fin of an API run's
-   * tree placed here is refused unless it does. A cloud machine has none: the cloud is a place a key names.
+   * On a device: its own record in the account, read fresh, as a place an API run's tree may reach (`apiRunUnreachable`):
+   * a Fin of such a tree is placed or moved here only if its key names this device and it accepts API runs. Undefined
+   * where the record can't be read. A cloud machine has none: the cloud is a place a key names.
    */
-  acceptsApiRuns?(): Promise<boolean>
+  apiRunHere?(): Promise<{ id: string; name: string; apiRuns?: boolean } | undefined>
   /**
    * On a cloud machine: where the notices of a Fin here go, the account, in place of its Apex's device's runtime
    * (`NoticePost`). A device gives none, and sends each to that runtime itself.
@@ -3881,6 +3885,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const store = this.store()!
     const above = store.edges().of(sender.thread)
     if (above) return this.refuse(op, "access", `Only a Thread at the top of a tree messages another, and this Thread is a ${FIN_WORD} of ${above.parent}. Report what you need from ${input.to} to your lead with agents_report: whether to ask is its call. Nothing was sent.`)
+    // Another Thread's turn runs free of the run's key, and could start work anywhere: an API run talks to its own tree.
+    const bound = this.apiRunOf(sender.thread)
+    if (bound) return this.refuse(op, "access", `This Thread is an API run (key "${bound.name}"): it messages its own ${FIN_WORD}s only, never another Thread. Say what you need from ${input.to} in your reply. Nothing was sent.`)
     const kept = this.sent.get(op)
     if (kept) return { ...kept, deduped: true }
     const ref = input.to.slice(input.to.startsWith(APEX_PREFIX) ? APEX_PREFIX.length : THREAD_PREFIX.length)
@@ -5447,8 +5454,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (input.bound !== undefined) {
       const bound = ApiRunBoundSchema.safeParse(input.bound).data
       if (!bound) return this.refuse(input.op, "conflict", "The API run's binding that came with this start can't be read, so it doesn't start here.")
-      if (this.deps.acceptsApiRuns && !(await this.deps.acceptsApiRuns().catch(() => false)))
-        return this.refuse(input.op, "place-unavailable", `This device doesn't accept API runs, so a ${FIN_WORD} of the API run (key "${bound.name}") doesn't start here. The person turns Accept API runs on for it in Settings › Devices.`)
+      const here = await this.apiRunRefusedHere(bound)
+      if (here) return this.refuse(input.op, "place-unavailable", `${capitalized(here)}, so a ${FIN_WORD} of the API run (key "${bound.name}") doesn't start here.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""}`)
       store.keepApiRun(input.parent.thread, bound)
     }
     const asked = childAccess(input.parent.access, input.access)
@@ -9160,6 +9167,9 @@ export class Agents implements AgentOperations, ConversationChildren {
    * this device's record of what it was asked follows once it's there.
    */
   private async moveAway(apex: Apex, edge: ThreadParent, input: AgentsMoveInput): Promise<AgentMoved | AgentRefused> {
+    // An API run's tree moves a Fin only where a start of it could go now: a place its key names that accepts API runs.
+    const unreachable = edge.placed ? await this.apiRunRefusal(edge.child, edge.placed.target) : undefined
+    if (unreachable) return { refused: "place-unavailable", why: `${edge.name} doesn't move: ${unreachable} It stays as it is; agents_stop stops it.` }
     const one = { ...input }
     delete one.all
     const answer = await this.askPlace<AgentsMoved>(apex, edge, "mako:agents-move", { ...one, child: edge.child }, "move")
@@ -9178,6 +9188,10 @@ export class Agents implements AgentOperations, ConversationChildren {
   private async moveOne(apex: Apex, edge: ThreadParent, input: AgentsMoveInput, op: string, wanted: () => boolean): Promise<AgentMoved | AgentRefused> {
     const { name } = edge
     if (edge.placed) return this.moveAway(apex, edge, input)
+    // A Fin of an API run's tree here, asked by its lead here or on another device: its key must still reach this device.
+    const bound = this.apiRunOf(edge.child)
+    const here = bound && (await this.apiRunRefusedHere(bound))
+    if (bound && here) return { refused: "place-unavailable", why: `${name} doesn't move: ${here} now, so a ${FIN_WORD} of the API run (key "${bound.name}") goes on nowhere here.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""} agents_stop stops it.` }
     if (edge.run && !edge.run.ended) return { refused: "conflict", why: `${name} runs in a process your shell started: agents_stop stops it, and then it can move.` }
     const taken = edge.run && !this.conversationOf(edge.child) ? await this.takeOver(edge) : undefined
     if (taken && "refused" in taken) return taken
@@ -9295,6 +9309,15 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (target.kind === "cloud") return apiRunUnreachable(bound, { kind: "cloud" })
     const device = (await this.deps.away?.devices().catch(() => undefined))?.find((each) => each.id === target.device)
     return apiRunUnreachable(bound, { kind: "device", id: target.device, name: target.name, ...(device?.apiRuns !== undefined && { apiRuns: device.apiRuns }) })
+  }
+
+  /** Why this device takes no Fin of `bound`'s tree, as a clause; undefined where it does, or where this host isn't a device. */
+  private async apiRunRefusedHere(bound: ApiRunBound): Promise<string | undefined> {
+    if (!this.deps.apiRunHere) return undefined
+    const here = await this.deps.apiRunHere().catch(() => undefined)
+    if (!here) return "this device couldn't read its own record in the account"
+    if (!bound.places.includes(`device:${here.id}`)) return "this device isn't one the API run's key names"
+    return here.apiRuns === true ? undefined : NOT_ACCEPTING_HERE
   }
 
   /** What an API run's tree carries with a Fin it places elsewhere (`AgentsPlaceInput.bound`): its own binding. */

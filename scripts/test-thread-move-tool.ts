@@ -43,6 +43,8 @@ interface Conversation {
   tier?: AccessTier
   busy?: boolean
   worktree?: boolean
+  /** The key of the public API run whose tree this Thread is in. */
+  apiRun?: string
 }
 
 /** The person's devices as the account names them, whatever its case: this one is `studio`. */
@@ -98,11 +100,33 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
     moves: () => (options.signedOut ? undefined : moves),
     device: async (name) => deviceNamed(name),
     gate,
+    apiRun: (id) => {
+      const name = conversations[id]?.apiRun
+      return name === undefined ? undefined : { name }
+    },
     handOffAfterMs: 0,
   }
   const tool = new ThreadMoveTool(deps)
   gate.runs = { move: (id, want) => tool.allowed(id, want) }
   return { tool, gate, calls, kept, conversations }
+}
+
+{
+  // An API run's agent moves its Thread nowhere, at any access and to any place: its binding stays on this host. The
+  // person's own move of the same Thread goes, as the app's Move does.
+  const { tool, calls } = world({ run: { session: "s-run", place: "here", tier: "full", worktree: true, apiRun: "CI" }, cloudRun: { session: "s-cloud-run", place: "cloud", tier: "full", apiRun: "CI" } })
+  for (const input of [{ to: "cloud" as const, clientKey: "c" }, { to: "device" as const, device: "build-box", clientKey: "d" }]) {
+    const answer = await tool.move(agent("s-run"), input)
+    assert.equal(refusalOf(answer), "kept-here", JSON.stringify(answer))
+    assert.match("why" in answer ? answer.why : "", /API run \(key "CI"\): it stays where the run started it.*The person can move it/)
+  }
+  for (const input of [{ to: "back" as const, clientKey: "b" }, { to: "device" as const, device: "build-box", clientKey: "t" }]) {
+    assert.equal(refusalOf(await tool.move(agent("s-cloud-run"), input)), "kept-here", "nor from the cloud, back here or to another device")
+  }
+  await tick()
+  assert.equal(calls.length, 0, "nothing moved for the run's agent")
+  const theirs = await tool.move({ kind: "person" }, { to: "cloud", conversation: "run", clientKey: "p" })
+  assert.equal("outcome" in theirs && theirs.outcome, "moved", "the person's own move isn't the key acting")
 }
 
 {

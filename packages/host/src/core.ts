@@ -644,6 +644,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   const { catalog, store } = threads
   trace("threads opened")
+  /** The key of the public API run whose tree a conversation's Thread is in; undefined for the person's own Threads. */
+  const apiRunOfConversation = (conversationId: string) => {
+    const opened = threads.store
+    const thread = opened?.journalPlacement(conversationId)?.thread
+    return opened && thread ? boundTreeOf(opened, thread) : undefined
+  }
   // On a cloud Thread's machine its simulators are a Mac of the person's, borrowed under a session lease through the
   // machine's own routes to the account's broker.
   const borrowedSimulators = config.machineAgentFd === undefined
@@ -2377,15 +2383,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     ownWorktree: (id) => workspaces.worktrees?.threadCheckout(id) !== undefined,
     machine: config.machineAgentFd !== undefined,
-    apiRunRefusal: async (id, to) => {
-      const store = threads.store
-      const thread = store?.journalPlacement(id)?.thread
-      const bound = store && thread ? boundTreeOf(store, thread) : undefined
-      if (!bound) return undefined
-      if (!to) return apiRunUnreachable(bound, { kind: "cloud" })
-      const device = (await late.cloud?.devices?.().catch(() => undefined))?.devices.find((each) => each.id === to.device)
-      return apiRunUnreachable(bound, { kind: "device", id: to.device, name: to.name ?? device?.name ?? to.device, ...(device?.apiRuns !== undefined && { apiRuns: device.apiRuns }) })
-    },
+    apiRun: (id) => apiRunOfConversation(id),
     moves: () => cloudMoves && cloudReturns && cloudContinues ? {
       move: (id, move, handOff, to) => cloudMoves.move(id, move, handOff, to ? { to } : {}),
       refusal: (id) => cloudMoves.refusal(id),
@@ -2414,6 +2412,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     tier: (id) => sessionAccessTier(live.session(id)),
     invoke: async (channel, args) => z.json().optional().parse(decodeRuntimeValue(await methods.invoke(channel, args))),
     gate: late.agentAsks,
+    apiRun: (id) => apiRunOfConversation(id),
   })
   late.settingsTool = new SettingsTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
@@ -2607,6 +2606,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     frontFolder: () => workspaceClients.everyTab()[0]?.workspace,
     automations: () => late.automations,
     gate: late.agentAsks,
+    apiRun: (id) => apiRunOfConversation(id),
     apexOf: (id) => {
       const thread = threads.store?.journalPlacement(id)?.thread
       return thread ? late.conversations?.apexes?.list().find((apex) => apex.thread === thread) : undefined
@@ -3321,9 +3321,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       quietSince: (deviceId) => cloudConversations?.deviceQuietSince(deviceId),
       // An API run's tree reaches only the devices its key names that accept API runs, as the account says now.
       apiRunRefusal: async (conversationId, device) => {
-        const store = threads.store
-        const thread = store?.journalPlacement(conversationId)?.thread
-        const bound = store && thread ? boundTreeOf(store, thread) : undefined
+        const bound = apiRunOfConversation(conversationId)
         if (!bound) return undefined
         const now = (await reach.devices().catch(() => undefined))?.devices.find((each) => each.id === device.id)
         return apiRunUnreachable(bound, { kind: "device", id: device.id, name: device.name, ...(now?.apiRuns !== undefined && { apiRuns: now.apiRuns }) })
@@ -4160,7 +4158,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         if (!lineage.has(child.pid)) return []
         const session = live.session(child.owner)
         // A harness process of a conversation this host runs, at its access; one it can't read is held to asking.
-        return session ? [{ conversation: child.owner, access: sessionAccessTier(session) ?? "ask" }] : []
+        const bound = apiRunOfConversation(child.owner)
+        return session ? [{ conversation: child.owner, access: sessionAccessTier(session) ?? "ask", ...(bound && { apiRun: bound.name }) }] : []
       })
     },
     conversationOfSession: (session) => threads.store?.conversationsOf(session).at(-1),

@@ -109,22 +109,29 @@ export class SocketPeers {
 export interface PeerAgent {
   conversation: string
   access: AccessTier
+  /** The key's name, when the conversation's Thread is in a public API run's tree: it acts as its Session, never as the person. */
+  apiRun?: string
 }
 
 /**
  * Why a call from a caller under `agents` is refused, or undefined to let it run. A caller under none is the person.
- * Under any below full access it may call its tools' doors as one of those conversations' Sessions (`sessionOf` names
- * a Session's conversation), and reads that say nothing of the person's accounts; at full access everything, as the
- * person can.
+ * Under any below full access, or any in a public API run's tree whatever its access (a key's run never acts as the
+ * person: its tools hold it to the key's places), it may call its tools' doors as one of those conversations' Sessions
+ * (`sessionOf` names a Session's conversation), and reads that say nothing of the person's accounts; at full access
+ * everything else, as the person can.
  */
 export function peerRefusal(channel: string, args: readonly unknown[], agents: readonly PeerAgent[], conversationOf: (session: string) => string | undefined): string | undefined {
+  const bound = agents.find((each) => each.apiRun !== undefined)
   const limited = agents.find((each) => each.access !== "full")
-  if (!limited) return undefined
+  const who = bound ? `an API run's agent (key "${bound.apiRun}")` : limited && `a Thread's agent on ${limited.access} access`
+  if (!who) return undefined
   if (AGENT_DOORS.has(channel)) {
     const session = AgentCallerSchema.safeParse(args[0]).data?.session
     const own = session !== undefined && agents.some((each) => each.conversation === conversationOf(session))
-    return own ? undefined : `This shell is a Thread's agent on ${limited.access} access, so it calls ${channel.slice("mako:".length)} as its own Session (${SESSION_VARIABLE}), never as the person or another Thread.`
+    return own ? undefined : `This shell is ${who}, so it calls ${channel.slice("mako:".length)} as its own Session (${SESSION_VARIABLE}), never as the person or another Thread.`
   }
   if (hostCallReplay(channel) === "read" && !PERSON_READS.test(channel)) return undefined
-  return `${channel} is the person's to call. This shell is a Thread's agent on ${limited.access} access: below full access an agent changes Mako only through its tools (the mako server, or mako agents, mako thread, mako settings and mako automation in its shell), which ask the person where they must. Full access lets it call this.`
+  const tools = "only through its tools (the mako server, or mako agents, mako thread, mako settings and mako automation in its shell)"
+  if (bound) return `${channel} is the person's to call. This shell is ${who}: an API run changes Mako ${tools}, which hold it to the places its key names.`
+  return `${channel} is the person's to call. This shell is ${who}: below full access an agent changes Mako ${tools}, which ask the person where they must. Full access lets it call this.`
 }
