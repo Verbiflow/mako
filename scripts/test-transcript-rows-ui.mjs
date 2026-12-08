@@ -824,16 +824,26 @@ async function check() {
 
     // Only a crossing waits for the reader's input: a Thread opened while a finger still moves another draws nothing
     // unwindowed first, and one rewound below the window as it waits stops waiting rather than rendering on and on.
+    // One finger, down from the start until `stop`, moving up and down slowly a frame at a time. A chain of synthesized
+    // drags lifted it at the end of each one, and a crossing that looked in that gap found no input and didn't wait
+    // (CI, 2026-12-08: "the crossing waited for the finger" failed once when the turns took longer than the first drag).
     const gesturing = async (at) => {
+      const touch = (type, y) => page.debugger.sendCommand("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: at.x, y, id: 1 }] })
+      const top = at.y + 120
+      await touch("touchStart", top)
       let going = true
       const mover = (async () => {
-        for (let step = 0; going; step += 1) {
-          // One slow drag of over a second at a time: the finger stays down while the turns arrive.
-          await page.debugger.sendCommand("Input.synthesizeScrollGesture", { x: at.x, y: at.y + 200, yDistance: step % 2 ? -1200 : 1200, gestureSourceType: "touch", speed: 800, preventFling: true }).catch(() => undefined)
+        for (let step = 1; going; step += 1) {
+          await touch("touchMove", top + 200 * Math.sin(step / 20))
+          await wait(16)
         }
       })()
       await wait(300)
-      return async () => { going = false; await mover }
+      return async () => {
+        going = false
+        await mover
+        await touch("touchEnd")
+      }
     }
     const phoneFixture = async (turns) => {
       await window.loadURL("about:blank")
@@ -860,8 +870,10 @@ async function check() {
       const at = await phoneFixture(20)
       assert.equal(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"), false, "20 turns start short of a window")
       const stop = await gesturing(at)
-      // Each streamed turn holds 11 items: 8 of them take 20 turns' 80 or so past the window's 120.
-      for (let turn = 0; turn < 8; turn += 1) await evaluate("(async () => { window.probe.startTurn(); await new Promise(requestAnimationFrame); window.probe.finishTurn(); await new Promise(requestAnimationFrame); return true })()")
+      // Each streamed turn holds 11 items: 8 of them take 20 turns' 80 or so past the window's 120. Each start and finish
+      // waits for its own commit, not a frame: only a column that drew every turn but the one arriving waits for the
+      // finger, and two turns in one commit on a slow runner would cross at once.
+      for (let turn = 0; turn < 8; turn += 1) await evaluate("(async () => { const committed = async (act) => { const before = window.__commits.length; act(); while (window.__commits.length === before) await new Promise(requestAnimationFrame) }; await committed(() => window.probe.startTurn()); await committed(() => window.probe.finishTurn()); return true })()")
       const waiting = !(await evaluate("document.querySelector('[data-transcript-viewport]').hasAttribute('data-virtualized')"))
       await evaluate("window.probe.rewind(20)")
       await stop()
