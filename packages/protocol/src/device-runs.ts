@@ -22,6 +22,29 @@ export const ApiRunBoundSchema = z.lazy(() => z.object({
 }).strict())
 export type ApiRunBound = z.infer<typeof ApiRunBoundSchema>
 
+/**
+ * A device's own check of the binding a Fin's start brought (`ApiRunBoundAsk`, on its connection): what the account's
+ * runs say binds its lead's tree, by where the lead runs (`device`: a device's ID, or a cloud Thread's) and its Thread
+ * there. A Fin of an API run's tree runs at the run's own access, at most its lead's, and goes only where the run's key
+ * names: never at what its caller claims. `bound` null: no run of the account's has that lead, which a start that
+ * claimed one is refused for.
+ */
+export const API_RUN_BOUND_PATH = "/v1/api-runs/bound"
+export const ApiRunBoundAskSchema = z.lazy(() => z.object({
+  device: z.string().min(1).max(200),
+  thread: z.string().min(1).max(200),
+}).strict())
+export type ApiRunBoundAsk = z.infer<typeof ApiRunBoundAskSchema>
+export const ApiRunBoundAnswerSchema = z.lazy(() => z.union([
+  z.object({
+    bound: ApiRunBoundSchema,
+    /** The run's own access: what it asked, at most its key's maximum. */
+    access: z.enum(["plan", "chat", "ask", "edits", "auto", "full"]),
+  }).strict(),
+  z.object({ bound: z.null() }).strict(),
+]))
+export type ApiRunBoundAnswer = z.infer<typeof ApiRunBoundAnswerSchema>
+
 /** The account's start of an API run on a device. A repeat under the same `conversationId` answers the same run. */
 export const ApiRunStartSchema = z.lazy(() => z.object({
   /** The repository's Git remote, as the run names it: `https://github.com/<owner>/<repo>`. */

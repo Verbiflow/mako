@@ -68,8 +68,8 @@ const link = () => ({ gatewayUrl: "http://gateway.test", machine: "m-00000000000
 const leadMachine = new AgentsWorld({ root: join(root, "lead"), script: () => "Noted.", noRoomWatch: true, away: machinePlaceLink(link, fetching), tree: machineTree(link, fetching), cloudFins: fins, remoteOf: async () => REMOTE })
 
 try {
-  const apex = await leadMachine.apex("codex")
-  const started: AgentsStartResult = await leadMachine.agents.start(apex.caller, { brief: { objective: "Fix the parser." }, harness: "codex", name: "parser", place: "cloud", clientKey: "k1" })
+  const apex = await leadMachine.apex("codex", "full")
+  const started: AgentsStartResult = await leadMachine.agents.start(apex.caller, { brief: { objective: "Fix the parser." }, harness: "codex", name: "parser", place: "cloud", access: "full", clientKey: "k1" })
   assert.ok(!("refused" in started), `refused: ${"refused" in started ? started.why : ""}`)
   assert.deepEqual(relayed.slice(0, 2), ["mako:agents-capabilities", "mako:agents-place"], "what it offers, then the start, each through the account")
   const child = ThreadIdSchema.parse(started.child)
@@ -77,6 +77,21 @@ try {
   assert.ok(edge, "the Fin runs on its own cloud machine")
   assert.equal(edge.remote?.device, LEAD_CLOUD, "its lead is where the account said it runs")
   assert.equal(edge.remote?.account, true, "and its notices go through the account")
+  // A machine the account made for this Fin alone: it keeps its lead's access, not a device's ceiling for Fins from elsewhere.
+  assert.equal(edge.asked.access, "full", "a full lead's cloud Fin runs at full on its own machine")
+  assert.equal(edge.remote?.access, "full", "and its lead answers for it at full, its approvals among it")
+
+  // The person's own cloud Fin, placed by an Apex on their Mac (not relayed): the same, at most its lead's.
+  const mac = randomUUID()
+  const own = (key: string, lead: "full" | "edits") => finMachine.agents.place({ version: 1, op: `start:${macSession}:${key}`, clientKey: key, name: key, parent: { device: mac, thread: macThread, session: macSession, access: lead }, brief: { objective: "Fix the lexer." }, harness: "codex", access: lead, workspace: { folder, source: SOURCE } })
+  const macSession = randomUUID()
+  const macThread = randomUUID()
+  const full = await own("mac-full", "full")
+  assert.ok(!("refused" in full), JSON.stringify(full))
+  assert.equal(finMachine.store.edges().of(ThreadIdSchema.parse(full.child))?.asked.access, "full", "a person's own cloud Fin from their Mac keeps its lead's full")
+  const edits = await own("mac-edits", "edits")
+  assert.ok(!("refused" in edits), JSON.stringify(edits))
+  assert.equal(finMachine.store.edges().of(ThreadIdSchema.parse(edits.child))?.asked.access, "edits", "and an edits lead's Fin runs at edits")
 
   // Its lead stops it there, through the account.
   const stopped = await leadMachine.agents.stop(apex.caller, { child: "fin:parser", reason: "done with it" })
@@ -101,7 +116,7 @@ try {
   } finally {
     await device.close()
   }
-  console.log("machine cloud Fin relay: a cloud lead starts its Fin on a cloud machine of its own and stops it there through the account; other callers, other leads and devices are refused")
+  console.log("machine cloud Fin relay: a cloud lead starts its Fin on a cloud machine of its own and stops it there through the account; a Fin there keeps its lead's access, a cloud lead's or a Mac's; other callers, other leads and devices are refused")
 } finally {
   await leadMachine.close()
   await finMachine.close()

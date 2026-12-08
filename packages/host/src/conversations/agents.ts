@@ -579,8 +579,18 @@ export interface AgentsDeps {
   deviceMoves?: number
   /** The instruction files `folder` has changed and not committed, which a Fin's worktree made from it lacks (`instructionEdits`). */
   instructionEdits?(folder: string): Promise<InstructionEdits | undefined>
-  /** The most access a Fin started here from another device may have (`PLACED_CEILING` without it). */
+  /**
+   * The most access a Fin started here from another device may have: without it, `PLACED_CEILING` on a device, and its
+   * lead's on a cloud machine, which the account made for that Fin alone.
+   */
   placedCeiling?(): AccessTier
+  /**
+   * On a device: what the account's runs say binds the tree of a placed Fin's lead, by where the lead runs and its
+   * Thread there (`@mako/protocol/device-runs`'s `ApiRunBoundAsk`); null where no run has it; undefined from a gateway
+   * that can't say (the start's own binding then holds, at this device's ceiling). Throws where the account can't be
+   * read. A start that brings an API run's binding is held to this answer, never to the binding it brought.
+   */
+  apiRunBound?(lead: { device: string; thread: string }): Promise<{ bound: ApiRunBound; access: AccessTier } | null | undefined>
   /** What bounds the cloud's Fins (the person's plan and spend ceiling), once Fins start there; nothing without it. */
   cloudLimits?(): CloudFinLimits
   /**
@@ -719,10 +729,13 @@ interface Apex {
 }
 
 /**
- * The most access a Fin started from another device runs at here: the person's decision of 2026-11-06 (B2, "Auto
+ * The most access a Fin started from another device runs at on a device: the person's decision of 2026-11-06 (B2, "Auto
  * edits, Full by choice"). Full by choice comes with the per-device ceiling's Settings, a later slice, which replaces
- * this constant; until then no placed Fin runs on full here, so an Apex on another device never grants a Fin's
- * approvals here: the person does, in the Fin's own Thread.
+ * this constant; until then no placed Fin of the person's own Threads runs on full on a device, so an Apex on another
+ * device never grants a Fin's approvals there: the person does, in the Fin's own Thread. Two Fins are not held to it
+ * (decided 2026-12-08): one on a cloud machine the account made for it alone, which nothing else of the person's shares,
+ * runs at its lead's access; and an API run's, on a device that accepts API runs, at the run's own access as the
+ * account says it (`AgentsDeps.apiRunBound`), at most its lead's.
  */
 export const PLACED_CEILING: AccessTier = "auto"
 
@@ -1049,6 +1062,11 @@ export class Agents implements AgentOperations, ConversationChildren {
    * call: only these resolve their Fins by their Apex's Thread and Session alone, whatever device the Fin's edge names.
    */
   private readonly relayedCallers = new WeakSet<ApexCaller>()
+  /**
+   * A placed start's lead of an API run's tree, at the run's own access as the account says it (`checkedBound`): it
+   * places its Fin at that access, in place of this device's ceiling for the person's own leads.
+   */
+  private readonly boundCallers = new WeakMap<ApexCaller, AccessTier>()
   /** By child: records of a moved Apex's Fins that came with it, waiting for its Thread to be in this store (`adoptTree`). */
   private readonly treeArriving = new Map<string, ThreadParent>()
   /** Mail this host's Apexes send other hosts' Apexes, kept until the account answers each (`ApexMailOutbox`). */
@@ -5451,16 +5469,27 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (store.startCancelled(input.op)) return this.refuse(input.op, "conflict", stopped)
     // A Fin of an API run's tree: this device must accept API runs, and its lead's Thread is kept bound here before the
     // Fin starts, so the Fin and every Fin under it go only where the run's key allows.
+    let ceiling = this.placedCeiling()
+    let runAccess: { key: string } | undefined
     if (input.bound !== undefined) {
-      const bound = ApiRunBoundSchema.safeParse(input.bound).data
-      if (!bound) return this.refuse(input.op, "conflict", "The API run's binding that came with this start can't be read, so it doesn't start here.")
+      const claimed = ApiRunBoundSchema.safeParse(input.bound).data
+      if (!claimed) return this.refuse(input.op, "conflict", "The API run's binding that came with this start can't be read, so it doesn't start here.")
+      const checked = await this.checkedBound(input.parent, claimed)
+      if ("refused" in checked) return this.refuse(input.op, "place-unavailable", `${checked.refused}, so a ${FIN_WORD} of the API run (key "${claimed.name}") doesn't start here.`)
+      const bound = checked.bound
       const here = await this.apiRunRefusedHere(bound)
       if (here) return this.refuse(input.op, "place-unavailable", `${capitalized(here)}, so a ${FIN_WORD} of the API run (key "${bound.name}") doesn't start here.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""}`)
       store.keepApiRun(input.parent.thread, bound)
+      // The run's own access, as the account says it, in place of this device's ceiling for the person's own Fins.
+      if (checked.access) {
+        ceiling = checked.access
+        runAccess = { key: bound.name }
+        // Its lead places it at that access: `admitOnce` resolves the lead again (`apexAway`).
+        this.boundCallers.set(caller, checked.access)
+      }
     }
     const asked = childAccess(input.parent.access, input.access)
     if (!asked) return this.refuse(input.op, "access", `A ${FIN_WORD} runs at most at its lead's access: its lead is on ${input.parent.access}, so ${input.access} is refused.`)
-    const ceiling = this.deps.placedCeiling?.() ?? PLACED_CEILING
     const access = childAccess(ceiling, asked) ?? ceiling
     let folder = input.workspace.folder
     if (source) {
@@ -5501,7 +5530,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const edge = started.child ? store.edges().of(started.child) : undefined
     if (!edge) return { refused: "budget", why: started.why ?? "This device has no room for it now." }
     if (edge.source?.sha256 !== source?.sha256) return this.refuse(input.op, "conflict", "That placement already has a different source.")
-    const lowered = access !== asked ? `It runs on ${access} here: this device holds ${FIN_WORD}s started from other devices to ${ceiling}.` : undefined
+    const lowered = access === asked ? undefined : runAccess ? `It runs on ${access} here: the API run (key "${runAccess.key}") runs at ${ceiling}.` : `It runs on ${access} here: this device holds ${FIN_WORD}s started from other devices to ${ceiling}.`
     return this.placedAnswer(edge, started.deduped === true, [lowered, started.note].filter(Boolean).join(" "))
   }
 
@@ -8790,7 +8819,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const relayed = this.relayedCallers.has(caller)
     if (!thread.success || !session.success || (!relayed && !z.string().uuid().safeParse(caller.device).success))
       return { refused: "no-parent", why: `A lead on another device names its device, Thread and Session by their IDs.` }
-    const ceiling = this.deps.placedCeiling?.() ?? PLACED_CEILING
+    const ceiling = this.boundCallers.get(caller) ?? this.placedCeiling()
     if (!relayed) this.places?.heard(caller.device)
     return {
       session: session.data,
@@ -9309,6 +9338,33 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (target.kind === "cloud") return apiRunUnreachable(bound, { kind: "cloud" })
     const device = (await this.deps.away?.devices().catch(() => undefined))?.find((each) => each.id === target.device)
     return apiRunUnreachable(bound, { kind: "device", id: target.device, name: target.name, ...(device?.apiRuns !== undefined && { apiRuns: device.apiRuns }) })
+  }
+
+  /**
+   * The most access a Fin started here from elsewhere may have: on a cloud machine (whose calls for its Fins the account
+   * relays), its lead's, for the account made the machine for that Fin alone; on a device, its ceiling (`PLACED_CEILING`).
+   */
+  private placedCeiling(): AccessTier {
+    return this.deps.placedCeiling?.() ?? (this.places?.relays() ? "full" : PLACED_CEILING)
+  }
+
+  /**
+   * The binding a placed Fin's start brought, as this host holds it to: on a device, what the account's runs say binds
+   * its lead's tree, with the run's own access, whatever the start claimed; elsewhere (a cloud machine, which only the
+   * account reaches), the binding as it came, with no access of its own. A clause where it can't be held to one.
+   */
+  private async checkedBound(lead: { device: string; thread: string }, claimed: ApiRunBound): Promise<{ bound: ApiRunBound; access?: AccessTier } | { refused: string }> {
+    if (!this.deps.apiRunBound) return { bound: claimed }
+    let held: { bound: ApiRunBound; access: AccessTier } | null | undefined
+    try {
+      held = await this.deps.apiRunBound({ device: lead.device, thread: lead.thread })
+    } catch (error) {
+      hostWarn("agents", "a placed Fin's API run binding couldn't be checked with the account", { error: errorMessage({ error }) })
+      return { refused: "This device couldn't check the API run with the account" }
+    }
+    if (held === null) return { refused: "The account has no API run with that lead" }
+    // A gateway from before the check raises nothing: the binding as it came, at this device's ceiling.
+    return held ?? { bound: claimed }
   }
 
   /** Why this device takes no Fin of `bound`'s tree, as a clause; undefined where it does, or where this host isn't a device. */

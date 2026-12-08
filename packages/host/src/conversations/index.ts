@@ -347,7 +347,7 @@ export interface ConversationsDeps {
    * The Mako account this host is signed in to, through which it reaches the person's other devices: with it a Fin can
    * be placed on one, and one placed here reports to its Apex's device. Without it Fins start here only.
    */
-  account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
+  account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
   /** The person's Apexes the account lists, every device's and the cloud's, as an Apex reaches them by mail (`AccountApex`). */
   accountApexes?(): readonly AccountApex[]
   /** That list read again where it's read over the network (a cloud machine's, `MachinePeers`), before a send or a list needs it. */
@@ -760,6 +760,14 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           const [devices, self] = await Promise.all([away.devices(), away.self()])
           const own = devices.find((device) => device.id === self)
           return own && { id: own.id, name: own.name, ...(own.apiRuns !== undefined && { apiRuns: own.apiRuns }) }
+        },
+        // What the account's runs say binds a placed Fin's lead's tree: a device holds a start to this, not to its word.
+        apiRunBound: async (lead) => {
+          const answer = await deps.account?.()?.apiRunBound?.(lead)
+          if (answer === undefined) throw new Error("This device isn't signed in to Mako.")
+          // A gateway from before the check: the start's own binding, at this device's ceiling.
+          if (answer === "unserved") return undefined
+          return answer.bound ? { bound: answer.bound, access: answer.access } : null
         },
       }),
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),

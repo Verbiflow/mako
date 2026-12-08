@@ -73,6 +73,12 @@ interface Account {
   sent: { channel: string; args: readonly Json[] }[]
   /** The devices whose person turned on Accept API runs, by ID, as the account lists them. */
   apiRuns: Set<string>
+  /** The account's API runs, by their lead's Thread: what binds each tree, and the run's own access. */
+  runs: Map<string, { bound: { key: string; name: string; places: string[] }; access: AccessTier }>
+  /** The account can't be read for its runs. */
+  runsDown?: boolean
+  /** A gateway from before the account kept its runs' bindings for devices to check. */
+  runsUnserved?: boolean
 }
 
 function linkOf(account: Account, self: string): PlaceLink {
@@ -139,10 +145,15 @@ async function device(account: Account, name: string, script: Script, options: P
 }
 
 function account(): Account {
-  return { gateway: createFakeGateway(), devices: [], lose: new Set(), drop: new Set(), delay: new Map(), held: new Set(), sent: [], apiRuns: new Set() }
+  return { gateway: createFakeGateway(), devices: [], lose: new Set(), drop: new Set(), delay: new Map(), held: new Set(), sent: [], apiRuns: new Set(), runs: new Map() }
 }
 
 function started(answer: AgentsStartResult): AgentsStarted {
+  assert.ok(!("refused" in answer), JSON.stringify(answer))
+  return answer
+}
+
+function placedOk(answer: AgentsPlaced | AgentRefused): AgentsPlaced {
   assert.ok(!("refused" in answer), JSON.stringify(answer))
   return answer
 }
@@ -1098,14 +1109,21 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   const cloud = account()
   const mac = await device(cloud, "MacBook", () => "Noted.", { finLimit: () => 0 })
   const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
-  const mini = await device(cloud, "Mini", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { apiRunHere: async () => ({ id: mini.id, name: "Mini", apiRuns: cloud.apiRuns.has(mini.id) }) })
-  const spare = await device(cloud, "Spare", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { apiRunHere: async () => ({ id: spare.id, name: "Spare", apiRuns: cloud.apiRuns.has(spare.id) }) })
+  // The account's own word on a lead's tree, by its Thread, as each device checks a start's binding with it.
+  const apiRunBound = async (lead: { device: string; thread: string }) => {
+    if (cloud.runsDown) throw new Error("fetch failed")
+    if (cloud.runsUnserved) return undefined
+    return lead.device === mac.id ? cloud.runs.get(lead.thread) ?? null : null
+  }
+  const mini = await device(cloud, "Mini", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { apiRunHere: async () => ({ id: mini.id, name: "Mini", apiRuns: cloud.apiRuns.has(mini.id) }), apiRunBound })
+  const spare = await device(cloud, "Spare", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { apiRunHere: async () => ({ id: spare.id, name: "Spare", apiRuns: cloud.apiRuns.has(spare.id) }), apiRunBound })
   try {
     cloud.apiRuns.add(mini.id).add(spare.id)
     const apex = await mac.world.apex("codex", "full")
     const thread = mac.world.store.journalPlacement(apex.conversation)!.thread
     const bound = { key: "key-1", name: "CI", places: [`device:${studio.id}`, `device:${mini.id}`] }
     mac.world.store.keepApiRun(thread, bound)
+    cloud.runs.set(thread, { bound, access: "full" })
     mac.world.store.keepApiRun(thread, { key: "key-2", name: "other", places: ["cloud"] })
     assert.deepEqual(mac.world.store.apiRun(thread), bound, "a Thread's binding is kept once: a second never widens it")
     const ask = (place: string | undefined, key: string) => mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: key, clientKey: key, cwd: mac.world.root, ...(place && { place }) })
@@ -1128,6 +1146,31 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     assert.equal(mini.world.store.apiRun(fin.child!), undefined, "and the Fin is bound through its lead")
     const carried = cloud.sent.find((call) => call.channel === "mako:agents-place")
     assert.deepEqual(PlacementBoundSchema.parse(carried?.args[0]).bound, bound, "the start carried the binding")
+    assert.equal(there.asked.access, "full", "an API run's Fin on a device that accepts API runs runs at the run's own access, full, not the device's ceiling")
+    assert.equal(there.remote?.access, "full", "and its lead answers for it at that access, its approvals among it")
+
+    // Mini holds a start to what the account says of the lead's tree, never to what the start claims.
+    const placeOnMini = (key: string, claimed: typeof bound) => mini.world.agents.place({ version: ORCHESTRATION_VERSION, op: `start:${there.parentSession}:${key}`, clientKey: key, parent: { device: mac.id, thread, session: there.parentSession, access: "full" }, brief: { objective: "Fix the header." }, name: key, harness: "codex", access: "full", workspace: { remote: REMOTE }, bound: claimed })
+    cloud.runs.set(thread, { bound, access: "edits" })
+    const edits = placedOk(await placeOnMini("edits", bound))
+    assert.equal(mini.world.store.edges().of(edits.child!)?.asked.access, "edits", "a run the account says is on edits runs its Fin at edits, though its lead claims full")
+    assert.match(edits.note ?? "", /runs on edits here: the API run \(key "CI"\) runs at edits/, edits.note)
+    cloud.runs.set(thread, { bound, access: "full" })
+    const widened = { ...bound, places: [...bound.places, `device:${spare.id}`] }
+    const spareClaimed = refused(await spare.world.agents.place({ version: ORCHESTRATION_VERSION, op: `start:${there.parentSession}:widened`, clientKey: "widened", parent: { device: mac.id, thread, session: there.parentSession, access: "full" }, brief: { objective: "Fix the footer." }, name: "widened", harness: "codex", access: "full", workspace: { remote: REMOTE }, bound: widened }))
+    assert.match(spareClaimed.why, /This device isn't one the API run's key names/, "a start that claims a key naming Spare is held to the account's binding, which doesn't")
+    const unknown = refused(await mini.world.agents.place({ version: ORCHESTRATION_VERSION, op: `start:${there.parentSession}:unknown`, clientKey: "unknown", parent: { device: mac.id, thread: randomUUID(), session: there.parentSession, access: "full" }, brief: { objective: "Fix it." }, name: "unknown", harness: "codex", access: "full", workspace: { remote: REMOTE }, bound }))
+    assert.equal(unknown.refused, "place-unavailable", unknown.why)
+    assert.match(unknown.why, /The account has no API run with that lead/, "a binding the account doesn't know starts nothing")
+    cloud.runsDown = true
+    const unread = refused(await placeOnMini("unread", bound))
+    assert.match(unread.why, /couldn't check the API run with the account/, "nor does one it can't check")
+    cloud.runsDown = false
+    // A gateway from before the check: the start's binding holds, at the device's ceiling, as before.
+    cloud.runsUnserved = true
+    const older = placedOk(await placeOnMini("older", bound))
+    assert.equal(mini.world.store.edges().of(older.child!)?.asked.access, "auto", "an account that can't say raises nothing")
+    cloud.runsUnserved = false
 
     // Mini stops accepting API runs: the next start there is refused, by the account's list and by Mini itself.
     cloud.apiRuns.delete(mini.id)
