@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.5"
+    "version": "2.4.6"
   },
   "about": "Start one subagent to run `echo marker-9` in the shell and report what it printed. Don't run it yourself; answer with what it reports. A subagent that runs a command and reports back: a harness that asks the person for its subagents' calls forwards them on the parent's session.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_db27f8eb2ffefZqJay3vUGsAvN",
+      "path": ".local/share/opencode/opencode.db#v2:ses_da915b0e8ffeNKlJcCPIATHQ2O",
       "known": []
     }
   ]

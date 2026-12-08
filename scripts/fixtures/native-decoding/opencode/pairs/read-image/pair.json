@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.5"
+    "version": "2.4.6"
   },
   "about": "Open swatch.png with your file read tool and tell me its colour. Don't run commands. A file read whose result is an image, then the answer.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_db27fb69bffey004N2IV4Eyv94",
+      "path": ".local/share/opencode/opencode.db#v2:ses_da915d29bffep1yeH6R0KXBT5N",
       "known": []
     }
   ]

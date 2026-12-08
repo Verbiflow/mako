@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.5"
+    "version": "2.4.6"
   },
   "about": "What do the notes in notes.md say? Reasoning, text, a file read, then the answer.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_db2813dabffejzUJ2a2jJvZ5Kd",
+      "path": ".local/share/opencode/opencode.db#v2:ses_da9175087ffev0q3BwUqgedCoY",
       "known": []
     }
   ]

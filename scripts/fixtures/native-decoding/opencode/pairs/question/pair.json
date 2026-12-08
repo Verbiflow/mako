@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.5"
+    "version": "2.4.6"
   },
   "about": "Ask me with your question tool, once, whether the release should ship on Friday or Monday, then tell me what I picked. Don't run commands. A question with two options, answered with the first, then the answer.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_db2811231ffehoOd4GM0J6ZGea",
+      "path": ".local/share/opencode/opencode.db#v2:ses_da9172d89ffe94usdx3kFaA0iG",
       "known": []
     }
   ]
