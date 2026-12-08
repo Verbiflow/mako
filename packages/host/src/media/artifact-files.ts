@@ -91,6 +91,8 @@ export async function turnWrites(entries: readonly Entry[], startedAt: number): 
   // The clock a turn's start was read on and the disk's can differ by a moment.
   const since = startedAt - 2_000
   for (const path of new Set(named)) {
+    // Git's own files are the repository's, never an output (`>> .git/info/exclude`).
+    if (path.split("/").includes(".git")) continue
     const info = await lstat(path).catch(() => undefined)
     if (!info || info.isSymbolicLink() || !(info.isFile() || info.isDirectory())) continue
     if (info.isDirectory() && !keepableFolder(path)) continue
