@@ -1,5 +1,5 @@
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
-import { API_RUN_BOUND_PATH, API_RUN_LOG_GENERATION, ApiRunBoundAnswerSchema, ApiRunBoundAskSchema, type ApiRunBoundAnswer, type ApiRunBoundAsk } from "@mako/protocol/device-runs"
+import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRunBoundAnswerSchema, ApiRunBoundAskSchema, ApiRunHandedAnswerSchema, ApiRunHandedSchema, type ApiRunBoundAnswer, type ApiRunBoundAsk, type ApiRunHanded, type ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
@@ -1957,6 +1957,16 @@ export class CloudAccounts {
   async apiRunBound(ask: ApiRunBoundAsk): Promise<ApiRunBoundAnswer | "unserved"> {
     const response = await this.#call("api-runs.bound", "POST", API_RUN_BOUND_PATH, ApiRunBoundAskSchema.parse(ask), false, [404])
     return response.status === 404 ? "unserved" : ApiRunBoundAnswerSchema.parse(await response.json())
+  }
+
+  /**
+   * A Thread of an API run's tree sent work to an Apex on this device (`API_RUN_HANDED_PATH`), mail the account never
+   * carried: so that message's answering turn's Fins placed elsewhere are held to the run's key. `unserved` from a
+   * gateway that keeps no API runs.
+   */
+  async apiRunHanded(handed: ApiRunHanded): Promise<ApiRunHandedAnswer | "unserved"> {
+    const response = await this.#call("api-runs.handed", "POST", API_RUN_HANDED_PATH, ApiRunHandedSchema.parse(handed), false, [404])
+    return response.status === 404 ? "unserved" : ApiRunHandedAnswerSchema.parse(await response.json())
   }
 
   /** This Mac's device in the account, while it's signed in. */

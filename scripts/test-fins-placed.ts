@@ -1,4 +1,5 @@
 import { ApexMailSchema } from "@mako/protocol/apex-mail"
+import type { ApiRunBound } from "@mako/protocol/device-runs"
 import type { AccountApex, MailAccount } from "@mako/host/conversations/apex-mail"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -1121,13 +1122,25 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   const posted: string[] = []
   const mail: MailAccount = { open: () => true, account: () => "33333333-3333-4333-8333-333333333333", post: async (body) => (posted.push(body), { kind: "answered", answer: { admitted: true, seq: posted.length } }) }
   const ops: AccountApex = { session: "11111111-1111-4111-8111-111111111111", thread: "22222222-2222-4222-8222-222222222222", name: "Ops", description: "Deploys.", place: { kind: "cloud" } }
-  const mac = await device(cloud, "MacBook", async (turn) => (turn.text.includes("HOLD-TURN") ? (await held, "Done.") : "Noted."), { finLimit: () => macRoom.slots, apiRunHere: async () => ({ id: mac.id, name: "MacBook", apiRuns: macAccepts.on }), mail, accountApexes: () => [ops] })
+  const handedTo = new Map<string, { bound: ApiRunBound; access: AccessTier }>()
+  const apiRunHanded = async (handed: { sender: string; apex: string; mail: string; key: string }) => {
+    const run = cloud.runs.get(handed.sender)
+    if (!run || run.bound.key !== handed.key) return "The sender is in no run of that key on this device."
+    handedTo.set(`${handed.apex}:${handed.mail}`, run)
+    return undefined
+  }
+  const mac = await device(cloud, "MacBook", async (turn) => (turn.text.includes("HOLD-TURN") ? (await held, "Done.") : "Noted."), { finLimit: () => macRoom.slots, apiRunHere: async () => ({ id: mac.id, name: "MacBook", apiRuns: macAccepts.on }), mail, accountApexes: () => [ops], apiRunHanded })
   const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
   // The account's own word on a lead's tree, by its Thread, as each device checks a start's binding with it.
-  const apiRunBound = async (lead: { device: string; thread: string }) => {
+  // A lead outside any run whose turn answers work a run handed it names the run's key and that message: the account
+  // answers with the run its host registered the message from, when that sender is the run's on that device.
+  const apiRunBound = async (lead: { device: string; thread: string; handed?: { key: string; mail: string } }) => {
     if (cloud.runsDown) throw new Error("fetch failed")
     if (cloud.runsUnserved) return undefined
-    return lead.device === mac.id ? cloud.runs.get(lead.thread) ?? null : null
+    if (lead.device !== mac.id) return null
+    if (!lead.handed) return cloud.runs.get(lead.thread) ?? null
+    const tie = handedTo.get(`${lead.thread}:${lead.handed.mail}`)
+    return tie && tie.bound.key === lead.handed.key ? { bound: { ...tie.bound, handed: lead.handed.mail }, access: tie.access } : null
   }
   const mini = await device(cloud, "Mini", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { apiRunHere: async () => ({ id: mini.id, name: "Mini", apiRuns: cloud.apiRuns.has(mini.id) }), apiRunBound })
   const spare = await device(cloud, "Spare", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { apiRunHere: async () => ({ id: spare.id, name: "Spare", apiRuns: cloud.apiRuns.has(spare.id) }), apiRunBound })
@@ -1218,6 +1231,7 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     const runApex = await mac.world.apex("codex", "full", undefined, "run apex 2")
     const runThread = mac.world.store.journalPlacement(runApex.conversation)!.thread
     mac.world.store.keepApiRun(runThread, bothKey)
+    cloud.runs.set(runThread, { bound: bothKey, access: "full" })
     const mailOff = refused(await mac.world.agents.send(runApex.caller, { to: `thread:${ownThread}`, text: "Start a Fin on Spare for me.", clientKey: "off" }))
     assert.equal(mailOff.refused, "place-unavailable", mailOff.why)
     assert.match(mailOff.why, /runs on this device, and this device doesn't accept API runs.*Settings › Devices.*Nothing was sent/, mailOff.why)
@@ -1226,7 +1240,10 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     const mail = await mac.world.agents.send(runApex.caller, { to: `thread:${ownThread}`, text: "Start a Fin on Spare for me. HOLD-TURN", clientKey: "on" })
     assert.ok(!("refused" in mail), JSON.stringify(mail))
     assert.ok("request" in mail)
-    assert.deepEqual(mac.world.store.apexMessage(mail.request)?.bound, bothKey, "the message carries the run's binding")
+    const handedMail = mac.world.store.apexMessage(mail.request)
+    assert.deepEqual(handedMail?.bound, bothKey, "the message carries the run's binding")
+    const mailId = handedMail?.mail?.id ?? ""
+    assert.ok(handedTo.has(`${ownThread}:${mailId}`), "the host told the account of the handoff, by its message")
     // The turn that answers it is held to the key: Spare isn't named, and a start Mako places goes only where it is.
     await until("the person's Apex answers the run", () => mac.world.live.held(own.conversation)?.requests.some((request) => request.id === mail.request && request.status === "dispatching") === true)
     const escape = refused(await mac.world.agents.start(own.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "escape", clientKey: "escape", cwd: mac.world.root, place: "device:Spare" }))
@@ -1236,13 +1253,16 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     macRoom.slots = 1
     const handed = started(await mac.world.agents.start(own.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "handed", clientKey: "handed", cwd: mac.world.root }))
     assert.equal(handed.placedBecause, undefined, JSON.stringify(handed))
-    assert.deepEqual(mac.world.store.apiRun(handed.child!), bothKey, "the work it handed on is bound to the run's key")
+    assert.deepEqual(mac.world.store.apiRun(handed.child!), { ...bothKey, handed: mailId }, "the work it handed on is bound to the run's key, by the message it came in")
     macRoom.slots = 0
-    // One it places on another device is refused there: that device asks the account what binds its lead, and the
-    // account's runs don't hold the person's Apex. Nothing starts free of the key.
+    // One it places on another device that accepts API runs runs there, bound: that device asks the account by the run's
+    // key and the message, and the account answers with the run the host registered it from, at the run's access.
     cloud.apiRuns.add(mini.id)
-    const elsewhere = refused(await mac.world.agents.start(own.caller, { brief: { objective: "Fix the header." }, harness: "codex", name: "elsewhere", clientKey: "elsewhere", cwd: mac.world.root, place: "device:Mini" }))
-    assert.match(elsewhere.why, /The account has no API run with that lead/, elsewhere.why)
+    const elsewhere = started(await mac.world.agents.start(own.caller, { brief: { objective: "Fix the header." }, harness: "codex", name: "elsewhere", clientKey: "elsewhere", cwd: mac.world.root, place: "device:Mini" }))
+    assert.deepEqual(mini.world.store.apiRun(elsewhere.child!), { ...bothKey, handed: mailId }, "bound to the run's key on Mini, as the account says")
+    // The account vouches for that message's turn alone: not another message, and not a sender in no run of the key.
+    assert.equal(await apiRunBound({ device: mac.id, thread: ownThread, handed: { key: bothKey.key, mail: "another-message" } }), null)
+    assert.equal(await apiRunHanded({ sender: ownThread, apex: runThread, mail: "forged", key: bothKey.key }), "The sender is in no run of that key on this device.")
     // Mail to an Apex in the cloud: a key that doesn't name the cloud is refused with nothing posted; the person's own
     // Apex's mail carries no binding, so an account from before `Mail.bound` takes it as ever; a key that names the cloud
     // sends it with the binding.
@@ -1260,6 +1280,9 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     await until("the answering turn ends", () => !mac.world.live.held(own.conversation)?.requests.some((request) => request.status === "dispatching"))
     const after = await mac.world.agents.start(own.caller, { brief: { objective: "Fix it." }, harness: "codex", name: "after", clientKey: "after", cwd: mac.world.root, place: "device:Spare" })
     assert.ok(!("refused" in after), JSON.stringify(after))
+    // Its next turn, right after the handoff on the same device, is the person's: a Fin it places is free of the key.
+    const ownNext = started(await mac.world.agents.start(own.caller, { brief: { objective: "Tidy it." }, harness: "codex", name: "own-next", clientKey: "own-next", cwd: mac.world.root, place: "device:Mini" }))
+    assert.equal(mini.world.store.apiRun(ownNext.child!), undefined, "the person's own turn after the handoff isn't bound")
     const before = posted.length
     assert.ok(!("refused" in (await mac.world.agents.send(own.caller, { to: "apex:Ops", text: "Deploy it.", clientKey: "ops-own" }))))
     assert.equal(posted.length, before + 1)

@@ -275,6 +275,8 @@ export interface WorldOptions {
   apiRunHere?: AgentsDeps["apiRunHere"]
   /** What the account's runs say binds a placed Fin's lead's tree (`AgentsDeps.apiRunBound`). */
   apiRunBound?: AgentsDeps["apiRunBound"]
+  /** Tells the account of a same-device handoff from an API run's tree (`AgentsDeps.apiRunHanded`). */
+  apiRunHanded?: AgentsDeps["apiRunHanded"]
   /** On a cloud machine: where a Fin's notices go, the account (`AgentsDeps.post`); without it they go to its Apex's device. */
   post?: AgentsDeps["post"]
   /** On a device: the account, for its trees (`AgentsDeps.tree`); without it every notice goes from device to device. */
@@ -512,6 +514,7 @@ export class AgentsWorld {
       ...(this.options.away && { away: this.options.away }),
       ...(this.options.apiRunHere && { apiRunHere: this.options.apiRunHere }),
       ...(this.options.apiRunBound && { apiRunBound: this.options.apiRunBound }),
+      ...(this.options.apiRunHanded && { apiRunHanded: this.options.apiRunHanded }),
       ...(this.options.post && { post: this.options.post }),
       ...(this.options.tree && { tree: this.options.tree }),
       ...(this.options.mail && { mail: this.options.mail }),

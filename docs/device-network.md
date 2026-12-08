@@ -370,7 +370,12 @@ make an Apex, run an automation. Whatever it starts, moves, hands or sends lands
 device only while that device accepts API runs; anywhere else is refused with why and the one fix: add the place to the
 key, or turn on Accept API runs for the device. That work carries the binding: a placed Fin, a moved Thread (in its
 carry), a new Apex, a handed Fin, and the turn of another Apex that answers the run's message, whose starts are held to
-the key. The person's own moves of the run's Threads aren't held, and the binding goes with them too.
+the key. That turn's binding is marked `handed` with the message it answers: a device asked to start one of its Fins
+asks the account by the run's key and that message (`ApiRunBoundAsk.handed`). The account answers only for a message it
+tied to the run: mail between devices it admitted from the run's tree (stamping `Mail.bound` itself, never trusting the
+sender's), or mail on one device that the host registered (`API_RUN_HANDED_PATH`), which the account takes only from a
+sender in that run's tree on that device under a live key. The Apex's other turns stay the person's own. The person's own moves of the run's Threads aren't held, and
+the binding goes with them too.
 
 A run on a device streams and reports exactly as a cloud run does: a caller can't tell where it ran from its events. A
 cloud run's events are its Thread's log in the account, which its machine's host fills with every live batch over the

@@ -1153,6 +1153,7 @@ const inputs = {
             key: z.string(),
             name: z.string(),
             places: z.array(z.string()),
+            handed: z.string().optional(),
           })
           .optional(),
       }),
@@ -3647,6 +3648,7 @@ const inputs = {
             key: z.string(),
             name: z.string(),
             places: z.array(z.string()),
+            handed: z.string().optional(),
           })
           .optional(),
       }),

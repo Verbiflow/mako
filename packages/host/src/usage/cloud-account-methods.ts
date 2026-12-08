@@ -9,7 +9,7 @@ import type { AutomationCloudApi } from "../workspaces/index.js"
 import type { CloudFinAnswer, CloudFinPlace, CloudFinPlaced, CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
 import type { SourceProjectCommand, SourceProjectReceipt } from "@mako/protocol/source-project"
 import type { TreeEdgeAnswer, TreeEdgeAsk, TreeNoticeAnswer } from "@mako/protocol/tree-notices"
-import type { ApiRunBoundAnswer, ApiRunBoundAsk } from "@mako/protocol/device-runs"
+import type { ApiRunBoundAnswer, ApiRunBoundAsk, ApiRunHanded, ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import type { ApexMailAnswer } from "@mako/protocol/apex-mail"
 import type { JsonValue } from "../contracts/json.js"
 import type { Advertisement, ClientSessionOverSockets, Payload } from "@mako/protocol"
@@ -281,6 +281,8 @@ export interface CloudAccount {
   treeEdge?(ask: TreeEdgeAsk): Promise<TreeEdgeAnswer | "unserved">
   /** What the account's runs say binds a Fin's lead's tree (`CloudAccounts.apiRunBound`); `unserved` from a gateway that keeps none. */
   apiRunBound?(ask: ApiRunBoundAsk): Promise<ApiRunBoundAnswer | "unserved">
+  /** A same-device handoff from an API run's tree (`CloudAccounts.apiRunHanded`); `unserved` from a gateway that keeps none. */
+  apiRunHanded?(handed: ApiRunHanded): Promise<ApiRunHandedAnswer | "unserved">
   /** The person's access choices as the account keeps them, or null from a cloud that doesn't keep them yet. */
   accessChoices?(): Promise<AccessChoicesAnswer | null>
   /** Makes `choices` the account's (with `fill`, only where it has none); all of them after, or null as above. */
@@ -793,6 +795,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     postTreeNotice: (notice) => cloud.postTreeNotice(notice),
     treeEdge: (ask) => cloud.treeEdge(ask),
     apiRunBound: (ask) => cloud.apiRunBound(ask),
+    apiRunHanded: (handed) => cloud.apiRunHanded(handed),
     holdsApexMail: () => cloud.holdsApexMail(),
     carriesTree: () => cloud.carriesTree(),
     postApexMail: (mail) => cloud.postApexMail(mail),
