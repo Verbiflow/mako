@@ -1,5 +1,4 @@
 import type { DeviceCallAuth } from "@mako/protocol/device-trust"
-import { CloudThreadIdSchema } from "@mako/protocol/apex-cloud"
 import type { JsonValue } from "./json.js"
 import { ReportActionTargetSchema } from "./report-actions.js"
 import { z } from "zod"
@@ -94,7 +93,7 @@ export type PlacedRules = z.infer<typeof PlacedRulesSchema>
  * cloud that started it there is its cloud Thread (`t-…`), as the account said, and its notices go through the account.
  */
 export const RemoteParentSchema = z.lazy(() => z.object({
-  device: z.union([z.string().uuid(), CloudThreadIdSchema]),
+  device: z.union([z.string().uuid(), z.string().regex(/^t-[0-9a-f]{16}$/)]),
   conversation: z.string().min(1).max(512).optional(),
   access: z.enum(ACCESS_TIER_NAMES),
   /** The newest of its Apex's messages that reached it, by the count its Apex's device keeps of them (`Placed.epoch`). */
