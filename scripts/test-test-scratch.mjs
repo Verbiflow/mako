@@ -43,7 +43,7 @@ if (process.argv[2]) {
 } else {
   const self = fileURLToPath(import.meta.url)
   const temp = mkdtempSync(join(tmpdir(), "mt-"))
-  const env = { ...process.env, TMPDIR: temp, MAKO_KEEP_TEST_SCRATCH: "" }
+  const env = { ...process.env, TMPDIR: temp, MAKO_KEEP_TEST_SCRATCH: "", MAKO_TEST_EVIDENCE: "" }
   const kept = join(temp, "mako-test-kept")
   const rootOf = (stdout) => /^ROOT (.+)$/m.exec(stdout)?.[1]
   const run = (how, ...rest) => {
@@ -123,6 +123,14 @@ if (process.argv[2]) {
     assert.equal(run("pass").status, 0)
     assert.equal(existsSync(rootOf(said)), true, "a running test's folder is left alone")
     stillRunning.kill("SIGKILL")
+
+    // In CI, what a failed run keeps goes where the job uploads it.
+    const upload = join(temp, "test-evidence")
+    const uploaded = spawnSync(process.execPath, [self, "throw"], { encoding: "utf8", env: { ...env, MAKO_TEST_EVIDENCE: upload } })
+    const uploadedRoot = rootOf(uploaded.stdout)
+    assert.equal(existsSync(join(upload, "kept", uploadedRoot.split("/").at(-1), "shots", "failure.png")), true, "a failed run's pictures are kept under MAKO_TEST_EVIDENCE/kept")
+    assert.equal(existsSync(evidence(uploadedRoot)), false, "and not in the temporary folder")
+    assert.match(uploaded.stderr, new RegExp(`Kept from this failed run: ${upload}`))
 
     const named = join(temp, "from-the-workflow")
     mkdirSync(named)

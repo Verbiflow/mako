@@ -482,6 +482,7 @@
     "prove:antigravity-stall": "node scripts/prove-antigravity-stall.mjs",
     "probe:steer-lands": "tsx --tsconfig tsconfig.app.json scripts/probe-steer-semantics.ts --lands",
     "test:background-work-ui": "node scripts/test-background-work-ui.mjs",
+    "test:ui-failure-evidence": "node scripts/test-ui-failure-evidence.mjs",
     "test:test-scratch": "node scripts/test-test-scratch.mjs && node scripts/test-owned-scratch.mjs && node scripts/test-scratch-callers.mjs",
     "test:ci-downloads": "node scripts/test-ci-downloads.mjs",
     "test:run-suite": "node scripts/test-run-suite.mjs",

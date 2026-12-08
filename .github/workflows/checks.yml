@@ -167,6 +167,7 @@ jobs:
           name: gate-${{ matrix.shard }}-evidence
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
+          retention-days: 7
 
   # The gate's steps and parts that pass only on macOS (`ci-gate.mjs`'s `MAC_STEPS` and `MAC_PARTS`, each with its
   # reason), about two minutes of them, on one Mac.
@@ -202,6 +203,7 @@ jobs:
           name: mac-host-${{ matrix.shard }}-evidence
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
+          retention-days: 7
 
   # The Files view's index (`test-file-index.ts`): the tree a folder at a time, names found as they're typed, text
   # search stopping at a screenful, and a real repository kept current path by path. Then how fast it finds things
@@ -295,6 +297,7 @@ jobs:
           name: update-checks-evidence
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
+          retention-days: 7
 
   # Every npm test script that draws a window (`ci-suites.mjs`, which says where each runs and why): each suite runs
   # however the last went, so one run names all that fail, and none gets a second try. On a pull request that reaches
@@ -350,13 +353,19 @@ jobs:
       - if: always()
         run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
       # What a failed suite kept to say why (a host's logs when it didn't quit, the transcript's frames, the crash dumps
-      # of a renderer or GPU process that crashed: `scripts/lib/test-window.mjs`).
+      # of a renderer or GPU process that crashed: `scripts/lib/test-window.mjs`), the pictures any failed suite took
+      # (`kept/`, `scripts/lib/test-scratch.mjs`), and the job's Vite servers' logs, which say when they optimized their
+      # dependencies again under a running check. A failed suite's page console is in the job's log. Kept a week.
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: suites-${{ matrix.shard }}-evidence
-          path: ${{ runner.temp }}/test-evidence
+          path: |
+            ${{ runner.temp }}/test-evidence
+            ${{ runner.temp }}/ui-vite.log
+            ${{ runner.temp }}/ui-vite-manual.log
           if-no-files-found: ignore
+          retention-days: 7
 
   # A pull request's UI suites that pass on Linux as on a Mac (`ci-suites.mjs`'s `LINUX`), under Xvfb with Electron
   # compositing in software, as the gate's windows do. On main the Mac runs them with the rest.
@@ -407,8 +416,12 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: suites-linux-${{ matrix.shard }}-evidence
-          path: ${{ runner.temp }}/test-evidence
+          path: |
+            ${{ runner.temp }}/test-evidence
+            ${{ runner.temp }}/ui-vite.log
+            ${{ runner.temp }}/ui-vite-manual.log
           if-no-files-found: ignore
+          retention-days: 7
 
   # How soon each device sees what another does and what a streamed token costs on each hop, against the bench's
   # budgets (`bench:sync-latency`): two screenless hosts, a phone and a cloud watcher on the protocol's fake gateway,
