@@ -311,7 +311,9 @@ jobs:
     if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
     runs-on: macos-15
     timeout-minutes: 30
-    # Eighteen Macs for a pull request, each about two minutes of suites; eight on main, which runs them all.
+    # Eighteen Macs for a pull request, each about three and a half minutes of suites as CI measured them
+    # (`ci-suites-times.json`); eight on main, which runs them all. The org's Macs are 50 and peaked at all 50 busy on
+    # 2026-12-08, so a pull request's suites end sooner by evener shards, not more Macs.
     strategy:
       fail-fast: false
       matrix:

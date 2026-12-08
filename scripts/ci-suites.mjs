@@ -24,8 +24,11 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * for a reason of its own: `test:live-refresh`'s page fails as Vite bundles its dependencies again
  * while it loads; `test:terminal-live-ui` timed out waiting for both terminals' output in one run of six.
  *
- * Each suite is `[seconds, script, where]`: its time on a macos-15 runner (CI's runs of 2026-11-20 to 12-05), which
- * sizes the shards, longest first onto the lightest; and where it runs.
+ * Each suite is `[seconds, script, where]`: its time on a macos-15 runner when it was added, and where it runs. The shards
+ * are sized, longest first onto the lightest, by each part's median as CI last measured it on the runner it runs on
+ * (`scripts/ci-suites-times.json`, `--learn`); the seconds here count only for a part with no measurement yet. Sized
+ * by these seconds alone, the estimates had drifted up to three times short (cloud-start-ui 92 s against 42) and the
+ * pull request's two slowest Macs ran 300 s of suites where the rest ran 200 (2026-12-08).
  * - `MAC`: on a Mac, for every pull request that reaches the UI and on main.
  * - `LINUX`: on Linux under Xvfb for a pull request, on a Mac on main: it passed both of two runs there (#1787) and
  *   again in #1792, in about the time a Mac takes. The rest fail there on what a Mac does otherwise (⌘ rather than
@@ -41,6 +44,8 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  *
  *   node scripts/ci-suites.mjs [--linux] [--pr] <shard> <shards>    what CI runs, shards counted from 1
  *   node scripts/ci-suites.mjs [--linux] [--pr] --plan <shards> [--commands]   each shard's parts and estimated seconds
+ *   node scripts/ci-suites.mjs [--linux] --learn < logs    CI jobs' logs in, the times file out with each part's median
+ *       on that runner (Mac's, or Linux's with --linux), from every "passed|FAILED: <part> in <n> s" line read
  */
 const MAC = "mac"
 const LINUX = "linux"
@@ -210,7 +215,7 @@ const QUIET_MS = 5 * 60_000
 const args = process.argv.slice(2)
 const linux = args.includes("--linux")
 const pr = args.includes("--pr")
-const [mode] = args.filter((arg) => !arg.startsWith("--") || arg === "--plan")
+const [mode] = args.filter((arg) => !arg.startsWith("--") || arg === "--plan" || arg === "--learn")
 const numbers = args.filter((arg) => /^\d+$/.test(arg)).map(Number)
 
 /** What this job runs: on a pull request the Mac's or Linux's share, on main every suite on the Mac. */
@@ -283,14 +288,31 @@ function shards(units, count) {
   return load.map(({ seconds, picked }) => ({ seconds, units: picked.sort((a, b) => a - b).map((index) => units[index]) }))
 }
 
+/** Each part's median seconds on CI's Mac and Linux runners (`--learn`), where it was measured. */
+const TIMES_FILE = new URL("./ci-suites-times.json", import.meta.url)
+const MEASURED = JSON.parse(readFileSync(TIMES_FILE, "utf8"))
+/** The runner this job's parts run on: Linux's for `--linux`, a Mac's otherwise (main runs every suite on a Mac). */
+const runner = linux ? "linux" : "mac"
+
+if (mode === "--learn") {
+  const seen = {}
+  for (const [, name, seconds] of readFileSync(0, "utf8").matchAll(/(?:passed|FAILED): (test:.+) in (\d+) s$/gm)) (seen[name] ??= []).push(Number(seconds))
+  const median = (values) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]
+  const learned = { ...MEASURED[runner], ...Object.fromEntries(Object.entries(seen).map(([name, values]) => [name, median(values)])) }
+  const next = { ...MEASURED, [runner]: Object.fromEntries(Object.entries(learned).sort(([a], [b]) => a.localeCompare(b))) }
+  console.log(JSON.stringify(next, null, 2))
+  process.exit(0)
+}
+
 const units = SUITES.filter(([, , place]) => where(place)).flatMap(parts).flatMap(split)
+  .map((unit) => (MEASURED[runner]?.[unit.name] === undefined ? unit : { ...unit, seconds: MEASURED[runner][unit.name] }))
 if (mode === "--plan") {
   shards(units, numbers[0]).forEach(({ seconds, units: picked }, at) => console.log(`shard ${at + 1}: ${seconds} s\n    ${picked.map((unit) => `${unit.seconds} ${unit.name}${args.includes("--commands") ? ` (${unit.command.flat().join(" ")})` : ""}`).join("\n    ")}`))
   process.exit(0)
 }
 const [shard, count] = numbers
 if (!Number.isInteger(shard) || !Number.isInteger(count) || shard < 1 || shard > count) {
-  console.error("Use: node scripts/ci-suites.mjs [--linux] [--pr] <shard> <shards>, or [--linux] [--pr] --plan <shards>")
+  console.error("Use: node scripts/ci-suites.mjs [--linux] [--pr] <shard> <shards>, [--linux] [--pr] --plan <shards>, or [--linux] --learn < logs")
   process.exit(2)
 }
 
