@@ -450,6 +450,8 @@ export interface Dependencies {
   settled?(conversationId: string): void
   /** A turn began: the conversation went to running. */
   turnStarted?(conversationId: string): void
+  /** A steer reached the turn the conversation runs, from `steer.actor` (none: the person's). */
+  steered?(conversationId: string, steer: Pick<LiveRequest, "actor">): void
   /** A turn ended in `cwd`, failed or stopped included. */
   turnEnded?(conversationId: string, cwd: string): void
   /** The attribution journal, which counts what each turn changed (`LiveTurnChanges`); undefined until it opens. */

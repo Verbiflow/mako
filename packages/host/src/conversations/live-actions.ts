@@ -483,6 +483,7 @@ export class LiveActions {
         const id = input.kind === "steer-queued" ? input.queuedRequestId : input.id
         const steered = resident.snapshot.requests.find((request) => request.id === id)
         this.host.dependencies.agents?.()?.inputDelivered?.(resident.snapshot.session.id, { id, text: input.text, ...steered?.actor && { actor: steered.actor } }, "steer")
+        this.host.dependencies.steered?.(resident.snapshot.session.id, { ...steered?.actor && { actor: steered.actor } })
       }
       resident.updates.push({
         kind: "user",

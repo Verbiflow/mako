@@ -86,7 +86,7 @@ import { hostPlatform, nodePlatform, onLinux, onMac, onWindows } from "./base/pl
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { KeepAwakeSettings } from "./contracts/keep-awake.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
-import { conversationNamed, doneEndsAtWork, openThreads, declareThreadMethods, declareUnreadRecordMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, ThreadTitler, type ThreadStore } from "./threads/index.js"
+import { conversationNamed, doneEndsAtWork, turnCarrier, openThreads, declareThreadMethods, declareUnreadRecordMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, ThreadTitler, type ThreadStore } from "./threads/index.js"
 import type { Control, ControlService } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
 import type { JsonObject } from "./contracts/json.js"
@@ -1642,6 +1642,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           late.cloudFollow?.turnEnded(threadId)
           void late.automations?.turnEnded(conversationId)
         },
+        // Work that starts in a Done Thread ends its Done here too, wherever the Thread runs: every place is equal.
+        workStarted: (_conversationId, threadId, carrier) => doneEndsAtWork({ store: threads.store, emit }, threadId, carrier),
         threads: () => threads.store ?? undefined,
         returning: (cloudThread) => late.cloudReturns?.returning(cloudThread),
         keepsNative: (harness, nativeId, folder) => catalog.keepsNative(harness, nativeId, folder),
@@ -1909,8 +1911,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       late.checkpoints?.started(id)
       linkMentionedIssues(id)
       // Work that starts in a Done Thread ends its Done; the message its turn carries says whose work it is.
-      doneEndsAtWork({ store: threads.store, emit }, id, late.conversations?.live.held(id)?.requests)
+      doneEndsAtWork({ store: threads.store, emit }, threads.store?.journalPlacement(id)?.thread, turnCarrier(late.conversations?.live.held(id)?.requests))
     },
+    // So does a steer into a turn running: the person's, or an agent's, is work too.
+    steered: (id, steer) => doneEndsAtWork({ store: threads.store, emit }, threads.store?.journalPlacement(id)?.thread, steer),
     turnEnded: (id, cwd) => {
       // Read again as it ends, for a message the turn's start didn't hold yet; one read before isn't read twice.
       linkMentionedIssues(id)

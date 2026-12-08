@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { DONE_FOLDS_AFTER_MS, ThreadMarkChangeSchema, foldsAsDone, marksNothing } from "@mako/host/contracts/thread-marks"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import { doneEndsAtWork } from "@mako/host/threads/mark-methods"
+import { doneEndsAtWork, turnCarrier } from "@mako/host/threads/mark-methods"
 import { HELD_BY_TABLE, ThreadOperationConflictError, ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 
 /**
@@ -73,38 +73,37 @@ try {
   // message stayed under "1 done" with its spinner going).
   const told: HostEvent[] = []
   const marks = { store: threads, emit: (event: HostEvent) => void told.push(event) }
-  const thirdFacts = journal("claude")
-  const third = threads.registerJournal(thirdFacts, migration)
+  const third = threads.registerJournal(journal("claude"), migration)
   const merge = "https://github.com/acme/web/pull/12"
-  const fromPerson = [{ status: "dispatching", actor: person }] as const
-  const pullNote = [{ status: "dispatching", actor: { kind: "service", name: "pull-watch" } }] as const
+  const fromPerson = { actor: person }
+  const pullNote = { actor: { kind: "service", name: "pull-watch" } } as const
   assert.equal(threads.markPullMerged(third.thread, merge)?.status, "done")
-  doneEndsAtWork(marks, thirdFacts.conversationId, pullNote)
+  doneEndsAtWork(marks, third.thread, pullNote)
   assert.equal(threads.markEntry(third.thread)?.status, "done", "Mako's note of the merge that marked it is news, not new work")
-  doneEndsAtWork(marks, thirdFacts.conversationId, [{ status: "completed", actor: person }, { status: "dispatching", actor: { kind: "service", name: "turn-wait" } }])
+  doneEndsAtWork(marks, third.thread, turnCarrier([{ status: "completed", actor: person }, { status: "dispatching", actor: { kind: "service", name: "turn-wait" } }]))
   assert.equal(threads.markEntry(third.thread)?.status, "done", "nor is a wait that fired")
   assert.equal(told.length, 0)
-  doneEndsAtWork(marks, thirdFacts.conversationId, fromPerson)
+  doneEndsAtWork(marks, third.thread, fromPerson)
   assert.deepEqual(threads.markEntry(third.thread), { thread: third.thread, status: null, statusAt: null, by: null, unreadAt: null }, "the person's message ends a merge's Done: no status, not the one before")
   assert.deepEqual(told, [{ type: "thread-marks", marks: [threads.markEntry(third.thread)] }], "and every window hears it")
   assert.equal(threads.markPullMerged(third.thread, merge), undefined, "the same merge read again doesn't mark it Done again")
   assert.equal(threads.markEntry(third.thread)?.status, null)
-  doneEndsAtWork(marks, thirdFacts.conversationId, fromPerson)
+  doneEndsAtWork(marks, third.thread, fromPerson)
   assert.equal(told.length, 1, "a Thread that isn't Done changes nothing")
   assert.equal(threads.markPullMerged(third.thread, "https://github.com/acme/web/pull/13")?.status, "done", "a new pull request merging marks it Done again")
-  doneEndsAtWork(marks, thirdFacts.conversationId, [{ status: "completed", actor: person }])
+  doneEndsAtWork(marks, third.thread, turnCarrier([{ status: "completed", actor: person }]))
   assert.equal(threads.markEntry(third.thread)?.status, null, "a turn its harness started by itself is work too")
   threads.markPullMerged(third.thread, "https://github.com/acme/web/pull/14")
-  doneEndsAtWork(marks, thirdFacts.conversationId, [{ status: "dispatching", actor: { kind: "agent", session: second.session } }])
+  doneEndsAtWork(marks, third.thread, { actor: { kind: "agent", session: second.session } })
   assert.equal(threads.markEntry(third.thread)?.status, null, "so is an agent's message")
   threads.markThread({ operationId: randomUUID(), thread: third.thread, change: { status: "done" }, actor: person })
-  doneEndsAtWork(marks, thirdFacts.conversationId, fromPerson)
+  doneEndsAtWork(marks, third.thread, fromPerson)
   assert.equal(threads.markEntry(third.thread)?.status, null, "a Done the person set ends at their message: they resumed it")
   threads.markThread({ operationId: randomUUID(), thread: third.thread, change: { status: "done" }, actor: person })
-  doneEndsAtWork(marks, thirdFacts.conversationId, pullNote)
+  doneEndsAtWork(marks, third.thread, pullNote)
   assert.equal(threads.markEntry(third.thread)?.status, null, "and at any turn, Mako's notes included: no merge said it was Done")
   threads.markThread({ operationId: randomUUID(), thread: third.thread, change: { status: "in-review" }, actor: person })
-  doneEndsAtWork(marks, thirdFacts.conversationId, fromPerson)
+  doneEndsAtWork(marks, third.thread, fromPerson)
   assert.equal(threads.markEntry(third.thread)?.status, "in-review", "a status other than Done stays")
   threads.markThread({ operationId: randomUUID(), thread: third.thread, change: { status: null }, actor: person })
 

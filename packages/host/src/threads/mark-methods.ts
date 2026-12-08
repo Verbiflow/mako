@@ -31,27 +31,32 @@ export function declareThreadMarkMethods(methods: MethodTable, input: { store: T
 }
 
 /**
- * A turn began in `conversationId` (`turnStarted`), over its `requests`: work that starts in a Done Thread ends its Done
- * (`ThreadStore.workStarted`), so it reads as at work on every surface (the rail and its "N done", the phone, an Apex's
- * Overview, an issue's Threads) and never sits folded away with its spinner going. Whoever's turn it is: the person's
- * message, typed or queued, an automation's run or the API's continue, another agent's, Fins' news, or one
- * its harness started by itself. The one turn that leaves it is Mako's own note of what happened (`isMakoNote`: the
- * pull request's outcome, a wait that fired) in a Thread that a merge or its issues closing marked Done: that's the same
- * news telling the agent, not new work. A person's Done ends at any turn, as they resumed it.
+ * Work started in Thread `thread`, carried by `carrier` (the message its turn carries, the person's steer, or undefined
+ * for a turn its harness started by itself), wherever it runs: this Mac (`core.ts`'s `turnStarted`), the cloud or
+ * another device (`CloudConversations`, as their batches reach this Mac, once a turn). Work that starts in a Done Thread
+ * ends its Done (`ThreadStore.workStarted`), so it reads as at work on every surface (the rail and its "N done", the
+ * phone, an Apex's Overview, an issue's Threads) and never sits folded away with its spinner going. Whoever's work it
+ * is: the person's message, typed, queued or steered in, an automation's run or the API's continue, another agent's,
+ * Fins' news, or a turn its harness started by itself. The one that leaves it is Mako's own note of what happened
+ * (`isMakoNote`: the pull request's outcome, a wait that fired) in a Thread that a merge or its issues closing marked
+ * Done: that's the same news telling the agent, not new work. A person's Done ends at any turn, as they resumed it.
  *
  * A mark that lands while a turn runs (the pull request merged as the agent lands it) stands: that turn is the work
  * that merged, and the next one ends it. Nothing is filed under "N done" until it's been Done three days
  * (`foldsAsDone`), so no Thread at work is.
  */
-export function doneEndsAtWork(input: { store: ThreadStore | null; emit(event: HostEvent): void }, conversationId: string, requests: readonly Pick<LiveRequest, "status" | "actor">[] | undefined): void {
+export function doneEndsAtWork(input: { store: ThreadStore | null; emit(event: HostEvent): void }, thread: string | undefined, carrier: Pick<LiveRequest, "actor"> | undefined): void {
   const { store, emit } = input
-  if (!store?.writable) return
-  const thread = store.journalPlacement(conversationId)?.thread
-  const mark = thread && store.markEntry(thread)
-  if (!thread || mark?.status !== "done") return
-  // The message its turn carries stays `dispatching` through the turn; a turn its harness started by itself has none.
-  const carrier = requests?.find((request) => request.status === "dispatching")
+  const id = ThreadIdSchema.safeParse(thread)
+  if (!store?.writable || !id.success) return
+  const mark = store.markEntry(id.data)
+  if (mark?.status !== "done") return
   if (mark.by !== "person" && isMakoNote(carrier?.actor)) return
-  const entry = store.workStarted(thread)
+  const entry = store.workStarted(id.data)
   if (entry) emit({ type: "thread-marks", marks: [entry] })
+}
+
+/** The message a running turn carries: it stays `dispatching` through its turn. Undefined for a turn its harness began by itself. */
+export function turnCarrier(requests: readonly Pick<LiveRequest, "status" | "actor">[] | undefined): Pick<LiveRequest, "actor"> | undefined {
+  return requests?.find((request) => request.status === "dispatching")
 }
