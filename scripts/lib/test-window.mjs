@@ -247,12 +247,12 @@ function explainingScriptErrors(contents, execute, kept) {
       // The console's word comes over another channel than the script's answer: give it a moment to come.
       const uncaught = () => kept.lines.findLast((line) => line.at >= began - 50 && line.level === "error" && line.message.startsWith("Uncaught"))
       for (const end = Date.now() + 500; threw && !uncaught() && Date.now() < end; ) await new Promise((done) => setTimeout(done, 25))
-      const stack = threw ? await execute.call(contents, `window.__makoTestErrors?.findLast((each) => each.at >= ${began - 50})?.stack`).catch(() => undefined) : undefined
+      const stack = threw ? await execute.call(contents, `String(window.__makoTestErrors?.findLast((each) => each.at >= ${began - 50})?.stack ?? "")`).catch(() => "") : ""
       const line = uncaught()
       const said = [
         message,
         ...(line ? [`the page threw: ${line.message}${line.where ? ` (${line.where})` : ""}`] : []),
-        ...(typeof stack === "string" ? [`its stack in the page:\n${indent(stack)}`] : []),
+        ...(stack ? [`its stack in the page:\n${indent(String(stack))}`] : []),
         `the script:\n${indent(String(code).trim().slice(0, 600))}${String(code).trim().length > 600 ? " …" : ""}`,
       ].join("\n")
       const explained = new Error(said, { cause: error })
