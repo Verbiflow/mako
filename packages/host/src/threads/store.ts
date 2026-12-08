@@ -2883,6 +2883,22 @@ export class ThreadStore {
   }
 
   /**
+   * Work started in a Thread (`doneEndsAtWork`): a Done one isn't Done anymore, whoever marked it. Its status clears
+   * rather than going back to the one before Done, which spoke of the work that finished (In review, mostly, for the
+   * pull request that merged). The merge or the closings that marked it stay counted (`merged_pull`, `done_for`), so
+   * reading them again marks nothing, and a new pull request merging marks it Done again. Undefined when it wasn't Done.
+   */
+  workStarted(id: ThreadId): ThreadMarkEntry | undefined {
+    return this.write(() => {
+      const thread = this.thread(id)
+      if (!thread) return undefined
+      const changed = this.sql("UPDATE thread_marks SET status = NULL, status_at = NULL, status_by = NULL, updated_at = ? WHERE thread_id = ? AND status = 'done'")
+        .run(this.now(), thread.id)
+      return changed.changes ? this.markEntry(thread.id) : undefined
+    })
+  }
+
+  /**
    * Links a Thread to a GitHub issue; true when it wasn't linked before. A link kept from before keeps how it came to
    * be, and takes the issue's newer title.
    */

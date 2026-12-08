@@ -5,13 +5,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { DONE_FOLDS_AFTER_MS, ThreadMarkChangeSchema, foldsAsDone, marksNothing } from "@mako/host/contracts/thread-marks"
+import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import { doneEndsAtWork } from "@mako/host/threads/mark-methods"
 import { HELD_BY_TABLE, ThreadOperationConflictError, ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 
 /**
  * What the person marks a Thread with (`contracts/thread-marks.ts`), in the Thread store: a status and Mark as unread
  * set and cleared, a repeat of one operation changing nothing again, a merged pull request marking Done once per pull
- * request so a person moving it back keeps their status, the marks read whole and for a report's Threads, and a store
- * reopened keeping them.
+ * request so a person moving it back keeps their status, work starting in a Done Thread ending its Done (the person's,
+ * an agent's or the harness's own turn; not Mako's note of the merge that marked it), the marks read whole and for a
+ * report's Threads, and a store reopened keeping them.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-thread-marks-"))
 const migration: Actor = { kind: "service", name: "migration" }
@@ -66,6 +69,45 @@ try {
   assert.equal(threads.markPullMerged(second.thread, pull), undefined, "a Thread already Done isn't marked again")
   assert.equal(threads.markEntry(second.thread)?.by, "person", "and keeps who marked it")
 
+  // Work that starts in a Done Thread ends its Done (the person's report, 2026-12-08: a merged Thread resumed with a
+  // message stayed under "1 done" with its spinner going).
+  const told: HostEvent[] = []
+  const marks = { store: threads, emit: (event: HostEvent) => void told.push(event) }
+  const thirdFacts = journal("claude")
+  const third = threads.registerJournal(thirdFacts, migration)
+  const merge = "https://github.com/acme/web/pull/12"
+  const fromPerson = [{ status: "dispatching", actor: person }] as const
+  const pullNote = [{ status: "dispatching", actor: { kind: "service", name: "pull-watch" } }] as const
+  assert.equal(threads.markPullMerged(third.thread, merge)?.status, "done")
+  doneEndsAtWork(marks, thirdFacts.conversationId, pullNote)
+  assert.equal(threads.markEntry(third.thread)?.status, "done", "Mako's note of the merge that marked it is news, not new work")
+  doneEndsAtWork(marks, thirdFacts.conversationId, [{ status: "completed", actor: person }, { status: "dispatching", actor: { kind: "service", name: "turn-wait" } }])
+  assert.equal(threads.markEntry(third.thread)?.status, "done", "nor is a wait that fired")
+  assert.equal(told.length, 0)
+  doneEndsAtWork(marks, thirdFacts.conversationId, fromPerson)
+  assert.deepEqual(threads.markEntry(third.thread), { thread: third.thread, status: null, statusAt: null, by: null, unreadAt: null }, "the person's message ends a merge's Done: no status, not the one before")
+  assert.deepEqual(told, [{ type: "thread-marks", marks: [threads.markEntry(third.thread)] }], "and every window hears it")
+  assert.equal(threads.markPullMerged(third.thread, merge), undefined, "the same merge read again doesn't mark it Done again")
+  assert.equal(threads.markEntry(third.thread)?.status, null)
+  doneEndsAtWork(marks, thirdFacts.conversationId, fromPerson)
+  assert.equal(told.length, 1, "a Thread that isn't Done changes nothing")
+  assert.equal(threads.markPullMerged(third.thread, "https://github.com/acme/web/pull/13")?.status, "done", "a new pull request merging marks it Done again")
+  doneEndsAtWork(marks, thirdFacts.conversationId, [{ status: "completed", actor: person }])
+  assert.equal(threads.markEntry(third.thread)?.status, null, "a turn its harness started by itself is work too")
+  threads.markPullMerged(third.thread, "https://github.com/acme/web/pull/14")
+  doneEndsAtWork(marks, thirdFacts.conversationId, [{ status: "dispatching", actor: { kind: "agent", session: second.session } }])
+  assert.equal(threads.markEntry(third.thread)?.status, null, "so is an agent's message")
+  threads.markThread({ operationId: randomUUID(), thread: third.thread, change: { status: "done" }, actor: person })
+  doneEndsAtWork(marks, thirdFacts.conversationId, fromPerson)
+  assert.equal(threads.markEntry(third.thread)?.status, null, "a Done the person set ends at their message: they resumed it")
+  threads.markThread({ operationId: randomUUID(), thread: third.thread, change: { status: "done" }, actor: person })
+  doneEndsAtWork(marks, thirdFacts.conversationId, pullNote)
+  assert.equal(threads.markEntry(third.thread)?.status, null, "and at any turn, Mako's notes included: no merge said it was Done")
+  threads.markThread({ operationId: randomUUID(), thread: third.thread, change: { status: "in-review" }, actor: person })
+  doneEndsAtWork(marks, thirdFacts.conversationId, fromPerson)
+  assert.equal(threads.markEntry(third.thread)?.status, "in-review", "a status other than Done stays")
+  threads.markThread({ operationId: randomUUID(), thread: third.thread, change: { status: null }, actor: person })
+
   const cleared = threads.markThread({ operationId: randomUUID(), thread: first.thread, change: { status: null }, actor: person })
   assert.deepEqual([cleared.status, cleared.statusAt, cleared.by], [null, null, null], "No status clears it")
 
@@ -89,7 +131,7 @@ try {
   assert.equal(foldsAsDone({ status: "done", statusAt: at }, at + DONE_FOLDS_AFTER_MS), true, "Done for three days folds")
   assert.equal(foldsAsDone({ status: "in-review", statusAt: 0 }, at), false)
   assert.equal(foldsAsDone(undefined, at), false)
-  console.log("Thread marks checks clean: statuses, unread, repeats, merges marking Done once, reports, reopening")
+  console.log("Thread marks checks clean: statuses, unread, repeats, merges marking Done once, work ending Done, reports, reopening")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

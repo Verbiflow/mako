@@ -86,7 +86,7 @@ import { hostPlatform, nodePlatform, onLinux, onMac, onWindows } from "./base/pl
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { KeepAwakeSettings } from "./contracts/keep-awake.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
-import { conversationNamed, openThreads, declareThreadMethods, declareUnreadRecordMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, ThreadTitler, type ThreadStore } from "./threads/index.js"
+import { conversationNamed, doneEndsAtWork, openThreads, declareThreadMethods, declareUnreadRecordMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, ThreadTitler, type ThreadStore } from "./threads/index.js"
 import type { Control, ControlService } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
 import type { JsonObject } from "./contracts/json.js"
@@ -1908,6 +1908,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     turnStarted: (id) => {
       late.checkpoints?.started(id)
       linkMentionedIssues(id)
+      // Work that starts in a Done Thread ends its Done; the message its turn carries says whose work it is.
+      doneEndsAtWork({ store: threads.store, emit }, id, late.conversations?.live.held(id)?.requests)
     },
     turnEnded: (id, cwd) => {
       // Read again as it ends, for a message the turn's start didn't hold yet; one read before isn't read twice.

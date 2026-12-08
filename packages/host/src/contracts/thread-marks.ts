@@ -5,7 +5,8 @@ import { z } from "zod"
  * that it's to be read again (Mark as unread). Both are the Thread's, kept in the Thread store, and every window and
  * the person's other devices show the same: the desk's rail, the phone's list. A merged pull request of the Thread's
  * own worktree marks it Done by itself (`by: "pull"`), once per pull request, and so does the closing of the last open
- * issue linked to it (`by: "issue"`, `thread-issues.ts`), once per closing, so moving it back holds.
+ * issue linked to it (`by: "issue"`, `thread-issues.ts`), once per closing, so moving it back holds. Work that starts
+ * in a Done Thread ends its Done (`doneEndsAtWork`).
  */
 export const WORK_STATUSES = ["backlog", "in-progress", "in-review", "done"] as const
 export const WorkStatusSchema = z.enum(WORK_STATUSES)

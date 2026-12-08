@@ -5509,7 +5509,8 @@ lists them; Start a Thread (T) opens a new Thread in the issue's project with
 the issue's chip and description in its composer (`startThreadFromIssue`).
 Closing marks a Thread Done like a merge does: once every issue linked to it is
 closed, once per closing (`done_for`), never by a closing it was started after
-(`ThreadStore.issueRead`, `by: "issue"`). The watch reads only issues linked to
+(`ThreadStore.issueRead`, `by: "issue"`), until work starts in it again
+(`doneEndsAtWork`). The watch reads only issues linked to
 a Thread that isn't Done, each a conditional `repos/o/n/issues/N` GET from two
 minutes, doubling while it doesn't change to thirty, waiting out a rate limit,
 and only while a window watches. `test:issue-links` covers it.
@@ -6269,7 +6270,13 @@ A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as u
 a link negotiated at 28 drops them in `rowsForLink`, and the marks stay on the Mac).
 A merged pull request of a Thread's worktree marks it Done once per pull request (`markPullMerged`), as its linked
 issues all closing do once per closing (`issueRead`), and a Done
-Thread folds into its project's "N done" after three days. Opening a Thread reads it. ⌘1–9 open the first nine rows
+Thread folds into its project's "N done" after three days. Work that starts in a Done Thread ends its Done
+(`doneEndsAtWork`, at each turn's start in `core.ts`): its status clears, not back to the one before, so it reads as
+at work on every surface. Any turn does it (the person's message, an automation's or the API's, an agent's, one its
+harness started by itself) but Mako's own note of what happened (`isMakoNote`: a pull request's outcome, a wait that
+fired) in a Thread a merge or a closing marked Done; a Done the person set ends at any turn. The merge or closing stays
+counted, so reading it again marks nothing, and a new one marks it Done again. A mark that lands mid-turn stands, and
+the next turn ends it. `test-done-ends-at-work.ts` holds it. Opening a Thread reads it. ⌘1–9 open the first nine rows
 (holding ⌘ 200 ms shows the keys); ⌘⇧1–9 are the strip's surfaces and ⌃⌘1–5 the first five of Your models. ⌘- and ⇧-click pick
 rows (`rail-selection.ts`); the footer is then the selection's bar: Mark read (U), Archive (E), Esc. Turn into
 project… moves a chat's folder out of Chats, `git init`s it and moves its conversations with it
