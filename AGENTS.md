@@ -3940,7 +3940,16 @@ standing lines whole on its first prompt, then only those that changed
 what it heard under the binding's start (`bindingGenerations`), so a
 relaunch or resume hears it whole; a compaction, a rewound history or a
 failed send forgets it. `scripts/test-control-cadence.ts` covers it, and
-`scripts/test-primer-delivery.ts` the primer on it. The decode pairs draw
+`scripts/test-primer-delivery.ts` the primer on it. The note goes ahead of
+the prompt (`notedPrompt`), which a harness keeps as sent; every harness's
+history reader takes it off again (`withoutMakoFraming`: the sink's
+`cleanEntry`, or the reader itself where it makes its own entries, as
+Antigravity's does), so a Fin's wake or an Apex's message reads back by its
+header as who sent it, never as the person's. Until 2026-12-08
+Antigravity's reader left it on, and a wake behind a "Changed since" note
+drew as the person's message once its history came from agy's store.
+`scripts/test-mako-prompts-saved.ts` reads both back from all seven
+harnesses' stores. The decode pairs draw
 each turn's media, so live and saved must find the same files;
 `scripts/test-turn-media.ts` covers each source and the host.
 

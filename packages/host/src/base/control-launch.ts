@@ -29,3 +29,11 @@ export function controlLine(control: ControlLaunch): string {
 export function controlNote(lines: readonly string[]): string | undefined {
   return lines.length ? `<mako-local-control>\n${lines.join("\n")}\n</mako-local-control>` : undefined
 }
+
+/**
+ * A prompt as it goes with Mako's note ahead of it. Every reader of native history takes exactly this off again
+ * (`withoutMakoFraming`), so what the prompt says, a Fin's wake header first, reads back as it was sent.
+ */
+export function notedPrompt(note: string | undefined, text: string): string {
+  return [note, text].filter(Boolean).join("\n\n")
+}

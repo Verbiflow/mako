@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { makoNote } from "@mako/host/conversations/mako-note"
+import { agentWords, FROM_AGENTS, YOUR_FINS } from "@mako/host/contracts/children"
 import { CHANGED_LINE, heardBy, noteHeard, REPLACED_LINE, standingLines } from "@mako/host/conversations/control-cadence"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { CONTEXT_COMPACTED } from "@mako/host/contracts/native-activity"
@@ -172,6 +173,15 @@ async function throughTheConversation() {
     host.standing.environment = "This Thread's own values: ports 21160-21169."
     assert.equal(await host.send("Third"), noted([CHANGED_LINE, host.standing.environment], "Third"), "a changed line goes as a delta")
     assert.equal(await host.send("Fourth"), "Fourth")
+
+    // A Fin's wake that goes behind a changed line: the harness gets the note first, and the transcript draws the wake
+    // from its request, as from the Fins. Saved history takes the note off too (`test-mako-prompts-saved.ts`).
+    host.standing.environment = "This Thread's own values: ports 21170-21179."
+    const wake = `${FROM_AGENTS}\n1 finished:\n  • "docs" (Antigravity) done: It finished.`
+    assert.equal(await host.send(wake), noted([CHANGED_LINE, host.standing.environment], wake), "the wake goes behind the changed line")
+    const drawn = host.owner.snapshot(host.id)?.blocks.findLast((block) => block.type === "user")
+    assert.equal(drawn?.type === "user" ? drawn.text : undefined, wake, "the wake is drawn without the note")
+    assert.equal(agentWords(wake)?.from, YOUR_FINS, "and reads as from the Fins")
 
     host.notices.push("Moved to its own worktree.")
     assert.equal(await host.send("Fifth"), noted(["Moved to its own worktree."], "Fifth"), "a notice goes when it happens")
