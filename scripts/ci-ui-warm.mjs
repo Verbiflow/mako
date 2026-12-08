@@ -7,7 +7,7 @@ import { join, resolve } from "node:path"
  * A UI shard's first Electron start and first page load, made once before its checks and timed: on a fresh Mac runner
  * whichever check came first paid for Electron's first start, the shared dev server's first compile and Vite's
  * optimizing of the dependencies it finds (about 90 s, run 43362332623), and a page loaded during that optimizing is
- * reloaded under it. It opens the desk each of the shard's servers serves (`MAKO_UI_VITE_URL`, and the one that reloads
+ * reloaded under it. It opens, both at once, the desk each of the shard's servers serves (`MAKO_UI_VITE_URL`, and the one that reloads
  * by hand at `MAKO_UI_VITE_MANUAL_URL`, `?mock`), waits until it draws the desk's composer, and prints how long Electron
  * took to start and each page to draw, to the job's summary too. Each server optimizes on its own: a check that was the
  * first to load the manual server's desk found it re-optimizing ("optimized dependencies changed") and was left on
@@ -26,9 +26,9 @@ const { app, BrowserWindow } = require("electron")
 const began = Date.now()
 app.whenReady().then(async () => {
   const ready = Date.now() - began
-  const win = new BrowserWindow({ show: false, width: 1352, height: 847 })
-  const drawn = []
-  for (const base of JSON.parse(process.env.MAKO_UI_WARM_BASES)) {
+  // Each server in a window of its own, at once: one after the other, the second waited out the first's 15 s compile.
+  const drawn = await Promise.all(JSON.parse(process.env.MAKO_UI_WARM_BASES).map(async (base) => {
+    const win = new BrowserWindow({ show: false, width: 1352, height: 847 })
     const loading = Date.now()
     let state = "loading"
     while (state !== "drawn" && Date.now() - loading < 120000) {
@@ -36,8 +36,8 @@ app.whenReady().then(async () => {
       await new Promise((next) => setTimeout(next, 100))
       state = await win.webContents.executeJavaScript("document.querySelector('.composer-input, .composer-box') ? 'drawn' : /Failed to fetch dynamically imported module/.test(document.body?.innerText ?? '') ? 'failed' : 'waiting'").catch(() => "failed")
     }
-    drawn.push({ base, drawnMs: Date.now() - loading, drew: state === "drawn" })
-  }
+    return { base, drawnMs: Date.now() - loading, drew: state === "drawn" }
+  }))
   console.log(JSON.stringify({ readyMs: ready, drawn }))
   app.exit(drawn.every((each) => each.drew) ? 0 : 1)
 })
