@@ -9417,7 +9417,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!bound) return undefined
     if (target.kind === "cloud") return apiRunUnreachable(bound, { kind: "cloud" })
     const device = (await this.deps.away?.devices().catch(() => undefined))?.find((each) => each.id === target.device)
-    return apiRunUnreachable(bound, { kind: "device", id: target.device, name: target.name, ...(device?.apiRuns !== undefined && { apiRuns: device.apiRuns }) })
+    // Named as the account lists the device: an Apex elsewhere comes with its own name, not its device's.
+    return apiRunUnreachable(bound, { kind: "device", id: target.device, name: device?.name ?? target.name, ...(device?.apiRuns !== undefined && { apiRuns: device.apiRuns }) })
   }
 
   /**

@@ -160,11 +160,11 @@ function answers(heard: string[]): (text: string) => Promise<ScriptedReply> {
       const waited = waits.get(asked)
       if (waited === undefined) {
         waits.set(asked, 0)
-        return { text: "Starting its Fin.", call: { id: `call_start_${asked}`, name: "mako_agents_start", arguments: { name, brief: { objective: `Reply with the single word ${asked}.` }, harness: "opencode", place } } }
+        return { text: "Starting its Fin.", call: { id: `call_start_${asked}`, name: "agents_start", arguments: { name, brief: { objective: `Reply with the single word ${asked}.` }, harness: "opencode", place } } }
       }
       if (!text.includes(`${asked}-DONE`) && waited < HAND_WAITS) {
         waits.set(asked, waited + 1)
-        return { text: "Waiting for it.", call: { id: `call_wait_${asked}_${waited}`, name: "mako_agents_wait", arguments: { children: [name], timeoutMs: 30_000 } } }
+        return { text: "Waiting for it.", call: { id: `call_wait_${asked}_${waited}`, name: "agents_wait", arguments: { children: [name], timeoutMs: 30_000 } } }
       }
       return { text: text.includes(`${asked}-DONE`) ? `Its Fin reported ${asked}-DONE.` : "Its Fin didn't report." }
     }
