@@ -23,7 +23,6 @@ import { remoteKey } from "@mako/host/conversations/placed-checkouts"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import { HostMethods } from "@mako/host/transport/methods"
 import { AgentsWorld, type Script, type WorldOptions } from "./lib/agents-world.ts"
-import { recordedCatalog } from "./model-catalogs.ts"
 import { ReportedSessionSchema, type ListedSession } from "@mako/protocol/thread-listing"
 import { listedFins } from "@mako/host/contracts/children"
 import { listedApexOf, listedSummary } from "@mako/host/contracts/listed-conversations"
@@ -1301,42 +1300,6 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   }
 }
 
-/**
- * A placed Fin that names no model runs on its lead's, held to its own device's catalog, as one beside its lead does;
- * and its lead's device says what it runs on and why (its roster's model, `runsOn` and note), as for one of its own.
- */
-async function placedFinRunsOnItsLeadsModel(): Promise<void> {
-  const claude = recordedCatalog("claude")!.models
-  const cloud = account()
-  const mac = await device(cloud, "MacBook", () => "Noted.", { catalogs: { claude } })
-  // Mako's own pick for Claude on each: what a Fin there would run on, without its lead's model.
-  const studio = await device(cloud, "Studio", () => "Done.", { catalogs: { claude }, defaults: { claude: { model: "claude-opus-5-5" } } })
-  const spare = await device(cloud, "Spare", () => "Done.", { catalogs: { claude: claude.filter((model) => model.id !== "claude-sonnet-4-6") }, defaults: { claude: { model: "claude-opus-5-5" } } })
-  try {
-    const apex = await mac.world.apex("claude", "full", { model: "claude-sonnet-4-6" })
-    const there = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the header." }, harness: "claude", name: "header", place: "device:Studio", clientKey: "lead-model", cwd: mac.world.root }))
-    assert.equal(there.runsOn, "Sonnet 4.6", `its start's answer says what it runs on there: ${JSON.stringify(there)}`)
-    const kept = placedEdge(mac, there.child)
-    assert.equal(kept.placed?.model, "claude-sonnet-4-6", "on its lead's model, not Studio's own pick, and its lead's device keeps it")
-    const entry = mac.world.agents.roster(apex.conversation).find((agent) => agent.child?.thread === there.child)
-    assert.equal(entry?.model, "claude-sonnet-4-6", "its roster entry names the model, as an API run's Fin reads it")
-    assert.equal(entry?.runsOn?.model, "Sonnet 4.6")
-
-    // Spare doesn't list it: the Fin runs on Spare's own pick, and says why, in its answer and its roster's note.
-    const other = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "claude", name: "footer", place: "device:Spare", clientKey: "lead-model-gone", cwd: mac.world.root }))
-    assert.equal(placedEdge(mac, other.child).placed?.model, "claude-opus-5-5")
-    assert.match(other.note ?? "", /The model of the Thread that started it, claude-sonnet-4-6, isn't listed by Claude anymore/, JSON.stringify(other))
-    const passed = mac.world.agents.roster(apex.conversation).find((agent) => agent.child?.thread === other.child)
-    assert.equal(passed?.model, "claude-opus-5-5")
-    assert.match(passed?.runsOn?.note ?? "", /isn't listed by Claude anymore: it runs on Opus 5\.5 instead/, JSON.stringify(passed?.runsOn))
-    console.log("placed model: a Fin on another device runs on its lead's model, or says why not, and its lead's roster names it")
-  } finally {
-    await mac.close()
-    await studio.close()
-    await spare.close()
-  }
-}
-
 /** Every case by its name; naming some after the script runs those alone. */
 const CASES = {
   "retained-questions": retainedQuestionCapability,
@@ -1362,7 +1325,6 @@ const CASES = {
   "old-notice": anOldNoticeLowersNothing,
   "two-sessions": aPlacedFinsNewestSessionOnItsDevice,
   "api-run": apiRunTreeKeepsToItsPlaces,
-  "lead-model": placedFinRunsOnItsLeadsModel,
 } satisfies Record<string, () => Promise<void> | void>
 
 try {

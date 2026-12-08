@@ -105,8 +105,6 @@ const PlacedAnswerSchema = z.lazy(() => z.object({
   access: z.enum(ACCESS_TIER_NAMES),
   state: z.enum(["queued", "starting", "working", "idle", "blocked", "ended"]),
   runsOn: z.string().optional(),
-  model: z.string().min(1).max(400).optional(),
-  words: z.object({ model: z.string().min(1).max(400), reasoning: z.string().max(200).optional(), fast: z.literal(true).optional() }).optional(),
   note: z.string().optional(),
   deduped: z.literal(true).optional(),
   sourceSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
