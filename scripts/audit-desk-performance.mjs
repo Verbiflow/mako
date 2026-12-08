@@ -136,7 +136,9 @@ if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
     base = server.resolvedUrls.local[0]
     close = () => new Promise((done) => server.httpServer.close(done))
   }
-  const page = "scripts/desk-performance.html?mock"
+  // Without the mock's deliberately failing plugin: its error toast dismisses itself eight seconds after the start, a
+  // commit on the wall clock's time that landed inside a measured pass on a slower runner (the mention keys read 1.2).
+  const page = "scripts/desk-performance.html?mock&plugins=working"
   const settings = { root, url: new URL(page, base).href, phases: windowPhases, runs: Number(values.runs), dev: values.dev, cpu: Number(values.cpu), json: values.json ? resolve(values.json) : null, check: values.check }
   const env = { ...process.env, MAKO_DESK_AUDIT: JSON.stringify(settings) }
   delete env.ELECTRON_RUN_AS_NODE
