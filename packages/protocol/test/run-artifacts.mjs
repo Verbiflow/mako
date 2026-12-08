@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import {
-  ARTIFACT_FILE_MAX_BYTES, ARTIFACT_MANIFEST_MAX, ARTIFACT_RUN_MAX_BYTES, ARTIFACT_RUN_MAX_FILES, ArtifactAddedSchema, ArtifactKeepSchema, ArtifactListSchema, ArtifactManifestSchema, ArtifactRecordAnswerSchema,
+  ARTIFACT_FILE_MAX_BYTES, ARTIFACT_MANIFEST_MAX, ARTIFACT_RUN_MAX_BYTES, ARTIFACT_RUN_MAX_FILES, ArtifactKeepSchema, ArtifactListSchema, ArtifactManifestSchema, ArtifactRecordAnswerSchema,
   artifactBlobPath, artifactId, artifactKeepQuery, artifactsFit, machineArtifactBlobPath, machineArtifactsPath, threadArtifactsPath,
 } from "../dist/run-artifacts.js"
 
@@ -35,12 +35,10 @@ describe("a turn's artifacts on the wire", () => {
     assert.equal(artifactsFit({ bytes: 0, files: ARTIFACT_RUN_MAX_FILES }, 1, 1), false)
   })
 
-  test("the account's answers parse, and an added artifact's event carries no URL", () => {
+  test("the account's answers parse, and a run's list marks a Fin's artifacts with its Thread", () => {
     assert.ok(ArtifactKeepSchema.safeParse({ keep: true, by: "api", used: { bytes: 10, files: 1 } }).success)
     assert.ok(ArtifactRecordAnswerSchema.safeParse({ keep: true, kept: [{ id: artifactId(sha("a")), sha256: sha("a") }], missing: [], skipped: [], used: { bytes: 1_024, files: 1 } }).success)
     const artifact = { id: artifactId(sha("a")), kind: "screenshot", label: "The settings page", mime: "image/png", bytes: 1_024, sha256: sha("a"), turn: "req-1" }
-    assert.ok(ArtifactAddedSchema.safeParse({ type: "artifact.added", artifact }).success)
-    assert.equal(ArtifactAddedSchema.safeParse({ type: "artifact.added", artifact: { ...artifact, url: "https://a.example/x" } }).success, false)
     const listed = { ...artifact, url: "https://a2-abc-def.usercontent.example/art_x/shot.png", expires_at: "2026-12-07T12:00:00.000Z" }
     assert.ok(ArtifactKeepSchema.safeParse({ keep: true, by: "lead", lead: "t-0123456789abcdef", used: { bytes: 0, files: 0 } }).success, "a Fin keeps for its lead's run")
     assert.ok(ArtifactListSchema.safeParse({ keep: { keep: true, by: "api", used: { bytes: 1, files: 1 } }, artifacts: [{ ...listed, fin: "t-fedcba9876543210" }], skipped: [] }).success, "a Fin's artifact is marked with its Thread")

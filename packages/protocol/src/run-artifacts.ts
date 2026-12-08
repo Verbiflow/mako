@@ -169,16 +169,6 @@ export const ArtifactListSchema = z.lazy(() => z.object({
 }).strict())
 export type ArtifactList = z.infer<typeof ArtifactListSchema>
 
-/**
- * What a run's event stream says as an artifact is kept (`artifact.added`): no URL, since an event is kept and read
- * again long after any grant ends; a reader asks the run (or the list) for a fresh one.
- */
-export const ArtifactAddedSchema = z.lazy(() => z.object({
-  type: z.literal("artifact.added"),
-  artifact: z.object(artifactFields).strict(),
-}).strict())
-export type ArtifactAdded = z.infer<typeof ArtifactAddedSchema>
-
 /** `PUT` of whether a Thread keeps its artifacts, by its person. */
 export const ArtifactKeepRequestSchema = z.lazy(() => z.object({ keep: z.boolean() }).strict())
 
