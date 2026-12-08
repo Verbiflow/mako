@@ -5,7 +5,7 @@ import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
-import type { Entry, ThreadRef } from "../format.js"
+import { withoutMakoFraming, type Entry, type ThreadRef } from "../format.js"
 import { isReplyEntry, type TurnUsage } from "../entries.js"
 import type { AttachmentContent, ToolDetail } from "../content.js"
 import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, agyProxiedCall, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
@@ -430,7 +430,10 @@ function stepEntries(idx: number, kind: number, payload: Uint8Array | null, turn
       const said = wordsAt(input, 2).replaceAll("/\u2060", "/")
       // A plan-mode turn's prompt is kept as agy's `/plan` command before what the person wrote.
       const files = agyPromptFiles(agyPlanCommand(input) ? said.replace(/^\/plan\s+/, "") : said)
-      const text = files.text
+      // agy keeps the prompt as Mako sent it, Mako's note ahead of it included. Every other harness's reader takes that
+      // off in its sink (`cleanEntry`); this one makes its entries itself. Left on, a Fin's wake behind a note read as the
+      // person's message, its header no longer first (2026-12-08), and the note showed in the person's own messages.
+      const text = withoutMakoFraming(files.text)
       const carried = text ? carryOnEvent(text) : undefined
       if (carried) return [{ type: "event", id, ...carried }]
       const attachments = [...agyPromptImages(input), ...files.attachments]

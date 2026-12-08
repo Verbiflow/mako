@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { controlNote } from "../base/control-launch.js"
+import { controlNote, notedPrompt } from "../base/control-launch.js"
 import { ExecutionAccountChanged, ExecutionIdentityMismatch, HandoffRefused, heldSubmission, resumes, TurnInProgressError, type PromptDispatch } from "../harnesses/index.js"
 import { digestAsks } from "../contracts/agents.js"
 import { isBusyProviderWork } from "../contracts/native-agents.js"
@@ -692,7 +692,7 @@ export class LiveDispatch {
             }
           }
         }
-        const text = asWritten ? request.text : [
+        const text = asWritten ? request.text : notedPrompt(
           controlNote([
             ...(standing?.lines ?? []),
             ...(instructions?.notices ?? []),
@@ -700,7 +700,7 @@ export class LiveDispatch {
             ...(dependencies.agents?.()?.frontDoor(resident.snapshot.session.id, request, false, !heardNote, forgot) ?? []),
           ]),
           current.context.reduce((text, manifest) => contextPrompt(manifest, text, dependencies.harnessLabel), moved ? `${words}\n\n${moved}` : words),
-        ].filter(Boolean).join("\n\n")
+        )
         if (liveStages.heard) liveStages.publish({ stage: "assembled", conversation: resident.snapshot.session.id, request: request.id, chars: text.length })
         // Where writes are held the message went ahead of its checkpoint; one whose submission runs the person's
         // code by itself waits for it here, as it is worded and before it is admitted.
