@@ -3484,6 +3484,16 @@ const inputs = {
           })
           .optional(),
         modeId: z.string().optional(),
+        access: z
+          .union([
+            z.literal("ask"),
+            z.literal("auto"),
+            z.literal("full"),
+            z.literal("plan"),
+            z.literal("edits"),
+            z.literal("chat"),
+          ])
+          .optional(),
         account: z.string().optional(),
         grants: z.array(z.string()).optional(),
         notification: z.literal(true).optional(),
