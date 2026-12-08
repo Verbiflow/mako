@@ -1409,6 +1409,8 @@ export interface AgentsPlaceInput {
    * they go (`contracts/cloud-global-instructions.ts`). The machine writes them under its home; any other host ignores them.
    */
   home?: Array<{ path: string; text: string }>
+  /** An API run's tree's binding, from its lead's host: kept for the lead before the Fin starts (`Agents.place`). */
+  bound?: import("@mako/protocol/device-runs").ApiRunBound
 }
 
 export interface AgentsPlaced {

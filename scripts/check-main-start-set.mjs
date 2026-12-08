@@ -32,8 +32,10 @@ for (const file of kept)
 /**
  * What main's start reads, from sources (comments included): 121 files and 865 KiB once the schemas left (1,033 KiB
  * with them), with a few files and KB to spare, so what grows it says so here and the budget moves on purpose.
+ * 897,000: the host's channel list, its gateway list and its replay policy grow with each new host call
+ * (`mako:api-run-start` took it 206 bytes past 896,000).
  */
-const BUDGET = { files: 124, bytes: 896_000 }
+const BUDGET = { files: 124, bytes: 897_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

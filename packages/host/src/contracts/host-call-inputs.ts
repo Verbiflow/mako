@@ -1148,6 +1148,13 @@ const inputs = {
         home: z
           .array(z.object({ path: z.string(), text: z.string() }))
           .optional(),
+        bound: z
+          .object({
+            key: z.string(),
+            name: z.string(),
+            places: z.array(z.string()),
+          })
+          .optional(),
       }),
     ]),
   "mako:agents-read": () =>
@@ -1808,6 +1815,7 @@ const inputs = {
       }),
     ]),
   "mako:apexes": () => z.tuple([]),
+  "mako:api-run-start": () => z.tuple([z.json()]),
   "mako:appshot-capture": () =>
     z.tuple([z.object({ pid: z.number(), windowId: z.number() })]),
   "mako:appshot-feedback": () =>
@@ -3429,6 +3437,13 @@ const inputs = {
                 base: z.string().optional(),
               })
               .optional(),
+          })
+          .optional(),
+        apiRun: z
+          .object({
+            key: z.string(),
+            name: z.string(),
+            places: z.array(z.string()),
           })
           .optional(),
       }),
@@ -5209,6 +5224,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-unfile", "conversations"],
   ["mako:apex-update", "conversations"],
   ["mako:apexes", "conversations"],
+  ["mako:api-run-start", "conversations"],
   ["mako:appshot-capture", "control"],
   ["mako:appshot-front", "control"],
   ["mako:appshot-windows", "control"],

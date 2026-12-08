@@ -57,6 +57,7 @@
     "./device-trust": "./dist/device-trust.js",
     "./land-lease": "./dist/land-lease.js",
     "./automations-cloud": "./dist/automations-cloud.js",
+    "./device-runs": "./dist/device-runs.js",
     "./automations-cron": "./dist/automations-cron.js",
     "./variables": "./dist/variables.js",
     "./direct-routes": "./dist/direct-routes.js",

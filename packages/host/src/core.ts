@@ -1,5 +1,7 @@
 import type { PeerAgent } from "./transport/index.js"
-import { cloudFinLimits, type AccountApex, type ListedJournal } from "./conversations/index.js"
+import { ApiRunStarts, boundTreeOf, cloudFinLimits, declareApiRunMethods, type AccountApex, type ListedJournal } from "./conversations/index.js"
+import { apiRunUnreachable } from "@mako/protocol/device-runs"
+import { cloneableRemote } from "./contracts/place-checkout.js"
 import { untilStopped, type HostStopping } from "./base/host-stopping.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
@@ -2369,6 +2371,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     ownWorktree: (id) => workspaces.worktrees?.threadCheckout(id) !== undefined,
     machine: config.machineAgentFd !== undefined,
+    apiRunRefusal: async (id, to) => {
+      const store = threads.store
+      const thread = store?.journalPlacement(id)?.thread
+      const bound = store && thread ? boundTreeOf(store, thread) : undefined
+      if (!bound) return undefined
+      if (!to) return apiRunUnreachable(bound, { kind: "cloud" })
+      const device = (await late.cloud?.devices?.().catch(() => undefined))?.devices.find((each) => each.id === to.device)
+      return apiRunUnreachable(bound, { kind: "device", id: to.device, name: to.name ?? device?.name ?? to.device, ...(device?.apiRuns !== undefined && { apiRuns: device.apiRuns }) })
+    },
     moves: () => cloudMoves && cloudReturns && cloudContinues ? {
       move: (id, move, handOff, to) => cloudMoves.move(id, move, handOff, to ? { to } : {}),
       refusal: (id) => cloudMoves.refusal(id),
@@ -3011,6 +3022,36 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     await methods.invoke("mako:live-start", [planned.harness, asked.cwd, planned.options])
     return { harness: planned.harness, modeId: planned.options.modeId ?? "", access: planned.access }
   }
+  // A public API run on this device (`mako:api-run-start`), asked by the account as its key: this device's own record
+  // must say it accepts API runs; then the same plan as an automation's run here, in a worktree of its checkout.
+  declareApiRunMethods(methods, new ApiRunStarts({
+    self: async () => {
+      if (fixtureDesk || config.machineAgentFd !== undefined) return undefined
+      const listed = await late.cloud?.devices?.()
+      const own = listed?.devices.find((device) => device.id === listed.current)
+      return own && { name: own.name, apiRuns: own.apiRuns === true }
+    },
+    checkout: async (remote) => {
+      if (!cloneableRemote(remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
+      const checkouts = late.conversations?.checkouts
+      if (!checkouts) throw new Error("This device's conversations aren't open yet; the account asks again.")
+      return checkouts.find(remote)
+    },
+    plan: (input) => planAutomationStart(automationStartPorts, input),
+    start: async (harness, folder, options) => {
+      await methods.invoke("mako:live-start", [harness, folder, options])
+    },
+    running: (conversationId) => {
+      const session = late.conversations?.live.session(conversationId)
+      const access = sessionAccessTier(session)
+      return session && access ? { harness: session.harness, modeId: session.currentMode ?? session.launchMode ?? "", access, folder: session.cwd } : undefined
+    },
+    thread: (conversationId) => threads.store?.journalPlacement(conversationId)?.thread,
+    bind: (thread, bound) => {
+      if (!threads.store) throw new Error("This device's Thread store didn't open, so an API run's key can't be kept on its Thread.")
+      threads.store.keepApiRun(thread, bound)
+    },
+  }))
   late.automations = workspaceAutomations
   // A routed run the person moves follows its new message, or starts as a Thread of its own.
   if (late.conversations?.automationRoutes) late.conversations.automationRoutes.runs = workspaceAutomations
@@ -3272,6 +3313,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       },
       dataDir: (conversationId) => workspaces.environments?.launchedWith(conversationId)?.threadDataDir,
       quietSince: (deviceId) => cloudConversations?.deviceQuietSince(deviceId),
+      // An API run's tree reaches only the devices its key names that accept API runs, as the account says now.
+      apiRunRefusal: async (conversationId, device) => {
+        const store = threads.store
+        const thread = store?.journalPlacement(conversationId)?.thread
+        const bound = store && thread ? boundTreeOf(store, thread) : undefined
+        if (!bound) return undefined
+        const now = (await reach.devices().catch(() => undefined))?.devices.find((each) => each.id === device.id)
+        return apiRunUnreachable(bound, { kind: "device", id: device.id, name: device.name, ...(now?.apiRuns !== undefined && { apiRuns: now.apiRuns }) })
+      },
     })
     if (remoteControl) late.remoteControl = remoteControl
     late.controlService = await opened.startService((conversationId, bindingId) => live.authorizeAgent(conversationId, bindingId), remoteControl && {

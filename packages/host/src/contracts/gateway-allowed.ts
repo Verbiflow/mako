@@ -228,6 +228,8 @@ const ALLOWED: readonly string[] = [
   "mako:automations-forward-settle",
   // The account starts a cloud run on its Thread's host, as the Mac that registered it, mapped as a run on that Mac is.
   "mako:automations-cloud-start",
+  // An API run's start on a device, as its key; refused unless the device accepts API runs (`ApiRunStarts`).
+  "mako:api-run-start",
   "mako:harnesses-act",
   // A simulator another device borrows under a lease (`BorrowedSimulators`), with its caller stamped by the host.
   "mako:simulators-list",

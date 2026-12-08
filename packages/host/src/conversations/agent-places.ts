@@ -31,6 +31,8 @@ export interface PlaceDevice {
   id: string
   name: string
   platform?: string
+  /** Whether its person turned on "Accept API runs" for it, as the account lists it; absent from an account before it. */
+  apiRuns?: boolean
 }
 
 /**

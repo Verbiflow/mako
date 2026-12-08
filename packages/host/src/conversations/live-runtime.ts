@@ -627,6 +627,7 @@ export interface LiveAccess {
   markTitle(conversationId: string, title: string): void
   markParent(conversationId: string, parent: import("../contracts/agents.js").ChildStart): void
   markApex(conversationId: string, apex: import("../contracts/apexes.js").ApexStart): void
+  markApiRun(conversationId: string, bound: import("@mako/protocol/device-runs").ApiRunBound): void
   startingSession(session: string): string
   /** Whether an existing journal is the same Session as the row being opened; see `LiveThreads.sameSession`. */
   sameSession(conversationId: string, ref: SourceRef): boolean

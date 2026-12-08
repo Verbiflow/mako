@@ -3,6 +3,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { ChildStartSchema, listedUnderApex, type ChildStart } from "../contracts/agents.js"
 import type { LiveSnapshot, LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
 import type { ApexStart } from "../contracts/apexes.js"
+import type { ApiRunBound } from "@mako/protocol/device-runs"
 import { CLOUD_FOLDER_WHERE } from "../contracts/listed-conversations.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId } from "../contracts/thread-identity.js"
 import type { StartPurpose } from "../contracts/thread-purposes.js"
@@ -121,6 +122,18 @@ export class LiveThreads {
     hostLog("agents", "edge written", { op: asked.op, child: placed.thread, parent: asked.parent, name: edge.name })
     // The Fin is its edge from now: what shows it waiting changes this moment, not when its start answers.
     this.dependencies.agents?.()?.edgeWritten?.(asked.op)
+  }
+
+  /**
+   * A public API run's binding (`LiveStartOptions.apiRun`), under the Thread its start just made, before its harness
+   * runs. It must be kept: a run whose tree its key couldn't bind doesn't start.
+   */
+  markApiRun(conversationId: string, bound: ApiRunBound): void {
+    const threads = this.dependencies.threads
+    const placed = threads?.journalPlacement(conversationId)
+    if (!threads || !placed) throw new Error("This API run's conversation has no Thread in the Thread store, so its key's limits couldn't be kept on it; it didn't start.")
+    threads.keepApiRun(placed.thread, bound)
+    hostLog("agents", "an API run's Thread is bound to its key", { conversation: conversationId, thread: placed.thread, key: bound.key, places: bound.places.join(" ") })
   }
 
   /** A deliberate Apex's profile, under the Thread its start just made, before its harness runs. */
