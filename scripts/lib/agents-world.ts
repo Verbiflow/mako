@@ -186,6 +186,11 @@ export interface WorldOptions {
   defaults?: Partial<Record<string, SessionSettings>>
   /** Each harness's catalog, as its profile lists it; a harness without one has none read. */
   catalogs?: Partial<Record<string, readonly SessionModel[]>>
+  /**
+   * A folder's own catalog, where its project lists models of its own (an opencode.json's providers): what a Fin's
+   * model is decided by there (`finChoices`), while `catalogs` stays the newest one held from any folder (`catalogOf`).
+   */
+  folderCatalogs?: Partial<Record<string, readonly SessionModel[]>>
   /** Harnesses whose driver never names where its session's records are: a binding of theirs has no path to resume. */
   unlocated?: readonly string[]
   /** The person's Settings › Fins and what they last used, by harness. */
@@ -461,7 +466,7 @@ export class AgentsWorld {
         const recommended = this.options.defaults?.[harness]
         const chosen = this.options.fins?.chosen?.[harness]
         const used = this.options.fins?.used?.[harness]
-        return { models: this.options.catalogs?.[harness] ?? [], ...(recommended && { recommended }), ...(chosen && { chosen }), ...(used && { used }) }
+        return { models: this.options.folderCatalogs?.[harness] ?? this.options.catalogs?.[harness] ?? [], ...(recommended && { recommended }), ...(chosen && { chosen }), ...(used && { used }) }
       },
       catalogOf: (harness) => this.options.catalogs?.[harness],
       ...((this.options.limits || this.options.accounts) && { limited: async (harness: string) => this.options.limits?.[harness] ?? this.selectedLimit(harness) }),

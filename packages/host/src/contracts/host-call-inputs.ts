@@ -3576,6 +3576,14 @@ const inputs = {
                   z.literal("used"),
                   z.literal("connection"),
                 ]),
+                model: z.string().optional(),
+                words: z
+                  .object({
+                    model: z.string(),
+                    reasoning: z.string().optional(),
+                    fast: z.literal(true).optional(),
+                  })
+                  .optional(),
                 note: z.string().optional(),
                 rerouted: z
                   .object({

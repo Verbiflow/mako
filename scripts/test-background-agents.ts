@@ -2130,6 +2130,38 @@ async function waitingFins(): Promise<void> {
   }
 }
 
+/**
+ * A Fin on a model only its project lists (an opencode.json's provider) says what it runs on and why, though the
+ * catalog this host holds newest is another folder's that doesn't list it: its words are its own folder's, kept from
+ * when its model was decided. Before, its row had no words, so the note of what it passed over (an API run's `tuned`)
+ * was dropped.
+ */
+async function projectModelWords(): Promise<void> {
+  const claude = recordedCatalog("claude")!.models
+  const own = { ...claude.find((model) => model.id === "claude-sonnet-4-6")!, id: "anthropic/project-sonnet", label: "Project Sonnet" }
+  const w = new AgentsWorld({
+    root: join(root, "project-model-words"),
+    script: (turn) => (turn.text.includes("You're fin:") ? "done" : "ok"),
+    catalogs: { claude },
+    folderCatalogs: { claude: [...claude, own] },
+    fins: { chosen: { claude: { model: "claude-gone-1" } } },
+  })
+  try {
+    const apex = await w.apex("claude", "full", { model: "anthropic/project-sonnet" })
+    const fin = await w.agents.start(apex.caller, { brief: { objective: "Look" }, name: "project", clientKey: "p", cwd: w.root })
+    assert.ok(!("refused" in fin), JSON.stringify(fin))
+    assert.equal(w.live.snapshot(fin.conversation!)?.requests[0]?.tuning?.model, "anthropic/project-sonnet", "it runs on the model its project lists")
+    assert.equal(fin.runsOn, "Project Sonnet", "and its start says it in its project's words")
+    const row = w.agents.roster(apex.conversation).find((agent) => agent.child?.thread === fin.child)
+    assert.equal(row?.model, "anthropic/project-sonnet")
+    assert.equal(row?.runsOn?.model, "Project Sonnet", "its row names it, from its own folder's catalog")
+    assert.match(row?.runsOn?.note ?? "", /claude-gone-1, isn't listed by Claude anymore: it runs on Project Sonnet instead/, "and keeps why it isn't the Fins default")
+    console.log("project model words: a Fin on a model only its project lists names it and keeps why, whatever folder's catalog is held")
+  } finally {
+    await w.close()
+  }
+}
+
 /** A Fin runs on the model its spawn names, else its Apex's own on the Apex's harness, else its harness's default; its strip shows it. */
 /**
  * What a Fin runs on: its Apex's model on the Apex's harness, the person's own choices on another (Settings › Fins,
@@ -2442,6 +2474,7 @@ try {
     relinkedRuns,
     messagesReachLinkedRuns,
     finModels,
+    projectModelWords,
     limitedHarnesses,
     finRules,
     apexStops,

@@ -178,7 +178,7 @@ import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { resetWords, type BillingRoute, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
 import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, threadSpendOf, type Price, type SpendBucket, type StatusFinFacts, type TreeThreadSpend } from "./agent-status.js"
 import { signInPause, signInResuming } from "../contracts/sign-in-hold.js"
-import { FIN_LIMIT, finPolicyNote, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
+import { FIN_LIMIT, finPolicyNote, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningWords, type FinPolicy, type FinRule, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
 import { AFTER_LIMIT, ASK_OPTIONS, type FinAsk, type NativeAgent } from "../contracts/native-agents.js"
 import { backgroundWorkText, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
 import type { PendingAsk } from "../contracts/live-questions.js"
@@ -671,6 +671,8 @@ export interface FinChoices {
 /** A spawn's model, decided as it's admitted: what it starts with, where that came from, and any choice passed over. */
 interface Tuned {
   settings?: SessionSettings
+  /** Its model in words, from the catalog of the folder it was decided in, which may list models no other folder does. */
+  words?: FinTuningWords
   source: FinTuningSource
   note?: string
   rerouted?: FinRerouted
@@ -5880,7 +5882,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const decided = queued.tuned ?? await this.tuningOf(apex, harness, input)
     if ("refused" in decided) return this.refuse(op, "unknown-model", decided.refused)
-    parent.tuned = { source: decided.source, ...(decided.note && { note: decided.note }), ...(decided.rerouted && { rerouted: decided.rerouted }), ...(decided.rule && { rule: decided.rule }) }
+    parent.tuned = { source: decided.source, ...(decided.settings?.model && decided.words && { model: decided.settings.model, words: decided.words }), ...(decided.note && { note: decided.note }), ...(decided.rerouted && { rerouted: decided.rerouted }), ...(decided.rule && { rule: decided.rule }) }
     const tuning = decided.settings
     const workspace = input.workspace
     // A worktree is made from commits: what the checkout it's made from has changed of the instructions is named in the brief.
@@ -5969,7 +5971,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if ("refused" in decided) return decided
     const note = decided.notes.join(" ")
     hostLog("agents", "a Fin's model decided", { harness, source: decided.source, ...(decided.settings?.model && { model: decided.settings.model }), ...(note && { passedOver: true }) })
-    return { ...(decided.settings && { settings: decided.settings }), source: decided.source, ...(note && { note }) }
+    const words = finTuningWords(choices.models, decided.settings)
+    return { ...(decided.settings && { settings: decided.settings }), ...(words && { words }), source: decided.source, ...(note && { note }) }
   }
 
   /**
@@ -8016,7 +8019,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const settings = held ? settingsIn(held) : session.settings
     const model = settings?.model
     const catalog = this.deps.catalogOf?.(session.harness)
-    const runsOn = catalog && finTuningWords(catalog, settings)
+    // The catalog held newest may be another folder's, which doesn't list a model only this Fin's project does: its
+    // words as its own folder's catalog said them when its model was decided stand in while it runs on that model.
+    const runsOn = (catalog && finTuningWords(catalog, settings)) || (model && edge.tuned?.model === model ? edge.tuned.words : undefined)
     return {
       source: "live",
       conversation,
