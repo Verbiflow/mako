@@ -1,8 +1,8 @@
-import { createReadStream } from "node:fs"
 import {
   ARTIFACT_PART_BYTES, ARTIFACT_PART_SHA256_HEADER, artifactKeepQuery, ArtifactKeepSchema, artifactPartPath, artifactParts, ArtifactRecordAnswerSchema, artifactUploadPath, ArtifactUploadSchema,
   machineArtifactBlobPath, machineArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer, type ArtifactUpload,
 } from "@mako/protocol/run-artifacts"
+import { fileSpan } from "../base/file-span.js"
 import { hostFetch } from "../base/host-stopping.js"
 import type { ArtifactBlobAnswer, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import type { ArtifactAccount, ArtifactFile } from "./run-artifacts.js"
@@ -19,7 +19,7 @@ const BYTES_PER_MS = 256
  * alone, which the account reads from the credential, never from what's sent. Undefined until the machine is linked.
  */
 export function machineArtifactAccount(link: () => MachineArtifactLink | null, own: (thread: string) => boolean, fetching: typeof fetch = hostFetch): () => ArtifactAccount | undefined {
-  const call = async (method: string, path: (linked: MachineArtifactLink) => string, init: { body?: string | NodeJS.ReadableStream; headers?: Record<string, string>; ms?: number } = {}): Promise<Response> => {
+  const call = async (method: string, path: (linked: MachineArtifactLink) => string, init: { body?: string | ReadableStream<Uint8Array>; headers?: Record<string, string>; ms?: number } = {}): Promise<Response> => {
     const linked = link()
     if (!linked) throw new Error("this machine isn't linked to Mako's cloud")
     const request: RequestInit = { method, headers: { authorization: `Bearer ${linked.credential}`, accept: "application/json", ...init.headers }, signal: AbortSignal.timeout(init.ms ?? CALL_MS) }
@@ -45,7 +45,7 @@ export function machineArtifactAccount(link: () => MachineArtifactLink | null, o
         const at = (linked: MachineArtifactLink) => `${machineArtifactBlobPath(linked.machine, file.sha256)}${path}`
         if (!body) return call(method, at)
         if ("json" in body) return call(method, at, { body: JSON.stringify(body.json), headers: { "content-type": "application/json" } })
-        const stream = createReadStream(body.file, { start: body.start, end: body.start + body.bytes - 1 })
+        const stream = fileSpan(body.file, body.start, body.bytes)
         return call(method, at, { body: stream, headers: { "content-type": "application/octet-stream", "content-length": String(body.bytes), ...body.headers }, ms: CALL_MS + Math.ceil(body.bytes / BYTES_PER_MS) })
       })
     },

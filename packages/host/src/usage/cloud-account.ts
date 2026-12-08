@@ -11,6 +11,7 @@ import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSc
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
 import { heavy } from "../base/heavy-packages.js"
 import { stoppingSignal } from "../base/host-stopping.js"
+import { fileSpan } from "../base/file-span.js"
 import { X509Certificate, createHash, randomBytes, randomUUID } from "node:crypto"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -151,7 +152,7 @@ export function finLimitsRefreshAt(status: CloudFinStatus, now: number): number 
 /** The slowest upload a move waits for before giving up: 100 KB a second. */
 const UPLOAD_BYTES_PER_MS = 100
 /** A call to the cloud: JSON in and out, never redirected, bounded in time. */
-type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body?: string | Readable; duplex?: "half"; redirect: "error"; signal: AbortSignal }
+type CloudRequest = { method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers: Record<string, string>; body?: string | Readable | ReadableStream<Uint8Array>; duplex?: "half"; redirect: "error"; signal: AbortSignal }
 
 /**
  * A file's bytes as a request's body, such as a move's checkpoint: read afresh for each attempt, its length given.
@@ -162,14 +163,13 @@ class FileBody {
   readonly file: string
   readonly bytes: number
   readonly sent: ((bytes: number) => void) | undefined
-  readonly start: number
-  readonly headers: Record<string, string>
-  constructor(file: string, bytes: number, sent?: (bytes: number) => void, span: { start?: number; headers?: Record<string, string> } = {}) {
+  /** A span of the file (an artifact's part), read only as the request takes it (`fileSpan`), with headers of its own. */
+  readonly span: { start: number; headers: Record<string, string> } | undefined
+  constructor(file: string, bytes: number, sent?: (bytes: number) => void, span?: { start: number; headers?: Record<string, string> }) {
     this.file = file
     this.bytes = bytes
     this.sent = sent
-    this.start = span.start ?? 0
-    this.headers = span.headers ?? {}
+    this.span = span && { start: span.start, headers: span.headers ?? {} }
   }
 }
 
@@ -2427,8 +2427,8 @@ export class CloudAccounts {
       // Bytes, such as a move's checkpoint: streamed with their length, given as long as their size needs.
       init.headers["content-type"] = "application/octet-stream"
       init.headers["content-length"] = String(body.bytes)
-      Object.assign(init.headers, body.headers)
-      init.body = body.sent ? Readable.from(countedFile(body.file, body.sent)) : createReadStream(body.file, body.start || body.bytes ? { start: body.start, end: body.start + body.bytes - 1 } : {})
+      if (body.span) Object.assign(init.headers, body.span.headers)
+      init.body = body.span ? fileSpan(body.file, body.span.start, body.bytes) : body.sent ? Readable.from(countedFile(body.file, body.sent)) : createReadStream(body.file)
       init.duplex = "half"
       init.signal = AbortSignal.timeout(REQUEST_MS + Math.ceil(body.bytes / UPLOAD_BYTES_PER_MS))
     } else if (body !== undefined) {

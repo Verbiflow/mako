@@ -15,6 +15,7 @@ import { branchDiff } from "@mako/host/media/branch-diff"
 import { machineArtifactAccount, sendArtifactFile } from "@mako/host/media/artifact-accounts"
 import type { ArtifactBlobBody } from "@mako/host/contracts/artifact-blobs"
 import { measure, unsavedPaths } from "@mako/host/media/artifact-files"
+import { fileSpan } from "@mako/host/base/file-span"
 import { sniffMime, kindOfMime } from "@mako/host/media/file-type"
 
 /**
@@ -355,6 +356,10 @@ test("a big file goes up in parts, each checked, the parts the account holds ski
     `PUT /uploads/u1/2 ${P}+${P} ${(await partSha(2)).slice(0, 8)}`,
     "POST /uploads/u1",
   ], "the held part is skipped, a part the account lost sent once more")
+  // A part's body is the file's span, read only as it's taken.
+  const read = createHash("sha256")
+  for await (const chunk of fileSpan(big, P, P)) read.update(chunk)
+  assert.equal(read.digest("hex"), await partSha(2))
   await rm(big)
 })
 
