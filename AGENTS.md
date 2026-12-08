@@ -8227,7 +8227,9 @@ that request as `interrupted` with reason `connection-lost` and
 `failure: "network"` rather than `failed`, because the turn's work is in
 place and the right offer is Continue turn, not Send again; the footer
 reads "The connection to Cursor dropped" and the Continue prompt says the
-connection dropped. The ACP path has no provider-specific reading of a
+previous turn ended before it finished (it names no cause: Mako sends the
+same words after a limit, a 5xx or a model that stopped answering, and
+the note before them says which). The ACP path has no provider-specific reading of a
 turn's final text any more: the hooks that lifted Cursor's error prose out
 of the transcript and re-asked `cursor-agent` for the option set its failed
 backend fetch had left empty went with the transport, and an ACP turn's

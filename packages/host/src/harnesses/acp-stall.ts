@@ -63,7 +63,7 @@ export class AcpStallWatch {
     this.check()
   }
 
-  /** Something happened: an update, a file the agent wrote, a subagent's step. */
+  /** Something happened: an update, a file the agent wrote, a subagent's step, a message the person sent into the turn. */
   progress(): void {
     this.last = this.clock()
   }

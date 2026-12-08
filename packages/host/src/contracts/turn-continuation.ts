@@ -42,8 +42,12 @@ export type ContinuationSender = "mako" | "person"
 
 /** What cut the turn short and what to check, in the words the agent is told. */
 const SITUATIONS = {
+  // Every failed turn Mako picks up by itself goes with these words, whatever ended it: a dropped connection, a limit,
+  // a 5xx, a model that stopped answering. So they name no cause; the note that goes before them when the turn left
+  // calls to report says the one it was (`pendingInterruption`). Naming one made agy tell the person "the connection
+  // dropped" after 20 minutes of Gemini answering nothing on a connection that never dropped (2026-12-07).
   "connection-lost":
-    "Continue where you left off. Your connection dropped before you finished the previous turn, and its last steps may not have been saved. Check the result of any command or edit you were in the middle of before repeating it.",
+    "Continue where you left off. Your previous turn ended before you finished it, and its last steps may not have been saved. Check the result of any command or edit you were in the middle of before repeating it.",
   "provider-exited":
     "Continue where you left off. Your process stopped before you finished the previous turn and has been restarted; the work you did so far is in place. Check the result of any command or edit you were in the middle of before repeating it.",
   "compaction-failed":
@@ -76,6 +80,17 @@ const STAYED =
 /** What a continuation opens with: its reason's words, or a handoff's that stayed. */
 function situation(reason: InterruptionReason, stayed: boolean): string {
   return stayed && reason === "handed-off" ? STAYED : SITUATIONS[reason]
+}
+
+/** Words a reason's continuation opened with in earlier builds, which saved conversations still hold and read back. */
+const FORMER_SITUATIONS = {
+  "connection-lost": [
+    "Continue where you left off. Your connection dropped before you finished the previous turn, and its last steps may not have been saved. Check the result of any command or edit you were in the middle of before repeating it.",
+  ],
+} as const satisfies Partial<Record<InterruptionReason, readonly string[]>>
+
+function formerSituations(reason: InterruptionReason): readonly string[] {
+  return Object.entries(FORMER_SITUATIONS).find(([each]) => each === reason)?.[1] ?? []
 }
 
 /**
@@ -144,14 +159,15 @@ export function savedContinuation(text: string): SavedContinuation | undefined {
   for (const each of INTERRUPTION_REASONS) {
     const reason = SITUATIONS[each] === SITUATIONS["host-quit"] ? "host-quit" : each
     for (const stayed of reason === "handed-off" ? [false, true] : [false]) {
-      const opens = situation(reason, stayed)
       const read: SavedContinuation = stayed ? { reason, stayed: true } : { reason }
-      if (words === opens) return read
-      for (const sender of CONTINUATION_SENDERS) {
-        if (words === continueTurnPrompt(reason, sender, [], { stayed })) return { ...read, sender }
-        // With the background work a cut stopped named between the two: Mako's words around commands of the agent's.
-        const middle = words.startsWith(`${opens} `) && words.endsWith(` ${SENDERS[sender]}`) ? words.slice(opens.length + 1, -SENDERS[sender].length - 1) : undefined
-        if (middle?.endsWith(STOPPED_CLOSES) && STOPPERS.some((by) => middle.startsWith(stoppedOpens(by)))) return { ...read, sender }
+      for (const opens of [situation(reason, stayed), ...stayed ? [] : formerSituations(reason)]) {
+        if (words === opens) return read
+        for (const sender of CONTINUATION_SENDERS) {
+          if (words === `${opens} ${SENDERS[sender]}`) return { ...read, sender }
+          // With the background work a cut stopped named between the two: Mako's words around commands of the agent's.
+          const middle = words.startsWith(`${opens} `) && words.endsWith(` ${SENDERS[sender]}`) ? words.slice(opens.length + 1, -SENDERS[sender].length - 1) : undefined
+          if (middle?.endsWith(STOPPED_CLOSES) && STOPPERS.some((by) => middle.startsWith(stoppedOpens(by)))) return { ...read, sender }
+        }
       }
     }
   }

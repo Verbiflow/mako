@@ -1562,6 +1562,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         return { kind: "not-accepted", reason: `The agent did not take the message: ${JSON.stringify(reply)?.slice(0, 200)}` }
       live.stream?.steered(input.text, input.shown)
       live.waitingSteers.push({ text: input.text, attachments: input.attachments })
+      live.stall?.progress()
       return { kind: "accepted" }
     }
     // An agent asking the person something holds its prompt open on the answer, and refuses another meanwhile (agy:
@@ -1577,6 +1578,10 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       hostWarn("acp", "steered message refused", { harness: live.harness, conversation: id, error: errorMessage({ error }) }))
     live.stream?.steered(input.text, input.shown)
     live.waitingSteers.push({ text: input.text, attachments: input.attachments })
+    // The person's message restarts the model's silence: agy ends the request that hung and asks its model again with
+    // the message, so a stall counted from before it cancelled that request 107 s in and failed the turn the message
+    // was waiting on (2026-12-07). Silence counts from it, as from Mako's own continue.
+    live.stall?.progress()
     return { kind: "accepted" }
   }
 

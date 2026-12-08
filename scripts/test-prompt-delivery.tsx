@@ -200,7 +200,7 @@ const unconfirmed: LiveRequest = { ...request, id: "88888888-8888-4888-8888-8888
   assert.deepEqual(turnStops([quit, dropped], false).get(dropped.id), { reason: "connection-lost", continuable: true, automatic: false })
   assert.equal(turnStopLabel("connection-lost", "Cursor"), "The connection to Cursor dropped")
   assert.equal(turnStopLabel("host-quit", "Cursor"), "Interrupted when Mako quit")
-  assert.match(continueTurnPrompt("connection-lost", "mako"), /connection dropped.*Mako sent this on its own/)
+  assert.match(continueTurnPrompt("connection-lost", "mako"), /previous turn ended before you finished it.*Mako sent this on its own/)
   assert.match(continueTurnPrompt("host-quit", "person"), /Mako closed.*The person asked you to pick it up/)
   // A handoff names the background work it stopped, and a saved conversation still knows the words as Mako's.
   const stoppedWork = continueTurnPrompt("handed-off", "mako", ["npm run dev", `node -e "${"x".repeat(300)}"`, ...Array.from({ length: 8 }, (_, index) => `task ${index}`)])
