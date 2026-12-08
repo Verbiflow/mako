@@ -124,7 +124,15 @@ export const RunEventSchema = z.lazy(() => z.discriminatedUnion("type", [
    * A Fin the run's agent started, by its own run ID (its Thread), under which `GET /v1/runs/:fin/events` streams it:
    * the lead's stream says only its start, its reports, its questions and its end.
    */
-  z.object({ ...common, type: z.literal("fin.started"), fin: z.string(), name: z.string(), model: z.string().optional(), place: z.string().optional() }),
+  z.object({
+    ...common, type: z.literal("fin.started"), fin: z.string(), name: z.string(), model: z.string().optional(), place: z.string().optional(),
+    /**
+     * Why it runs on another model than the one it was started for, as Mako said when it started it: a choice its
+     * harness no longer lists was passed over for the next (`resolveFinTuning`). Absent where it runs on what it was
+     * asked to, and from a stream recorded before it was said.
+     */
+    tuned: z.string().optional(),
+  }),
   /** A Fin's report as it reached its lead, in the words of the line its lead's digest gives it. */
   z.object({ ...common, type: z.literal("fin.reported"), fin: z.string(), name: z.string(), status: z.enum(["progress", "done", "blocked", "needs-input", "failed"]), line: z.string() }),
   /**
@@ -271,6 +279,8 @@ const AgentAskRead = z.lazy(() => z.object({ id: Str, want: z.object({ kind: Str
 const FinRead = z.object({
   title: Str,
   model: OptStr,
+  /** What it runs on in words, and why where it isn't what it was started for (`FinTuningWords` and its `note`). */
+  runsOn: z.object({ note: OptStr }).optional().catch(undefined),
   child: z.object({
     thread: Str,
     name: OptStr,
@@ -386,7 +396,14 @@ type Conversation = {
 }
 
 /** A Fin of the run as its lead's roster last said it. */
-type HeldFin = { name: string; state: string; ask: string | undefined; ended: boolean }
+type HeldFin = { name: string; state: string; ask: string | undefined; ended: boolean; model?: string; tuned?: string }
+
+/** A Fin's model and why it runs on it, as its lead's roster says them last (`RunProjection.fins`). */
+export interface RunFinFacts {
+  name: string
+  model?: string
+  tuned?: string
+}
 
 /**
  * A run's events from its Thread's log, one entry at a time, in order. Deterministic: the same entries give the same
@@ -421,6 +438,11 @@ export class RunProjection {
     this.#follows = options.conversations ?? (() => true)
     this.#reasoning = options.reasoning === true
     this.#describe = options.describeTool ?? describeTool
+  }
+
+  /** Each Fin of the run's agent so far, by its run ID (its Thread): its name, its model and why it runs on it. */
+  fins(): Map<string, RunFinFacts> {
+    return new Map([...this.#fins].map(([thread, fin]) => [thread, { name: fin.name, ...(fin.model && { model: fin.model }), ...(fin.tuned && { tuned: fin.tuned }) }]))
   }
 
   /** The events `entry` makes, in order; none for an entry that isn't about this run. */
@@ -504,8 +526,12 @@ export class RunProjection {
         if (started.type === "fin.started") {
           if (agent.model) started.model = agent.model
           if (child.place) started.place = child.place
+          if (agent.runsOn?.note) started.tuned = agent.runsOn.note
         }
       }
+      // Its model as the roster says it last: the one asked for first, the one it runs on once it's started.
+      if (agent.model) fin.model = agent.model
+      if (agent.runsOn?.note) fin.tuned = agent.runsOn.note
       const state = child.state
       if (!state) continue
       fin.state = state.kind === "blocked" ? `blocked:${state.on ?? "lead"}` : state.kind

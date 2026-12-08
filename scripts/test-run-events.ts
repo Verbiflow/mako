@@ -226,11 +226,16 @@ function ownerOf(harness: string, recording: Recording): Owner {
 const FIN_A = "7b1e4c2a-3d5f-4a6b-9c8d-1e2f3a4b5c6d"
 const FIN_B = "8c2f5d3b-4e6a-4b7c-8d9e-2f3a4b5c6d7e"
 
+/** The note Mako keeps on a Fin whose start passed over a model its harness doesn't list (`resolveFinTuning`). */
+const TUNED = "The model of the Thread that started it, claude-sonnet-9, isn't listed by Claude Code anymore: it runs on Claude Opus 5.5 instead."
+
 function leadWithTwoFins(): Owner {
   const owner = new Owner(CONVERSATION, "claude")
   const fin = (thread: string, name: string, state: NonNullable<NativeAgent["child"]>["state"]): NativeAgent => ({
     nativeId: `fin:${thread}`, title: name, model: "claude-opus-5-5", state: { kind: "working" }, bindingId: "binding-1", provider: "claude", observedAt: START,
     child: { thread, name, origin: "started", state },
+    // ui-test was started for its lead's model, which Claude Code doesn't list: it runs on the next layer's.
+    ...(thread === FIN_B && { runsOn: { model: "Claude Opus 5.5", note: TUNED } }),
   })
   const roster = (agents: NativeAgent[]) => {
     owner.nativeAgents = { agents, limited: false }
@@ -400,6 +405,13 @@ for (const harness of (await readdir(FIXTURE_ROOT)).sort()) {
   const statuses = events.filter((event) => event.type === "run.status").map((event) => (event.type === "run.status" ? `${event.status}${event.waiting ? `:${event.waiting.on}` : ""}` : ""))
   const wantStatus = ["running", "running:fins", "needs_input:answer", "running:fins", "running", "completed"]
   if (!isDeepStrictEqual(statuses, wantStatus)) fail(where, `statuses read ${statuses.join(" > ")}; want ${wantStatus.join(" > ")}`)
+  // A Fin that runs on another model than it was started for says so, as it starts and on the projection's Fins.
+  const tuned = events.flatMap((event) => (event.type === "fin.started" ? [[event.name, event.tuned ?? null]] : []))
+  if (!isDeepStrictEqual(tuned, [["api-test", null], ["ui-test", TUNED]])) fail(where, `fin.started reads ${JSON.stringify(tuned)}`)
+  const projection = new RunProjection({ run: RUN, conversations: (id) => id === CONVERSATION })
+  for (const entry of log) projection.project(entry)
+  const facts = Object.fromEntries(projection.fins())
+  if (!isDeepStrictEqual(facts, { [FIN_A]: { name: "api-test", model: "claude-opus-5-5" }, [FIN_B]: { name: "ui-test", model: "claude-opus-5-5", tuned: TUNED } })) fail(where, `its Fins read ${JSON.stringify(facts)}`)
 }
 
 // A gap in the log, a batch too large to carry, and the projection's own masking of a call's input.
