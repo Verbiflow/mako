@@ -1,20 +1,21 @@
 import { createHash } from "node:crypto"
-import { createReadStream } from "node:fs"
-import { mkdir, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { z } from "zod"
 import { basename, join } from "node:path"
-import mimeTypes from "mime"
 import type { Entry } from "@mako/sessions/entries"
 import type { AttachmentContent } from "@mako/sessions/content"
-import { mediaKind, turnMedia, type MediaCandidate, type MediaKind } from "@mako/sessions/turn-media"
+import { mediaKind, turnMedia, type MediaCandidate } from "@mako/sessions/turn-media"
 import {
-  ARTIFACT_DIFF_MAX_BYTES, ARTIFACT_FILE_MAX_BYTES, ARTIFACT_MANIFEST_MAX, artifactsFit,
-  type ArtifactEntry, type ArtifactKeep, type ArtifactKind, type ArtifactManifest, type ArtifactRecordAnswer, type ArtifactSkip, type ArtifactSkipReason,
+  ARTIFACT_DIFF_MAX_BYTES, ARTIFACT_FILE_MAX_BYTES, ARTIFACT_MANIFEST_MAX, FOLDER_MIME, artifactsFit, folderListing,
+  type ArtifactEntry, type ArtifactFolderFile, type ArtifactKeep, type ArtifactKind, type ArtifactManifest, type ArtifactRecordAnswer, type ArtifactSkip, type ArtifactSkipReason,
 } from "@mako/protocol/run-artifacts"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import type { MediaCheck } from "../contracts/turn-media.js"
+import { folderFiles, measure, previewOf, turnWrites, type Measured } from "./artifact-files.js"
 import { recordCheck } from "./conversation-media.js"
+import { fileType } from "./file-type.js"
 import type { TurnMedia } from "./turn-media.js"
 
 /**
@@ -23,27 +24,31 @@ import type { TurnMedia } from "./turn-media.js"
  * every harness, read from the turn's records as the transcript reads them (`turnMedia`), never from a harness's own
  * shape: the images a call returned (a browser's or computer use's screenshots), the files a call showed, made or
  * wrote, confirmed against the disk and kept by `TurnMedia` as the transcript keeps them; the images the agent
- * attached to its answer or embedded in it (`![…](/path)`); the files its Fin reports name; and, for a Thread on a
- * branch with commits of its own, its diff against the default branch. A Fin's are copied by the host that runs it, as
+ * attached to its answer or embedded in it (`![…](/path)`); the files and folders its Fin reports name; the files its
+ * calls stated they wrote, and the files and folders its commands named, that the Thread's save won't carry
+ * (`RunArtifactSources.unsaved`); and, for a Thread on a branch with commits of its own, its diff against the default
+ * branch. Any type: each file's is read from its bytes and name (`fileType`), never from what the agent called it. A Fin's are copied by the host that runs it, as
  * its own turns end, so they outlast its machine too; the account lists them in its lead's run (`ArtifactKeep.lead`).
  *
- * It runs in the background, one turn at a time, every read a stream: nothing here holds the host's loop. While a
- * turn's copies go up, a cloud machine lists them as its work (`work`), so it isn't paused before they're kept, and
- * says it's idle only once they are. A file past a cap is named in the manifest as skipped, with why; one that
- * couldn't be sent after its tries is named in the host's log.
+ * It runs in the background, one turn at a time, every read a stream, a large file sent in parts: nothing here holds
+ * the host's loop or a file whole. While a turn's copies go up, a cloud machine lists them as its work (`work`), so it
+ * isn't paused before they're kept, and says it's idle only once they are. The turns still to copy are kept on disk,
+ * so a host restarted carries on, the account keeping the parts it has. A file past a cap is named in the manifest as
+ * skipped, with its size and why; one that couldn't be sent after its tries is named in the host's log.
  */
 
 /** Where a turn's copies go: the account, as this host reaches it, on its machine's credential or its device's token. */
 export interface ArtifactAccount {
   /** Whether the Thread keeps its artifacts, and what it holds so far; `parent`, the Thread that started it if it's a Fin. */
   keep(thread: string, parent: string | undefined): Promise<ArtifactKeep>
-  /** One file's bytes, unless the account holds them already. */
+  /** One file's bytes, unless the account holds them already: whole, or past one part in parts, the held ones skipped. */
   send(file: ArtifactFile): Promise<void>
   /** A turn's manifest, once its files are sent. */
   record(manifest: ArtifactManifest): Promise<ArtifactRecordAnswer>
 }
 
-export type ArtifactFile = { sha256: string; bytes: number; mime: string; path: string }
+/** A file to send: its bytes at `path`, named by `sha256`; `parts`, each part's SHA-256 when it goes up in parts. */
+export type ArtifactFile = { sha256: string; bytes: number; mime: string; path: string; parts?: string[] }
 
 /**
  * The turns a copy covers, as its host holds them: their entries alone, from the first prompt not yet copied to the end
@@ -52,7 +57,7 @@ export type ArtifactFile = { sha256: string; bytes: number; mime: string; path: 
  */
 export type EndedTurn = { thread: string; conversation: string; turn: string; harness: string; entries: readonly Entry[]; startedAt: number; cwd?: string }
 
-/** A file a Fin's report names (`Report.artifacts`), when its `ref` is a path. */
+/** A file or folder a Fin's report names (`Report.artifacts`), when its `ref` is a path. */
 export type ReportedFile = { path: string; label?: string; kind: "file" | "screenshot" | "test-run" }
 
 export interface RunArtifactSources {
@@ -68,6 +73,8 @@ export interface RunArtifactSources {
   reported(thread: string, since: number): ReportedFile[]
   /** The branch's diff from its default branch, when it has commits of its own. */
   diff(cwd: string): Promise<{ label: string; text: string } | undefined>
+  /** Which of `paths` the Thread's save won't carry (`unsavedPaths`); without it, written files aren't looked at. */
+  unsaved?(cwd: string | undefined, paths: readonly string[]): Promise<Set<string>>
 }
 
 /** A cloud machine's work while a turn's copies go up: never stopped by a person, and never a wait on one. */
@@ -83,7 +90,15 @@ const EMBEDDED = /!\[([^\]\n]{0,200})\]\((\/[^)\s]+)\)/g
 /** Which turns a copy covers: those after the last copied (`after`, its request), to the one that ended at `endedAt`. */
 export type TurnWindow = { after?: string; endedAt: number }
 
-type Found = { path: string; kind: ArtifactKind; label: string; mime: string; digest?: string }
+/** A file or folder the turn made, by what named it. */
+type Found = { path: string; label: string; digest?: string }
+
+/** One artifact ready to record, and the files whose bytes it needs sent first. */
+type Ready = { entry: ArtifactEntry; files: ArtifactFile[] }
+
+/** The turns still to copy, as kept on disk. */
+const SavedSchema = z.lazy(() => z.object({ queue: z.array(z.object({ conversation: z.string(), endedAt: z.number() })), copied: z.record(z.string(), z.string()) }))
+type Saved = z.infer<typeof SavedSchema>
 
 export class RunArtifacts {
   readonly #sources: RunArtifactSources
@@ -96,6 +111,8 @@ export class RunArtifacts {
   readonly #now: () => number
   readonly #wait: (ms: number) => Promise<void>
   #draining: Promise<void> | undefined
+  /** The turns a host before this one left to copy, read back once. */
+  #restored: Promise<void> | undefined
 
   constructor(options: { sources: RunArtifactSources; media: Pick<TurnMedia, "confirm">; scratch: string; now?: () => number; wait?: (ms: number) => Promise<void> }) {
     this.#sources = options.sources
@@ -105,6 +122,25 @@ export class RunArtifacts {
     this.#wait = options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()))
   }
 
+  /**
+   * The turns the host before this one left to copy, queued again; what their copies left in the scratch folder, gone.
+   * Their files go up again by their hashes, the account answering with the parts it holds.
+   */
+  async restore(): Promise<void> {
+    this.#restored ??= (async () => {
+      const saved = await readFile(this.#savedPath(), "utf8").then((text) => SavedSchema.safeParse(JSON.parse(text)).data, () => undefined)
+      for (const child of await readdir(this.#scratch).catch(() => [])) if (child !== "queue.json") await rm(join(this.#scratch, child), { recursive: true, force: true })
+      if (!saved) return
+      for (const [conversation, turn] of Object.entries(saved.copied)) if (!this.#copied.has(conversation)) this.#copied.set(conversation, turn)
+      const queued = saved.queue
+      if (!queued.length) return
+      hostLog("artifacts", "turns a restarted host hadn't copied, copied now", { turns: queued.length })
+      this.#queue.unshift(...queued)
+      this.#start()
+    })()
+    return this.#restored
+  }
+
   /** A conversation's turn ended: its artifacts are copied in the background, after any turn's before it. */
   turnEnded(conversation: string): void {
     const thread = this.#sources.thread(conversation)
@@ -112,7 +148,24 @@ export class RunArtifacts {
     // A Thread the account said keeps nothing isn't asked again until the answer is old.
     if (this.#fresh(thread) && !this.#keeps.get(thread)!.keep.keep) return
     this.#queue.push({ conversation, endedAt: this.#now() })
+    this.#start()
+  }
+
+  #start(): void {
     this.#draining ??= this.#drain().finally(() => (this.#draining = undefined))
+  }
+
+  #savedPath(): string {
+    return join(this.#scratch, "queue.json")
+  }
+
+  /** The queue and what's copied, on disk, written whole and renamed into place. */
+  async #save(current?: { conversation: string; endedAt: number }): Promise<void> {
+    const saved: Saved = { queue: [...(current ? [current] : []), ...this.#queue], copied: Object.fromEntries(this.#copied) }
+    await mkdir(this.#scratch, { recursive: true })
+    const next = `${this.#savedPath()}.${process.pid}.next`
+    await writeFile(next, JSON.stringify(saved))
+    await rename(next, this.#savedPath())
   }
 
   /** Whether any turn's copies are still going up: a cloud machine's work until they're kept. */
@@ -133,6 +186,7 @@ export class RunArtifacts {
   async #drain(): Promise<void> {
     for (let ended = this.#queue.shift(); ended !== undefined; ended = this.#queue.shift()) {
       const { conversation } = ended
+      await this.#save(ended).catch((error: Error) => hostWarn("artifacts", "the turns to copy weren't kept on disk", { error: errorMessage({ error }) }))
       for (let attempt = 1; ; attempt++) {
         try {
           await this.#copy(conversation, ended.endedAt)
@@ -146,6 +200,7 @@ export class RunArtifacts {
         }
       }
     }
+    await this.#save().catch(() => undefined)
   }
 
   #fresh(thread: string): boolean {
@@ -176,18 +231,27 @@ export class RunArtifacts {
     const scratch = join(this.#scratch, crypto.randomUUID())
     try {
       const found = await this.#found(turn, scratch)
-      const { files, skipped } = await this.#measured(found, keep)
-      if (!files.length && !skipped.length) {
+      const { ready, skipped } = await this.#measured(found, keep, scratch)
+      if (!ready.length && !skipped.length) {
         this.#copied.set(conversation, turn.turn)
         return
       }
-      for (const file of files) await account.send(file)
-      // The account's name for the Thread, which a cloud machine's own Thread has only from it.
-      const manifest: ArtifactManifest = {
-        version: 1, thread: keep.thread ?? thread, conversation, turn: turn.turn,
-        entries: files.map(({ sha256, bytes, mime, kind, label }) => ({ sha256, bytes, mime, kind, label })),
-        skipped,
+      // Each file's bytes once, however many artifacts name them.
+      const files = [...new Map(ready.flatMap((each) => each.files).map((file) => [file.sha256, file])).values()]
+      const started = this.#now()
+      const sentBytes = files.reduce((sum, file) => sum + file.bytes, 0)
+      // A large turn's sends say the host's memory at its most as they went: it stays flat however large the files.
+      const before = process.memoryUsage().rss
+      let most = before
+      const sampling = sentBytes > ARTIFACT_PART_LOG_BYTES ? setInterval(() => (most = Math.max(most, process.memoryUsage().rss)), 250).unref() : undefined
+      try {
+        for (const file of files) await account.send(file)
+      } finally {
+        clearInterval(sampling)
       }
+      if (sampling) hostLog("artifacts", "a turn's files sent", { thread, files: files.length, MB: Math.round(sentBytes / 1_048_576), seconds: Math.round((this.#now() - started) / 1_000), rssBeforeMB: Math.round(before / 1_048_576), rssMostMB: Math.round(most / 1_048_576) })
+      // The account's name for the Thread, which a cloud machine's own Thread has only from it.
+      const manifest: ArtifactManifest = { version: 1, thread: keep.thread ?? thread, conversation, turn: turn.turn, entries: ready.map((each) => each.entry), skipped }
       let answer = await account.record(manifest)
       // Bytes the account lost or let go between the send and the record (collected as unnamed): sent once more.
       if (answer.missing.length) {
@@ -204,101 +268,172 @@ export class RunArtifacts {
     }
   }
 
-  /** Everything the turn made, each file once, in the order its records name them. */
+  /** Everything the turn made, each file or folder once, in the order its records name them. */
   async #found(turn: EndedTurn, scratch: string): Promise<Found[]> {
     const found: Found[] = []
-    const checks: Array<{ check: MediaCheck; label: string; kind: ArtifactKind }> = []
-    const written = async (name: string, bytes: Buffer, mime: string, kind: ArtifactKind, label: string) => {
+    const checks: Array<{ check: MediaCheck; label: string }> = []
+    const written = async (name: string, bytes: Buffer, label: string) => {
       await mkdir(scratch, { recursive: true })
       const path = join(scratch, `${found.length}-${basename(name).replace(/[^\w.-]/g, "_").slice(-80) || "file"}`)
       await writeFile(path, bytes)
-      found.push({ path, kind, label, mime })
+      found.push({ path, label })
     }
-    const attached = async (attachment: AttachmentContent, kind: ArtifactKind, label: string) => {
-      if (attachment.source.kind === "inline") await written(attachment.name || "attachment", Buffer.from(attachment.source.data, "base64"), mimeOf(attachment.name, attachment.mimeType), kind, label)
-      else if (attachment.source.kind === "file") found.push({ path: attachment.source.path, kind, label, mime: mimeOf(attachment.source.path, attachment.mimeType) })
+    const attached = async (attachment: AttachmentContent, label: string) => {
+      if (attachment.source.kind === "inline") await written(attachment.name || "attachment", Buffer.from(attachment.source.data, "base64"), label)
+      else if (attachment.source.kind === "file") found.push({ path: attachment.source.path, label })
     }
     for (const candidate of turnMedia(turn.entries, turn.harness)) {
-      const kind = kindOf(candidate.kind, candidate.evidence === "attached")
       const label = labelOf(candidate)
       if (candidate.attachment && candidate.evidence === "attached") {
-        await attached(candidate.attachment, kind, label)
+        await attached(candidate.attachment, label)
         continue
       }
       const check = recordCheck(candidate)
-      if (check) checks.push({ check, label, kind })
+      if (check) checks.push({ check, label })
     }
     for (const entry of turn.entries) {
-      if (entry.type === "attachment" && entry.attachment.mimeType.startsWith("image/")) await attached(entry.attachment, "image", entry.attachment.name || "An image in the answer")
+      if (entry.type === "attachment" && entry.attachment.mimeType.startsWith("image/")) await attached(entry.attachment, entry.attachment.name || "An image in the answer")
       if (entry.type !== "text") continue
       for (const [, alt, path] of entry.text.matchAll(EMBEDDED)) {
-        const media = path && mediaKind(path)
-        if (!path || !media) continue
+        if (!path || !mediaKind(path)) continue
         const check: MediaCheck = { callId: `embedded:${entry.id}`, path, evidence: "embedded", ...(entry.at !== undefined && { endedAt: Math.round(entry.at) }) }
-        checks.push({ check, label: alt?.trim() || basename(path), kind: kindOf(media, false) })
+        checks.push({ check, label: alt?.trim() || basename(path) })
       }
     }
     // Confirmed as the transcript confirms them: made by the turn, kept as it left them.
     const answers = await this.#media.confirm(checks.map((each) => each.check))
     answers.forEach((answer, at) => {
-      const { label, kind, check } = checks[at]!
-      if (answer.kind === "kept") found.push({ path: answer.media.file, kind, label, mime: answer.media.mimeType, ...(answer.media.digest && { digest: answer.media.digest }) })
+      const { label, check } = checks[at]!
+      if (answer.kind === "kept") found.push({ path: answer.media.file, label, ...(answer.media.digest && { digest: answer.media.digest }) })
       else if (answer.kind === "dropped" && check.evidence !== "named") hostLog("artifacts", "a file the turn named isn't its to keep", { path: check.path, why: answer.reason })
     })
-    for (const reported of this.#sources.reported(turn.thread, turn.startedAt)) {
-      const media = mediaKind(reported.path)
-      const kind: ArtifactKind = reported.kind === "screenshot" ? "screenshot" : reported.kind === "test-run" ? "test-run" : media ? kindOf(media, false) : "file"
-      found.push({ path: reported.path, kind, label: reported.label?.trim() || basename(reported.path), mime: mimeOf(reported.path) })
+    for (const reported of this.#sources.reported(turn.thread, turn.startedAt)) found.push({ path: reported.path, label: reported.label?.trim() || basename(reported.path) })
+    // What the turn wrote that its Thread's save won't carry, which would go with its machine.
+    if (this.#sources.unsaved) {
+      const named = new Set(found.map((each) => each.path))
+      const writes = (await turnWrites(turn.entries, turn.startedAt)).filter((path) => !named.has(path))
+      const unsaved = await this.#sources.unsaved(turn.cwd, writes).catch((error: Error) => {
+        hostWarn("artifacts", "which written files the save won't carry wasn't read", { cwd: turn.cwd, error: errorMessage({ error }) })
+        return new Set<string>()
+      })
+      for (const path of writes) if (unsaved.has(path)) found.push({ path, label: basename(path) })
     }
     if (turn.cwd) {
       const diff = await this.#sources.diff(turn.cwd).catch((error: Error) => {
         hostWarn("artifacts", "a branch's diff wasn't read", { cwd: turn.cwd, error: errorMessage({ error }) })
         return undefined
       })
-      if (diff) await written("changes.diff", diffText(diff.text), "text/x-diff", "diff", diff.label)
+      if (diff) await written("changes.diff", diffText(diff.text), diff.label)
     }
     return found
   }
 
-  /** Each file measured and hashed, the same bytes once; past a cap, named as skipped. */
-  async #measured(found: readonly Found[], keep: ArtifactKeep): Promise<{ files: Array<ArtifactFile & Pick<ArtifactEntry, "kind" | "label">>; skipped: ArtifactSkip[] }> {
-    const files: Array<ArtifactFile & Pick<ArtifactEntry, "kind" | "label">> = []
+  /**
+   * Each file and folder measured, typed and hashed, the same bytes once; a video's or PDF's preview made where it's
+   * cheap; past a cap, named as skipped with its size.
+   */
+  async #measured(found: readonly Found[], keep: ArtifactKeep, scratch: string): Promise<{ ready: Ready[]; skipped: ArtifactSkip[] }> {
+    const ready: Ready[] = []
     const skipped: ArtifactSkip[] = []
     const seen = new Set<string>()
     const skip = (label: string, why: ArtifactSkipReason, bytes?: number) => {
-      if (skipped.length < ARTIFACT_MANIFEST_MAX) skipped.push({ label, why, ...(bytes !== undefined && { bytes }) })
+      if (skipped.length < ARTIFACT_MANIFEST_MAX) skipped.push({ label: label.slice(0, 200), why, ...(bytes !== undefined && { bytes }) })
     }
     let used = keep.used
+    let left = keep.left ?? Number.POSITIVE_INFINITY
+    // Within every cap: the Thread's bytes and files, and the account's room.
+    const fits = (label: string, bytes: number, files: number): boolean => {
+      if (ready.length >= ARTIFACT_MANIFEST_MAX) skip(label, "count-cap", bytes)
+      else if (bytes > left) skip(label, "account-cap", bytes)
+      else if (!artifactsFit(used, bytes, files)) skip(label, artifactsFit(used, bytes, 0) ? "count-cap" : "run-cap", bytes)
+      else {
+        used = { bytes: used.bytes + bytes, files: used.files + files }
+        left -= bytes
+        return true
+      }
+      return false
+    }
     for (const each of found) {
       const label = each.label.slice(0, 200) || "file"
-      const size = await stat(each.path).then((stats) => (stats.isFile() ? stats.size : undefined), () => undefined)
-      if (size === undefined || size === 0) {
+      const info = await stat(each.path).catch(() => undefined)
+      if (info?.isDirectory()) {
+        const folder = await this.#folder(each.path, label, skip)
+        if (!folder || seen.has(folder.entry.sha256)) continue
+        seen.add(folder.entry.sha256)
+        if (fits(label, folder.entry.bytes, folder.files.length)) ready.push(folder)
+        continue
+      }
+      if (!info?.isFile() || info.size === 0) {
         skip(label, "unreadable")
         continue
       }
-      if (size > ARTIFACT_FILE_MAX_BYTES) {
-        skip(label, "file-cap", size)
+      if (info.size > ARTIFACT_FILE_MAX_BYTES) {
+        skip(label, "file-cap", info.size)
         continue
       }
-      const sha256 = each.digest ?? (await digestOf(each.path).catch(() => undefined))
-      if (!sha256) {
-        skip(label, "unreadable", size)
+      const measured = await measure(each.path).catch(() => undefined)
+      if (!measured) {
+        skip(label, "unreadable", info.size)
         continue
       }
-      if (seen.has(sha256)) continue
-      seen.add(sha256)
-      if (files.length >= ARTIFACT_MANIFEST_MAX) {
-        skip(label, "count-cap", size)
-        continue
-      }
-      if (!artifactsFit(used, size, 1)) {
-        skip(label, artifactsFit(used, size, 0) ? "count-cap" : "run-cap", size)
-        continue
-      }
-      used = { bytes: used.bytes + size, files: used.files + 1 }
-      files.push({ sha256, bytes: size, mime: each.mime, path: each.path, kind: each.kind, label })
+      if (each.digest && each.digest !== measured.sha256) hostLog("artifacts", "a file changed since the turn's records named it; kept as it is now", { path: each.path })
+      if (seen.has(measured.sha256)) continue
+      seen.add(measured.sha256)
+      const { mime, kind } = await fileType(each.path)
+      if (!fits(label, measured.bytes, 1)) continue
+      const file = fileOf(each.path, mime, measured)
+      const preview = await this.#preview(each.path, mime, scratch)
+      ready.push({ entry: { sha256: measured.sha256, bytes: measured.bytes, mime, kind, label, ...(preview && { preview: preview.entry }) }, files: [file, ...(preview ? [preview.file] : [])] })
     }
-    return { files, skipped }
+    return { ready, skipped }
+  }
+
+  /** A folder as one artifact: each of its files typed and hashed, the folder named by its listing's hash. */
+  async #folder(path: string, label: string, skip: (label: string, why: ArtifactSkipReason, bytes?: number) => void): Promise<Ready | undefined> {
+    const { files: listed, more } = await folderFiles(path)
+    if (more) skip(`${label}/ (${more} more files)`, "folder-cap")
+    const files: ArtifactFile[] = []
+    const listing: ArtifactFolderFile[] = []
+    const kinds = new Set<ArtifactKind>()
+    for (const each of listed) {
+      const size = await stat(each.file).then((info) => info.size, () => undefined)
+      if (size === undefined) {
+        skip(`${label}/${each.path}`, "unreadable")
+        continue
+      }
+      if (size > ARTIFACT_FILE_MAX_BYTES) {
+        skip(`${label}/${each.path}`, "file-cap", size)
+        continue
+      }
+      const measured = await measure(each.file).catch(() => undefined)
+      if (!measured) {
+        skip(`${label}/${each.path}`, "unreadable", size)
+        continue
+      }
+      const { mime, kind } = await fileType(each.file)
+      kinds.add(kind)
+      listing.push({ path: each.path, sha256: measured.sha256, bytes: measured.bytes, mime, crc32: measured.crc32 })
+      // An empty file is listed, and the account needs no bytes for it.
+      if (measured.bytes) files.push(fileOf(each.file, mime, measured))
+    }
+    if (!listing.length) {
+      skip(label, "unreadable")
+      return undefined
+    }
+    const sha256 = createHash("sha256").update(folderListing(listing)).digest("hex")
+    const bytes = listing.reduce((sum, file) => sum + file.bytes, 0)
+    const kind: ArtifactKind = kinds.size === 1 ? [...kinds][0]! : "other"
+    return { entry: { sha256, bytes, mime: FOLDER_MIME, kind, label, files: listing }, files }
+  }
+
+  /** A video's poster or a PDF's first page, as a file to send, when one could be made. */
+  async #preview(path: string, mime: string, scratch: string): Promise<{ entry: NonNullable<ArtifactEntry["preview"]>; file: ArtifactFile } | undefined> {
+    const made = await previewOf(path, mime, scratch).catch(() => undefined)
+    if (!made) return undefined
+    const measured = await measure(made).catch(() => undefined)
+    if (!measured || measured.parts) return undefined
+    const type = made.endsWith(".jpg") ? "image/jpeg" : "image/png"
+    return { entry: { sha256: measured.sha256, bytes: measured.bytes, mime: type }, file: fileOf(made, type, measured) }
   }
 }
 
@@ -326,19 +461,9 @@ export function turnOf(thread: string, conversation: string, harness: string, en
   return { thread, conversation, turn: nameOf(prompts[last]!), harness, entries: entries.slice(from + 1, to).filter((entry) => entry.type !== "user"), startedAt: atOf(from), ...(cwd && { cwd }) }
 }
 
-function kindOf(kind: MediaKind, attached: boolean): ArtifactKind {
-  if (kind === "image") return attached ? "screenshot" : "image"
-  return kind === "html" ? "page" : kind
-}
-
 function labelOf(candidate: MediaCandidate): string {
   const named = candidate.caption ?? candidate.title ?? (candidate.path ? basename(candidate.path) : candidate.attachment?.name)
   return named?.trim() || (candidate.kind === "image" ? "A screenshot" : `A ${candidate.kind} file`)
-}
-
-function mimeOf(path: string, said?: string): string {
-  const mime = said && /^[\w.+-]+\/[\w.+-]+$/.test(said) ? said : mimeTypes.getType(path)
-  return mime ?? "application/octet-stream"
 }
 
 /** A diff summary, at most `ARTIFACT_DIFF_MAX_BYTES`, cut on a line where it passes. */
@@ -351,8 +476,9 @@ export function diffText(text: string): Buffer {
   return Buffer.concat([line > 0 ? cut.subarray(0, line) : cut, note])
 }
 
-async function digestOf(path: string): Promise<string> {
-  const hash = createHash("sha256")
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest("hex")
+function fileOf(path: string, mime: string, measured: Measured): ArtifactFile {
+  return { path, mime, sha256: measured.sha256, bytes: measured.bytes, ...(measured.parts && { parts: measured.parts }) }
 }
+
+/** A turn whose files sent past this many bytes says how long they took and the host's memory as they went. */
+const ARTIFACT_PART_LOG_BYTES = 32 * 1024 * 1024
