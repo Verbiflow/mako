@@ -38,8 +38,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  *   (`mako:agents-start` with the run's session as the caller): `FIN {"answer"}`;
  * - `MOVE <child>`: that run's agent moves its Fin `child` to OpenCode (`mako:agents-move`, as `FIN` calls):
  *   `MOVE {"answer"}`;
- * - `APEX <studio|laptop> <name>`: the person makes a deliberate Apex called `name` on that device, in a folder of its
- *   own (`mako:apex-create`): `APEX {"answer"}`;
+ * - `APEX <studio|laptop> <name>`: the person makes a deliberate Apex called `name` on that device, in a project of
+ *   its own with a remote, at full access so its Fins start without asking them (`mako:apex-create`): `APEX {"answer"}`;
  * - `SEND <to> <word>`: that run's agent asks `to` (`apex:<name>`) to reply with `word` (`mako:agents-send`, as `FIN`
  *   calls): `SEND {"answer"}`;
  * - `HAND <to> <word> <place>`: that run's agent hands `to` work: put one Fin at `place` that answers `word`, wait for
@@ -78,14 +78,16 @@ const relayPort = Number(values["relay-port"])
 if ((await readdir(root).catch(() => [])).length) throw new Error(`${root} isn't empty: give the proof a folder of its own`)
 await mkdir(out, { recursive: true })
 const run = promisify(execFile)
+/** The remote the person's project on each device has, the repository the driver's runs clone. */
+const PROJECT_REMOTE = "https://github.com/octocat/Hello-World.git"
 const say = (word: string, value?: JsonValue) => console.log(value === undefined ? word : `${word} ${JSON.stringify(value)}`)
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const tag = Array.from({ length: 5 }, () => String.fromCharCode(65 + randomInt(26))).join("")
 const ONE_WORD = /Reply with the single word ([A-Za-z0-9-]+)\./g
 /** A `HAND`'s work, as the Apex it's handed to reads it: the word, and the place for its Fin. */
-const HANDED = /Put one Fin at (\S+) that answers ([A-Za-z0-9-]+), wait for its report, and answer with it\./
+const HANDED = /Put one Fin at (\S+) that answers ([A-Za-z0-9-]+), wait for its report, and answer with it\./g
 /** The Apex's answer to a `HAND`, as the run's agent hears it. */
-const REPORTED = /Its Fin reported ([A-Za-z0-9-]+)-DONE\./
+const REPORTED = /Its Fin reported ([A-Za-z0-9-]+)-DONE\./g
 /** How many times a `HAND`'s Apex waits on its Fin before it answers without its report. */
 const HAND_WAITS = 6
 const mako = join(process.cwd(), "packages", "host", "dist", "mako-host.js")
@@ -145,14 +147,31 @@ const arm = () => {
 }
 arm()
 
+/** What the scripted Apex passes `agents_start`: one Fin answering a word, here or at a place. */
+type FinStart = { name: string; brief: { objective: string }; harness: "opencode"; clientKey: string; place?: string }
+/** What it passes `agents_wait`: the Fins it waits on, and for how long. */
+type FinWait = { children: string[]; timeoutMs: number }
+
+/** A call of one of Mako's tools as OpenCode 2's model makes it: through Code Mode's `execute`, never by its name alone. */
+const makoTool = (id: string, tool: "agents_start" | "agents_wait", input: FinStart | FinWait) => ({ id, name: "execute", arguments: { code: `return await tools.mako.${tool}(${JSON.stringify(input)})` } })
+
 /** What a device's model answers: the word asked for, noted in `heard`; a `FILE` word writes its file first, a `HOLD` word waits. */
 function answers(heard: string[]): (text: string) => Promise<ScriptedReply> {
   const wrote = new Set<string>()
   const stepped = new Set<string>()
   const waits = new Map<string, number>()
+  // A held word waits for its release once: a later turn of its conversation (a Fin's report, an Apex's reply) reads
+  // the same word in its history, and held again it would wedge that turn, and every report after it, for good.
+  const released = new Set<string>()
+  const hold = async (word: string) => {
+    if (released.has(word)) return
+    await heldGate
+    released.add(word)
+  }
   return async (text): Promise<ScriptedReply> => {
     // Handed work, in the Apex's own conversation: its Fin first, then waits until the Fin's report is in.
-    const hand = text.match(HANDED)
+    // The newest handed work: a conversation's history holds every one before it, each already answered.
+    const hand = [...text.matchAll(HANDED)].at(-1)
     if (hand) {
       const place = hand[1] ?? "here"
       const asked = hand[2] ?? ""
@@ -160,41 +179,43 @@ function answers(heard: string[]): (text: string) => Promise<ScriptedReply> {
       const waited = waits.get(asked)
       if (waited === undefined) {
         waits.set(asked, 0)
-        return { text: "Starting its Fin.", call: { id: `call_start_${asked}`, name: "agents_start", arguments: { name, brief: { objective: `Reply with the single word ${asked}.` }, harness: "opencode", place } } }
+        const start: FinStart = { name, brief: { objective: `Reply with the single word ${asked}.` }, harness: "opencode", clientKey: name }
+        return { text: "Starting its Fin.", call: makoTool(`call_start_${asked}`, "agents_start", place === "here" ? start : { ...start, place }) }
       }
       if (!text.includes(`${asked}-DONE`) && waited < HAND_WAITS) {
         waits.set(asked, waited + 1)
-        return { text: "Waiting for it.", call: { id: `call_wait_${asked}_${waited}`, name: "agents_wait", arguments: { children: [name], timeoutMs: 30_000 } } }
+        return { text: "Waiting for it.", call: makoTool(`call_wait_${asked}_${waited}`, "agents_wait", { children: [name], timeoutMs: 30_000 }) }
       }
       return { text: text.includes(`${asked}-DONE`) ? `Its Fin reported ${asked}-DONE.` : "Its Fin didn't report." }
     }
-    const reported = text.match(REPORTED)?.[1]
+    const reported = [...text.matchAll(REPORTED)].map((each) => each[1]).find((each) => !heard.includes(`REPORTED-${each}`))
     if (reported && !heard.includes(`REPORTED-${reported}`)) {
       heard.push(`REPORTED-${reported}`)
       return { text: "Noted." }
     }
     const word = [...text.matchAll(ONE_WORD)].at(-1)?.[1]
     if (!word) return { text: "OK" }
-    if (word.startsWith("HOLD")) await heldGate
+    if (word.startsWith("HOLD")) await hold(word)
     if (word.startsWith("STEP")) {
       if (!stepped.has(word)) {
         stepped.add(word)
         return { text: "Looking first.", call: { id: `call_${word.toLowerCase()}`, name: "shell", arguments: { command: `echo ${word}` } } }
       }
-      await heldGate
+      await hold(word)
     }
     if (word.startsWith("FILE") && !wrote.has(word)) {
       wrote.add(word)
       return { text: "Writing it.", call: { id: `call_${word.toLowerCase()}`, name: "shell", arguments: { command: `echo ${word} > /tmp/mako-proof-${word}.txt` } } }
     }
     heard.push(word)
-    return { text: word.startsWith("ROLL") ? `${word}-DONE` : word }
+    // A Fin's word for work handed down (`ROLL…`, or a continued Thread's `CONT…`) comes back marked done to its lead.
+    return { text: /^(ROLL|CONT)/.test(word) ? `${word}-DONE` : word }
   }
 }
 
 interface ProofDevice {
   name: string
-  /** A plain folder on it, for an Apex the person makes there. */
+  /** A project folder on it (a repository with the proof's remote), for an Apex the person makes there. */
   folder: string
   heard: string[]
   call(channel: string, args: JsonValue[]): Promise<RuntimeValue>
@@ -212,6 +233,11 @@ async function makeDevice(key: string, name: string, reach: string): Promise<Pro
   const dataRoot = join(home, "mako-data")
   const folder = join(root, key, "work")
   await mkdir(folder, { recursive: true })
+  // A project of the person's with a remote, as theirs are: a Fin its Apex places on another device works in that
+  // device's own checkout of it, which a folder with no remote has none of.
+  await run("git", ["init", "-q", folder])
+  await run("git", ["-C", folder, "remote", "add", "origin", PROJECT_REMOTE])
+  await run("git", ["-C", folder, "-c", "user.name=Proof", "-c", "user.email=proof@example.invalid", "commit", "-q", "--allow-empty", "-m", "Start"])
   const env: NodeJS.ProcessEnv = {
     ...scratch.env,
     MAKO_DATA_ROOT: dataRoot,
@@ -330,7 +356,7 @@ try {
         }
         if (word === "APEX") {
           const on = rest[0] === "laptop" ? laptop : studio
-          const made = on.call("mako:apex-create", [{ name: rest[1] ?? `Apex-${tag}`, description: "Takes what the proof hands it.", cwd: on.folder, harness: "opencode", clientKey: `apex-${rest[0]}-${rest[1]}` }])
+          const made = on.call("mako:apex-create", [{ name: rest[1] ?? `Apex-${tag}`, description: "Takes what the proof hands it.", cwd: on.folder, harness: "opencode", modeId: "access:full", clientKey: `apex-${rest[0]}-${rest[1]}` }])
           return say(word, { answer: AnswerSchema.parse(await made.catch((error: Error) => ({ error: error.message }))) })
         }
         if (word === "FIN" || word === "MOVE" || word === "SEND" || word === "HAND") {

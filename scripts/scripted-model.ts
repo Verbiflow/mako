@@ -128,15 +128,14 @@ const OfferedTool = z.object({ name: z.string(), namespace: z.string().optional(
 /**
  * The call, with the namespace the request offered its tool in: Codex 0.164.0 runs a gpt-6 model's
  * `collaboration.spawn_agent` only so named. A script names an MCP tool by its own name (`js`); where the harness offers
- * it flattened under its server (`mcp__mako-computer__js`, or OpenCode's `mako_js`) and nothing is offered by that name
- * alone, the call takes the offered name.
+ * it flattened under its server (`mcp__mako-computer__js`) and nothing is offered by that name alone, the call takes the
+ * offered name.
  */
 function namespaced(reply: ScriptedReply, tools: readonly JsonValue[] | undefined): ScriptedReply {
   const call = reply.call
   if (!call) return reply
   const offered = (tools ?? []).flatMap((tool) => OfferedTool.safeParse(tool).data ?? [])
-  // Flattened under its server another way (OpenCode's `<server>_<tool>`), where no name matched more closely.
-  const found = offered.find((tool) => tool.name === call.name) ?? offered.find((tool) => tool.name.endsWith(`__${call.name}`)) ?? offered.find((tool) => tool.name.endsWith(`_${call.name}`))
+  const found = offered.find((tool) => tool.name === call.name) ?? offered.find((tool) => tool.name.endsWith(`__${call.name}`))
   if (!found || (found.name === call.name && !found.namespace)) return reply
   return { ...reply, call: { ...call, name: found.name, ...found.namespace && { namespace: found.namespace } } }
 }
