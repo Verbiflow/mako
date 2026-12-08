@@ -33,6 +33,8 @@ export interface AcpPresence {
   elsewhereKind?: string
   /** `LiveSummary.placedOn`: the person's machine a cloud conversation's machine runs on, by name. */
   placedOn?: string
+  /** `LiveSummary.via`: the name of the API key that started its Thread. */
+  via?: string
   /** What a conversation on another device waits on there, in a line ("Approve: npm test"). */
   waitingOn?: string
   /** Its Thread's name as the device it runs on has it, when it runs elsewhere. */
@@ -119,6 +121,7 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
   if (conversation.elsewhere) presence.elsewhere = conversation.elsewhere
   if (conversation.elsewhereKind) presence.elsewhereKind = conversation.elsewhereKind
   if (conversation.placedOn) presence.placedOn = conversation.placedOn
+  if (conversation.via) presence.via = conversation.via
   if (conversation.waitingOn) presence.waitingOn = conversation.waitingOn
   if (conversation.threadTitle) presence.threadTitle = conversation.threadTitle
   if (conversation.quietSince !== undefined) presence.quietSince = conversation.quietSince
@@ -180,6 +183,7 @@ function samePresence(presence: AcpPresence, candidate: AcpPresence): boolean {
     candidate.elsewhere === presence.elsewhere &&
     candidate.elsewhereKind === presence.elsewhereKind &&
     candidate.placedOn === presence.placedOn &&
+    candidate.via === presence.via &&
     candidate.waitingOn === presence.waitingOn &&
     candidate.threadTitle === presence.threadTitle &&
     candidate.quietSince === presence.quietSince &&
