@@ -1452,7 +1452,7 @@ export class CloudAccounts {
    * Thread that started it if it's a Fin, whose run its artifacts belong to.
    */
   async artifactKeep(thread: string, parent?: string): Promise<ArtifactKeep> {
-    const response = await this.#call("artifacts.keep", "GET", `${threadArtifactsPath(thread)}/keep${artifactKeepQuery(parent)}`, undefined, false, [404])
+    const response = await this.#call("artifacts.keep", "GET", `${threadArtifactsPath(thread)}/keep${artifactKeepQuery(thread, parent)}`, undefined, false, [404])
     // A cloud from before artifacts keeps none.
     if (response.status === 404) return { keep: false, used: { bytes: 0, files: 0 } }
     return ArtifactKeepSchema.parse(await response.json())

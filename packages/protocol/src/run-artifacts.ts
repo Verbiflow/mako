@@ -183,8 +183,8 @@ export function machineArtifactsPath(machine: string): string {
 }
 
 /** Whether a Thread keeps its artifacts, asked by the host that runs it, naming the Thread that started it if it's a Fin. */
-export function artifactKeepQuery(parent: string | undefined): string {
-  return parent ? `?parent=${encodeURIComponent(parent)}` : ""
+export function artifactKeepQuery(thread: string, parent: string | undefined): string {
+  return `?thread=${encodeURIComponent(thread)}${parent ? `&parent=${encodeURIComponent(parent)}` : ""}`
 }
 
 /** A cloud machine's `HEAD` and `PUT` of one file's bytes, by their SHA-256. */

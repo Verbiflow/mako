@@ -25,8 +25,9 @@ export function machineArtifactAccount(link: () => MachineArtifactLink | null, f
   }
   const failed = async (response: Response, what: string) => new Error(`Mako's cloud answered ${response.status} to ${what}: ${(await response.text().catch(() => "")).slice(0, 300)}`)
   const account: ArtifactAccount = {
-    async keep(_thread, parent): Promise<ArtifactKeep> {
-      const response = await call("GET", (linked) => `${machineArtifactsPath(linked.machine)}${artifactKeepQuery(parent)}`)
+    async keep(thread, parent): Promise<ArtifactKeep> {
+      // Its own Thread, or a Fin it runs for it, which the account takes only within its tree.
+      const response = await call("GET", (linked) => `${machineArtifactsPath(linked.machine)}${artifactKeepQuery(thread, parent)}`)
       // A gateway from before artifacts keeps none.
       if (response.status === 404) return { keep: false, used: { bytes: 0, files: 0 } }
       if (!response.ok) throw await failed(response, "whether its Thread keeps artifacts")
