@@ -760,6 +760,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     wakeFacts: () => invokeTrustedHost<WakeFacts | null>("mako:wake-facts"),
     /** Turns this Mac's Wake for network access on, macOS asking for the person's password once. */
     wakeTurnOn: () => invokeTrustedHost<WakeFacts>("mako:wake-turn-on"),
+    deviceApiRunsSet: (device: string, accept: boolean) => invokeTrustedHost<{ accept: boolean }>("mako:device-api-runs-set", device, accept),
     deviceThreadsSet: (device: string, on: boolean) => invokeTrustedHost<{ on: boolean; byDefault: boolean } | null>("mako:device-threads-set", device, on),
     /** Whether Threads elsewhere may use this device, and what they did here (Settings › Devices). */
     deviceAccess: () => invokeTrustedHost<DeviceAccessView>("mako:device-access"),

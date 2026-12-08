@@ -91,6 +91,10 @@ export interface DevicesProps {
   onThreads?(deviceId: string, on: boolean): void
   /** The machine whose choice is being said to it now. */
   threadsBusy?: string
+  /** "Accept API runs" on a device that runs Mako's host, where its cloud says it (`apiRuns`); absent, not offered. */
+  onApiRuns?(deviceId: string, accept: boolean): void
+  /** The device whose "Accept API runs" is being set now. */
+  apiRunsBusy?: string
   /** Add a machine over SSH from here, where this window's host can reach one (a Mac's); left out in a browser. */
   ssh?: SshSetupProps
   /** Whether the account's other devices can wake this one, and turning that on, where this window's host can (a Mac's). */
@@ -162,6 +166,8 @@ export function Devices(props: DevicesProps) {
       onTakeBack={props.onTakeBack ? (harness) => props.onTakeBack!(harness, device.id) : undefined}
       onThreads={props.onThreads && device.link?.threads ? (on) => props.onThreads!(device.id, on) : undefined}
       threadsBusy={props.threadsBusy === device.id}
+      onApiRuns={props.onApiRuns && device.apiRuns !== undefined ? (accept) => props.onApiRuns!(device.id, accept) : undefined}
+      apiRunsBusy={props.apiRunsBusy === device.id}
       ownWake={device.id === current ? props.ownWake : undefined}
       current={device.id === current}
       currentLabel={props.currentLabel}
@@ -328,6 +334,8 @@ function DeviceRow({
   onTakeBack,
   onThreads,
   threadsBusy,
+  onApiRuns,
+  apiRunsBusy,
   ownWake,
 }: {
   ownWake?: OwnWake | undefined
@@ -349,6 +357,8 @@ function DeviceRow({
   onTakeBack?: (harness: string) => void
   onThreads?: (on: boolean) => void
   threadsBusy?: boolean
+  onApiRuns?: (accept: boolean) => void
+  apiRunsBusy?: boolean
 }) {
   const family = deviceFamily(device.kind)
   const Icon = FAMILY_ICONS[family]
@@ -436,6 +446,12 @@ function DeviceRow({
             <div data-device-threads={device.link?.threads} className="mt-1 flex items-center gap-2 text-label text-faint">
               <Toggle label={`Run cloud Threads on ${device.name}`} on={device.link?.threads === "on"} disabled={threadsBusy} onChange={() => onThreads(device.link?.threads !== "on")} />
               <span>Run cloud Threads here</span>
+            </div>
+          ) : null}
+          {onApiRuns ? (
+            <div data-device-api-runs={device.apiRuns ? "on" : "off"} className="mt-1 flex items-center gap-2 text-label text-faint">
+              <Toggle label={`Accept API runs on ${device.name}`} on={device.apiRuns === true} disabled={apiRunsBusy} onChange={() => onApiRuns(device.apiRuns !== true)} />
+              <span title={`Runs your API keys start may go to ${device.name}, for a key that names it`}>Accept API runs</span>
             </div>
           ) : null}
           {joined ? (

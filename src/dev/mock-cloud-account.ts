@@ -61,6 +61,8 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     enrolledFrom: { city: "San Francisco", region: "California", country: "US" },
     createdAt: minutesAgo(60 * 24 * 9),
     lastSeenAt: minutesAgo(1),
+    // "Accept API runs": off by default on each device that runs Mako's host.
+    apiRuns: false,
   }
   const machine = (device: Pick<CloudDevice, "id" | "name" | "platform" | "lastSeenAt"> & Partial<CloudDevice>): CloudDevice => ({
     kind: "runtime",
@@ -68,6 +70,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     enrolledBy: "device-code",
     enrolledFrom: { city: "Frankfurt", region: "Hesse", country: "DE" },
     createdAt: minutesAgo(60 * 24 * 6),
+    apiRuns: false,
     ...device,
   })
   // What Threads elsewhere did on this Mac, as Settings › Devices lists it: a cloud Thread's command, pull and forward.
@@ -123,7 +126,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     params.has("stale-mac")
       ? { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.1.37", lastSeenAt: minutesAgo(2), link: { up: true, at: minutesAgo(30), quiet: false }, ...wakeOf("02:00:00:00:00:02", home) }
       : { ...thisMac, id: "d2", name: "Studio", platform: "macOS 15.5", appVersion: "0.3.9", lastSeenAt: minutesAgo(60 * 5), ...wakeOf("02:00:00:00:00:02", home), ...params.has("mac-asleep") && { link: { up: false, at: minutesAgo(60 * 5), quiet: true, why: "sleep" as const } } },
-    { ...thisMac, wake: undefined, id: "d3", kind: "cli", name: "ada-terminal", platform: "Linux", appVersion: null, enrolledBy: "device-code", enrolledFrom: { city: "Frankfurt", region: "Hesse", country: "DE" }, createdAt: minutesAgo(60 * 24 * 40), lastSeenAt: minutesAgo(60 * 24 * 40) },
+    { ...thisMac, wake: undefined, apiRuns: undefined, id: "d3", kind: "cli", name: "ada-terminal", platform: "Linux", appVersion: null, enrolledBy: "device-code", enrolledFrom: { city: "Frankfurt", region: "Hesse", country: "DE" }, createdAt: minutesAgo(60 * 24 * 40), lastSeenAt: minutesAgo(60 * 24 * 40) },
   ]
   const browser = (session: Partial<CloudBrowserSession> & Pick<CloudBrowserSession, "id">): CloudBrowserSession => ({
     method: "github",
@@ -292,6 +295,11 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     }),
     cloudSignInTakeBack: async () => {
       await new Promise((resolve) => setTimeout(resolve, 400))
+    },
+    deviceApiRunsSet: async (id: string, accept: boolean) => {
+      const device = others.find((each) => each.id === id)
+      if (device) device.apiRuns = accept
+      return { accept }
     },
     deviceThreadsSet: async (id: string, on: boolean) => {
       const machine = others.find((device) => device.id === id)

@@ -1939,6 +1939,15 @@ export class CloudAccounts {
     return EndedSchema.parse(await (await this.#call("browsers.end", "DELETE", "/v1/browser-sessions")).json()).ended
   }
 
+  /**
+   * "Accept API runs" on one of the account's devices that runs Mako's host: runs a key that names it starts may go
+   * there. The person's own connection sets it; the account's device list says it again.
+   */
+  async setDeviceApiRuns(id: string, accept: boolean): Promise<{ accept: boolean }> {
+    await this.#call("devices.api-runs", "PUT", `/v1/devices/${encodeURIComponent(id)}/api-runs`, { accept })
+    return { accept }
+  }
+
   /** Removing this Mac is signing out; any other device of the account is cut off within seconds. */
   async removeDevice(id: string): Promise<CloudAccount> {
     if (this.#stored?.device.id === id) return this.signOut()

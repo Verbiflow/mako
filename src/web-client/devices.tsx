@@ -76,6 +76,19 @@ export function WebDevices() {
       setThreadsBusy(undefined)
     }
   }
+  // "Accept API runs", said to the account with this browser's own connection.
+  const [apiRunsBusy, setApiRunsBusy] = useState<string>()
+  const setApiRuns = async (id: string, accept: boolean): Promise<void> => {
+    setApiRunsBusy(id)
+    setFailure(undefined)
+    try {
+      await client.list.setApiRuns(id, accept)
+    } catch (error) {
+      setFailure({ device: id, message: errorMessage({ error }) })
+    } finally {
+      setApiRunsBusy(undefined)
+    }
+  }
   const remove = async (id: string): Promise<boolean> => {
     setRemoving(id)
     setFailure(undefined)
@@ -107,6 +120,8 @@ export function WebDevices() {
       onRemove={remove}
       onThreads={(id, on) => void setThreads(id, on)}
       threadsBusy={threadsBusy}
+      onApiRuns={(id, accept) => void setApiRuns(id, accept)}
+      apiRunsBusy={apiRunsBusy}
       cloud={cloud}
       joined={joined}
       openUrl={(url) => void window.open(url, "_blank", "noopener")}
