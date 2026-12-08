@@ -16,6 +16,7 @@ const reservation = { ...start, by: "00000000-0000-4000-8000-0000000000b1", at: 
 
 const asked: Array<{ method: string; path: string; authorization: string | null; body: unknown }> = []
 let answer: (path: string) => { status: number; body: unknown } = (path) => (path.endsWith("/cloud-fins") ? { status: 200, body: limits } : { status: 200, body: { ok: true, reservation, limits } })
+// SAFETY: MachineCloudFins calls fetch with a URL and an init alone, which this answers as fetch would.
 const fetching = (async (url: URL | string, init?: RequestInit) => {
   const target = new URL(String(url))
   asked.push({ method: init?.method ?? "GET", path: target.pathname, authorization: new Headers(init?.headers).get("authorization"), body: init?.body ? JSON.parse(String(init.body)) : undefined })
