@@ -30,7 +30,12 @@ interface Logged {
   sequence?: number
   capturedAt?: number
 }
-const read = (): Logged[] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line): Logged => JSON.parse(line)) : [])
+/**
+ * The lines the fake has finished writing. `appendFileSync` makes the file and then writes to it, so a read between the
+ * two finds it empty, and one during a write finds its line part-way (gate on Linux, 2026-12-08: "Unexpected end of
+ * JSON input"): only lines ended with their newline are read.
+ */
+const read = (): Logged[] => (existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(0, -1).map((line): Logged => JSON.parse(line)) : [])
 const until = async (check: () => boolean, what: string) => {
   for (const deadline = Date.now() + 5000; Date.now() < deadline; await delay(10)) if (check()) return
   assert.fail(`timed out waiting until ${what}`)
