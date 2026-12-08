@@ -68,6 +68,11 @@ try {
   const opened = await openCarry(git, withHome.file, withHome.ref, await mkdtemp(join(root, "open-")))
   assert.deepEqual(opened.home?.map((each) => each.path).sort(), going, "they open as they went, and nothing at a path they may not take")
   assert.equal((await openCarry(git, bare.file, bare.ref, await mkdtemp(join(root, "open-")))).home, undefined)
+  // A public API run's binding goes along the same way, unnamed in the manifest, and opens as it went.
+  const bound = { key: "key-1", name: "CI", places: ["cloud"] }
+  const withBinding = await captureCarry(git, { folder: thread, repositories, outside: [], left: [], notes: { files: {}, apiRun: bound } }, await mkdtemp(join(root, "scratch-")))
+  assert.deepEqual(withBinding.carry, bare.carry, "the manifest says nothing of the binding")
+  assert.deepEqual((await openCarry(git, withBinding.file, withBinding.ref, await mkdtemp(join(root, "open-")))).notes?.apiRun, bound)
   const machine = join(root, "machine")
   await mkdir(join(machine, ".codex"), { recursive: true })
   await writeFile(join(machine, ".codex", "AGENTS.md"), "the image's\n")

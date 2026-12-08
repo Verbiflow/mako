@@ -658,6 +658,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const thread = opened?.journalPlacement(conversationId)?.thread
     return opened && thread ? boundTreeOf(opened, thread) : undefined
   }
+  /** The binding a conversation's Thread has through its tree, kept on the Thread itself: it goes with it anywhere now. */
+  const pinApiRun = (conversationId: string) => {
+    const bound = apiRunOfConversation(conversationId)
+    const thread = threads.store?.journalPlacement(conversationId)?.thread
+    if (bound && thread) threads.store?.keepApiRun(thread, bound)
+    return bound
+  }
   // On a cloud Thread's machine its simulators are a Mac of the person's, borrowed under a session lease through the
   // machine's own routes to the account's broker.
   const borrowedSimulators = config.machineAgentFd === undefined
@@ -2404,7 +2411,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     ownWorktree: (id) => workspaces.worktrees?.threadCheckout(id) !== undefined,
     machine: config.machineAgentFd !== undefined,
-    apiRun: (id) => apiRunOfConversation(id),
+    apiRunRefusal: async (id, to) => {
+      const bound = apiRunOfConversation(id)
+      if (!bound) return undefined
+      if (to === "cloud") return apiRunUnreachable(bound, { kind: "cloud" })
+      const listed = await late.cloud?.devices?.().catch(() => undefined)
+      const device = to === "here" ? listed?.devices.find((each) => each.id === listed.current) : listed?.devices.find((each) => each.id === to.device)
+      const deviceId = to === "here" ? device?.id ?? "" : to.device
+      return apiRunUnreachable(bound, { kind: "device", id: deviceId, name: device?.name ?? (to === "here" ? "this device" : to.name ?? to.device), ...(device?.apiRuns !== undefined && { apiRuns: device.apiRuns }) })
+    },
     moves: () => cloudMoves && cloudReturns && cloudContinues ? {
       move: (id, move, handOff, to) => cloudMoves.move(id, move, handOff, to ? { to } : {}),
       refusal: (id) => cloudMoves.refusal(id),
@@ -2433,7 +2448,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     tier: (id) => sessionAccessTier(live.session(id)),
     invoke: async (channel, args) => z.json().optional().parse(decodeRuntimeValue(await methods.invoke(channel, args))),
     gate: late.agentAsks,
-    apiRun: (id) => apiRunOfConversation(id),
+    pinApiRun: (id) => pinApiRun(id),
   })
   late.settingsTool = new SettingsTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
@@ -2627,7 +2642,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     frontFolder: () => workspaceClients.everyTab()[0]?.workspace,
     automations: () => late.automations,
     gate: late.agentAsks,
-    apiRun: (id) => apiRunOfConversation(id),
     apexOf: (id) => {
       const thread = threads.store?.journalPlacement(id)?.thread
       return thread ? late.conversations?.apexes?.list().find((apex) => apex.thread === thread) : undefined
@@ -2983,8 +2997,20 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     if (fixtureDesk) throw new AutomationNotStartedError("The fixture desk runs no automations.")
     const { definition, project } = launch
     const { start } = definition
+    // Run by a public API run's agent: a Thread of its own, here, bound to the run's key before its harness runs, and only
+    // where the key allows. A standing Thread or an Apex it's routed to is the person's own, which no key binds.
+    const cause = launch.run.cause
+    const bound = cause.kind === "agent" ? apiRunOfConversation(cause.conversation) : undefined
+    if (bound) {
+      if (launch.standing) throw new AutomationNotStartedError(`It runs in its standing Thread, which is the person's own; an API run (key "${bound.name}") runs only automations that start a Thread of their own.`)
+      if (start.place === "cloud") throw new AutomationNotStartedError(`Its place is the cloud, where an automation's Thread can't keep an API run's limits yet (key "${bound.name}"). Run it from the person's Mako, or set its place to here.`)
+      const listed = await late.cloud?.devices?.().catch(() => undefined)
+      const own = listed?.devices.find((each) => each.id === listed.current)
+      const why = config.machineAgentFd === undefined ? apiRunUnreachable(bound, { kind: "device", id: own?.id ?? "", name: own?.name ?? "this device", ...(own?.apiRuns !== undefined && { apiRuns: own.apiRuns }) }) : apiRunUnreachable(bound, { kind: "cloud" })
+      if (why) throw new AutomationNotStartedError(why)
+    }
     // Its `to` first: an Apex here that takes it, by its definition or the router's word, or a Thread of its own.
-    const routed = await late.conversations?.automationRoutes?.route({ project, definition, run: launch.run, conversationId: launch.conversationId, requestId: launch.requestId, text: launch.text, ...(launch.branch && { branch: launch.branch }) })
+    const routed = bound ? undefined : await late.conversations?.automationRoutes?.route({ project, definition, run: launch.run, conversationId: launch.conversationId, requestId: launch.requestId, text: launch.text, ...(launch.branch && { branch: launch.branch }) })
     if (routed?.kind === "apex") return { conversation: routed.conversation, to: routed.to }
     const to = routed?.to
     const plan = (conversationId: string) => planAutomationStart(automationStartPorts, {
@@ -3027,6 +3053,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         ...(branch ? { worktreeStart: { kind: "branch" as const, branch } } : workspace.base ? { worktreeStart: { kind: "from" as const, ref: workspace.base } } : {}),
       }),
       ...(start.place === "cloud" && { cloud: {} }),
+      ...(bound && { apiRun: bound }),
     }
     telemetry.feature("automation.ran", planned.harness)
     await methods.invoke("mako:live-start", [planned.harness, project, options])

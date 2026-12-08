@@ -248,6 +248,8 @@ const NO_FIN_ROUTING = "The person has no rules now for where each Fin runs: any
 const NONE: readonly NativeAgent[] = []
 /** Why a device takes no Fin of an API run's tree when its switch is off, and the one action that changes it. */
 const NOT_ACCEPTING_HERE = "this device doesn't accept API runs"
+/** Where a start placed here keeps the API run binding it carried until its Fin is launched (`ThreadStore.keepApiRun`). */
+const placingKey = (op: string) => `placing:${op}`
 const ACCEPT_HINT = " The person turns Accept API runs on for it in Settings › Devices."
 /** How long `agents_move` holds its answer for the switch to settle: within the door's window, and a failure later reports. */
 const MOVE_WAIT_MS = 20_000
@@ -2474,6 +2476,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     const place = input.place === undefined ? HERE : PlaceSchema.safeParse(input.place).data
     if (!place) return this.refuse(input.clientKey, "place-unavailable", "place is here, device:<name> or cloud.")
     const op = `start:${apex.session}:${input.clientKey}`
+    // Asked by a turn answering an API run's message: the start keeps that binding, so it launches bound even after the
+    // turn ends.
+    const turnBound = this.apiRunOf(apex.thread) ? undefined : this.bindingOf(apex)
+    if (turnBound) store.keepApiRun(placingKey(op), turnBound)
     const bounds = touchesRefusal(input)
     if (bounds) return this.refuse(op, "conflict", bounds)
     // A repeat of a start that went ahead answers its Fin, whatever has started since; a refusal is never its key's answer.
@@ -2629,7 +2635,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const { target, where } = resolved
     // An API run's tree goes only where its key allows, and to a device only while it accepts API runs.
-    const unreachable = await this.apiRunRefusal(apex.thread, target)
+    const unreachable = await this.apiRunRefusalFor(store.apiRun(placingKey(op)) ?? this.bindingOf(apex), target)
     if (unreachable) return this.refuse(op, "place-unavailable", `${unreachable} Leave place out to start it here.`)
     const name = placeName(target)
     const offers = cloud ? { harnesses: await cloud.harnesses() } : await places.capabilities(target, where)
@@ -2789,7 +2795,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       // The person's own instruction files go only to a cloud Fin's machine, and only once they said so.
       ...cloudAway && await this.homeToPlace(),
       // An API run's tree stays bound wherever its Fins run: the place keeps it for this Fin and every Fin under it.
-      ...this.boundToPlace(apex.thread),
+      ...this.boundToPlace(apex, op),
     })
     if ("lost" in placed) {
       // Asked again only once that device answers what it offers: until then nothing is known of it.
@@ -3903,9 +3909,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const store = this.store()!
     const above = store.edges().of(sender.thread)
     if (above) return this.refuse(op, "access", `Only a Thread at the top of a tree messages another, and this Thread is a ${FIN_WORD} of ${above.parent}. Report what you need from ${input.to} to your lead with agents_report: whether to ask is its call. Nothing was sent.`)
-    // Another Thread's turn runs free of the run's key, and could start work anywhere: an API run talks to its own tree.
-    const bound = this.apiRunOf(sender.thread)
-    if (bound) return this.refuse(op, "access", `This Thread is an API run (key "${bound.name}"): it messages its own ${FIN_WORD}s only, never another Thread. Say what you need from ${input.to} in your reply. Nothing was sent.`)
+    // An API run's tree messages another Thread as the person would, on a place its key allows; the turn that answers
+    // carries the run's binding (`turnBound`), so whatever that turn starts lands only where the key allows too.
+    const bound = this.bindingOf(sender)
     const kept = this.sent.get(op)
     if (kept) return { ...kept, deduped: true }
     const ref = input.to.slice(input.to.startsWith(APEX_PREFIX) ? APEX_PREFIX.length : THREAD_PREFIX.length)
@@ -3926,10 +3932,16 @@ export class Agents implements AgentOperations, ConversationChildren {
       await this.deps.readAccountApexes?.()
       const remote = this.remoteApexNamed(sender, ref)
       if (remote && "refused" in remote) return remote
-      if (remote) return this.sendRemote(sender, remote, input, { op, text: own, kind, cause, now, began, ...(by !== undefined && { by }) })
+      if (remote) {
+        const away = bound && (await this.apiRunRefusalFor(bound, remote.place.kind === "cloud" ? { kind: "cloud" } : { kind: "device", device: remote.place.device, name: remote.place.name ?? remote.name }))
+        if (away) return this.refuse(op, "place-unavailable", `${APEX_PREFIX}${remote.name} runs on ${placeWords(remote)}: ${away} Nothing was sent.`)
+        return this.sendRemote(sender, remote, input, { op, text: own, kind, cause, now, began, ...(by !== undefined && { by }), ...(bound && { bound }) })
+      }
       return this.withRemoteNames(sender, target)
     }
     const name = `${store.apex(target.thread) ? APEX_PREFIX : THREAD_PREFIX}${target.title ?? target.thread}`
+    const here = bound && (await this.apiRunHandRefusal(bound, name))
+    if (here) return this.refuse(op, "place-unavailable", `${here} Nothing was sent.`)
     const targetSession = store.thread(ThreadIdSchema.parse(target.thread))?.sessions[0]
     const id = apexMailIdOf(sender.session, input.clientKey)
     const chain = apexMailChainAfter(id, kind, cause && causeOf(cause))
@@ -3951,7 +3963,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const senderName = this.apexNameOf(sender)
     const mail = { id, kind, from: { session: SessionIdSchema.parse(sender.session), thread: ThreadIdSchema.parse(sender.thread), name: senderName, handle: this.handleOf(sender.thread) }, chain, ...(input.task && { task: input.task.slice(0, 200) }), ...(by !== undefined && { by }), ...(input.re !== undefined && { re: input.re }) }
     const harness = this.deps.live.session(conversation)?.harness
-    const record = { request, sender: { thread: ThreadIdSchema.parse(sender.thread), session: SessionIdSchema.parse(sender.session) }, thread: ThreadIdSchema.parse(target.thread), conversation, label: `"${target.title ?? target.thread}" (${harness ? this.deps.harnessLabel(harness) : "Thread"})`, fin: { name: target.title ?? target.thread, ...(harness && { harness }) }, at: now, mail }
+    const record = { request, sender: { thread: ThreadIdSchema.parse(sender.thread), session: SessionIdSchema.parse(sender.session) }, thread: ThreadIdSchema.parse(target.thread), conversation, label: `"${target.title ?? target.thread}" (${harness ? this.deps.harnessLabel(harness) : "Thread"})`, fin: { name: target.title ?? target.thread, ...(harness && { harness }) }, at: now, mail, ...(bound && { bound }) }
     let sent: Delivered
     if (kind === "fyi") {
       // An fyi wakes nobody: it's kept for its recipient's next turn to read, whoever starts that turn.
@@ -3995,8 +4007,8 @@ export class Agents implements AgentOperations, ConversationChildren {
    * where it waits. The account refuses what the guardrails do (a pair's hour, a task's hops, a handback) as this host
    * would, with when the limit frees; a post with no answer stays kept and goes on its own once the account answers.
    */
-  private async sendRemote(sender: Apex, target: AccountApex, input: AgentsSendInput, sending: { op: string; text: string; kind: ApexMailKind; cause: ApexMessage | undefined; now: number; began: number; by?: number }): Promise<AgentsSendResult> {
-    const { op, text, kind, cause, now, began, by } = sending
+  private async sendRemote(sender: Apex, target: AccountApex, input: AgentsSendInput, sending: { op: string; text: string; kind: ApexMailKind; cause: ApexMessage | undefined; now: number; began: number; by?: number; bound?: ApiRunBound }): Promise<AgentsSendResult> {
+    const { op, text, kind, cause, now, began, by, bound } = sending
     const name = `${APEX_PREFIX}${target.name}`
     const where = placeWords(target)
     if (!this.mailbox || !this.deps.mail?.open()) return this.refuse(op, "unavailable", `${target.name} runs on ${where}, and this host can't reach Mako's cloud to send it mail right now (signed out, or a cloud without Apex mail yet). Nothing was sent: decide it yourself, or put it under Waiting on you for the person.`)
@@ -4016,6 +4028,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.task && { task: input.task.slice(0, 200) }),
       ...(by !== undefined && { by }),
       ...(steer && { deliver: "steer" as const, why: (input.why?.trim() || "its current work must hear this now").slice(0, 400) }),
+      // Its turn there is held to the API run's key, as one here would be.
+      ...(bound && { bound }),
     }
     const sent = await this.mailbox.send(mail)
     let answer: AgentsSent
@@ -4265,7 +4279,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const now = this.now()
     const from = { session: SessionIdSchema.parse(mail.from.session), thread: ThreadIdSchema.parse(mail.from.thread), name: mail.from.name, ...(mail.from.handle && { handle: mail.from.handle }) }
     const meta = { id: mail.id, remote: true as const, from, chain: mail.chain, ...(mail.task && { task: mail.task }), ...(mail.by !== undefined && { by: mail.by }), ...(mail.re && { re: mail.re }) }
-    const record = { request, sender: { thread: from.thread, session: from.session }, thread: ThreadIdSchema.parse(thread), conversation: front, label: `Apex "${mail.from.name}"`, fin: { name: mail.from.name }, at: now }
+    const record = { request, sender: { thread: from.thread, session: from.session }, thread: ThreadIdSchema.parse(thread), conversation: front, label: `Apex "${mail.from.name}"`, fin: { name: mail.from.name }, at: now, ...(mail.bound && { bound: mail.bound }) }
     if (delivery.returned) {
       const to = mail.to.name ?? "the other Apex"
       const why = delivery.returned.why === "archived" ? `${to} was archived before it read it` : `${to}'s device hasn't been on since you sent it, 7 days ago`
@@ -5467,8 +5481,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Its Apex stopped it before it got here (`cancel`): whenever it arrives, it doesn't run.
     const stopped = `${capitalized(STARTED_IT)} stopped this start before it reached this device, so it doesn't run here.`
     if (store.startCancelled(input.op)) return this.refuse(input.op, "conflict", stopped)
-    // A Fin of an API run's tree: this device must accept API runs, and its lead's Thread is kept bound here before the
-    // Fin starts, so the Fin and every Fin under it go only where the run's key allows.
+    // A Fin of an API run's tree: this device must be one its key names that accepts API runs, and the Fin is bound
+    // before its harness runs (`launch`), so it and every Fin under it go only where the key allows. Its lead is the
+    // person's own Thread on its device, which only that turn's work was bound for, so nothing is kept for it here.
     let ceiling = this.placedCeiling()
     let runAccess: { key: string } | undefined
     if (input.bound !== undefined) {
@@ -5479,7 +5494,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       const bound = checked.bound
       const here = await this.apiRunRefusedHere(bound)
       if (here) return this.refuse(input.op, "place-unavailable", `${capitalized(here)}, so a ${FIN_WORD} of the API run (key "${bound.name}") doesn't start here.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""}`)
-      store.keepApiRun(input.parent.thread, bound)
+      // Kept by the start's op, so a start that waits for room here, even past a restart, launches bound.
+      store.keepApiRun(placingKey(input.op), bound)
       // The run's own access, as the account says it, in place of this device's ceiling for the person's own Fins.
       if (checked.access) {
         ceiling = checked.access
@@ -5832,8 +5848,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     const edits = workspace ? await this.deps.instructionEdits?.(cwd).catch(() => undefined) : undefined
     const attached = this.threadRefs(apex, input.context)
     if ("refused" in attached) return this.refuse(op, attached.refused, attached.why)
+    // An API run's work is bound before its harness runs: the binding a placed start carried, or its lead's.
+    const bound = store.apiRun(placingKey(op)) ?? this.bindingOf(apex)
     const options: LiveStartOptions = {
       conversationId,
+      ...(bound && { apiRun: bound }),
       ...(decided.rerouted?.to?.why === "account" && { account: decided.rerouted.to.account }),
       // A lead Fin starts Fins too: it reads the person's rules with its brief.
       initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.withContext([briefText(input.brief, name, input.role, edits), ...(input.role === LEAD_ROLE ? [this.policyLines().join("\n")] : [])].filter(Boolean).join("\n\n"), attached), attachments: [] },
@@ -9333,7 +9352,10 @@ export class Agents implements AgentOperations, ConversationChildren {
    * device's word on "Accept API runs" is read fresh from the account's list: one it can't read is refused.
    */
   private async apiRunRefusal(thread: string, target: PlaceTarget): Promise<string | undefined> {
-    const bound = this.apiRunOf(thread)
+    return this.apiRunRefusalFor(this.apiRunOf(thread), target)
+  }
+
+  private async apiRunRefusalFor(bound: ApiRunBound | undefined, target: PlaceTarget | { kind: "device"; device: string; name: string } | { kind: "cloud" }): Promise<string | undefined> {
     if (!bound) return undefined
     if (target.kind === "cloud") return apiRunUnreachable(bound, { kind: "cloud" })
     const device = (await this.deps.away?.devices().catch(() => undefined))?.find((each) => each.id === target.device)
@@ -9368,6 +9390,15 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** Why this device takes no Fin of `bound`'s tree, as a clause; undefined where it does, or where this host isn't a device. */
+  /**
+   * Why work an API run's tree hands to another Thread on this device doesn't go: the key doesn't name this device, or
+   * it doesn't accept API runs now. Undefined where it goes.
+   */
+  async apiRunHandRefusal(bound: ApiRunBound, name: string): Promise<string | undefined> {
+    const here = await this.apiRunRefusedHere(bound)
+    return here && `${name} runs on this device, and ${here}.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""}`
+  }
+
   private async apiRunRefusedHere(bound: ApiRunBound): Promise<string | undefined> {
     if (!this.deps.apiRunHere) return undefined
     const here = await this.deps.apiRunHere().catch(() => undefined)
@@ -9377,9 +9408,28 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** What an API run's tree carries with a Fin it places elsewhere (`AgentsPlaceInput.bound`): its own binding. */
-  private boundToPlace(thread: string): { bound?: ApiRunBound } {
-    const bound = this.apiRunOf(thread)
+  private boundToPlace(apex: Apex, op: string): { bound?: ApiRunBound } {
+    const bound = this.store()?.apiRun(placingKey(op)) ?? this.bindingOf(apex)
     return bound ? { bound } : {}
+  }
+
+  /**
+   * The binding a lead's starts are held to: its tree's (`apiRunOf`); else, while its turn answers a message an API
+   * run's tree sent it (`ApexMessage.bound`), that run's, so the work it hands on lands only where the key allows and
+   * carries the binding; else, for a start another device placed here for such a tree, the binding that came with it.
+   * Undefined for the person's own work.
+   */
+  private bindingOf(apex: Apex): ApiRunBound | undefined {
+    const own = this.apiRunOf(apex.thread)
+    if (own || apex.away || !apex.conversation) return own
+    const store = this.store()
+    if (!store) return undefined
+    for (const request of this.deps.live.held(apex.conversation)?.requests ?? []) {
+      if (request.status !== "dispatching") continue
+      const bound = store.apexMessagesAnsweredBy(request.id).find((ask) => ask.bound)?.bound
+      if (bound) return bound
+    }
+    return undefined
   }
 
   /** How a tree stands against its budgets: Threads at work now, and Threads it started. */
@@ -9499,7 +9549,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const self = places ? await places.self().catch(() => undefined) : undefined
     const devices = places && self && this.deps.away ? await this.deps.away.devices().catch(() => []) : []
     // An API run's tree weighs only the places its key allows that accept API runs: it's never put anywhere else.
-    const bound = this.apiRunOf(apex.thread)
+    const bound = this.bindingOf(apex)
     await Promise.all(devices.filter((device) => device.id !== self).map(async (device) => {
       const where = `device:${device.name}`
       if (bound && apiRunUnreachable(bound, { kind: "device", id: device.id, name: device.name, ...(device.apiRuns !== undefined && { apiRuns: device.apiRuns }) })) return void facts.push(`${device.name}: not one of this API run's places`)

@@ -868,7 +868,7 @@ export function healthWords(health: ApexHealth): string[] {
 }
 
 export interface ApexRefused {
-  refused: "unavailable" | "no-thread" | "not-yours" | "not-top-level" | "is-apex" | "not-apex" | "invalid" | "unknown-apex" | "failed"
+  refused: "unavailable" | "no-thread" | "not-yours" | "not-top-level" | "is-apex" | "not-apex" | "invalid" | "unknown-apex" | "failed" | "place-unavailable"
   why: string
 }
 

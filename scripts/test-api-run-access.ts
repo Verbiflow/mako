@@ -164,36 +164,44 @@ console.log(`ok - a default API run's access, per harness: ${granted.join(" ")}`
 }
 
 /**
- * An API run reads the person's automations and changes none, at full access: run_now would start a Thread free of its
- * key, and a proposal would put the key's words in front of the person as an agent's own. The person's own call runs.
+ * An API run uses the person's automations as they would: it proposes changes, which the person approves, and runs one
+ * now with its own conversation as the cause, which binds that run's Thread to its key (`startAutomationThread`).
  */
 {
-  const touched: string[] = []
-  const refuse = (what: string) => async (): Promise<never> => {
-    touched.push(what)
-    throw new Error(`${what} isn't stubbed`)
-  }
+  const touched: Array<{ what: string }> = []
   const automations: AutomationToolApi = {
     reading: async (project) => ({ project, automations: [], proposals: [], file: { exists: true } }),
     runs: () => [],
-    runNow: refuse("runNow"),
-    setEnabled: refuse("setEnabled"),
-    save: refuse("save"),
-    remove: refuse("remove"),
-    propose: refuse("propose"),
+    runNow: async () => {
+      touched.push({ what: "runNow" })
+      throw new Error("there's no automation to run")
+    },
+    setEnabled: async () => {
+      touched.push({ what: "setEnabled" })
+      throw new Error("an agent proposes, the person enables")
+    },
+    save: async () => {
+      touched.push({ what: "save" })
+      throw new Error("an agent proposes, the person saves")
+    },
+    remove: async () => {
+      touched.push({ what: "remove" })
+      throw new Error("an agent proposes, the person removes")
+    },
+    propose: async () => {
+      touched.push({ what: "propose" })
+      return { refused: "invalid", why: "stub" }
+    },
     proposal: () => undefined,
     legacyLaunched: async () => false,
   }
   const gate = new AgentAskGate({ open: () => [], raise: () => {}, settle: () => undefined })
-  const tool = new AutomationTool({ conversationOf: (session) => (session === "s-run" ? "run" : undefined), tier: () => "full", folderOf: () => "/work/app", automations: () => automations, gate, apiRun: (id) => (id === "run" ? { name: "CI" } : undefined) })
+  const tool = new AutomationTool({ conversationOf: (session) => (session === "s-run" ? "run" : undefined), tier: () => "full", folderOf: () => "/work/app", automations: () => automations, gate })
   const agent = { kind: "agent" as const, session: "s-run" }
-  for (const input of [{ action: "run_now" as const, id: "nightly", clientKey: "r" }, { action: "create" as const, definition: { id: "x" }, clientKey: "c" }, { action: "disable" as const, id: "nightly", clientKey: "d" }, { action: "enable" as const, id: "nightly", clientKey: "e" }]) {
-    const answer = await tool.act(agent, input)
-    assert.equal("refused" in answer && answer.refused, "invalid", JSON.stringify(answer))
-    assert.match("why" in answer ? answer.why : "", /API run \(key "CI"\): it reads the person's automations, but doesn't propose, change or run them/)
-  }
-  const listed = await tool.act(agent, { action: "list", clientKey: "l" })
-  assert.equal("outcome" in listed && listed.outcome, "listed", "it still reads them")
-  assert.deepEqual(touched, [], "nothing ran or changed")
-  console.log("ok - an API run reads the person's automations and changes or runs none")
+  await tool.act(agent, { action: "create", definition: { id: "x" }, clientKey: "c" })
+  assert.deepEqual(touched, [{ what: "propose" }], "its proposal reaches the person")
+  // run_now reads the automation as for any agent: there's none here, and nothing refuses it for being an API run.
+  const ran = await tool.act(agent, { action: "run_now", id: "nightly", clientKey: "r" })
+  assert.equal("refused" in ran && ran.refused, "no-automation", JSON.stringify(ran))
+  console.log("ok - an API run proposes automations and asks to run one like any agent")
 }

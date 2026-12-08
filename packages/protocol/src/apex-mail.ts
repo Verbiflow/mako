@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { ApiRunBoundSchema } from "./device-runs.js"
 import type { Capability } from "./borrow.js"
 import type { Actor, Operation, Reply, Target } from "./envelope.js"
 import type { Json } from "./ids.js"
@@ -129,6 +130,11 @@ const Mail = z.lazy(() => z.object({
   by: Ms.optional(),
   deliver: z.enum(["queue", "steer"]).optional(),
   why: z.string().min(1).max(400).optional(),
+  /**
+   * Sent by a public API run's tree: the key's binding (`ApiRunBound`), which the turn that answers it is held to, so
+   * whatever that turn starts lands only on places the key names that accept API runs. A host from before refuses it.
+   */
+  bound: ApiRunBoundSchema.optional(),
 }).strict())
 
 const MAIL_RULES = "A message's ID names its sender's Session, an answer answers a message, and steer says why"

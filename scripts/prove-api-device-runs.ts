@@ -38,6 +38,10 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  *   (`mako:agents-start` with the run's session as the caller): `FIN {"answer"}`;
  * - `MOVE <child>`: that run's agent moves its Fin `child` to OpenCode (`mako:agents-move`, as `FIN` calls):
  *   `MOVE {"answer"}`;
+ * - `APEX <studio|laptop> <name>`: the person makes a deliberate Apex called `name` on that device, in a folder of its
+ *   own (`mako:apex-create`): `APEX {"answer"}`;
+ * - `SEND <to> <word>`: that run's agent asks `to` (`apex:<name>`) to reply with `word` (`mako:agents-send`, as `FIN`
+ *   calls): `SEND {"answer"}`;
  * - `RUNS`: the API runs each device's host started, from its log: `RUNS {"studio":[…],"laptop":[…]}`;
  * - `HEARD`: the words each device's model was asked for: `HEARD {"studio":[…],"laptop":[…]}`;
  * - `RELEASE`: the held words' turns answer, and the next held word waits again;
@@ -156,6 +160,8 @@ function answers(heard: string[]): (text: string) => Promise<ScriptedReply> {
 
 interface ProofDevice {
   name: string
+  /** A plain folder on it, for an Apex the person makes there. */
+  folder: string
   heard: string[]
   call(channel: string, args: JsonValue[]): Promise<RuntimeValue>
   log(): Promise<string[]>
@@ -170,6 +176,8 @@ async function makeDevice(key: string, name: string, reach: string): Promise<Pro
   await mkdir(join(home, ".config", "opencode"), { recursive: true })
   await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "api-device-runs-proof" } } } }, null, 2))
   const dataRoot = join(home, "mako-data")
+  const folder = join(root, key, "work")
+  await mkdir(folder, { recursive: true })
   const env: NodeJS.ProcessEnv = {
     ...scratch.env,
     MAKO_DATA_ROOT: dataRoot,
@@ -213,6 +221,7 @@ async function makeDevice(key: string, name: string, reach: string): Promise<Pro
   const logFile = join(dataRoot, "logs", "host.log")
   return {
     name,
+    folder,
     heard,
     call,
     log: async () => (await readFile(logFile, "utf8").catch(() => "")).split("\n").filter(Boolean),
@@ -285,16 +294,24 @@ try {
           const path = `/tmp/mako-proof-${rest[0]}.txt`
           return say("FILE", { path, text: await readFile(path, "utf8").catch(() => null), bytes: await stat(path).then((each) => each.size, () => null) })
         }
-        if (word === "FIN" || word === "MOVE") {
+        if (word === "APEX") {
+          const on = rest[0] === "laptop" ? laptop : studio
+          const made = on.call("mako:apex-create", [{ name: rest[1] ?? `Apex-${tag}`, description: "Takes what the proof hands it.", cwd: on.folder, harness: "opencode", clientKey: `apex-${rest[0]}-${rest[1]}` }])
+          return say(word, { answer: AnswerSchema.parse(await made.catch((error: Error) => ({ error: error.message }))) })
+        }
+        if (word === "FIN" || word === "MOVE" || word === "SEND") {
           // The newest API run here, as its agent: the session its harness's Mako tools carry.
           const newest = (await runsOn(studio)).at(-1)
           const conversation = newest?.conversation
           if (!conversation) return say(word, { answer: null, why: "no API run on the first device" })
           const session = SnapshotSchema.parse(await studio.call("mako:live-snapshot", [conversation])).sessionId
           if (!session) return say(word, { answer: null, why: "the run has no session yet" })
+          const caller = { kind: "agent", session }
           const call = word === "FIN"
-            ? studio.call("mako:agents-start", [{ kind: "agent", session }, { brief: { objective: `Reply with the single word PLACED${tag}.` }, harness: "opencode", name: `placed-${randomUUID().slice(0, 4)}`, place: rest.join(" "), clientKey: `fin-${randomUUID()}` }])
-            : studio.call("mako:agents-move", [{ kind: "agent", session }, { child: rest[0], harness: "opencode", clientKey: `move-${randomUUID()}` }])
+            ? studio.call("mako:agents-start", [caller, { brief: { objective: `Reply with the single word PLACED${tag}.` }, harness: "opencode", name: `placed-${randomUUID().slice(0, 4)}`, place: rest.join(" "), clientKey: `fin-${randomUUID()}` }])
+            : word === "MOVE"
+              ? studio.call("mako:agents-move", [caller, { child: rest[0], harness: "opencode", clientKey: `move-${randomUUID()}` }])
+              : studio.call("mako:agents-send", [caller, { to: rest[0] ?? "", text: `Reply with the single word ${rest[1] ?? `HANDED${tag}`}.`, clientKey: `send-${randomUUID()}` }])
           return say(word, { answer: AnswerSchema.parse(await call.catch((error: Error) => ({ error: error.message }))) })
         }
         return say("UNKNOWN", { line })

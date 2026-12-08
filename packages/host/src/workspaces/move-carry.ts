@@ -37,14 +37,15 @@ const OUTSIDE = "outside"
  */
 const NOTES = "notes/"
 /** What `NOTES` may hold, and the most each may weigh. */
-const NOTES_FILES = new Set(["PLAN.md", "RULES.md", "FIN-RULES.md", "apex.json"])
+const NOTES_FILES = new Set(["PLAN.md", "RULES.md", "FIN-RULES.md", "apex.json", "api-run.json"])
 const NOTES_BYTES = 64 * 1024
 
 /**
- * A Thread's notes as a move carries them, there and back: its PLAN.md, RULES.md and FIN-RULES.md by name, and the
- * profile of the deliberate Apex it is, which only the way out takes (the device keeps its own).
+ * A Thread's notes as a move carries them, there and back: its PLAN.md, RULES.md and FIN-RULES.md by name, the
+ * profile of the deliberate Apex it is, which only the way out takes (the device keeps its own), and the public API
+ * run binding its tree has (`ApiRunBound`), which the host it lands on keeps on it, so its key's limits go with it.
  */
-export type CarriedNotes = { files: Record<string, string>; apex?: unknown }
+export type CarriedNotes = { files: Record<string, string>; apex?: unknown; apiRun?: unknown }
 
 /**
  * A project folder's own instruction files (`ProjectFiles`), under this folder of the carry's tree by their path in the
@@ -267,6 +268,7 @@ export async function captureCarry(
     if (input.tree?.fins.length) entries.push(`100644 ${await blob(JSON.stringify(MoveTreeSchema.parse(input.tree)))}\t${TREE}`)
     for (const [name, text] of Object.entries(input.notes?.files ?? {})) if (NOTES_FILES.has(name)) entries.push(`100644 ${await blob(text)}\t${NOTES}${name}`)
     if (input.notes?.apex !== undefined) entries.push(`100644 ${await blob(JSON.stringify(input.notes.apex))}\t${NOTES}apex.json`)
+    if (input.notes?.apiRun !== undefined) entries.push(`100644 ${await blob(JSON.stringify(input.notes.apiRun))}\t${NOTES}api-run.json`)
     for (const [path, text] of Object.entries(input.project ?? {})) if (projectPath(path)) entries.push(`100644 ${await blob(text)}\t${PROJECT}${path}`)
     for (const { path, text } of input.home ?? []) if (globalInstructionPath(path)) entries.push(`100644 ${await blob(text)}\t${HOME}${path}`)
     for (const { entry, bytes } of input.outside) entries.push(`${GIT_MODE[entry.kind]} ${await blob(bytes)}\t${OUTSIDE}${entry.path}`)
@@ -347,11 +349,12 @@ async function openNotes(git: Git, repository: string): Promise<CarriedNotes | u
     const name = match?.[2]?.slice(NOTES.length)
     if (!match || !name || !NOTES_FILES.has(name) || Number(match[1]) > NOTES_BYTES) continue
     const text = (await run(git, { cwd: repository, args: ["cat-file", "blob", `${REF}:${NOTES}${name}`], maxBytes: NOTES_BYTES })).toString("utf8")
-    if (name === "apex.json") {
+    if (name === "apex.json" || name === "api-run.json") {
       try {
-        notes.apex = JSON.parse(text)
+        if (name === "apex.json") notes.apex = JSON.parse(text)
+        else notes.apiRun = JSON.parse(text)
       } catch {
-        // Not JSON: no profile came; the files did.
+        // Not JSON: no profile or binding came; the files did.
       }
     } else notes.files[name] = text
   }

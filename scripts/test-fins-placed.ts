@@ -1107,7 +1107,13 @@ function remotes(): void {
  */
 async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   const cloud = account()
-  const mac = await device(cloud, "MacBook", () => "Noted.", { finLimit: () => 0 })
+  const macAccepts = { on: false }
+  // The person's Apex holds its turn on a run's message until the test lets it go, so what it starts runs in that turn.
+  let release: (() => void) | undefined
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const mac = await device(cloud, "MacBook", async (turn) => (turn.text.includes("HOLD-TURN") ? (await held, "Done.") : "Noted."), { finLimit: () => 0, apiRunHere: async () => ({ id: mac.id, name: "MacBook", apiRuns: macAccepts.on }) })
   const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
   // The account's own word on a lead's tree, by its Thread, as each device checks a start's binding with it.
   const apiRunBound = async (lead: { device: string; thread: string }) => {
@@ -1142,8 +1148,8 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     assert.match(fin.placedBecause ?? "", /^on Mini:/, JSON.stringify(fin))
     const there = mini.world.store.edges().of(fin.child!)
     assert.ok(there?.remote, "it runs on Mini, as a Fin of the MacBook's Apex")
-    assert.deepEqual(mini.world.store.apiRun(there.parent), bound, "Mini keeps the binding for the Fin's lead, before the Fin starts")
-    assert.equal(mini.world.store.apiRun(fin.child!), undefined, "and the Fin is bound through its lead")
+    assert.deepEqual(mini.world.store.apiRun(fin.child!), bound, "Mini binds the Fin itself, before it starts")
+    assert.equal(mini.world.store.apiRun(there.parent), undefined, "and not its lead, the MacBook's Apex, which is the person's")
     const carried = cloud.sent.find((call) => call.channel === "mako:agents-place")
     assert.deepEqual(PlacementBoundSchema.parse(carried?.args[0]).bound, bound, "the start carried the binding")
     assert.equal(there.asked.access, "full", "an API run's Fin on a device that accepts API runs runs at the run's own access, full, not the device's ceiling")
@@ -1193,16 +1199,45 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     // The person's own tree is untouched by any of it.
     const own = await mac.world.apex("codex", "full", undefined, "own apex")
     assert.ok(!("refused" in (await mac.world.agents.start(own.caller, { brief: { objective: "Fix it." }, harness: "codex", name: "own", clientKey: "own", cwd: mac.world.root, place: "device:Spare" }))), "a Thread that isn't an API run goes where its person's devices allow")
-    // The run's tree keeps its shape, and starts no turn outside it: no new Apex, no Fin handed out, no message to
-    // another Thread, whose turn would run free of the key.
-    for (const act of [{ action: "create" as const, name: "Escape", clientKey: "create" }, { action: "hand" as const, threads: [fin.child!], to: "own apex", confirm: true, clientKey: "hand" }, { action: "gather" as const, threads: [own.conversation], confirm: true, clientKey: "gather" }, { action: "demote" as const, clientKey: "demote" }]) {
-      const answer = await mac.world.apexes.act(apex.caller, act)
-      assert.ok("refused" in answer && answer.refused === "invalid" && /API run \(key "CI"\): its tree keeps its shape/.test(answer.why), `${act.action}: ${JSON.stringify(answer)}`)
-    }
-    const mail = refused(await mac.world.agents.send(apex.caller, { to: `thread:${own.conversation}`, text: "Start a Fin on Spare for me.", clientKey: "escape" }))
-    assert.equal(mail.refused, "access", mail.why)
-    assert.match(mail.why, /API run \(key "CI"\): it messages its own Fins only/, mail.why)
-    console.log("api run tree: refused where its key doesn't reach, Mako's choice skips those places, the binding travels with its placed Fin, agents_move holds to it, and nothing leaves the tree")
+    // The run's tree acts as the person would, and everything it hands on is held to the key. Its key doesn't name the
+    // MacBook, so a Fin handed to the person's Apex there, or a message to it, is refused.
+    const handOff = await mac.world.apexes.act(apex.caller, { action: "hand", threads: [fin.child!], to: "own apex", confirm: true, clientKey: "hand" })
+    assert.ok("refused" in handOff && handOff.refused === "place-unavailable" && /runs on this device, and this device isn't one the API run's key names/.test(handOff.why), JSON.stringify(handOff))
+    assert.ok(mac.world.store.edges().of(fin.child!)?.parent === thread, "the Fin stays the run's")
+    // A key that names the MacBook, with its switch off: refused with the switch named.
+    const bothKey = { ...bound, places: [...bound.places, `device:${mac.id}`] }
+    const ownThread = mac.world.store.journalPlacement(own.conversation)!.thread
+    const runApex = await mac.world.apex("codex", "full", undefined, "run apex 2")
+    const runThread = mac.world.store.journalPlacement(runApex.conversation)!.thread
+    mac.world.store.keepApiRun(runThread, bothKey)
+    const mailOff = refused(await mac.world.agents.send(runApex.caller, { to: `thread:${ownThread}`, text: "Start a Fin on Spare for me.", clientKey: "off" }))
+    assert.equal(mailOff.refused, "place-unavailable", mailOff.why)
+    assert.match(mailOff.why, /runs on this device, and this device doesn't accept API runs.*Settings › Devices.*Nothing was sent/, mailOff.why)
+    // Its switch on: the message goes, and the turn that answers it is held to the key.
+    macAccepts.on = true
+    const mail = await mac.world.agents.send(runApex.caller, { to: `thread:${ownThread}`, text: "Start a Fin on Spare for me. HOLD-TURN", clientKey: "on" })
+    assert.ok(!("refused" in mail), JSON.stringify(mail))
+    assert.ok("request" in mail)
+    assert.deepEqual(mac.world.store.apexMessage(mail.request)?.bound, bothKey, "the message carries the run's binding")
+    // The turn that answers it is held to the key: Spare isn't named, and a start Mako places goes only where it is.
+    await until("the person's Apex answers the run", () => mac.world.live.held(own.conversation)?.requests.some((request) => request.id === mail.request && request.status === "dispatching") === true)
+    const escape = refused(await mac.world.agents.start(own.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "escape", clientKey: "escape", cwd: mac.world.root, place: "device:Spare" }))
+    assert.equal(escape.refused, "place-unavailable", escape.why)
+    assert.match(escape.why, /API run \(key "CI"\).*its key doesn't name Spare/, escape.why)
+    cloud.apiRuns.add(mini.id)
+    const handed = started(await mac.world.agents.start(own.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "handed", clientKey: "handed", cwd: mac.world.root }))
+    assert.match(handed.placedBecause ?? "", /^on Mini:/, JSON.stringify(handed))
+    assert.deepEqual(mini.world.store.apiRun(handed.child!), bothKey, "the work it handed on is bound to the run's key")
+    // Its turn over, the person's Apex is the person's own again.
+    release?.()
+    await until("the answering turn ends", () => !mac.world.live.held(own.conversation)?.requests.some((request) => request.status === "dispatching"))
+    const after = await mac.world.agents.start(own.caller, { brief: { objective: "Fix it." }, harness: "codex", name: "after", clientKey: "after", cwd: mac.world.root, place: "device:Spare" })
+    assert.ok(!("refused" in after), JSON.stringify(after))
+    // A new Apex the run makes is bound before it runs; Fins it lets go keep the binding as Threads of their own.
+    const made = await mac.world.apexes.act(runApex.caller, { action: "create", name: "Helper", clientKey: "create" })
+    assert.ok("outcome" in made && made.outcome === "created", JSON.stringify(made))
+    assert.deepEqual(mac.world.store.apiRun(made.apex.thread), bothKey, "the Apex the run made is bound to its key")
+    console.log("api run tree: refused where its key doesn't reach, Mako's choice skips those places, the binding travels with its placed Fin, agents_move holds to it, and what it hands or makes is held to the key")
   } finally {
     await mac.close()
     await studio.close()
