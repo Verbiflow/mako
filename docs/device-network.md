@@ -356,6 +356,20 @@ to that device's `mako:thread-return`, which takes it (section 1). A cloud machi
 what the device would refuse (a harness, its Mako, its remote) is said with its fix before the person is asked or a
 turn is handed off.
 
+## 7. API runs on a device
+
+A run started through the public API can run on one of the person's devices, never only in the cloud. A device takes one
+only while its person has turned on **Accept API runs** for it in Settings › Devices, and only for a key that names it.
+The account checks both, and the device checks its own record again before it starts anything
+(`mako:api-run-start`, `ApiRunStarts`). The run works in a worktree of the device's checkout of the repository, cloned
+when it has none, so the person's own checkout is never what a key's run changes.
+
+The run's Thread is bound to its key before its harness starts (`LiveStartOptions.apiRun`, kept in the Thread store). Its
+whole tree goes only to the places the key names, and to a device only while that device accepts API runs. A Fin, a
+move by its own agent, or `control.device` aimed anywhere else is refused with why and the one fix: add the place to the
+key, or turn on Accept API runs for the device. The binding travels with a Fin placed on another device or the cloud,
+and a device that doesn't accept API runs refuses it there too. The person's own Threads are untouched by any of it.
+
 ## Order of work
 
 1. This page; the protocol's destination; the host's move to a device, both ends, and a test of two hosts.
@@ -388,3 +402,5 @@ turn is handed off.
     harness a Thread goes on with, as the desk's does.
 11. The live proof of PRs 8 to 10 between two hosts on staging: the picker's check, sign-in on another device, a
     project of two repositories, the phone's Move to… and harness switch, and a cloud Thread taken by a device.
+12. API runs on a device (section 7): `mako:api-run-start`, the key's binding on the run's Thread, and its tree held to
+    the places its key names that accept API runs.

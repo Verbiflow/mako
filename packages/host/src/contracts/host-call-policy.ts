@@ -432,6 +432,8 @@ const replays = [
   "mako:automations-forward-settle",
   /** `LiveConversations.start` under the run's conversation id: a second start returns the session. */
   "mako:automations-cloud-start",
+  /** `ApiRunStarts`: the conversation id; a repeat answers the run that started. */
+  "mako:api-run-start",
   /** A spawn, a link, a report, a message and an answer are settled by the caller's key; stopping a stopped child stops nothing. */
   "mako:agents-start",
   "mako:agents-move",

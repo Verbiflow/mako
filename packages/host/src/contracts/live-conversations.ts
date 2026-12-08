@@ -99,6 +99,8 @@ export interface LiveStartOptions {
   parent?: import("./agents.js").ChildStart
   /** This new Thread is a deliberate Apex (`contracts/apexes.ts`): its profile is written with its Session, before its harness starts. */
   apex?: import("./apexes.js").ApexStart
+  /** A new API run's binding (`mako:api-run-start`), kept before its harness starts; ignored on a resume. */
+  apiRun?: import("@mako/protocol/device-runs").ApiRunBound
 }
 
 /**

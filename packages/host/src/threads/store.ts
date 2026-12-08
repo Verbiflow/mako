@@ -1,5 +1,6 @@
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel } from "../contracts/turn-waits.js"
 import { MoveCheckpointSchema } from "@mako/protocol/moves"
+import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
@@ -137,7 +138,7 @@ export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "nei
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
   retired_worktrees: "neither", store_meta: "neither", store_migrations: "neither", thread_environments: "neither", thread_places: "neither",
-  thread_issues: "neither", thread_marks: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
+  thread_api_runs: "neither", thread_issues: "neither", thread_marks: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
   thread_worktrees: "neither", title_changes: "neither", title_exchanges: "neither", turn_waits: "neither",
 }))
 /** The tables a Session's execution is read from (`executionsOf`): its row, its Session's merges, its move. */
@@ -674,6 +675,17 @@ CREATE TABLE IF NOT EXISTS apexes (
 CREATE TABLE IF NOT EXISTS fin_messages (
   request TEXT PRIMARY KEY, sender_thread TEXT NOT NULL, thread TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS fin_messages_pair ON fin_messages(sender_thread, thread, at);
+`
+/**
+ * What binds a public API run's tree (`@mako/protocol/device-runs`), by the Thread it binds: a run's own Thread started
+ * here, or the Apex's Thread on another device of a Fin placed here from a bound tree. Every Thread under one is bound
+ * by it (`Agents.apiRunOf`), so its Fins reach only the places its key allows. No reference to `threads`: a placed
+ * Fin's Apex has no row here until its edge is written, and the binding comes first. The first binding said stands, so
+ * nothing widens one. Added without a number.
+ */
+const API_RUN_TABLE = `
+CREATE TABLE IF NOT EXISTS thread_api_runs (
+  thread_id TEXT PRIMARY KEY, record TEXT NOT NULL, created_at INTEGER NOT NULL);
 `
 const LooseRecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 const AtRowSchema = z.lazy(() => z.object({ at: z.number() }))
@@ -2757,6 +2769,31 @@ export class ThreadStore {
     return session
   }
 
+  /**
+   * Binds a Thread's tree to a public API run's key (`thread_api_runs`): the run's own Thread, or a placed Fin's Apex's
+   * on another device. The first binding stands; a later one changes nothing.
+   */
+  keepApiRun(thread: string, bound: ApiRunBound): void {
+    const parsed = ApiRunBoundSchema.parse(bound)
+    this.write(() => {
+      this.sql("INSERT OR IGNORE INTO thread_api_runs (thread_id, record, created_at) VALUES (?, ?, ?)").run(thread, JSON.stringify(parsed), this.now())
+    })
+  }
+
+  /** What binds this Thread itself, if it's an API run's or a placed Fin's Apex's; undefined for any other. */
+  apiRun(thread: string): ApiRunBound | undefined {
+    const row = this.sql("SELECT record FROM thread_api_runs WHERE thread_id = ?").get(thread)
+    if (!row) return undefined
+    // One this build can't read binds to nothing beyond here, never to nothing at all.
+    let record: unknown
+    try {
+      record = JSON.parse(RecordRowSchema.parse(row).record)
+    } catch {
+      record = undefined
+    }
+    return ApiRunBoundSchema.safeParse(record).data ?? { key: "unread", name: "an API key", places: [] }
+  }
+
   /** Record what Mako started a Thread for; the first purpose recorded for it stays. */
   markPurpose(thread: ThreadId, kind: ThreadPurposeKind, project: string): void {
     const current = this.thread(thread)
@@ -4519,6 +4556,7 @@ export class ThreadStore {
     this.db.exec(ISSUE_TABLE)
     this.db.exec(EDGE_TABLES)
     this.db.exec(APEX_TABLES)
+    this.db.exec(API_RUN_TABLE)
     this.closeInternalRuns()
     // Delegate, retired, made forks with a task; their Sessions are forks.
     this.db.exec("UPDATE sessions SET origin = 'fork' WHERE origin = 'delegation'")

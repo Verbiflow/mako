@@ -343,6 +343,7 @@ export class LiveConversations {
       markTitle: (conversationId, title) => this.threads.markTitle(conversationId, title),
       markParent: (conversationId, parent) => this.threads.markParent(conversationId, parent),
       markApex: (conversationId, apex) => this.threads.markApex(conversationId, apex),
+      markApiRun: (conversationId, bound) => this.threads.markApiRun(conversationId, bound),
       startingSession: (session) => this.threads.startingSession(session),
       sameSession: (conversationId, ref) => this.threads.sameSession(conversationId, ref, () => {
         const snapshot = this.records.load(conversationId)?.snapshot

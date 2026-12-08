@@ -87,6 +87,7 @@ export const HOST_CHANNELS = [
   "mako:apex-unfile",
   "mako:apex-update",
   "mako:apexes",
+  "mako:api-run-start",
   "mako:appshot-capture",
   "mako:appshot-feedback",
   "mako:appshot-front",

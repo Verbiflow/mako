@@ -49,7 +49,7 @@ export function placeLink(account: () => Pick<CloudAccount, "deviceId" | "device
     self: async () => account()?.deviceId(),
     devices: async () => {
       const listed = await account()?.devices?.()
-      return (listed?.devices ?? []).filter((device) => device.kind === undefined || RUNS_THREADS.has(device.kind)).map((device) => ({ id: device.id, name: device.name, ...(device.platform && { platform: device.platform }) }))
+      return (listed?.devices ?? []).filter((device) => device.kind === undefined || RUNS_THREADS.has(device.kind)).map((device) => ({ id: device.id, name: device.name, ...(device.platform && { platform: device.platform }), ...(device.apiRuns !== undefined && { apiRuns: device.apiRuns }) }))
     },
     call: async (target, channel, given, how) => {
       const { session, deviceId } = await connected()

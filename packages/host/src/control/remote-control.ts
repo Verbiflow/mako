@@ -494,6 +494,8 @@ export interface AccountDevice {
   createdAt?: string
   /** Its runtime link as the account holds it (`CloudDevice.link`), from a cloud that says it. */
   link?: { up: boolean; at: string; quiet: boolean }
+  /** Whether its person turned on "Accept API runs" for it (`CloudDevice.apiRuns`), from a cloud that says it. */
+  apiRuns?: boolean
 }
 
 /**
@@ -511,6 +513,11 @@ export interface RemoteControlDeps {
   call(device: AccountDevice, channel: "mako:control-remote", args: readonly JsonValue[], signal: AbortSignal): Promise<JsonValue>
   /** The calling conversation's Thread, as its person reads it, and its access. */
   caller(conversationId: string): RemoteCaller | undefined
+  /**
+   * Why the calling Thread may not reach `device` because it's a public API run's tree, read fresh: a device its key
+   * doesn't name, or one that doesn't accept API runs. Undefined where it may, and for every other Thread.
+   */
+  apiRunRefusal?(conversationId: string, device: AccountDevice): Promise<string | undefined>
   /**
    * What a call to `device` carries for its grant to be checked (`@mako/protocol/device-trust`): the grant, a runner's
    * certificate and the request signed for this call. None from a host that can't sign one, as before grants.
@@ -851,6 +858,9 @@ export class RemoteControl {
     const device = named(listed)
     if (name === "here" || devices.find((each) => each.id === current)?.name.toLowerCase() === name.toLowerCase()) throw new Error(`${name} is this device: use control itself.`)
     if (!device) throw new Error(`No device named ${name} on your account. control.devices() lists them: ${devices.filter((each) => each.id !== current).map((each) => each.name).join(", ") || "none but this one"}.`)
+    // An API run's tree reaches only devices its key names that accept API runs, whatever its access.
+    const bound = await this.#deps.apiRunRefusal?.(conversationId, device)
+    if (bound) throw new Error(bound)
     const health = this.#health(device, false, now)
     if (health.state !== "online") {
       const seen = health.state === "quiet" ? health.since : Date.parse(device.lastSeenAt ?? "")

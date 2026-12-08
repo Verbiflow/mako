@@ -222,6 +222,8 @@ import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFi
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import { ApexFinCallSchema, type ApexFinCall } from "@mako/protocol/apex-cloud"
+import { apiRunUnreachable, ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
+import { boundTreeOf } from "./api-runs.js"
 import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAddressee, apexMailRefusalText, apexMailChainAfter, apexMailIdOf, type ApexMail, type ApexMailAnswer, type ApexMailChain, type ApexMailKind, type ApexMailRefusal } from "@mako/protocol/apex-mail"
 import { agoWords, ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, sentBackMail, type AccountApex, type MailAccount } from "./apex-mail.js"
 import { mailWords } from "../contracts/apex-mail-words.js"
@@ -531,6 +533,11 @@ export interface AgentsDeps {
   places?(): readonly string[]
   /** How this host reaches the person's other devices (`PlaceLink`); without it a Fin starts here only. */
   away?: PlaceLink
+  /**
+   * On a device: whether its own record in the account says it accepts API runs, read fresh. A Fin of an API run's
+   * tree placed here is refused unless it does. A cloud machine has none: the cloud is a place a key names.
+   */
+  acceptsApiRuns?(): Promise<boolean>
   /**
    * On a cloud machine: where the notices of a Fin here go, the account, in place of its Apex's device's runtime
    * (`NoticePost`). A device gives none, and sends each to that runtime itself.
@@ -2598,6 +2605,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       return this.admit(apex, here, start)
     }
     const { target, where } = resolved
+    // An API run's tree goes only where its key allows, and to a device only while it accepts API runs.
+    const unreachable = await this.apiRunRefusal(apex.thread, target)
+    if (unreachable) return this.refuse(op, "place-unavailable", `${unreachable} Leave place out to start it here.`)
     const name = placeName(target)
     const offers = cloud ? { harnesses: await cloud.harnesses() } : await places.capabilities(target, where)
     if ("refused" in offers) return this.refuse(op, offers.refused, offers.why)
@@ -2754,6 +2764,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...this.rulesToPlace(apex.thread),
       // The person's own instruction files go only to a cloud Fin's machine, and only once they said so.
       ...cloudAway && await this.homeToPlace(),
+      // An API run's tree stays bound wherever its Fins run: the place keeps it for this Fin and every Fin under it.
+      ...this.boundToPlace(apex.thread),
     })
     if ("lost" in placed) {
       // Asked again only once that device answers what it offers: until then nothing is known of it.
@@ -5381,6 +5393,15 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Its Apex stopped it before it got here (`cancel`): whenever it arrives, it doesn't run.
     const stopped = `${capitalized(STARTED_IT)} stopped this start before it reached this device, so it doesn't run here.`
     if (store.startCancelled(input.op)) return this.refuse(input.op, "conflict", stopped)
+    // A Fin of an API run's tree: this device must accept API runs, and its lead's Thread is kept bound here before the
+    // Fin starts, so the Fin and every Fin under it go only where the run's key allows.
+    if (input.bound !== undefined) {
+      const bound = ApiRunBoundSchema.safeParse(input.bound).data
+      if (!bound) return this.refuse(input.op, "conflict", "The API run's binding that came with this start can't be read, so it doesn't start here.")
+      if (this.deps.acceptsApiRuns && !(await this.deps.acceptsApiRuns().catch(() => false)))
+        return this.refuse(input.op, "place-unavailable", `This device doesn't accept API runs, so a ${FIN_WORD} of the API run (key "${bound.name}") doesn't start here. The person turns Accept API runs on for it in Settings › Devices.`)
+      store.keepApiRun(input.parent.thread, bound)
+    }
     const asked = childAccess(input.parent.access, input.access)
     if (!asked) return this.refuse(input.op, "access", `A ${FIN_WORD} runs at most at its lead's access: its lead is on ${input.parent.access}, so ${input.access} is refused.`)
     const ceiling = this.deps.placedCeiling?.() ?? PLACED_CEILING
@@ -9204,6 +9225,34 @@ export class Agents implements AgentOperations, ConversationChildren {
     return this.store()?.ancestors(thread).at(-1) ?? thread
   }
 
+  /**
+   * What binds a Thread's tree to a public API run's key (`@mako/protocol/device-runs`): the binding of the Thread or of
+   * the nearest of its leads, here or the Apex on another device a Fin placed here came from (`ThreadStore.apiRun`).
+   * Undefined for a tree that's the person's own, which their own consent on each place governs.
+   */
+  private apiRunOf(thread: string): ApiRunBound | undefined {
+    const store = this.store()
+    return store ? boundTreeOf(store, thread) : undefined
+  }
+
+  /**
+   * Why an API run's tree may not put a Fin at `target`, in words; undefined where it may, or for any other tree. A
+   * device's word on "Accept API runs" is read fresh from the account's list: one it can't read is refused.
+   */
+  private async apiRunRefusal(thread: string, target: PlaceTarget): Promise<string | undefined> {
+    const bound = this.apiRunOf(thread)
+    if (!bound) return undefined
+    if (target.kind === "cloud") return apiRunUnreachable(bound, { kind: "cloud" })
+    const device = (await this.deps.away?.devices().catch(() => undefined))?.find((each) => each.id === target.device)
+    return apiRunUnreachable(bound, { kind: "device", id: target.device, name: target.name, ...(device?.apiRuns !== undefined && { apiRuns: device.apiRuns }) })
+  }
+
+  /** What an API run's tree carries with a Fin it places elsewhere (`AgentsPlaceInput.bound`): its own binding. */
+  private boundToPlace(thread: string): { bound?: ApiRunBound } {
+    const bound = this.apiRunOf(thread)
+    return bound ? { bound } : {}
+  }
+
   /** How a tree stands against its budgets: Threads at work now, and Threads it started. */
   /** This Mac's load now, every tree's working Fins counted; undefined without a reading of it. */
   private async readMac(): Promise<MacLoad | undefined> {
@@ -9320,8 +9369,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     const fits: Array<{ place: string; free: number; name: string }> = []
     const self = places ? await places.self().catch(() => undefined) : undefined
     const devices = places && self && this.deps.away ? await this.deps.away.devices().catch(() => []) : []
+    // An API run's tree weighs only the places its key allows that accept API runs: it's never put anywhere else.
+    const bound = this.apiRunOf(apex.thread)
     await Promise.all(devices.filter((device) => device.id !== self).map(async (device) => {
       const where = `device:${device.name}`
+      if (bound && apiRunUnreachable(bound, { kind: "device", id: device.id, name: device.name, ...(device.apiRuns !== undefined && { apiRuns: device.apiRuns }) })) return void facts.push(`${device.name}: not one of this API run's places`)
       const read = await places!.capabilities({ kind: "device", device: device.id, name: device.name }, where).catch(() => undefined)
       if (!read || "refused" in read) return void facts.push(`${device.name}: offline`)
       const free = read.slots.of - read.slots.used - this.unwritten((launch) => launch.where === where)
@@ -9334,9 +9386,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (best) return { place: best.place, because: `on ${best.name}: here is full (${full ?? "others wait for room"}), and ${best.name} had room for ${best.free} more` }
     // The cloud only for a harness that runs there: one that doesn't is never sent there by the facts.
     const keeps = harness ? this.cloudKept(harness) : undefined
-    if (this.deps.cloudFins && !keeps && !this.full("cloud")) return { place: "cloud", because: `in the cloud: here is full (${full ?? "others wait for room"}) and no other device of the person's had room` }
+    const cloudBound = bound ? apiRunUnreachable(bound, { kind: "cloud" }) : undefined
+    if (cloudBound) facts.push("cloud: not one of this API run's places")
+    if (this.deps.cloudFins && !keeps && !cloudBound && !this.full("cloud")) return { place: "cloud", because: `in the cloud: here is full (${full ?? "others wait for room"}) and no other device of the person's had room` }
     const cloud = this.deps.cloudFins ? this.deps.cloudLimits?.() : undefined
-    facts.push(!this.deps.cloudFins ? "cloud: not open to Fins here" : keeps && harness ? `cloud: ${cloudUnavailableLine(this.deps.harnessLabel(harness))}` : cloud?.unavailable ? `cloud: ${CLOUD_CLOSED[cloud.unavailable]}` : "cloud: full")
+    if (!cloudBound) facts.push(!this.deps.cloudFins ? "cloud: not open to Fins here" : keeps && harness ? `cloud: ${cloudUnavailableLine(this.deps.harnessLabel(harness))}` : cloud?.unavailable ? `cloud: ${CLOUD_CLOSED[cloud.unavailable]}` : "cloud: full")
     return { facts: facts.join("; ") }
   }
 

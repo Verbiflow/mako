@@ -1510,6 +1510,37 @@ activity through its Apex's restart); naming cases after the script runs
 those alone. `scripts/prove-fins-placed.ts` runs two `mako-host`s against a
 deployed cloud.
 
+A public API run can run on one of the person's devices
+(`conversations/api-runs.ts`, the account's `mako:api-run-start`, allowed
+from the gateway and repeatable by its conversation ID). The device refuses
+unless its own record in the account says "Accept API runs" is on
+(`CloudDevice.apiRuns`, read fresh). It finds or clones its checkout of the
+remote as `mako:place-checkout` does, plans the run as an automation's run
+(`planAutomationStart`), and starts it in a worktree of that checkout, never
+the checkout itself, from the ref asked. Before the harness starts, the
+start's `LiveStartOptions.apiRun` binds the Thread to the key in the Thread
+store (`thread_api_runs`, `ThreadStore.keepApiRun`; the first binding
+stands, and one that can't be read binds the Thread to no place). No model
+input sets it. A repeat with the same conversation answers the run that
+started. It never starts a second run or makes a second worktree.
+A bound tree (the Thread's own binding or its nearest lead's,
+`boundTreeOf`) reaches only the places its key names (`cloud`,
+`device:<id>`), and reaches a device only while that device accepts API
+runs (`apiRunUnreachable` in `@mako/protocol/device-runs`). The checks are:
+- `agents_start` refuses any other place, with why and the fix
+  (`admitAwayNoted`). `placeByFacts` skips those places. Here is always
+  allowed.
+- `mako:agents-place` and a cloud Fin's start carry the binding
+  (`AgentsPlaceInput.bound`). The receiving host keeps it for the Fin's lead
+  before the Fin starts. A device that doesn't accept API runs refuses it
+  (`AgentsDeps.acceptsApiRuns`).
+- `control.device` refuses a device the tree can't reach
+  (`RemoteControlDeps.apiRunRefusal`).
+- `thread_move` refuses an agent's move of its own Thread to such a place
+  (`ThreadMoveToolDeps.apiRunRefusal`). The person's own move isn't held.
+`test:fins-placed api-run` and `test:automations`
+(`test-api-run-access.ts`) hold these rules.
+
 What an Apex and its Fins tell each other is kept short without dropping
 what the reader needs. Every `agents_*` answer is its JSON on one line
 (`agentToolText`). What a model reads of `agents_list` and `agents_move` is cut where it repeats itself

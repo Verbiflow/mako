@@ -44,6 +44,8 @@ const root = mkdtempSync(join(tmpdir(), "mako-fins-placed-"))
 const REMOTE = "git@github.com:acme/app.git"
 /** What a placement carries of its rules, read from the call as it left. */
 const PlacementRulesSchema = z.object({ rules: PlacedRulesSchema })
+/** What a placement carries of its API run's binding, read from the call as it left. */
+const PlacementBoundSchema = z.object({ bound: z.unknown() })
 
 interface Device {
   id: string
@@ -69,6 +71,8 @@ interface Account {
   held: Set<string>
   /** Every call that left, with what it carried, as a replay would find it. */
   sent: { channel: string; args: readonly Json[] }[]
+  /** The devices whose person turned on Accept API runs, by ID, as the account lists them. */
+  apiRuns: Set<string>
 }
 
 function linkOf(account: Account, self: string): PlaceLink {
@@ -76,7 +80,7 @@ function linkOf(account: Account, self: string): PlaceLink {
   const actor: Actor = { kind: "client", client: "desktop", deviceId: self }
   return {
     self: async () => self,
-    devices: async (): Promise<PlaceDevice[]> => account.devices.map((device) => ({ id: device.id, name: device.name, platform: "macOS 26" })),
+    devices: async (): Promise<PlaceDevice[]> => account.devices.map((device) => ({ id: device.id, name: device.name, platform: "macOS 26", apiRuns: account.apiRuns.has(device.id) })),
     call: async (target, channel, args) => {
       assert.equal(target.kind, "device")
       const runtime = `d-${target.kind === "device" ? target.device : ""}`
@@ -135,7 +139,7 @@ async function device(account: Account, name: string, script: Script, options: P
 }
 
 function account(): Account {
-  return { gateway: createFakeGateway(), devices: [], lose: new Set(), drop: new Set(), delay: new Map(), held: new Set(), sent: [] }
+  return { gateway: createFakeGateway(), devices: [], lose: new Set(), drop: new Set(), delay: new Map(), held: new Set(), sent: [], apiRuns: new Set() }
 }
 
 function started(answer: AgentsStartResult): AgentsStarted {
@@ -1084,6 +1088,65 @@ function remotes(): void {
   console.log("remotes: every spelling of one remote is one checkout's")
 }
 
+/**
+ * A public API run's tree (`@mako/protocol/device-runs`): its Fins go only to the places its key names that accept API
+ * runs. A device it doesn't name, one that doesn't accept API runs and the cloud are refused with why and the fix; Mako's
+ * own choice skips them; one it names that accepts runs it, keeps the binding for the Fin's lead, and refuses it once
+ * that device stops accepting API runs.
+ */
+async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { finLimit: () => 0 })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
+  const mini = await device(cloud, "Mini", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { acceptsApiRuns: async () => cloud.apiRuns.has(mini.id) })
+  const spare = await device(cloud, "Spare", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
+  try {
+    cloud.apiRuns.add(mini.id).add(spare.id)
+    const apex = await mac.world.apex("codex", "full")
+    const thread = mac.world.store.journalPlacement(apex.conversation)!.thread
+    const bound = { key: "key-1", name: "CI", places: [`device:${studio.id}`, `device:${mini.id}`] }
+    mac.world.store.keepApiRun(thread, bound)
+    mac.world.store.keepApiRun(thread, { key: "key-2", name: "other", places: ["cloud"] })
+    assert.deepEqual(mac.world.store.apiRun(thread), bound, "a Thread's binding is kept once: a second never widens it")
+    const ask = (place: string | undefined, key: string) => mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: key, clientKey: key, cwd: mac.world.root, ...(place && { place }) })
+
+    const notAccepting = refused(await ask("device:Studio", "studio"))
+    assert.equal(notAccepting.refused, "place-unavailable")
+    assert.match(notAccepting.why, /API run \(key "CI"\).*Studio doesn't accept API runs.*Settings › Devices/, notAccepting.why)
+    const unnamed = refused(await ask("device:Spare", "spare"))
+    assert.match(unnamed.why, /its key doesn't name Spare\. Leave place out to start it here\./, unnamed.why)
+    const theCloud = refused(await ask("cloud", "cloud"))
+    assert.equal(theCloud.refused, "place-unavailable", theCloud.why)
+    assert.equal(studio.world.store.edges().all.length + spare.world.store.edges().all.length, 0, "nothing started where the key doesn't reach")
+
+    // Mako's own choice, with no room here: only Mini is open to the tree, and its Fin keeps the binding there.
+    const fin = started(await ask(undefined, "auto"))
+    assert.match(fin.placedBecause ?? "", /^on Mini:/, JSON.stringify(fin))
+    const there = mini.world.store.edges().of(fin.child!)
+    assert.ok(there?.remote, "it runs on Mini, as a Fin of the MacBook's Apex")
+    assert.deepEqual(mini.world.store.apiRun(there.parent), bound, "Mini keeps the binding for the Fin's lead, before the Fin starts")
+    assert.equal(mini.world.store.apiRun(fin.child!), undefined, "and the Fin is bound through its lead")
+    const carried = cloud.sent.find((call) => call.channel === "mako:agents-place")
+    assert.deepEqual(PlacementBoundSchema.parse(carried?.args[0]).bound, bound, "the start carried the binding")
+
+    // Mini stops accepting API runs: the next start there is refused, by the account's list and by Mini itself.
+    cloud.apiRuns.delete(mini.id)
+    assert.match(refused(await ask("device:Mini", "mini")).why, /Mini doesn't accept API runs/)
+    const direct = await mini.world.agents.place({ version: ORCHESTRATION_VERSION, op: `start:${there.parentSession}:direct`, clientKey: "direct", parent: { device: mac.id, thread, session: there.parentSession, access: "full" }, brief: { objective: "Fix the header." }, name: "header", harness: "codex", access: "full", workspace: { remote: REMOTE }, bound })
+    assert.equal(refused(direct).refused, "place-unavailable", refused(direct).why)
+    assert.match(refused(direct).why, /This device doesn't accept API runs/)
+    // The person's own tree is untouched by any of it.
+    const own = await mac.world.apex("codex", "full", undefined, "own apex")
+    assert.ok(!("refused" in (await mac.world.agents.start(own.caller, { brief: { objective: "Fix it." }, harness: "codex", name: "own", clientKey: "own", cwd: mac.world.root, place: "device:Spare" }))), "a Thread that isn't an API run goes where its person's devices allow")
+    console.log("api run tree: refused where its key doesn't reach, Mako's choice skips those places, and the binding travels with its placed Fin")
+  } finally {
+    await mac.close()
+    await studio.close()
+    await mini.close()
+    await spare.close()
+  }
+}
+
 /** Every case by its name; naming some after the script runs those alone. */
 const CASES = {
   "retained-questions": retainedQuestionCapability,
@@ -1108,6 +1171,7 @@ const CASES = {
   activity: activitySurvivesTheApexRestart,
   "old-notice": anOldNoticeLowersNothing,
   "two-sessions": aPlacedFinsNewestSessionOnItsDevice,
+  "api-run": apiRunTreeKeepsToItsPlaces,
 } satisfies Record<string, () => Promise<void> | void>
 
 try {

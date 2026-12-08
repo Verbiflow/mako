@@ -65,6 +65,11 @@ export interface ThreadMoveToolDeps {
   device?(name: string): Promise<{ here: true } | { device: string; name: string } | { why: string }>
   /** Where an agent's asks wait for the person. */
   gate: AgentAskGate
+  /**
+   * Why a public API run's Thread may not move itself to `to` (another device) or the cloud (none): a place its key
+   * doesn't name, or a device that doesn't accept API runs. Undefined where it may, and for every other Thread.
+   */
+  apiRunRefusal?(conversationId: string, to: MoveTarget | undefined): Promise<string | undefined>
   /** How long after an agent's answer its handoff starts, so the answer reaches it first. */
   handOffAfterMs?: number
 }
@@ -143,6 +148,9 @@ export class ThreadMoveTool {
     // asked to allow a move that can't happen or a turn's end is waited for.
     const kept = await moves.treeKeeps(conversationId)
     if (kept) return refused("kept-here", kept)
+    // An API run's agent moves its Thread only where its key allows, whatever its access; the person moves it anywhere.
+    const bound = own ? await this.#deps.apiRunRefusal?.(conversationId, to) : undefined
+    if (bound) return refused("kept-here", bound)
     // What the device would refuse is said now, with its fix, before the person is asked to allow it or a turn waits:
     // a harness it lacks or hasn't signed in, a Mako to update, a remote it can't reach.
     const check = to ? await moves.check?.(conversationId, to) : undefined

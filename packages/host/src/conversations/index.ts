@@ -69,6 +69,7 @@ import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.j
 import type { PlaceLink } from "./agent-places.js"
 export { deviceNamed } from "./agent-places.js"
 import { MachineCloudFins } from "./machine-cloud-fins.js"
+export { ApiRunStarts, boundTreeOf, declareApiRunMethods } from "./api-runs.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
@@ -749,6 +750,13 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           .map((entry) => (entry.includes(" -> ") ? entry.split(" -> ").at(-1)! : entry))
       },
       ...(away && { away }),
+      // A device's own word on "Accept API runs", read fresh from the account's list: one it can't read is no.
+      ...(away && !deps.machineNotices && {
+        acceptsApiRuns: async () => {
+          const [devices, self] = await Promise.all([away.devices(), away.self()])
+          return devices.find((device) => device.id === self)?.apiRuns === true
+        },
+      }),
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),
       // A device's own sign-in to the account, for its trees; a cloud machine has none, and posts on its machine's credential.
       // The machine an Apex moved to ends and keeps its Fins' records on its own credential, as its device did.
