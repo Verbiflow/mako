@@ -727,7 +727,7 @@ interface Apex {
    * It runs on another device and calls for the Fins it placed here (`ApexCaller`): its device, its conversation there,
    * its access as this device bounds it, and the person's message its turn answers.
    */
-  away?: { device: string; conversation?: string; access: AccessTier; forwards?: string; epoch?: number; records?: true; relayed?: true; rules?: PlacedRules }
+  away?: { device: string; conversation?: string; access: AccessTier; forwards?: string; epoch?: number; records?: true; relayed?: true; rules?: PlacedRules; lead?: LeadTuning }
 }
 
 /**
@@ -766,6 +766,9 @@ interface Spent {
   /** Where this logical turn ran already (`FinTurn`): a move never goes back there. */
   visited: readonly string[]
 }
+
+/** An Apex's harness and model where it runs, as its placed start says them (`AgentsPlaceInput.lead`). */
+type LeadTuning = NonNullable<AgentsPlaceInput["lead"]>
 
 /** What a spawn the running budget holds keeps, so the host that drains it starts what was asked. */
 interface QueuedStart {
@@ -1069,6 +1072,8 @@ export class Agents implements AgentOperations, ConversationChildren {
    * places its Fin at that access, in place of this device's ceiling for the person's own leads.
    */
   private readonly boundCallers = new WeakMap<ApexCaller, AccessTier>()
+  /** A placed start's lead's harness and model where it runs (`AgentsPlaceInput.lead`), for its Fin's model here. */
+  private readonly leadTunings = new WeakMap<ApexCaller, LeadTuning>()
   /** By child: records of a moved Apex's Fins that came with it, waiting for its Thread to be in this store (`adoptTree`). */
   private readonly treeArriving = new Map<string, ThreadParent>()
   /** Mail this host's Apexes send other hosts' Apexes, kept until the account answers each (`ApexMailOutbox`). */
@@ -2796,6 +2801,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...cloudAway && await this.homeToPlace(),
       // An API run's tree stays bound wherever its Fins run: the place keeps it for this Fin and every Fin under it.
       ...this.boundToPlace(apex, op),
+      // Its lead's model, which a Fin on its harness that names none runs on there as it would here.
+      ...this.leadToPlace(apex),
     })
     if ("lost" in placed) {
       // Asked again only once that device answers what it offers: until then nothing is known of it.
@@ -2893,7 +2900,16 @@ export class Agents implements AgentOperations, ConversationChildren {
       startedBy: { kind: "agent", session },
       createdAt: this.now(),
       ...(placed.note && { tuned: { source: "asked" as const, note: placed.note.slice(0, 2_000) } }),
-      placed: { target: queued.away!.target, ...(placed.session && { session: placed.session }), ...(placed.conversation && { conversation: placed.conversation }), working: !closed && placed.state !== "ended", epoch: 1 },
+      placed: {
+        target: queued.away!.target,
+        ...(placed.session && { session: placed.session }),
+        ...(placed.conversation && { conversation: placed.conversation }),
+        working: !closed && placed.state !== "ended",
+        epoch: 1,
+        // What it runs on there, as its place said: its roster and an API run's Fin say it as one started here does.
+        ...(placed.model && { model: placed.model }),
+        ...(placed.words && { runsOn: placed.words }),
+      },
       ...(closed && { closedAt: closed.at, closedReason: stopReason(closed.why) }),
     })
   }
@@ -5504,6 +5520,9 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.boundCallers.set(caller, checked.access)
       }
     }
+    // Its lead's model, held to this device's catalog when its model is decided (`tuningOf`).
+    const lead = input.lead && SessionSettingsSchema.safeParse(input.lead.settings).data
+    if (input.lead && lead?.model) this.leadTunings.set(caller, { harness: input.lead.harness, settings: lead })
     const asked = childAccess(input.parent.access, input.access)
     if (!asked) return this.refuse(input.op, "access", `A ${FIN_WORD} runs at most at its lead's access: its lead is on ${input.parent.access}, so ${input.access} is refused.`)
     const access = childAccess(ceiling, asked) ?? ceiling
@@ -5566,6 +5585,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       access: edge.asked.access ?? "ask",
       state: this.stateOf(edge).kind,
       ...(runsOn && { runsOn }),
+      ...(reading.model && { model: reading.model }),
+      ...(reading.runsOn && { words: reading.runsOn }),
       ...(said && { note: said }),
       ...(deduped && { deduped: true as const }),
       ...(edge.source && { sourceSha256: edge.source.sha256 }),
@@ -5913,7 +5934,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       hostWarn("agents", "a Fin's catalog couldn't be read; its choice isn't held to it", { harness, error: errorMessage({ error }) })
       return undefined
     })) || { models: [] }
-    const apexSettings = apex.conversation && this.deps.live.session(apex.conversation)?.harness === harness ? this.settingsOf(apex.conversation) : undefined
+    // An Apex elsewhere counts as one here does: by its harness and model there, as its placed start said them.
+    const lead = this.leadTuning(apex)
+    const apexSettings = lead?.harness === harness ? lead.settings : undefined
     const decided = resolveFinTuning({
       label: this.deps.harnessLabel(harness),
       models: choices.models,
@@ -8008,11 +8031,14 @@ export class Agents implements AgentOperations, ConversationChildren {
     const latest = this.latest.get(edge.child)
     const working = edge.closedAt === undefined && edge.placed?.working === true
     const session = SessionIdSchema.safeParse(edge.placed?.session)
+    // What it runs on as its place answered, else what its Apex asked: a record from before kept only the ask.
+    const model = edge.placed?.model ?? edge.asked.model
     return {
       source: "placed",
       ...(session.success && { session: session.data }),
       ...(edge.asked.harness && { harness: edge.asked.harness }),
-      ...(edge.asked.model && { model: edge.asked.model }),
+      ...(model && { model }),
+      ...(edge.placed?.runsOn && { runsOn: edge.placed.runsOn }),
       ...(working && { working, step: `On ${edge.placed ? placeName(edge.placed.target) : "another device"}` }),
       startedAt: edge.createdAt,
       ...(latest && { updatedAt: latest.at }),
@@ -8839,12 +8865,26 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!thread.success || !session.success || (!relayed && !z.string().uuid().safeParse(caller.device).success))
       return { refused: "no-parent", why: `A lead on another device names its device, Thread and Session by their IDs.` }
     const ceiling = this.boundCallers.get(caller) ?? this.placedCeiling()
+    const lead = this.leadTunings.get(caller)
     if (!relayed) this.places?.heard(caller.device)
     return {
       session: session.data,
       thread: thread.data,
-      away: { device: caller.device, access: childAccess(ceiling, caller.access) ?? ceiling, ...(caller.conversation && { conversation: caller.conversation }), ...(caller.forwards !== undefined && { forwards: caller.forwards }), ...(caller.epoch !== undefined && { epoch: caller.epoch }), ...(caller.records && { records: true as const }), ...(relayed && { relayed: true as const }) },
+      away: { device: caller.device, access: childAccess(ceiling, caller.access) ?? ceiling, ...(caller.conversation && { conversation: caller.conversation }), ...(caller.forwards !== undefined && { forwards: caller.forwards }), ...(caller.epoch !== undefined && { epoch: caller.epoch }), ...(caller.records && { records: true as const }), ...(relayed && { relayed: true as const }), ...(lead && { lead }) },
     }
+  }
+
+  private leadToPlace(apex: Apex): Pick<AgentsPlaceInput, "lead"> {
+    const lead = this.leadTuning(apex)
+    return lead ? { lead } : {}
+  }
+
+  /** An Apex's harness and model now: its live conversation's here, or what its placed start said of it elsewhere. */
+  private leadTuning(apex: Apex): LeadTuning | undefined {
+    if (apex.away) return apex.away.lead
+    const harness = apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined
+    const settings = harness && apex.conversation ? this.settingsOf(apex.conversation) : undefined
+    return harness && settings?.model ? { harness, settings } : undefined
   }
 
   /** This Apex as another place hears it call for a Fin it placed there (`ApexCaller`). */

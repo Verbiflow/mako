@@ -3,6 +3,7 @@ import type { JsonValue } from "./json.js"
 import { ReportActionTargetSchema } from "./report-actions.js"
 import { z } from "zod"
 import { NativeAgentOriginSchema } from "@mako/sessions/native-agent-origin"
+import type { SessionSettings } from "@mako/sessions/settings"
 import { ACCESS_TIER_NAMES, accessModeId, type AccessTier } from "./access.js"
 import { ASK_OPTIONS, AskOptionSchema, CHILDREN_BINDING, WAITING_ON_LIMIT, WaitingOnSchema, type ChildStateReading, type FinAnswered, type FinAsk, type FinDecision, type NativeAgent, type WaitingOn } from "./native-agents.js"
 import type { LiveSessionMode, PromptAttachment } from "./providers-acp.js"
@@ -154,6 +155,9 @@ export const PlacedSchema = z.lazy(() => z.object({
    * time count from (`Agents.placedIdle`), never the report's own time, which is its device's clock.
    */
   heardAt: z.number().int().nonnegative().optional(),
+  /** The model it runs on there and its words, as its start answered them (`AgentsPlaced.model`, `words`). */
+  model: z.string().min(1).max(400).optional(),
+  runsOn: z.object({ model: z.string().min(1).max(400), reasoning: z.string().max(200).optional(), fast: z.literal(true).optional() }).optional(),
 }))
 export type Placed = z.infer<typeof PlacedSchema>
 
@@ -1390,6 +1394,11 @@ export interface AgentsPlaceInput {
   model?: string
   reasoning?: string
   fast?: boolean
+  /**
+   * Its lead's harness and model now, which a Fin on the same harness that names none runs on (`FinTuningInput.apex`),
+   * as one started beside its lead does: the place holds it to its own catalog. Optional: a device from before sends none.
+   */
+  lead?: { harness: string; settings: SessionSettings }
   /** Repo-relative paths this placed/cloud Fin will edit, for `outsideTouches` audit and scope-drift checks. */
   touches?: string[]
   access: AccessTier
@@ -1423,6 +1432,13 @@ export interface AgentsPlaced {
   access: AccessTier
   state: ChildState["kind"]
   runsOn?: string
+  /**
+   * The model it runs on and its words there (`ChildThread.model`, `runsOn`): its Apex's device keeps them on its
+   * record (`Placed.model`), so its roster, its start's answer and an API run's Fin say what it runs on, as one
+   * started there does. Optional: a host from before sends only the line.
+   */
+  model?: string
+  words?: FinTuningWords
   note?: string
   deduped?: true
   /** The source kept with the actual Fin edge, never echoed from an unchecked caller. */
