@@ -3587,11 +3587,17 @@ Four rules hold this together, and each has a specific failure it prevents:
   cold and warm, on a Mac and on a machine. It judges each open by what the
   page did, not the wall clock: a held one paints its newest turn in the
   first frames after the tap, a read one asks its owner at once and paints in
-  the frame after the answer, and the main thread's CPU time (CDP
+  the frame after the answer (or after its transcript mounts, when its code
+  comes later: the dev server's and the network's time, not the page's), and
+  the main thread's CPU time (CDP
   `ThreadTime`) stays within 400 ms held, 700 ms read. A shared runner stops
   a renderer for seconds at a time: a cold Apex open read 2,745 ms beside
   twelve opens at 409–515 ms, the same as stopping its renderer for 2.3 s
-  here, while its page needs 850 ms at six times slower CPU.
+  here, while its page needs 850 ms at six times slower CPU. The Thread's
+  screen opens its conversation as it mounts (`useOpenConversation`), beside
+  the transcript's code, not the transcript once that code is here: opened by
+  the transcript, a cold Apex open asked its owner only once the code had
+  arrived, 42 frames after the tap on a loaded runner (#2077's run).
 - **Streamed prose is throttled, not debounced.** `useStreamedText`
   (`use-live-answer.ts`) paints through `StreamFrames`
   (`src/lib/stream-frames.ts`): the first token of a burst at once, then at

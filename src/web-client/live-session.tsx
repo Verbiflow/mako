@@ -33,7 +33,7 @@ import { TranscriptLoading } from "./transcript-loading"
 const NO_RECORDS: never[] = []
 
 /**
- * A Session live: opened on its owner through the gateway, drawn by the renderer's own conversation (`AcpPanel`: the
+ * A Session live, opened on its owner by its screen (`useOpenConversation`), drawn by the renderer's own conversation (`AcpPanel`: the
  * transcript, exactly as on a Mac), and under it on a laptop's browser (`desk`) the desktop's own composer, its routing
  * row and sigils, sending through the same bridge; under a finger, the phone's dock (`dock.tsx`): what the agent asks,
  * pinned above the composer, a capsule saying what it's doing, the queue and the phone's composer. Either way each
@@ -42,19 +42,6 @@ const NO_RECORDS: never[] = []
 export default function LiveSession({ session, desk = false, thread, openedBy = "person", onSession }: { session: WebSession; desk?: boolean; thread?: WebThread; openedBy?: OpenedBy; onSession?: (session: string) => void }) {
   const client = useWebClient()
   const conversation = session.row.conversation
-  // Opened once per conversation: the row it was opened from changes as the list does, and its batches say more.
-  const [opening] = useState(session)
-  useEffect(() => {
-    let close: (() => void) | undefined
-    let left = false
-    void client.conversations().then((conversations) => {
-      if (!left) close = conversations.open(opening)
-    })
-    return () => {
-      left = true
-      close?.()
-    }
-  }, [client, conversation, opening])
   const active = useAcp((state) => state.activeKey === conversation)
   // Once its requests are read: what this browser left on its way to it is asked again under its own IDs.
   const hydrated = useAcp((state) => activeLiveAcp(state)?.key === conversation && activeLiveAcp(state)?.hydrated !== false && activeLiveAcp(state)?.requests !== undefined)

@@ -66,8 +66,9 @@ const APEX_NEWEST = "Reading the digest."
  * (`newestMs`, and in frames from the tap, `newestFrames`; `atEnd` false: on screen, as an Apex's newest turn sits above
  * its Shiver card), then for 1.5 s how far any turn on screen moved from where it was first painted (`moved`). And each
  * frame once the Thread's screen is up, until then: whether its body showed neither a turn nor the loader (`empty`).
- * A read from its owner is counted in frames too: from the tap to the first ask (`askedFrame`), and from the last answer
- * to the newest turn painted (`afterAnswer`).
+ * A read from its owner is counted in frames too: from the tap to the first ask (`askedFrame`), and to the newest turn
+ * painted from the later of its owner's answer and its transcript's mounting (`afterAnswer`): a cold open's
+ * transcript waits for its code, which is the dev server's and the network's time, not the page's.
  */
 const RECORD = (newest = NEWEST, atEnd = true) => `(() => {
   const log = window.__open = { moved: 0, tapped: false, empty: 0, frames: 0 }
@@ -101,6 +102,7 @@ const RECORD = (newest = NEWEST, atEnd = true) => `(() => {
         log.emptyAt ??= Math.round(now - began)
       }
       const scroller = document.querySelector('[data-transcript-viewport]')
+      if (scroller) log.mountedFrame ??= log.frames
       if (scroller) {
         const top = scroller.getBoundingClientRect().top
         const fromEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
@@ -112,7 +114,7 @@ const RECORD = (newest = NEWEST, atEnd = true) => `(() => {
           seen = now
           log.newestMs = Math.round(now - began)
           log.newestFrames = log.frames
-          if (log.answeredFrame !== undefined) log.afterAnswer = log.frames - log.answeredFrame
+          if (log.answeredFrame !== undefined) log.afterAnswer = log.frames - Math.max(log.answeredFrame, log.mountedFrame)
         }
         if (seen !== undefined) {
           for (const row of scroller.querySelectorAll('[data-exchange]')) {
@@ -190,7 +192,9 @@ async function checkOpen() {
    * An open is judged by what the page did, counted, not by the wall clock, which a shared runner stops for seconds at
    * a time (a cold open painted at 2,745 ms between twelve at 409–515 ms, its page doing nothing slower): held, its
    * newest turn is painted in the first frames after the tap; read from its owner, the read is asked within the first
-   * frames and the newest turn painted in the frame after the answer. Either way the main thread works at most what the
+   * frames, whether or not the transcript's code is here (`useOpenConversation`), and the newest turn painted in the
+   * frame after the answer, or after the transcript mounts if its code comes later: on a loaded runner a cold Apex's
+   * code came 42 frames after the tap (#2077's run). Either way the main thread works at most what the
    * wall-clock budgets allowed it besides the owner's answer: 400 ms held, 700 ms read.
    */
   const judge = (label, opened, held) => {
@@ -199,7 +203,7 @@ async function checkOpen() {
     if (held) assert.ok(opened.newestFrames <= 2, `${said}; held, it's painted in the first frames after the tap`)
     else {
       assert.ok(opened.askedFrame <= 10, `${said}; its owner was asked only at frame ${opened.askedFrame}`)
-      assert.ok(opened.afterAnswer !== undefined && opened.afterAnswer <= 2, `${said}, ${opened.afterAnswer} frames after its owner answered`)
+      assert.ok(opened.afterAnswer !== undefined && opened.afterAnswer <= 2, `${said}, ${opened.afterAnswer} frames after its owner answered (frame ${opened.answeredFrame}) and its transcript mounted (frame ${opened.mountedFrame})`)
     }
     const budget = held ? 400 : 700
     assert.ok(opened.workMs <= budget, `${said}, at most ${budget}`)
@@ -222,7 +226,7 @@ async function checkOpen() {
           const opened = await open(`${where}, ${label}`)
           judge(`${where}, ${label}`, opened, held)
           assert.ok(opened.moved < 0.5, `${where}, ${label}: once painted, a turn on screen moved ${opened.moved.toFixed(1)} px, ${opened.movedAt} ms after`)
-          said.push(`${label} ${opened.newestMs} ms${held ? " (held)" : ""}, ${opened.workMs} worked`)
+          said.push(`${label} ${opened.newestMs} ms${held ? " (held)" : `, asked at frame ${opened.askedFrame}, mounted at ${opened.mountedFrame}`}, ${opened.workMs} worked`)
           if (label === "again" && turns === 40 && place === "mac") await capture(`opened-iphone-${theme}.png`)
           if (label === "again" && turns === 260 && place === "mac") await capture(`opened-windowed-iphone-${theme}.png`)
           await close()
@@ -245,7 +249,7 @@ async function checkOpen() {
       for (const [label, held] of [["cold", false], ["again", true]]) {
         const opened = await open(`${where}, ${label}`, row, APEX_NEWEST, false)
         judge(`${where}, ${label}`, opened, held)
-        said.push(`${label} ${opened.newestMs} ms, ${opened.workMs} worked`)
+        said.push(`${label} ${opened.newestMs} ms${held ? "" : `, asked at frame ${opened.askedFrame}, mounted at ${opened.mountedFrame}`}, ${opened.workMs} worked`)
         if (label === "cold") await capture(`opened-apex-${place}.png`)
         // A deliberate Apex's digest sits under its bar as one line, its conversation below it; a tap opens what needs
         // the person, and closes it again.
