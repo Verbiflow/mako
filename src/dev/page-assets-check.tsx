@@ -1,10 +1,13 @@
 // Explicit fixture page: a page an agent made, linked with a query in its answer, drawn inline as a window or the web
 // client draws it, for `test:page-assets-ui`.
+import { useRef } from "react"
 import { createRoot } from "react-dom/client"
 import type { Entry } from "@mako/sessions/entries"
 import { ConversationTimeline } from "@/components/transcript/conversation-timeline"
 import { TranscriptPaneContext } from "@/state/conversation-scope"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { WorkspaceFocusContext } from "@/components/stage/workspace-focus-context"
+import { FileViewer } from "@/components/viewer/file-viewer"
 import { entriesToMessages } from "@/lib/entry-messages"
 import { toExchanges } from "@/lib/exchanges"
 import { foldTools } from "@/lib/tools"
@@ -49,14 +52,33 @@ const entries: Entry[] = [
 ]
 const exchanges = toExchanges(foldTools(entriesToMessages(entries, { kind: "saved", provider: "claude", path: "/fixture/page-assets.jsonl" }).messages))
 
-createRoot(document.getElementById("root")!).render(
-  <TooltipProvider>
+/** The answer, as the workbench's agent tab draws it. */
+export function Answer() {
+  return (
     <TranscriptPaneContext value="page-assets">
-      <div className="h-screen overflow-auto bg-background text-foreground">
+      <div className="h-full overflow-auto bg-background text-foreground">
         <div className="mx-auto flex max-w-[760px] flex-col px-6">
           <ConversationTimeline source={{ threadPath: "/fixture/page-assets.jsonl" }} identity="page-assets" exchanges={exchanges} empty={null} entrance={false} />
         </div>
       </div>
     </TranscriptPaneContext>
+  )
+}
+
+/** The workbench, so the page's Open in a tab opens beside the answer as it does in a window. */
+export function Workbench() {
+  const workspace = useRef<HTMLDivElement>(null)
+  return (
+    <WorkspaceFocusContext.Provider value={{ cwd: page.slice(0, page.lastIndexOf("/")), ready: true, identity: "fixture:page-assets" }}>
+      <main className="flex h-screen bg-background text-foreground">
+        <FileViewer AgentSurface={Answer} workspaceRef={workspace} className="min-w-0 flex-1" />
+      </main>
+    </WorkspaceFocusContext.Provider>
+  )
+}
+
+createRoot(document.getElementById("root")!).render(
+  <TooltipProvider>
+    <Workbench />
   </TooltipProvider>
 )

@@ -30,7 +30,7 @@ const RichFilePreview = lazy(
  * `purpose: "preview"`: the transcript shows it unasked, so a file outside
  * the Thread's folders that isn't media, a page or a PDF stays a link. A
  * page's `path` may carry what its link asked of it (`objview.html?f=chair.glb`):
- * the page is read without it and shown with it, inline and full screen.
+ * the page is read without it and shown with it, inline and full screen (Open in a tab carries it too).
  */
 export function InlineFilePreview({
   path: spelled,
@@ -208,7 +208,7 @@ export function InlineFilePreview({
           error={result?.error}
           openPath={openPath}
           onExpand={() => changeEnlarged(true)}
-          onOpen={() => void viewer.open(path, undefined, context.threadPath, context.liveId)}
+          onOpen={() => void viewer.open(path, undefined, context.threadPath, context.liveId, undefined, query)}
           onRetry={() => setAttempt(attempt + 1)}
         />
         {page && !collection ? <ExpandedFilePreview file={page} name={name} mode="preview" open={enlarged} onOpenChange={changeEnlarged} focusTarget={() => host.current?.querySelector<HTMLButtonElement>('button[title="Full screen"]') ?? null} /> : null}

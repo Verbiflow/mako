@@ -9,6 +9,7 @@ import { PdfPreview } from "./pdf-preview"
 import { resolveMarkdownMedia } from "@/lib/markdown-media"
 import { ArtifactPreview } from "./artifact-preview"
 import { HtmlFrame } from "./html-frame"
+import { withPageQuery } from "@/lib/inline-file-links"
 import { MediaVideo } from "./media-video"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react"
 import type { FileContents as SourceContents, SelectedLineRange } from "@pierre/diffs"
@@ -42,11 +43,14 @@ export function FileView({
   file,
   line,
   mode,
+  query,
   commentPath,
 }: {
   file: FileContents
   line?: number
   mode: ViewerRenderMode
+  /** What a page's link asked of it, shown with the page. */
+  query?: string
   /** The file's path when its lines can go into the message as a comment. */
   commentPath?: string
 }) {
@@ -103,7 +107,7 @@ export function FileView({
   if (file.binary) return <MediaPreview file={file} />
 
   if (mode === "preview" && file.previewUrl && filePreviewFormat(file.path, file.mimeType) === "html")
-    return <HtmlFrame key={file.previewUrl} url={viewerFileUrl(file.previewUrl)} name={file.path.split("/").at(-1) ?? file.path} expanded />
+    return <HtmlFrame key={`${file.previewUrl}${query ?? ""}`} url={withPageQuery(viewerFileUrl(file.previewUrl), query)} name={file.path.split("/").at(-1) ?? file.path} expanded />
 
   if (mode === "preview" && file.artifactPreview)
     return file.artifactPreview.kind === "html" ? (
