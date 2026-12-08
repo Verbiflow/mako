@@ -71,11 +71,9 @@ export const backgroundWorkCode = chunk(() => import("@/components/transcript/ba
 
 /**
  * Reads every piece, and those declared beside what draws them (`readOnIdle`); each one already here or on its way is
- * handed back, not read again. Once each has landed or failed it marks `mako:desk-pieces`: the slots that draw them
- * commit as they land, as soon as the dev server or disk hands them over, so a count of a settled desk's commits
- * (`audit-desk-performance.mjs`) starts after the mark.
+ * handed back, not read again.
  */
 export function readDeskPieces(): void {
   const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, threadMovePlacesCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, restoreVersionsCode, meterBarCode, elementPickCode, branchSearchCode, deskWakeCode, ...idleChunks()]
-  void Promise.allSettled(pieces.map((code) => code.read())).then(() => performance.mark("mako:desk-pieces"))
+  for (const code of pieces) void code.read().catch(() => undefined)
 }

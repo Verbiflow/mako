@@ -2181,8 +2181,7 @@ export function installMockBridge() {
       truncated: 0,
     }),
     listPlugins: async () => {
-      const asked = new URLSearchParams(location.search).get("plugins")
-      if (asked === "none") return []
+      if (new URLSearchParams(location.search).get("plugins") === "none") return []
       const plugins = [
         {
           id: "thread-counter",
@@ -2190,9 +2189,8 @@ export function installMockBridge() {
             "export function setup(){ mako.registerSlot('rail.footer', () => React.createElement('div', { style: { padding: '6px 10px', fontSize: 10.5, opacity: 0.5 } }, 'plugin: ' + mako.threads.read().threads.length + ' threads')) }",
         },
       ]
-      // A recorded scene leaves out the demo's failing plugin and its notice, as `plugins=working` does: its toast goes on
-      // its own clock eight seconds after the start, which a measure of the desk (`audit-desk-performance.mjs`) would count.
-      if (!setupScene && scene !== "apex" && asked !== "working")
+      // A recorded scene leaves out the demo's failing plugin and its notice.
+      if (!setupScene && scene !== "apex")
         plugins.push({ id: "broken-example", source: "export function setup(){ throw new Error('deliberate failure for the demo') }" })
       return plugins
     },
