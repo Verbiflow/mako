@@ -284,6 +284,9 @@ export const RunResultSchema = z.lazy(() => z.object({
 }).loose())
 export type RunResult = z.infer<typeof RunResultSchema>
 
+/** Where a device run's message is (`RunTurn.delivery`). */
+export const TURN_DELIVERY = ["waiting", "delivered", "undelivered"] as const
+
 /** One turn of a run, from a message to the tree settling: what it was asked, and how it ended once it did. */
 export const RunTurnSchema = z.lazy(() => z.object({
   /** The message that started it, by its ID (the start's or `POST messages`'). */
@@ -291,6 +294,15 @@ export const RunTurnSchema = z.lazy(() => z.object({
   started_at: TimeSchema,
   settled_at: TimeSchema.nullable(),
   result: RunResultSchema.optional(),
+  /**
+   * A run on one of the person's devices: where its message is. `waiting` in the account while the device is off (or
+   * the run's start hasn't gone yet), `delivered` to the device once, or `undelivered` with why (`undelivered`): it
+   * waited 7 days, or the device stopped accepting API runs. Absent for a cloud run.
+   */
+  delivery: z.enum(TURN_DELIVERY).optional(),
+  undelivered: z.object({ code: z.string(), detail: z.string() }).optional(),
+  /** The harness and model its message switched the run to, as asked. */
+  switched: z.object({ harness: z.string().optional(), model: z.string().optional() }).optional(),
 }).loose())
 export type RunTurn = z.infer<typeof RunTurnSchema>
 
@@ -377,6 +389,9 @@ export const RunListSchema = z.lazy(() => z.object({ data: z.array(RunSchema), n
 /**
  * How a message reaches a run that's working. `queue`: after the turn under way (or now, if none is). `steer`: into the
  * turn under way, where the harness takes it, else queued. `interrupt`: the turn under way stops, then this starts one.
+ * To a run on a device that's off, everything queues in the account, in order: a steer or an interrupt is the next
+ * message, a harness or model switch waits as its own item and applies once the turns before it settled, attachments
+ * are kept in the account until delivered; each goes once when the device is back (`RunTurn.delivery`).
  */
 export const DELIVERY = ["queue", "steer", "interrupt"] as const
 
