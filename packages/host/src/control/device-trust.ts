@@ -97,6 +97,8 @@ export type DeviceTrustDeps = {
   grantMs?: number
   /** A test's or a proof's shorter wait for the person's answer, to watch a call stop waiting. */
   askWaitMs?: number
+  /** A test's end of a call's wait for the person's answer, in place of `askWaitMs` on the clock: it ends it when it means to. */
+  askWaitEnds?: () => Promise<void>
   /** A proof's host checks each call's request a second time, as a cloud replaying it would, and writes down how it went. */
   replayProof?: boolean
   /** Settings › Devices should read the view again. */
@@ -553,7 +555,8 @@ export class DeviceTrustHost {
   /** An answer as a call waits on it, inside its own minute; the ask stays answerable from Settings and the Inbox after it. */
   #within(answered: Promise<DeviceAskAnswer | undefined>): Promise<DeviceAskAnswer | undefined> {
     const wait = this.#deps.askWaitMs ?? ASK_WAIT_MS
-    return Promise.race([answered, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), wait).unref())])
+    const ends = this.#deps.askWaitEnds?.() ?? new Promise<void>((resolve) => setTimeout(resolve, wait).unref())
+    return Promise.race([answered, ends.then(() => undefined)])
   }
 
   /**
