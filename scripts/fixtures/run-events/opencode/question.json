@@ -1,0 +1,170 @@
+{
+ "about": "opencode/question",
+ "events": [
+  {
+   "v": 1,
+   "seq": 1,
+   "at": "2026-12-07T12:00:00.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 1,
+   "at": "2026-12-07T12:00:00.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 11,
+   "at": "2026-12-07T12:00:10.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.opened",
+   "ask": "approval-ses_db2811231ffehoOd4GM0J6ZGea:call_1",
+   "kind": "approval",
+   "title": "question",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "kind": "allow_once"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "kind": "reject_once"
+    }
+   ],
+   "questions": []
+  },
+  {
+   "v": 1,
+   "seq": 11,
+   "at": "2026-12-07T12:00:10.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "needs_input",
+   "waiting": {
+    "on": "answer",
+    "detail": "question",
+    "ask": "approval-ses_db2811231ffehoOd4GM0J6ZGea:call_1"
+   }
+  },
+  {
+   "v": 1,
+   "seq": 12,
+   "at": "2026-12-07T12:00:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "ses_db2811231ffehoOd4GM0J6ZGea:call_1",
+   "name": "question",
+   "kind": "question",
+   "title": "question",
+   "input": ""
+  },
+  {
+   "v": 1,
+   "seq": 12,
+   "at": "2026-12-07T12:00:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.closed",
+   "ask": "approval-ses_db2811231ffehoOd4GM0J6ZGea:call_1",
+   "outcome": "answered"
+  },
+  {
+   "v": 1,
+   "seq": 12,
+   "at": "2026-12-07T12:00:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 22,
+   "at": "2026-12-07T12:00:21.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "ses_db2811231ffehoOd4GM0J6ZGea:call_1",
+   "name": "question",
+   "kind": "question",
+   "title": "Which day should the release ship?",
+   "input": "",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 30,
+   "at": "2026-12-07T12:00:29.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "30.0",
+   "text": "You picked Friday."
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "30.0",
+   "text": "You picked Friday."
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": 0.0224,
+    "estimated": false,
+    "harness": "opencode",
+    "tokens": {
+     "input": 2400,
+     "output": 80,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "You picked Friday.",
+   "spend": {
+    "usd": 0.0224,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}

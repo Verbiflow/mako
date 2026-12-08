@@ -7288,6 +7288,14 @@ followed stream how much of it came compact. `test-live-form.ts` and
 protocol's conformance runs mixed watchers, an old link and a resumed one
 against any gateway.
 
+A run's public events (`@mako/protocol/run-events`, `docs/run-events.md`) are projected from a Thread's log, whole or
+compact, by one deterministic reader (`RunProjection`) that keeps only what it names: turns, messages, calls with a
+masked one-line summary of their input, asks, spend, the run's Fins (from the roster and the digests), and `lost`.
+They're versioned apart from the live form, so a batch's fields can change without a public reader noticing; a cursor
+(`<seq>` or `<seq>:<index>`) resumes anywhere. A Fin's digest line is one definition there (`digestLine`), which
+`finishedLine` uses. `test:run-events` walks every harness's kept captures through decode, the live form and the
+projection against golden fixtures, with a lead of two Fins.
+
 A host's own windows hear rosters as what changed, form 3 (`ROSTER_LIVE_FORM`): the entries new or changed, those gone and a seal over the resulting roster, every field in order. The writer falls back to a whole roster when a patch costs more or cannot preserve order. A window applies it only against the preceding revision in the same host start; a failed seal or missing base follows the existing guarded snapshot recovery (`receiveLive`, `hydrateLive`, `readLive`), including for listed Sessions. There is no separate roster revision or read history. Other readers keep hearing rosters whole (`LiveForm` stays 2). `test:roster-delta` checks the contract, real renderer recovery and generated lifecycles.
 
 One update can be followed from its owner to every device. One batch in

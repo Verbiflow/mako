@@ -1,0 +1,192 @@
+{
+ "about": "devin/question",
+ "events": [
+  {
+   "v": 1,
+   "seq": 12,
+   "at": "2026-12-07T12:00:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message",
+   "model": "swe-1-6-fast"
+  },
+  {
+   "v": 1,
+   "seq": 12,
+   "at": "2026-12-07T12:00:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.opened",
+   "ask": "approval-call_1",
+   "kind": "approval",
+   "title": "Asked user Which day should the release ship?",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "kind": "allow_once"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "kind": "reject_once"
+    }
+   ],
+   "questions": []
+  },
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "needs_input",
+   "waiting": {
+    "on": "answer",
+    "detail": "Asked user Which day should the release ship?",
+    "ask": "approval-call_1"
+   }
+  },
+  {
+   "v": 1,
+   "seq": 21,
+   "at": "2026-12-07T12:00:20.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "call_1",
+   "name": "ask_user_question",
+   "kind": "question",
+   "title": "Asked user Which day should the release ship?",
+   "input": ""
+  },
+  {
+   "v": 1,
+   "seq": 21,
+   "at": "2026-12-07T12:00:20.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.closed",
+   "ask": "approval-call_1",
+   "outcome": "answered"
+  },
+  {
+   "v": 1,
+   "seq": 21,
+   "at": "2026-12-07T12:00:20.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 26,
+   "at": "2026-12-07T12:00:25.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "call_1",
+   "name": "ask_user_question",
+   "kind": "question",
+   "title": "Asked user Which day should the release ship?",
+   "input": "",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 27,
+   "at": "2026-12-07T12:00:26.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.0",
+   "text": "You "
+  },
+  {
+   "v": 1,
+   "seq": 29,
+   "at": "2026-12-07T12:00:28.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.0",
+   "text": "picked "
+  },
+  {
+   "v": 1,
+   "seq": 30,
+   "at": "2026-12-07T12:00:29.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.0",
+   "text": "Friday."
+  },
+  {
+   "v": 1,
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "27.0",
+   "text": "You picked Friday."
+  },
+  {
+   "v": 1,
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": null,
+    "estimated": false,
+    "harness": "devin",
+    "model": "swe-1-6-fast",
+    "tokens": {
+     "input": 1200,
+     "output": 40,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "You picked Friday.",
+   "spend": {
+    "usd": null,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}

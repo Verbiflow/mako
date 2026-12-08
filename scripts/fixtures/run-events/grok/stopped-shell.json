@@ -1,0 +1,180 @@
+{
+ "about": "grok/stopped-shell",
+ "events": [
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 30,
+   "at": "2026-12-07T12:00:29.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "30.0",
+   "text": "Following "
+  },
+  {
+   "v": 1,
+   "seq": 31,
+   "at": "2026-12-07T12:00:30.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "30.0",
+   "text": "notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.opened",
+   "ask": "approval-call_1",
+   "kind": "approval",
+   "title": "run_terminal_command",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "kind": "allow_once"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "kind": "reject_once"
+    }
+   ],
+   "questions": []
+  },
+  {
+   "v": 1,
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "needs_input",
+   "waiting": {
+    "on": "answer",
+    "detail": "run_terminal_command",
+    "ask": "approval-call_1"
+   }
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "30.0",
+   "text": "Following notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "call_1",
+   "name": "run_terminal_command",
+   "kind": "shell",
+   "title": "run_terminal_command",
+   "input": "$ tail -f notes.md"
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.closed",
+   "ask": "approval-call_1",
+   "outcome": "answered"
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 49,
+   "at": "2026-12-07T12:00:48.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "call_1",
+   "name": "run_terminal_command",
+   "kind": "shell",
+   "title": "Execute `tail -f notes.md`",
+   "input": "$ tail -f notes.md",
+   "outcome": "canceled"
+  },
+  {
+   "v": 1,
+   "seq": 49,
+   "at": "2026-12-07T12:00:48.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": 0.004,
+    "estimated": false,
+    "harness": "grok",
+    "tokens": {
+     "input": 1200,
+     "output": 40,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 49,
+   "at": "2026-12-07T12:00:48.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "Following notes.md.",
+   "spend": {
+    "usd": 0.004,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 49,
+   "at": "2026-12-07T12:00:48.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}

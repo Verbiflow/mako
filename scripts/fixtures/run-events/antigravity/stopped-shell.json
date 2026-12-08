@@ -1,0 +1,180 @@
+{
+ "about": "antigravity/stopped-shell",
+ "events": [
+  {
+   "v": 1,
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 2,
+   "at": "2026-12-07T12:00:01.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 6,
+   "at": "2026-12-07T12:00:05.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "6.0",
+   "text": "Following "
+  },
+  {
+   "v": 1,
+   "seq": 7,
+   "at": "2026-12-07T12:00:06.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "6.0",
+   "text": "notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 10,
+   "at": "2026-12-07T12:00:09.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.opened",
+   "ask": "approval-7f4f85fd-5110-4c85-9e42-5d7dc8a637af",
+   "kind": "approval",
+   "title": "tail -f notes.md",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "kind": "allow_once"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "kind": "reject_once"
+    }
+   ],
+   "questions": []
+  },
+  {
+   "v": 1,
+   "seq": 10,
+   "at": "2026-12-07T12:00:09.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "needs_input",
+   "waiting": {
+    "on": "answer",
+    "detail": "tail -f notes.md",
+    "ask": "approval-7f4f85fd-5110-4c85-9e42-5d7dc8a637af"
+   }
+  },
+  {
+   "v": 1,
+   "seq": 11,
+   "at": "2026-12-07T12:00:10.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "6.0",
+   "text": "Following notes.md."
+  },
+  {
+   "v": 1,
+   "seq": 11,
+   "at": "2026-12-07T12:00:10.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "7f4f85fd-5110-4c85-9e42-5d7dc8a637af",
+   "name": "run_command",
+   "kind": "shell",
+   "title": "tail -f notes.md",
+   "input": ""
+  },
+  {
+   "v": 1,
+   "seq": 11,
+   "at": "2026-12-07T12:00:10.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.closed",
+   "ask": "approval-7f4f85fd-5110-4c85-9e42-5d7dc8a637af",
+   "outcome": "answered"
+  },
+  {
+   "v": 1,
+   "seq": 11,
+   "at": "2026-12-07T12:00:10.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 17,
+   "at": "2026-12-07T12:00:16.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "7f4f85fd-5110-4c85-9e42-5d7dc8a637af",
+   "name": "run_command",
+   "kind": "shell",
+   "title": "tail -f notes.md",
+   "input": "",
+   "outcome": "failed"
+  },
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": null,
+    "estimated": false,
+    "harness": "antigravity",
+    "tokens": {
+     "input": 1200,
+     "output": 40,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "Following notes.md.",
+   "spend": {
+    "usd": null,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}

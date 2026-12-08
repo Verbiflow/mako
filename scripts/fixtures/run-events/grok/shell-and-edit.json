@@ -1,0 +1,411 @@
+{
+ "about": "grok/shell-and-edit",
+ "events": [
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 20,
+   "at": "2026-12-07T12:00:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 30,
+   "at": "2026-12-07T12:00:29.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "30.0",
+   "text": "Counting "
+  },
+  {
+   "v": 1,
+   "seq": 31,
+   "at": "2026-12-07T12:00:30.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "30.0",
+   "text": "first."
+  },
+  {
+   "v": 1,
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.opened",
+   "ask": "approval-call_1",
+   "kind": "approval",
+   "title": "run_terminal_command",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "kind": "allow_once"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "kind": "reject_once"
+    }
+   ],
+   "questions": []
+  },
+  {
+   "v": 1,
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "needs_input",
+   "waiting": {
+    "on": "answer",
+    "detail": "run_terminal_command",
+    "ask": "approval-call_1"
+   }
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "30.0",
+   "text": "Counting first."
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "call_1",
+   "name": "run_terminal_command",
+   "kind": "shell",
+   "title": "run_terminal_command",
+   "input": "$ wc -l notes.md"
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.closed",
+   "ask": "approval-call_1",
+   "outcome": "answered"
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 45,
+   "at": "2026-12-07T12:00:44.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "call_1",
+   "name": "run_terminal_command",
+   "kind": "shell",
+   "title": "Execute `wc -l notes.md`",
+   "input": "$ wc -l notes.md",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 60,
+   "at": "2026-12-07T12:00:59.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "call_2",
+   "name": "read_file",
+   "kind": "read",
+   "title": "read_file",
+   "input": "/tmp/mako-pair/project/notes.md"
+  },
+  {
+   "v": 1,
+   "seq": 65,
+   "at": "2026-12-07T12:01:04.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "call_2",
+   "name": "read_file",
+   "kind": "read",
+   "title": "Read `/tmp/mako-pair/project/notes.md`",
+   "input": "/tmp/mako-pair/project/notes.md",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 74,
+   "at": "2026-12-07T12:01:13.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.opened",
+   "ask": "approval-call_3",
+   "kind": "approval",
+   "title": "search_replace",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "kind": "allow_once"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "kind": "reject_once"
+    }
+   ],
+   "questions": []
+  },
+  {
+   "v": 1,
+   "seq": 74,
+   "at": "2026-12-07T12:01:13.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "needs_input",
+   "waiting": {
+    "on": "answer",
+    "detail": "search_replace",
+    "ask": "approval-call_3"
+   }
+  },
+  {
+   "v": 1,
+   "seq": 75,
+   "at": "2026-12-07T12:01:14.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "call_3",
+   "name": "search_replace",
+   "kind": "edit",
+   "title": "search_replace",
+   "input": "/tmp/mako-pair/project/notes.md"
+  },
+  {
+   "v": 1,
+   "seq": 75,
+   "at": "2026-12-07T12:01:14.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.closed",
+   "ask": "approval-call_3",
+   "outcome": "answered"
+  },
+  {
+   "v": 1,
+   "seq": 75,
+   "at": "2026-12-07T12:01:14.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 81,
+   "at": "2026-12-07T12:01:20.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "call_3",
+   "name": "search_replace",
+   "kind": "edit",
+   "title": "Edit `/tmp/mako-pair/project/notes.md`",
+   "input": "/tmp/mako-pair/project/notes.md",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 82,
+   "at": "2026-12-07T12:01:21.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "notes.md "
+  },
+  {
+   "v": 1,
+   "seq": 84,
+   "at": "2026-12-07T12:01:23.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "has "
+  },
+  {
+   "v": 1,
+   "seq": 85,
+   "at": "2026-12-07T12:01:24.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "two "
+  },
+  {
+   "v": 1,
+   "seq": 86,
+   "at": "2026-12-07T12:01:25.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "lines, "
+  },
+  {
+   "v": 1,
+   "seq": 87,
+   "at": "2026-12-07T12:01:26.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "and "
+  },
+  {
+   "v": 1,
+   "seq": 89,
+   "at": "2026-12-07T12:01:28.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "the "
+  },
+  {
+   "v": 1,
+   "seq": 90,
+   "at": "2026-12-07T12:01:29.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "release "
+  },
+  {
+   "v": 1,
+   "seq": 91,
+   "at": "2026-12-07T12:01:30.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "now "
+  },
+  {
+   "v": 1,
+   "seq": 92,
+   "at": "2026-12-07T12:01:31.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "ships "
+  },
+  {
+   "v": 1,
+   "seq": 94,
+   "at": "2026-12-07T12:01:33.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "on "
+  },
+  {
+   "v": 1,
+   "seq": 95,
+   "at": "2026-12-07T12:01:34.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "82.3",
+   "text": "Monday."
+  },
+  {
+   "v": 1,
+   "seq": 104,
+   "at": "2026-12-07T12:01:43.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "82.3",
+   "text": "notes.md has two lines, and the release now ships on Monday."
+  },
+  {
+   "v": 1,
+   "seq": 104,
+   "at": "2026-12-07T12:01:43.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": 0.016,
+    "estimated": false,
+    "harness": "grok",
+    "tokens": {
+     "input": 4800,
+     "output": 160,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 104,
+   "at": "2026-12-07T12:01:43.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "notes.md has two lines, and the release now ships on Monday.",
+   "spend": {
+    "usd": 0.016,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 104,
+   "at": "2026-12-07T12:01:43.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}

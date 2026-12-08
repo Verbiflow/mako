@@ -1,0 +1,301 @@
+{
+ "about": "opencode/shell-and-edit",
+ "events": [
+  {
+   "v": 1,
+   "seq": 1,
+   "at": "2026-12-07T12:00:00.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.started",
+   "cause": "message"
+  },
+  {
+   "v": 1,
+   "seq": 1,
+   "at": "2026-12-07T12:00:00.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 12,
+   "at": "2026-12-07T12:00:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "12.0",
+   "text": "Counting first."
+  },
+  {
+   "v": 1,
+   "seq": 15,
+   "at": "2026-12-07T12:00:14.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.opened",
+   "ask": "approval-ses_db28138baffeCdtp4sWKmi2hv2:call_1",
+   "kind": "approval",
+   "title": "shell",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "kind": "allow_once"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "kind": "reject_once"
+    }
+   ],
+   "questions": []
+  },
+  {
+   "v": 1,
+   "seq": 15,
+   "at": "2026-12-07T12:00:14.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "needs_input",
+   "waiting": {
+    "on": "answer",
+    "detail": "shell",
+    "ask": "approval-ses_db28138baffeCdtp4sWKmi2hv2:call_1"
+   }
+  },
+  {
+   "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "12.0",
+   "text": "Counting first."
+  },
+  {
+   "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "ses_db28138baffeCdtp4sWKmi2hv2:call_1",
+   "name": "shell",
+   "kind": "shell",
+   "title": "shell",
+   "input": ""
+  },
+  {
+   "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.closed",
+   "ask": "approval-ses_db28138baffeCdtp4sWKmi2hv2:call_1",
+   "outcome": "answered"
+  },
+  {
+   "v": 1,
+   "seq": 16,
+   "at": "2026-12-07T12:00:15.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 30,
+   "at": "2026-12-07T12:00:29.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "ses_db28138baffeCdtp4sWKmi2hv2:call_1",
+   "name": "shell",
+   "kind": "shell",
+   "title": "wc -l notes.md",
+   "input": "$ wc -l notes.md",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 41,
+   "at": "2026-12-07T12:00:40.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "ses_db28138baffeCdtp4sWKmi2hv2:call_2",
+   "name": "read",
+   "kind": "read",
+   "title": "read",
+   "input": ""
+  },
+  {
+   "v": 1,
+   "seq": 46,
+   "at": "2026-12-07T12:00:45.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "ses_db28138baffeCdtp4sWKmi2hv2:call_2",
+   "name": "read",
+   "kind": "read",
+   "title": "/tmp/mako-pair/project/notes.md",
+   "input": "/tmp/mako-pair/project/notes.md",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.opened",
+   "ask": "approval-ses_db28138baffeCdtp4sWKmi2hv2:call_3",
+   "kind": "approval",
+   "title": "edit",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "kind": "allow_once"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "kind": "reject_once"
+    }
+   ],
+   "questions": []
+  },
+  {
+   "v": 1,
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "needs_input",
+   "waiting": {
+    "on": "answer",
+    "detail": "edit",
+    "ask": "approval-ses_db28138baffeCdtp4sWKmi2hv2:call_3"
+   }
+  },
+  {
+   "v": 1,
+   "seq": 57,
+   "at": "2026-12-07T12:00:56.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.started",
+   "tool": "ses_db28138baffeCdtp4sWKmi2hv2:call_3",
+   "name": "edit",
+   "kind": "edit",
+   "title": "edit",
+   "input": ""
+  },
+  {
+   "v": 1,
+   "seq": 57,
+   "at": "2026-12-07T12:00:56.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "ask.closed",
+   "ask": "approval-ses_db28138baffeCdtp4sWKmi2hv2:call_3",
+   "outcome": "answered"
+  },
+  {
+   "v": 1,
+   "seq": 57,
+   "at": "2026-12-07T12:00:56.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "running"
+  },
+  {
+   "v": 1,
+   "seq": 65,
+   "at": "2026-12-07T12:01:04.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "tool.completed",
+   "tool": "ses_db28138baffeCdtp4sWKmi2hv2:call_3",
+   "name": "edit",
+   "kind": "edit",
+   "title": "/tmp/mako-pair/project/notes.md",
+   "input": "/tmp/mako-pair/project/notes.md",
+   "outcome": "completed"
+  },
+  {
+   "v": 1,
+   "seq": 72,
+   "at": "2026-12-07T12:01:11.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "72.3",
+   "text": "notes.md has two lines, and the release now ships on Monday."
+  },
+  {
+   "v": 1,
+   "seq": 80,
+   "at": "2026-12-07T12:01:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.completed",
+   "message": "72.3",
+   "text": "notes.md has two lines, and the release now ships on Monday."
+  },
+  {
+   "v": 1,
+   "seq": 80,
+   "at": "2026-12-07T12:01:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "turn.completed",
+   "outcome": "completed",
+   "spend": {
+    "usd": 0.0448,
+    "estimated": false,
+    "harness": "opencode",
+    "tokens": {
+     "input": 4800,
+     "output": 160,
+     "cache_read": 0,
+     "cache_write": 0
+    }
+   }
+  },
+  {
+   "v": 1,
+   "seq": 80,
+   "at": "2026-12-07T12:01:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.result",
+   "outcome": "completed",
+   "reply": "notes.md has two lines, and the release now ships on Monday.",
+   "spend": {
+    "usd": 0.0448,
+    "estimated": false
+   }
+  },
+  {
+   "v": 1,
+   "seq": 80,
+   "at": "2026-12-07T12:01:19.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "run.status",
+   "status": "completed"
+  }
+ ]
+}
