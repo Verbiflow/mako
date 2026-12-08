@@ -9,7 +9,7 @@ export { registerShowTool, type ShowToolDeps } from "./show-tool.js"
 export { RunArtifacts, ARTIFACTS_WORK, turnOf, type ArtifactAccount, type RunArtifactSources } from "./run-artifacts.js"
 export { machineArtifactAccount, deviceArtifactAccount } from "./artifact-accounts.js"
 export { branchDiff } from "./branch-diff.js"
-export { unsavedPaths } from "./artifact-files.js"
+export { turnChanges, unsavedPaths } from "./artifact-files.js"
 export { MachineArtifacts, machineArtifactPlaces, ARTIFACTS_JOB, type ArtifactEntry, type ArtifactPlace } from "./machine-artifacts.js"
 
 /**

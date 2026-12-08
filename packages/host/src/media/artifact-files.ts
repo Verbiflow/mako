@@ -1,14 +1,18 @@
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { lstat, mkdir, readdir, realpath, stat } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, relative, sep } from "node:path"
+import { pathToFileURL } from "node:url"
 import { crc32 } from "node:zlib"
 import type { Entry } from "@mako/sessions/entries"
 import { ARTIFACT_FOLDER_MAX_FILES, ARTIFACT_PART_BYTES } from "@mako/protocol/run-artifacts"
 import { DEVICE_CHECKPOINT_FILE_MAX_BYTES } from "@mako/protocol/device-checkpoints"
 import type { Git } from "@mako/git"
 import { hostCommand } from "../base/host-command.js"
+import { hostLog } from "../base/host-log.js"
+import { errorMessage } from "../base/error-message.js"
+import { z } from "zod"
 import { onMac } from "../base/platform.js"
 import { statedWrites } from "@mako/sessions/tool-effects"
 
@@ -101,6 +105,73 @@ export async function turnWrites(entries: readonly Entry[], startedAt: number): 
   return fresh.filter((path) => !fresh.some((other) => other !== path && path.startsWith(`${other}/`)))
 }
 
+/** The most of a turn's changed files one look takes: past it, the rest aren't the turn's outputs but a tool's churn. */
+const CHANGES_MAX = 2_000
+/** How deep a scratch folder (`/tmp`) is looked into for what the turn left there. */
+const SCRATCH_DEPTH = 4
+/** What tools and harnesses keep in a scratch folder for themselves, never a turn's output. */
+const SCRATCH_NOISE = /^(node-compile-cache|v8-compile-cache|jiti|tsx-|bun-|npm-|pip-|uv-|yarn-|pnpm-|corepack|opencode|claude|codex|cursor|grok|devin|antigravity|mako|chromium|chrome|puppeteer|playwright|systemd-|snap-|hsperfdata|tmux-|ssh-|gopath|go-build|rustc|cargo|core\.|\d+$)/i
+
+/**
+ * The files a turn left that no tool's effect named: in its repository, those Git doesn't track (untracked, or
+ * ignored, an ignored folder whole) that changed after the turn began; in each of `scratch` (a cloud machine's
+ * `/tmp`, which only its own Threads write), files this user changed since. A shell command's writes name no file
+ * (`> out/chart.png` inside a script, a program's own output), so this reads the disk, the same for every harness.
+ * Never a hidden file or folder (settings, caches, `.env`), a folder tools rebuild (`UNKEPT_FOLDERS`), or a link.
+ */
+export async function turnChanges(git: Git, cwd: string | undefined, startedAt: number, scratch: readonly string[]): Promise<string[]> {
+  const since = startedAt - 2_000
+  const changed: string[] = []
+  const fresh = (info: { mtimeMs: number; ctimeMs: number }) => info.mtimeMs >= since || info.ctimeMs >= since
+  const hidden = (path: string) => path.split("/").some((part) => part.startsWith(".") && part !== "." && part !== "..")
+  const unkept = (path: string) => path.split("/").some((part) => UNKEPT_FOLDERS.has(part))
+  const root = cwd ? await git.run({ cwd, args: ["rev-parse", "--show-toplevel"], read: true, idle: true, codes: [0, 128] }).then((ran) => (ran.code === 0 ? ran.stdout.toString("utf8").trim() : undefined), () => undefined) : undefined
+  if (root) {
+    const listed = async (args: string[]) => {
+      const ran = await git.run({ cwd: root, args: ["ls-files", "-z", "--others", "--exclude-standard", ...args], read: true, idle: true, codes: [0] }).catch(() => undefined)
+      return (ran?.stdout.toString("utf8") ?? "").split("\0").filter(Boolean).slice(0, CHANGES_MAX)
+    }
+    for (const name of [...(await listed([])), ...(await listed(["--ignored", "--directory"]))]) {
+      const folder = name.endsWith("/")
+      const path = join(root, name.replace(/\/$/, ""))
+      if (hidden(name) || unkept(name)) continue
+      const info = await lstat(path).catch(() => undefined)
+      if (!info || info.isSymbolicLink()) continue
+      if (folder && info.isDirectory()) {
+        if (keepableFolder(path) && (await changedWithin(path, since))) changed.push(path)
+      } else if (info.isFile() && fresh(info)) changed.push(path)
+      if (changed.length >= CHANGES_MAX) break
+    }
+  }
+  const uid = process.getuid?.()
+  for (const top of scratch) {
+    const walk = async (at: string, depth: number): Promise<void> => {
+      for (const child of await readdir(at, { withFileTypes: true }).catch(() => [])) {
+        if (changed.length >= CHANGES_MAX) return
+        if (child.name.startsWith(".") || UNKEPT_FOLDERS.has(child.name) || (depth === 0 && SCRATCH_NOISE.test(child.name))) continue
+        const path = join(at, child.name)
+        if (child.isDirectory() && depth < SCRATCH_DEPTH) await walk(path, depth + 1)
+        else if (child.isFile()) {
+          const info = await lstat(path).catch(() => undefined)
+          if (info?.isFile() && fresh(info) && (uid === undefined || info.uid === uid)) changed.push(path)
+        }
+      }
+    }
+    await walk(top, 0)
+  }
+  return changed
+}
+
+/** Whether any file in `folder` (not in a hidden folder or one tools rebuild) changed since `since`. */
+async function changedWithin(folder: string, since: number): Promise<boolean> {
+  const { files } = await folderFiles(folder)
+  for (const { file } of files) {
+    const info = await lstat(file).catch(() => undefined)
+    if (info && (info.mtimeMs >= since || info.ctimeMs >= since)) return true
+  }
+  return false
+}
+
 /** A folder that's an output, not a place: never `/`, a home, the temporary folder itself, or a folder tools rebuild. */
 function keepableFolder(path: string): boolean {
   const places = new Set(["/", homedir(), tmpdir(), "/tmp", "/private/tmp", "/var/tmp", "/Users", "/home", "/root", "/workspace"])
@@ -143,12 +214,114 @@ export async function unsavedPaths(git: Git, cwd: string | undefined, paths: rea
   return unsaved
 }
 
+/**
+ * A page that draws a video's frame a second in (or halfway, if shorter) at most 640 wide, as a JPEG data URL, which
+ * `window.poster` resolves to (or `error`). Chromium is asked for it once it's drawn, over its DevTools socket: a dump
+ * of the page's DOM comes as its clock says, and a busy machine decodes the frame after.
+ */
+const POSTER_PAGE = `<!doctype html><video id=v muted preload=auto></video><canvas id=c></canvas><script>
+const v = document.getElementById("v")
+window.poster = new Promise((done) => {
+  v.onloadeddata = () => { v.currentTime = Math.min(1, v.duration / 2) }
+  v.onseeked = () => {
+    const c = document.getElementById("c"), scale = Math.min(1, 640 / v.videoWidth)
+    c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale)
+    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height)
+    try { done(c.toDataURL("image/jpeg", 0.85)) } catch { done("error") }
+  }
+  v.onerror = () => done("error")
+})
+v.src = decodeURIComponent(location.hash.slice(1))
+</script>`
+
+const PosterValue = z.lazy(() => z.object({ result: z.object({ value: z.string() }).loose() }).loose())
+const TargetCreated = z.lazy(() => z.object({ targetId: z.string() }).loose())
+const TargetAttached = z.lazy(() => z.object({ sessionId: z.string() }).loose())
+/** What the poster's DevTools calls answer: one of the shapes it reads, or any other object (`Browser.close`'s). */
+const DevToolsResult = z.lazy(() => z.union([TargetCreated, TargetAttached, PosterValue, z.object({}).loose()]))
+type DevToolsResult = z.infer<typeof DevToolsResult>
+const DevToolsAnswer = z.lazy(() => z.object({ id: z.number().optional(), result: DevToolsResult.optional(), error: z.object({ message: z.string() }).loose().optional() }).loose())
+/** The calls the poster makes, each with its parameters. */
+type DevToolsCall =
+  | { method: "Target.createTarget"; params: { url: string } }
+  | { method: "Target.attachToTarget"; params: { targetId: string; flatten: true } }
+  | { method: "Runtime.evaluate"; params: { expression: string; awaitPromise: true; returnByValue: true }; sessionId: string }
+  | { method: "Browser.close"; params: Record<string, never> }
+
+/**
+ * A video's poster frame, drawn by headless Chromium from `POSTER_PAGE` in a folder of its own, removed after: started
+ * with its DevTools on a port it picks, asked over that socket for the page's `window.poster` once it's drawn, then
+ * closed. Within `timeout`, which ends Chromium whatever it's doing.
+ */
+async function chromiumPoster(path: string, folder: string, timeout: number): Promise<Buffer | undefined> {
+  await mkdir(folder, { recursive: true })
+  const began = Date.now()
+  const profile = join(folder, "profile")
+  let socket: WebSocket | undefined
+  try {
+    const page = join(folder, "poster.html")
+    await writeFile(page, POSTER_PAGE)
+    // Its own profile, and no sandbox of its own: it reads only this page and the video, as the machine's user that made it.
+    const args = ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--mute-audio", "--allow-file-access-from-files", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"]
+    let ended: string | undefined
+    const ran = hostCommand("chromium", args, { timeout, maxBuffer: 1024 * 1024 }).then(() => void (ended = "it ended"), (error: Error) => void (ended = error.message.slice(0, 300)))
+    // Chromium names its socket in the profile once it listens.
+    let address: string | undefined
+    while (!address && !ended && Date.now() - began < timeout) {
+      const [port, route] = (await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")
+      if (port && route) address = `ws://127.0.0.1:${port}${route}`
+      else await new Promise((done) => setTimeout(done, 100))
+    }
+    if (!address) throw new Error(ended ?? "its DevTools never listened")
+    const open = new WebSocket(address)
+    socket = open
+    const waiting = new Map<number, { done: (result: DevToolsResult) => void; fail: (error: Error) => void }>()
+    let next = 0
+    open.addEventListener("message", (event) => {
+      const answer = DevToolsAnswer.safeParse(JSON.parse(String(event.data)))
+      const call = answer.success && answer.data.id !== undefined ? waiting.get(answer.data.id) : undefined
+      if (!call || !answer.success) return
+      if (answer.data.error) call.fail(new Error(answer.data.error.message))
+      else call.done(answer.data.result ?? {})
+    })
+    const gone = new Promise<never>((_, fail) => {
+      open.addEventListener("close", () => fail(new Error("its DevTools socket closed")))
+      open.addEventListener("error", () => fail(new Error("its DevTools socket failed")))
+      void ran.then(() => fail(new Error(ended ?? "it ended")))
+    })
+    await Promise.race([new Promise((done) => open.addEventListener("open", done, { once: true })), gone])
+    const send = (call: DevToolsCall) =>
+      Promise.race([new Promise<DevToolsResult>((done, fail) => {
+        const id = ++next
+        waiting.set(id, { done, fail })
+        open.send(JSON.stringify({ id, ...call }))
+      }), gone])
+    const { targetId } = TargetCreated.parse(await send({ method: "Target.createTarget", params: { url: `${pathToFileURL(page).href}#${encodeURIComponent(pathToFileURL(path).href)}` } }))
+    const { sessionId } = TargetAttached.parse(await send({ method: "Target.attachToTarget", params: { targetId, flatten: true } }))
+    const expression = "(async () => { while (!window.poster) await new Promise((done) => setTimeout(done, 50)); return await window.poster })()"
+    const value = PosterValue.parse(await send({ method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true }, sessionId })).result.value
+    await send({ method: "Browser.close", params: {} }).catch(() => undefined)
+    await ran
+    const data = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(value)?.[1]
+    if (!data) hostLog("artifacts", "Chromium drew no poster", { path, ms: Date.now() - began, said: value.slice(0, 100) })
+    return data ? Buffer.from(data, "base64") : undefined
+  } catch (error) {
+    hostLog("artifacts", "Chromium drew no poster", { path, ms: Date.now() - began, error: errorMessage({ error }).slice(0, 300) })
+    return undefined
+  } finally {
+    socket?.close()
+    await rm(folder, { recursive: true, force: true })
+  }
+}
+
 /** How long making one preview may take before it's let go. */
 const PREVIEW_MS = 20_000
+/** And a browser's, which starts itself first, on a machine that may be busy with the turn's other copies. */
+const POSTER_MS = 60_000
 
 /**
  * A small picture of a video (a frame a second in) or a PDF (its first page), when a tool that makes one is here:
- * `ffmpeg` for a video, `pdftoppm` for a PDF, or on a Mac its own `sips`. Into `folder`; undefined when none could.
+ * `ffmpeg` or else Chromium (a cloud machine's) for a video, `pdftoppm` for a PDF, or on a Mac its own `sips`. Into `folder`; undefined when none could.
  */
 export async function previewOf(path: string, mime: string, folder: string): Promise<string | undefined> {
   const video = mime.startsWith("video/")
@@ -158,6 +331,14 @@ export async function previewOf(path: string, mime: string, folder: string): Pro
   const made = async (file: string) => ((await stat(file).catch(() => undefined))?.size ? file : undefined)
   const run = (command: string, args: string[]) => hostCommand(command, args, { timeout: PREVIEW_MS, maxBuffer: 64 * 1024 }).then(() => true, () => false)
   if (video && (await run("ffmpeg", ["-v", "error", "-y", "-ss", "1", "-i", path, "-frames:v", "1", "-vf", "scale='min(640,iw)':-2", `${out}.jpg`]))) return made(`${out}.jpg`)
+  // A cloud machine has no FFmpeg, but has Chromium, which decodes what a browser plays (H.264, VP9, AV1).
+  if (video && !onMac()) {
+    const poster = await chromiumPoster(path, `${out}-page`, POSTER_MS)
+    if (poster) {
+      await writeFile(`${out}.jpg`, poster)
+      return made(`${out}.jpg`)
+    }
+  }
   if (!video && (await run("pdftoppm", ["-png", "-r", "48", "-f", "1", "-l", "1", "-singlefile", path, out]))) return made(`${out}.png`)
   // Quick Look's `qlmanage` waits forever on a PDF it can't read; `sips` says so at once.
   if (!video && onMac() && (await run("sips", ["-s", "format", "png", "-Z", "640", path, "--out", `${out}.png`]))) return made(`${out}.png`)

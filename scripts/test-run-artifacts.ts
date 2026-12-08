@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, open, readFile, rm, truncate, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, open, readFile, realpath, rm, truncate, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -14,7 +14,7 @@ import { ARTIFACTS_WORK, diffText, RunArtifacts, turnOf, type ArtifactAccount, t
 import { branchDiff } from "@mako/host/media/branch-diff"
 import { machineArtifactAccount, sendArtifactFile } from "@mako/host/media/artifact-accounts"
 import type { ArtifactBlobBody } from "@mako/host/contracts/artifact-blobs"
-import { measure, unsavedPaths } from "@mako/host/media/artifact-files"
+import { measure, turnChanges, unsavedPaths } from "@mako/host/media/artifact-files"
 import { fileSpan } from "@mako/host/base/file-span"
 import { sniffMime, kindOfMime } from "@mako/host/media/file-type"
 
@@ -62,7 +62,7 @@ function fakeAccount(keep: ArtifactKeep, options: { failSends?: number } = {}) {
 
 type Turn = { entries: Entry[]; cwd?: string }
 
-function sources(account: ArtifactAccount | undefined, turns: Map<string, Turn>, more: { reported?: ReportedFile[]; parent?: string; diff?: string; git?: Git } = {}): RunArtifactSources & { reads: number } {
+function sources(account: ArtifactAccount | undefined, turns: Map<string, Turn>, more: { reported?: ReportedFile[]; parent?: string; diff?: string; git?: Git; scratchRoots?: string[] } = {}): RunArtifactSources & { reads: number } {
   const counted = {
     reads: 0,
     account: () => account,
@@ -76,6 +76,7 @@ function sources(account: ArtifactAccount | undefined, turns: Map<string, Turn>,
     reported: () => more.reported ?? [],
     diff: async () => (more.diff ? { label: "Changes on fix (1 commit past main)", text: more.diff } : undefined),
     ...(more.git && { unsaved: (cwd: string | undefined, paths: readonly string[]) => unsavedPaths(more.git!, cwd, paths) }),
+    ...(more.scratchRoots && more.git && { changed: (cwd: string | undefined, startedAt: number) => turnChanges(more.git!, cwd, startedAt, more.scratchRoots!) }),
   }
   return counted
 }
@@ -317,6 +318,51 @@ test("any file a turn wrote that its save won't carry: in /tmp, outside the repo
   assert.equal(folder.bytes, PNG.length + 8)
   assert.ok(held.has(sha(PNG)) && held.has(sha(Buffer.from("a,b\n1,2\n"))), "each of its files' bytes sent")
   assert.ok(!entriesOf.some((entry) => entry.label === "rows.csv"), "a file inside a named folder goes with it")
+})
+
+test("what a shell left, named by no call, is read from the disk: untracked and ignored files the turn changed, and its scratch folder's; never hidden, rebuilt, tracked, old or a tool's own", async () => {
+  const repo = await mkdtemp(join(scratch, "changes-"))
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" })
+  git("init", "-q")
+  await writeFile(join(repo, ".gitignore"), "build/\nnode_modules/\n.env\n")
+  await writeFile(join(repo, "tracked.txt"), "one\n")
+  await writeFile(join(repo, "old.txt"), "from before the turn\n")
+  git("add", ".gitignore", "tracked.txt")
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+  const tmp = await mkdtemp(join(scratch, "tmp-"))
+  await mkdir(join(tmp, "opencode-1000"), { recursive: true })
+  await writeFile(join(tmp, "stale.log"), "old")
+  // A file's change time can't be set back: what was there before the turn was made before it began, past the slack.
+  await new Promise((done) => setTimeout(done, 2_500))
+  const began = Date.now()
+  await mkdir(join(repo, "out"), { recursive: true })
+  await mkdir(join(repo, "build", "assets"), { recursive: true })
+  await mkdir(join(repo, "node_modules", "x"), { recursive: true })
+  // The turn: one shell command (named by no effect) writes these.
+  await writeFile(join(repo, "out", "chart.png"), PNG)
+  await writeFile(join(repo, "build", "assets", "app.js"), "console.log(1)\n")
+  await writeFile(join(repo, "node_modules", "x", "index.js"), "x\n")
+  await writeFile(join(repo, ".env"), "SECRET=1\n")
+  await writeFile(join(repo, "tracked.txt"), "two\n")
+  await writeFile(join(tmp, "capture.mp4"), Buffer.from("not really a video"))
+  await writeFile(join(tmp, "opencode-1000", "state.json"), "{}")
+  const real = await realpath(repo)
+  const changes = await turnChanges(new Git(), repo, began, [tmp])
+  assert.deepEqual(changes.map((path) => path.replace(real, "<repo>").replace(tmp, "<tmp>")).sort(), ["<repo>/build", "<repo>/out/chart.png", "<tmp>/capture.mp4"])
+
+  // And a turn's copy keeps them, with what it showed through \`show\` though its call's record names nothing (code mode).
+  const shownFile = join(tmp, "shown.png")
+  await writeFile(shownFile, Buffer.concat([PNG, Buffer.from("shown")]))
+  const media = new TurnMedia(join(scratch, "media-shows"))
+  await media.show(shownFile, { conversation: "c-shell", caption: "The chart, shown from code" })
+  const entries: Entry[] = [prompt(began), { type: "tool", id: "c1", name: "execute", status: "completed", at: began + 10, endedAt: began + 20, output: "done" }]
+  const { account, manifests } = fakeAccount({ keep: true, by: "api", used: { bytes: 0, files: 0 } })
+  const artifacts = new RunArtifacts({ sources: sources(account, new Map([["c-shell", { entries, cwd: repo }]]), { git: new Git(), scratchRoots: [tmp] }), media, scratch: join(scratch, "out-shell") })
+  artifacts.turnEnded("c-shell")
+  await artifacts.settled()
+  const labels = manifests[0]!.entries.map((entry) => entry.label).sort()
+  assert.deepEqual(labels, ["The chart, shown from code", "build", "capture.mp4", "chart.png"])
+  assert.equal(manifests[0]!.entries.find((entry) => entry.label === "chart.png")?.kind, "image")
 })
 
 test("a big file goes up in parts, each checked, the parts the account holds skipped, memory never holding it whole", async () => {

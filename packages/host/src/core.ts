@@ -101,7 +101,7 @@ import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, 
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
-import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnOf, unsavedPaths } from "./media/index.js"
+import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, unsavedPaths } from "./media/index.js"
 import { terminalShell, type TerminalClients } from "./terminals/index.js"
 import { declareApplicationMethods, declarePlaceUpdateMethods, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
@@ -3756,6 +3756,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         .flatMap((artifact) => (artifact.kind === "file" || artifact.kind === "screenshot" || artifact.kind === "test-run") && artifact.ref.startsWith("/") ? [{ path: artifact.ref, kind: artifact.kind, ...(artifact.label && { label: artifact.label }) }] : []),
       diff: (cwd) => branchDiff(git, cwd),
       unsaved: (cwd, paths) => unsavedPaths(git, cwd, paths),
+      // A cloud machine's /tmp holds only what its own Threads made; a person's computer's holds everything's.
+      changed: (cwd, startedAt) => turnChanges(git, cwd, startedAt, config.machineAgentFd !== undefined ? ["/tmp"] : []),
     },
   })
   // What a host before this one left to copy goes up now, from the parts the account holds.

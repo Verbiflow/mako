@@ -24,9 +24,11 @@ import type { TurnMedia } from "./turn-media.js"
  * every harness, read from the turn's records as the transcript reads them (`turnMedia`), never from a harness's own
  * shape: the images a call returned (a browser's or computer use's screenshots), the files a call showed, made or
  * wrote, confirmed against the disk and kept by `TurnMedia` as the transcript keeps them; the images the agent
- * attached to its answer or embedded in it (`![…](/path)`); the files and folders its Fin reports name; the files its
- * calls stated they wrote, and the files and folders its commands named, that the Thread's save won't carry
- * (`RunArtifactSources.unsaved`); and, for a Thread on a branch with commits of its own, its diff against the default
+ * attached to its answer or embedded in it (`![…](/path)`); what it showed, as `show` kept it on the host, whatever
+ * the harness wrapped the call in; the files and folders its Fin reports name; the files its calls stated they wrote,
+ * and the files and folders its commands named, that the Thread's save won't carry (`RunArtifactSources.unsaved`); the
+ * files it left that no call named, read from the disk (`RunArtifactSources.changed`: what Git doesn't track and, on a
+ * cloud machine, `/tmp`); and, for a Thread on a branch with commits of its own, its diff against the default
  * branch. Any type: each file's is read from its bytes and name (`fileType`), never from what the agent called it. A Fin's are copied by the host that runs it, as
  * its own turns end, so they outlast its machine too; the account lists them in its lead's run (`ArtifactKeep.lead`).
  *
@@ -75,6 +77,8 @@ export interface RunArtifactSources {
   diff(cwd: string): Promise<{ label: string; text: string } | undefined>
   /** Which of `paths` the Thread's save won't carry (`unsavedPaths`); without it, written files aren't looked at. */
   unsaved?(cwd: string | undefined, paths: readonly string[]): Promise<Set<string>>
+  /** The files the turn left in its repository and scratch folders that Git doesn't track (`turnChanges`). */
+  changed?(cwd: string | undefined, startedAt: number): Promise<string[]>
 }
 
 /** A cloud machine's work while a turn's copies go up: never stopped by a person, and never a wait on one. */
@@ -102,7 +106,7 @@ type Saved = z.infer<typeof SavedSchema>
 
 export class RunArtifacts {
   readonly #sources: RunArtifactSources
-  readonly #media: Pick<TurnMedia, "confirm">
+  readonly #media: Pick<TurnMedia, "confirm" | "shownBy">
   readonly #scratch: string
   readonly #keeps = new Map<string, { at: number; keep: ArtifactKeep }>()
   readonly #queue: Array<{ conversation: string; endedAt: number }> = []
@@ -114,7 +118,7 @@ export class RunArtifacts {
   /** The turns a host before this one left to copy, read back once. */
   #restored: Promise<void> | undefined
 
-  constructor(options: { sources: RunArtifactSources; media: Pick<TurnMedia, "confirm">; scratch: string; now?: () => number; wait?: (ms: number) => Promise<void> }) {
+  constructor(options: { sources: RunArtifactSources; media: Pick<TurnMedia, "confirm" | "shownBy">; scratch: string; now?: () => number; wait?: (ms: number) => Promise<void> }) {
     this.#sources = options.sources
     this.#media = options.media
     this.#scratch = options.scratch
@@ -307,16 +311,41 @@ export class RunArtifacts {
       if (answer.kind === "kept") found.push({ path: answer.media.file, label, ...(answer.media.digest && { digest: answer.media.digest }) })
       else if (answer.kind === "dropped" && check.evidence !== "named") hostLog("artifacts", "a file the turn named isn't its to keep", { path: check.path, why: answer.reason })
     })
+    // What the turn showed, as the host's `show` kept it: found whatever the harness wrapped the call in.
+    const showed = new Set(found.flatMap((each) => (each.digest ? [each.digest] : [])))
+    const shows = this.#media.shownBy(turn.conversation, turn.startedAt - 2_000)
+    for (const { media, caption } of shows) {
+      if (media.digest && showed.has(media.digest)) continue
+      if (media.digest) showed.add(media.digest)
+      found.push({ path: media.file, label: caption?.trim() || basename(media.path), ...(media.digest && { digest: media.digest }) })
+    }
     for (const reported of this.#sources.reported(turn.thread, turn.startedAt)) found.push({ path: reported.path, label: reported.label?.trim() || basename(reported.path) })
     // What the turn wrote that its Thread's save won't carry, which would go with its machine.
+    const named = new Set(found.map((each) => each.path))
     if (this.#sources.unsaved) {
-      const named = new Set(found.map((each) => each.path))
       const writes = (await turnWrites(turn.entries, turn.startedAt)).filter((path) => !named.has(path))
       const unsaved = await this.#sources.unsaved(turn.cwd, writes).catch((error: Error) => {
         hostWarn("artifacts", "which written files the save won't carry wasn't read", { cwd: turn.cwd, error: errorMessage({ error }) })
         return new Set<string>()
       })
-      for (const path of writes) if (unsaved.has(path)) found.push({ path, label: basename(path) })
+      for (const path of writes) if (unsaved.has(path) && !named.has(path)) {
+        named.add(path)
+        found.push({ path, label: basename(path) })
+      }
+    }
+    // What the turn left that no call named (a shell script's output, a program's own files), read from the disk.
+    if (this.#sources.changed) {
+      const changed = await this.#sources.changed(turn.cwd, turn.startedAt).catch((error: Error) => {
+        hostWarn("artifacts", "what the turn left on disk wasn't read", { cwd: turn.cwd, error: errorMessage({ error }) })
+        return []
+      })
+      const shownPaths = new Set(shows.map(({ media }) => media.path))
+      const within = (path: string) => [...named].some((other) => path.startsWith(`${other}/`))
+      for (const path of changed) {
+        if (named.has(path) || shownPaths.has(path) || within(path)) continue
+        named.add(path)
+        found.push({ path, label: basename(path) })
+      }
     }
     if (turn.cwd) {
       const diff = await this.#sources.diff(turn.cwd).catch((error: Error) => {

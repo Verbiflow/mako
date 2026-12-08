@@ -39,6 +39,7 @@ const KeptSchema = z.lazy(() => z.object({
   height: z.number().optional(),
 }))
 const VersionRow = z.lazy(() => z.object({ version: z.number(), files: z.string() }))
+const ShowRow = z.lazy(() => z.object({ caption: z.string().nullable(), media: z.string() }))
 const AnswerSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("kept"), media: KeptSchema }),
   z.object({ kind: z.literal("dropped"), reason: z.string() }),
@@ -72,6 +73,9 @@ export class TurnMedia {
       "CREATE TABLE IF NOT EXISTS shown (path TEXT NOT NULL, at INTEGER NOT NULL, media TEXT NOT NULL, PRIMARY KEY (path, at))",
       // A table of its own, not columns on `shown`: an older build sharing this file writes `shown` three values a row.
       "CREATE TABLE IF NOT EXISTS versions (scope TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, files TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (scope, name, version))",
+      // Which conversation showed what: `show` runs on the host whatever the harness wraps its call in (OpenCode's code
+      // mode calls it from `execute`, whose result keeps no `_meta`), so a turn's copy finds what it showed here.
+      "CREATE TABLE IF NOT EXISTS shows (conversation TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL, caption TEXT, media TEXT NOT NULL, PRIMARY KEY (conversation, path, at))",
     ].join(";"))
   }
 
@@ -89,14 +93,26 @@ export class TurnMedia {
    * that it did, so a harness that keeps no `_meta` still finds this copy by
    * the call's path and time.
    */
-  async show(path: string): Promise<KeptMedia> {
+  async show(path: string, by?: { conversation: string; caption?: string }): Promise<KeptMedia> {
     const kind = mediaKind(path)
     if (!kind) throw new Error(`${path} isn't an image, video, audio file, HTML page or PDF.`)
     const found = await stat(path).catch(() => undefined)
     if (!found?.isFile()) throw new Error(`No file at ${path}.`)
     const media = await this.keep(path, kind, found.size)
-    this.db.prepare("INSERT OR REPLACE INTO shown VALUES (?, ?, ?)").run(path, this.now(), JSON.stringify(media))
+    const at = this.now()
+    this.db.prepare("INSERT OR REPLACE INTO shown VALUES (?, ?, ?)").run(path, at, JSON.stringify(media))
+    if (by) this.db.prepare("INSERT OR REPLACE INTO shows VALUES (?, ?, ?, ?, ?)").run(by.conversation, path, at, by.caption ?? null, JSON.stringify(media))
     return media
+  }
+
+  /** What `conversation` showed from `from` on, each path's latest, with its caption: the files and copies `show` kept. */
+  shownBy(conversation: string, from: number): Array<{ media: KeptMedia; caption?: string }> {
+    const rows = this.db.prepare("SELECT path, caption, media, MAX(at) AS at FROM shows WHERE conversation = ? AND at >= ? GROUP BY path ORDER BY at").all(conversation, from)
+    return rows.flatMap((row) => {
+      const read = ShowRow.parse(row)
+      const media = KeptSchema.safeParse(JSON.parse(read.media))
+      return media.success ? [{ media: media.data, ...(read.caption && { caption: read.caption }) }] : []
+    })
   }
 
   /**
