@@ -203,6 +203,7 @@ export const HOST_CHANNELS = [
   "mako:delete-plugin",
   "mako:device-access",
   "mako:device-access-set",
+  "mako:device-api-runs-set",
   "mako:device-harness-install",
   "mako:device-harnesses",
   "mako:device-sign-in",

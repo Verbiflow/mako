@@ -27,6 +27,7 @@ type Action =
   | "devices"
   | `remove:${string}`
   | `threads:${string}`
+  | `api-runs:${string}`
   | "browsers"
   | `end-browser:${string}`
   | "end-browsers"
@@ -143,6 +144,14 @@ export const cloudAccount = {
     run(`threads:${id}`, async () => {
       await getMako().deviceThreadsSet(id, on)
       cloudAccountStore.set((state) => (state.devices ? { devices: { ...state.devices, list: state.devices.list.map((device) => (device.id === id && device.link ? { ...device, link: { ...device.link, threads: on ? "on" : "off" } } : device)) } } : state))
+      await cloudAccount.loadDevices()
+    }),
+
+  /** "Accept API runs" on one of the account's devices that runs Mako's host: said to the account, then the list read again. */
+  setDeviceApiRuns: (id: string, accept: boolean) =>
+    run(`api-runs:${id}`, async () => {
+      await getMako().deviceApiRunsSet(id, accept)
+      cloudAccountStore.set((state) => (state.devices ? { devices: { ...state.devices, list: state.devices.list.map((device) => (device.id === id ? { ...device, apiRuns: accept } : device)) } } : state))
       await cloudAccount.loadDevices()
     }),
 

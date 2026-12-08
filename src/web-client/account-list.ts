@@ -33,6 +33,8 @@ export interface WebDevice {
   link?: { up: boolean; at: string; quiet: boolean; threads?: "on" | "off"; why?: QuietWhy }
   /** How it could be woken from another of the account's devices, as it last said while awake (`@mako/protocol/wake`). */
   wake?: WakeFacts | null
+  /** "Accept API runs" on a device that runs Mako's host, as its cloud says; absent where it can't be set. */
+  apiRuns?: boolean
 }
 
 const WebDeviceSchema = z.object({
@@ -47,6 +49,7 @@ const WebDeviceSchema = z.object({
   enrolledFrom: z.object({ city: z.string().nullable(), region: z.string().nullable(), country: z.string().nullable() }).nullable().optional(),
   link: z.object({ up: z.boolean(), at: z.string(), quiet: z.boolean(), threads: z.enum(["on", "off"]).optional().catch(undefined), why: QuietWhySchema }).optional().catch(undefined),
   wake: WakeFactsSchema.nullish().catch(undefined),
+  apiRuns: z.boolean().optional().catch(undefined),
 }) satisfies z.ZodType<WebDevice>
 /** The account's devices, as `GET /v1/devices` answers. */
 const DevicesSchema = z.object({ devices: z.array(WebDeviceSchema) })
@@ -244,6 +247,15 @@ export class AccountList {
    * Removes a device from the account, as Settings › Account › Devices asks: its sign-in ends within seconds, wherever it is,
    * and its Sessions leave the list. Gone from this browser's devices at once; the account's stream says the rest.
    */
+  /** "Accept API runs" on one of the account's devices that runs Mako's host, as the person sets it from any client. */
+  async setApiRuns(id: string, accept: boolean): Promise<void> {
+    await this.#gateway.rest("PUT", `/v1/devices/${encodeURIComponent(id)}/api-runs`, { accept })
+    const devices = new Map(accountListStore.get().devices)
+    const device = devices.get(id)
+    if (device) devices.set(id, { ...device, apiRuns: accept })
+    accountListStore.set({ devices })
+  }
+
   async removeDevice(id: string): Promise<void> {
     await this.#gateway.rest("DELETE", `/v1/devices/${encodeURIComponent(id)}`)
     const devices = new Map(accountListStore.get().devices)

@@ -515,6 +515,7 @@ const replays = [
   /** Setting the choice to what it is changes nothing. */
   "mako:machine-slots-set",
   "mako:device-threads-set",
+  "mako:device-api-runs-set",
   /** The person's switch for Threads elsewhere set to what it is changes nothing. */
   "mako:device-access-set",
   /** Pausing a paused slot, resuming a running one and closing a closed one change nothing. */

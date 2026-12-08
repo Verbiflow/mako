@@ -646,6 +646,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:cloud-devices", () => cloud.devices())
   methods.handle("mako:cloud-sign-in-holders", () => cloud.signInHolders())
   methods.handle("mako:cloud-sign-in-take-back", (harness: string, deviceId: string) => cloud.takeSignInBack(CloudSignInHarnessSchema.parse(harness), deviceId))
+  methods.handle("mako:device-api-runs-set", (id: string, accept: boolean) => cloud.setDeviceApiRuns(id, accept))
   methods.handle("mako:cloud-device-remove", async (id: string) => {
     const account = await cloud.removeDevice(id)
     removed?.(id)
