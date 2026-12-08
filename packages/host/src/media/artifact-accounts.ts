@@ -14,7 +14,7 @@ const BYTES_PER_MS = 256
  * A cloud machine's artifacts, on its own credential as its link holds it now (`machineArtifactsPath`): for its Thread
  * alone, which the account reads from the credential, never from what's sent. Undefined until the machine is linked.
  */
-export function machineArtifactAccount(link: () => MachineArtifactLink | null, fetching: typeof fetch = hostFetch): () => ArtifactAccount | undefined {
+export function machineArtifactAccount(link: () => MachineArtifactLink | null, own: (thread: string) => boolean, fetching: typeof fetch = hostFetch): () => ArtifactAccount | undefined {
   const call = async (method: string, path: (linked: MachineArtifactLink) => string, init: { body?: string | NodeJS.ReadableStream; headers?: Record<string, string>; ms?: number } = {}): Promise<Response> => {
     const linked = link()
     if (!linked) throw new Error("this machine isn't linked to Mako's cloud")
@@ -26,8 +26,11 @@ export function machineArtifactAccount(link: () => MachineArtifactLink | null, f
   const failed = async (response: Response, what: string) => new Error(`Mako's cloud answered ${response.status} to ${what}: ${(await response.text().catch(() => "")).slice(0, 300)}`)
   const account: ArtifactAccount = {
     async keep(thread, parent): Promise<ArtifactKeep> {
-      // Its own Thread, or a Fin it runs for it, which the account takes only within its tree.
-      const response = await call("GET", (linked) => `${machineArtifactsPath(linked.machine)}${artifactKeepQuery(thread, parent)}`)
+      // Its own Thread, named by its credential (its host's ID for it isn't the account's), or a Fin it runs for it,
+      // which the account takes only within its tree.
+      const named = own(thread) ? undefined : thread
+      const lead = parent === undefined || own(parent) ? undefined : parent
+      const response = await call("GET", (linked) => `${machineArtifactsPath(linked.machine)}${artifactKeepQuery(named, lead)}`)
       // A gateway from before artifacts keeps none.
       if (response.status === 404) return { keep: false, used: { bytes: 0, files: 0 } }
       if (!response.ok) throw await failed(response, "whether its Thread keeps artifacts")

@@ -3693,7 +3693,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     media: turnMedia,
     scratch: join(environment.dataRoot, "artifacts-out"),
     sources: {
-      account: config.machineAgentFd !== undefined ? machineArtifactAccount(() => machineLink) : deviceArtifactAccount(() => late.cloud),
+      // A machine's own Thread is the one at the top here, with nobody above it; any other is a Fin it runs.
+      account: config.machineAgentFd !== undefined ? machineArtifactAccount(() => machineLink, (thread) => !threads.store?.edges().of(thread)?.parent) : deviceArtifactAccount(() => late.cloud),
       thread: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
       parent: (thread) => threads.store?.edges().of(thread)?.parent,
       turn: async (conversation) => {

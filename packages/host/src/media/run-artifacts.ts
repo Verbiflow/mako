@@ -164,8 +164,9 @@ export class RunArtifacts {
       const { files, skipped } = await this.#measured(found, keep)
       if (!files.length && !skipped.length) return
       for (const file of files) await account.send(file)
+      // The account's name for the Thread, which a cloud machine's own Thread has only from it.
       const manifest: ArtifactManifest = {
-        version: 1, thread, conversation, turn: turn.turn,
+        version: 1, thread: keep.thread ?? thread, conversation, turn: turn.turn,
         entries: files.map(({ sha256, bytes, mime, kind, label }) => ({ sha256, bytes, mime, kind, label })),
         skipped,
       }

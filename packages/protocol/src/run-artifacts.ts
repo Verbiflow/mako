@@ -107,6 +107,11 @@ export type ArtifactUse = z.infer<typeof ArtifactUseSchema>
  * wherever that is, and its lead's run lists them marked with the Fin's Thread (`RunArtifact.fin`).
  */
 export const ArtifactKeepSchema = z.lazy(() => z.object({
+  /**
+   * The Thread as the account names it, which its manifests name. A cloud machine's own Thread is the account's, whose
+   * ID its host doesn't know, so it asks without one and learns it here. Absent from an account before it said so.
+   */
+  thread: ThreadIdSchema.optional(),
   keep: z.boolean(),
   by: z.enum(["api", "person", "lead"]).optional(),
   /** The Thread whose run this Fin's artifacts belong to: the top of its tree. */
@@ -182,9 +187,17 @@ export function machineArtifactsPath(machine: string): string {
   return `/v1/machines/${encodeURIComponent(machine)}/artifacts`
 }
 
-/** Whether a Thread keeps its artifacts, asked by the host that runs it, naming the Thread that started it if it's a Fin. */
-export function artifactKeepQuery(thread: string, parent: string | undefined): string {
-  return `?thread=${encodeURIComponent(thread)}${parent ? `&parent=${encodeURIComponent(parent)}` : ""}`
+/**
+ * Whether a Thread keeps its artifacts, asked by the host that runs it, naming the Thread that started it if it's a Fin.
+ * A cloud machine names neither for its own Thread, nor a Fin's lead when that's its own Thread: the account reads
+ * that one from the machine's credential.
+ */
+export function artifactKeepQuery(thread: string | undefined, parent: string | undefined): string {
+  const query = new URLSearchParams()
+  if (thread) query.set("thread", thread)
+  if (parent) query.set("parent", parent)
+  const text = query.toString()
+  return text ? `?${text}` : ""
 }
 
 /** A cloud machine's `HEAD` and `PUT` of one file's bytes, by their SHA-256. */

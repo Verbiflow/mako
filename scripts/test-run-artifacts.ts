@@ -12,6 +12,7 @@ import { Git } from "@mako/git"
 import { TurnMedia } from "@mako/host/media/turn-media"
 import { ARTIFACTS_WORK, diffText, RunArtifacts, turnOf, type ArtifactAccount, type ArtifactFile, type ReportedFile, type RunArtifactSources } from "@mako/host/media/run-artifacts"
 import { branchDiff } from "@mako/host/media/branch-diff"
+import { machineArtifactAccount } from "@mako/host/media/artifact-accounts"
 
 /**
  * What a turn made, copied to the account as it ends (`run-artifacts.ts`), for a Thread that keeps them: the images a
@@ -150,6 +151,20 @@ test("a Fin asks naming the Thread that started it, so its artifacts belong to i
   artifacts.turnEnded("fin")
   await artifacts.settled()
   assert.deepEqual(asked, [{ thread: "t-fin", parent: "t-lead" }])
+})
+
+test("a cloud machine asks for its own Thread by its credential, and names only the Fins it runs, whose answer names them as the account does", async () => {
+  const asked: string[] = []
+  const fetching = (async (url: URL) => {
+    asked.push(`${url.pathname}${url.search}`)
+    return new Response(JSON.stringify({ thread: url.searchParams.get("thread") ?? "t-account-name", keep: true, by: "api", used: { bytes: 0, files: 0 } }))
+  }) as typeof fetch
+  const own = (thread: string) => thread === "t-local-root"
+  const account = machineArtifactAccount(() => ({ gatewayUrl: "http://gateway.test", machine: "m-1", credential: "c" }), own, fetching)()!
+  assert.equal((await account.keep("t-local-root", undefined)).thread, "t-account-name", "its own Thread, as the account names it")
+  await account.keep("t-fin", "t-local-root")
+  await account.keep("t-fin-of-fin", "t-fin")
+  assert.deepEqual(asked, ["/v1/machines/m-1/artifacts", "/v1/machines/m-1/artifacts?thread=t-fin", "/v1/machines/m-1/artifacts?thread=t-fin-of-fin&parent=t-fin"])
 })
 
 test("a run near its cap: what doesn't fit is named run-cap; a send that fails is tried again", async () => {

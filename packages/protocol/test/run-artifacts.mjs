@@ -53,6 +53,7 @@ describe("a turn's artifacts on the wire", () => {
     assert.equal(threadArtifactsPath("t-1"), "/v1/threads/t-1/artifacts")
     assert.equal(artifactBlobPath(sha("b")), `/v1/artifacts/blobs/${sha("b")}`)
     assert.equal(artifactKeepQuery("t-1", undefined), "?thread=t-1")
-    assert.equal(artifactKeepQuery("t-fin", "t-lead 1"), "?thread=t-fin&parent=t-lead%201", "a Fin's host names the Thread that started it")
+    assert.equal(artifactKeepQuery("t-fin", "t-lead 1"), "?thread=t-fin&parent=t-lead+1", "a Fin's host names the Thread that started it")
+    assert.equal(artifactKeepQuery(undefined, undefined), "", "a cloud machine's own Thread is named by its credential")
   })
 })
