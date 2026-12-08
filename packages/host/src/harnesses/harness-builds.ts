@@ -147,52 +147,52 @@ export const HARNESS_BUILDS: HarnessBuilds = {
       }
     },
     "grok": {
-      "version": "1.0.104",
+      "version": "1.0.106",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-arm64/-/grok-darwin-arm64-1.0.104.tgz",
-          "sha256": "baf3b6e75c00da78b5a4f1c2b9e240c420dfbd3dc858fa0abba155a700d53e77",
-          "size": 54009558,
+          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-arm64/-/grok-darwin-arm64-1.0.106.tgz",
+          "sha256": "34fc9831d6de468b35936462d5fa9629134e66b2c0254ccbbad54d76ae2a9f9e",
+          "size": 54131794,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-x64/-/grok-darwin-x64-1.0.104.tgz",
-          "sha256": "be59eb785bc03777f9bd72a4920279462d2e518170f7fb56d513fbca15f1bc34",
-          "size": 60769982,
+          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-x64/-/grok-darwin-x64-1.0.106.tgz",
+          "sha256": "a13d727c8bb79649c32e2582b19d7b6622b9460d39da3e5dbda2ff767b87c694",
+          "size": 60906101,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-linux-x64/-/grok-linux-x64-1.0.104.tgz",
-          "sha256": "970adb5c992e32e4567b971614649d2af95c6094c60f88b0e737e2eaed9304ff",
-          "size": 58365586,
+          "url": "https://registry.npmjs.org/@xai-official/grok-linux-x64/-/grok-linux-x64-1.0.106.tgz",
+          "sha256": "4b9fdbc926fcba0112d0f6c56ac793ee4b0949fcb7888a106134d6cd4d43d5e9",
+          "size": 58373639,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-linux-arm64/-/grok-linux-arm64-1.0.104.tgz",
-          "sha256": "149dde52d0e21384947b2226621044a732cb122fe2b3418dd10a0acb05adbfbe",
-          "size": 53350236,
+          "url": "https://registry.npmjs.org/@xai-official/grok-linux-arm64/-/grok-linux-arm64-1.0.106.tgz",
+          "sha256": "339584076595d9beb55929d751d5388216c3f32156d0e37c27230f9a301ef32b",
+          "size": 53327761,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-win32-x64/-/grok-win32-x64-1.0.104.tgz",
-          "sha256": "fe91b48c4d9eb2e366304c7bf20c96a4a65644933068e3840de41d6b01cca1fe",
-          "size": 53855065,
+          "url": "https://registry.npmjs.org/@xai-official/grok-win32-x64/-/grok-win32-x64-1.0.106.tgz",
+          "sha256": "d4b9997403f71fdf4f59dc24096ba938a8758f38606e221d51efb90e7f665d83",
+          "size": 53813648,
           "archive": "tar.gz",
           "executable": "package/bin/grok.exe",
           "brotli": "package/bin/grok.exe.br"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-win32-arm64/-/grok-win32-arm64-1.0.104.tgz",
-          "sha256": "3e47f7bcf94e3c92aed351b85195538c271db5f73ddca9ef2c183765d62b3a5a",
-          "size": 49785204,
+          "url": "https://registry.npmjs.org/@xai-official/grok-win32-arm64/-/grok-win32-arm64-1.0.106.tgz",
+          "sha256": "18d55677ead29e4eb72569362a9300d01a142367e80765b30137697492b350db",
+          "size": 49698197,
           "archive": "tar.gz",
           "executable": "package/bin/grok.exe",
           "brotli": "package/bin/grok.exe.br"
