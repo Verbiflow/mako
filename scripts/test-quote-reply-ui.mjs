@@ -175,7 +175,9 @@ async function checkQuotes() {
     await capture("prose-top.png")
     clipboard.writeText("")
     page.copy()
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    // The copy reaches the clipboard through the browser process when it gets there, not in a set time: a fixed 150 ms
+    // read it empty on a busy CI Mac (2026-12-08). Read once it's written, whatever it says.
+    for (const deadline = Date.now() + 5_000; !clipboard.readText() && Date.now() < deadline; ) await new Promise((resolve) => setTimeout(resolve, 20))
     assert.equal(clipboard.readText(), "Restoring a draft on that promise overwrites the paragraph", "⌘C still copies the selection itself")
     await click("[data-quote-toolbar]")
     await until("window.quoteEvents.length === 1", "the first quote")
