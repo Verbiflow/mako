@@ -110,6 +110,8 @@ export class LiveSources {
    * (`sessionStamp`). A write to either asks again.
    */
   private readonly settledAt = new Map<string, { journal: string; session?: { source: BaseSource; stamp: string } }>()
+  /** Open journals whose close `remember` waits for, to stamp them by their files then. */
+  private readonly watchedClose = new WeakSet<LiveJournal>()
   private settling: Promise<SettledBases> | undefined
   /** Windows' reads of conversations under way (`windowSnapshot`), and when one last began or ended. */
   private personReads = 0
@@ -649,6 +651,27 @@ export class LiveSources {
     }
   }
 
+  /**
+   * Remembers what a sweep found of a journal, as `stamp` stands. One still open, which the sweep couldn't let go (a
+   * window had it, or work came), stamps as what it has written; once it closes having written nothing more, the
+   * stamp becomes its files' as its close left them. Kept as the open stamp, the next sweep found it changed and read
+   * it in again with nothing new (gate 24 on Linux, 2026-12-08). Written to, or opened again before its close tidied
+   * its file, it is read again.
+   */
+  private remember(id: string, settled: { journal: string; session?: { source: BaseSource; stamp: string } }): void {
+    this.settledAt.set(id, settled)
+    const open = this.access.resident(id)?.journal
+    // Watched once per opening, however many sweeps remember it meanwhile.
+    if (!open || this.watchedClose.has(open)) return
+    this.watchedClose.add(open)
+    void open.closedAndReleased().then(() => {
+      const now = this.settledAt.get(id)
+      if (!now?.journal.startsWith("open:")) return
+      if (open.tidyingCancelled || `open:${open.writeStamp()}` !== now.journal) this.settledAt.delete(id)
+      else this.settledAt.set(id, { ...now, journal: this.journalStamp(id) })
+    })
+  }
+
   private async settleNow(pauseMs: number, waitMs: number): Promise<SettledBases> {
     const { root } = this.access.dependencies
     const started = performance.now()
@@ -667,7 +690,7 @@ export class LiveSources {
         if (settled?.journal === stamp && (!settled.session || this.sessionStamp(settled.session.source) === settled.session.stamp)) continue
         // Summed a slice at a time: a copy of 150MB measured at once held the loop for 150ms.
         const bytes = await inSlices(copiedBaseBytesSteps(root, id))
-        if (!bytes) this.settledAt.set(id, { journal: stamp })
+        if (!bytes) this.remember(id, { journal: stamp })
         else copies.push({ id, bytes, changed: statSync(join(root, `${id}.sqlite`)).mtimeMs })
       } catch (error) {
         hostWarn("live", "a journal's copy of its history could not be measured", { conversation: id, error: errorMessage({ error }) })
@@ -744,8 +767,8 @@ export class LiveSources {
       const settled: SettledBases["journals"][number] = { id, bytes, ms: Math.round(performance.now() - began) }
       if (keptBecause) settled.keptBecause = keptBecause
       if (!unchanged) this.settledAt.delete(id)
-      else if (keptBecause && ownReason) this.settledAt.set(id, { journal: this.journalStamp(id) })
-      else if (keptBecause && sessionReason && sessionBefore) this.settledAt.set(id, { journal: this.journalStamp(id), session: sessionBefore })
+      else if (keptBecause && ownReason) this.remember(id, { journal: this.journalStamp(id) })
+      else if (keptBecause && sessionReason && sessionBefore) this.remember(id, { journal: this.journalStamp(id), session: sessionBefore })
       journals.push(settled)
       if (pauseMs && index < copies.length - 1) await new Promise((resolve) => setTimeout(resolve, pauseMs))
     }

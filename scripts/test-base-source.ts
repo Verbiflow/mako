@@ -60,7 +60,7 @@ interface Native {
   captured: { at: number; page: ThreadPage }[]
 }
 
-function fixture() {
+function fixture(options: { memory?: { bytes: number; recent: number; sweepMs: number; idleMs?: number } } = {}) {
   const root = mkdtempSync(join(tmpdir(), "mako-base-source-"))
   const path = join(root, "native-session.jsonl")
   const native: Native = { at: path, page: pageOf(path, ["first ask", "first answer", "second ask", "second answer"]), stale: null, gate: null, reads: 0, holds: [], hold: true, captured: [] }
@@ -92,6 +92,8 @@ function fixture() {
     setMode: async () => {},
   }
   const journals = join(root, "conversations")
+  /** Conversations a window shows, which the host keeps in memory (`historyShown`). */
+  const shown = new Set<string>()
   const owners = new Set<LiveConversations>()
   const host = () => {
     const owner = new LiveConversations({
@@ -113,11 +115,13 @@ function fixture() {
     historyAsOf: async (at, asOf) => at === native.at ? native.captured.findLast((capture) => capture.at <= asOf)?.page ?? null : null,
     nativePath: (identity) => identity.harness === harness && identity.nativeId === "native-1" ? native.at : undefined,
     resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
+    historyShown: (id) => shown.has(id),
+    ...(options.memory && { conversationMemory: options.memory }),
     })
     owners.add(owner)
     return owner
   }
-  return { root, path, journals, native, starts, sent, events, host, cleanup: async () => {
+  return { shown, root, path, journals, native, starts, sent, events, host, cleanup: async () => {
     for (const owner of owners) await owner.stop()
     rmSync(root, { recursive: true, force: true })
   } }
@@ -556,6 +560,45 @@ async function spansThroughRewording() {
 }
 
 /**
+ * A journal the sweep couldn't let go, as a window showed it, stamps as what it wrote; let go later with nothing
+ * written, it stamps by its files, and the next sweep doesn't read it in again. Kept as the open stamp, it was read
+ * again (gate 24 on Linux, 2026-12-08: a journal pinned for a moment while the sweep released it, let go by the
+ * memory's own sweep before the next).
+ */
+async function keptOpenThenLetGo() {
+  const f = fixture({ memory: { bytes: 128 * 1024 * 1024, recent: 0, sweepMs: 20, idleMs: 0 } })
+  const id = randomUUID()
+  const next = randomUUID()
+  try {
+    const journal = new LiveJournal(f.journals, id)
+    journal.commit({
+      session: { id, harness, nativeId: "native-2", cwd: "/tmp", status: "ready", connection: "disconnected", modes: [], currentMode: null, configOptions: [] },
+      revision: 1, createdAt: Date.now(), threadPath: `${f.path}.second`, base: pageOf(f.path, ["an ask", "an answer"]),
+      blocks: [{ type: "text", text: "an answer from another session" }], permissions: [], requests: [],
+      control: { merges: [], activeBindingId: next, transfers: [], bindings: [
+        { id, provider: harness, nativeId: "native-2", path: `${f.path}.second`, coveredBlocks: 0, includesBase: false },
+        { id: next, provider: harness, nativeId: "native-3", path: `${f.path}.third`, coveredBlocks: 1, includesBase: false },
+      ] },
+    })
+    await journal.close()
+    const host = f.host()
+    f.shown.add(id)
+    const first = await host.settleHistoryCopies(0)
+    assert.deepEqual(first.journals.map((entry) => entry.id), [id])
+    assert.ok(host.residency().memory.held.some((held) => held.conversation === id), "a window shows it: it stays in memory")
+    f.shown.delete(id)
+    await waitFor(() => !host.residency().memory.held.some((held) => held.conversation === id), "the memory's sweep lets it go")
+    await host.journalsCompacted()
+    const second = await host.settleHistoryCopies(0)
+    assert.deepEqual(second.journals.map((entry) => entry.id), [], "let go with nothing written: not read in again")
+    await host.stop()
+    console.log("PASS: a journal the sweep left open, let go later with nothing written, isn't read in again")
+  } finally {
+    await f.cleanup()
+  }
+}
+
+/**
  * A store shaped like the person's of 2026-11-27: 328 journals, 24 of them keeping copies (20 to 4,000 entries) for
  * reasons of their own, one conversation running. The sweep waited for that turn to end before every journal and, its
  * turn waiting on an approval, stayed open 14 hours; then, bounded, it left every copy where it was while any turn ran,
@@ -777,5 +820,6 @@ await remembersCopyOnly()
 await spansThroughRewording()
 await spansSessions()
 await sweepsAStoreLikeThePerson()
+await keptOpenThenLetGo()
 await unreadable()
 await keepsWithoutHold()
