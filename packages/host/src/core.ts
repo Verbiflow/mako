@@ -3044,7 +3044,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     running: (conversationId) => {
       const session = late.conversations?.live.session(conversationId)
       const access = sessionAccessTier(session)
-      return session && access ? { harness: session.harness, modeId: session.currentMode ?? session.launchMode ?? "", access, folder: session.cwd } : undefined
+      return session ? { harness: session.harness, modeId: session.currentMode ?? session.launchMode ?? "", ...(access && { access }), folder: session.cwd } : undefined
     },
     thread: (conversationId) => threads.store?.journalPlacement(conversationId)?.thread,
     bind: (thread, bound) => {
