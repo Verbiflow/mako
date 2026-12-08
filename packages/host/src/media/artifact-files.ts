@@ -10,6 +10,7 @@ import { ARTIFACT_FOLDER_MAX_FILES, ARTIFACT_PART_BYTES } from "@mako/protocol/r
 import { DEVICE_CHECKPOINT_FILE_MAX_BYTES } from "@mako/protocol/device-checkpoints"
 import type { Git } from "@mako/git"
 import { hostCommand } from "../base/host-command.js"
+import { hostLog } from "../base/host-log.js"
 import { onMac } from "../base/platform.js"
 import { statedWrites } from "@mako/sessions/tool-effects"
 
@@ -236,8 +237,13 @@ async function chromiumPoster(path: string, folder: string, timeout: number): Pr
     await writeFile(page, POSTER_PAGE)
     // Its own profile, and no sandbox of its own: it reads only this page and the video, as the machine's user that made it.
     const args = ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--mute-audio", "--allow-file-access-from-files", `--user-data-dir=${join(folder, "profile")}`, "--virtual-time-budget=10000", "--dump-dom", `${pathToFileURL(page).href}#${encodeURIComponent(pathToFileURL(path).href)}`]
-    const dom = await hostCommand("chromium", args, { timeout, maxBuffer: 16 * 1024 * 1024 }).then((ran) => ran.stdout, () => "")
+    const began = Date.now()
+    const dom = await hostCommand("chromium", args, { timeout, maxBuffer: 16 * 1024 * 1024 }).then((ran) => ran.stdout, (error: Error) => {
+      hostLog("artifacts", "Chromium drew no poster", { path, ms: Date.now() - began, error: error.message.slice(0, 300) })
+      return ""
+    })
     const data = /data-poster="data:image\/jpeg;base64,([A-Za-z0-9+/=]+)"/.exec(dom)?.[1]
+    if (!data && dom) hostLog("artifacts", "Chromium drew no poster", { path, ms: Date.now() - began, said: /data-poster="(error[^"]*)"/.exec(dom)?.[1] ?? "nothing" })
     return data ? Buffer.from(data, "base64") : undefined
   } finally {
     await rm(folder, { recursive: true, force: true })
@@ -246,6 +252,8 @@ async function chromiumPoster(path: string, folder: string, timeout: number): Pr
 
 /** How long making one preview may take before it's let go. */
 const PREVIEW_MS = 20_000
+/** And a browser's, which starts itself first, on a machine that may be busy with the turn's other copies. */
+const POSTER_MS = 60_000
 
 /**
  * A small picture of a video (a frame a second in) or a PDF (its first page), when a tool that makes one is here:
@@ -261,7 +269,7 @@ export async function previewOf(path: string, mime: string, folder: string): Pro
   if (video && (await run("ffmpeg", ["-v", "error", "-y", "-ss", "1", "-i", path, "-frames:v", "1", "-vf", "scale='min(640,iw)':-2", `${out}.jpg`]))) return made(`${out}.jpg`)
   // A cloud machine has no FFmpeg, but has Chromium, which decodes what a browser plays (H.264, VP9, AV1).
   if (video && !onMac()) {
-    const poster = await chromiumPoster(path, `${out}-page`, PREVIEW_MS)
+    const poster = await chromiumPoster(path, `${out}-page`, POSTER_MS)
     if (poster) {
       await writeFile(`${out}.jpg`, poster)
       return made(`${out}.jpg`)
