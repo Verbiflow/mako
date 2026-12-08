@@ -63,6 +63,8 @@ export function chunk<Module>(load: () => Promise<Module>) {
   const getModule = () => module
   return {
     read,
+    /** Its module has arrived: a screen that asks it now draws it in the same frame. */
+    here: () => module !== undefined,
     // A static render (a check's) reads what's here as the window would: the same snapshot on the server.
     use: () => useSyncExternalStore(subscribe, getModule, getModule),
     useFailed: () => useSyncExternalStore(subscribe, () => failed),

@@ -73,7 +73,12 @@ export function PlacePicker({ title, chip, rows, chosen, onChoose, open, onOpenC
 }
 
 /** The places as rows, the chosen one checked: a row that can't be chosen says why on its line, and offers its action. */
-export function PlaceList({ rows, chosen, onChoose }: { rows: readonly PlaceRow[]; chosen: string | undefined; onChoose: (key: string) => void }) {
+/**
+ * `held`: each row's words in a slot of two lines, whatever they say, so a row whose words come after it's drawn (a
+ * device's check answering in a Thread's place picker) never changes its height and never moves the rows below it
+ * under a pointer on its way to one of them. The words past two lines are in the row's tip.
+ */
+export function PlaceList({ rows, chosen, onChoose, held = false }: { rows: readonly PlaceRow[]; chosen: string | undefined; onChoose: (key: string) => void; held?: boolean }) {
   return (
     <div role="radiogroup" className="flex flex-col">
       {rows.map((row) => {
@@ -91,12 +96,23 @@ export function PlaceList({ rows, chosen, onChoose }: { rows: readonly PlaceRow[
                 if (!row.disabled) onChoose(row.key)
               }}
               className={cn("pressable flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left hover:bg-fill-hover", row.disabled && "cursor-default hover:bg-transparent")}
+              title={held ? [row.line, row.fix].filter(Boolean).join(" ") || undefined : undefined}
             >
               <PlaceMark place={row.mark} className={cn("mt-1", row.disabled ? "text-faint" : "text-muted-foreground")} />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className={cn("truncate text-ui", row.disabled ? "text-muted-foreground" : "text-foreground")}>{row.name}</span>
-                {row.line ? <span className="text-label text-faint [overflow-wrap:anywhere]">{row.line}</span> : null}
-                {row.fix ? <span data-place-fix={row.key} className="text-label text-muted-foreground [overflow-wrap:anywhere]">{row.fix}</span> : null}
+                {held ? (
+                  <span data-place-words className="line-clamp-2 h-[2lh] text-label [overflow-wrap:anywhere]">
+                    {row.line ? <span className="text-faint">{row.line}</span> : null}
+                    {row.line && row.fix ? " " : null}
+                    {row.fix ? <span data-place-fix={row.key} className="text-muted-foreground">{row.fix}</span> : null}
+                  </span>
+                ) : (
+                  <>
+                    {row.line ? <span className="text-label text-faint [overflow-wrap:anywhere]">{row.line}</span> : null}
+                    {row.fix ? <span data-place-fix={row.key} className="text-label text-muted-foreground [overflow-wrap:anywhere]">{row.fix}</span> : null}
+                  </>
+                )}
               </span>
               <CheckIcon aria-hidden className={cn("mt-1 size-3.5 shrink-0 text-foreground", !checked && "invisible")} />
             </button>

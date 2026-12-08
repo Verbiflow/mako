@@ -99,6 +99,7 @@ export function ThreadMovePlaces({ conversation, open, now, owner, blocked, clou
       <PlaceList
         rows={cloud === undefined ? rows : [...rows, { key: CLOUD_PLACE, name: "Cloud", mark: "cloud", line: cloud }]}
         chosen={undefined}
+        held
         onChoose={(key) => {
           if (key === CLOUD_PLACE) return onMove()
           const chosen = places.find((each) => each.key === key)
