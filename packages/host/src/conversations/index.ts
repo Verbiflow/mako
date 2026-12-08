@@ -750,11 +750,12 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           .map((entry) => (entry.includes(" -> ") ? entry.split(" -> ").at(-1)! : entry))
       },
       ...(away && { away }),
-      // A device's own word on "Accept API runs", read fresh from the account's list: one it can't read is no.
+      // A device's own record, read fresh from the account's list, for whether an API run's key reaches it.
       ...(away && !deps.machineNotices && {
-        acceptsApiRuns: async () => {
+        apiRunHere: async () => {
           const [devices, self] = await Promise.all([away.devices(), away.self()])
-          return devices.find((device) => device.id === self)?.apiRuns === true
+          const own = devices.find((device) => device.id === self)
+          return own && { id: own.id, name: own.name, ...(own.apiRuns !== undefined && { apiRuns: own.apiRuns }) }
         },
       }),
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),

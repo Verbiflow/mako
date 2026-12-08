@@ -22,6 +22,8 @@ export interface ThreadActToolDeps {
   /** A host call through the table every client calls: Rename, Archive and Part of an Apex as the app presses them. */
   invoke(channel: "mako:thread-rename" | "mako:thread-archive" | "mako:apex-file" | "mako:apex-unfile" | "mako:thread-mark", args: unknown[]): Promise<JsonValue | undefined>
   gate: AgentAskGate
+  /** The key of the public API run whose tree a conversation's Thread is in; undefined for the person's own Threads. */
+  apiRun?(conversationId: string): { name: string } | undefined
 }
 
 const FiledAnswerSchema = z.lazy(() => z.object({ filed: z.literal(true).optional(), name: z.string().optional(), fin: z.string().optional(), refused: z.string().optional(), why: z.string().optional() }).loose())
@@ -55,6 +57,9 @@ export class ThreadActTool {
     const op = namedUuid(`thread act\0${caller.kind === "agent" ? caller.session : "person"}\0${input.clientKey}`)
     // Marks are the list's own bookkeeping, as the menu's Status and Mark as unread: they go at once, at any access.
     if (input.action === "status" || input.action === "unread") return this.#mark(conversationId, op, input).catch((error: Error) => ({ refused: "failed" as const, why: error.message }))
+    // An API run's Thread stays in its tree: filed under an Apex or out of its lead, it would leave the run's binding.
+    const bound = own && (input.action === "file" || input.action === "unfile") ? this.#deps.apiRun?.(own) : undefined
+    if (bound) return { refused: "not-yours", why: `This Thread is an API run (key "${bound.name}"): it stays in the run's tree, so it isn't filed or unfiled. The person can do that.` }
     let want: Act
     if (input.action === "file") {
       if (!input.apex?.trim()) return { refused: "no-apex", why: "file needs the Apex: apex with action list names them." }

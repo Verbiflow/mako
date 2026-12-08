@@ -65,11 +65,8 @@ export interface ThreadMoveToolDeps {
   device?(name: string): Promise<{ here: true } | { device: string; name: string } | { why: string }>
   /** Where an agent's asks wait for the person. */
   gate: AgentAskGate
-  /**
-   * Why a public API run's Thread may not move itself to `to` (another device) or the cloud (none): a place its key
-   * doesn't name, or a device that doesn't accept API runs. Undefined where it may, and for every other Thread.
-   */
-  apiRunRefusal?(conversationId: string, to: MoveTarget | undefined): Promise<string | undefined>
+  /** The key of the public API run whose tree a Thread is in (`boundTreeOf`); undefined for the person's own Threads. */
+  apiRun?(conversationId: string): { name: string } | undefined
   /** How long after an agent's answer its handoff starts, so the answer reaches it first. */
   handOffAfterMs?: number
 }
@@ -101,6 +98,10 @@ export class ThreadMoveTool {
       return refused("no-thread", "No conversation here has that Session. Call it from a Thread's mako tools, or its shell, where MAKO_SESSION_ID names it.")
     }
     if (own && input.conversation && input.conversation !== own) return refused("not-yours", "An agent moves its own Thread only: leave conversation out.")
+    // An API run's agent doesn't move its Thread anywhere, whatever its access: the binding to its key stays on this
+    // host, and a Thread moved away would run free of it. The person still moves it, with their own call or the app's.
+    const bound = own ? this.#deps.apiRun?.(own) : undefined
+    if (bound) return refused("kept-here", `This Thread is an API run (key "${bound.name}"): it stays where the run started it, and its key chose that place. The person can move it.`)
     const named = own || !input.conversation ? undefined : (this.#deps.named?.(input.conversation) ?? { conversation: input.conversation })
     if (named && "why" in named) return refused("no-thread", named.why)
     const conversationId = own ?? named?.conversation
@@ -148,9 +149,6 @@ export class ThreadMoveTool {
     // asked to allow a move that can't happen or a turn's end is waited for.
     const kept = await moves.treeKeeps(conversationId)
     if (kept) return refused("kept-here", kept)
-    // An API run's agent moves its Thread only where its key allows, whatever its access; the person moves it anywhere.
-    const bound = own ? await this.#deps.apiRunRefusal?.(conversationId, to) : undefined
-    if (bound) return refused("kept-here", bound)
     // What the device would refuse is said now, with its fix, before the person is asked to allow it or a turn waits:
     // a harness it lacks or hasn't signed in, a Mako to update, a remote it can't reach.
     const check = to ? await moves.check?.(conversationId, to) : undefined

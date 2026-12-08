@@ -14,6 +14,8 @@ import { apiRunUnreachable, ApiRunStartSchema, type ApiRunBound } from "@mako/pr
 import { ApiRunStarts, boundTreeOf, type ApiRunStartPorts } from "@mako/host/conversations/api-runs"
 import type { LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { ThreadStore } from "@mako/host/threads/store"
+import { AutomationTool, type AutomationToolApi } from "@mako/host/conversations/automation-tool"
+import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
 
 /**
  * A public API run asks for full access by default (`API_ACCESS_DEFAULT`, the person's decision of 2026-12-07), and a
@@ -159,4 +161,39 @@ console.log(`ok - a default API run's access, per harness: ${granted.join(" ")}`
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+}
+
+/**
+ * An API run reads the person's automations and changes none, at full access: run_now would start a Thread free of its
+ * key, and a proposal would put the key's words in front of the person as an agent's own. The person's own call runs.
+ */
+{
+  const touched: string[] = []
+  const refuse = (what: string) => async (): Promise<never> => {
+    touched.push(what)
+    throw new Error(`${what} isn't stubbed`)
+  }
+  const automations: AutomationToolApi = {
+    reading: async (project) => ({ project, automations: [], proposals: [], file: { exists: true } }),
+    runs: () => [],
+    runNow: refuse("runNow"),
+    setEnabled: refuse("setEnabled"),
+    save: refuse("save"),
+    remove: refuse("remove"),
+    propose: refuse("propose"),
+    proposal: () => undefined,
+    legacyLaunched: async () => false,
+  }
+  const gate = new AgentAskGate({ open: () => [], raise: () => {}, settle: () => undefined })
+  const tool = new AutomationTool({ conversationOf: (session) => (session === "s-run" ? "run" : undefined), tier: () => "full", folderOf: () => "/work/app", automations: () => automations, gate, apiRun: (id) => (id === "run" ? { name: "CI" } : undefined) })
+  const agent = { kind: "agent" as const, session: "s-run" }
+  for (const input of [{ action: "run_now" as const, id: "nightly", clientKey: "r" }, { action: "create" as const, definition: { id: "x" }, clientKey: "c" }, { action: "disable" as const, id: "nightly", clientKey: "d" }, { action: "enable" as const, id: "nightly", clientKey: "e" }]) {
+    const answer = await tool.act(agent, input)
+    assert.equal("refused" in answer && answer.refused, "invalid", JSON.stringify(answer))
+    assert.match("why" in answer ? answer.why : "", /API run \(key "CI"\): it reads the person's automations, but doesn't propose, change or run them/)
+  }
+  const listed = await tool.act(agent, { action: "list", clientKey: "l" })
+  assert.equal("outcome" in listed && listed.outcome, "listed", "it still reads them")
+  assert.deepEqual(touched, [], "nothing ran or changed")
+  console.log("ok - an API run reads the person's automations and changes or runs none")
 }

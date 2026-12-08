@@ -30,7 +30,7 @@ const operationOf = (call: { args: unknown[] } | undefined) => z.object({ id: z.
 
 const ListedSchema = z.object({ automations: z.array(z.object({ id: z.string() }).loose()) }).loose()
 
-function world(tier: "full" | "auto" = "full", fails = false, archiveAnswer: JsonValue = { revision: 1, keys: [] }) {
+function world(tier: "full" | "auto" = "full", fails = false, archiveAnswer: JsonValue = { revision: 1, keys: [] }, apiRun?: string) {
   const calls: Array<{ channel: string; args: unknown[] }> = []
   const kept = new Map<string, AgentAsk[]>()
   const asks = {
@@ -57,10 +57,25 @@ function world(tier: "full" | "auto" = "full", fails = false, archiveAnswer: Jso
       return channel === "mako:thread-archive" ? archiveAnswer : undefined
     },
     gate,
+    apiRun: (id) => (apiRun !== undefined && id === "mine" ? { name: apiRun } : undefined),
   })
   const run = async (_id: string, want: Parameters<ThreadActTool["run"]>[1]) => void (await tool.run("mine", want))
   gate.runs = { rename: run, archive: run, restore: run, file: run, unfile: run }
   return { tool, gate, calls, kept, asks, setFailure: (value: boolean) => { fails = value }, setArchiveAnswer: (value: JsonValue) => { archiveAnswer = value } }
+}
+
+{
+  // An API run's Thread stays in its tree: it isn't filed under an Apex or out of its lead, at any access; it still renames.
+  const { tool, calls } = world("full", false, undefined, "CI")
+  for (const input of [{ action: "file" as const, apex: "Backend", clientKey: "f" }, { action: "unfile" as const, clientKey: "u" }]) {
+    const answer = await tool.act(agent("s-mine"), input)
+    assert.equal("refused" in answer && answer.refused, "not-yours", JSON.stringify(answer))
+    assert.match("why" in answer ? answer.why : "", /API run \(key "CI"\): it stays in the run's tree/)
+  }
+  assert.equal(calls.length, 0, "nothing filed")
+  assert.deepEqual(await tool.act(agent("s-mine"), { action: "rename", title: "Run", clientKey: "r" }), { outcome: "renamed", title: "Run" })
+  const theirs = await tool.act(person, { action: "unfile", conversation: "mine", clientKey: "p" })
+  assert.equal("outcome" in theirs && theirs.outcome, "unfiled", "the person's own call isn't the key acting")
 }
 
 {

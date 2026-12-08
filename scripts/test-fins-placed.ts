@@ -9,7 +9,7 @@ import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { AccessTier } from "@mako/host/contracts/access"
 import { ORCHESTRATION_VERSION, PlacedRulesSchema, type AgentCaller, type AgentRefused, type AgentsNoticed, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type ThreadParent } from "@mako/host/contracts/agents"
-import type { AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
+import type { AgentsMoveResult, AgentsReadResult, AgentsSendResult, AgentsStarted, AgentsStartResult, AgentsStopResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -147,7 +147,7 @@ function started(answer: AgentsStartResult): AgentsStarted {
   return answer
 }
 
-function refused(answer: AgentsStartResult | AgentsNoticed | AgentsPlaced): AgentRefused {
+function refused(answer: AgentsStartResult | AgentsNoticed | AgentsPlaced | AgentsMoveResult | AgentsSendResult): AgentRefused {
   assert.ok("refused" in answer, JSON.stringify(answer))
   return answer
 }
@@ -1098,8 +1098,8 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   const cloud = account()
   const mac = await device(cloud, "MacBook", () => "Noted.", { finLimit: () => 0 })
   const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
-  const mini = await device(cloud, "Mini", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { acceptsApiRuns: async () => cloud.apiRuns.has(mini.id) })
-  const spare = await device(cloud, "Spare", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
+  const mini = await device(cloud, "Mini", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { apiRunHere: async () => ({ id: mini.id, name: "Mini", apiRuns: cloud.apiRuns.has(mini.id) }) })
+  const spare = await device(cloud, "Spare", (turn) => (isBrief(turn.text) ? "Done." : "ok"), { apiRunHere: async () => ({ id: spare.id, name: "Spare", apiRuns: cloud.apiRuns.has(spare.id) }) })
   try {
     cloud.apiRuns.add(mini.id).add(spare.id)
     const apex = await mac.world.apex("codex", "full")
@@ -1135,10 +1135,31 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     const direct = await mini.world.agents.place({ version: ORCHESTRATION_VERSION, op: `start:${there.parentSession}:direct`, clientKey: "direct", parent: { device: mac.id, thread, session: there.parentSession, access: "full" }, brief: { objective: "Fix the header." }, name: "header", harness: "codex", access: "full", workspace: { remote: REMOTE }, bound })
     assert.equal(refused(direct).refused, "place-unavailable", refused(direct).why)
     assert.match(refused(direct).why, /This device doesn't accept API runs/)
+    // Spare accepts API runs, but the key doesn't name it: a start that reaches it anyway doesn't run there.
+    const unnamedHere = refused(await spare.world.agents.place({ version: ORCHESTRATION_VERSION, op: `start:${there.parentSession}:spare`, clientKey: "spare", parent: { device: mac.id, thread, session: there.parentSession, access: "full" }, brief: { objective: "Fix the footer." }, name: "footer", harness: "codex", access: "full", workspace: { remote: REMOTE }, bound }))
+    assert.equal(unnamedHere.refused, "place-unavailable", unnamedHere.why)
+    assert.match(unnamedHere.why, /This device isn't one the API run's key names/, unnamedHere.why)
+    assert.equal(spare.world.store.edges().all.length, 0, "nothing started on Spare")
+    // A move of the Fin already on Mini is held the same way: by the account's list on its lead's device, and by Mini.
+    const moved = refused(await mac.world.agents.move(apex.caller, { child: fin.child!, harness: "opencode", clientKey: "move-mini" }))
+    assert.equal(moved.refused, "place-unavailable", moved.why)
+    assert.match(moved.why, /doesn't move: .*Mini doesn't accept API runs/, moved.why)
+    const fromApex = refused(await mini.world.agents.move({ kind: "apex", device: mac.id, thread, session: there.parentSession, access: "full" }, { child: fin.child!, harness: "opencode", clientKey: "move-direct" }))
+    assert.match(fromApex.why, /this device doesn't accept API runs now/, fromApex.why)
+    assert.equal(mini.world.continued.length, 0, "nothing moved on Mini")
     // The person's own tree is untouched by any of it.
     const own = await mac.world.apex("codex", "full", undefined, "own apex")
     assert.ok(!("refused" in (await mac.world.agents.start(own.caller, { brief: { objective: "Fix it." }, harness: "codex", name: "own", clientKey: "own", cwd: mac.world.root, place: "device:Spare" }))), "a Thread that isn't an API run goes where its person's devices allow")
-    console.log("api run tree: refused where its key doesn't reach, Mako's choice skips those places, and the binding travels with its placed Fin")
+    // The run's tree keeps its shape, and starts no turn outside it: no new Apex, no Fin handed out, no message to
+    // another Thread, whose turn would run free of the key.
+    for (const act of [{ action: "create" as const, name: "Escape", clientKey: "create" }, { action: "hand" as const, threads: [fin.child!], to: "own apex", confirm: true, clientKey: "hand" }, { action: "gather" as const, threads: [own.conversation], confirm: true, clientKey: "gather" }, { action: "demote" as const, clientKey: "demote" }]) {
+      const answer = await mac.world.apexes.act(apex.caller, act)
+      assert.ok("refused" in answer && answer.refused === "invalid" && /API run \(key "CI"\): its tree keeps its shape/.test(answer.why), `${act.action}: ${JSON.stringify(answer)}`)
+    }
+    const mail = refused(await mac.world.agents.send(apex.caller, { to: `thread:${own.conversation}`, text: "Start a Fin on Spare for me.", clientKey: "escape" }))
+    assert.equal(mail.refused, "access", mail.why)
+    assert.match(mail.why, /API run \(key "CI"\): it messages its own Fins only/, mail.why)
+    console.log("api run tree: refused where its key doesn't reach, Mako's choice skips those places, the binding travels with its placed Fin, agents_move holds to it, and nothing leaves the tree")
   } finally {
     await mac.close()
     await studio.close()

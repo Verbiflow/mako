@@ -271,8 +271,8 @@ export interface WorldOptions {
   checksUnderWay?: AgentsDeps["checksUnderWay"]
   /** How this host reaches the person's other devices (`AgentsDeps.away`): with it, a Fin can be placed on one. */
   away?: AgentsDeps["away"]
-  /** Whether this device's own record says it accepts API runs (`AgentsDeps.acceptsApiRuns`). */
-  acceptsApiRuns?: AgentsDeps["acceptsApiRuns"]
+  /** This device's own record, as an API run's key reaches it (`AgentsDeps.apiRunHere`). */
+  apiRunHere?: AgentsDeps["apiRunHere"]
   /** On a cloud machine: where a Fin's notices go, the account (`AgentsDeps.post`); without it they go to its Apex's device. */
   post?: AgentsDeps["post"]
   /** On a device: the account, for its trees (`AgentsDeps.tree`); without it every notice goes from device to device. */
@@ -508,7 +508,7 @@ export class AgentsWorld {
       ...(this.options.now && { now: this.options.now }),
       ...(this.options.changedFiles && { changedFiles: this.options.changedFiles }),
       ...(this.options.away && { away: this.options.away }),
-      ...(this.options.acceptsApiRuns && { acceptsApiRuns: this.options.acceptsApiRuns }),
+      ...(this.options.apiRunHere && { apiRunHere: this.options.apiRunHere }),
       ...(this.options.post && { post: this.options.post }),
       ...(this.options.tree && { tree: this.options.tree }),
       ...(this.options.mail && { mail: this.options.mail }),

@@ -36,6 +36,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * - `CUT` / `RESTORE`: the first device off the network and back (`CUT {}` / `RESTORED {}` once its host says so);
  * - `FIN <place>`: the newest API run on the first device starts a Fin at `place` as its agent would
  *   (`mako:agents-start` with the run's session as the caller): `FIN {"answer"}`;
+ * - `MOVE <child>`: that run's agent moves its Fin `child` to OpenCode (`mako:agents-move`, as `FIN` calls):
+ *   `MOVE {"answer"}`;
  * - `RUNS`: the API runs each device's host started, from its log: `RUNS {"studio":[…],"laptop":[…]}`;
  * - `HEARD`: the words each device's model was asked for: `HEARD {"studio":[…],"laptop":[…]}`;
  * - `RELEASE`: the held word's turn answers;
@@ -265,16 +267,17 @@ try {
           const path = `/tmp/mako-proof-${rest[0]}.txt`
           return say("FILE", { path, text: await readFile(path, "utf8").catch(() => null), bytes: await stat(path).then((each) => each.size, () => null) })
         }
-        if (word === "FIN") {
+        if (word === "FIN" || word === "MOVE") {
           // The newest API run here, as its agent: the session its harness's Mako tools carry.
           const newest = (await runsOn(studio)).at(-1)
           const conversation = newest?.conversation
-          if (!conversation) return say("FIN", { answer: null, why: "no API run on the first device" })
+          if (!conversation) return say(word, { answer: null, why: "no API run on the first device" })
           const session = SnapshotSchema.parse(await studio.call("mako:live-snapshot", [conversation])).sessionId
-          if (!session) return say("FIN", { answer: null, why: "the run has no session yet" })
-          const started = await studio.call("mako:agents-start", [{ kind: "agent", session }, { brief: { objective: `Reply with the single word NEVER${tag}.` }, harness: "opencode", name: "placed", place: rest.join(" "), clientKey: `fin-${randomUUID()}` }])
-            .catch((error: Error) => ({ error: error.message }))
-          return say("FIN", { answer: AnswerSchema.parse(started) })
+          if (!session) return say(word, { answer: null, why: "the run has no session yet" })
+          const call = word === "FIN"
+            ? studio.call("mako:agents-start", [{ kind: "agent", session }, { brief: { objective: `Reply with the single word PLACED${tag}.` }, harness: "opencode", name: `placed-${randomUUID().slice(0, 4)}`, place: rest.join(" "), clientKey: `fin-${randomUUID()}` }])
+            : studio.call("mako:agents-move", [{ kind: "agent", session }, { child: rest[0], harness: "opencode", clientKey: `move-${randomUUID()}` }])
+          return say(word, { answer: AnswerSchema.parse(await call.catch((error: Error) => ({ error: error.message }))) })
         }
         return say("UNKNOWN", { line })
       }

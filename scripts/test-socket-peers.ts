@@ -28,6 +28,14 @@ assert.match(peerRefusal("mako:settings-act", [{ kind: "agent", session: "s-high
 assert.equal(peerRefusal("mako:git-status", [], [low], conversationOf), undefined, "a read")
 assert.match(peerRefusal("mako:github-token", [], [low], conversationOf) ?? "", /person's/, "the person's own reads aren't")
 assert.match(peerRefusal("mako:cloud-access-test", [], [low], conversationOf) ?? "", /person's/, "nor are the clouds their projects reach")
+// An API run's shell on full access is still the key's agent, never the person: no `live-start`, `thread-move` or
+// `live-fork` of the person's, and its doors only as its own Session, whose tools hold it to the key's places.
+const run: PeerAgent = { conversation: "high", access: "full", apiRun: "CI" }
+for (const channel of ["mako:live-start", "mako:thread-move", "mako:live-fork", "mako:access-choose"])
+  assert.match(peerRefusal(channel, [], [run], conversationOf) ?? "", /person's to call\. This shell is an API run's agent \(key "CI"\)/, channel)
+assert.match(peerRefusal("mako:agents-start", [person, {}], [run], conversationOf) ?? "", /API run's agent \(key "CI"\), so it calls agents-start as its own Session/)
+assert.equal(peerRefusal("mako:agents-start", [{ kind: "agent", session: "s-high" }, {}], [run], conversationOf), undefined, "its own Session's door, held there to its key")
+assert.equal(peerRefusal("mako:git-status", [], [run], conversationOf), undefined, "a read")
 assert.equal(peerMatters("mako:git-status"), false)
 assert.equal(peerMatters("mako:access-choose"), true)
 // Ancestry and groups: a child of the harness, and an orphan left in its group.
