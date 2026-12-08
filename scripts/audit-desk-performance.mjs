@@ -405,7 +405,16 @@ async function open(query = "", { ready = true, shown = false, profile = "", wal
       await writeFile(join(folder, `${name}.cpuprofile`), JSON.stringify(profile))
     }
   }
-  return { window, page, send, evaluate, until, metrics, close, profiled }
+  /**
+   * Once the pieces the desk reads after its first transcript (`readDeskPieces`) have landed and their slots have drawn
+   * them. They land as fast as the dev server hands them over, so on a slower runner a palette's or a dialog's slot drew
+   * inside a measured pass and its commits were counted as the pass's (typing read 1.1 commits a key on CI).
+   */
+  const settled = async () => {
+    await until("performance.getEntriesByName('mako:desk-pieces').length > 0", "the desk's pieces read")
+    await evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+  }
+  return { window, page, send, evaluate, until, metrics, close, profiled, settled }
 }
 
 const ROWS = ".thread-jump-scope [data-flip-key]"
@@ -417,6 +426,7 @@ async function openLong(turns = 300, { shown = false, query = "" } = {}) {
   await wait(800)
   await desk.evaluate(`[...document.querySelectorAll('${ROWS}')].find((row) => row.innerText.includes('Mobile polish')).click(), true`)
   await desk.until("Boolean(document.querySelector('[data-live-conversation$=ead] [data-exchange]'))", "the Apex's turns")
+  await desk.settled()
   await wait(1_500)
   return desk
 }
@@ -476,6 +486,7 @@ const PHASES = {
 
   async switch() {
     const desk = await open()
+    await desk.settled()
     const names = await desk.evaluate(`[...document.querySelectorAll('${ROWS}')].map((row) => row.innerText.split('\\n')[0]).filter(Boolean)`)
     assert.ok(names.length >= 3, `the rail lists Threads: ${JSON.stringify(names)}`)
     const targets = names.slice(0, 6)
@@ -536,6 +547,7 @@ const PHASES = {
     const desk = await open()
     const field = ".composer-input"
     await desk.until(`Boolean(document.querySelector('${field}'))`, "the composer")
+    await desk.settled()
     await desk.evaluate(`document.querySelector('${field}').focus(), true`)
     const draft = "A long draft that goes on for a while, as a careful request does when it explains what to change and why. ".repeat(38)
     await desk.send("Input.insertText", { text: draft })
