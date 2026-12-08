@@ -66,6 +66,7 @@ import {
   type PlacedRules,
   type ApexCaller,
   type ApexFinRelayed,
+  type ApexCloudFinRelayed,
   type Placed,
   type PlaceTarget,
   PlaceTargetSchema,
@@ -221,7 +222,7 @@ import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/
 import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
-import { ApexFinCallSchema, type ApexFinCall } from "@mako/protocol/apex-cloud"
+import { ApexCloudFinCallSchema, ApexFinCallSchema, type ApexFinCall } from "@mako/protocol/apex-cloud"
 import { apiRunUnreachable, ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf } from "./api-runs.js"
 import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAddressee, apexMailRefusalText, apexMailChainAfter, apexMailIdOf, type ApexMail, type ApexMailAnswer, type ApexMailChain, type ApexMailKind, type ApexMailRefusal } from "@mako/protocol/apex-mail"
@@ -2722,8 +2723,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const { lead: apex, input, tier, harness } = queued
     const { target, remote } = queued.away!
     const began = performance.now()
-    const self = await this.places?.self()
-    if (!this.places || !self) return this.refuse(op, "place-unavailable", `This device isn't signed in to Mako now, so it can't reach ${placeName(target)}.`)
+    // A cloud machine has no device of its own: the account relays its starts, and says where they came from itself.
+    const self = this.places?.relays() ? "" : await this.places?.self()
+    if (!this.places || self === undefined) return this.refuse(op, "place-unavailable", `This device isn't signed in to Mako now, so it can't reach ${placeName(target)}.`)
     const others = [...this.starts.values()].flatMap((other) => (other !== start && other.thread === apex.thread && other.name ? [other.name] : []))
     const name = uniqueName(input.name ?? input.title ?? input.brief.objective, new Set([...store.edges().children(apex.thread).map((edge) => edge.name), ...others]))
     start.name = name
@@ -2985,8 +2987,8 @@ export class Agents implements AgentOperations, ConversationChildren {
         return { stopped: true }
       }
     }
-    const self = await this.places?.self()
-    if (!this.places || !self) return kept("This device isn't signed in to Mako now.")
+    const self = this.places?.relays() ? "" : await this.places?.self()
+    if (!this.places || self === undefined) return kept("This device isn't signed in to Mako now.")
     const answer = await this.places.cancel(away.target, {
       version: ORCHESTRATION_VERSION,
       op,
@@ -4146,6 +4148,51 @@ export class Agents implements AgentOperations, ConversationChildren {
     const named = this.deps.accountApexes?.().find((apex) => apex.thread === read.data.caller.thread)?.name
     const trusted = await this.deps.relayedTrust?.(read.data, named ? `${APEX_PREFIX}${named}` : "a Thread in the cloud")
     if (trusted && !trusted.run) return { refused: "access", why: `This device refused it (${trusted.refusal}): ${trusted.why}` } satisfies AgentRefused
+    return this.relayedOperation(channel, caller, asked)
+  }
+
+  /**
+   * `mako:apex-cloud-fin-call`: a cloud Apex's call on a Fin it placed on this cloud machine, or the start or cancel of
+   * one, relayed by the account (`@mako/protocol/apex-cloud`'s `ApexCloudFinCall`), which held it to a Fin the Apex's
+   * machine reserved here and stamped where the Apex runs. Only a cloud machine takes one, from the account alone
+   * (`account`, read from how the call came), for that Apex's own Thread: a cloud machine hears a runtime's call from
+   * the account and nobody else. A start's or a cancel's `parent` must be the caller; a list, a read, a message, an
+   * answer and a stop are then held to this host's own edges, as a device's relayed call is.
+   */
+  async relayedCloud(call: ApexCloudFinRelayed, account?: string): Promise<object> {
+    const read = ApexCloudFinCallSchema.safeParse(call)
+    if (!this.places?.relays() || account === undefined || !read.success)
+      return { refused: "access", why: `Only the account relays a cloud lead's call for a ${FIN_WORD} on a cloud machine.` } satisfies AgentRefused
+    const { channel, child, caller: called } = read.data
+    if (channel === "mako:agents-capabilities") return this.capabilities()
+    if (!called || account !== called.thread) return { refused: "access", why: `The account relays a cloud lead's call for that lead's own Thread alone.` } satisfies AgentRefused
+    if (channel === "mako:agents-place" || channel === "mako:agents-cancel") {
+      const lead = (parent: { device: string; thread: string; session: string }) => parent.thread === called.thread && parent.session === called.session && parent.device === called.device
+      const misnamed = { refused: "access", why: "A relayed start names its caller as its lead." } satisfies AgentRefused
+      if (channel === "mako:agents-place") {
+        const args = hostCallSchema("mako:agents-place").safeParse([read.data.input])
+        if (!args.success) return { refused: "conflict", why: `That ${channel} isn't one this host reads: ${z.prettifyError(args.error)}` } satisfies AgentRefused
+        const [input] = args.data
+        return lead(input.parent) ? this.place(input, true) : misnamed
+      }
+      const args = hostCallSchema("mako:agents-cancel").safeParse([read.data.input])
+      if (!args.success) return { refused: "conflict", why: `That ${channel} isn't one this host reads: ${z.prettifyError(args.error)}` } satisfies AgentRefused
+      const [input] = args.data
+      return lead(input.parent) ? this.cancel(input, true) : misnamed
+    }
+    // Its Fin is the one the account held the call to, whatever else the input says.
+    const input = channel === "mako:agents-list" ? read.data.input : { ...read.data.input, [channel === "mako:agents-send" || channel === "mako:agents-answer" ? "to" : "child"]: child }
+    if (channel === "mako:agents-list" && input.scope !== undefined && input.scope !== "children")
+      return { refused: "access", why: `A relayed list reads the ${FIN_WORD}s a lead placed here, and nothing else of this machine.` } satisfies AgentRefused
+    const args = hostCallSchema(channel).safeParse([called, input])
+    if (!args.success) return { refused: "conflict", why: `That ${channel} isn't one this host reads: ${z.prettifyError(args.error)}` } satisfies AgentRefused
+    const [caller, asked] = args.data
+    if (caller.kind !== "apex") return { refused: "access", why: "A relayed call is a lead's." } satisfies AgentRefused
+    return this.relayedOperation(channel, caller, asked)
+  }
+
+  /** A relayed call's operation, read by its own schema, as its caller's on this host's own socket. */
+  private relayedOperation(channel: ApexFinRelayed["channel"], caller: ApexCaller, asked: AgentsListInput | AgentsReadInput | AgentsSendInput | AgentsAnswerInput | AgentsStopInput): Promise<object> {
     this.relayedCallers.add(caller)
     switch (channel) {
       case "mako:agents-list":
@@ -5372,12 +5419,14 @@ export class Agents implements AgentOperations, ConversationChildren {
    * reports go to that device's runtime, or to the account where its Apex's device keeps a record of it
    * (`RemoteParent.account`).
    */
-  async place(input: AgentsPlaceInput): Promise<AgentsPlaced | AgentRefused> {
+  async place(input: AgentsPlaceInput, relayed = false): Promise<AgentsPlaced | AgentRefused> {
     const store = this.store()
     if (!store) return { refused: "unavailable", why: `${FIN_WORD}s need the Thread store, which didn't open on this device.` }
     if (input.version !== ORCHESTRATION_VERSION)
       return { refused: "unsupported", why: `This device speaks version ${ORCHESTRATION_VERSION} of placing ${FIN_WORD}s and the caller version ${input.version}. Update Mako on ${input.version > ORCHESTRATION_VERSION ? "this device" : "the caller's"}.` }
     const caller: ApexCaller = { kind: "apex", device: input.parent.device, thread: input.parent.thread, session: input.parent.session, ...(input.parent.conversation && { conversation: input.parent.conversation }), access: input.parent.access, ...(input.parent.records === true && { records: true as const }) }
+    // A cloud Apex's start, relayed by the account (`relayedCloud`): its device is the account's word.
+    if (relayed) this.relayedCallers.add(caller)
     const apex = this.apexOf(caller)
     if ("refused" in apex) return apex
     if (input.op !== `start:${apex.session}:${input.clientKey}`) return { refused: "conflict", why: "A placed start's op is start:{its lead's Session}:{its clientKey}." }
@@ -5476,12 +5525,13 @@ export class Agents implements AgentOperations, ConversationChildren {
    * stop is kept first, by the start's op, so the start is refused whenever it arrives; then the Fin that start made,
    * if it made one, is stopped as any stop stops it, and answered. A start under way here ends without a Fin.
    */
-  async cancel(input: AgentsCancelInput): Promise<AgentsCancelled> {
+  async cancel(input: AgentsCancelInput, relayed = false): Promise<AgentsCancelled> {
     const store = this.store()
     if (!store) return { refused: "unavailable", why: `${FIN_WORD}s need the Thread store, which didn't open on this device.` }
     if (input.version !== ORCHESTRATION_VERSION)
       return { refused: "unsupported", why: `This device speaks version ${ORCHESTRATION_VERSION} of placing ${FIN_WORD}s and the caller version ${input.version}. Update Mako on ${input.version > ORCHESTRATION_VERSION ? "this device" : "the caller's"}.` }
     const caller: ApexCaller = { kind: "apex", device: input.parent.device, thread: input.parent.thread, session: input.parent.session, ...(input.parent.conversation && { conversation: input.parent.conversation }), access: input.parent.access }
+    if (relayed) this.relayedCallers.add(caller)
     const apex = this.apexOf(caller)
     if ("refused" in apex) return apex
     if (!input.op.startsWith(`start:${apex.session}:`)) return { refused: "conflict", why: "A stop names its lead's own start: start:{its lead's Session}:{its clientKey}." }

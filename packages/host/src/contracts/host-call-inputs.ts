@@ -1479,6 +1479,209 @@ const inputs = {
   "mako:apex-belongs": () => z.tuple([z.string()]),
   "mako:apex-belongs-dismiss": () => z.tuple([z.string()]),
   "mako:apex-between": () => z.tuple([z.string()]),
+  "mako:apex-cloud-fin-call": () =>
+    z.tuple([
+      z.object({
+        cloud: z.string(),
+        child: z.string().optional(),
+        channel: z.union([
+          z.literal("mako:agents-answer"),
+          z.literal("mako:agents-cancel"),
+          z.literal("mako:agents-capabilities"),
+          z.literal("mako:agents-list"),
+          z.literal("mako:agents-place"),
+          z.literal("mako:agents-read"),
+          z.literal("mako:agents-send"),
+          z.literal("mako:agents-stop"),
+        ]),
+        caller: z
+          .object({
+            kind: z.literal("apex"),
+            device: z.string(),
+            thread: z.string(),
+            session: z.string(),
+            conversation: z.string().optional(),
+            access: z.union([
+              z.literal("ask"),
+              z.literal("auto"),
+              z.literal("full"),
+              z.literal("deny"),
+              z.literal("plan"),
+              z.literal("edits"),
+              z.literal("chat"),
+            ]),
+            forwards: z.string().optional(),
+            epoch: z.number().optional(),
+            records: z.literal(true).optional(),
+            auth: z
+              .object({
+                v: z.union([z.literal(1), z.literal(2)]),
+                cert: z.object({
+                  kind: z.literal("runner"),
+                  v: z.union([z.literal(1), z.literal(2)]),
+                  env: z.string(),
+                  account: z.string(),
+                  issuer: z.union([
+                    z.object({ kind: z.literal("platform"), key: z.string() }),
+                    z.object({
+                      kind: z.literal("device"),
+                      key: z.string(),
+                      device: z.string(),
+                    }),
+                  ]),
+                  runner: z.string(),
+                  at: z.number(),
+                  expires: z.number(),
+                  sig: z.union([
+                    z.string(),
+                    z.object({ p256: z.string(), mldsa: z.string() }),
+                  ]),
+                  runnerMldsa: z.string().optional(),
+                  thread: z.string().optional(),
+                  apex: z.string().optional(),
+                  machine: z.string().optional(),
+                }),
+                req: z.object({
+                  device: z.string(),
+                  thread: z.string(),
+                  action: z.string(),
+                  digest: z.string(),
+                  nonce: z.string(),
+                  at: z.number(),
+                  apex: z.string().optional(),
+                }),
+                sig: z.union([
+                  z.string(),
+                  z.object({ p256: z.string(), mldsa: z.string() }),
+                ]),
+                grant: z
+                  .object({
+                    kind: z.literal("grant"),
+                    v: z.union([z.literal(1), z.literal(2)]),
+                    id: z.string(),
+                    env: z.string(),
+                    account: z.string(),
+                    device: z.string(),
+                    key: z.string(),
+                    scope: z.union([
+                      z.object({
+                        kind: z.literal("thread"),
+                        thread: z.string(),
+                        label: z.string(),
+                      }),
+                      z.object({
+                        kind: z.literal("apex"),
+                        apex: z.string(),
+                        label: z.string(),
+                      }),
+                    ]),
+                    caps: z.array(
+                      z.union([
+                        z.literal("run"),
+                        z.literal("files"),
+                        z.literal("computer"),
+                        z.literal("ports"),
+                        z.literal("sign-ins"),
+                      ])
+                    ),
+                    at: z.number(),
+                    expires: z.number(),
+                    sig: z.union([
+                      z.string(),
+                      z.object({ p256: z.string(), mldsa: z.string() }),
+                    ]),
+                    renews: z.string().optional(),
+                  })
+                  .optional(),
+              })
+              .optional(),
+            hybrid: z
+              .object({
+                v: z.union([z.literal(1), z.literal(2)]),
+                cert: z.object({
+                  kind: z.literal("runner"),
+                  v: z.union([z.literal(1), z.literal(2)]),
+                  env: z.string(),
+                  account: z.string(),
+                  issuer: z.union([
+                    z.object({ kind: z.literal("platform"), key: z.string() }),
+                    z.object({
+                      kind: z.literal("device"),
+                      key: z.string(),
+                      device: z.string(),
+                    }),
+                  ]),
+                  runner: z.string(),
+                  at: z.number(),
+                  expires: z.number(),
+                  sig: z.union([
+                    z.string(),
+                    z.object({ p256: z.string(), mldsa: z.string() }),
+                  ]),
+                  runnerMldsa: z.string().optional(),
+                  thread: z.string().optional(),
+                  apex: z.string().optional(),
+                  machine: z.string().optional(),
+                }),
+                req: z.object({
+                  device: z.string(),
+                  thread: z.string(),
+                  action: z.string(),
+                  digest: z.string(),
+                  nonce: z.string(),
+                  at: z.number(),
+                  apex: z.string().optional(),
+                }),
+                sig: z.union([
+                  z.string(),
+                  z.object({ p256: z.string(), mldsa: z.string() }),
+                ]),
+                grant: z
+                  .object({
+                    kind: z.literal("grant"),
+                    v: z.union([z.literal(1), z.literal(2)]),
+                    id: z.string(),
+                    env: z.string(),
+                    account: z.string(),
+                    device: z.string(),
+                    key: z.string(),
+                    scope: z.union([
+                      z.object({
+                        kind: z.literal("thread"),
+                        thread: z.string(),
+                        label: z.string(),
+                      }),
+                      z.object({
+                        kind: z.literal("apex"),
+                        apex: z.string(),
+                        label: z.string(),
+                      }),
+                    ]),
+                    caps: z.array(
+                      z.union([
+                        z.literal("run"),
+                        z.literal("files"),
+                        z.literal("computer"),
+                        z.literal("ports"),
+                        z.literal("sign-ins"),
+                      ])
+                    ),
+                    at: z.number(),
+                    expires: z.number(),
+                    sig: z.union([
+                      z.string(),
+                      z.object({ p256: z.string(), mldsa: z.string() }),
+                    ]),
+                    renews: z.string().optional(),
+                  })
+                  .optional(),
+              })
+              .optional(),
+          })
+          .optional(),
+        input: z.record(z.string(), z.json()),
+      }),
+    ]),
   "mako:apex-create": () =>
     z.tuple([
       z.object({
@@ -5198,6 +5401,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-belongs", "conversations"],
   ["mako:apex-belongs-dismiss", "conversations"],
   ["mako:apex-between", "conversations"],
+  ["mako:apex-cloud-fin-call", "conversations"],
   ["mako:apex-create", "conversations"],
   ["mako:apex-demote", "conversations"],
   ["mako:apex-describe-dismiss", "conversations"],

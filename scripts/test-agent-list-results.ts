@@ -48,7 +48,7 @@ let readCalls = 0
 const operations: AgentOperations & PlacementOperations = {
   start: unavailable, move: unavailable, link: unavailable, report: unavailable, send: unavailable, answer: unavailable, settle: unavailable, stop: unavailable, wait: unavailable, status: unavailable,
   capabilities: () => ({ orchestration: { version: 1 }, slots: { used: 0, of: 1 }, harnesses: [] }),
-  place: unavailable, cancel: unavailable, notice: async () => ({ heard: true }), mail: async () => ({ heard: true }), relayed: unavailable,
+  place: unavailable, cancel: unavailable, notice: async () => ({ heard: true }), mail: async () => ({ heard: true }), relayed: unavailable, relayedCloud: unavailable,
   list: async (caller) => {
     listCalls++
     if (throwOnList) throw new Error("Unknown mutation outcome; do not retry.")
