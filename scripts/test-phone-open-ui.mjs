@@ -13,7 +13,7 @@ import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mj
  * (`src/dev/phone-apex-check.tsx`), on a Mac and on a machine, and with its Mac off, from the account's list:
  *
  * - From the tap, its newest turn is painted at the end: at once from what the page holds, and as soon as its owner
- *   answers when the page let it go (as a reload does).
+ *   answers when the page let it go (as a reload does), counted in frames and the page's own work, not the wall clock.
  * - No frame from the tap shows an empty body: until its turns are painted, the transcript's loader stands in their
  *   place, cold (its code not read, its turns not held) and warm.
  * - Once painted, no turn on screen moves for 1.5 s: not the thread's entrance, nor the windowed rows' measurements.
@@ -63,12 +63,26 @@ const APEX_NEWEST = "Reading the digest."
 
 /**
  * From the next tap, every frame: when the newest turn's last words are on screen with the transcript at its end
- * (`newestMs`; `atEnd` false: on screen, as an Apex's newest turn sits above its Shiver card), then for 1.5 s how far
- * any turn on screen moved from where it was first painted (`moved`). And each frame once the Thread's screen is up,
- * until then: whether its body showed neither a turn nor the loader (`empty`).
+ * (`newestMs`, and in frames from the tap, `newestFrames`; `atEnd` false: on screen, as an Apex's newest turn sits above
+ * its Shiver card), then for 1.5 s how far any turn on screen moved from where it was first painted (`moved`). And each
+ * frame once the Thread's screen is up, until then: whether its body showed neither a turn nor the loader (`empty`).
+ * A read from its owner is counted in frames too: from the tap to the first ask (`askedFrame`), and from the last answer
+ * to the newest turn painted (`afterAnswer`).
  */
 const RECORD = (newest = NEWEST, atEnd = true) => `(() => {
-  const log = window.__open = { moved: 0, tapped: false, empty: 0 }
+  const log = window.__open = { moved: 0, tapped: false, empty: 0, frames: 0 }
+  const bridge = window.mako
+  const read = bridge.liveSnapshot
+  bridge.liveSnapshot = (id) => {
+    log.askedFrame ??= log.frames
+    return read.call(bridge, id).finally(() => {
+      if (log.newestMs === undefined) log.answeredFrame = log.frames
+    })
+  }
+  const finish = () => {
+    bridge.liveSnapshot = read
+    log.done = true
+  }
   // From the finger's lift: the list's rows open on it (\`tapOnLift\`), and no click follows.
   const tap = () => {
     if (log.tapped) return
@@ -80,6 +94,7 @@ const RECORD = (newest = NEWEST, atEnd = true) => `(() => {
     const rows = new Map()
     const frame = () => {
       const now = performance.now()
+      log.frames += 1
       const screen = document.querySelector('[data-thread-screen]') ?? document.querySelector('[data-conversation]')
       if (seen === undefined && screen && !screen.querySelector('[aria-busy], [data-exchange]')) {
         log.empty += 1
@@ -96,6 +111,8 @@ const RECORD = (newest = NEWEST, atEnd = true) => `(() => {
         if (seen === undefined && shown) {
           seen = now
           log.newestMs = Math.round(now - began)
+          log.newestFrames = log.frames
+          if (log.answeredFrame !== undefined) log.afterAnswer = log.frames - log.answeredFrame
         }
         if (seen !== undefined) {
           for (const row of scroller.querySelectorAll('[data-exchange]')) {
@@ -105,11 +122,11 @@ const RECORD = (newest = NEWEST, atEnd = true) => `(() => {
             const moved = Math.abs(box.top - top - rows.get(row))
             if (moved > log.moved) Object.assign(log, { moved, movedAt: Math.round(now - seen) })
           }
-          if (now - seen > 1500) return (log.done = true)
+          if (now - seen > 1500) return finish()
         }
       }
       if (now - began < 8000) requestAnimationFrame(frame)
-      else log.done = true
+      else finish()
     }
     requestAnimationFrame(frame)
   }
@@ -152,22 +169,46 @@ async function checkOpen() {
     await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...point, id: 1 }] })
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
   }
+  /** The page's main thread's CPU time, in ms: what it worked, not what the runner let pass. */
+  const threadTime = async () => (await send("Performance.getMetrics")).metrics.find((metric) => metric.name === "ThreadTime").value * 1000
   /** Opens the Thread by a tap on `row` and records it; then back to where it can be opened again. */
   const open = async (label, row = "[data-open-thread]", newest = NEWEST, atEnd = true) => {
     await until(`Boolean(document.querySelector(${JSON.stringify(row)}))`, "the Thread's row")
     await evaluate(RECORD(newest, atEnd))
+    const began = await threadTime()
     await tap(row)
+    await until("window.__open.newestMs !== undefined || window.__open.done === true", `${label}: the newest turn painted`)
+    const workMs = Math.round(await threadTime() - began)
     await until("window.__open.done === true", `${label}: the open recorded`)
-    const opened = await evaluate("window.__open")
+    const opened = { ...(await evaluate("window.__open")), workMs }
     assert.ok(opened.tapped, `${label}: the tap opened the Thread`)
     assert.equal(opened.empty, 0, `${label}: ${opened.empty} frames showed its screen with an empty body, from ${opened.emptyAt} ms after the tap`)
     return opened
   }
   const close = () => evaluate("window.openCheck.close(), true")
+  /**
+   * An open is judged by what the page did, counted, not by the wall clock, which a shared runner stops for seconds at
+   * a time (a cold open painted at 2,745 ms between twelve at 409–515 ms, its page doing nothing slower): held, its
+   * newest turn is painted in the first frames after the tap; read from its owner, the read is asked within the first
+   * frames and the newest turn painted in the frame after the answer. Either way the main thread works at most what the
+   * wall-clock budgets allowed it besides the owner's answer: 400 ms held, 700 ms read.
+   */
+  const judge = (label, opened, held) => {
+    assert.notEqual(opened.newestMs, undefined, `${label}: the newest turn was never painted at the end`)
+    const said = `${label}: the newest turn was painted at frame ${opened.newestFrames} (${opened.newestMs} ms), after ${opened.workMs} ms of the page's work`
+    if (held) assert.ok(opened.newestFrames <= 2, `${said}; held, it's painted in the first frames after the tap`)
+    else {
+      assert.ok(opened.askedFrame <= 10, `${said}; its owner was asked only at frame ${opened.askedFrame}`)
+      assert.ok(opened.afterAnswer !== undefined && opened.afterAnswer <= 2, `${said}, ${opened.afterAnswer} frames after its owner answered`)
+    }
+    const budget = held ? 400 : 700
+    assert.ok(opened.workMs <= budget, `${said}, at most ${budget}`)
+  }
 
   await window.loadURL("about:blank")
   await send("Emulation.setDeviceMetricsOverride", { width: 393, height: 852, deviceScaleFactor: 3, mobile: true })
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+  await send("Performance.enable")
   try {
     for (const [theme, place] of [["dark", "mac"], ["light", "mac"], ["dark", "machine"]])
       for (const turns of [40, 260]) {
@@ -179,11 +220,9 @@ async function checkOpen() {
         for (const [label, held] of [["first", false], ["again", true], ["after letting it go", false], ["once more", true]]) {
           if (label === "after letting it go") await evaluate("window.openCheck.forget(), true")
           const opened = await open(`${where}, ${label}`)
-          assert.notEqual(opened.newestMs, undefined, `${where}, ${label}: the newest turn was never painted at the end`)
-          const budget = held ? 400 : ANSWER_MS + 700
-          assert.ok(opened.newestMs <= budget, `${where}, ${label}: the newest turn was painted ${opened.newestMs} ms after the tap (at most ${budget})`)
+          judge(`${where}, ${label}`, opened, held)
           assert.ok(opened.moved < 0.5, `${where}, ${label}: once painted, a turn on screen moved ${opened.moved.toFixed(1)} px, ${opened.movedAt} ms after`)
-          said.push(`${label} ${opened.newestMs} ms${held ? " (held)" : ""}`)
+          said.push(`${label} ${opened.newestMs} ms${held ? " (held)" : ""}, ${opened.workMs} worked`)
           if (label === "again" && turns === 40 && place === "mac") await capture(`opened-iphone-${theme}.png`)
           if (label === "again" && turns === 260 && place === "mac") await capture(`opened-windowed-iphone-${theme}.png`)
           await close()
@@ -205,10 +244,8 @@ async function checkOpen() {
       const said = []
       for (const [label, held] of [["cold", false], ["again", true]]) {
         const opened = await open(`${where}, ${label}`, row, APEX_NEWEST, false)
-        assert.notEqual(opened.newestMs, undefined, `${where}, ${label}: its newest turn was never painted at the end`)
-        const budget = held ? 400 : ANSWER_MS + 700
-        assert.ok(opened.newestMs <= budget, `${where}, ${label}: its newest turn was painted ${opened.newestMs} ms after the tap (at most ${budget})`)
-        said.push(`${label} ${opened.newestMs} ms`)
+        judge(`${where}, ${label}`, opened, held)
+        said.push(`${label} ${opened.newestMs} ms, ${opened.workMs} worked`)
         if (label === "cold") await capture(`opened-apex-${place}.png`)
         // A deliberate Apex's digest sits under its bar as one line, its conversation below it; a tap opens what needs
         // the person, and closes it again.
