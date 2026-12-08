@@ -87,7 +87,8 @@ skill itself hears nothing. `PrimerThread` gains the list; `launchBlocks` and `m
 ### 3. MCP servers added once
 
 Today every portable, enabled server any harness has is projected into every other harness's launch
-(`projectedMcpServers`). Two gaps remain: a server that needs a key or a header is never portable, so it reaches only
+(`projectedMcpServers`), except `mako-external`, Mako's remote server for agents outside Mako, which no launch is
+handed by its name or its address (`isMakoExternal`), and Mako's list refuses the name. Two gaps remain: a server that needs a key or a header is never portable, so it reaches only
 the harness whose file holds the value; and there's nowhere to add a server for Mako itself.
 
 **Mako's list.** `<userRoot>/mcp-servers.json`: `McpServerDefinition`s (names, never values), each with its scope

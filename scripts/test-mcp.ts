@@ -25,7 +25,8 @@ import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import type { McpProvider, McpRegistrySnapshot } from "@mako/host/contracts/mcp-skills-integrations"
 import { migrateRetiredMakoMcpFile } from "@mako/host/tools/retired-mcp"
 import { conversationServers } from "@mako/host/harnesses/live-driver"
-import { projectedMcpServers, reachableMcpServers } from "@mako/host/contracts/mcp-reach"
+import { isMakoExternal, projectedMcpServers, reachableMcpServers } from "@mako/host/contracts/mcp-reach"
+import { McpServerNameSchema } from "@mako/host/contracts/config-kinds"
 
 const providerHost = createHarnessHost(detachedHarnessContext(nativeStores))
 
@@ -284,6 +285,25 @@ function testDisabledNativeSources(): void {
     assert.equal(entry.oauth, false)
     assert.equal(entry.args, undefined, "empty new arguments remove stale transport arguments")
   }
+}
+
+/**
+ * Mako's remote server for outside agents, added by hand to a harness's config, is never copied into another harness's
+ * launch, by its name or, under another name, by its address; the harness whose config holds it keeps it there.
+ */
+function testExternalServerNotCopied(): void {
+  const byName = discovered("claude", "mako-external", { type: "http", url: "https://example.test/mcp" })
+  const byUrl = discovered("cursor", "my-mako", { url: "https://api.runmako.co/mcp" })
+  const other = discovered("claude", "docs", { type: "http", url: "https://api.runmako.co/docs/mcp" })
+  const snapshot: McpRegistrySnapshot = { cwd: tmpdir(), generatedAt: 1, providers: [], servers: mergeMcpDefinitions([byName, byUrl, other]) }
+  for (const provider of ["codex", "grok", "future-harness"])
+    assert.deepEqual(projectedMcpServers(snapshot, provider, ["http"]).map((server) => server.name), ["docs"], `${provider} is handed neither copy of mako-external`)
+  assert.deepEqual(reachableMcpServers(snapshot, "codex", ["http"]).map((server) => server.name), ["docs"])
+  assert.deepEqual(codexMcpConfig(snapshot), { mcp_servers: { docs: { url: "https://api.runmako.co/docs/mcp" } } })
+  assert.deepEqual(acpMcpServers(snapshot, "grok", ["http"]).map((server) => server.name), ["docs"])
+  assert.equal(isMakoExternal({ name: "x", url: "https://API.runmako.co/mcp/?a=1" }), true)
+  assert.equal(isMakoExternal({ name: "x", url: "https://api.runmako.co/mcpx" }), false)
+  assert.equal(McpServerNameSchema.safeParse("mako-external").success, false, "Mako's list refuses the name")
 }
 
 async function testAxiomSyncPreview(): Promise<void> {
@@ -685,6 +705,7 @@ await testRetiredMcpMigration()
 testProviderFixtures()
 testAxiomPreview()
 testDisabledNativeSources()
+testExternalServerNotCopied()
 await testAxiomSyncPreview()
 testRedaction()
 testDedupeAndConflicts()
