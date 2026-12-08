@@ -377,6 +377,15 @@ sender's), or mail on one device that the host registered (`API_RUN_HANDED_PATH`
 sender in that run's tree on that device under a live key. The Apex's other turns stay the person's own. The person's own moves of the run's Threads aren't held, and
 the binding goes with them too.
 
+A key with `threads:any` (on by default; the person can take it off a key) can also continue one of the person's own
+Threads on a device, under the same two checks: the key names the device and the device accepts API runs, else the
+start is refused naming that switch. Each turn the run asks of it arrives as `mako:api-run-continue`
+(`ApiRunContinue`): the host checks its own switch again, binds that turn alone to the key (`turnKey(request)`, its
+binding `handed` with the turn's request), and prompts the Thread as the person's next message would. The account tied
+that request to the run before sending it. So the Fins that turn starts follow the key's places and each device's
+switch, and a device asked to start one of them, or to take an Apex handoff from it (`ApiRunHanded.via`), is answered by
+that request. The Thread itself stays the person's: its own turns, and the Fins it had before, aren't bound.
+
 A run on a device streams and reports exactly as a cloud run does: a caller can't tell where it ran from its events. A
 cloud run's events are its Thread's log in the account, which its machine's host fills with every live batch over the
 runtime link (`MachineRuntime.event`, `RuntimeThreads`). A device run uses that same path, for its own tree only. The

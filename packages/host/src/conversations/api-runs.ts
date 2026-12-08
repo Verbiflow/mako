@@ -1,4 +1,4 @@
-import { ApiRunStartSchema, apiRunLog, type ApiRunBound, type ApiRunStart, type ApiRunStarted } from "@mako/protocol/device-runs"
+import { ApiRunContinueSchema, ApiRunStartSchema, apiRunLog, type ApiRunBound, type ApiRunContinue, type ApiRunContinued, type ApiRunStart, type ApiRunStarted } from "@mako/protocol/device-runs"
 import type { AccessTier } from "../contracts/access.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import type { PlaceCheckout } from "../contracts/place-checkout.js"
@@ -37,6 +37,12 @@ export interface ApiRunStartPorts {
   thread(conversationId: string): string | undefined
   /** Binds a Thread to its run's key (`ThreadStore.keepApiRun`); the first binding stands. */
   bind(thread: string, bound: ApiRunBound): void
+  /** Keeps a turn's binding (`ThreadStore.keepApiRun` under `turnKey`): the first stands. */
+  bindTurn(request: string, bound: ApiRunBound): void
+  /** `mako:live-prompt`: a turn of the conversation, queued after any under way. */
+  prompt(conversationId: string, requestId: string, text: string): Promise<void>
+  /** Whether the conversation has the request already (a repeat of a continuation). */
+  asked(conversationId: string, requestId: string): boolean
   /** Where its tree's batches go (`RunLogs`); without it (a fixture desk), the run writes no log and says none. */
   logs?: { open(log: string, conversation: string): Promise<void>; placed(log: string, thread: string): Promise<void> }
 }
@@ -53,6 +59,12 @@ export function boundTreeOf(store: { apiRun(thread: string): ApiRunBound | undef
   }
   return undefined
 }
+
+/**
+ * Where a turn a key asked of one of the person's own Threads keeps its binding (`mako:api-run-continue`): by its
+ * request, so that turn alone, while it runs, is held to the key (`Agents.bindingOf`), never the Thread's other turns.
+ */
+export const turnKey = (request: string): string => `turn:${request}`
 
 /** How long a start waits for its conversation to be listed here once `live-start` answered. */
 const OPEN_WAIT_MS = 15_000
@@ -75,6 +87,30 @@ export class ApiRunStarts {
     const work = this.#start(launch).finally(() => this.#starting.delete(launch.conversationId))
     this.#starting.set(launch.conversationId, work)
     return work
+  }
+
+  /**
+   * One turn of one of the person's own Threads here, asked by a key (`mako:api-run-continue`): only while this device
+   * accepts API runs. Its binding is kept by the turn's request before the turn is queued, so what that turn starts
+   * lands only where the key allows; the Thread, and its Fins from before, stay the person's. The turn's batches go into
+   * the run's log, named from the conversation as the account names it.
+   */
+  async continue(turn: ApiRunContinue): Promise<ApiRunContinued> {
+    const ports = this.#ports
+    const self = await ports.self().catch(() => undefined)
+    if (!self?.apiRuns) throw new Error(notAccepting(self?.name ?? "This device"))
+    const id = turn.conversationId
+    const now = ports.running(id)
+    const thread = ports.thread(id)
+    if (!now || !thread) throw new Error("That Thread's conversation isn't on this device.")
+    const log = apiRunLog(id)
+    await ports.logs?.open(log, id)
+    ports.bindTurn(turn.requestId, turn.bound)
+    if (!ports.asked(id, turn.requestId)) {
+      await ports.prompt(id, turn.requestId, turn.text)
+      hostLog("api-runs", "a key continued one of the person's Threads here", { conversation: id, request: turn.requestId, key: turn.bound.key })
+    }
+    return { thread, harness: now.harness, ...(ports.logs && { log }) }
   }
 
   async #start(launch: ApiRunStart): Promise<ApiRunStarted> {
@@ -118,7 +154,11 @@ export class ApiRunStarts {
   }
 }
 
-/** `mako:api-run-start`: the account's start of a public API run on this device, as its key. */
+/**
+ * `mako:api-run-start`: the account's start of a public API run on this device, as its key; `mako:api-run-continue`: a
+ * turn of one of the person's own Threads here, asked by a key that may continue them.
+ */
 export function declareApiRunMethods(methods: MethodTable, starts: ApiRunStarts): void {
   methods.handle("mako:api-run-start", (launch: JsonValue) => starts.start(ApiRunStartSchema.parse(launch)))
+  methods.handle("mako:api-run-continue", (turn: JsonValue) => starts.continue(ApiRunContinueSchema.parse(turn)))
 }

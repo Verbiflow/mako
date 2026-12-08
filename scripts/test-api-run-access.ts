@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { apiRunUnreachable, ApiRunStartSchema, type ApiRunBound } from "@mako/protocol/device-runs"
+import { apiRunUnreachable, ApiRunContinueSchema, ApiRunStartSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { ApiRunStarts, boundTreeOf, type ApiRunStartPorts } from "@mako/host/conversations/api-runs"
 import type { LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { ThreadStore } from "@mako/host/threads/store"
@@ -79,6 +79,9 @@ console.log(`ok - a default API run's access, per harness: ${granted.join(" ")}`
     running: () => running,
     thread: () => (running ? "thread-1" : undefined),
     bind: (thread, kept) => void bindings.push([thread, kept]),
+    bindTurn: () => {},
+    prompt: async () => {},
+    asked: () => false,
   }
   const api = new ApiRunStarts(device)
   await assert.rejects(api.start(launch), /^Error: Studio doesn't accept API runs: turn on Accept API runs for it in Settings › Devices\.$/, "a device that doesn't accept API runs starts nothing")
@@ -123,12 +126,55 @@ console.log(`ok - a default API run's access, per harness: ${granted.join(" ")}`
     running: () => running,
     thread: () => (running ? "thread-2" : undefined),
     bind: () => {},
+    bindTurn: () => {},
+    prompt: async () => {},
+    asked: () => false,
   })
   const started = await api.start(launch)
   assert.equal(starts, 1)
   assert.equal(started.thread, "thread-2", "answered once its conversation is listed")
   assert.equal(started.access, "auto", "at the access its plan granted while its harness's modes aren't read yet")
   console.log("ok - an API run's start waits for its conversation to be listed, and says the access its plan granted")
+}
+
+/**
+ * A key's turn of one of the person's own Threads on a device (`mako:api-run-continue`): refused unless the device accepts
+ * API runs, or where the conversation isn't here; else the turn's binding is kept by its request before it's queued, its
+ * Thread left unbound, and a repeat queues nothing more.
+ */
+{
+  const bound: ApiRunBound = { key: "key-1", name: "CI", places: ["device:d-1"] }
+  const conversationId = randomUUID()
+  const turn = ApiRunContinueSchema.parse({ conversationId, requestId: randomUUID(), text: "Go on.", bound })
+  let accepts = false
+  let here = false
+  const turns: Array<[string, ApiRunBound]> = []
+  const prompts: string[] = []
+  const threads: string[] = []
+  const api = new ApiRunStarts({
+    self: async () => ({ name: "Studio", apiRuns: accepts }),
+    checkout: async () => ({ folder: "/repos/app" }),
+    plan: (input) => planAutomationStart({ ...ports, harnesses: () => ["claude"] }, input),
+    start: async () => assert.fail("a continuation starts no conversation"),
+    running: () => (here ? { harness: "claude", modeId: "default", access: "auto", folder: "/repos/app" } : undefined),
+    thread: () => (here ? "own-thread" : undefined),
+    bind: (thread) => void threads.push(thread),
+    bindTurn: (request, kept) => void turns.push([request, kept]),
+    prompt: async (_conversation, request) => void prompts.push(request),
+    asked: (_conversation, request) => prompts.includes(request),
+  })
+  await assert.rejects(api.continue(turn), /^Error: Studio doesn't accept API runs: turn on Accept API runs for it in Settings › Devices\.$/, "a device that doesn't accept API runs takes no turn")
+  accepts = true
+  await assert.rejects(api.continue(turn), /isn't on this device/)
+  assert.equal(prompts.length, 0)
+  here = true
+  assert.deepEqual(await api.continue(turn), { thread: "own-thread", harness: "claude" })
+  assert.deepEqual(turns, [[turn.requestId, bound]], "the turn's binding is kept by its request")
+  assert.deepEqual(prompts, [turn.requestId], "and the turn queued")
+  assert.deepEqual(threads, [], "the person's Thread itself is bound to nothing")
+  await api.continue(turn)
+  assert.deepEqual(prompts, [turn.requestId], "a repeat queues nothing more")
+  console.log("ok - a key's turn of the person's own Thread on a device: refused unless it accepts API runs, held to the key by its request alone")
 }
 
 /** A Thread's binding to its key: kept once, read through its leads, and one that can't be read binds it to nothing. */

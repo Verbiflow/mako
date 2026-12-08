@@ -2030,6 +2030,7 @@ const inputs = {
       }),
     ]),
   "mako:apexes": () => z.tuple([]),
+  "mako:api-run-continue": () => z.tuple([z.json()]),
   "mako:api-run-start": () => z.tuple([z.json()]),
   "mako:appshot-capture": () =>
     z.tuple([z.object({ pid: z.number(), windowId: z.number() })]),
@@ -5449,6 +5450,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-unfile", "conversations"],
   ["mako:apex-update", "conversations"],
   ["mako:apexes", "conversations"],
+  ["mako:api-run-continue", "conversations"],
   ["mako:api-run-start", "conversations"],
   ["mako:appshot-capture", "control"],
   ["mako:appshot-front", "control"],

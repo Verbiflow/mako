@@ -69,7 +69,7 @@ import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.j
 import type { PlaceLink } from "./agent-places.js"
 export { deviceNamed } from "./agent-places.js"
 import { MachineCloudFins } from "./machine-cloud-fins.js"
-export { ApiRunStarts, boundTreeOf, declareApiRunMethods } from "./api-runs.js"
+export { ApiRunStarts, boundTreeOf, declareApiRunMethods, turnKey } from "./api-runs.js"
 export { RunLogs, RunLogStore, RUN_LOG_IDLE_MS, type RunLogPorts } from "./run-logs.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"

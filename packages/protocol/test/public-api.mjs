@@ -45,7 +45,7 @@ test("a run starts in the cloud at full access unless it asks for less, and a ty
 
 test("a key is full access by default, and narrowing it caps what its runs may ask for", () => {
   const key = ApiKeyCreateSchema.parse({ name: "CI" })
-  assert.deepEqual(key, { name: "CI", scopes: ["runs:read", "runs:write", "apexes:handoff"], places: ["cloud"], repositories: ["*"], max_access: "full", daily_spend_ceiling_usd: null, expires_at: null })
+  assert.deepEqual(key, { name: "CI", scopes: ["runs:read", "runs:write", "apexes:handoff", "threads:any"], places: ["cloud"], repositories: ["*"], max_access: "full", daily_spend_ceiling_usd: null, expires_at: null })
   assert.equal(ApiKeyCreateSchema.safeParse({ name: "CI", places: ["auto"] }).success, false, "a key lists real places")
   assert.equal(accessWithin("full", "full"), true)
   assert.equal(accessWithin("full", "auto"), false)
