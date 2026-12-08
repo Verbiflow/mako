@@ -48,6 +48,7 @@ import { QuietDeviceLine } from "./quiet-line"
 import { FinOfApexContext, OpenChildContext, childSession, placedSessionOf } from "./fin-of-apex"
 import { PhoneFinCount } from "./apex-fins"
 import { transcriptChunk } from "./chunks"
+import { useOpenConversation } from "./open-conversation"
 import { TranscriptLoading } from "./transcript-loading"
 import { CodeLine, CodeSlowLine } from "./code-unavailable"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -187,6 +188,8 @@ export function ThreadBody({ thread, session, desk = false, openedBy = "person",
   const owner = ownerOf(session)
   const live = !thread.archived && !session.quietSince && !moving
   const noCopy = useCopyMissing((state) => (session.quietSince ? state.missing.get(session.row.conversation) : undefined))
+  // Opened here, as the screen mounts, while the transcript's code below may still be on its way: the read doesn't wait for it.
+  useOpenConversation(session, !thread.archived && !noCopy)
   useThreadApp(client, session.row.conversation, owner, session.row.folder, live)
   // The renderer's live conversation (its transcript, approvals and questions, the desktop's own code), its own chunk.
   const transcript = transcriptChunk.use()

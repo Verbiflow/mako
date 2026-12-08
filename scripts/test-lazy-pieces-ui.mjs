@@ -264,9 +264,13 @@ async function check() {
     // Code still on its way past its patience (a slow or stalled download) isn't a failure: the piece keeps its loading
     // look, says "Still loading…" with Reload, and draws when the code lands. Only a read that fails says it couldn't.
     const FILES = "src/web-client/files-screen.tsx"
+    // The open Thread's transcript, drawn before the network goes: its code and the conversation's are read together as
+    // the Thread opens, and a module still on its way when the page goes offline fails for good, whatever piece is held.
+    const transcriptDrawn = (label) => until("Boolean(document.querySelector('[data-transcript-viewport]'))", `${label}: the Thread's transcript drawn`)
     const filesOpen = async (label) => {
       await load(desk)
       await until("document.querySelectorAll('[data-thread-row]').length > 0", label)
+      await transcriptDrawn(label)
       await click("button[aria-label='Show the right sidebar']:not(:disabled)")
       await press("[data-side-rail] [data-surface-id=files]")
       await held(FILES)
@@ -317,6 +321,7 @@ async function check() {
     await hold(CHANGES)
     await load(desk)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the web desk, Changes' code held")
+    await transcriptDrawn("the web desk, Changes' code held")
     await click("button[aria-label='Show the right sidebar']:not(:disabled)")
     await held(CHANGES)
     await network(false)

@@ -14,6 +14,7 @@ import type { ListedSession } from "@mako/protocol/thread-listing"
 import { listedOwner, listedSummary } from "@mako/host/contracts/listed-conversations"
 import { WebClient, WebClientContext } from "@/web-client/client"
 import LiveSession from "@/web-client/live-session"
+import { useOpenConversation } from "@/web-client/open-conversation"
 import { readingsStore } from "@/web-client/probe"
 import { syncingStore } from "@/web-client/syncing"
 import { applyTheme } from "@/web-client/theme"
@@ -177,6 +178,12 @@ function Screen() {
         Retry backoff on slow runners
       </button>
     )
+  return <Opened />
+}
+
+/** The Thread's screen's part: it opens the conversation, its transcript draws it (`ThreadBody`). */
+function Opened() {
+  useOpenConversation(session)
   return <LiveSession session={session} desk={DESK} />
 }
 
