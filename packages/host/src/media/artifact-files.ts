@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { lstat, mkdir, readdir, realpath, rm, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, relative, sep } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -11,6 +11,8 @@ import { DEVICE_CHECKPOINT_FILE_MAX_BYTES } from "@mako/protocol/device-checkpoi
 import type { Git } from "@mako/git"
 import { hostCommand } from "../base/host-command.js"
 import { hostLog } from "../base/host-log.js"
+import { errorMessage } from "../base/error-message.js"
+import { z } from "zod"
 import { onMac } from "../base/platform.js"
 import { statedWrites } from "@mako/sessions/tool-effects"
 
@@ -213,39 +215,101 @@ export async function unsavedPaths(git: Git, cwd: string | undefined, paths: rea
 }
 
 /**
- * A page that draws a video's frame a second in (or halfway, if shorter) at most 640 wide, and puts it on its body as a
- * JPEG data URL, where Chromium's `--dump-dom` reads it; or `error`.
+ * A page that draws a video's frame a second in (or halfway, if shorter) at most 640 wide, as a JPEG data URL, which
+ * `window.poster` resolves to (or `error`). Chromium is asked for it once it's drawn, over its DevTools socket: a dump
+ * of the page's DOM comes as its clock says, and a busy machine decodes the frame after.
  */
 const POSTER_PAGE = `<!doctype html><video id=v muted preload=auto></video><canvas id=c></canvas><script>
-const v = document.getElementById("v"), say = (what) => document.body.setAttribute("data-poster", what)
-v.onloadeddata = () => { v.currentTime = Math.min(1, v.duration / 2) }
-v.onseeked = () => {
-  const c = document.getElementById("c"), scale = Math.min(1, 640 / v.videoWidth)
-  c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale)
-  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height)
-  try { say(c.toDataURL("image/jpeg", 0.85)) } catch { say("error") }
-}
-v.onerror = () => say("error")
+const v = document.getElementById("v")
+window.poster = new Promise((done) => {
+  v.onloadeddata = () => { v.currentTime = Math.min(1, v.duration / 2) }
+  v.onseeked = () => {
+    const c = document.getElementById("c"), scale = Math.min(1, 640 / v.videoWidth)
+    c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale)
+    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height)
+    try { done(c.toDataURL("image/jpeg", 0.85)) } catch { done("error") }
+  }
+  v.onerror = () => done("error")
+})
 v.src = decodeURIComponent(location.hash.slice(1))
 </script>`
 
-/** A video's poster frame, drawn by headless Chromium from `POSTER_PAGE` in a folder of its own, removed after. */
+const PosterValue = z.lazy(() => z.object({ result: z.object({ value: z.string() }).loose() }).loose())
+const TargetCreated = z.lazy(() => z.object({ targetId: z.string() }).loose())
+const TargetAttached = z.lazy(() => z.object({ sessionId: z.string() }).loose())
+/** What the poster's DevTools calls answer: one of the shapes it reads, or any other object (`Browser.close`'s). */
+const DevToolsResult = z.lazy(() => z.union([TargetCreated, TargetAttached, PosterValue, z.object({}).loose()]))
+type DevToolsResult = z.infer<typeof DevToolsResult>
+const DevToolsAnswer = z.lazy(() => z.object({ id: z.number().optional(), result: DevToolsResult.optional(), error: z.object({ message: z.string() }).loose().optional() }).loose())
+/** The calls the poster makes, each with its parameters. */
+type DevToolsCall =
+  | { method: "Target.createTarget"; params: { url: string } }
+  | { method: "Target.attachToTarget"; params: { targetId: string; flatten: true } }
+  | { method: "Runtime.evaluate"; params: { expression: string; awaitPromise: true; returnByValue: true }; sessionId: string }
+  | { method: "Browser.close"; params: Record<string, never> }
+
+/**
+ * A video's poster frame, drawn by headless Chromium from `POSTER_PAGE` in a folder of its own, removed after: started
+ * with its DevTools on a port it picks, asked over that socket for the page's `window.poster` once it's drawn, then
+ * closed. Within `timeout`, which ends Chromium whatever it's doing.
+ */
 async function chromiumPoster(path: string, folder: string, timeout: number): Promise<Buffer | undefined> {
   await mkdir(folder, { recursive: true })
+  const began = Date.now()
+  const profile = join(folder, "profile")
+  let socket: WebSocket | undefined
   try {
     const page = join(folder, "poster.html")
     await writeFile(page, POSTER_PAGE)
     // Its own profile, and no sandbox of its own: it reads only this page and the video, as the machine's user that made it.
-    const args = ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--mute-audio", "--allow-file-access-from-files", `--user-data-dir=${join(folder, "profile")}`, "--virtual-time-budget=10000", "--dump-dom", `${pathToFileURL(page).href}#${encodeURIComponent(pathToFileURL(path).href)}`]
-    const began = Date.now()
-    const dom = await hostCommand("chromium", args, { timeout, maxBuffer: 16 * 1024 * 1024 }).then((ran) => ran.stdout, (error: Error) => {
-      hostLog("artifacts", "Chromium drew no poster", { path, ms: Date.now() - began, error: error.message.slice(0, 300) })
-      return ""
+    const args = ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--mute-audio", "--allow-file-access-from-files", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"]
+    let ended: string | undefined
+    const ran = hostCommand("chromium", args, { timeout, maxBuffer: 1024 * 1024 }).then(() => void (ended = "it ended"), (error: Error) => void (ended = error.message.slice(0, 300)))
+    // Chromium names its socket in the profile once it listens.
+    let address: string | undefined
+    while (!address && !ended && Date.now() - began < timeout) {
+      const [port, route] = (await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")
+      if (port && route) address = `ws://127.0.0.1:${port}${route}`
+      else await new Promise((done) => setTimeout(done, 100))
+    }
+    if (!address) throw new Error(ended ?? "its DevTools never listened")
+    const open = new WebSocket(address)
+    socket = open
+    const waiting = new Map<number, { done: (result: DevToolsResult) => void; fail: (error: Error) => void }>()
+    let next = 0
+    open.addEventListener("message", (event) => {
+      const answer = DevToolsAnswer.safeParse(JSON.parse(String(event.data)))
+      const call = answer.success && answer.data.id !== undefined ? waiting.get(answer.data.id) : undefined
+      if (!call || !answer.success) return
+      if (answer.data.error) call.fail(new Error(answer.data.error.message))
+      else call.done(answer.data.result ?? {})
     })
-    const data = /data-poster="data:image\/jpeg;base64,([A-Za-z0-9+/=]+)"/.exec(dom)?.[1]
-    if (!data && dom) hostLog("artifacts", "Chromium drew no poster", { path, ms: Date.now() - began, said: /data-poster="(error[^"]*)"/.exec(dom)?.[1] ?? "nothing" })
+    const gone = new Promise<never>((_, fail) => {
+      open.addEventListener("close", () => fail(new Error("its DevTools socket closed")))
+      open.addEventListener("error", () => fail(new Error("its DevTools socket failed")))
+      void ran.then(() => fail(new Error(ended ?? "it ended")))
+    })
+    await Promise.race([new Promise((done) => open.addEventListener("open", done, { once: true })), gone])
+    const send = (call: DevToolsCall) =>
+      Promise.race([new Promise<DevToolsResult>((done, fail) => {
+        const id = ++next
+        waiting.set(id, { done, fail })
+        open.send(JSON.stringify({ id, ...call }))
+      }), gone])
+    const { targetId } = TargetCreated.parse(await send({ method: "Target.createTarget", params: { url: `${pathToFileURL(page).href}#${encodeURIComponent(pathToFileURL(path).href)}` } }))
+    const { sessionId } = TargetAttached.parse(await send({ method: "Target.attachToTarget", params: { targetId, flatten: true } }))
+    const expression = "(async () => { while (!window.poster) await new Promise((done) => setTimeout(done, 50)); return await window.poster })()"
+    const value = PosterValue.parse(await send({ method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true }, sessionId })).result.value
+    await send({ method: "Browser.close", params: {} }).catch(() => undefined)
+    await ran
+    const data = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(value)?.[1]
+    if (!data) hostLog("artifacts", "Chromium drew no poster", { path, ms: Date.now() - began, said: value.slice(0, 100) })
     return data ? Buffer.from(data, "base64") : undefined
+  } catch (error) {
+    hostLog("artifacts", "Chromium drew no poster", { path, ms: Date.now() - began, error: errorMessage({ error }).slice(0, 300) })
+    return undefined
   } finally {
+    socket?.close()
     await rm(folder, { recursive: true, force: true })
   }
 }
