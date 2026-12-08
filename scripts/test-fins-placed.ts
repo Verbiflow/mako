@@ -1,3 +1,5 @@
+import { ApexMailSchema } from "@mako/protocol/apex-mail"
+import type { AccountApex, MailAccount } from "@mako/host/conversations/apex-mail"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -1113,7 +1115,12 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   const held = new Promise<void>((resolve) => {
     release = resolve
   })
-  const mac = await device(cloud, "MacBook", async (turn) => (turn.text.includes("HOLD-TURN") ? (await held, "Done.") : "Noted."), { finLimit: () => 0, apiRunHere: async () => ({ id: mac.id, name: "MacBook", apiRuns: macAccepts.on }) })
+  // Mail to an Apex elsewhere, as the account takes it: each body kept, so what the host sends is seen whole. The account
+  // lists one Apex in the cloud, Ops.
+  const posted: string[] = []
+  const mail: MailAccount = { open: () => true, account: () => "33333333-3333-4333-8333-333333333333", post: async (body) => (posted.push(body), { kind: "answered", answer: { admitted: true, seq: posted.length } }) }
+  const ops: AccountApex = { session: "11111111-1111-4111-8111-111111111111", thread: "22222222-2222-4222-8222-222222222222", name: "Ops", description: "Deploys.", place: { kind: "cloud" } }
+  const mac = await device(cloud, "MacBook", async (turn) => (turn.text.includes("HOLD-TURN") ? (await held, "Done.") : "Noted."), { finLimit: () => 0, apiRunHere: async () => ({ id: mac.id, name: "MacBook", apiRuns: macAccepts.on }), mail, accountApexes: () => [ops] })
   const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
   // The account's own word on a lead's tree, by its Thread, as each device checks a start's binding with it.
   const apiRunBound = async (lead: { device: string; thread: string }) => {
@@ -1228,11 +1235,27 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     const handed = started(await mac.world.agents.start(own.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "handed", clientKey: "handed", cwd: mac.world.root }))
     assert.match(handed.placedBecause ?? "", /^on Mini:/, JSON.stringify(handed))
     assert.deepEqual(mini.world.store.apiRun(handed.child!), bothKey, "the work it handed on is bound to the run's key")
+    // Mail to an Apex in the cloud: a key that doesn't name the cloud is refused with nothing posted; the person's own
+    // Apex's mail carries no binding, so an account from before `Mail.bound` takes it as ever; a key that names the cloud
+    // sends it with the binding.
+    const toOps = refused(await mac.world.agents.send(runApex.caller, { to: "apex:Ops", text: "Deploy it.", clientKey: "ops-off" }))
+    assert.equal(toOps.refused, "place-unavailable", toOps.why)
+    assert.match(toOps.why, /Ops runs on the cloud: .*its key doesn't name the cloud/, toOps.why)
+    assert.equal(posted.length, 0, "nothing was posted")
+    const cloudKey = { key: "key-3", name: "Deploys", places: ["cloud"] }
+    const cloudApex = await mac.world.apex("codex", "full", undefined, "cloud run apex")
+    mac.world.store.keepApiRun(mac.world.store.journalPlacement(cloudApex.conversation)!.thread, cloudKey)
+    assert.ok(!("refused" in (await mac.world.agents.send(cloudApex.caller, { to: "apex:Ops", text: "Deploy it.", clientKey: "ops-on" }))))
+    assert.deepEqual(ApexMailSchema.parse(JSON.parse(posted.at(-1)!)).bound, cloudKey, "a key-bound tree's mail carries its binding")
     // Its turn over, the person's Apex is the person's own again.
     release?.()
     await until("the answering turn ends", () => !mac.world.live.held(own.conversation)?.requests.some((request) => request.status === "dispatching"))
     const after = await mac.world.agents.start(own.caller, { brief: { objective: "Fix it." }, harness: "codex", name: "after", clientKey: "after", cwd: mac.world.root, place: "device:Spare" })
     assert.ok(!("refused" in after), JSON.stringify(after))
+    const before = posted.length
+    assert.ok(!("refused" in (await mac.world.agents.send(own.caller, { to: "apex:Ops", text: "Deploy it.", clientKey: "ops-own" }))))
+    assert.equal(posted.length, before + 1)
+    assert.ok(!("bound" in JSON.parse(posted.at(-1)!)), "the person's own mail carries no binding, so an older account never refuses it")
     // A new Apex the run makes is bound before it runs; Fins it lets go keep the binding as Threads of their own.
     const made = await mac.world.apexes.act(runApex.caller, { action: "create", name: "Helper", clientKey: "create" })
     assert.ok("outcome" in made && made.outcome === "created", JSON.stringify(made))

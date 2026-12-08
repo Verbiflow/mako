@@ -9389,7 +9389,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     return held ?? { bound: claimed }
   }
 
-  /** Why this device takes no Fin of `bound`'s tree, as a clause; undefined where it does, or where this host isn't a device. */
   /**
    * Why work an API run's tree hands to another Thread on this device doesn't go: the key doesn't name this device, or
    * it doesn't accept API runs now. Undefined where it goes.
@@ -9399,6 +9398,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     return here && `${name} runs on this device, and ${here}.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""}`
   }
 
+  /** Why this device takes no Fin of `bound`'s tree, as a clause; undefined where it does, or where this host isn't a device. */
   private async apiRunRefusedHere(bound: ApiRunBound): Promise<string | undefined> {
     if (!this.deps.apiRunHere) return undefined
     const here = await this.deps.apiRunHere().catch(() => undefined)
