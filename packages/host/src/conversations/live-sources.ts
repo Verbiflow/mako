@@ -35,6 +35,8 @@ const MERGE_ATTEMPTS = 3
 
 /** `settleBases` lets the host breathe this long between journals, and checks this often whether work it waits on finished. */
 const SETTLE_PAUSE_MS = 2_000
+/** How long a sweep waits for a journal it let go to finish closing before it stamps it: past that, it reads it again. */
+const CLOSE_SETTLE_WAIT_MS = 2_000
 /** How long after a window last read a conversation `settleBases` reads none in: what the person opens goes first. */
 const PERSON_QUIET_MS = 10_000
 /**
@@ -112,6 +114,8 @@ export class LiveSources {
   private readonly settledAt = new Map<string, { journal: string; session?: { source: BaseSource; stamp: string } }>()
   /** Open journals whose close `remember` waits for, to stamp them by their files then. */
   private readonly watchedClose = new WeakSet<LiveJournal>()
+  /** By conversation, the close of a journal a sweep remembered, until it settled: the next sweep stamps after it. */
+  private readonly closing = new Map<string, Promise<void>>()
   private settling: Promise<SettledBases> | undefined
   /** Windows' reads of conversations under way (`windowSnapshot`), and when one last began or ended. */
   private personReads = 0
@@ -656,20 +660,25 @@ export class LiveSources {
    * window had it, or work came), stamps as what it has written; once it closes having written nothing more, the
    * stamp becomes its files' as its close left them. Kept as the open stamp, the next sweep found it changed and read
    * it in again with nothing new (gate 24 on Linux, 2026-12-08). Written to, or opened again before its close tidied
-   * its file, it is read again.
+   * its file, it is read again. One let go whose close waits on its paged entries (`closing`) is stamped by its files
+   * before that close's checkpoint touches them, so it too is stamped again once the close settled: stamped only then,
+   * the next sweep read it in again with nothing new (gate 24, 2026-12-08, again).
    */
-  private remember(id: string, settled: { journal: string; session?: { source: BaseSource; stamp: string } }): void {
+  private remember(id: string, settled: { journal: string; session?: { source: BaseSource; stamp: string } }, closing?: LiveJournal): void {
     this.settledAt.set(id, settled)
-    const open = this.access.resident(id)?.journal
+    const journal = this.access.resident(id)?.journal ?? closing
     // Watched once per opening, however many sweeps remember it meanwhile.
-    if (!open || this.watchedClose.has(open)) return
-    this.watchedClose.add(open)
-    void open.closedAndReleased().then(() => {
+    if (!journal || this.watchedClose.has(journal)) return
+    this.watchedClose.add(journal)
+    const watched = journal.closedAndReleased().then(() => {
       const now = this.settledAt.get(id)
-      if (!now?.journal.startsWith("open:")) return
-      if (open.tidyingCancelled || `open:${open.writeStamp()}` !== now.journal) this.settledAt.delete(id)
+      if (now?.journal !== settled.journal) return
+      if (journal.tidyingCancelled || (now.journal.startsWith("open:") && `open:${journal.writeStamp()}` !== now.journal)) this.settledAt.delete(id)
       else this.settledAt.set(id, { ...now, journal: this.journalStamp(id) })
+    }).finally(() => {
+      if (this.closing.get(id) === watched) this.closing.delete(id)
     })
+    this.closing.set(id, watched)
   }
 
   private async settleNow(pauseMs: number, waitMs: number): Promise<SettledBases> {
@@ -685,6 +694,9 @@ export class LiveSources {
         until = performance.now() + SLICE_MS
       }
       try {
+        // A journal let go whose close hasn't settled yet is stamped once it has, as `remember` restamps it then.
+        const closing = this.closing.get(id)
+        if (closing && !this.access.resident(id)) await Promise.race([closing, new Promise((resolve) => setTimeout(resolve, CLOSE_SETTLE_WAIT_MS))])
         const stamp = this.journalStamp(id)
         const settled = this.settledAt.get(id)
         if (settled?.journal === stamp && (!settled.session || this.sessionStamp(settled.session.source) === settled.session.stamp)) continue
@@ -754,6 +766,7 @@ export class LiveSources {
         hostWarn("live", "a journal's history stays in it", { conversation: id, error: keptBecause })
       }
       let unchanged = true
+      let closing: LiveJournal | undefined
       if (!loaded) {
         if (!this.access.release(id)) hostLog("live", "a journal the sweep opened stays open; it compacts when it is let go", { conversation: id })
         else if (!resident.journal.pagedCount()) {
@@ -762,13 +775,13 @@ export class LiveSources {
           // may still be held by this frame, so those keep their existing deferred-close behavior.
           await resident.journal.released()
           unchanged = !resident.journal.tidyingCancelled
-        }
+        } else closing = resident.journal
       }
       const settled: SettledBases["journals"][number] = { id, bytes, ms: Math.round(performance.now() - began) }
       if (keptBecause) settled.keptBecause = keptBecause
       if (!unchanged) this.settledAt.delete(id)
-      else if (keptBecause && ownReason) this.remember(id, { journal: this.journalStamp(id) })
-      else if (keptBecause && sessionReason && sessionBefore) this.remember(id, { journal: this.journalStamp(id), session: sessionBefore })
+      else if (keptBecause && ownReason) this.remember(id, { journal: this.journalStamp(id) }, closing)
+      else if (keptBecause && sessionReason && sessionBefore) this.remember(id, { journal: this.journalStamp(id), session: sessionBefore }, closing)
       journals.push(settled)
       if (pauseMs && index < copies.length - 1) await new Promise((resolve) => setTimeout(resolve, pauseMs))
     }
