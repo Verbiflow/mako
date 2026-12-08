@@ -198,6 +198,9 @@ const ALLOWED: readonly string[] = [
   "mako:apex-mail",
   // An Apex in the cloud's operation on a Fin it placed here, which the account alone relays (`APEX_FIN_CALL_OP`).
   "mako:apex-fin-call",
+  // A cloud Apex's start of a Fin on this cloud machine, and its operations on it, which the account alone relays
+  // (`APEX_CLOUD_FIN_CALL_OP`); a device refuses it.
+  "mako:apex-cloud-fin-call",
   "mako:agents-cancel",
   "mako:agents-start",
   "mako:agents-list",
@@ -305,6 +308,9 @@ export const GATEWAY_RUNTIME = "gateway:"
 export const GATEWAY_RUNTIME_ALLOWED: ReadonlySet<string> = new Set([
   "mako:live-state", "mako:move-depart", "mako:move-stay", "mako:move-stage", "mako:move-arrive", "mako:move-ready", "mako:move-follow",
   "mako:agents-notice", "mako:apex-mail", "mako:apex-fin-call",
+  // A cloud Apex's start of a Fin on a cloud machine, relayed by the account: refused unless this host is a cloud
+  // machine, which hears a runtime's call from the account alone (`Agents.relayedCloud`).
+  "mako:apex-cloud-fin-call",
   // A cloud Thread's control operation on this device, relayed by the account for that Thread
   // (`@mako/protocol/device-control`): the handler takes it only as the account's own call (`accountCall`), under this
   // device's switch, and acts only for a Thread at full access.

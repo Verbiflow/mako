@@ -89,10 +89,11 @@ export type PlacedRules = z.infer<typeof PlacedRulesSchema>
 
 /**
  * A Fin's Apex on another device, on the Fin's own edge: the device whose runtime its notices go to, the Apex's
- * conversation there, and the Apex's access as it started the Fin, which bounds what it answers for it.
+ * conversation there, and the Apex's access as it started the Fin, which bounds what it answers for it. An Apex in the
+ * cloud that started it there is its cloud Thread (`t-…`), as the account said, and its notices go through the account.
  */
 export const RemoteParentSchema = z.lazy(() => z.object({
-  device: z.string().uuid(),
+  device: z.union([z.string().uuid(), z.string().regex(/^t-[0-9a-f]{16}$/)]),
   conversation: z.string().min(1).max(512).optional(),
   access: z.enum(ACCESS_TIER_NAMES),
   /** The newest of its Apex's messages that reached it, by the count its Apex's device keeps of them (`Placed.epoch`). */
@@ -1504,6 +1505,20 @@ export interface ApexFinRelayed {
   channel: "mako:agents-list" | "mako:agents-read" | "mako:agents-send" | "mako:agents-answer" | "mako:agents-stop"
   /** `auth`: the grant, runner certificate and signed request this device checks it by (`@mako/protocol/device-trust`). */
   caller: ApexCaller
+  input: Record<string, JsonValue>
+}
+
+/**
+ * `mako:apex-cloud-fin-call`: a cloud Apex's call on a Fin it placed on this cloud machine, or the start or cancel of
+ * one, relayed by the account (`@mako/protocol/apex-cloud`'s `ApexCloudFinCallSchema`, read again there): the Fin's
+ * cloud Thread, the operation, the Apex as its caller (its `device` the cloud Thread it runs in, as the account says),
+ * and the call's input. `child` names the Fin of a list, a read, a message, an answer or a stop.
+ */
+export interface ApexCloudFinRelayed {
+  cloud: string
+  child?: string
+  channel: "mako:agents-capabilities" | "mako:agents-place" | "mako:agents-cancel" | ApexFinRelayed["channel"]
+  caller?: ApexCaller
   input: Record<string, JsonValue>
 }
 

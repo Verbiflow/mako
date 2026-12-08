@@ -61,6 +61,7 @@ export const HOST_CHANNELS = [
   "mako:apex-belongs",
   "mako:apex-belongs-dismiss",
   "mako:apex-between",
+  "mako:apex-cloud-fin-call",
   "mako:apex-create",
   "mako:apex-demote",
   "mako:apex-describe-dismiss",

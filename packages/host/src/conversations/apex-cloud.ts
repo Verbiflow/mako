@@ -1,7 +1,8 @@
-import { AccountApexesAnswerSchema, ApexFinCallAnswerSchema, ApexFinCallSchema, apexFinCallDigest, machineApexesPath, machineFinCallPath, machineTreeEdgesPath } from "@mako/protocol/apex-cloud"
+import { AccountApexesAnswerSchema, ApexCloudFinCallSchema, ApexFinCallAnswerSchema, ApexFinCallSchema, apexFinCallDigest, machineApexesPath, machineCloudFinCallPath, machineFinCallPath, machineTreeEdgesPath, type ApexFinCallAnswer } from "@mako/protocol/apex-cloud"
 import { LandLeaseAnswerSchema, machineLandLeasePath } from "@mako/protocol/land-lease"
 import type { LandAccount } from "../git/index.js"
 import { TreeEdgeAnswerSchema, type TreeEdgeAnswer } from "@mako/protocol/tree-notices"
+import type { Json } from "@mako/protocol"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog } from "../base/host-log.js"
@@ -117,10 +118,12 @@ export class MachinePeers {
 }
 
 /**
- * A cloud machine's `PlaceLink`: it has no device and starts no Fin on one (no device is listed, and it isn't one; its cloud Fins go through `MachineCloudFins`),
+ * A cloud machine's `PlaceLink`: it has no device and starts no Fin on one (no device is listed, and it isn't one),
  * and each operation of its Apex on a Fin it placed on a device goes to the account, which relays it to that device's
- * host (`machineFinCallPath`). The answer is the Fin's host's own; why one didn't come is thrown as a call to another
- * place throws (`awayRefusal` reads it): not connected, its Mako too old, or lost.
+ * host (`machineFinCallPath`). A Fin it starts in the cloud (reserved and made through `MachineCloudFins`) is placed on
+ * its own cloud machine the same way, and asked of there (`machineCloudFinCallPath`): what it offers, the start, a start
+ * called off, and then the same operations. The answer is the Fin's host's own; why one didn't come is thrown as a call
+ * to another place throws (`awayRefusal` reads it): not connected, its Mako too old, or lost.
  */
 export function machinePlaceLink(link: () => NoticeLink | null, fetching: typeof fetch = fetch, runner?: RunnerSigner): PlaceLink {
   return {
@@ -128,6 +131,7 @@ export function machinePlaceLink(link: () => NoticeLink | null, fetching: typeof
     self: async () => undefined,
     devices: async () => [],
     call: async (target, channel, args, how) => {
+      if (target.kind === "cloud") return cloudCall(link, fetching, target.thread, channel, args, how?.child)
       const [caller, input] = args
       // From the cloud the account relays a list, a read, a message, an answer or a stop of a Fin on a device; anything
       // else is said as what to do instead.
@@ -142,18 +146,45 @@ export function machinePlaceLink(link: () => NoticeLink | null, fetching: typeof
       const called = await callAccount(link, machineFinCallPath, "POST", JSON.stringify(call), fetching)
       if ("failed" in called) throw new RuntimeDisconnectedError(true, undefined, `Mako's cloud didn't answer (${called.failed}).`)
       if (called.status === 404) throw new Error(`Mako's cloud doesn't relay an Apex's calls from the cloud to its Fins on devices yet, so this can't reach ${target.name}. Its reports still reach you here.`)
-      const answer = called.status === 200 ? readAnswer(ApexFinCallAnswerSchema, called.text) : undefined
-      if (!answer) throw new RuntimeDisconnectedError(true, undefined, `Mako's cloud answered ${called.status}.`)
-      if (answer.ok) return answer.value
-      switch (answer.reason) {
-        case "offline": throw new OwnerUnavailableError(false)
-        case "lost": throw new RuntimeDisconnectedError(true)
-        case "unsupported": throw new Error("This host has no such call")
-        case "forbidden": return { refused: "access", why: `The account relays an Apex's calls only for the Fins on record under it, and has no record of this one on ${target.name}.` }
-        default: throw new Error(answer.why ?? `the account refused it (${answer.reason})`)
-      }
+      return relayedValue(called, `The account relays an Apex's calls only for the Fins on record under it, and has no record of this one on ${target.name}.`)
     },
   }
+}
+
+/** The relayed call's answer, as a call to another place answers or throws (`awayRefusal` reads it). */
+function relayedValue(called: { status: number; text: string }, forbidden: string): Json | undefined {
+  const answer: ApexFinCallAnswer | undefined = called.status === 200 ? readAnswer(ApexFinCallAnswerSchema, called.text) : undefined
+  if (!answer) throw new RuntimeDisconnectedError(true, undefined, `Mako's cloud answered ${called.status}.`)
+  if (answer.ok) return answer.value
+  switch (answer.reason) {
+    case "offline": throw new OwnerUnavailableError(false)
+    case "lost": throw new RuntimeDisconnectedError(true)
+    case "unsupported": throw new Error("This host has no such call")
+    case "forbidden": return { refused: "access", why: forbidden }
+    default: throw new Error(answer.why ?? `the account refused it (${answer.reason})`)
+  }
+}
+
+/** A start's or a cancel's lead, as its input names it. */
+const ParentNamedSchema = z.lazy(() => z.object({ parent: z.object({ thread: z.string(), session: z.string(), conversation: z.string().optional(), access: z.string() }) }))
+
+/**
+ * A call of this machine's Apex on a Fin it started in the cloud, to that Fin's machine through the account. What it
+ * offers names no caller; a start and a cancel name their lead (`parent`) as theirs; the rest name the Apex and the Fin.
+ */
+async function cloudCall(link: () => NoticeLink | null, fetching: typeof fetch, cloud: string, channel: string, args: readonly unknown[], child: string | undefined): Promise<Json | undefined> {
+  const unrelayed = `From the cloud, a Fin in the cloud can be started, listed, read, messaged, answered or stopped (not ${channel}).`
+  const [first, second] = args
+  // A start's and a cancel's caller is its lead, as its `parent` names it; the account says where it runs.
+  const lead = ParentNamedSchema.safeParse(first).data?.parent
+  const caller = channel === "mako:agents-capabilities" ? undefined : channel === "mako:agents-place" || channel === "mako:agents-cancel" ? lead && { kind: "apex", device: "", thread: lead.thread, session: lead.session, ...(lead.conversation && { conversation: lead.conversation }), access: lead.access } : first
+  const input = channel === "mako:agents-capabilities" ? {} : channel === "mako:agents-place" || channel === "mako:agents-cancel" ? first : second
+  const call = ApexCloudFinCallSchema.safeParse({ cloud, ...(child !== undefined && { child }), channel, ...(caller !== undefined && { caller }), input }).data
+  if (!call) throw new Error(unrelayed)
+  const called = await callAccount(link, machineCloudFinCallPath, "POST", JSON.stringify(call), fetching)
+  if ("failed" in called) throw new RuntimeDisconnectedError(true, undefined, `Mako's cloud didn't answer (${called.failed}).`)
+  if (called.status === 404) throw new Error("Mako's cloud doesn't relay an Apex's calls from the cloud to its Fins in the cloud yet.")
+  return relayedValue(called, "The account relays an Apex's calls only for the Fins its machine started in the cloud.")
 }
 
 /**

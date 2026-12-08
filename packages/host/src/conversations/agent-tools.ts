@@ -4,7 +4,7 @@ import type { Json } from "@mako/protocol"
 import { accountCall, GATEWAY_CLIENT, hostClient, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import { toolMeta } from "../contracts/mcp-reach.js"
-import type { AgentCaller, AgentRefused, AgentsCancelInput, AgentsNoticeCall, AgentsPlaceInput, ApexFinRelayed, ApexMailAcked, ApexMailCall } from "../contracts/agents.js"
+import type { AgentCaller, AgentRefused, AgentsCancelInput, AgentsNoticeCall, AgentsPlaceInput, ApexFinRelayed, ApexCloudFinRelayed, ApexMailAcked, ApexMailCall } from "../contracts/agents.js"
 import {
   AGENT_TOOLS,
   ROLE_HIDES,
@@ -93,6 +93,7 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
     machineAsPerson(caller) ? { refused: "not-yours", why: NOT_THE_PERSON } : (await agents()?.turnWait?.(caller, input)) ?? { refused: "unavailable", why: "This host keeps no waits." })
   // An Apex in the cloud's operation on a Fin it placed here: only the account relays one, so who's calling is read the same way.
   methods.handle("mako:apex-fin-call", (call: ApexFinRelayed) => agents()?.relayed(call, accountCall()) ?? UNAVAILABLE)
+  methods.handle("mako:apex-cloud-fin-call", (call: ApexCloudFinRelayed) => agents()?.relayedCloud(call, accountCall()) ?? UNAVAILABLE)
 }
 
 /**

@@ -18,6 +18,13 @@ import { PROTOCOL_VERSION } from "./version.js"
  *   and the account has a record of that Fin, on that device, under that Apex (`TreeEdge`). Anything else is
  *   `forbidden`. It then sends the call to that device's host as one host call (`APEX_FIN_CALL_OP`), under its own actor
  *   for the Apex's Thread, which no device's connection can name, and answers with the host's answer.
+ * - **Its Fins in the cloud.** A Fin the machine reserved and started in the cloud (`machineCloudFinsPath`) runs on a
+ *   cloud Thread's machine of its own, which the machine places it on, and then asks of, through the account
+ *   (`machineCloudFinCallPath`, `ApexCloudFinCall`): what it offers, the start, a start called off, and then the same
+ *   list, read, message, answer and stop. The account holds it to a Fin this machine reserved, and to its caller's
+ *   Session running here, says where the caller is (its cloud Thread, in the caller and in a start's or a cancel's
+ *   `parent`), and sends it as one host call to that Fin's machine (`APEX_CLOUD_FIN_CALL_OP`), under its own actor for
+ *   the Apex's Thread, which a cloud machine hears from the account alone.
  * - **Their records.** The machine ends and keeps its Apex's records of Fins (`machineTreeEdgesPath`), as the device
  *   that owned the Session did, on the same rule: only the owner of a record's Apex's Session asks (`decideTreeEdge`).
  *
@@ -185,3 +192,62 @@ export function apexFinCallReply(reply: Reply | undefined): ApexFinCallAnswer {
   if (type === "forbidden") return { ok: false, reason: "forbidden", why }
   return { ok: false, reason: "failed", why }
 }
+
+/** Where a cloud machine's host posts its Apex's operation on a Fin it placed in the cloud (`ApexCloudFinCall`). */
+export function machineCloudFinCallPath(machine: string): string {
+  return `/v1/machines/${encodeURIComponent(machine)}/cloud-fins/call`
+}
+
+/**
+ * The operations a cloud Apex asks of a Fin's machine in the cloud: what it offers and the start itself (placed as a
+ * device's Apex places one), a start called off, and then what it asks of a Fin on a device.
+ */
+export const APEX_CLOUD_FIN_CHANNELS = ["mako:agents-capabilities", "mako:agents-place", "mako:agents-cancel", ...APEX_FIN_CHANNELS] as const
+export const ApexCloudFinChannelSchema = z.enum(APEX_CLOUD_FIN_CHANNELS)
+export type ApexCloudFinChannel = z.infer<typeof ApexCloudFinChannelSchema>
+
+/** The most of a cloud call's JSON text: a start carries its brief, its rules and its committed source's manifest. */
+export const APEX_CLOUD_FIN_CALL_BYTES = 1024 * 1024
+
+/** A cloud Thread's ID, as the account names one (`t-` and 16 hex digits). */
+export const CloudThreadIdSchema = z.string().regex(/^t-[0-9a-f]{16}$/)
+
+/**
+ * One operation of a cloud Apex on a Fin in the cloud: the Fin's cloud Thread (`cloud`), the host call, the Apex as its
+ * caller (none for a look at what the machine offers), and the call's input. `child`, the Fin's Thread there, names the Fin a list, read, message, answer or stop is
+ * about, as `ApexFinCall`'s does; what it offers, a start and a cancel name none (a start's and a cancel's `parent` is
+ * the caller). The caller's `device`, and a start's or a cancel's `parent.device`, are the account's to say.
+ */
+export const ApexCloudFinCallSchema = z.lazy(() => z.object({
+  cloud: CloudThreadIdSchema,
+  child: z.uuid().optional(),
+  channel: ApexCloudFinChannelSchema,
+  caller: z.looseObject({ kind: z.literal("apex"), thread: z.uuid(), session: z.uuid() }).optional(),
+  input: z.record(z.string(), z.json()),
+}).strict()
+  .refine((call) => (call.child !== undefined) === APEX_FIN_CHANNELS.some((each) => each === call.channel), { message: "child names the Fin a list, read, message, answer or stop is about, and only those" })
+  .refine((call) => (call.caller === undefined) === (call.channel === "mako:agents-capabilities"), { message: "every call but a look at what the machine offers names its caller" }))
+export type ApexCloudFinCall = z.infer<typeof ApexCloudFinCallSchema>
+
+/** Whether a cloud call's JSON text fits the most one is. */
+export function apexCloudFinCallFits(json: string): boolean {
+  return new TextEncoder().encode(json).byteLength <= APEX_CLOUD_FIN_CALL_BYTES
+}
+
+/** A start's or a cancel's `parent`, as an object whatever else it holds. */
+const ParentObjectSchema = z.lazy(() => z.looseObject({}))
+
+/**
+ * A cloud call as the Fin's machine hears it: the caller's device, and a start's or a cancel's `parent.device`, are the
+ * cloud Thread the account says the Apex runs in; a start or a cancel whose `parent` isn't the caller's Thread and
+ * Session is the account's to refuse before this.
+ */
+export function apexCloudFinCallStamped(call: ApexCloudFinCall, cloudThread: string): ApexCloudFinCall {
+  const parent = ParentObjectSchema.safeParse(call.input.parent).data
+  const stamped = parent ? { ...call.input, parent: { ...parent, device: cloudThread } } : call.input
+  return { ...call, ...(call.caller && { caller: { ...call.caller, device: cloudThread } }), input: call.channel === "mako:agents-place" || call.channel === "mako:agents-cancel" ? stamped : call.input }
+}
+
+/** The host call a relayed cloud operation is delivered as: `mako:apex-cloud-fin-call`, its one argument the call. */
+export const APEX_CLOUD_FIN_CALL_OP = "host.apex-cloud-fin-call"
+
