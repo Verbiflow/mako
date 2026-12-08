@@ -66,6 +66,8 @@ export interface ViewerDocument {
   loading: boolean
   error?: string
   line?: number
+  /** What a page's link asked of it (`?model=chair.json`): the tab shows the page with it, as the transcript did. */
+  query?: string
   pinned: boolean
   renderMode: ViewerRenderMode
 }
@@ -323,7 +325,8 @@ export const viewer = {
     line?: number,
     threadPath?: string,
     liveId?: string,
-    anchor?: string
+    anchor?: string,
+    query?: string
   ) {
     if (!hasBridge()) return
     const document = placeDocument(
@@ -341,6 +344,7 @@ export const viewer = {
             : true,
         error: undefined,
         line,
+        ...(query && { query }),
         pinned: previous?.pinned ?? false,
         renderMode:
           previous?.renderMode ?? (hasRichPreview(path) ? "preview" : "source"),
@@ -349,7 +353,8 @@ export const viewer = {
         candidate.kind === "file" &&
         candidate.path === path &&
         candidate.threadPath === threadPath &&
-        candidate.liveId === liveId
+        candidate.liveId === liveId &&
+        candidate.query === query
     )
     const mine = beginRequest(document.id)
     // Live from here: the active writer lands without a manual reopen.
@@ -389,7 +394,7 @@ export const viewer = {
   retry(id: string) {
     const document = viewerStore.get().documents[id]
     if (!document) return
-    if (document.kind === "file") return void viewer.open(document.path, document.line, document.threadPath, document.liveId)
+    if (document.kind === "file") return void viewer.open(document.path, document.line, document.threadPath, document.liveId, undefined, document.query)
     if (document.kind === "transcript") {
       updateDocument(id, { loading: true, error: undefined })
       return void viewer.readTranscript(id)

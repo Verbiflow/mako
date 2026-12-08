@@ -23,6 +23,7 @@ import { atSize, capturedPage, navigate } from "./lib/test-window.mjs"
  * - Nothing outside the project is served: a link beside the page to a folder outside it is refused.
  * - The frame's right edge is the page's own dark, not white, with the window's scrollbars drawn as a Mac set to always
  *   show them draws them.
+ * - Open in a tab shows the same page, with its link's query, loading what it did inline.
  *
  * Screenshots, light and dark, go to `MAKO_PAGE_ASSETS_SHOTS` (default: the scratch folder, which a pass removes).
  */
@@ -254,7 +255,25 @@ async function check() {
     for (let at = 0; at < bitmap.length; at += 4) brightest = Math.max(brightest, bitmap[at], bitmap[at + 1], bitmap[at + 2])
     assert.ok(brightest < 96, `${what}: the frame's right edge is the page's dark, not a light strip (brightest ${brightest})`)
     if (route === "desk") await writeFile(join(shots, `${theme}-page-assets.png`), (await capturedPage(contents)).toPNG())
+
+    // Open in a tab shows the same page, asked the same thing, and it loads all it did inline.
+    await evaluate(`document.querySelector('[data-inline-page] button[aria-label="Open viewer.html in a tab"]').click()`)
+    const tab = `[data-html-frame]:not([data-inline-page] [data-html-frame]) iframe`
+    await until(`document.querySelector(${JSON.stringify(tab)}) !== null`, `${what}: the page opens in a tab`)
+    const opened = new URL(await evaluate(`document.querySelector(${JSON.stringify(tab)}).src`))
+    assert.ok(opened.search.startsWith(query), `${what}: the tab's page is asked what its link asked: ${opened.href}`)
+    const loaded = async () => {
+      const frames = contents.mainFrame.framesInSubtree.filter((frame) => frame !== contents.mainFrame)
+      const all = await Promise.all(frames.map((frame) => frame.executeJavaScript("window.__pageAssets ?? null").catch(() => null)))
+      return all.some((results) => results?.done && results.query && results.fetch && results.module && results.wasm)
+    }
+    const deadline = Date.now() + 30_000
+    while (!(await loaded())) {
+      if (Date.now() > deadline) throw new Error(`${what}: the tab's page didn't load everything`)
+      await new Promise((done) => setTimeout(done, 100))
+    }
+    if (route === "desk" && theme === "dark") await writeFile(join(shots, "dark-page-assets-tab.png"), (await capturedPage(contents)).toPNG())
   }
   server.close()
-  console.log(`Page assets: a page linked with a query loads its JSON, model, modules (one through a link into its project), picture and WebAssembly inline, through a window and through the gateway, with WebGPU there, nothing outside its project, and no light strip at its edge (shots in ${shots})`)
+  console.log(`Page assets: a page linked with a query loads its JSON, model, modules (one through a link into its project), picture and WebAssembly inline, through a window and through the gateway, with WebGPU there, nothing outside its project, no light strip at its edge, and the same page in a tab (shots in ${shots})`)
 }

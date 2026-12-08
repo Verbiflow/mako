@@ -429,6 +429,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
                 file={document.file}
                 line={document.line}
                 mode={document.renderMode}
+                query={document.query}
                 commentPath={document.kind === "file" ? document.path : undefined}
               />
             </Suspense>

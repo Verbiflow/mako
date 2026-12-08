@@ -3788,7 +3788,7 @@ CORS, so `mako-file` and the desk's scheme stay closed to them (a page that
 could reach `mako-file://workspace//…` reads any file) and `mako-page` serves
 signed URLs alone. The web client loads it from the gateway's `/file/asset/…`
 the same way. A link's query (`viewer.html?model=chair.json`) is the page's:
-the page is read without it and shown with it, inline and full screen
+the page is read without it and shown with it, inline, full screen and in a tab
 (`pageLink`). WebGPU is there for a page that asks; its frame grants no
 permissions beyond scripts, forms and popups. `test:page-assets-ui` holds it.
 An action of the control SDK may say what it does for the person: `{say}` on
