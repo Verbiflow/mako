@@ -179,10 +179,11 @@ test("two turns that end before the first one's copy runs (a Fin's, then the rep
 
 test("a cloud machine asks for its own Thread by its credential, and names only the Fins it runs, whose answer names them as the account does", async () => {
   const asked: string[] = []
-  const fetching = (async (url: URL) => {
+  const fetching: typeof fetch = async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input)
     asked.push(`${url.pathname}${url.search}`)
     return new Response(JSON.stringify({ thread: url.searchParams.get("thread") ?? "t-account-name", keep: true, by: "api", used: { bytes: 0, files: 0 } }))
-  }) as typeof fetch
+  }
   const own = (thread: string) => thread === "t-local-root"
   const account = machineArtifactAccount(() => ({ gatewayUrl: "http://gateway.test", machine: "m-1", credential: "c" }), own, fetching)()!
   assert.equal((await account.keep("t-local-root", undefined)).thread, "t-account-name", "its own Thread, as the account names it")
