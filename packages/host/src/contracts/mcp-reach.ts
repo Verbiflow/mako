@@ -1,6 +1,7 @@
 import type {
   McpProvider,
   McpRegistrySnapshot,
+  McpServerDefinition,
   McpServerRecord,
   McpTransport,
 } from "./mcp-skills-integrations.js"
@@ -10,6 +11,22 @@ import type { HarnessProfile } from "./providers-acp.js"
 export const MAKO_COMPUTER_SERVER = "mako-computer"
 /** The per-conversation server for the Thread's worktree, app and recipe. */
 export const MAKO_THREAD_SERVER = "mako"
+/**
+ * Mako's remote server for agents outside Mako (Claude Code, Cursor, Codex, ChatGPT and others), which start and
+ * follow runs in Mako from there. Inside a Thread, `agents_start` on `mako` does that, so no launch is handed it.
+ */
+export const MAKO_EXTERNAL_SERVER = "mako-external"
+/** Where `MAKO_EXTERNAL_SERVER` is served: a server at this address is it, whatever the person named it. */
+const MAKO_EXTERNAL_URL = /^https:\/\/api\.runmako\.co\/mcp\/?(?:[?#].*)?$/i
+
+/**
+ * Whether a server is Mako's own remote one for outside agents (`MAKO_EXTERNAL_SERVER`), by its name or its address.
+ * A person who added it to a harness's config, so that harness can start Mako runs outside Mako, never has it copied
+ * into a Thread: an agent there would start a second, unrelated run instead of a Fin it leads.
+ */
+export function isMakoExternal(server: Pick<McpServerDefinition, "name" | "url">): boolean {
+  return server.name === MAKO_EXTERNAL_SERVER || (server.url !== undefined && MAKO_EXTERNAL_URL.test(server.url.trim()))
+}
 /** The query parameter of the `mako` server's URL that, as `0`, serves it without instructions (`withoutInstructions`). */
 export const INSTRUCTIONS_PARAM = "instructions"
 
@@ -129,7 +146,8 @@ export function projectedMcpServers(
       enabledSomewhere(server) &&
       transports.includes(server.transport) &&
       !own.has(server.name) &&
-      !servedThroughMako(server)
+      !servedThroughMako(server) &&
+      !isMakoExternal(server)
     )
   })
 }
@@ -149,6 +167,6 @@ export function reachableMcpServers(
     (server) =>
       (server.availability !== "unavailable" && ownServerEnabled(server, provider)) ||
       projected.has(server.name) ||
-      (servedThroughMako(server) && enabledSomewhere(server) && !server.missing?.length)
+      (servedThroughMako(server) && enabledSomewhere(server) && !server.missing?.length && !isMakoExternal(server))
   )
 }

@@ -45,7 +45,7 @@ import {
 } from "../contracts/automations.js"
 import { ForwardedOutcomeSchema, PROPOSAL_TTL_MS, type ForwardedOutcome, type ProposalChange } from "../contracts/config-proposals.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
-import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type CloudRun, type CloudRunStart } from "@mako/protocol/automations-cloud"
+import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type CloudRun, type CloudRunStart, type CloudRunStarted } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
 import type { AutomationStore } from "./automation-store.js"
@@ -183,7 +183,7 @@ export interface AutomationsDeps {
    * Starts a cloud run on this host (a cloud Thread's), asked by the account: harness, rule, model, reasoning and mode
    * settled as a run here settles them, and refused, saying why, where they can't be (`mako:automations-cloud-start`).
    */
-  cloudStart?(launch: CloudRunStart): Promise<{ harness: string; modeId: string }>
+  cloudStart?(launch: CloudRunStart): Promise<CloudRunStarted>
   /** The account's webhooks (`AutomationCloud.hook`), once this Mac is signed in to one with the cloud. */
   hooks?(): { hook(name: string, provider?: AutomationHook["provider"], rotate?: boolean, secret?: string): Promise<AutomationHook> } | undefined
   now?(): number
@@ -1169,7 +1169,7 @@ export class Automations {
   }
 
   /** A cloud run's start, asked by the account of this cloud Thread's host (`AutomationsDeps.cloudStart`). */
-  async cloudStart(launch: JsonValue): Promise<{ harness: string; modeId: string }> {
+  async cloudStart(launch: JsonValue): Promise<CloudRunStarted> {
     const start = this.#deps.cloudStart
     if (!start) throw new Error("This host doesn't start cloud runs.")
     const asked = CloudRunStartSchema.safeParse(launch)

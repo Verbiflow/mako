@@ -86,7 +86,10 @@ requests; `GitTab` names what it needs of the tab Workspaces holds, and its
 utility language models load through `git/heavy.ts`. `tools/` is what agents
 and people call besides the harness's own tools: every harness's MCP servers,
 skills, hooks and commands, copied between harnesses, the plugins, and the
-`mako` and `mako-computer` servers each agent is handed. Each harness declares
+`mako` and `mako-computer` servers each agent is handed. `mako-external`, the
+remote server agents outside Mako start runs with, is never copied into a
+launch, by its name or its address (`isMakoExternal`): inside a Thread,
+`agents_start` does that. Each harness declares
 where it keeps its MCP servers and skills in the shapes `tools/` names
 (`ProviderMcpSource`, `ProviderSkillSource`); `ToolHarnesses` is what Tools
 reads of them, and `openTools` builds the registries from it. `usage/` is what

@@ -6,6 +6,7 @@ import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdi
 import { errorMessage } from "../base/error-message.js"
 import { heavy } from "../base/heavy-packages.js"
 import { hostLog } from "../base/host-log.js"
+import { isMakoExternal } from "../contracts/mcp-reach.js"
 import type { McpListServer } from "../contracts/mcp-skills-integrations.js"
 import { throughMako, type McpList } from "./mcp-list.js"
 import type { McpOAuth } from "./mcp-oauth.js"
@@ -67,7 +68,9 @@ export class McpProxy {
   open(grant: string, conversationId: string): string[] {
     // A Thread's own servers all go through here, with values or without: none is projected into a harness's config.
     const own = this.#deps.threadList?.(conversationId)
+    // Mako's remote server for outside agents never reaches a Thread, under any name (`isMakoExternal`).
     const served = [...(own?.now().filter((server) => server.enabled).map((server) => ({ server, list: own })) ?? []), ...this.#deps.list.served(this.#deps.cwd(conversationId)).map((server) => ({ server, list: this.#deps.list }))]
+      .filter(({ server }) => !isMakoExternal({ name: server.name, url: server.transport === "stdio" ? undefined : server.url }))
     for (const { server, list } of served) if (server.transport === "stdio") void this.#start(grant, conversationId, server, list).catch(() => undefined)
     return [...new Set(served.map(({ server }) => server.name))]
   }

@@ -62,7 +62,8 @@
     "./direct-routes": "./dist/direct-routes.js",
     "./wake": "./dist/wake.js",
     "./wake-facts": "./dist/wake-facts.js",
-    "./connection-token": "./dist/connection-token.js"
+    "./connection-token": "./dist/connection-token.js",
+    "./public-api": "./dist/public-api.js"
   },
   "files": [
     "dist"
