@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { PROPOSAL_FIELDS } from "./config-proposals.js"
-import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "./mcp-reach.js"
+import { MAKO_COMPUTER_SERVER, MAKO_EXTERNAL_SERVER, MAKO_THREAD_SERVER } from "./mcp-reach.js"
 import type { McpListServer } from "./mcp-skills-integrations.js"
 
 /**
@@ -13,7 +13,7 @@ import type { McpListServer } from "./mcp-skills-integrations.js"
 export const MCP_SERVER_NAME = /^[a-z0-9][a-z0-9_.-]{0,63}$/
 /** A secret's name: an environment variable's or a header's. */
 export const MCP_SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
-const RESERVED = new Set([MAKO_THREAD_SERVER, MAKO_COMPUTER_SERVER])
+const RESERVED = new Set([MAKO_THREAD_SERVER, MAKO_COMPUTER_SERVER, MAKO_EXTERNAL_SERVER])
 
 export const McpServerNameSchema = z.string().regex(MCP_SERVER_NAME, "A name is lowercase letters, digits, `_`, `.` and `-`, up to 64").refine((name) => !RESERVED.has(name), "That name is Mako's own")
 const SecretsSchema = z.lazy(() => z.array(z.string().regex(MCP_SECRET_NAME, "A secret's name is letters, digits, `_` and `-`")).max(16)
