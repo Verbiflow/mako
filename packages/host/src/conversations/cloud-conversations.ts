@@ -268,6 +268,12 @@ export type CloudConversationsOptions = {
   /** A turn of a conversation on cloud Thread `threadId` ended there: what follows the Thread here reads it (`CloudFollow`). */
   turnEnded?(conversationId: string, threadId: string): void
   /**
+   * Work started there in a conversation of Thread `threadId`, the cloud's or another device's, as this Mac hears it:
+   * once a turn, carried by `carrier` (the message its turn carries; undefined for a turn its harness began by itself),
+   * and at each message or steer of the person's (`promptedAt`), whose `carrier` names no actor (`doneEndsAtWork`).
+   */
+  workStarted?(conversationId: string, threadId: string, carrier: Pick<LiveRequest, "actor"> | undefined): void
+  /**
    * This Mac's Thread store, where a conversation begun in a Thread that moved to the cloud (a `+` tab, a fork) is
    * recorded: its Session runs where the Thread does, and the way back brings it here with the rest.
    */
@@ -440,6 +446,8 @@ export class CloudConversations {
   readonly #ended = new Map<string, Set<string>>()
   /** Conversations whose turn end was heard from a request since their session last ran: its stopping says it again. */
   readonly #endHeard = new Set<string>()
+  /** By conversation, its requests still to end as its batches said them, by ID: which one a turn that begins carries. */
+  readonly #open = new Map<string, Map<string, Pick<LiveRequest, "status" | "actor">>>()
   /** Each cloud Thread's ports, served on this Mac. */
   readonly #previews: CloudPreviews
   /**
@@ -1463,6 +1471,7 @@ export class CloudConversations {
     this.#entries.delete(entry.conversationId)
     this.#ended.delete(entry.conversationId)
     this.#endHeard.delete(entry.conversationId)
+    this.#open.delete(entry.conversationId)
     if (![...this.#entries.values()].some((other) => other.threadId === entry.threadId)) this.#following.get(entry.threadId)?.close()
   }
 
@@ -1949,6 +1958,8 @@ export class CloudConversations {
     if (batch.trace) hostLog("sync", "traced update heard", { trace: batch.trace, conversation: target.conversationId, ...(batch.emittedAt !== undefined && { lagMs: Date.now() - batch.emittedAt }) })
     if (batch.trace && batch.emittedAt !== undefined) this.#options.liveLag?.({ heardMs: Math.max(0, Date.now() - batch.emittedAt), prompt: (batch.requests?.length ?? 0) > 0, compact })
     const before = target.summary?.session.status
+    const promptedBefore = target.summary?.promptedAt
+    const open = this.#heardRequests(target.conversationId, batch)
     if (target.summary) {
       const summary: LiveSummary = { ...target.summary, session: sessionAfter(target.summary.session, batch), revision: batch.revision }
       if (batch.epoch) summary.epoch = batch.epoch
@@ -1962,12 +1973,30 @@ export class CloudConversations {
     // so a turn that ended while it slept or lost the link is heard as it catches up. Each end is said once.
     const after = target.summary?.session.status
     if (before !== "running" && after === "running") this.#endHeard.delete(target.conversationId)
+    // Work began there: a turn, once as its session goes to running, carried by the request it's sending; and the
+    // person's message or steer, which may come into a turn already running.
+    if (before !== "running" && after === "running") this.#options.workStarted?.(target.conversationId, entry.threadId, [...open.values()].find((request) => request.status === "dispatching"))
+    const promptedAt = target.summary?.promptedAt
+    if (promptedAt !== undefined && promptedBefore !== undefined && promptedAt > promptedBefore) this.#options.workStarted?.(target.conversationId, entry.threadId, {})
     if (this.#endsRequest(target.conversationId, batch)) {
       this.#endHeard.add(target.conversationId)
       this.#options.turnEnded?.(target.conversationId, entry.threadId)
     } else if (before === "running" && after !== "running" && !this.#endHeard.delete(target.conversationId)) this.#options.turnEnded?.(target.conversationId, entry.threadId)
     this.#options.emit({ type: "live-batch", conversation: target.conversationId, payload: head.payload, ...(compact && { form: COMPACT_LIVE_FORM }) })
     this.#noteChange(target.conversationId)
+  }
+
+  /** A conversation's requests still to end, after a relayed batch: a whole list replaces them, changes and patches update them. */
+  #heardRequests(conversationId: string, batch: Pick<HeardLiveBatch, "requests" | "requestChanges"> & Pick<CompactLiveBatch, "requestPatches">): Map<string, Pick<LiveRequest, "status" | "actor">> {
+    const open = batch.requests ? new Map<string, Pick<LiveRequest, "status" | "actor">>() : this.#open.get(conversationId) ?? new Map<string, Pick<LiveRequest, "status" | "actor">>()
+    for (const request of [...batch.requests ?? [], ...batch.requestChanges ?? []]) open.set(request.id, { status: request.status, ...(request.actor && { actor: request.actor }) })
+    for (const patch of batch.requestPatches ?? []) {
+      const held = open.get(patch.id)
+      if (held && patch.set?.status) open.set(patch.id, { ...held, status: patch.set.status })
+    }
+    for (const [id, request] of open) if (ENDED_REQUEST.has(request.status)) open.delete(id)
+    this.#open.set(conversationId, open)
+    return open
   }
 
   /**

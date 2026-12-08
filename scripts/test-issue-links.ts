@@ -140,7 +140,7 @@ try {
   // #821 closes too: the second Thread is Done.
   assert.deepEqual(threads.issueRead("acme/api", 821, reading("closed", clock, "Docs")).map(({ thread }) => thread), [second.thread])
   // Work starting in it ends that Done (`doneEndsAtWork`), and the same closing read again marks nothing.
-  doneEndsAtWork({ store: threads, emit: () => undefined }, second.conversationId, [{ status: "dispatching", actor: threads.person() }])
+  doneEndsAtWork({ store: threads, emit: () => undefined }, second.thread, { actor: threads.person() })
   assert.equal(threads.markEntry(second.thread)?.status ?? null, null, "the person's message ends a closing's Done")
   assert.deepEqual(threads.issueRead("acme/api", 821, reading("closed", clock, "Docs")), [], "the same closing marks nothing again")
   threads.markThread({ operationId: randomUUID(), thread: second.thread, change: { status: "done" }, actor: threads.person() })

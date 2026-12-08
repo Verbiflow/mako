@@ -34,7 +34,7 @@ export type { ApexMessage, JournalFacts, KeptAnswer, KeptMark, KeptPullWake, Mov
 export { uniqueName } from "./store.js"
 export { ThreadTitler } from "./thread-titler.js"
 export { IssueLinks, ISSUE_WATCH_EVERY_MS, type MentionedIssue } from "./issue-links.js"
-export { doneEndsAtWork } from "./mark-methods.js"
+export { doneEndsAtWork, turnCarrier } from "./mark-methods.js"
 export { conversationNamed } from "./thread-handles.js"
 export { discardChatFolder, ensureChatsRoot, newChatFolder, standsForNoProject } from "./chat-folders.js"
 export { nativeSessionPath, type NativeSourceIdentity } from "./native-source.js"

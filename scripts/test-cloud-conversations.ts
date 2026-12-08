@@ -631,6 +631,34 @@ test("a cloud turn's end is heard once however its batches fell: the session sto
   assert.deepEqual(ended, [heard, heard, heard], "a request already ended, changed again, ends nothing")
 })
 
+test("work starting on a cloud Thread is heard once a turn, with the message that carries it, and at the person's message into a turn running", async () => {
+  const machine = await cloudMachine()
+  /** Each start of work heard, as who carries it: an actor's kind or service, `person` for no actor, `harness` for none. */
+  const started: string[] = []
+  const { router, events } = conversations(machine.account, join(scratch, "work-starts", "conversations.json"), undefined, undefined, undefined, {
+    workStarted: (_conversation, _thread, carrier) => started.push(carrier ? carrier.actor ? (carrier.actor.kind === "service" ? carrier.actor.name : carrier.actor.kind) : "person" : "harness"),
+  })
+  const conversationId = randomUUID()
+  await router.route("mako:live-start", ["claude", "/Users/me/project", { conversationId, cloud: { repository: REPOSITORY }, initialRequest: { id: "r-1", text: "hi", attachments: [] } }])
+  const [threadId] = machine.created
+  // Its first turn, from the start, ends.
+  machine.batch(threadId!, conversationId, 2, "ready")
+  // Mako's note of a merge carries the next: heard as its, so a Done that merge set stays (`doneEndsAtWork`).
+  machine.batch(threadId!, conversationId, 3, "running", { requestChanges: [{ id: "r-2", text: "Mako: PR acme/app#7 merged", attachments: [], status: "dispatching", actor: { kind: "service", name: "pull-watch" } }] })
+  machine.batch(threadId!, conversationId, 4, "running")
+  machine.batch(threadId!, conversationId, 5, "ready", { requestChanges: [{ id: "r-2", text: "Mako: PR acme/app#7 merged", attachments: [], status: "completed", actor: { kind: "service", name: "pull-watch" } }] })
+  await until("the turn relayed", () => events.length === 4)
+  assert.deepEqual(started, ["pull-watch"], "once a turn, carried by Mako's note")
+  // A turn its harness began by itself carries no message.
+  machine.batch(threadId!, conversationId, 6, "running")
+  machine.batch(threadId!, conversationId, 7, "ready")
+  // The person's message carries the next, and their message sent into it while it runs is their work too.
+  machine.batch(threadId!, conversationId, 8, "running", { requestChanges: [{ id: "r-3", text: "Pick it back up", attachments: [], status: "dispatching", createdAt: 1_000 }] })
+  machine.batch(threadId!, conversationId, 9, "running", { requestChanges: [{ id: "r-4", text: "And the docs", attachments: [], status: "queued", createdAt: 2_000 }] })
+  await until("the turns relayed", () => events.length === 8)
+  assert.deepEqual(started, ["pull-watch", "harness", "person", "person"])
+})
+
 /** The steps a new cloud conversation's window was told, in order. */
 function steps(starts: RuntimeEvent[], conversationId: string) {
   return starts

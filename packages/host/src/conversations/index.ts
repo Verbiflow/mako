@@ -291,6 +291,8 @@ export interface ConversationsDeps {
   settled(conversationId: string): void
   /** A turn started. */
   turnStarted?(conversationId: string): void
+  /** A steer reached the turn a conversation runs. */
+  steered?: LiveDependencies["steered"]
   /** A turn ended in `cwd`, failed or stopped included. */
   turnEnded?(conversationId: string, cwd: string): void
   /** A conversation's work moved (running, waiting, finishing, none), with or without a batch (`LiveConversations.noteWork`). */
@@ -538,6 +540,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       pullRequestCredit.turnStarted(id)
       deps.turnStarted?.(id)
     },
+    steered: (id, steer) => deps.steered?.(id, steer),
     turnEnded: (id, cwd) => {
       void pullRequestCredit.turnEnded(id, cwd)
       deps.turnEnded?.(id, cwd)
