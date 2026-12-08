@@ -2539,7 +2539,7 @@ async function autoContinuedTurn() {
     assert.deepEqual(continuation.continues, { requestId: first, reason: "connection-lost", auto: true })
     assert.equal(continuation.status, "dispatching")
     assert.deepEqual(continuation.tuning, tuning, "the continuation runs under the interrupted turn's settings")
-    assert.match(continuation.text, /connection dropped/)
+    assert.match(continuation.text, /previous turn ended before you finished it/)
     assert.equal(f.sent.at(-1), continuation.text)
     const reopened = new LiveJournal(f.root, f.id)
     try {
