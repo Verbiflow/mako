@@ -42,6 +42,10 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  *   own (`mako:apex-create`): `APEX {"answer"}`;
  * - `SEND <to> <word>`: that run's agent asks `to` (`apex:<name>`) to reply with `word` (`mako:agents-send`, as `FIN`
  *   calls): `SEND {"answer"}`;
+ * - `HAND <to> <word> <place>`: that run's agent hands `to` work: put one Fin at `place` that answers `word`, wait for
+ *   its report, and answer with it (`mako:agents-send`): `HAND {"answer"}`. That Apex's model calls `agents_start`, then
+ *   `agents_wait` until the Fin's `<word>-DONE` is in, then replies `Its Fin reported <word>-DONE.`, which the run's
+ *   agent hears as `REPORTED-<word>`;
  * - `RUNS`: the API runs each device's host started, from its log: `RUNS {"studio":[…],"laptop":[…]}`;
  * - `HEARD`: the words each device's model was asked for: `HEARD {"studio":[…],"laptop":[…]}`;
  * - `RELEASE`: the held words' turns answer, and the next held word waits again;
@@ -50,7 +54,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * Its model answers "Reply with the single word X." with X; a word that starts `FILE` first runs a shell command that
  * writes `/tmp/mako-proof-<word>.txt`, a file the run's artifacts carry; a word that starts `HOLD` waits for `RELEASE`;
  * a word that starts `STEP` runs a shell command first, then waits for `RELEASE` with its tool call done, so a run's
- * event stream has a turn half done when its device drops off the network.
+ * event stream has a turn half done when its device drops off the network; a word that starts `ROLL` (a `HAND`'s Fin)
+ * is answered `<word>-DONE`.
  *
  *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-api-device-runs.ts --root <empty folder> --out <folder> \
  *     --cloud https://… --relay-port <port> [--keep]
@@ -77,6 +82,12 @@ const say = (word: string, value?: JsonValue) => console.log(value === undefined
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const tag = Array.from({ length: 5 }, () => String.fromCharCode(65 + randomInt(26))).join("")
 const ONE_WORD = /Reply with the single word ([A-Za-z0-9-]+)\./g
+/** A `HAND`'s work, as the Apex it's handed to reads it: the word, and the place for its Fin. */
+const HANDED = /Put one Fin at (\S+) that answers ([A-Za-z0-9-]+), wait for its report, and answer with it\./
+/** The Apex's answer to a `HAND`, as the run's agent hears it. */
+const REPORTED = /Its Fin reported ([A-Za-z0-9-]+)-DONE\./
+/** How many times a `HAND`'s Apex waits on its Fin before it answers without its report. */
+const HAND_WAITS = 6
 const mako = join(process.cwd(), "packages", "host", "dist", "mako-host.js")
 const AccountSchema = z.object({ state: z.object({ status: z.string(), connection: z.string().optional() }).loose() }).loose()
 const SnapshotSchema = z.object({ sessionId: z.string().optional() }).loose()
@@ -138,7 +149,30 @@ arm()
 function answers(heard: string[]): (text: string) => Promise<ScriptedReply> {
   const wrote = new Set<string>()
   const stepped = new Set<string>()
-  return async (text) => {
+  const waits = new Map<string, number>()
+  return async (text): Promise<ScriptedReply> => {
+    // Handed work, in the Apex's own conversation: its Fin first, then waits until the Fin's report is in.
+    const hand = text.match(HANDED)
+    if (hand) {
+      const place = hand[1] ?? "here"
+      const asked = hand[2] ?? ""
+      const name = `roll-${asked.toLowerCase()}`
+      const waited = waits.get(asked)
+      if (waited === undefined) {
+        waits.set(asked, 0)
+        return { text: "Starting its Fin.", call: { id: `call_start_${asked}`, name: "mako_agents_start", arguments: { name, brief: { objective: `Reply with the single word ${asked}.` }, harness: "opencode", place } } }
+      }
+      if (!text.includes(`${asked}-DONE`) && waited < HAND_WAITS) {
+        waits.set(asked, waited + 1)
+        return { text: "Waiting for it.", call: { id: `call_wait_${asked}_${waited}`, name: "mako_agents_wait", arguments: { children: [name], timeoutMs: 30_000 } } }
+      }
+      return { text: text.includes(`${asked}-DONE`) ? `Its Fin reported ${asked}-DONE.` : "Its Fin didn't report." }
+    }
+    const reported = text.match(REPORTED)?.[1]
+    if (reported && !heard.includes(`REPORTED-${reported}`)) {
+      heard.push(`REPORTED-${reported}`)
+      return { text: "Noted." }
+    }
     const word = [...text.matchAll(ONE_WORD)].at(-1)?.[1]
     if (!word) return { text: "OK" }
     if (word.startsWith("HOLD")) await heldGate
@@ -154,7 +188,7 @@ function answers(heard: string[]): (text: string) => Promise<ScriptedReply> {
       return { text: "Writing it.", call: { id: `call_${word.toLowerCase()}`, name: "shell", arguments: { command: `echo ${word} > /tmp/mako-proof-${word}.txt` } } }
     }
     heard.push(word)
-    return { text: word }
+    return { text: word.startsWith("ROLL") ? `${word}-DONE` : word }
   }
 }
 
@@ -299,7 +333,7 @@ try {
           const made = on.call("mako:apex-create", [{ name: rest[1] ?? `Apex-${tag}`, description: "Takes what the proof hands it.", cwd: on.folder, harness: "opencode", clientKey: `apex-${rest[0]}-${rest[1]}` }])
           return say(word, { answer: AnswerSchema.parse(await made.catch((error: Error) => ({ error: error.message }))) })
         }
-        if (word === "FIN" || word === "MOVE" || word === "SEND") {
+        if (word === "FIN" || word === "MOVE" || word === "SEND" || word === "HAND") {
           // The newest API run here, as its agent: the session its harness's Mako tools carry.
           const newest = (await runsOn(studio)).at(-1)
           const conversation = newest?.conversation
@@ -311,7 +345,9 @@ try {
             ? studio.call("mako:agents-start", [caller, { brief: { objective: `Reply with the single word PLACED${tag}.` }, harness: "opencode", name: `placed-${randomUUID().slice(0, 4)}`, place: rest.join(" "), clientKey: `fin-${randomUUID()}` }])
             : word === "MOVE"
               ? studio.call("mako:agents-move", [caller, { child: rest[0], harness: "opencode", clientKey: `move-${randomUUID()}` }])
-              : studio.call("mako:agents-send", [caller, { to: rest[0] ?? "", text: `Reply with the single word ${rest[1] ?? `HANDED${tag}`}.`, clientKey: `send-${randomUUID()}` }])
+              : word === "HAND"
+                ? studio.call("mako:agents-send", [caller, { to: rest[0] ?? "", text: `Put one Fin at ${rest[2] ?? "here"} that answers ${rest[1] ?? `ROLL${tag}`}, wait for its report, and answer with it.`, clientKey: `hand-${randomUUID()}` }])
+                : studio.call("mako:agents-send", [caller, { to: rest[0] ?? "", text: `Reply with the single word ${rest[1] ?? `HANDED${tag}`}.`, clientKey: `send-${randomUUID()}` }])
           return say(word, { answer: AnswerSchema.parse(await call.catch((error: Error) => ({ error: error.message }))) })
         }
         return say("UNKNOWN", { line })

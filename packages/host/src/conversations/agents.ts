@@ -592,7 +592,13 @@ export interface AgentsDeps {
    * that can't say (the start's own binding then holds, at this device's ceiling). Throws where the account can't be
    * read. A start that brings an API run's binding is held to this answer, never to the binding it brought.
    */
-  apiRunBound?(lead: { device: string; thread: string }): Promise<{ bound: ApiRunBound; access: AccessTier } | null | undefined>
+  apiRunBound?(lead: { device: string; thread: string; handed?: { key: string; mail: string } }): Promise<{ bound: ApiRunBound; access: AccessTier } | null | undefined>
+  /**
+   * Tells the account that `sender`, of an API run's tree, sent `apex` work on this device in the message `mail`
+   * (`API_RUN_HANDED_PATH`), so a Fin that message's answering turn places on another device is held to the run's key.
+   * Its words where the account wouldn't take it; throws where it can't be reached.
+   */
+  apiRunHanded?(handed: { sender: string; apex: string; mail: string; key: string }): Promise<string | undefined>
   /** What bounds the cloud's Fins (the person's plan and spend ceiling), once Fins start there; nothing without it. */
   cloudLimits?(): CloudFinLimits
   /**
@@ -3948,6 +3954,18 @@ export class Agents implements AgentOperations, ConversationChildren {
     const guarded = chainGuard(kind, chain, targetSession, name, (session) => this.apexNameOfSession(session))
     if (guarded) return this.refuse(op, guarded.refused, guarded.why)
     const request = namedUuid(op)
+    // Work from an API run's tree, which the account never carries on this device: it's told, so the answering turn's
+    // Fins placed on another device are held to the key there. Without its word they're refused there, never unbound.
+    if (bound && this.deps.apiRunHanded && !store.apexMessage(request)) {
+      const handed = { sender: sender.thread, apex: target.thread, mail: id, key: bound.key }
+      let why: string | undefined
+      try {
+        why = await this.deps.apiRunHanded(handed)
+      } catch (error) {
+        why = errorMessage({ error })
+      }
+      hostLog("agents", why ? "an API run's handoff wasn't registered with the account" : "an API run's handoff is registered with the account", { ...handed, ...(why && { why }) })
+    }
     store.pruneApexMessages(now - BETWEEN_APEXES_MS, now - APEX_REPLY_KEPT_MS)
     // One kept already was counted as it was sent: a repeat of it past the limit still answers the first.
     const recent = store.apexMessage(request) ? [] : store.apexSends(sender.thread, target.thread, now - HOUR_MS)
@@ -9379,7 +9397,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!this.deps.apiRunBound) return { bound: claimed }
     let held: { bound: ApiRunBound; access: AccessTier } | null | undefined
     try {
-      held = await this.deps.apiRunBound({ device: lead.device, thread: lead.thread })
+      // A lead outside any run's tree whose turn answers work a run handed it (the person's Apex) names that run.
+      held = await this.deps.apiRunBound({ device: lead.device, thread: lead.thread, ...(claimed.handed && { handed: { key: claimed.key, mail: claimed.handed } }) })
     } catch (error) {
       hostWarn("agents", "a placed Fin's API run binding couldn't be checked with the account", { error: errorMessage({ error }) })
       return { refused: "This device couldn't check the API run with the account" }
@@ -9426,8 +9445,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store) return undefined
     for (const request of this.deps.live.held(apex.conversation)?.requests ?? []) {
       if (request.status !== "dispatching") continue
-      const bound = store.apexMessagesAnsweredBy(request.id).find((ask) => ask.bound)?.bound
-      if (bound) return bound
+      const ask = store.apexMessagesAnsweredBy(request.id).find((each) => each.bound)
+      // Marked handed by its message: a device asked to start one of its Fins asks the account by the run's key and that
+      // message (`checkedBound`), which the account ties to this turn alone.
+      if (ask?.bound) return { ...ask.bound, handed: ask.mail?.id ?? ask.request }
     }
     return undefined
   }

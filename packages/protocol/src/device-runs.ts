@@ -19,6 +19,12 @@ export const ApiRunBoundSchema = z.lazy(() => z.object({
   key: z.string().min(1).max(200),
   name: z.string().min(1).max(60),
   places: z.array(z.string().min(1).max(200)).max(64),
+  /**
+   * Work the run's tree handed to a Thread outside it (the person's Apex), by the ID of the message it came in: the turn
+   * of that Thread answering it, and the Fins that turn starts, are held to the run's key. A device asked to start one of
+   * those Fins asks the account by the key and this message (`ApiRunBoundAsk.handed`).
+   */
+  handed: z.string().min(1).max(200).optional(),
 }).strict())
 export type ApiRunBound = z.infer<typeof ApiRunBoundSchema>
 
@@ -26,13 +32,18 @@ export type ApiRunBound = z.infer<typeof ApiRunBoundSchema>
  * A device's own check of the binding a Fin's start brought (`ApiRunBoundAsk`, on its connection): what the account's
  * runs say binds its lead's tree, by where the lead runs (`device`: a device's ID, or a cloud Thread's) and its Thread
  * there. A Fin of an API run's tree runs at the run's own access, at most its lead's, and goes only where the run's key
- * names: never at what its caller claims. `bound` null: no run of the account's has that lead, which a start that
- * claimed one is refused for.
+ * names: never at what its caller claims. `handed`: for a start whose binding was `handed`, by a lead outside every
+ * run's tree whose turn answers work a run handed it (the person's Apex): the key and the message it came in. The
+ * account answers with the run whose tree sent that message to that lead, as the account admitted it (mail between
+ * devices) or as the lead's host registered it (`API_RUN_HANDED_PATH`, mail that never left its device); anything else
+ * is no run's. `bound` null: no run of the account's has that lead, which a start that claimed one is refused for; a
+ * revoked key's runs have none.
  */
 export const API_RUN_BOUND_PATH = "/v1/api-runs/bound"
 export const ApiRunBoundAskSchema = z.lazy(() => z.object({
   device: z.string().min(1).max(200),
   thread: z.string().min(1).max(200),
+  handed: z.object({ key: z.string().min(1).max(200), mail: z.string().min(1).max(200) }).strict().optional(),
 }).strict())
 export type ApiRunBoundAsk = z.infer<typeof ApiRunBoundAskSchema>
 export const ApiRunBoundAnswerSchema = z.lazy(() => z.union([
@@ -44,6 +55,28 @@ export const ApiRunBoundAnswerSchema = z.lazy(() => z.union([
   z.object({ bound: z.null() }).strict(),
 ]))
 export type ApiRunBoundAnswer = z.infer<typeof ApiRunBoundAnswerSchema>
+
+/**
+ * A host's word that a Thread of an API run's tree sent work to a Thread outside it on the same device (the person's
+ * Apex), mail the account never carried (`POST`, on the device's connection): so a Fin that work's answering turn places
+ * on another device is held to the run's key there (`ApiRunBoundAsk.handed`). The account takes it only when `sender` is
+ * in a run's tree on `device`, that run's key is `key` and still live, and `apex` is in no run's tree; it covers that
+ * message's answering turn alone, never the Thread's other turns.
+ */
+export const API_RUN_HANDED_PATH = "/v1/api-runs/handed"
+export const ApiRunHandedSchema = z.lazy(() => z.object({
+  device: z.string().min(1).max(200),
+  sender: z.string().min(1).max(200),
+  apex: z.string().min(1).max(200),
+  mail: z.string().min(1).max(200),
+  key: z.string().min(1).max(200),
+}).strict())
+export type ApiRunHanded = z.infer<typeof ApiRunHandedSchema>
+export const ApiRunHandedAnswerSchema = z.lazy(() => z.union([
+  z.object({ held: z.literal(true) }).strict(),
+  z.object({ held: z.literal(false), why: z.string().max(500) }).strict(),
+]))
+export type ApiRunHandedAnswer = z.infer<typeof ApiRunHandedAnswerSchema>
 
 /** The account's start of an API run on a device. A repeat under the same `conversationId` answers the same run. */
 export const ApiRunStartSchema = z.lazy(() => z.object({
