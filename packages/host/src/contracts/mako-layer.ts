@@ -22,7 +22,8 @@ import type { RoutedThread } from "./native-routing.js"
  *   (`instruction-reach.ts`), by its own switch or in Mako's words;
  * - the Thread's environment, its `MAKO_*` values and the attribution hooks
  *   Git reads from `GIT_CONFIG_*` (`applyLayerEnvironment`), on the harness's
- *   process, so every command it runs has them;
+ *   process, so every command it runs has them, over the person's login
+ *   shell's `PATH` (`base/login-path.ts`), which every launch starts from;
  * - no skills of Mako's own: the person's skills load as the harness loads
  *   them, and one it can't load is handed over in the prompt (`skill-reach.ts`).
  *

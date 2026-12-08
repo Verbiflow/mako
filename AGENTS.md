@@ -422,6 +422,19 @@ ids or branch on all known providers. Provider-specific wire syntax and paths
 belong under that provider's directory. A new provider adds one module to
 `packages/host/src/harnesses/harness-host.ts`; it does not add switches to shared consumers.
 
+Every harness's launch, and so every command its agent runs, starts from the person's login shell's `PATH`
+(`base/login-path.ts`, `HarnessAccounts.launchOnLoginPath`). An app opened from the Finder has launchd's `PATH`, and
+agy, OpenCode and Claude Code ran their agents' commands on it: no Homebrew, no `~/.local/bin`, no nvm, and a model
+that found no python3 began every command with its own `export PATH=…`. So a host on a Mac or its own Linux asks
+`$SHELL -i -l -c` for its `PATH` as it starts, as VS Code does, and a launch waits for that reading, the first at most
+10 s; it's read again once a profile file changes. Only `PATH` is taken: a profile exports sign-ins too, and a
+harness's key reaching it would change its account with nobody choosing. Folders the host has that the shell doesn't
+list come first, and Mako's own (a pinned build, Local Control's CLI) are put ahead of all by each launch. A shell that
+fails or runs out of time is logged with why, never with what it printed, and leaves `PATH` as it was. A cloud
+machine's host never reads it (its image sets `PATH`), nor Windows', nor the fixture desk's. `npm run test:login-path`
+holds it; `npm run harness:layer` proves each harness's shell finds the profile's folders (`--no-login-path` shows the
+hosts before it).
+
 Every capability a harness has is an entry of the harness contract
 (`HARNESS_CONTRACT`, `packages/host/src/harnesses/harness-contract.ts`): it
 names the one field of the `HarnessDefinition` that declares it (a family, a
@@ -523,7 +536,10 @@ opening onto its newest output and a line for each. A call names its work by the
 arguments or result state, the roster's `toolId`, or, where the harness never says the handle over its wire (agy,
 Grok), as the one command still running when it was made. No row is named by a handle. A subagent is one agent card
 ending on the same marks, its waits and messages folded in the same way; a native spawn Mako's routing refused reads
-"Didn't start …", never a failure. A call that lists every task says so ("Listed background tasks"). The summary
+"Didn't start …", never a failure. A stop the harness fails because its work had already finished (agy's kill of a
+task whose status is DONE, which a model sends as the task ends: `BackgroundRole.over`) asked for what was already so:
+it reads "It had already finished" in its command's row, which stands Completed, or ends "already finished" alone,
+never red, since nobody has anything to do about it. A call that lists every task says so ("Listed background tasks"). The summary
 over the work counts what its rows show: a folded call with its command, and a refused spawn as no agent started. A
 Fin is a Thread, drawn as its card. The code that reads all of this is one piece
 read as a transcript draws (`background-work.ts` and its rows, `backgroundWorkCode`), handed what it needs of the transcript

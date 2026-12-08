@@ -202,6 +202,8 @@ export interface NativeTool {
  *   value it doesn't map reads.
  * - `on`: the work it acts on, where its kind doesn't say; `either` for a tool that reads commands and agents alike.
  * - `input`: the argument holding what an `input` writes; a call that writes nothing only reads (Codex's poll).
+ * - `over`: for a stop, a pattern of the answer the harness fails it with when the work had already finished (agy's
+ *   `task is not running (status: DONE)`): what it asked for was already so, which its row says calmly.
  *
  * `npm run harness:checklist` lists each harness's (`HARNESS_CONTRACT.backgroundRows`).
  */
@@ -211,6 +213,7 @@ export interface BackgroundRole {
   by?: { key: string; values: { readonly [Value in string]?: BackgroundAct } }
   on?: BackgroundWork | "either"
   input?: string
+  over?: RegExp
 }
 
 export type BackgroundWork = "command" | "agent"

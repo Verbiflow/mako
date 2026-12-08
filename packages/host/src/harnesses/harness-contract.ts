@@ -391,7 +391,7 @@ export const HARNESS_CONTRACT = {
     proof: "`npm run harness:instructions`; `test-instruction-reach.ts`",
     read: ({ definition }) => projectInstructionsCell(definition.live.layer.projectInstructions),
   },
-  environment: { area: "layer", label: "Thread environment", asks: "The Thread's values and Git attribution on every command the agent runs.", declared: "`live.layer.environment`", proof: "`npm run harness:layer`", read: layer("environment") },
+  environment: { area: "layer", label: "Thread environment", asks: "The Thread's values, Git attribution and the person's login-shell PATH on every command the agent runs.", declared: "`live.layer.environment`", proof: "`npm run harness:layer`", read: layer("environment") },
   hooks: { area: "layer", label: "Mako's hooks", asks: "Mako's code run at the harness's own hook points.", declared: "`live.layer.hooks`", proof: "`npm run harness:layer`; `test-mako-layer.ts`", read: layer("hooks") },
   nativeTools: {
     area: "layer", label: "Native tools Mako replaces",

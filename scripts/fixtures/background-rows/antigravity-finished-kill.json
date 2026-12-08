@@ -1,0 +1,63 @@
+{
+ "harness": "antigravity",
+ "source": "agy 1.5.25 on 2026-12-08, as its saved conversation keeps it (the session renamed): a run_command past its wait went on as a background task, and the model, starting its next command, killed that task as it finished. manage_task's kill failed \"task is not running (status: DONE)\". Its kill of a task named by no call here stands for the live case, where ACP never says the task's id.",
+ "entries": [
+  {
+   "type": "tool",
+   "id": "call_run",
+   "name": "run_command",
+   "title": "which modal || echo \"modal not found\"\nfor r in example/alpha example/beta; do gh api repos/$r --jq .description; done",
+   "toolKind": "execute",
+   "input": "{\n  \"CommandLine\": \"which modal || echo \\\"modal not found\\\"\\nfor r in example/alpha example/beta; do gh api repos/$r --jq .description; done\",\n  \"WaitMsBeforeAsync\": 5000,\n  \"toolSummary\": \"Inspect repos\"\n}",
+   "output": "Tool is running as a background task with task id: 1d2e3f40-0000-4000-8000-000000000000/task-11104",
+   "status": "completed",
+   "at": 1000000,
+   "endedAt": 1005000
+  },
+  {
+   "type": "tool",
+   "id": "call_kill",
+   "name": "manage_task",
+   "title": "Run manage_task",
+   "toolKind": "other",
+   "input": "{\n  \"Action\": \"kill\",\n  \"TaskId\": \"1d2e3f40-0000-4000-8000-000000000000/task-11104\"\n}",
+   "output": "Encountered error in step execution: cannot kill task \"1d2e3f40-0000-4000-8000-000000000000/task-11104\": task is not running (status: DONE)",
+   "status": "failed",
+   "at": 1090000,
+   "endedAt": 1090400
+  },
+  {
+   "type": "tool",
+   "id": "call_alone",
+   "name": "manage_task",
+   "title": "Run manage_task",
+   "toolKind": "other",
+   "input": "{\n  \"Action\": \"kill\",\n  \"TaskId\": \"1d2e3f40-0000-4000-8000-000000000000/task-404\"\n}",
+   "output": "Encountered error in step execution: cannot kill task \"1d2e3f40-0000-4000-8000-000000000000/task-404\": task is not running (status: DONE)",
+   "status": "failed",
+   "at": 1091000,
+   "endedAt": 1091300
+  }
+ ],
+ "expect": {
+  "command": {
+   "call": "call_run",
+   "words": "which modal"
+  },
+  "folded": [
+   {
+    "call": "call_kill",
+    "act": "stop"
+   }
+  ],
+  "standing": "done",
+  "alone": [
+   "call_alone"
+  ],
+  "handles": [
+   "1d2e3f40-0000-4000-8000-000000000000/task-11104",
+   "task-11104",
+   "task-404"
+  ]
+ }
+}

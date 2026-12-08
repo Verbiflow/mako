@@ -8,11 +8,11 @@ export type { BackgroundAct, BackgroundWork } from "./harnesses/vocabulary.js"
 /**
  * What one call does to work that outlives a call, read from its harness's declaration (`BACKGROUND_ROLES`) and else
  * its kind: it starts a command or an agent, named for later calls by `handle` where it says one; or it acts on
- * earlier work, named by `handles`.
+ * earlier work, named by `handles`; `over` marks a stop that failed only because its work had already finished.
  */
 export type BackgroundCall =
   | { starts: BackgroundWork; handle?: string }
-  | { acts: BackgroundAct; on: BackgroundWork | "either"; handles: string[] }
+  | { acts: BackgroundAct; on: BackgroundWork | "either"; handles: string[]; over?: true }
 
 export interface BackgroundSource {
   harness?: string
@@ -58,7 +58,8 @@ export function backgroundCall({ harness, name, kind, args, result }: Background
   if (act) {
     if (act === "input" && role?.input !== undefined && !texts(args, [role.input]).length) act = "read"
     const on = role?.on ?? byKind?.[1] ?? "command"
-    return { acts: act, on, handles: act === "list" ? [] : texts(args, keys ?? (on === "agent" ? AGENT_KEYS : COMMAND_KEYS)) }
+    const handles = act === "list" ? [] : texts(args, keys ?? (on === "agent" ? AGENT_KEYS : COMMAND_KEYS))
+    return { acts: act, on, handles, ...(act === "stop" && result !== undefined && role?.over?.test(result) && { over: true as const }) }
   }
   const starts = kind === "shell" || kind === "code" ? "command" : kind === "agent" ? "agent" : undefined
   if (!starts) return undefined

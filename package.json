@@ -179,6 +179,7 @@
     "bench:window": "node scripts/bench-window.mjs",
     "audit:desk": "node scripts/audit-desk-performance.mjs",
     "test:host-warmup": "tsx scripts/test-host-warmup.ts",
+    "test:login-path": "tsx scripts/test-login-path.ts",
     "bench:actions": "tsx --tsconfig tsconfig.scripts.json scripts/bench-actions.ts",
     "test:claude-stop-live": "tsx --tsconfig tsconfig.scripts.json scripts/test-claude-stop-live.ts",
     "probe:claude-stop": "tsx --tsconfig tsconfig.scripts.json scripts/probe-claude-stop.ts",

@@ -24,6 +24,11 @@ export interface BackgroundLinks {
   lists: ReadonlyMap<string, "command" | "agent">
   /** The roster's entry for the work each call started, where it lists it: what its row's standing reads. */
   entries: ReadonlyMap<string, NativeAgent>
+  /**
+   * Stops that failed only because their work had already finished (`BackgroundRole.over`): what they asked for was
+   * so, and nobody has anything to do about it, so their rows say it calmly, never as a failure.
+   */
+  over: ReadonlySet<string>
 }
 
 export interface FoldedAct {
@@ -31,6 +36,6 @@ export interface FoldedAct {
   call: ToolCall
 }
 
-export const NO_LINKS: BackgroundLinks = { into: new Map(), acts: new Map(), handles: new Map(), names: new Map(), refused: new Set(), entries: new Map(), lists: new Map() }
+export const NO_LINKS: BackgroundLinks = { into: new Map(), acts: new Map(), handles: new Map(), names: new Map(), refused: new Set(), entries: new Map(), lists: new Map(), over: new Set() }
 export const BackgroundLinksContext = createContext<BackgroundLinks>(NO_LINKS)
 export const useBackgroundLinks = () => useContext(BackgroundLinksContext)

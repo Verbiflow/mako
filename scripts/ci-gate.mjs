@@ -38,6 +38,8 @@ export const STEPS = [
   [35, "node scripts/test-host-socket-folder.mjs"],
   // A harness none of whose processes runs is answered from the processes' names, read from /proc or by one `ps` on a Mac.
   [1, "tsx scripts/test-probe-names.ts"],
+  // Agents' processes get the person's login shell's PATH, read from a real zsh and bash in a home of their own, a hung profile ended at its bound.
+  [3, "npm run test:login-path"],
   // An agent's `computer` server answers its handshake and tools/list from a manifest, byte for byte as Local Control's server does.
   [2, "npm run -s test:computer-manifest"],
   // A window opening and `/` typed in its composer ask the host nothing that is a use of browser and computer use.

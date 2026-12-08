@@ -83,6 +83,7 @@ import type { CarriedFile, MachineDesktopAnswer, MachineRefresh, PreparedSetup }
 import type { GitHubPerson } from "./contracts/github-person.js"
 import { machineOffer, presentMachine, processMachine } from "./base/machine.js"
 import { hostPlatform, nodePlatform, onLinux, onMac, onWindows } from "./base/platform.js"
+import { readLoginPath } from "./base/login-path.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { KeepAwakeSettings } from "./contracts/keep-awake.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
@@ -102,7 +103,7 @@ import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
 import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, turnWrites, unsavedPaths } from "./media/index.js"
-import { terminalShell, type TerminalClients } from "./terminals/index.js"
+import { loginShell, terminalShell, type TerminalClients } from "./terminals/index.js"
 import { declareApplicationMethods, declarePlaceUpdateMethods, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
 import type { HostOwner } from "./create-host.js"
@@ -423,6 +424,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...commandGroups && { commandGroups },
     ...!fixtureDesk && { projectTrust },
   })
+  // Agents' commands find what the person's terminal finds: every launch starts from the login shell's PATH, read
+  // beside the core's load. A cloud machine's image sets its own; Windows' apps have the person's from the registry.
+  if (config.machineAgentFd === undefined && !onWindows() && !fixtureDesk) providerHost.accounts.launchOnLoginPath(readLoginPath(loginShell))
   const unknown = new NativeUnknown(logsRoot(environment.dataRoot))
   const mismatches = new StreamMismatches(logsRoot(environment.dataRoot), streams)
   const late: LateParts = {}

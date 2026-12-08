@@ -65,7 +65,7 @@ function text(markup: string): string {
 }
 
 const files = readdirSync(FIXTURES).filter((name) => name.endsWith(".json")).sort()
-assert.ok(files.length >= 7, `a fixture per harness: ${files.join(", ")}`)
+assert.ok(files.length >= 8, `a fixture per harness: ${files.join(", ")}`)
 const lines: string[] = []
 for (const file of files) {
   const fixture = Fixture.parse(JSON.parse(readFileSync(join(FIXTURES, file), "utf8")))
@@ -109,7 +109,7 @@ for (const file of files) {
       </TranscriptSourceContext>,
     ))
     for (const handle of expect.handles) assert.ok(!body.includes(handle), `${harness}: the command's body holds no handle ${handle}: ${body}`)
-    if (folded.length) assert.ok(/Read its output|Stopped it|Sent|Couldn't stop it/.test(body), `${harness}: the body says what later calls did: ${body}`)
+    if (folded.length) assert.ok(/Read its output|Stopped it|Sent|Couldn't stop it|It had already finished/.test(body), `${harness}: the body says what later calls did: ${body}`)
   }
   for (const id of expect.alone) assert.ok(rows.has(byEntry(id).id), `${harness}: ${id} stands as a row of its own`)
   for (const id of expect.lists) assert.equal(text(rows.get(byEntry(id).id)!), "Listed background tasks", `${harness}: ${id} says what it did`)
@@ -145,6 +145,43 @@ for (const file of files) {
   const command = expect.command ? `; ${expect.folded.length} folded into the command, which stands ${expect.standing ?? "as its roster says"}` : ""
   const alone = expect.alone.length ? `; ${expect.alone.length} standing alone, named by no handle` : ""
   lines.push(`${harness}: "${said}"; ${shown.length} rows of ${calls.length} calls${command}${alone}${expect.agents.map((agent) => `; agent ${agent.refused ? "refused calmly" : "with its standing"}`).join("")}`)
+}
+
+// A stop its harness fails because the work had already finished (agy's kill of a task that was DONE, 2026-12-08) asked
+// for what was already so: folded into the command, it says so and the command stands completed; alone, its row ends
+// "already finished". Neither is drawn as a failure, nor counted as one.
+{
+  const fixture = Fixture.parse(JSON.parse(readFileSync(join(FIXTURES, "antigravity-finished-kill.json"), "utf8")))
+  // SAFETY: as above, recorded tool entries.
+  const { messages } = entriesToMessages(fixture.entries as Entry[], { kind: "saved", provider: "antigravity" })
+  const calls = messages.flatMap((message) => pairTools(message.blocks))
+  const links = linksOf(messages, [], undefined, workKit())
+  const [run, folded, alone] = ["call_run", "call_kill", "call_alone"].map((id) => calls.find((call) => call.id.endsWith(id))!)
+  assert.ok(run && folded && alone)
+  assert.deepEqual([...links.over].sort(), [folded.id, alone.id].sort(), "both kills found their task already finished")
+  const draw = (call: typeof run) => renderToStaticMarkup(
+    <TranscriptSourceContext value={{ threadPath: "/fixture/thread" }}>
+      <BackgroundLinksContext value={links}>
+        <TurnRunningContext value={false}>
+          <ToolRow call={call} />
+        </TurnRunningContext>
+      </BackgroundLinksContext>
+    </TranscriptSourceContext>,
+  )
+  const body = text(renderToStaticMarkup(
+    <TranscriptSourceContext value={{ threadPath: "/fixture/thread" }}>
+      <CommandBody call={run} links={links} dense={false} kit={workKit()} Foreground={() => null} />
+    </TranscriptSourceContext>,
+  ))
+  assert.ok(body.includes("It had already finished") && !body.includes("Couldn't stop it"), `the command's body says its stop found it finished: ${body}`)
+  const row = draw(run)
+  const own = draw(alone)
+  assert.match(own, /data-work-over/, `a kill alone ends "already finished": ${text(own)}`)
+  assert.ok(text(own).endsWith("already finished"), text(own))
+  for (const markup of [row, own]) assert.doesNotMatch(markup, /text-negative/, "and nothing of either is drawn as a failure")
+  const work = summarizeToolWork(calls.filter((call) => !links.into.has(call.id)), "antigravity", (call) => links.over.has(call.id))
+  assert.equal(work.failed, 0, "nor counted as one in the turn's summary")
+  lines.push(`antigravity: a kill of a finished task folds as "It had already finished", the command completed; alone, it ends "already finished"; neither a failure`)
 }
 
 console.log(lines.join("\n"))

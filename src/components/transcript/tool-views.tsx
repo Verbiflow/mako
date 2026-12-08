@@ -283,7 +283,7 @@ export function SubagentBody({ call }: ToolViewProps) {
       ) : stillRunning ? (
         <p data-agent-step className="text-ui text-faint">{step ? <Shimmer text={step} /> : "Working in the background…"}</p>
       ) : null}
-      {acts && work ? <work.FoldedActs acts={acts} agent kit={workKit()} /> : null}
+      {acts && work ? <work.FoldedActs acts={acts} agent over={links.over} kit={workKit()} /> : null}
     </div>
   )
 }
@@ -308,6 +308,7 @@ export function SkillBody({ call }: ToolViewProps) {
 }
 
 export function WaitBody({ call }: ToolViewProps) {
+  const links = useBackgroundLinks()
   const execution = parseToolExecutionOutput(call.result)
   const output = execution?.output ?? normalizeToolOutput(call.result)
   return (
@@ -320,7 +321,7 @@ export function WaitBody({ call }: ToolViewProps) {
         </div>
       ) : null}
       {output ? (
-        <Output text={output} dense isError={call.isError} />
+        <Output text={output} dense isError={call.isError && !links.over.has(call.id)} />
       ) : call.pending ? (
         <p className="text-ui text-faint">Waiting for command…</p>
       ) : null}
