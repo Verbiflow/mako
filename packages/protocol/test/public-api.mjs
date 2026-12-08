@@ -7,8 +7,8 @@ import {
 } from "../dist/public-api.js"
 
 const run = () => ({
-  id: "00000000-0000-4000-8000-000000000001",
-  thread: "t-0123456789abcdef",
+  id: "t-0123456789abcdef",
+  conversation: "00000000-0000-4000-8000-000000000001",
   url: "https://app.runmako.co/t/t-0123456789abcdef",
   status: "running",
   place: "cloud",
@@ -19,7 +19,7 @@ const run = () => ({
   key: { id: "00000000-0000-4000-8000-000000000002", name: "CI" },
   created_at: "2026-12-07T10:00:00.000Z",
   updated_at: "2026-12-07T10:00:01.000Z",
-  events_url: "https://api.runmako.co/v1/runs/00000000-0000-4000-8000-000000000001/events",
+  events_url: "https://api.runmako.co/v1/runs/t-0123456789abcdef/events",
   last_event: 4,
   metadata: {},
 })
@@ -32,6 +32,9 @@ test("a run starts in the cloud at full access unless it asks for less, and a ty
   assert.equal(API_ACCESS_DEFAULT, "full")
   assert.equal(RunStartSchema.safeParse({ prompt: "x", repo: "octocat/Hello-World", acess: "full" }).success, false)
   assert.equal(RunStartSchema.safeParse({ prompt: "x", repo: "octocat/Hello-World", thread: "t-0123456789abcdef" }).success, false, "a repo or a thread, not both")
+  assert.equal(RunStartSchema.safeParse({ prompt: "x", to: "apex:release-captain" }).success, true, "a handoff to an Apex")
+  assert.equal(RunStartSchema.safeParse({ prompt: "x", to: "apex:release-captain", repo: "octocat/Hello-World" }).success, false, "a handoff names no repo")
+  assert.equal(RunStartSchema.safeParse({ prompt: "x", to: "thread:t-1" }).success, false)
   assert.equal(RunStartSchema.safeParse({ prompt: "x", ref: "main" }).success, false, "a ref goes with a repo")
   assert.equal(RunStartSchema.safeParse({ prompt: "x", place: "device:studio-mac" }).success, true)
   assert.equal(RunStartSchema.safeParse({ prompt: "x", place: "device:" }).success, false)
@@ -42,7 +45,7 @@ test("a run starts in the cloud at full access unless it asks for less, and a ty
 
 test("a key is full access by default, and narrowing it caps what its runs may ask for", () => {
   const key = ApiKeyCreateSchema.parse({ name: "CI" })
-  assert.deepEqual(key, { name: "CI", scopes: ["runs:read", "runs:write"], places: ["cloud"], repositories: ["*"], max_access: "full", daily_spend_ceiling_usd: null, expires_at: null })
+  assert.deepEqual(key, { name: "CI", scopes: ["runs:read", "runs:write", "apexes:handoff"], places: ["cloud"], repositories: ["*"], max_access: "full", daily_spend_ceiling_usd: null, expires_at: null })
   assert.equal(ApiKeyCreateSchema.safeParse({ name: "CI", places: ["auto"] }).success, false, "a key lists real places")
   assert.equal(accessWithin("full", "full"), true)
   assert.equal(accessWithin("full", "auto"), false)
@@ -65,6 +68,10 @@ test("a run reads with its result's artifacts kept loose, so later kinds and fie
   assert.equal(read.result.artifacts[0].poster, "x")
   assert.deepEqual(RunSchema.parse({ ...run(), result: { outcome: "failed", summary: null, reply: null } }).result.artifacts, [])
   assert.equal(RunSchema.safeParse({ ...run(), status: "paused" }).success, false)
+  const lead = RunSchema.parse({ ...run(), status: "running", waiting: { on: "fins", detail: "2 Fins working" }, fins: [{ run: "t-fedcba9876543210", name: "tests", harness: "codex", model: null, place: "cloud", state: "working", last_report: null }] })
+  assert.equal(lead.fins[0].run, "t-fedcba9876543210")
+  assert.deepEqual(lead.turns, [])
+  assert.equal(RunSchema.parse({ ...run(), parent: "t-0123456789abcdef", id: "t-fedcba9876543210" }).parent, "t-0123456789abcdef", "a Fin reads as a run that names its lead")
   assert.equal(WebhookPayloadSchema.safeParse({ id: "d1", type: "run.completed", created_at: "2026-12-07T10:00:00.000Z", run: run() }).success, true)
 })
 

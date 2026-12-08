@@ -2,9 +2,12 @@ import { z } from "zod"
 
 /**
  * Mako's public run API, version 1: what an outside program (a script, CI, another agent through the MCP server) sends
- * the hosted service to start and steer runs, and what it gets back. A run is an ordinary Thread with one conversation
- * (the run's ID is that conversation's), so whatever a Thread can do (continue, steer, switch harness, move, show on the
- * phone) a run can, and the person sees it in their rail labelled with the key that started it.
+ * the hosted service to start and steer runs, and what it gets back. A run is an ordinary top-level Thread, and its ID is
+ * the Thread's: a harness switch, a move or a continue may change its conversation (`Run.conversation`), never its
+ * Thread. Whatever a Thread can do (continue, steer, switch harness, move, lead Fins, show on the phone) a run can, and
+ * the person sees it in their rail labelled with the key that started it. A run is `completed` only once its whole tree
+ * has settled: no turn, nothing queued, no Fin at work or waiting to start. Each of its Fins is readable as a run too
+ * (`Run.parent` names its lead), and a message to one is the person's direct message to that Fin.
  *
  * Over HTTPS at `PUBLIC_API_ORIGIN`, every request with `Authorization: Bearer mk_live_…` (a key, `ApiKeySchema`), every
  * refusal `application/problem+json` (`ProblemSchema`) with a machine-readable `code`:
@@ -39,6 +42,8 @@ export const KEYS_PATH = "/v1/keys"
 export const PLACES_PATH = "/v1/places"
 export const HARNESSES_PATH = "/v1/harnesses"
 export const OPENAPI_PATH = "/v1/openapi.json"
+/** A run's ID: its Thread's (`t-…` in the cloud, a UUID on a device). */
+export const RunIdSchema = z.string().regex(/^[\w-]{1,128}$/)
 export const runPath = (run: string) => `${RUNS_PATH}/${run}`
 export const runEventsPath = (run: string) => `${RUNS_PATH}/${run}/events`
 
@@ -61,11 +66,14 @@ export const API_KEY_SHOWN = API_KEY_PREFIX.length + 4
 
 /**
  * What a key may do. `runs:read` reads runs and their events; `runs:write` starts, continues, answers and stops them;
- * `runs:reasoning` adds the harness's reasoning text to events, which some people keep private.
+ * `runs:reasoning` adds the harness's reasoning text to events, which some people keep private; `apexes:handoff` hands
+ * a prompt to one of the person's Apexes (`RunStart.to`); `threads:any` continues a Thread the key didn't start.
  */
-export const API_SCOPES = ["runs:read", "runs:write", "runs:reasoning"] as const
+export const API_SCOPES = ["runs:read", "runs:write", "runs:reasoning", "apexes:handoff", "threads:any"] as const
 export const ApiScopeSchema = z.enum(API_SCOPES)
 export type ApiScope = z.infer<typeof ApiScopeSchema>
+/** A key's scopes when it names none: everything but reasoning text and other Threads. */
+export const API_SCOPES_DEFAULT: ApiScope[] = ["runs:read", "runs:write", "apexes:handoff"]
 
 /**
  * Mako's access tiers, least to most permissive: how far a run's agent may act without the person. API runs run at
@@ -110,7 +118,7 @@ const UsdSchema = z.number().nonnegative().max(1_000_000)
 export const ApiKeyCreateSchema = z.lazy(() => z.object({
   /** How the person tells it apart, and what the rail says a run came "via". */
   name: z.string().trim().min(1).max(60),
-  scopes: z.array(ApiScopeSchema).min(1).max(API_SCOPES.length).default(["runs:read", "runs:write"]),
+  scopes: z.array(ApiScopeSchema).min(1).max(API_SCOPES.length).default(API_SCOPES_DEFAULT),
   places: z.array(PlaceSchema.refine((place) => place !== "auto", "a key lists real places; `auto` picks among them")).min(1).max(32).default(["cloud"]),
   repositories: z.array(RepoPatternSchema).min(1).max(100).default(["*"]),
   /** The most a run may ask for: `access` above it is refused. Full by default; narrow it to `auto` or lower. */
@@ -170,8 +178,14 @@ export const RunStartSchema = z.lazy(() => z.object({
   /** The repository the run's machine clones, and its branch, tag or commit (the default branch when absent). */
   repo: RepoSchema.optional(),
   ref: z.string().min(1).max(250).optional(),
-  /** Or an existing Thread of the person's to start this run's conversation in. */
-  thread: z.string().min(1).max(200).optional(),
+  /** Or an existing Thread of the person's to continue as this run (scope `threads:any` unless the key started it). */
+  thread: RunIdSchema.optional(),
+  /**
+   * Or `apex:<name or handle>`: hands the prompt to one of the person's Apexes as Apex mail (scope `apexes:handoff`).
+   * The Apex decides who does it, and may start Fins; the run is the Apex's Thread, scoped to the turns and Fins the
+   * handoff started, and its result is the Apex's reply.
+   */
+  to: z.string().regex(/^apex:[^\s]{1,120}$/).optional(),
   place: PlaceSchema.default("cloud"),
   /** Absent: the place's default harness. */
   harness: HarnessIdSchema.optional(),
@@ -188,7 +202,7 @@ export const RunStartSchema = z.lazy(() => z.object({
   title: z.string().trim().min(1).max(120).optional(),
   /** Up to 16 of the caller's own labels, returned on the run and filterable in `GET /v1/runs`. */
   metadata: z.record(z.string().regex(/^[\w.-]{1,40}$/), z.string().max(500)).refine((value) => Object.keys(value).length <= 16, "at most 16 entries").optional(),
-}).strict().refine((start) => !(start.repo && start.thread), { message: "name a repo or a thread, not both", path: ["thread"] }).refine((start) => !start.ref || start.repo, { message: "a ref goes with a repo", path: ["ref"] }))
+}).strict().refine((start) => [start.repo, start.thread, start.to].filter(Boolean).length <= 1, { message: "name one of repo, thread or to", path: ["thread"] }).refine((start) => !start.ref || start.repo, { message: "a ref goes with a repo", path: ["ref"] }))
 export type RunStart = z.input<typeof RunStartSchema>
 export type RunStartParsed = z.output<typeof RunStartSchema>
 
@@ -212,12 +226,14 @@ export type RunStatus = z.infer<typeof RunStatusSchema>
 export const RUN_SETTLED: ReadonlySet<RunStatus> = new Set(["needs_input", "completed", "failed", "stopped", "limited"])
 
 export const WaitingSchema = z.lazy(() => z.object({
-  on: z.enum(["slot", "device-offline", "limit-reset", "answer"]),
+  /** `fins`: its own turn is over and its Fins work on; it isn't `completed` until they settle. */
+  on: z.enum(["slot", "device-offline", "limit-reset", "answer", "fins"]),
   until: TimeSchema.optional(),
   /** In words, for a person. */
   detail: z.string(),
-  /** For `answer`: the open ask's ID, as `POST answer` takes it. */
+  /** For `answer`: the open ask's ID, as `POST answer` takes it, and the Fin that asks when it isn't the run itself. */
   ask: z.string().optional(),
+  fin: RunIdSchema.optional(),
 }))
 export type Waiting = z.infer<typeof WaitingSchema>
 
@@ -234,6 +250,8 @@ export const RunArtifactSchema = z.lazy(() => z.object({
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   url: z.string().max(4096).optional(),
   expires_at: TimeSchema.optional(),
+  /** The Fin that made it, by its run ID; absent for the run's own. */
+  fin: RunIdSchema.optional(),
 }).loose())
 export type RunArtifact = z.infer<typeof RunArtifactSchema>
 
@@ -254,21 +272,51 @@ export const RunResultSchema = z.lazy(() => z.object({
   /** The answer as `output` asked, when it was asked and fits; `output_error` when it doesn't. */
   output: z.unknown().optional(),
   output_error: z.string().optional(),
-  pr: z.object({ url: z.string(), number: z.number().int().positive(), state: z.string().optional() }).loose().optional(),
+  pr: z.object({ url: z.string(), number: z.number().int().positive(), state: z.string().optional(), fin: RunIdSchema.optional() }).loose().optional(),
   branch: z.string().optional(),
   commits: z.array(z.object({ sha: z.string(), message: z.string().optional() }).loose()).optional(),
   files_changed: z.array(z.object({ path: z.string(), additions: z.number().int().optional(), deletions: z.number().int().optional() }).loose()).optional(),
   artifacts: z.array(RunArtifactSchema).default([]),
+  /** The whole tree's: the run and every Fin it started. */
   spend: SpendSchema.optional(),
   /** Why, for `failed`. */
   error: z.object({ code: z.string(), detail: z.string() }).optional(),
 }).loose())
 export type RunResult = z.infer<typeof RunResultSchema>
 
+/** One turn of a run, from a message to the tree settling: what it was asked, and how it ended once it did. */
+export const RunTurnSchema = z.lazy(() => z.object({
+  /** The message that started it, by its ID (the start's or `POST messages`'). */
+  message: z.string(),
+  started_at: TimeSchema,
+  settled_at: TimeSchema.nullable(),
+  result: RunResultSchema.optional(),
+}).loose())
+export type RunTurn = z.infer<typeof RunTurnSchema>
+
+/** A Fin the run started, readable as a run by its own `run` ID. */
+export const RunFinSchema = z.lazy(() => z.object({
+  run: RunIdSchema,
+  name: z.string(),
+  harness: z.string().nullable(),
+  model: z.string().nullable(),
+  place: z.string(),
+  /** Where it stands, in the words of the lead's own roster: `starting`, `queued`, `working`, `waiting`, `done`, … */
+  state: z.string(),
+  /** The first line of its newest report. */
+  last_report: z.string().nullable(),
+}).loose())
+export type RunFin = z.infer<typeof RunFinSchema>
+
 export const RunSchema = z.lazy(() => z.object({
-  /** The run's conversation's ID. */
-  id: z.string().uuid(),
-  thread: z.string(),
+  /** The run's Thread's ID: what every other call names it by. */
+  id: RunIdSchema,
+  /** The conversation it's on now; a switch, move or continue may change it. */
+  conversation: z.string().nullable(),
+  /** For a Fin: the run that leads it. */
+  parent: RunIdSchema.optional(),
+  /** For a handoff (`to`): the Apex it went to. */
+  apex: z.string().optional(),
   /** Opens the Thread in Mako's web app. */
   url: z.string(),
   status: RunStatusSchema,
@@ -289,7 +337,10 @@ export const RunSchema = z.lazy(() => z.object({
   events_url: z.string(),
   /** The Thread log's sequence number of the newest event, as `events` numbers them; null before the first. */
   last_event: z.number().int().nonnegative().nullable(),
+  /** The newest settled turn's result. */
   result: RunResultSchema.optional(),
+  turns: z.array(RunTurnSchema).default([]),
+  fins: z.array(RunFinSchema).default([]),
   metadata: z.record(z.string(), z.string()),
 }).loose())
 export type Run = z.infer<typeof RunSchema>
@@ -327,13 +378,14 @@ export const RunMessageSchema = z.lazy(() => z.object({
   text: z.string().trim().min(1).max(200_000),
   attachments: z.array(AttachmentSchema).max(ATTACHMENTS_MAX).optional(),
   deliver: z.enum(DELIVERY).default("queue"),
-  /** Another harness carries the conversation over to it (the Thread's transfer), with this message. */
+  /** Another harness carries the conversation over to it (the Thread's transfer), with this message. Not for a Fin. */
   harness: HarnessIdSchema.optional(),
   model: ModelSchema.optional(),
   reasoning: ReasoningSchema.optional(),
 }).strict())
 export type RunMessage = z.input<typeof RunMessageSchema>
 
+/** To a Fin's run ID, a message is the person's direct message to that Fin, its lead told in its next note. */
 export const RunMessageAcceptedSchema = z.lazy(() => z.object({
   run: RunSchema,
   /** The message's own ID, derived from the `Idempotency-Key`. */
@@ -540,7 +592,7 @@ function operations(): Array<[Method, string, Operation]> {
 
 function operationObject(operation: Operation): OpenApiOperation {
   const parameters: object[] = []
-  if (operation.path) parameters.push({ name: operation.path, in: "path", required: true, schema: { type: "string", format: "uuid" } })
+  if (operation.path) parameters.push({ name: operation.path, in: "path", required: true, schema: operation.path === "key" ? { type: "string", format: "uuid" } : schemaOf(RunIdSchema, "input") })
   if (operation.idempotent) parameters.push({ name: IDEMPOTENCY_HEADER, in: "header", required: true, schema: schemaOf(IdempotencyKeySchema, "input") })
   if (operation.query) {
     const query = schemaOf(operation.query, "input")
@@ -563,7 +615,7 @@ function operationObject(operation: Operation): OpenApiOperation {
 export function publicApiOpenApi() {
   const paths = new Map<string, Partial<Record<Method, OpenApiOperation>>>()
   for (const [method, path, operation] of operations()) paths.set(path, { ...paths.get(path), [method]: operationObject(operation) })
-  const events: OpenApiOperation = { summary: "The run's events as Server-Sent Events (schema: @mako/protocol/run-events)", security: [{ key: ["runs:read"] }], parameters: [{ name: "run", in: "path", required: true, schema: { type: "string", format: "uuid" } }], responses: { "200": { description: "An event stream", content: { "text/event-stream": { schema: { type: "string" as const } } } } } }
+  const events: OpenApiOperation = { summary: "The run's events as Server-Sent Events (schema: @mako/protocol/run-events)", security: [{ key: ["runs:read"] }], parameters: [{ name: "run", in: "path", required: true, schema: schemaOf(RunIdSchema, "input") }], responses: { "200": { description: "An event stream", content: { "text/event-stream": { schema: { type: "string" as const } } } } } }
   paths.set(`${RUNS_PATH}/{run}/events`, { get: events })
   const payload = schemaOf(WebhookPayloadSchema, "output")
   return {
