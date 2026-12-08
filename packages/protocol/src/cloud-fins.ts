@@ -72,16 +72,6 @@ export type CloudFinAnswer = z.infer<typeof CloudFinAnswerSchema>
 export const CLOUD_FIN_START_PATH = "/v1/cloud/fins/start"
 
 /**
- * Where a cloud machine's host does for its Apex's Fins in the cloud, on the machine's credential, what a device does
- * at `CLOUD_FINS_PATH`: `<path>` reads the account's limits, `<path>/harnesses` the machines' harnesses, and
- * `<path>/reserve`, `/start` and `/cancel` take the same bodies and give the same answers as a device's. A machine of
- * an API run's tree is held to its key there, and the Fin's machine joins that tree.
- */
-export function machineCloudFinsPath(machine: string): string {
-  return `/v1/machines/${encodeURIComponent(machine)}/cloud-fins`
-}
-
-/**
  * A reserved start, made: the same start (its op, launch digest and Thread) with the repository its machine clones and
  * the harness it runs. Repeated after a lost reply, it reaches the same Thread and machine, never a second allocation.
  */

@@ -29,7 +29,7 @@ const CALL_MS = 60_000
 /** What a call to the account came to: its answer's status and text, or why there was none. */
 type Called = { status: number; text: string } | { failed: string }
 
-export async function callAccount(link: () => NoticeLink | null, path: (machine: string) => string, method: "GET" | "POST", body: string | undefined, fetching: typeof fetch): Promise<Called> {
+async function callAccount(link: () => NoticeLink | null, path: (machine: string) => string, method: "GET" | "POST", body: string | undefined, fetching: typeof fetch): Promise<Called> {
   const linked = link()
   if (!linked) return { failed: "this machine isn't linked to Mako's cloud yet" }
   const lifetime = hostStopping()?.signal
@@ -49,7 +49,7 @@ export async function callAccount(link: () => NoticeLink | null, path: (machine:
 }
 
 /** The account's answer read by `schema`; undefined when it isn't JSON or isn't that. */
-export function readAnswer<Answer>(schema: z.ZodType<Answer>, text: string): Answer | undefined {
+function readAnswer<Answer>(schema: z.ZodType<Answer>, text: string): Answer | undefined {
   try {
     return schema.safeParse(JSON.parse(text)).data
   } catch {
@@ -117,7 +117,7 @@ export class MachinePeers {
 }
 
 /**
- * A cloud machine's `PlaceLink`: it has no device and starts no Fin on one (no device is listed, and it isn't one; its cloud Fins go through `MachineCloudFins`),
+ * A cloud machine's `PlaceLink`: it has no device and starts no Fin elsewhere (no device is listed, and it isn't one),
  * and each operation of its Apex on a Fin it placed on a device goes to the account, which relays it to that device's
  * host (`machineFinCallPath`). The answer is the Fin's host's own; why one didn't come is thrown as a call to another
  * place throws (`awayRefusal` reads it): not connected, its Mako too old, or lost.
