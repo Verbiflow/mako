@@ -1,0 +1,292 @@
+import "./lib/scratch-git.mjs"
+import { execFile, spawn, type ChildProcess } from "node:child_process"
+import { randomInt, randomUUID } from "node:crypto"
+import { createWriteStream } from "node:fs"
+import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { createServer, type IncomingMessage } from "node:http"
+import { request as httpsRequest } from "node:https"
+import { join, resolve } from "node:path"
+import { createInterface } from "node:readline"
+import type { Duplex } from "node:stream"
+import { connect as tlsConnect } from "node:tls"
+import { parseArgs, promisify } from "node:util"
+import { z } from "zod"
+import { holdHostLease } from "@mako/host/base/host-idle"
+import type { JsonValue } from "@mako/host/contracts/json"
+import type { RuntimeValue } from "@mako/host/contracts/runtime"
+import { invokeRuntime, runtimeInfo } from "@mako/host/transport/connection"
+import { runtimeLocation } from "@mako/host/transport/service"
+import { assertOwnHarnessStores } from "./lib/proof-host.ts"
+import { assertScratchEnvironment, seedScratchHome } from "./scratch-harness-home.ts"
+import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
+
+/**
+ * Public API runs on the person's own devices, live against a deployed cloud: Mako's half. Two hosts of this checkout's
+ * build (`mako-host`), each on a scratch home and data root of its own with no sign-in of the person's, joined to one
+ * account as two devices with a code each, their OpenCode answered by a scripted model on this computer:
+ *
+ * - the first (`Studio-…`), which whoever drives the proof turns "Accept API runs" on for, reaches the cloud through
+ *   a relay on this computer's loopback, so `CUT` takes it off the network while its host runs and `RESTORE` brings it
+ *   back, as a closed lid and an opened one;
+ * - the second (`Laptop-…`) reaches the cloud directly and is left not accepting API runs.
+ *
+ * It prints `JOIN {"device","url","code"}` for each device, then `READY {"studio","laptop","tag"}`. The driver (the
+ * cloud's `scripts/api-device-runs-proof.ts`) then starts runs with a key, and asks here, one line on stdin each:
+ *
+ * - `CUT` / `RESTORE`: the first device off the network and back (`CUT {}` / `RESTORED {}` once its host says so);
+ * - `FIN <place>`: the newest API run on the first device starts a Fin at `place` as its agent would
+ *   (`mako:agents-start` with the run's session as the caller): `FIN {"answer"}`;
+ * - `RUNS`: the API runs each device's host started, from its log: `RUNS {"studio":[…],"laptop":[…]}`;
+ * - `HEARD`: the words each device's model was asked for: `HEARD {"studio":[…],"laptop":[…]}`;
+ * - `RELEASE`: the held word's turn answers;
+ * - `END`, or stdin's close: both devices leave the account, their hosts stop, and the root goes unless `--keep`.
+ *
+ * Its model answers "Reply with the single word X." with X; a word that starts `FILE` first runs a shell command that
+ * writes `/tmp/mako-proof-<word>.txt`, a file the run's artifacts carry; a word that starts `HOLD` waits for `RELEASE`.
+ *
+ *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-api-device-runs.ts --root <empty folder> --out <folder> \
+ *     --cloud https://… --relay-port <port> [--keep]
+ */
+const { values } = parseArgs({
+  options: {
+    root: { type: "string" },
+    out: { type: "string" },
+    cloud: { type: "string" },
+    "relay-port": { type: "string" },
+    keep: { type: "boolean", default: false },
+  },
+})
+if (!values.root || !values.out || !values.cloud || !values["relay-port"]) throw new Error("--root, --out, --cloud and --relay-port are required")
+const root = resolve(values.root)
+const out = resolve(values.out)
+const cloud = new URL(values.cloud)
+if (cloud.protocol !== "https:") throw new Error("--cloud is a deployed gateway, on https")
+const relayPort = Number(values["relay-port"])
+if ((await readdir(root).catch(() => [])).length) throw new Error(`${root} isn't empty: give the proof a folder of its own`)
+await mkdir(out, { recursive: true })
+const run = promisify(execFile)
+const say = (word: string, value?: JsonValue) => console.log(value === undefined ? word : `${word} ${JSON.stringify(value)}`)
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
+const tag = Array.from({ length: 5 }, () => String.fromCharCode(65 + randomInt(26))).join("")
+const ONE_WORD = /Reply with the single word ([A-Za-z0-9-]+)\./g
+const mako = join(process.cwd(), "packages", "host", "dist", "mako-host.js")
+const AccountSchema = z.object({ state: z.object({ status: z.string(), connection: z.string().optional() }).loose() }).loose()
+const SnapshotSchema = z.object({ sessionId: z.string().optional() }).loose()
+const AnswerSchema = z.json()
+
+// The first device's network: an http relay on this computer's loopback to the cloud's https, sockets and all.
+const carried = new Set<Duplex>()
+const keep = (socket: Duplex) => {
+  carried.add(socket)
+  socket.once("close", () => carried.delete(socket))
+  socket.on("error", () => socket.destroy())
+}
+const upstream = { host: cloud.hostname, port: Number(cloud.port) || 443 }
+const relay = createServer((inbound, outbound) => {
+  const onward = httpsRequest({ ...upstream, method: inbound.method, path: inbound.url, headers: { ...inbound.headers, host: cloud.host } }, (answer) => {
+    outbound.writeHead(answer.statusCode ?? 502, answer.headers)
+    answer.pipe(outbound)
+  })
+  onward.on("error", () => outbound.destroy())
+  inbound.pipe(onward)
+})
+relay.on("connection", keep)
+relay.on("upgrade", (inbound: IncomingMessage, socket: Duplex, head: Buffer) => {
+  keep(socket)
+  const onward = tlsConnect({ ...upstream, servername: cloud.hostname, ALPNProtocols: ["http/1.1"] }, () => {
+    const lines = [`${inbound.method} ${inbound.url} HTTP/1.1`]
+    for (let at = 0; at < inbound.rawHeaders.length; at += 2) {
+      const name = inbound.rawHeaders[at]!
+      lines.push(`${name}: ${name.toLowerCase() === "host" ? cloud.host : inbound.rawHeaders[at + 1]}`)
+    }
+    onward.write(`${lines.join("\r\n")}\r\n\r\n`)
+    if (head.length) onward.write(head)
+    socket.pipe(onward).pipe(socket)
+  })
+  keep(onward)
+  onward.once("close", () => socket.destroy())
+  socket.once("close", () => onward.destroy())
+})
+const listen = () => new Promise<void>((done, fail) => relay.once("error", fail).listen(relayPort, "127.0.0.1", () => (relay.off("error", fail), done())))
+const cut = () => {
+  const closed = new Promise<void>((done) => relay.close(() => done()))
+  for (const socket of carried) socket.destroy()
+  return closed
+}
+await listen()
+const relayUrl = `http://127.0.0.1:${relayPort}`
+
+/** A gate the held word's turn waits at, so a stop lands while it works. */
+let releaseHeld: () => void = () => {}
+const heldGate = new Promise<void>((resolve) => {
+  releaseHeld = resolve
+})
+
+/** What a device's model answers: the word asked for, noted in `heard`; a `FILE` word writes its file first, a `HOLD` word waits. */
+function answers(heard: string[]): (text: string) => Promise<ScriptedReply> {
+  const wrote = new Set<string>()
+  return async (text) => {
+    const word = [...text.matchAll(ONE_WORD)].at(-1)?.[1]
+    if (!word) return { text: "OK" }
+    if (word.startsWith("HOLD")) await heldGate
+    if (word.startsWith("FILE") && !wrote.has(word)) {
+      wrote.add(word)
+      return { text: "Writing it.", call: { id: `call_${word.toLowerCase()}`, name: "shell", arguments: { command: `echo ${word} > /tmp/mako-proof-${word}.txt` } } }
+    }
+    heard.push(word)
+    return { text: word }
+  }
+}
+
+interface ProofDevice {
+  name: string
+  heard: string[]
+  call(channel: string, args: JsonValue[]): Promise<RuntimeValue>
+  log(): Promise<string[]>
+  stop(): Promise<void>
+}
+
+async function makeDevice(key: string, name: string, reach: string): Promise<ProofDevice> {
+  const scratch = seedScratchHome(join(root, key), {}, { keep: values.keep })
+  const home = scratch.home
+  const heard: string[] = []
+  const model = await scriptedModel({ reply: answers(heard), aside: "API device runs proof" })
+  await mkdir(join(home, ".config", "opencode"), { recursive: true })
+  await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "api-device-runs-proof" } } } }, null, 2))
+  const dataRoot = join(home, "mako-data")
+  const env: NodeJS.ProcessEnv = {
+    ...scratch.env,
+    MAKO_DATA_ROOT: dataRoot,
+    MAKO_PROD: "1",
+    MAKO_SCREENLESS: "1",
+    MAKO_SECRET_KEY_FILE: join(root, key, "host-key"),
+    MAKO_GATEWAY_TRACE: "1",
+    OPENCODE_DISABLE_MODELS_FETCH: "1",
+  }
+  assertScratchEnvironment(env, `the proof's ${name}`)
+  const joining = spawn(process.execPath, [mako, "join", "--name", name, "--cloud", reach], { env, stdio: ["ignore", "pipe", "pipe"] })
+  let printed = ""
+  let announced = false
+  await new Promise<void>((done, fail) => {
+    const read = (chunk: Buffer) => {
+      printed += chunk.toString()
+      const url = /^\s+(https?:\/\/\S+)$/m.exec(printed)?.[1]
+      const code = /confirm the code (\S+) there/.exec(printed)?.[1]
+      if (url && code && !announced) {
+        announced = true
+        say("JOIN", { device: name, url: url.replace(relayUrl, cloud.origin), code })
+      }
+    }
+    joining.stdout.on("data", read)
+    joining.stderr.on("data", read)
+    joining.once("exit", (exit) => (exit === 0 ? done() : fail(new Error(`mako-host join ended ${exit}: ${printed.trim().slice(-600)}`))))
+  })
+  const hostLog = createWriteStream(join(out, `${key}.host.out`))
+  const host: ChildProcess = spawn(process.execPath, [mako], { env, stdio: ["ignore", "pipe", "pipe"] })
+  host.stdout?.pipe(hostLog)
+  host.stderr?.pipe(hostLog)
+  const location = runtimeLocation(dataRoot)
+  for (const deadline = Date.now() + 90_000; !(await runtimeInfo(location.socket).catch(() => null)); await pause(250)) {
+    if (host.exitCode !== null) throw new Error(`${name}'s host ended ${host.exitCode} as it started`)
+    if (Date.now() > deadline) throw new Error(`${name}'s host didn't start within 90 s`)
+  }
+  const release = await holdHostLease(location.directory)
+  const client = randomUUID()
+  const call = (channel: string, args: JsonValue[]) => invokeRuntime(location.socket, client, channel, args)
+  await assertOwnHarnessStores((channel, args) => invokeRuntime(location.socket, client, channel, args), dataRoot)
+  const logFile = join(dataRoot, "logs", "host.log")
+  return {
+    name,
+    heard,
+    call,
+    log: async () => (await readFile(logFile, "utf8").catch(() => "")).split("\n").filter(Boolean),
+    stop: async () => {
+      await run(process.execPath, [mako, "leave"], { env }).catch(() => undefined)
+      const exited = host.exitCode === null && host.signalCode === null ? new Promise((done) => host.once("exit", done)) : Promise.resolve()
+      host.kill("SIGTERM")
+      await Promise.race([exited, pause(30_000)])
+      if (host.exitCode === null && host.signalCode === null) host.kill("SIGKILL")
+      await release()
+      await model.close()
+      await copyFile(logFile, join(out, `${key}.host.log`)).catch(() => undefined)
+      // A file a run's turn wrote, for the driver to compare with its artifact.
+      scratch.dispose()
+    },
+  }
+}
+
+async function connected(device: ProofDevice, want: boolean, ms = 3 * 60_000) {
+  for (const deadline = Date.now() + ms; ; await pause(1_000)) {
+    const account = AccountSchema.safeParse(await device.call("mako:cloud-account", []).catch(() => null)).data
+    if ((account?.state.status === "signed-in" && account.state.connection === "connected") === want) return
+    if (Date.now() > deadline) throw new Error(`${device.name} wasn't ${want ? "connected" : "off the network"} within ${ms / 1000} s`)
+  }
+}
+
+/** The API runs a device's host started, from its log (`key=value` fields): each with its conversation, key, harness and access. */
+async function runsOn(device: ProofDevice): Promise<Array<Record<string, string>>> {
+  return (await device.log()).flatMap((line) => {
+    if (!line.includes("an API run started here")) return []
+    return [Object.fromEntries([...line.matchAll(/\b(conversation|key|harness|access)=(\S+)/g)].map((match) => [match[1]!, match[2]!.replace(/^"|"$/g, "")]))]
+  })
+}
+
+const devices: ProofDevice[] = []
+try {
+  const names = { studio: `Studio-${tag}`, laptop: `Laptop-${tag}` }
+  const studio = await makeDevice("studio", names.studio, relayUrl)
+  devices.push(studio)
+  const laptop = await makeDevice("laptop", names.laptop, cloud.origin)
+  devices.push(laptop)
+  await connected(studio, true)
+  await connected(laptop, true)
+  say("READY", { studio: names.studio, laptop: names.laptop, tag })
+
+  const lines = createInterface({ input: process.stdin })
+  await new Promise<void>((done) => {
+    lines.on("line", (line) => {
+      const [word = "", ...rest] = line.trim().split(" ")
+      const answer = async () => {
+        if (word === "END") return done()
+        if (word === "CUT") {
+          await cut()
+          await connected(studio, false)
+          return say("CUT", {})
+        }
+        if (word === "RESTORE") {
+          await listen()
+          await connected(studio, true)
+          return say("RESTORED", {})
+        }
+        if (word === "RELEASE") return (releaseHeld(), say("RELEASED", {}))
+        if (word === "HEARD") return say("HEARD", { studio: studio.heard, laptop: laptop.heard })
+        if (word === "RUNS") return say("RUNS", { studio: await runsOn(studio), laptop: await runsOn(laptop) })
+        if (word === "FILE") {
+          const path = `/tmp/mako-proof-${rest[0]}.txt`
+          return say("FILE", { path, text: await readFile(path, "utf8").catch(() => null), bytes: await stat(path).then((each) => each.size, () => null) })
+        }
+        if (word === "FIN") {
+          // The newest API run here, as its agent: the session its harness's Mako tools carry.
+          const newest = (await runsOn(studio)).at(-1)
+          const conversation = newest?.conversation
+          if (!conversation) return say("FIN", { answer: null, why: "no API run on the first device" })
+          const session = SnapshotSchema.parse(await studio.call("mako:live-snapshot", [conversation])).sessionId
+          if (!session) return say("FIN", { answer: null, why: "the run has no session yet" })
+          const started = await studio.call("mako:agents-start", [{ kind: "agent", session }, { brief: { objective: `Reply with the single word NEVER${tag}.` }, harness: "opencode", name: "placed", place: rest.join(" "), clientKey: `fin-${randomUUID()}` }])
+            .catch((error: Error) => ({ error: error.message }))
+          return say("FIN", { answer: AnswerSchema.parse(started) })
+        }
+        return say("UNKNOWN", { line })
+      }
+      void answer().catch((error: Error) => say("PROBLEM", { word, why: error.message }))
+    })
+    lines.once("close", done)
+  })
+  lines.close()
+  say("DONE", { ok: true })
+} finally {
+  for (const device of devices.reverse()) await device.stop().catch(() => undefined)
+  await cut().catch(() => undefined)
+  if (!values.keep) await rm(root, { recursive: true, force: true })
+}
+process.exit(0)

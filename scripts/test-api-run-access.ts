@@ -101,6 +101,34 @@ console.log(`ok - a default API run's access, per harness: ${granted.join(" ")}`
   console.log("ok - an API run on a device: refused unless it accepts them, started once in a worktree, a repeat the same run")
 }
 
+/**
+ * A start whose conversation is listed a moment after `live-start` answers, as a harness that's still launching is,
+ * and before its harness's modes say its access: answered once it's listed, at the access its plan granted.
+ */
+{
+  const bound: ApiRunBound = { key: "key-1", name: "CI", places: ["device:d-1"] }
+  const launch = ApiRunStartSchema.parse({ remote: "https://github.com/acme/app", access: "auto", conversationId: randomUUID(), requestId: randomUUID(), text: "Fix the build.", title: "Fix the build", bound })
+  let running: ReturnType<ApiRunStartPorts["running"]>
+  let starts = 0
+  const api = new ApiRunStarts({
+    self: async () => ({ name: "Studio", apiRuns: true }),
+    checkout: async () => ({ folder: "/repos/app" }),
+    plan: (input) => planAutomationStart({ ...ports, harnesses: () => ["claude"] }, input),
+    start: async (harness, _folder, options) => {
+      starts += 1
+      setTimeout(() => (running = { harness, modeId: options.modeId ?? "", folder: "/repos/app/.worktrees/run" }), 600)
+    },
+    running: () => running,
+    thread: () => (running ? "thread-2" : undefined),
+    bind: () => {},
+  })
+  const started = await api.start(launch)
+  assert.equal(starts, 1)
+  assert.equal(started.thread, "thread-2", "answered once its conversation is listed")
+  assert.equal(started.access, "auto", "at the access its plan granted while its harness's modes aren't read yet")
+  console.log("ok - an API run's start waits for its conversation to be listed, and says the access its plan granted")
+}
+
 /** A Thread's binding to its key: kept once, read through its leads, and one that can't be read binds it to nothing. */
 {
   const root = mkdtempSync(join(tmpdir(), "mako-api-run-store-"))

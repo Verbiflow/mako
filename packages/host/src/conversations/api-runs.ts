@@ -27,8 +27,8 @@ export interface ApiRunStartPorts {
   plan(input: AutomationStartInput): Promise<{ harness: string; options: LiveStartOptions; access: AccessTier }>
   /** `mako:live-start`. */
   start(harness: string, folder: string, options: LiveStartOptions): Promise<void>
-  /** The conversation as it runs here, if it does. */
-  running(conversationId: string): { harness: string; modeId: string; access: AccessTier; folder: string } | undefined
+  /** The conversation as it runs here, if it does; its access once its harness's modes say it. */
+  running(conversationId: string): { harness: string; modeId: string; access?: AccessTier; folder: string } | undefined
   /** The Thread-store Thread the conversation is in. */
   thread(conversationId: string): string | undefined
   /** Binds a Thread to its run's key (`ThreadStore.keepApiRun`); the first binding stands. */
@@ -47,6 +47,9 @@ export function boundTreeOf(store: { apiRun(thread: string): ApiRunBound | undef
   }
   return undefined
 }
+
+/** How long a start waits for its conversation to be listed here once `live-start` answered. */
+const OPEN_WAIT_MS = 15_000
 
 /** What doesn't accept API runs says, with the one action that changes it. */
 export const notAccepting = (name: string) => `${name} doesn't accept API runs: turn on Accept API runs for it in Settings › Devices.`
@@ -73,10 +76,11 @@ export class ApiRunStarts {
     const self = await ports.self().catch(() => undefined)
     if (!self?.apiRuns) throw new Error(notAccepting(self?.name ?? "This device"))
     const id = launch.conversationId
+    let planned: { harness: string; options: LiveStartOptions; access: AccessTier } | undefined
     if (!ports.running(id)) {
       const checkout = await ports.checkout(launch.remote)
       if ("refused" in checkout) throw new Error(checkout.refused)
-      const planned = await ports.plan({
+      planned = await ports.plan({
         cwd: checkout.folder,
         start: { access: launch.access, ...(launch.harness && { harness: launch.harness }), ...(launch.model && { model: launch.model }), ...(launch.reasoning && { reasoning: launch.reasoning }) },
         title: launch.title,
@@ -88,12 +92,18 @@ export class ApiRunStarts {
       await ports.start(planned.harness, checkout.folder, { ...planned.options, worktree: true, ...(launch.ref && { worktreeStart: { kind: "from", ref: launch.ref } }), apiRun: launch.bound })
       hostLog("api-runs", "an API run started here", { conversation: id, key: launch.bound.key, harness: planned.harness, access: planned.access })
     }
-    const now = ports.running(id)
-    const thread = ports.thread(id)
+    // Listed once its start is under way, which may be a moment after `live-start` answers.
+    let now = ports.running(id)
+    let thread = ports.thread(id)
+    for (const deadline = Date.now() + OPEN_WAIT_MS; (!now || !thread) && Date.now() < deadline; await new Promise((done) => setTimeout(done, 200))) {
+      now = ports.running(id)
+      thread = ports.thread(id)
+    }
     if (!now || !thread) throw new Error("The API run's conversation didn't open here, so it didn't start.")
     // Kept on its start before its harness ran; a repeat keeps it again, in case that one's answer was all that was lost.
     ports.bind(thread, launch.bound)
-    return { harness: now.harness, modeId: now.modeId, access: now.access, thread, folder: now.folder }
+    // Its harness's modes may not be read yet: the access its plan granted, or the run's own.
+    return { harness: now.harness, modeId: now.modeId || (planned?.options.modeId ?? ""), access: now.access ?? planned?.access ?? launch.access, thread, folder: now.folder }
   }
 }
 
