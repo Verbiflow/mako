@@ -3498,7 +3498,14 @@ Four rules hold this together, and each has a specific failure it prevents:
   transcript stays mounted under it, so the turns land at its end as a held
   one's do (mounted only once they'd arrived, a 260-turn one jumped 48 px).
   `test-phone-open-ui.mjs` reads every frame for it, a Thread and an Apex,
-  cold and warm, on a Mac and on a machine.
+  cold and warm, on a Mac and on a machine. It judges each open by what the
+  page did, not the wall clock: a held one paints its newest turn in the
+  first frames after the tap, a read one asks its owner at once and paints in
+  the frame after the answer, and the main thread's CPU time (CDP
+  `ThreadTime`) stays within 400 ms held, 700 ms read. A shared runner stops
+  a renderer for seconds at a time: a cold Apex open read 2,745 ms beside
+  twelve opens at 409–515 ms, the same as stopping its renderer for 2.3 s
+  here, while its page needs 850 ms at six times slower CPU.
 - **Streamed prose is throttled, not debounced.** `useStreamedText`
   (`use-live-answer.ts`) paints through `StreamFrames`
   (`src/lib/stream-frames.ts`): the first token of a burst at once, then at
