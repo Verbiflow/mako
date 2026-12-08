@@ -585,8 +585,6 @@ export interface LiveSummary {
    * machine's name, which its place shows in place of the cloud's.
    */
   placedOn?: string
-  /** `ListedSession.via`: the name of the API key that started its Thread. */
-  via?: string
   /** `ReportedSession.order`: its Session's place among its Thread's Sessions as its owner keeps them, from a row listed from elsewhere. */
   order?: number
   /**

@@ -49,7 +49,6 @@ export function listedSummary(row: ListedSession, where: string, quietSince: str
   }
   if (deviceKind && row.runsOn.kind === "device") summary.elsewhereKind = deviceKind
   if (placedName && row.runsOn.kind === "cloud") summary.placedOn = placedName
-  if (row.via) summary.via = row.via
   if (row.order !== undefined) summary.order = row.order
   const promptedAt = listedPromptedAt(row)
   if (promptedAt !== undefined) summary.promptedAt = promptedAt

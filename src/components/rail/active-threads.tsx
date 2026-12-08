@@ -119,8 +119,6 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const lastSeen = presence.quietSince === undefined ? undefined : `last seen ${copyAge(presence.quietSince)}`
   const placeName = presence.placedOn ?? presence.elsewhere
   const where = placeName ? (lastSeen ? `${quietTitle(placeName, presence.quietWhy)}, ${lastSeen}` : `on ${placeName}`) : undefined
-  // A Thread the public run API started names the key that started it.
-  const via = presence.via ? `via ${presence.via}` : undefined
   const label =
     presence.status === "needs-permission"
       ? attentionLine("approval", presence.waitingOn)
@@ -208,7 +206,6 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         aria-label={[
           title,
           where,
-          via,
           setup ? "setup Thread" : undefined,
           foldState
             ? `${foldState.sessions.length} sessions: ${foldState.sessions.map((session) => `${harnessLabel(session.harness)} ${sessionStateText(session.status)}`).join(", ")}`
@@ -220,7 +217,6 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         data-tip={[
           title,
           where ? `${where}${presence.waitingOn ? ` · ${presence.waitingOn}` : ""}` : mark.fins === "dot" ? mark.label : status.kind === "idle" ? undefined : label,
-          via,
           fins.label,
           work ? WORK_STATUS_WORDS[work] : undefined,
           foldState ? `${foldState.sessions.length} sessions` : undefined,

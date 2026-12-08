@@ -378,11 +378,6 @@ export const ListedSessionSchema = ReportedSessionSchema.extend({
    * that device's ID, as the account placed it. Absent for the cloud's, and from a cloud before it.
    */
   placedOn: z.uuid().optional().catch(undefined),
-  /**
-   * A Thread the public run API started: the name of the key that started it, as the account says it on every Session
-   * of the run's Thread, its Fins' too ("via CI"). Never reported; absent from a cloud before it.
-   */
-  via: z.string().min(1).max(60).optional().catch(undefined),
 }).strip()
 export type ListedSession = z.infer<typeof ListedSessionSchema>
 
