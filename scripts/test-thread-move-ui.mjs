@@ -1459,6 +1459,45 @@ async function checkWindow() {
   assert.deepEqual(await evaluate("window.moveCalls[0].to"), { device: box, name: "build-box" }, "to build-box, by its device and its name")
   assert.equal(await evaluate("window.moveCalls[0].options ?? null"), null, "a quiet Thread isn't handed off")
 
+  // 16b. Nothing in the popover moves once it's drawn. It opens with the account's devices listed, and each device's
+  // words, "Checking…" and then its answer however long, sit in a slot of their own: the cloud's row stays where it was
+  // first painted, so a press on its way there lands on it. A row that grew as its check answered moved it for a frame,
+  // and moves-ui's press went to build-box (main, 2026-12-08). The position is read as layout places it (the popover's
+  // own place and the row's offset in it, not its opening animation), on each frame and after each change to the page.
+  await startThread("")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await escape()
+  await evaluate(`(() => {
+    window.heldChecks = []
+    window.mako.threadMoveCheck = () => new Promise((resolve) => window.heldChecks.push(resolve))
+    window.offerAt = []
+    const look = () => {
+      const offer = document.querySelector('[data-thread-move-offer]')
+      const wrap = offer?.closest('[data-radix-popper-content-wrapper]')
+      if (!offer || !wrap || wrap.style.transform.includes('-200%')) return
+      let top = wrap.getBoundingClientRect().top
+      for (let node = offer; node && node !== wrap; node = node.offsetParent) top += node.offsetTop
+      if (window.offerAt.at(-1) !== Math.round(top)) window.offerAt.push(Math.round(top))
+    }
+    window.offerWatch = new MutationObserver(look)
+    window.offerWatch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
+    const frame = () => { look(); if (window.offerWatch) requestAnimationFrame(frame) }
+    requestAnimationFrame(frame)
+    return import('/src/state/cloud-account.ts').then(({ cloudAccountStore }) => (cloudAccountStore.set({ devices: undefined }), true))
+  })()`)
+  await click('[data-run-place="local"]')
+  await until("window.heldChecks.length > 0 && window.offerAt.length > 0", "the popover drawn, its devices' checks asked")
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const drawnRows = await evaluate("document.querySelectorAll('[data-thread-move-places] [data-place-option]').length")
+  await evaluate(`(window.heldChecks.splice(0).forEach((answer) => answer({ kind: "harness", reason: "Claude Code isn't installed on build-box, and the Codex there is older than the one that wrote this Thread here, so it can't go on there yet.", block: { kind: "install", harness: "claude", line: "Claude Code isn't installed on build-box, and the Codex there is older than the one that wrote this Thread here" } })), true)`)
+  await until(`!document.querySelector('[data-thread-move-places]').innerText.includes('Checking') && !document.querySelector('[data-places-settling]')`, "every device's check answered")
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const offerAt = await evaluate("(window.offerWatch.disconnect(), window.offerWatch = undefined, window.offerAt)")
+  assert.equal(await evaluate("document.querySelectorAll('[data-thread-move-places] [data-place-option]').length"), drawnRows, "every device's row was there as it opened")
+  assert.deepEqual(offerAt, offerAt.slice(0, 1), `the cloud's row stays where it was first drawn as the checks answer: ${JSON.stringify(offerAt)}`)
+  await escape()
+  console.log("Move places: the popover opens with its devices, and the cloud's row holds its place while every check answers")
+
   // 17. A Thread build-box runs: its chip names build-box and offers every place it can go from there, this Mac among
   // them, each weighed by build-box; the move is asked of build-box, which takes it straight there.
   // One build-box runs, listed here from the account as Settings' devices test lists it.

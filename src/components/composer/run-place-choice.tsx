@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { CarriedFilesView } from "@mako/host/contracts/cloud-carried-files"
 import { ArrowRightLeftIcon, CloudDownloadIcon, CloudIcon, CloudUploadIcon, LaptopIcon, ServerIcon, TriangleAlertIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
@@ -8,7 +8,7 @@ import { childStateOf, rosterChildren } from "@mako/host/contracts/children"
 import { Action } from "@/components/ui/kit"
 import { cn } from "@/lib/utils"
 import { activeLiveAcp, useAcp } from "@/state/acp"
-import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
+import { cloudAccount, cloudAccountStore, useCloudAccount } from "@/state/cloud-account"
 import { decideCarriedFiles, readCarriedFiles, useCarriedFiles } from "@/state/carried-files"
 import { bringBack, checkHarnesses, CLOUD_WHERE, moveToCloud, treeKept, updateThen, useCloudMoves, type MoveTo } from "@/state/cloud-moves"
 import { PlaceMark } from "@/components/ui/place-mark"
@@ -79,6 +79,53 @@ function NewThreadChoice({ folder, cloud }: { folder: string; cloud: boolean }) 
 
 
 /**
+ * A Thread's place popover, opened once what it lists above the cloud's row is here: the account's devices and the
+ * places' code, both read as the chip shows (`usePlacesRead`), so it's almost always at once. Rows that came after it
+ * opened grew it above the cloud's row, which the popover then moved back a frame later, and a press in that frame
+ * landed on a device's row instead: moves-ui moved its Thread to build-box (2026-12-08). `opened` runs as it opens.
+ */
+function useOpenWithPlaces(): [boolean, (next: boolean, opened?: () => void) => void] {
+  const [open, setOpenState] = useState(false)
+  const wanted = useRef(false)
+  usePlacesRead()
+  const setOpen = useCallback((next: boolean, opened?: () => void) => {
+    wanted.current = next
+    if (!next) return setOpenState(false)
+    const show = () => {
+      if (!wanted.current) return
+      opened?.()
+      setOpenState(true)
+    }
+    if (placesRead()) show()
+    else void readPlaces().then(show)
+  }, [])
+  return [open, setOpen]
+}
+
+/** Signed in, the account's devices are listed and the places' code is here: a place popover draws its rows whole. */
+function placesRead(): boolean {
+  const { account, devices } = cloudAccountStore.get()
+  return threadMovePlacesCode.here() && (account?.state.status !== "signed-in" || devices !== undefined)
+}
+
+/** Reads what `placesRead` waits for; a failure is the popover's own to say, as it opens. */
+async function readPlaces(): Promise<void> {
+  const { account, devices } = cloudAccountStore.get()
+  await Promise.all([
+    threadMovePlacesCode.read().catch(() => undefined),
+    account?.state.status === "signed-in" && devices === undefined ? cloudAccount.loadDevices() : undefined,
+  ])
+}
+
+/** The account's devices and the places' code, read as a Thread's place chip shows, so its popover opens with them. */
+function usePlacesRead(): void {
+  const signedIn = useCloudAccount((state) => state.account?.state.status === "signed-in")
+  useEffect(() => {
+    if (!placesRead()) void readPlaces()
+  }, [signedIn])
+}
+
+/**
  * Where an open Thread runs when that's another of the account's devices: its name under its kind's glyph, a server
  * for a machine of the person's own and a laptop for a Mac, and every place it can go from there: this Mac, the
  * account's other devices and the cloud. The device that runs it moves it (`mako:thread-move`, asked of it through the
@@ -87,7 +134,7 @@ function NewThreadChoice({ folder, cloud }: { folder: string; cloud: boolean }) 
 function DeviceRunPlace({ name, kind, cloud }: { name: string; kind: string | undefined; cloud: boolean }) {
   const key = useAcp((state) => activeLiveAcp(state)?.key)
   const moveStep = useCloudMoves((state) => (key ? state.moving[key]?.step.kind : undefined))
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useOpenWithPlaces()
   const [now, setNow] = useState(() => Date.now())
   if (!key) return null
   const moving = moveStep !== undefined
@@ -100,8 +147,7 @@ function DeviceRunPlace({ name, kind, cloud }: { name: string; kind: string | un
     <Popover
       open={open}
       onOpenChange={(next) => {
-        setOpen(next)
-        if (next) setNow(Date.now())
+        setOpen(next, () => setNow(Date.now()))
       }}
     >
       <PopoverTrigger asChild>
@@ -150,7 +196,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
   const unconfirmed = moveStep === "unsettled"
   const returning = useCloudMoves((state) => (live ? Boolean(state.returning[live.key]) : false))
   const check = useCloudMoves((state) => (live ? state.harnesses[live.key] : undefined))
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useOpenWithPlaces()
   const [now, setNow] = useState(() => Date.now())
   /** The carried-files question, asked before the move it was asked for: with this Mac's harnesses updated first, or without. */
   const [asking, setAsking] = useState<"move" | "update" | false>(false)
@@ -261,12 +307,13 @@ function ThreadRunPlace({ thread }: { thread: string }) {
     <Popover
       open={open}
       onOpenChange={(next) => {
-        setOpen(next)
         setAsking(false)
-        if (next) setNow(Date.now())
-        if (next && inWorktree && worktree) void readCarriedFiles(worktree)
-        if (next && live.started) void checkHarnesses(live.key)
-        if (next) void cloudAccount.loadDevices()
+        setOpen(next, () => {
+          setNow(Date.now())
+          if (inWorktree && worktree) void readCarriedFiles(worktree)
+          if (live.started) void checkHarnesses(live.key)
+          void cloudAccount.loadDevices()
+        })
       }}
     >
       <PopoverTrigger asChild>
