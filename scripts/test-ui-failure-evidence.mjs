@@ -46,6 +46,8 @@ if (process.versions.electron) {
     assert.match(said, /\[warning\][^\n]* the scene is loaded/, "its warnings")
     assert.match(said, /\[error\][^\n]* Uncaught TypeError/, "and its errors, with where each was said")
     assert.doesNotMatch(said, /Electron Security Warning/, "and not Electron's advice on a dev page")
+    assert.equal(said.match(/said on every load/g)?.length, 1, "a line said again is kept once")
+    assert.match(said, /said on every load \(×3\)/, "counted where it was last said")
     console.log("UI failure evidence: a thrown script says itself, the page's error and stack and the check's line; a failed check says its pages' consoles")
   } catch (error) {
     console.error(`what the failing check said:\n${said}`)
@@ -59,7 +61,7 @@ async function check() {
   await app.whenReady()
   const window = new BrowserWindow({ show: false })
   const page = window.webContents
-  const html = "<script>window.scene = { children: () => [{ title: 'a' }].map((agent) => agent.state.kind) }; console.warn('the scene is loaded')</script>"
+  const html = "<script>window.scene = { children: () => [{ title: 'a' }].map((agent) => agent.state.kind) }; console.warn('the scene is loaded'); for (let i = 0; i < 3; i++) console.warn('said on every load')</script>"
   await navigate(window, `data:text/html,${encodeURIComponent(html)}`)
   const evaluate = (code) => page.executeJavaScript(code)
   console.log(`value ${await evaluate("1 + 1")}`)

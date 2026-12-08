@@ -205,8 +205,11 @@ const consoles = new WeakMap()
 const watched = []
 const CONSOLE_KEPT = 60
 const DEATH_LINES = 20
-/** Electron's own advice on a dev page's missing Content-Security-Policy, said on every page: nothing of the check's. */
-const NOT_THE_PAGES = /Electron Security Warning/
+/**
+ * Said on every page and nothing of the check's: Electron's advice on a dev page's missing Content-Security-Policy, and
+ * React's on its DevTools.
+ */
+const NOT_THE_PAGES = /Electron Security Warning|Download the React DevTools/
 
 /**
  * Keeps `contents`' console from now on, once however often it's asked, and makes its `executeJavaScript` say what
@@ -220,7 +223,12 @@ export function watchConsole(contents) {
   contents.on("console-message", (event) => {
     const message = String(event.message)
     if (NOT_THE_PAGES.test(message)) return
-    kept.lines.push({ level: event.level, message: message.slice(0, 2_000), where: event.sourceId ? `${short(event.sourceId)}:${event.lineNumber}` : "", at: Date.now() })
+    const line = { level: event.level, message: message.slice(0, 2_000), where: event.sourceId ? `${short(event.sourceId)}:${event.lineNumber}` : "", at: Date.now(), times: 1 }
+    // A line said again (each load's same warning) is counted on its last place, not kept again: moves-ui's 60 lines on
+    // main (2026-12-08) were one warning from each of its reloads, and what its last page said was gone.
+    const again = kept.lines.findIndex((each) => each.level === line.level && each.message === line.message && each.where === line.where)
+    if (again >= 0) line.times += kept.lines.splice(again, 1)[0].times
+    kept.lines.push(line)
     if (kept.lines.length > CONSOLE_KEPT) kept.lines.shift()
   })
   contents.executeJavaScript = explainingScriptErrors(contents, contents.executeJavaScript, kept)
@@ -292,7 +300,7 @@ const PAGE_ERRORS = `(() => {
 function saidOnFailure(code) {
   if (!code) return
   const said = watched.filter((page) => page.lines.length).map((page) => {
-    const lines = page.lines.map((line) => `  [${line.level}]${line.where ? ` ${line.where}` : ""} ${line.message.split("\n").join("\n    ")}`)
+    const lines = page.lines.map((line) => `  [${line.level}]${line.where ? ` ${line.where}` : ""} ${line.message.split("\n").join("\n    ")}${line.times > 1 ? ` (×${line.times})` : ""}`)
     return `The page's console${page.url ? ` at ${page.url}` : ""}, its last ${page.lines.length} lines:\n${lines.join("\n")}\n`
   })
   if (!said.length) return
@@ -469,7 +477,10 @@ async function wheeling(contents, read, timeout, what) {
  * and stayed put a frame. A test that pressed where a node first showed pressed where it no longer was: a popover is in
  * the page before it's placed (Radix holds it off-screen until it's measured), and the Local chip's popover lists the
  * account's places above its cloud row as they load. On a busy runner cloud-machine-ui's press on Move to the cloud
- * missed, and the move never started (main, 2026-12-06). Fails after 10 s with what was under the point.
+ * missed, and the move never started (main, 2026-12-06). It stayed put a frame and then moved: a device's row above it
+ * grew as its check answered, and moves-ui's press landed on that device's row (main, 2026-12-08). So it also waits
+ * until nothing in the page says it's still settling (`data-places-settling`: the place picker's devices and their checks).
+ * Fails after 10 s with what was under the point.
  */
 export async function pressPoint(contents, selector) {
   const deadline = Date.now() + 10_000
@@ -481,7 +492,8 @@ export async function pressPoint(contents, selector) {
       const r = node.getBoundingClientRect()
       const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2)
       const top = document.elementFromPoint(x, y)
-      resolve({ x, y, top: Boolean(top && node.contains(top)), under: top ? top.outerHTML.slice(0, 120) : "nothing" })
+      const settling = document.querySelector("[data-places-settling]")
+      resolve({ x, y, top: Boolean(top && node.contains(top)) && !settling, under: settling ? "a settling " + settling.outerHTML.slice(0, 100) : top ? top.outerHTML.slice(0, 120) : "nothing" })
     }))`)
     if (!at) throw new Error(`Missing target ${selector}`)
     if (at.top && last?.x === at.x && last.y === at.y) return { x: at.x, y: at.y }
