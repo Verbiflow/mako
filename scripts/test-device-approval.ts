@@ -23,6 +23,12 @@ const root = mkdtempSync(join(tmpdir(), "mako-device-approval-"))
 const Answer = z.record(z.string(), z.json())
 // The host's waits don't hold a process open (their timers are unref'd); this one does, while the test runs.
 const alive = setInterval(() => undefined, 1_000)
+/** The calls waiting on the person's answer, each ended only when the test says (`endWaits`). */
+const waits = new Set<() => void>()
+const endWaits = () => {
+  for (const end of waits) end()
+  waits.clear()
+}
 try {
   const folder = join(root, "studio")
   const access = new DeviceAccess(folder)
@@ -36,7 +42,9 @@ try {
     setMode: async (mode) => void await access.setProtection(mode),
     actsAlways: () => access.actsAlways(),
     setActAlways: async (on) => void await access.setActAlways(on),
-    askWaitMs: 300,
+    // The test ends a call's wait itself (`endWaits`): a 300 ms wait on the clock ran out before the test's answer on a
+    // busy gate runner (2026-12-08), and the call it had answered said it was still waiting.
+    askWaitEnds: () => new Promise<void>((resolve) => void waits.add(resolve)),
   })
   const ran: JsonObject[] = []
   const sessions: RemoteSessions = {
@@ -113,7 +121,10 @@ try {
 
   // Unanswered in time: it says it waits, with the ask; the wait hears the answer, and the same call then goes once.
   const waited = shell("npm run build", "Build the app to test checkout")
-  const said = await caller.call("c1", "studio", waited, signal).then(() => "", (error: Error) => error.message)
+  const saying = caller.call("c1", "studio", waited, signal).then(() => "", (error: Error) => error.message)
+  for (let tries = 0; tries < 200 && !(await asks()).length; tries += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  endWaits()
+  const said = await saying
   const ask = /ask: "([^"]+)"/.exec(said)?.[1]
   assert.ok(ask, said)
   assert.match(said, /^Waiting for the person on studio to allow it: .*Call wait with on: \[\{device: "studio", ask: "[^"]+"\}\] and end your turn; once they allow it, make the same call again\.$/)
