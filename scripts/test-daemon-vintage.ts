@@ -6,13 +6,25 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { z } from "zod"
 import { claimDaemon, connectDaemon, PROTOCOL_VERSION, serveCatalog } from "../packages/sessions/src/daemon.ts"
-import type { SessionCatalog } from "../packages/sessions/src/catalog.ts"
+import { SessionCatalog } from "../packages/sessions/src/catalog.ts"
 import type { RecordsLink } from "../packages/sessions/src/record-sync.ts"
 import { daemonIsForeign, retireForeignDaemon } from "../packages/host/src/threads/daemon-vintage.ts"
 
 // A sync daemon of another build, as an earlier one answers: its own protocol on ping, and every request it doesn't know
 // refused. "obliging" leaves when asked to retire; "stubborn" ignores it, as a daemon stuck in its work would.
+const OlderRequest = z.object({ id: z.number(), op: z.string() })
+type OlderAnswer = { ok: true; result: unknown } | { ok: false; error: string }
+
+/** A catalog with no harnesses that keeps the links it is given, on nothing of the person's: no archive, read only. */
+class LinkTaking extends SessionCatalog {
+  readonly taken: Array<RecordsLink | null> = []
+  override syncCopies(link: RecordsLink | null): void {
+    this.taken.push(link)
+  }
+}
+
 if (process.argv[2] === "older") {
   const [socket, mode] = [process.argv[3]!, process.argv[4]]
   const claim = await claimDaemon(socket)
@@ -21,9 +33,9 @@ if (process.argv[2] === "older") {
     connection.on("data", (chunk) => {
       pending += chunk
       for (let end = pending.indexOf("\n"); end >= 0; end = pending.indexOf("\n")) {
-        const request = JSON.parse(pending.slice(0, end)) as { id: number; op: string }
+        const request = OlderRequest.parse(JSON.parse(pending.slice(0, end)))
         pending = pending.slice(end + 1)
-        const answer = (frame: object) => connection.write(`${JSON.stringify({ id: request.id, ...frame })}\n`)
+        const answer = (frame: OlderAnswer) => connection.write(`${JSON.stringify({ id: request.id, ...frame })}\n`)
         if (request.op === "ping") answer({ ok: true, result: { pid: process.pid, startedAt: Date.now(), sessions: 0, version: PROTOCOL_VERSION - 1, script: "/Applications/Mako.app/older/daemon-main.js" } })
         else if (request.op === "retire" && mode === "obliging") {
           answer({ ok: true, result: null })
@@ -42,8 +54,7 @@ if (process.argv[2] === "older") {
     const socket = join(root, "syncd.sock")
     // A link the size the cloud's ML-DSA-65 connection tokens make (about 4.7 KB).
     const link: RecordsLink = { id: "https://gateway.example/v1/devices/d/records", base: "https://gateway.example/v1/devices/d/records", authorization: `Bearer ${"t".repeat(4_700)}` }
-    const taken: Array<RecordsLink | null> = []
-    const catalog = { count: 0, list: () => [], onEvent: () => () => {}, stop: () => {}, syncCopies: (given: RecordsLink | null) => void taken.push(given) } as unknown as SessionCatalog
+    const catalog = new LinkTaking([], { readOnly: true })
 
     for (const mode of ["obliging", "stubborn"] as const) {
       const older = spawn(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), "older", socket, mode], { stdio: ["ignore", "pipe", "inherit"] })
@@ -67,7 +78,7 @@ if (process.argv[2] === "older") {
       assert.equal(own.stats.version, PROTOCOL_VERSION)
       assert.equal(daemonIsForeign(own.stats, own.stats.script!), false, "the daemon that took over is this build's")
       await own.syncCopies(link)
-      assert.deepEqual(taken.at(-1), link, "this build's daemon takes the link the other refused")
+      assert.deepEqual(catalog.taken.at(-1), link, "this build's daemon takes the link the other refused")
       own.close()
       await new Promise((resolve) => server.close(resolve))
     }

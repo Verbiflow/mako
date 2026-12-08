@@ -315,7 +315,7 @@ export function refusedRequest(raw: string): RefusedRequest {
   const op = readString(record, "op")
   if (id === undefined || !op) return { id, op, why: "it carries no request id or op" }
   if (!isDaemonOp(op)) return { id, op, why: "this build has no such request: it comes from another Mako build" }
-  const schema = REQUEST_ARGUMENTS[op]
+  const schema = REQUEST_ARGUMENTS.get(op)
   const issue = schema?.safeParse(record).error?.issues[0]
   // Zod's messages say what was expected, never the value: a link's credential stays out of the log.
   return { id, op, why: issue ? `${issue.path.join(".") || "its arguments"}: ${issue.message}` : "its arguments don't read" }
@@ -368,18 +368,18 @@ function isDaemonOp(op: string): op is DaemonRequestFrame["op"] {
 
 const LinkArgument = z.lazy(() => z.object({ link: RecordsLinkSchema.nullable() }))
 /** The arguments of the ops `parseDaemonRequest` reads by schema, checked again to say why one was refused. */
-const REQUEST_ARGUMENTS: Partial<Record<DaemonRequestFrame["op"], z.ZodType>> = {
-  records: LinkArgument,
-  copies: LinkArgument,
-  originals: LinkArgument,
-  "sync-scope": z.lazy(() => z.object({ scope: SyncScopeWireSchema })),
-  "verify-held": VerifyHeldRequest,
-  "cold-records": ColdRecordsRequest,
-  "send-records": SendRecordsSchema,
-  "receive-records": ReceiveRecordsSchema,
-  "stage-records": StageRecordsSchema,
-  "copy-page": CopyPageRequest,
-}
+const REQUEST_ARGUMENTS = new Map<DaemonRequestFrame["op"], z.ZodType>([
+  ["records", LinkArgument],
+  ["copies", LinkArgument],
+  ["originals", LinkArgument],
+  ["sync-scope", z.lazy(() => z.object({ scope: SyncScopeWireSchema }))],
+  ["verify-held", VerifyHeldRequest],
+  ["cold-records", ColdRecordsRequest],
+  ["send-records", SendRecordsSchema],
+  ["receive-records", ReceiveRecordsSchema],
+  ["stage-records", StageRecordsSchema],
+  ["copy-page", CopyPageRequest],
+])
 
 export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
   const record = parseJsonRecord(raw)
