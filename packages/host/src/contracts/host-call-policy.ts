@@ -434,6 +434,8 @@ const replays = [
   "mako:automations-cloud-start",
   /** `ApiRunStarts`: the conversation id; a repeat answers the run that started. */
   "mako:api-run-start",
+  /** `ApiRunStarts.continue`: the turn's request id. */
+  "mako:api-run-continue",
   /** A spawn, a link, a report, a message and an answer are settled by the caller's key; stopping a stopped child stops nothing. */
   "mako:agents-start",
   "mako:agents-move",

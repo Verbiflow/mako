@@ -44,6 +44,9 @@ const conversationOf = (text: string) => SentSchema.parse(JSON.parse(text)).payl
     running: () => running,
     thread: () => (running ? "thread-1" : undefined),
     bind: () => void steps.push("bind"),
+    bindTurn: () => {},
+    prompt: async () => {},
+    asked: () => false,
     logs: {
       open: async (log, conversation) => void steps.push(`open ${log} ${conversation}`),
       placed: async (log, thread) => void steps.push(`placed ${log} ${thread}`),

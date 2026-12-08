@@ -1,5 +1,5 @@
 import type { PeerAgent } from "./transport/index.js"
-import { ApiRunStarts, RunLogs, RunLogStore, boundTreeOf, cloudFinLimits, declareApiRunMethods, type AccountApex, type ListedJournal } from "./conversations/index.js"
+import { ApiRunStarts, RunLogs, RunLogStore, boundTreeOf, cloudFinLimits, declareApiRunMethods, turnKey, type AccountApex, type ListedJournal } from "./conversations/index.js"
 import { apiRunUnreachable } from "@mako/protocol/device-runs"
 import { cloneableRemote } from "./contracts/place-checkout.js"
 import { untilStopped, type HostStopping } from "./base/host-stopping.js"
@@ -3105,6 +3105,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (!threads.store) throw new Error("This device's Thread store didn't open, so an API run's key can't be kept on its Thread.")
       threads.store.keepApiRun(thread, bound)
     },
+    bindTurn: (request, bound) => {
+      if (!threads.store) throw new Error("This device's Thread store didn't open, so a key's turn can't be held to it.")
+      threads.store.keepApiRun(turnKey(request), bound)
+    },
+    prompt: async (conversationId, requestId, text) => {
+      await methods.invoke("mako:live-prompt", [conversationId, requestId, text])
+    },
+    asked: (conversationId, requestId) => late.conversations?.live.held(conversationId)?.requests.some((request) => request.id === requestId) === true,
     ...(late.runLogs && { logs: late.runLogs }),
   }))
   late.automations = workspaceAutomations

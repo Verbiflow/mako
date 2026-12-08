@@ -224,7 +224,7 @@ import { ContinueRepositorySchema } from "@mako/protocol/continues"
 import { TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import { ApexCloudFinCallSchema, ApexFinCallSchema, type ApexFinCall } from "@mako/protocol/apex-cloud"
 import { apiRunUnreachable, ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
-import { boundTreeOf } from "./api-runs.js"
+import { boundTreeOf, turnKey } from "./api-runs.js"
 import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAddressee, apexMailRefusalText, apexMailChainAfter, apexMailIdOf, type ApexMail, type ApexMailAnswer, type ApexMailChain, type ApexMailKind, type ApexMailRefusal } from "@mako/protocol/apex-mail"
 import { agoWords, ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, sentBackMail, type AccountApex, type MailAccount } from "./apex-mail.js"
 import { mailWords } from "../contracts/apex-mail-words.js"
@@ -598,7 +598,7 @@ export interface AgentsDeps {
    * (`API_RUN_HANDED_PATH`), so a Fin that message's answering turn places on another device is held to the run's key.
    * Its words where the account wouldn't take it; throws where it can't be reached.
    */
-  apiRunHanded?(handed: { sender: string; apex: string; mail: string; key: string }): Promise<string | undefined>
+  apiRunHanded?(handed: { sender: string; apex: string; mail: string; key: string; via?: string }): Promise<string | undefined>
   /** What bounds the cloud's Fins (the person's plan and spend ceiling), once Fins start there; nothing without it. */
   cloudLimits?(): CloudFinLimits
   /**
@@ -3973,7 +3973,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Work from an API run's tree, which the account never carries on this device: it's told, so the answering turn's
     // Fins placed on another device are held to the key there. Without its word they're refused there, never unbound.
     if (bound && this.deps.apiRunHanded && !store.apexMessage(request)) {
-      const handed = { sender: sender.thread, apex: target.thread, mail: id, key: bound.key }
+      const handed = { sender: sender.thread, apex: target.thread, mail: id, key: bound.key, ...(bound.handed !== undefined && { via: bound.handed }) }
       let why: string | undefined
       try {
         why = await this.deps.apiRunHanded(handed)
@@ -9486,6 +9486,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store) return undefined
     for (const request of this.deps.live.held(apex.conversation)?.requests ?? []) {
       if (request.status !== "dispatching") continue
+      // A turn a key asked of this Thread (`mako:api-run-continue`): held to the key by its own request.
+      const asked = store.apiRun(turnKey(request.id))
+      if (asked) return { ...asked, handed: request.id }
       const ask = store.apexMessagesAnsweredBy(request.id).find((each) => each.bound)
       // Marked handed by its message: a device asked to start one of its Fins asks the account by the run's key and that
       // message (`checkedBound`), which the account ties to this turn alone.

@@ -60,7 +60,8 @@ export type ApiRunBoundAnswer = z.infer<typeof ApiRunBoundAnswerSchema>
  * A host's word that a Thread of an API run's tree sent work to a Thread outside it on the same device (the person's
  * Apex), mail the account never carried (`POST`, on the device's connection): so a Fin that work's answering turn places
  * on another device is held to the run's key there (`ApiRunBoundAsk.handed`). The account takes it only when `sender` is
- * in a run's tree on `device`, that run's key is `key` and still live, and `apex` is in no run's tree; it covers that
+ * in a run's tree on `device`, or answers (or descends from a turn answering) the run's message `via`, that run's key
+ * is `key` and still live, and `apex` is in no run's tree; it covers that
  * message's answering turn alone, never the Thread's other turns.
  */
 export const API_RUN_HANDED_PATH = "/v1/api-runs/handed"
@@ -70,6 +71,8 @@ export const ApiRunHandedSchema = z.lazy(() => z.object({
   apex: z.string().min(1).max(200),
   mail: z.string().min(1).max(200),
   key: z.string().min(1).max(200),
+  /** The message the sender's own turn answers, where it's bound by one (`ApiRunBound.handed`), not by a tree. */
+  via: z.string().min(1).max(200).optional(),
 }).strict())
 export type ApiRunHanded = z.infer<typeof ApiRunHandedSchema>
 export const ApiRunHandedAnswerSchema = z.lazy(() => z.union([
@@ -96,6 +99,25 @@ export const ApiRunStartSchema = z.lazy(() => z.object({
   bound: ApiRunBoundSchema,
 }).strict())
 export type ApiRunStart = z.infer<typeof ApiRunStartSchema>
+
+/**
+ * One turn a key with `threads:any` asks of the person's own Thread on this device (`mako:api-run-continue`): that turn
+ * alone, and what it starts, is held to `bound` (marked `handed` with `requestId`, which the account ties to the run).
+ */
+export const ApiRunContinueSchema = z.lazy(() => z.object({
+  conversationId: z.uuid(),
+  requestId: z.uuid(),
+  text: z.string().min(1).max(400_000),
+  bound: ApiRunBoundSchema,
+}).strict())
+export type ApiRunContinue = z.infer<typeof ApiRunContinueSchema>
+/** What the device answers to a continuation: the Thread, its harness, and the run's log it writes that turn into. */
+export const ApiRunContinuedSchema = z.lazy(() => z.object({
+  thread: z.string(),
+  harness: z.string(),
+  log: z.string().optional(),
+}))
+export type ApiRunContinued = z.infer<typeof ApiRunContinuedSchema>
 
 /** What the device answers: the harness and mode it started, the access that mode grants, its Thread and its folder. */
 export const ApiRunStartedSchema = z.lazy(() => z.object({

@@ -72,8 +72,8 @@ export const API_KEY_SHOWN = API_KEY_PREFIX.length + 4
 export const API_SCOPES = ["runs:read", "runs:write", "runs:reasoning", "apexes:handoff", "threads:any"] as const
 export const ApiScopeSchema = z.enum(API_SCOPES)
 export type ApiScope = z.infer<typeof ApiScopeSchema>
-/** A key's scopes when it names none: everything but reasoning text and other Threads. */
-export const API_SCOPES_DEFAULT: ApiScope[] = ["runs:read", "runs:write", "apexes:handoff"]
+/** A key's scopes when it names none: everything but reasoning text. The person may narrow a key. */
+export const API_SCOPES_DEFAULT: ApiScope[] = ["runs:read", "runs:write", "apexes:handoff", "threads:any"]
 
 /**
  * Mako's access tiers, least to most permissive: how far a run's agent may act without the person. API runs run at
@@ -178,7 +178,11 @@ export const RunStartSchema = z.lazy(() => z.object({
   /** The repository the run's machine clones, and its branch, tag or commit (the default branch when absent). */
   repo: RepoSchema.optional(),
   ref: z.string().min(1).max(250).optional(),
-  /** Or an existing Thread of the person's to continue as this run (scope `threads:any` unless the key started it). */
+  /**
+   * Or an existing Thread of the person's to continue as this run (scope `threads:any` unless the key started it), in the
+   * cloud or on a device the key names that accepts API runs. Its turns from this run, and what they start, are held to
+   * the key; its Fins from before are untouched.
+   */
   thread: RunIdSchema.optional(),
   /**
    * Or `apex:<name or handle>`: hands the prompt to one of the person's Apexes as Apex mail (scope `apexes:handoff`).
