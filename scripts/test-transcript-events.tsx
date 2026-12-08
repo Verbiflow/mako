@@ -499,6 +499,12 @@ for (const reason of ["connection-lost", "provider-exited", "signed-out", "host-
 assert.deepEqual(savedContinuation(`  ${continueTurnPrompt("signed-out", "mako")}\n`), { reason: "signed-out", sender: "mako" })
 const legacy = continueTurnPrompt("connection-lost", "mako").replace(/ Mako sent this on its own;.*$/, "")
 assert.deepEqual(savedContinuation(legacy), { reason: "connection-lost" }, "an older build's words name no sender")
+// A failed turn's continuation names no cause (a limit, a 5xx or a model that stopped answering goes with the same
+// words), and those that said the connection dropped, which saved conversations hold, still read back as Mako's.
+assert.doesNotMatch(continueTurnPrompt("connection-lost", "mako"), /connection/i, "it doesn't tell the agent its connection dropped")
+const dropped = "Continue where you left off. Your connection dropped before you finished the previous turn, and its last steps may not have been saved. Check the result of any command or edit you were in the middle of before repeating it."
+assert.deepEqual(savedContinuation(`${dropped} Mako sent this on its own; nobody has asked for anything new.`), { reason: "connection-lost", sender: "mako" }, "an earlier build's words read back")
+assert.deepEqual(savedContinuation(dropped), { reason: "connection-lost" })
 assert.equal(savedContinuation(`${continueTurnPrompt("connection-lost", "person")} Also fix the footer.`), undefined, "an edited continuation is the person's own message")
 assert.equal(savedContinuation("Continue where you left off."), undefined)
 // What Mako's exit or a handoff stopped is named between the two, in words that still read back.

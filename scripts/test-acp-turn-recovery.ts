@@ -23,7 +23,7 @@ import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import type { LiveUpdate } from "@mako/sessions/live-content"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { MODEL_REQUEST_FAILED } from "@mako/sessions/events"
+import { MODEL_REQUEST_FAILED, MODEL_STALLED } from "@mako/sessions/events"
 import { admitted } from "./fixtures/admitted-start.ts"
 import { noAcpCapabilities } from "./fixtures/driver-capabilities.ts"
 
@@ -72,10 +72,11 @@ async function until(what: string, done: () => boolean, ms = 10_000): Promise<vo
   }
 }
 
-async function open(options: { env?: NodeJS.ProcessEnv; resume?: string } = {}) {
+async function open(options: { env?: NodeJS.ProcessEnv; resume?: string; on?: typeof engine } = {}) {
+  const on = options.on ?? engine
   const id = randomUUID()
   const events: LiveDriverEvent[] = []
-  const started = await engine.start(root, admitted("recovery-fixture", {
+  const started = await on.start(root, admitted("recovery-fixture", {
     conversationId: id,
     emit: (event) => void events.push(event),
     mcpSnapshot: async () => ({ cwd: root, generatedAt: Date.now(), servers: [], providers: [] }),
@@ -87,9 +88,10 @@ async function open(options: { env?: NodeJS.ProcessEnv; resume?: string } = {}) 
     id, session, updates,
     labels: () => updates().flatMap((update) => update.kind === "event" ? [update.label] : []),
     async prompt(text: string) {
-      await engine.prompt(id, text, [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
+      await on.prompt(id, text, [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
     },
-    close: () => engine.close(id),
+    steer: (text: string) => on.steer(id, { id: randomUUID(), expectedRunId: session().nativeRunId ?? "", text, attachments: [] }),
+    close: () => on.close(id),
   }
 }
 
@@ -188,6 +190,51 @@ try {
     assert.deepEqual(renewals.at(-1), [conversation.id, undefined], "and the process gone, there's nothing to let go")
     lifetime = undefined
     console.log("PASS: a launch whose account stops working in its process says when to let it go between turns, and a turn still running then is carried on")
+  }
+
+  // ── A model that stops answering after a long command, as Gemini did under agy on 2026-12-07: a `modal run` said
+  // nothing for 2m 44s while it ran, and once it returned agy's model answered nothing for 20 minutes. The command is
+  // no stall however long it runs; the silence after it is; and a message the person sends into the stalled turn gets
+  // the whole window before Mako cancels the request carrying it (that day it got 107 s, and the turn failed).
+  {
+    const AFTER_MS = 600
+    const stalling = createAcpEngine({
+      ...source,
+      steering: antigravityAcp.steering,
+      stallRecovery: { ...antigravityAcp.stallRecovery!, afterMs: AFTER_MS },
+      watchTurn: () => ({ ended: () => undefined, stalled: () => undefined }),
+    }, { processes: host.discovery, servesMcp: () => false, appRoot: resolve("."), approvalRoot: join(root, "approvals") })
+    try {
+      const conversation = await open({ on: stalling, env: { FIXTURE_SILENT_MODEL: "1" } })
+      const stalls: number[] = []
+      let doneAt = 0
+      const watching = setInterval(() => {
+        const count = conversation.labels().filter((label) => label === MODEL_STALLED).length
+        while (stalls.length < count) stalls.push(Date.now())
+        if (!doneAt && conversation.updates().some((update) => (update.kind === "tool" || update.kind === "tool-update") && update.status === "completed")) doneAt = Date.now()
+      }, 10)
+      try {
+        const began = Date.now()
+        await conversation.prompt(`LONG ${3 * AFTER_MS}`)
+        await until("the command to return", () => doneAt > 0)
+        assert.ok(doneAt - began >= 3 * AFTER_MS, "the command ran its whole time")
+        assert.deepEqual(stalls, [], "a command silent for three stall windows is no stall")
+        await until("the stall after it", () => stalls.length === 1)
+        assert.ok(stalls[0]! - doneAt >= AFTER_MS, `the silence counts from the command's end (${stalls[0]! - doneAt} ms)`)
+        await delay(AFTER_MS / 2)
+        const steered = Date.now()
+        assert.deepEqual(await conversation.steer("What happened?"), { kind: "accepted" })
+        await until("the stall after the steer", () => stalls.length === 2)
+        assert.ok(stalls[1]! - steered >= AFTER_MS, `the steer had the whole window (${stalls[1]! - steered} ms of ${AFTER_MS})`)
+        assert.ok(sent().some((line) => line.endsWith("What happened?")), "and reached the agent")
+      } finally {
+        clearInterval(watching)
+        await conversation.close()
+      }
+    } finally {
+      stalling.stop()
+    }
+    console.log("PASS: a long silent command is never a stall, the silence after it is, and a steer into the stall gets the whole window")
   }
 } finally {
   engine.stop()

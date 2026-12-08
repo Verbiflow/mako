@@ -414,7 +414,7 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
 
 /**
  * A turn is stalled when it is open and nothing has happened for `afterMs`: no update from the agent, nothing new in
- * its own files (`liveFiles`), and nothing it waits on: no call open (a command, a subagent, a long write the agent
+ * its own files (`liveFiles`), no message from the person sent into it, and nothing it waits on: no call open (a command, a subagent, a long write the agent
  * reported starting), no background task, no subagent working, no question or approval for the person, no retry the
  * agent is waiting out. Mako then says so in one quiet line, cancels the request that hung and sends
  * `MODEL_STALL_PROMPT` into the same session, which keeps everything the turn did; after `retries` such recoveries the
