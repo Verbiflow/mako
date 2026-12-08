@@ -30,7 +30,7 @@ token() {
 
 vpc_of() { ec2 "$1" describe-vpcs --filters Name=tag:Project,Values=mako-ci --query 'Vpcs[0].VpcId' --output text; }
 sg_of() { ec2 "$1" describe-security-groups --filters Name=tag:Project,Values=mako-ci Name=group-name,Values=mako-ci-runners "Name=vpc-id,Values=$(vpc_of "$1")" --query 'SecurityGroups[0].GroupId' --output text; }
-subnet_of() { ec2 "$1" describe-subnets --filters Name=tag:Project,Values=mako-ci ${2:+Name=availability-zone,Values=$2} --query 'Subnets[0].SubnetId' --output text; }
+subnet_of() { ec2 "$1" describe-subnets --filters Name=tag:Project,Values=mako-ci "Name=availability-zone,Values=$2" --query 'Subnets[0].SubnetId' --output text; }
 
 # A VPC of the machines' own (the account's default VPC holds other systems), public subnets for their outbound
 # traffic, and a security group with no inbound rule.
@@ -88,13 +88,19 @@ linux() {
   ami=$(aws ssm get-parameter --region "$REGION" --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id --query Parameter.Value --output text)
   data=$(mktemp)
   { echo '#!/bin/bash'; echo "mkdir -p /opt/mako-ci/linux && echo $(COPYFILE_DISABLE=1 tar -C linux -czf - . | base64 | tr -d '\n') | base64 -d | tar -C /opt/mako-ci/linux -xzf -"; echo 'bash /opt/mako-ci/linux/host.sh > /var/log/mako-ci-host.log 2>&1'; } > "$data"
-  ec2 "$REGION" run-instances --count "$count" --image-id "$ami" --instance-type "$type" --subnet-id "$(subnet_of "$REGION" "${MAKO_CI_AZ:-}")" \
-    --security-group-ids "$(sg_of "$REGION")" --iam-instance-profile Name=mako-ci-runner \
-    --instance-market-options 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}' \
-    --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=200,VolumeType=gp3,Iops=6000,Throughput=500,DeleteOnTermination=true}' \
-    --metadata-options HttpTokens=required,HttpEndpoint=enabled,InstanceMetadataTags=disabled --user-data "file://$data" \
-    --tag-specifications "ResourceType=instance,Tags=[{Key=Project,Value=mako-ci},{Key=Owner,Value=mako-ci-agent},{Key=Name,Value=mako-ci-linux},{Key=MakoCiSlots,Value=$SLOTS},{Key=MakoCiLabels,Value=${MAKO_CI_LABELS:-mako-linux}}]" \
-      "$(spec volume)" "$(spec spot-instances-request)" --query 'Instances[].InstanceId' --output text
+  # Spot capacity for a type comes and goes by zone (2026-12-08: none for c7a.8xlarge in us-east-1a or 1c): each of the
+  # VPC's subnets in turn, or MAKO_CI_AZ's alone.
+  local subnet ids=
+  for subnet in $(ec2 "$REGION" describe-subnets --filters Name=tag:Project,Values=mako-ci ${MAKO_CI_AZ:+Name=availability-zone,Values=$MAKO_CI_AZ} --query 'Subnets[].SubnetId' --output text); do
+    ids=$(ec2 "$REGION" run-instances --count "$count" --image-id "$ami" --instance-type "$type" --subnet-id "$subnet" \
+      --security-group-ids "$(sg_of "$REGION")" --iam-instance-profile Name=mako-ci-runner \
+      --instance-market-options 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}' \
+      --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=200,VolumeType=gp3,Iops=6000,Throughput=500,DeleteOnTermination=true}' \
+      --metadata-options HttpTokens=required,HttpEndpoint=enabled,InstanceMetadataTags=disabled --user-data "file://$data" \
+      --tag-specifications "ResourceType=instance,Tags=[{Key=Project,Value=mako-ci},{Key=Owner,Value=mako-ci-agent},{Key=Name,Value=mako-ci-linux},{Key=MakoCiSlots,Value=$SLOTS},{Key=MakoCiLabels,Value=${MAKO_CI_LABELS:-mako-linux}}]" \
+        "$(spec volume)" "$(spec spot-instances-request)" --query 'Instances[].InstanceId' --output text 2>/dev/null) && break
+  done
+  [ -n "$ids" ] && echo "$ids" || echo "no $type spot capacity in any of the VPC's zones"
   rm -f "$data"
 }
 

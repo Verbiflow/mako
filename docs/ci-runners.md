@@ -32,7 +32,8 @@ agreed on 116 of 120 parts, so a failure there comes from the platform, not from
 - The gate's `MAC_STEPS` and `MAC_PARTS` (`ci-gate.mjs`, the `mac-host` job) use native macOS APIs and stay on a Mac.
 
 With the move, a pull request's Mac share fell from about 215 s of suites per Mac job to about 165, over the same 18
-Macs. The Linux share runs in 14 jobs of about 140 s, on runners that start in seconds.
+Macs. The Linux share runs in 14 jobs of about 140 s, on runners that start in seconds. The pull request that moved
+them (#2099) took 374 s from push to the last check, against 422 to 627 s before.
 
 ## The EC2 benchmark (2026-12-08)
 
@@ -43,14 +44,29 @@ Macs. The Linux share runs in 14 jobs of about 140 s, on runners that start in s
 | the same, 6 at once | the same | 611 s: the machine is full at about 4 |
 | GitHub ubuntu-24.04 | the 70 parts that pass on Linux | 3,533 s |
 | EC2 c7a.8xlarge (32 cores, 64 GB), 8 runners | the same 70 parts | 3,244 s: no faster than GitHub's runner |
+| GitHub macos-15, one Mac shard a job (18 shards, 5 pull requests) | a pull request's Mac shard | 292 s a job, the median (setup included, queueing not) |
+| EC2 mac-m4.metal, the same 18 shards one at a time | the same | 158 s a job, the median: 1.8 times as fast, and no queue |
+| GitHub ubuntu-24.04, the pull request gate (40 shards at once) | the gate's parts that run on Linux | about 2 minutes, each shard 80 s (54 s of tests) |
+| EC2 c7a.8xlarge, 8 runners, the same 40 shards | the same | 746 s: five rounds of eight, each shard's tests 64 s |
+| EC2 c7a.8xlarge, the gate as 8 shards, one a runner | the same | 220 to 409 s a shard |
+| GitHub ubuntu-24.04, `checks` (eslint, rules, types) | lint and the typecheck | 55, 55 and 51 s |
+| EC2 c7a.8xlarge, the same three at once | the same | 25, 27 and 37 s |
+| GitHub ubuntu-24.04, main's `performance` (5 runs) | the decoder and budget rows against the parent commit | 575 to 913 s, 671 s the median |
+| EC2 c7a.8xlarge, alone | the same | 765 s |
 
 What that means:
 
-- One M4 host does the work of about 6.3 hosted Macs, with no queue. To finish a pull request's Mac share in under
+- One M4 host does the work of about 6.3 hosted Macs, with no queue. Shard for shard, one job at a time, it took 158 s
+  where GitHub's Macs took 292. To finish a pull request's Mac share in under
   about 4 minutes it needs 2 to 3 hosts. At the day's peak of about 12 pull request runs an hour, 4 hosts would keep
   that time.
 - The UI suites are not CPU-bound on Linux. Their time goes to fixed waits and software GL. A bigger Linux machine
-  buys nothing over GitHub's free one, so no Linux EC2 capacity is recommended.
+  buys nothing over GitHub's free one.
+- The pull request gate is fast because GitHub runs its 40 shards at once. One 32-core machine runs 8 at a time, and
+  takes three to six times as long. Matching GitHub would take about five such machines, about $65 a day on spot,
+  for no gain. Lint and the typecheck run twice as fast on the big machine, but they finish before the gate either way.
+- Main's `performance` job, its longest Linux job, took about as long on EC2 as on GitHub. So no Linux EC2 capacity is
+  recommended, for the gate or for main.
 - Each Linux runner slot needs about 7 GB of memory: two Vite servers of about 3 GB each, plus Electron. Eight slots
   used 56 of the c7a.8xlarge's 64 GB.
 - Three suites fail on the EC2 Mac even when run alone, and pass on GitHub's: `test:window-cover` (the occlusion
@@ -67,6 +83,7 @@ What that means:
 | Plus 4 EC2 mac-m4 hosts for the Mac share | about 3.5 min (projected) | ~$3,600 ($1.23 an hour each, billed 24 hours at least) |
 | The same on mac2-m2pro / mac-m4pro hosts | about the same | ~$4,560 / ~$5,750 |
 | A Linux EC2 machine (c7a.8xlarge spot, ~$0.56 an hour) | no change: GitHub's Linux is as fast | ~$400 if left running |
+| The pull request gate on EC2 Linux, as wide as GitHub's (5 machines) | no faster (the gate already ends in about 2 minutes) | ~$2,000 |
 
 Mac hosts are often unavailable. On 2026-12-08, mac2-m2pro, mac-m4, mac2-m2 and mac2 had no capacity in us-east-1,
 us-east-2 or us-west-2. The first host found was mac-m4.metal in eu-west-1b.
@@ -99,7 +116,8 @@ That guard isn't enough on its own, because a fork's pull request runs the workf
 those can name the runners' labels directly. The repository asks for approval only from first-time contributors
 (`actions/permissions/fork-pr-contributor-approval`: `first_time_contributors`). Before any runner here stays online,
 set that to `all_external_contributors`, so a person approves every outside pull request's run first. Until then,
-register a runner only while measuring, and remove it afterwards. The benchmark's runners were removed on 2026-12-08.
+register a runner only while measuring, under a label no workflow names, and remove it afterwards. The benchmark's
+runners were removed on 2026-12-08.
 
 ## Adding and removing capacity
 
