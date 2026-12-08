@@ -584,6 +584,68 @@ try {
       unregister()
     }
   }
+  // A harness whose project files add models (OpenCode's providers): a project's own list is its own. A Fin's start
+  // there is held to it, never to the account's list read in another folder; it isn't the account's list, no other
+  // folder's discovery replaces it, a worktree with the same files is lent it, and the next host reads it again.
+  {
+    const id = "project-models-test"
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    const project = workspace("models-repo")
+    await mkdir(project)
+    git(project, "init", "-q")
+    git(project, "config", "user.email", "test@example.invalid")
+    git(project, "config", "user.name", "Test")
+    await writeFile(join(project, "providers.json"), JSON.stringify({ models: ["stand-in/project-model"] }))
+    git(project, "add", ".")
+    git(project, "commit", "-q", "-m", "project providers")
+    const elsewhere = workspace("models-elsewhere")
+    const later = workspace("models-later")
+    await Promise.all([mkdir(elsewhere), mkdir(later)])
+    const listed = z.object({ models: z.array(z.string()) })
+    let loads = 0
+    const loader: Parameters<typeof providerHost.profiles.register>[0] = {
+      provider: id, label: "Projects", transport: "sdk", defaults: { work: [] },
+      cacheKey: () => "projects-account",
+      folder: { files: ["providers.json"], models: true },
+      load: async (_env, cwd) => {
+        loads++
+        const own = cwd ? await readFile(join(cwd, "providers.json"), "utf8").then((text) => listed.parse(JSON.parse(text)).models, () => []) : []
+        return { id, label: "Projects", available: true, transport: "sdk", models: ["account/model", ...own].map((model) => ({ id: model, label: model, options: [] })) }
+      },
+    }
+    const unregister = providerHost.profiles.register(loader)
+    const ids = (listing: HarnessProfile) => listing.models.map((model) => model.id)
+    try {
+      // The account's list, read where no project configures models.
+      await profiles.get(id, true, elsewhere)
+      assert.equal(loads, 1)
+      // A Fin's start in the project: the project's own list, read there, has the model it names.
+      assert.deepEqual(ids(await profiles.forSend(id, project)), ["account/model", "stand-in/project-model"], "a Fin's start is held to the project's own list")
+      assert.equal(loads, 2)
+      // Another folder's discovery doesn't replace it, and the project's list never became the account's.
+      await profiles.get(id, true, later)
+      assert.equal(loads, 3)
+      assert.deepEqual(ids(await profiles.forSend(id, project)), ["account/model", "stand-in/project-model"], "another folder's list doesn't replace the project's")
+      assert.equal(loads, 3)
+      assert.deepEqual(ids(await profiles.forSend(id, workspace("anywhere"))), ["account/model"], "nor does the project's list reach a folder without its providers")
+      const before = loads
+      // A worktree of the project with the same files is lent its list.
+      const worktree = workspace("models-worktree")
+      git(project, "worktree", "add", "-q", "-b", "models-worktree", worktree)
+      assert.deepEqual(ids(await profiles.forSend(id, worktree)), ["account/model", "stand-in/project-model"], "a worktree with the same providers is lent the project's list")
+      assert.equal(loads, before, "with no discovery of its own")
+      // The next host reads the project's list again, rather than taking the account's from disk for it.
+      const next = new HarnessProfiles(providerHost, new ProviderProfileCache(storePath))
+      try {
+        assert.deepEqual(ids(await next.forSend(id, project)), ["account/model", "stand-in/project-model"], "after a restart, the project's own list again")
+        assert.equal(loads, before + 1)
+      } finally {
+        await next.stop()
+      }
+    } finally {
+      unregister()
+    }
+  }
   // The same revision fence protects every registered family and a future
   // adapter. All native discovery here is replaced by controlled loaders.
   for (const family of [...providerHost.liveDrivers.list().map(driver => driver.provider), "future-harness"]) {
@@ -665,7 +727,7 @@ try {
     }
   }
   console.log(
-    "Send discovery: a window's start, the heartbeat, a send and a Fin's start read what is held (memory, disk, the account's list) and discover nothing; the picker asks once; nothing crosses accounts; a runtime change is one discovery; failures back off; a send in a new folder launches on what the folder configures (parsed, lent by a worktree with the same project file, or discovered); option validation, concurrent launches, aliases and the revision fence are preserved"
+    "Send discovery: a window's start, the heartbeat, a send and a Fin's start read what is held (memory, disk, the account's list) and discover nothing; the picker asks once; nothing crosses accounts; a runtime change is one discovery; failures back off; a send in a new folder launches on what the folder configures (parsed, lent by a worktree with the same project file, or discovered); a project's own models are its own; option validation, concurrent launches, aliases and the revision fence are preserved"
   )
 } finally {
   await rm(workspaceRoot, { recursive: true, force: true })
