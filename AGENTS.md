@@ -1559,7 +1559,9 @@ the key. The checks are:
   place. The message keeps the binding (`ApexMessage.bound`; remote mail
   carries `Mail.bound`), and while the recipient's turn answers it, that
   turn's starts are held to the key and bound (`Agents.bindingOf`). Its
-  Thread stays the person's own.
+  Thread stays the person's own. A start that turn places on another device
+  is refused there for now: the device asks the account what binds the lead
+  (`checkedBound`), and the account's runs don't hold the person's Apex.
 - `apex` create binds the new Apex. `hand` goes only to an Apex on an allowed
   place, and the handed Fin keeps the binding. `demote` keeps it on the
   released Fins. `file` and `unfile` keep it on the Thread

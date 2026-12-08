@@ -1110,6 +1110,7 @@ function remotes(): void {
 async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   const cloud = account()
   const macAccepts = { on: false }
+  const macRoom = { slots: 0 }
   // The person's Apex holds its turn on a run's message until the test lets it go, so what it starts runs in that turn.
   let release: (() => void) | undefined
   const held = new Promise<void>((resolve) => {
@@ -1120,7 +1121,7 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
   const posted: string[] = []
   const mail: MailAccount = { open: () => true, account: () => "33333333-3333-4333-8333-333333333333", post: async (body) => (posted.push(body), { kind: "answered", answer: { admitted: true, seq: posted.length } }) }
   const ops: AccountApex = { session: "11111111-1111-4111-8111-111111111111", thread: "22222222-2222-4222-8222-222222222222", name: "Ops", description: "Deploys.", place: { kind: "cloud" } }
-  const mac = await device(cloud, "MacBook", async (turn) => (turn.text.includes("HOLD-TURN") ? (await held, "Done.") : "Noted."), { finLimit: () => 0, apiRunHere: async () => ({ id: mac.id, name: "MacBook", apiRuns: macAccepts.on }), mail, accountApexes: () => [ops] })
+  const mac = await device(cloud, "MacBook", async (turn) => (turn.text.includes("HOLD-TURN") ? (await held, "Done.") : "Noted."), { finLimit: () => macRoom.slots, apiRunHere: async () => ({ id: mac.id, name: "MacBook", apiRuns: macAccepts.on }), mail, accountApexes: () => [ops] })
   const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "Done." : "ok"))
   // The account's own word on a lead's tree, by its Thread, as each device checks a start's binding with it.
   const apiRunBound = async (lead: { device: string; thread: string }) => {
@@ -1231,10 +1232,17 @@ async function apiRunTreeKeepsToItsPlaces(): Promise<void> {
     const escape = refused(await mac.world.agents.start(own.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "escape", clientKey: "escape", cwd: mac.world.root, place: "device:Spare" }))
     assert.equal(escape.refused, "place-unavailable", escape.why)
     assert.match(escape.why, /API run \(key "CI"\).*its key doesn't name Spare/, escape.why)
-    cloud.apiRuns.add(mini.id)
+    // A Fin it starts here is bound to the run's key before it runs.
+    macRoom.slots = 1
     const handed = started(await mac.world.agents.start(own.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "handed", clientKey: "handed", cwd: mac.world.root }))
-    assert.match(handed.placedBecause ?? "", /^on Mini:/, JSON.stringify(handed))
-    assert.deepEqual(mini.world.store.apiRun(handed.child!), bothKey, "the work it handed on is bound to the run's key")
+    assert.equal(handed.placedBecause, undefined, JSON.stringify(handed))
+    assert.deepEqual(mac.world.store.apiRun(handed.child!), bothKey, "the work it handed on is bound to the run's key")
+    macRoom.slots = 0
+    // One it places on another device is refused there: that device asks the account what binds its lead, and the
+    // account's runs don't hold the person's Apex. Nothing starts free of the key.
+    cloud.apiRuns.add(mini.id)
+    const elsewhere = refused(await mac.world.agents.start(own.caller, { brief: { objective: "Fix the header." }, harness: "codex", name: "elsewhere", clientKey: "elsewhere", cwd: mac.world.root, place: "device:Mini" }))
+    assert.match(elsewhere.why, /The account has no API run with that lead/, elsewhere.why)
     // Mail to an Apex in the cloud: a key that doesn't name the cloud is refused with nothing posted; the person's own
     // Apex's mail carries no binding, so an account from before `Mail.bound` takes it as ever; a key that names the cloud
     // sends it with the binding.
