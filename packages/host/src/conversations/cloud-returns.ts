@@ -994,7 +994,7 @@ export class CloudReturns {
       if (done.failed.length) hostWarn("returns", "files outside the worktree didn't come back to their places", { move: plan.move, failed: done.failed.map((each) => `${each.path}: ${each.why}`).join("; ").slice(0, 2_000) })
       const history = carried?.history ? (await this.#options.carryHistory?.(carried.history)) ?? false : undefined
       // Its plan and rules as the cloud left them; a machine from before carries none, and those here stand.
-      if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files })
+      if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files, ...(carried.notes.apiRun !== undefined && { apiRun: carried.notes.apiRun }) })
       const mine = landed.find((each) => each.mine)?.mine
       const apart = done.waiting.length + done.unsent.length > 0
       const outside: ReturnLanded["outside"] = {
@@ -1132,7 +1132,7 @@ export class CloudReturns {
         }, await planOutsideReturn(opened.carry, new Map()), waiting)
         : { placed: [], removed: [], waiting: [], unsent: [], failed: [] }
       if (carried?.history) await this.#options.carryHistory?.(carried.history)
-      if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files })
+      if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files, ...(carried.notes.apiRun !== undefined && { apiRun: carried.notes.apiRun }) })
       if (done.unsent.length || done.waiting.length || done.failed.length) {
         const result: ReturnLanded = { merged: [], conflicts: [], outside: { placed: [], removed: [], waiting: done.waiting, ...done.unsent.length && { unsent: done.unsent }, ...done.failed.length && { failed: done.failed }, kept: waiting } }
         plan.landed = result

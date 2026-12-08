@@ -5,6 +5,7 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 import type { AccountMemory, ProjectRules } from "@mako/protocol/account-rules"
 import { hostLog } from "../base/host-log.js"
+import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf } from "./api-runs.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
@@ -115,6 +116,8 @@ export interface ApexAgents {
   roster(conversation: string): readonly NativeAgent[]
   leadsFins(conversation: string): boolean
   conversationFor(thread: string): string | undefined
+  /** Why work an API run hands to another Thread on this device doesn't go there (`Agents.apiRunHandRefusal`). */
+  apiRunHandRefusal?(bound: ApiRunBound, name: string): Promise<string | undefined>
   /** A Thread came under an Apex or left one: each named Apex's roster reads it again. */
   membersChanged(...parents: string[]): void
   /** Mako tells an Apex something once, in its next turn, waking nobody (an fyi of Mako's own). */
@@ -204,8 +207,6 @@ type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 /** `rule-layers.json` as the account follow reads and changes it (`tools/rules-account.ts`). */
 export type PersonRulesFile = RuleLayersFile
 
-/** The acts that change which Threads a tree holds: an API run's tree makes none of them (`boundTreeOf`). */
-const RESHAPING: ReadonlySet<ApexActInput["action"]> = new Set(["create", "demote", "gather", "hand"])
 const RULES_FILE = "RULES.md"
 const FIN_RULES_FILE = "FIN-RULES.md"
 /** A notes-file call from a Thread that keeps none. */
@@ -613,7 +614,7 @@ export class Apexes {
    * its first turn already reads as an Apex. Making one runs no turn: its first is the first task it gets, from the
    * person, routing or a peer.
    */
-  async create(input: ApexCreateInput, by: "person" | "agent"): Promise<ApexCreateResult> {
+  async create(input: ApexCreateInput, by: "person" | "agent", bound?: ApiRunBound): Promise<ApexCreateResult> {
     const op = `apex-create:${input.clientKey}`
     const kept = this.created.get(op)
     if (kept) return "refused" in kept ? kept : { ...kept, deduped: true }
@@ -643,6 +644,8 @@ export class Apexes {
         title: name,
         ...(worktree && { worktree: true }),
         apex,
+        // Made by a public API run's tree: bound to its key before its harness runs, here on the run's own place.
+        ...(bound && { apiRun: bound }),
         ...((input.model || input.options) && { tuning: { ...(input.model && { model: input.model }), ...(input.options && { options: input.options }) } }),
         ...(input.modeId && { modeId: input.modeId }),
       })
@@ -1058,8 +1061,11 @@ export class Apexes {
       const text = this.read(id, name)
       if (text?.trim()) files[name] = text
     }
-    const apex = this.store()?.apex(id)
-    return Object.keys(files).length || apex ? { files, ...(apex && { apex }) } : undefined
+    const store = this.store()
+    const apex = store?.apex(id)
+    // A Thread of a public API run's tree takes its binding along, whoever moves it: its key's limits hold where it lands.
+    const apiRun = store ? boundTreeOf(store, id) : undefined
+    return Object.keys(files).length || apex || apiRun ? { files, ...(apex && { apex }), ...(apiRun && { apiRun }) } : undefined
   }
 
   /**
@@ -1078,6 +1084,9 @@ export class Apexes {
     this.planSeen.delete(id)
     const profile = ApexProfileSchema.safeParse(notes.apex).data
     if (profile && profile.thread === id) this.arriving.set(id, profile)
+    // A Thread of a public API run's tree, its binding kept on it here before its next turn: one that can't be read
+    // binds it to no place, never to every place.
+    if (notes.apiRun !== undefined) this.store()?.keepApiRun(id, ApiRunBoundSchema.safeParse(notes.apiRun).data ?? { key: "unread", name: "an API key", places: [] })
     this.adoptArriving()
     hostLog("apexes", "a Thread's notes came with it", { thread: id, files: Object.keys(notes.files).length, apex: profile !== undefined })
     this.planChanged(id)
@@ -1573,10 +1582,8 @@ export class Apexes {
     if ("refused" in own) return own
     const by = caller.kind === "agent" ? "agent" : "person"
     const store = this.store()!
-    // An API run's tree keeps its shape: a new Apex, a Fin handed out, a lead demoted or Threads gathered in would leave
-    // Threads outside the run's binding, or bring the person's own under it.
-    const bound = by === "agent" && RESHAPING.has(input.action) ? boundTreeOf(store, own.thread) : undefined
-    if (bound) return { refused: "invalid", why: `This Thread is an API run (key "${bound.name}"): its tree keeps its shape, so it doesn't ${input.action} Threads. It starts Fins with agents_start, where its key allows. Nothing changed.` }
+    // An API run's tree acts as the person would; a Thread it makes, or one that leaves its tree, keeps the run's binding.
+    const bound = by === "agent" ? boundTreeOf(store, own.thread) : undefined
     switch (input.action) {
       case "create": {
         if (by === "agent" && store.edges().of(own.thread)) return { refused: "not-top-level", why: `A ${FIN_WORD} works for its lead: tell it the person wants a new ${APEX_WORD}, and it makes one.` }
@@ -1594,7 +1601,7 @@ export class Apexes {
           ...(input.model && { model: input.model }),
           ...(session?.launchMode && { modeId: session.launchMode }),
           clientKey: `${own.thread}:${input.clientKey}`,
-        }, by)
+        }, by, bound)
         if ("refused" in created) return created
         return { outcome: "created", apex: { thread: created.thread, name: created.name, conversation: created.conversation }, next: AFTER_APEX.created }
       }
@@ -1619,6 +1626,8 @@ export class Apexes {
         return { outcome: input.action === "promote" ? "promoted" : "updated", apex: made.apex, next: input.action === "promote" ? AFTER_APEX.promoted : AFTER_APEX.updated }
       }
       case "demote": {
+        // The Fins it lets go keep the run's binding as Threads of their own.
+        if (bound) for (const edge of store.edges().children(own.thread)) if (edge.origin === "attached") store.keepApiRun(edge.child, bound)
         const done = this.demote(own.thread)
         return "refused" in done ? done : { outcome: "demoted", released: done.released, next: AFTER_APEX.demoted }
       }
@@ -1681,6 +1690,14 @@ export class Apexes {
       case "hand": {
         const [ref] = input.threads ?? []
         if (!ref || !input.to) return { refused: "invalid", why: "hand needs threads: [the Fin] and to: the Apex." }
+        // The Fin goes on under the other Apex still bound to the run's key, which is on a place the key allows: the work
+        // it was given keeps its limits.
+        if (bound) {
+          const unreachable = await this.deps.agents()?.apiRunHandRefusal?.(bound, `${APEX_WORD} ${input.to}`)
+          if (unreachable) return { refused: "place-unavailable", why: `${unreachable} ${ref} stays yours.` }
+          const fin = this.findThread(ref)
+          if (fin) store.keepApiRun(fin.thread, bound)
+        }
         const handed = await this.hand(own.thread, ref, input.to, input.confirm === true)
         if ("refused" in handed) return { refused: apexRefusal(handed.refused), why: handed.why }
         return { outcome: "handed", thread: handed.thread, to: handed.to, next: AFTER_APEX.handed }

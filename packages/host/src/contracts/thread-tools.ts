@@ -29,7 +29,7 @@ export interface ThreadsMoveInput {
 }
 
 /** Why a move wasn't taken up, said as the app says it. */
-export type ThreadMoveRefusal = "unavailable" | "no-thread" | "not-yours" | "already-there" | "from-the-mac" | "kept-here" | "no-device"
+export type ThreadMoveRefusal = "unavailable" | "no-thread" | "not-yours" | "already-there" | "from-the-mac" | "kept-here" | "no-device" | "place-unavailable"
 
 export interface ThreadMoveRefused {
   refused: ThreadMoveRefusal

@@ -1540,20 +1540,43 @@ stands, and one that can't be read binds the Thread to no place). No model
 input sets it. A repeat with the same conversation answers the run that
 started. It never starts a second run or makes a second worktree.
 A bound tree (the Thread's own binding or its nearest lead's,
-`boundTreeOf`) reaches only the places its key names (`cloud`,
-`device:<id>`), and reaches a device only while that device accepts API
-runs (`apiRunUnreachable` in `@mako/protocol/device-runs`). The checks are:
+`boundTreeOf`) can do anything the person can. One rule holds at placement:
+any work it starts, moves, hands or sends lands only on places its key names
+(`cloud`, `device:<id>`), on a device only while that device accepts API
+runs (`apiRunUnreachable` in `@mako/protocol/device-runs`), and that work
+carries the binding. A refusal is `place-unavailable`, naming the switch or
+the key. The checks are:
 - `agents_start` refuses any other place, with why and the fix
-  (`admitAwayNoted`). `placeByFacts` skips those places. Here is always
-  allowed.
+  (`admitAwayNoted`). `placeByFacts` skips those places. A Fin started
+  here is bound before its harness runs (`launch`, `LiveStartOptions.apiRun`).
 - `mako:agents-place` and a cloud Fin's start carry the binding
-  (`AgentsPlaceInput.bound`). The receiving host keeps it for the Fin's lead
-  before the Fin starts. A device that doesn't accept API runs refuses it
-  (`AgentsDeps.acceptsApiRuns`).
+  (`AgentsPlaceInput.bound`). The receiving host checks its own record
+  (`AgentsDeps.apiRunHere`), keeps the binding by the start's op, and binds
+  the Fin itself as it launches.
+- `agents_move` holds a bound Fin to the same places, on the lead's host and
+  on the Fin's.
+- `agents_send` to another Thread or Apex goes only to one on an allowed
+  place. The message keeps the binding (`ApexMessage.bound`; remote mail
+  carries `Mail.bound`), and while the recipient's turn answers it, that
+  turn's starts are held to the key and bound (`Agents.bindingOf`). Its
+  Thread stays the person's own. A start that turn places on another device
+  is refused there for now: the device asks the account what binds the lead
+  (`checkedBound`), and the account's runs don't hold the person's Apex.
+- `apex` create binds the new Apex. `hand` goes only to an Apex on an allowed
+  place, and the handed Fin keeps the binding. `demote` keeps it on the
+  released Fins. `file` and `unfile` keep it on the Thread
+  (`ThreadActToolDeps.pinApiRun`).
+- `thread_move` lets an agent move its own Thread only to allowed places
+  (`ThreadMoveToolDeps.apiRunRefusal`). The binding travels in the move's
+  carry (`notes/api-run.json`, `CarriedNotes.apiRun`) and is kept where the
+  Thread lands, whoever moved it. The person may move it anywhere.
+- An automation's run started by a bound Thread (`run_now`, cause `agent`)
+  is a Thread of its own here, bound before its harness runs. Its standing
+  Thread or the cloud is refused. Proposals are the person's to approve.
 - `control.device` refuses a device the tree can't reach
   (`RemoteControlDeps.apiRunRefusal`).
-- `thread_move` refuses an agent's move of its own Thread to such a place
-  (`ThreadMoveToolDeps.apiRunRefusal`). The person's own move isn't held.
+- A bound shell may call only its own Session's doors and harmless reads
+  (`peerRefusal`).
 `test:fins-placed api-run` and `test:automations`
 (`test-api-run-access.ts`) hold these rules.
 The run's tree's live batches go into the run's log in the account, the

@@ -55,7 +55,7 @@ function deviceNamed(name: string): { here: true } | { device: string; name: str
   return { why: `No device of this account is named ${name}. Its other devices: build-box.` }
 }
 
-function world(conversations: Record<string, Conversation>, options: { refusal?: string; tree?: Record<string, string>; machine?: boolean; signedOut?: boolean; kept?: Map<string, AgentAsk[]>; check?: DeviceMoveCheck } = {}) {
+function world(conversations: Record<string, Conversation>, options: { refusal?: string; tree?: Record<string, string>; machine?: boolean; signedOut?: boolean; kept?: Map<string, AgentAsk[]>; check?: DeviceMoveCheck; keyNamesCloud?: boolean } = {}) {
   const calls: Array<{ kind: "move"; id: string; move: string; handOff?: ThreadHandOff; to?: MoveTarget } | { kind: "back" | "continue"; id: string; move: string } | { kind: "take"; id: string; move: string; to: { device: string; name: string } }> = []
   // What `LiveAsks` keeps in each conversation's control: a new tool over the same map is a host after a restart.
   const kept = options.kept ?? new Map<string, AgentAsk[]>()
@@ -100,9 +100,13 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
     moves: () => (options.signedOut ? undefined : moves),
     device: async (name) => deviceNamed(name),
     gate,
-    apiRun: (id) => {
+    // The run's key names the cloud and build-box; build-box accepts API runs, this device (studio) doesn't.
+    apiRunRefusal: async (id, to) => {
       const name = conversations[id]?.apiRun
-      return name === undefined ? undefined : { name }
+      if (name === undefined) return undefined
+      if (to === "cloud") return options.keyNamesCloud === false ? `This Thread is an API run (key "${name}"): it reaches only places its key names that accept API runs, and its key doesn't name the cloud.` : undefined
+      if (to === "here") return `This Thread is an API run (key "${name}"): it reaches only places its key names that accept API runs, and studio doesn't accept API runs. The person turns on Accept API runs for it in Settings.`
+      return undefined
     },
     handOffAfterMs: 0,
   }
@@ -112,17 +116,28 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
 }
 
 {
-  // An API run's agent moves its Thread nowhere, at any access and to any place: its binding stays on this host. The
-  // person's own move of the same Thread goes, as the app's Move does.
+  // An API run's agent moves its own Thread as the person would, but only to places its key names that accept API runs:
+  // to the cloud and build-box, which do; never back to studio, which doesn't accept API runs. Its binding goes with it.
   const { tool, calls } = world({ run: { session: "s-run", place: "here", tier: "full", worktree: true, apiRun: "CI" }, cloudRun: { session: "s-cloud-run", place: "cloud", tier: "full", apiRun: "CI" } })
-  for (const input of [{ to: "cloud" as const, clientKey: "c" }, { to: "device" as const, device: "build-box", clientKey: "d" }]) {
-    const answer = await tool.move(agent("s-run"), input)
-    assert.equal(refusalOf(answer), "kept-here", JSON.stringify(answer))
-    assert.match("why" in answer ? answer.why : "", /API run \(key "CI"\): it stays where the run started it.*The person can move it/)
+  const toCloud = await tool.move(agent("s-run"), { to: "cloud", clientKey: "c" })
+  assert.equal("outcome" in toCloud && toCloud.outcome, "handing-off", JSON.stringify(toCloud))
+  const toBox = await tool.move(agent("s-cloud-run"), { to: "device", device: "build-box", clientKey: "t" })
+  assert.equal("outcome" in toBox && toBox.outcome, "back", JSON.stringify(toBox))
+  for (const input of [{ to: "back" as const, clientKey: "b" }, { to: "device" as const, device: "studio", clientKey: "s" }]) {
+    const answer = await tool.move(agent("s-cloud-run"), input)
+    assert.equal(refusalOf(answer), "place-unavailable", JSON.stringify(answer))
+    assert.match("why" in answer ? answer.why : "", /API run \(key "CI"\).*studio doesn't accept API runs.*Accept API runs/)
   }
-  for (const input of [{ to: "back" as const, clientKey: "b" }, { to: "device" as const, device: "build-box", clientKey: "t" }]) {
-    assert.equal(refusalOf(await tool.move(agent("s-cloud-run"), input)), "kept-here", "nor from the cloud, back here or to another device")
-  }
+  await tick()
+  assert.deepEqual(calls.map((call) => call.kind).sort(), ["move", "take"], "only the allowed moves went")
+}
+
+{
+  // A key that doesn't name the cloud keeps its run's Thread off it; the person's own move of the same Thread goes.
+  const { tool, calls } = world({ run: { session: "s-run", place: "here", tier: "full", worktree: true, apiRun: "CI" } }, { keyNamesCloud: false })
+  const answer = await tool.move(agent("s-run"), { to: "cloud", clientKey: "c" })
+  assert.equal(refusalOf(answer), "place-unavailable", JSON.stringify(answer))
+  assert.match("why" in answer ? answer.why : "", /doesn't name the cloud/)
   await tick()
   assert.equal(calls.length, 0, "nothing moved for the run's agent")
   const theirs = await tool.move({ kind: "person" }, { to: "cloud", conversation: "run", clientKey: "p" })

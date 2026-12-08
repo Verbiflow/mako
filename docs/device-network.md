@@ -365,10 +365,12 @@ The account checks both, and the device checks its own record again before it st
 when it has none, so the person's own checkout is never what a key's run changes.
 
 The run's Thread is bound to its key before its harness starts (`LiveStartOptions.apiRun`, kept in the Thread store). Its
-whole tree goes only to the places the key names, and to a device only while that device accepts API runs. A Fin, a
-move by its own agent, or `control.device` aimed anywhere else is refused with why and the one fix: add the place to the
-key, or turn on Accept API runs for the device. The binding travels with a Fin placed on another device or the cloud,
-and a device that doesn't accept API runs refuses it there too. The person's own Threads are untouched by any of it.
+tree can do anything the person can: start Fins, move them and its own Thread, message or hand work to other Apexes,
+make an Apex, run an automation. Whatever it starts, moves, hands or sends lands only on places the key names, and on a
+device only while that device accepts API runs; anywhere else is refused with why and the one fix: add the place to the
+key, or turn on Accept API runs for the device. That work carries the binding: a placed Fin, a moved Thread (in its
+carry), a new Apex, a handed Fin, and the turn of another Apex that answers the run's message, whose starts are held to
+the key. The person's own moves of the run's Threads aren't held, and the binding goes with them too.
 
 A run on a device streams and reports exactly as a cloud run does: a caller can't tell where it ran from its events. A
 cloud run's events are its Thread's log in the account, which its machine's host fills with every live batch over the

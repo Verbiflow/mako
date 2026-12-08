@@ -849,6 +849,8 @@ export class LiveJournal implements Sleeper {
   private closing?: Promise<void>
   /** `keepFile`: the tidying `closing` waits to do is no longer this journal's. */
   private untidy = false
+  /** Resolves `closedAndReleased` once this journal closed and its close settled. */
+  private onClosed?: () => void
   private readonly releaseKey: string
   /** This opening of the journal, one of its own (`writeStamp`): another opening of the same file never shares it. */
   private readonly opening = randomUUID()
@@ -1888,6 +1890,7 @@ export class LiveJournal implements Sleeper {
         unwatch()
       })
     } else this.closing = Promise.resolve(tidy()).then(() => {})
+    this.settleClosed()
     return this.closing
   }
 
@@ -1905,6 +1908,7 @@ export class LiveJournal implements Sleeper {
     this.leaveWriter()
     this.seal()
     this.closing = this.leftWorker()
+    this.settleClosed()
   }
 
   /** Closes the connection for good, if it is open. */
@@ -1922,6 +1926,28 @@ export class LiveJournal implements Sleeper {
   /** Once the journal closed and what it waited on before tidying its file (`close`) is done. */
   released(): Promise<void> {
     return this.closing ?? Promise.resolve()
+  }
+
+  /**
+   * Once this journal has closed (or been discarded) and its close has settled: its checkpoint left and its file tidied.
+   * Unlike `released`, it waits for a close that hasn't begun yet.
+   */
+  closedAndReleased(): Promise<void> {
+    if (this.closed) return this.released()
+    return new Promise<void>((resolve) => {
+      const before = this.onClosed
+      this.onClosed = () => {
+        before?.()
+        resolve()
+      }
+    })
+  }
+
+  /** Its close has begun: whoever waits for it (`closedAndReleased`) hears once the close settled. */
+  private settleClosed(): void {
+    const waiting = this.onClosed
+    this.onClosed = undefined
+    if (waiting) void this.released().catch(() => undefined).finally(waiting)
   }
 
   /**

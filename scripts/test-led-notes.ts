@@ -123,6 +123,13 @@ try {
   assert.deepEqual(Object.fromEntries(readdirSync(folderOf(thread)).sort().map((name) => [name, readFileSync(join(folderOf(thread), name), "utf8")])), before, "its notes as they left, and nothing beside them")
   assert.equal(world.store.apex(thread)?.name, "Baselines", "the same Apex")
   assert.match(apexes.turnLines(lead.conversation).join("\n"), /fin:baselines measure the Simulator baseline under load/, "its plan heard whole where it landed")
+  // A Thread of a public API run's tree carries its binding, and the host it lands on keeps it on that Thread.
+  const bound = { key: "key-1", name: "CI", places: ["cloud"] }
+  world.store.keepApiRun(thread, bound)
+  assert.deepEqual(apexes.carriedNotes(thread)?.apiRun, bound)
+  const landed = "5d1f3c2a-0000-4000-8000-00000000a1a1"
+  apexes.adoptNotes(landed, { files: {}, apiRun: bound })
+  assert.deepEqual(world.store.apiRun(landed), bound, "bound where it landed")
   // The way back carries files alone; one the other side emptied is gone here too.
   apexes.adoptNotes(thread, { files: { "PLAN.md": carried.files["PLAN.md"]! } })
   assert.deepEqual(readdirSync(folderOf(thread)), ["PLAN.md"])

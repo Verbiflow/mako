@@ -940,6 +940,8 @@ export const ApexMessageSchema = z.lazy(() => z.object({
   reply: z.object({ status: z.enum(["done", "failed"]), summary: z.string().max(16_000), from: SessionIdSchema, at: z.number() }).optional(),
   /** A handoff the person sent back to the Apex it came from (`Agents.sendBack`): when, and the message it went back as. */
   sentBack: z.object({ at: z.number(), id: z.string().min(1).max(200) }).optional(),
+  /** Sent by a public API run's tree: the turn that answers it is held to that run's key (`Agents.bindingOf`). */
+  bound: ApiRunBoundSchema.optional(),
   /**
    * What it is when it isn't a plain message between this host's Threads: mail from another host's Apex, held and
    * delivered by the account (`@mako/protocol/apex-mail`), or a kind this host's own sender gave it. `id` is the
