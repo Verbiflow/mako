@@ -140,7 +140,7 @@ const mocks = {
     export const daemonLoginOwner = () => false; export const daemonLoginProcess = async () => null;
     export const daemonScript = () => ''; export const refreshDaemonLoginJob = async () => {};
     export const setDaemonLogin = async () => {};`,
-  "./daemon-vintage.js": `export const daemonIsForeign = () => false;`,
+  "./daemon-vintage.js": `export const daemonIsForeign = () => false; export const retireForeignDaemon = async () => true;`,
 }
 try {
   const outfile = join(root, "threads.mjs")

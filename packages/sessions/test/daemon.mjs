@@ -236,6 +236,14 @@ assert.deepEqual(parseDaemonRequest(JSON.stringify({ id: 3, op: "follow", path: 
   assert.equal(refused.ok, false)
   assert.match(refused.error, /couldn't read this sync-scope request/)
   await assert.rejects(client.scopeSync({ sessions: "every one", paused: false }), /couldn't read this sync-scope request/, "a client hears the refusal as its request's error")
+  // A refusal says which check failed, not a guess: a credential past the link's limit is named, its value never said; only
+  // an op this build doesn't know is put down to another build.
+  const credential = `Bearer ${"c".repeat(8_200)}`
+  const tooLong = await ask({ id: 93, op: "copies", link: { id: "l", base: "https://gateway.example/v1/records", authorization: credential } })
+  assert.match(tooLong.error, /couldn't read this copies request: link\.authorization: Too big/)
+  assert.doesNotMatch(tooLong.error, /another Mako build|cccc/)
+  assert.match((await ask({ id: 94, op: "fetch-everything" })).error, /couldn't read this fetch-everything request: this build has no such request: it comes from another Mako build/)
+  assert.match((await ask({ id: 95, op: "open" })).error, /couldn't read this open request: its arguments don't read/)
   const status = await ask({ id: 92, op: "sync-status" })
   // The status as a build of the 30-day window reads it: all four tiers required.
   const earlier = CatalogSyncStatusSchema.extend({ tiers: z.object({ now: TierCountSchema, day: TierCountSchema, week: TierCountSchema, month: TierCountSchema }) })

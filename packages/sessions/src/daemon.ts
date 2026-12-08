@@ -568,12 +568,12 @@ function catalogService(
         void namedWork(options.work, `request ${frame.op}`, () => handle(frame))
         return
       }
-      // A request this build can't read (another build's, or a malformed one) is said, and answered when it can be:
-      // its sender hears why at once rather than waiting out its timeout.
-      const { id, op } = refusedRequest(raw)
-      console.warn("mako-syncd: refused a request it couldn't read", JSON.stringify({ op: op ?? "unknown", id: id ?? "none", protocol: PROTOCOL_VERSION }))
+      // A request this build can't read (another build's, or a malformed one) is said, with the check that failed, and
+      // answered when it can be: its sender hears why at once rather than waiting out its timeout.
+      const { id, op, why } = refusedRequest(raw)
+      console.warn("mako-syncd: refused a request it couldn't read", JSON.stringify({ op: op ?? "unknown", id: id ?? "none", why, protocol: PROTOCOL_VERSION }))
       if (id !== undefined)
-        reply({ id, ok: false, error: `The sync daemon couldn't read this ${op ?? "unnamed"} request: it may come from another Mako build (protocol ${PROTOCOL_VERSION})` })
+        reply({ id, ok: false, error: `The sync daemon couldn't read this ${op ?? "unnamed"} request: ${why} (protocol ${PROTOCOL_VERSION})` })
     })
     link.onClose((error) => {
       // A socket that errors closes too; the client left once.
