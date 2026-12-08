@@ -857,11 +857,18 @@ test("a device's harnesses, as another device's composer offers them, and what k
     accounts: { providers: [{ provider: "codex", label: "Codex", mode: "selectable", loginCommand: "codex login", nativeLogin: true }], accounts: [
       { harness: "claude", name: "default", email: "ada@example.com", dir: "/home/ada/.claude", active: true, source: "mako" },
       { harness: "claude", name: "work", dir: "/home/ada/.mako/accounts/claude/work", active: false, source: "mako" },
+      { harness: "claude", name: "key.947ec83a-c7ab-4c4e-9d1a-0123456789ab", label: "Anthropic API key ••••c7ab", dir: "/home/ada/.mako/accounts/claude/key", active: false, source: "mako", authType: "api" },
+      { harness: "claude", name: "key.1f2e3d4c-0000-4000-8000-0123456789ab", dir: "/home/ada/.mako/accounts/claude/key2", active: false, source: "mako", authType: "api" },
     ] },
     signsIn: true,
   })
   const of = (harness: string) => there.harnesses.find((each) => each.harness === harness)
-  assert.deepEqual(of("claude"), { harness: "claude", installed: true, installable: false, installing: false, ready: true, signIn: false, models: [{ id: "sonnet", label: "Sonnet" }], defaultModel: "sonnet", accounts: [{ name: "default", label: "ada@example.com", active: true }, { name: "work", label: "work", active: false }] }, "its models there, never one it refuses, and its accounts by name and email, never their folders")
+  assert.deepEqual(of("claude"), { harness: "claude", installed: true, installable: false, installing: false, ready: true, signIn: false, models: [{ id: "sonnet", label: "Sonnet" }], defaultModel: "sonnet", accounts: [
+    { name: "default", label: "ada@example.com", active: true },
+    { name: "work", label: "Account added in Mako", active: false },
+    { name: "key.947ec83a-c7ab-4c4e-9d1a-0123456789ab", label: "Anthropic API key ••••c7ab", active: false },
+    { name: "key.1f2e3d4c-0000-4000-8000-0123456789ab", label: "API key", active: false },
+  ] }, "its models there, never one it refuses, and its accounts named as every surface names them: never Mako's id for one, nor its folder")
   assert.deepEqual([of("codex")?.ready, of("codex")?.why, of("codex")?.signIn], [false, "Sign in to Codex.", true], "its own sign-in runs there at another device's ask")
   assert.equal(of("cursor")?.signIn, false, "nothing to sign in where it isn't installed")
   assert.deepEqual([of("cursor")?.installed, of("cursor")?.installable], [false, true])
