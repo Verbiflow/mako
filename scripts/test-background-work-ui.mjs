@@ -111,18 +111,21 @@ async function check() {
   const reconciled = await evaluate("window.makoBackgroundBench(true)")
   console.log(`Agents panel, 50 entries, one moving: ${baseline.medianMs} ms a commit replacing the roster, ${reconciled.medianMs} ms reconciled`)
   assert.ok(reconciled.medianMs * 3 < baseline.medianMs, "a progress batch re-renders one row, not the panel")
-  // Thirty-two background agents on six harnesses, one moving: the panel and the chat (its line, the composer's toggle) each redraw that row alone.
+  // Ninety-six background agents on six harnesses, one moving: the panel and the chat (its line, the composer's toggle) each redraw that row alone.
   // A shared runner's speed varies by several times, so the yardstick is redrawing every row, timed here in the same run. A median
   // keeps a stalled commit out, and a slow moment only slows: a round that shows the gap settles it, and a regression shows none.
+  // The yardstick has to be mostly rows. A chat commit costs its transcript's own render besides (about 1 ms on a runner) and a
+  // row about 0.016 ms, timed in steps of 0.1 ms: at 32 rows redrawing every one cost 1.3 to 2.1 times one row's commit on main's
+  // runs, and a run below 1.5 failed main at dcaa6e3 (2026-12-08) as one had at fb4e68a, the chat unchanged. At 96 it's about 2.5.
   const oneRowAlone = (moved, every) => moved.medianMs * 1.5 < every.medianMs && moved.chatMedianMs * 1.5 < every.chatMedianMs
   let agents
   let everyRow
   for (let round = 0; round < 3 && !(agents && oneRowAlone(agents, everyRow)); round++) {
-    agents = await evaluate("window.makoBackgroundBench(true, 32, 120, true)")
-    everyRow = await evaluate("window.makoBackgroundBench(false, 32, 120, true)")
-    console.log(`Background agents, 32 entries, one moving: Agents panel ${agents.medianMs} ms a commit against ${everyRow.medianMs} ms redrawing every row (${agents.commits} commits), chat ${agents.chatMedianMs} ms against ${everyRow.chatMedianMs} ms (${agents.chatCommits} commits), longest ${agents.chatLongestMs} ms`)
+    agents = await evaluate("window.makoBackgroundBench(true, 96, 120, true)")
+    everyRow = await evaluate("window.makoBackgroundBench(false, 96, 120, true)")
+    console.log(`Background agents, 96 entries, one moving: Agents panel ${agents.medianMs} ms a commit against ${everyRow.medianMs} ms redrawing every row (${agents.commits} commits), chat ${agents.chatMedianMs} ms against ${everyRow.chatMedianMs} ms (${agents.chatCommits} commits), longest ${agents.chatLongestMs} ms`)
   }
-  console.log(`BENCH ${JSON.stringify({ panel50: { replaced: baseline.medianMs, reconciled: reconciled.medianMs }, agents32: agents, everyRow32: everyRow })}`)
+  console.log(`BENCH ${JSON.stringify({ panel50: { replaced: baseline.medianMs, reconciled: reconciled.medianMs }, agents96: agents, everyRow96: everyRow })}`)
   assert.ok(agents.medianMs * 1.5 < everyRow.medianMs, "a background agent's step costs the panel one row, not all of them")
   assert.ok(agents.chatMedianMs * 1.5 < everyRow.chatMedianMs, "and the chat")
   // A shared dev server's hot update re-runs the fixture's entry; that is the server's, not the page's.
