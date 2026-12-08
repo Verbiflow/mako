@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { lstat, mkdir, readdir, realpath, stat } from "node:fs/promises"
+import { lstat, mkdir, readdir, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, relative, sep } from "node:path"
+import { pathToFileURL } from "node:url"
 import { crc32 } from "node:zlib"
 import type { Entry } from "@mako/sessions/entries"
 import { ARTIFACT_FOLDER_MAX_FILES, ARTIFACT_PART_BYTES } from "@mako/protocol/run-artifacts"
@@ -101,6 +102,73 @@ export async function turnWrites(entries: readonly Entry[], startedAt: number): 
   return fresh.filter((path) => !fresh.some((other) => other !== path && path.startsWith(`${other}/`)))
 }
 
+/** The most of a turn's changed files one look takes: past it, the rest aren't the turn's outputs but a tool's churn. */
+const CHANGES_MAX = 2_000
+/** How deep a scratch folder (`/tmp`) is looked into for what the turn left there. */
+const SCRATCH_DEPTH = 4
+/** What tools and harnesses keep in a scratch folder for themselves, never a turn's output. */
+const SCRATCH_NOISE = /^(node-compile-cache|v8-compile-cache|jiti|tsx-|bun-|npm-|pip-|uv-|yarn-|pnpm-|corepack|opencode|claude|codex|cursor|grok|devin|antigravity|mako|chromium|chrome|puppeteer|playwright|systemd-|snap-|hsperfdata|tmux-|ssh-|gopath|go-build|rustc|cargo|core\.|\d+$)/i
+
+/**
+ * The files a turn left that no tool's effect named: in its repository, those Git doesn't track (untracked, or
+ * ignored, an ignored folder whole) that changed after the turn began; in each of `scratch` (a cloud machine's
+ * `/tmp`, which only its own Threads write), files this user changed since. A shell command's writes name no file
+ * (`> out/chart.png` inside a script, a program's own output), so this reads the disk, the same for every harness.
+ * Never a hidden file or folder (settings, caches, `.env`), a folder tools rebuild (`UNKEPT_FOLDERS`), or a link.
+ */
+export async function turnChanges(git: Git, cwd: string | undefined, startedAt: number, scratch: readonly string[]): Promise<string[]> {
+  const since = startedAt - 2_000
+  const changed: string[] = []
+  const fresh = (info: { mtimeMs: number; ctimeMs: number }) => info.mtimeMs >= since || info.ctimeMs >= since
+  const hidden = (path: string) => path.split("/").some((part) => part.startsWith(".") && part !== "." && part !== "..")
+  const unkept = (path: string) => path.split("/").some((part) => UNKEPT_FOLDERS.has(part))
+  const root = cwd ? await git.run({ cwd, args: ["rev-parse", "--show-toplevel"], read: true, idle: true, codes: [0, 128] }).then((ran) => (ran.code === 0 ? ran.stdout.toString("utf8").trim() : undefined), () => undefined) : undefined
+  if (root) {
+    const listed = async (args: string[]) => {
+      const ran = await git.run({ cwd: root, args: ["ls-files", "-z", "--others", "--exclude-standard", ...args], read: true, idle: true, codes: [0] }).catch(() => undefined)
+      return (ran?.stdout.toString("utf8") ?? "").split("\0").filter(Boolean).slice(0, CHANGES_MAX)
+    }
+    for (const name of [...(await listed([])), ...(await listed(["--ignored", "--directory"]))]) {
+      const folder = name.endsWith("/")
+      const path = join(root, name.replace(/\/$/, ""))
+      if (hidden(name) || unkept(name)) continue
+      const info = await lstat(path).catch(() => undefined)
+      if (!info || info.isSymbolicLink()) continue
+      if (folder && info.isDirectory()) {
+        if (keepableFolder(path) && (await changedWithin(path, since))) changed.push(path)
+      } else if (info.isFile() && fresh(info)) changed.push(path)
+      if (changed.length >= CHANGES_MAX) break
+    }
+  }
+  const uid = process.getuid?.()
+  for (const top of scratch) {
+    const walk = async (at: string, depth: number): Promise<void> => {
+      for (const child of await readdir(at, { withFileTypes: true }).catch(() => [])) {
+        if (changed.length >= CHANGES_MAX) return
+        if (child.name.startsWith(".") || UNKEPT_FOLDERS.has(child.name) || (depth === 0 && SCRATCH_NOISE.test(child.name))) continue
+        const path = join(at, child.name)
+        if (child.isDirectory() && depth < SCRATCH_DEPTH) await walk(path, depth + 1)
+        else if (child.isFile()) {
+          const info = await lstat(path).catch(() => undefined)
+          if (info?.isFile() && fresh(info) && (uid === undefined || info.uid === uid)) changed.push(path)
+        }
+      }
+    }
+    await walk(top, 0)
+  }
+  return changed
+}
+
+/** Whether any file in `folder` (not in a hidden folder or one tools rebuild) changed since `since`. */
+async function changedWithin(folder: string, since: number): Promise<boolean> {
+  const { files } = await folderFiles(folder)
+  for (const { file } of files) {
+    const info = await lstat(file).catch(() => undefined)
+    if (info && (info.mtimeMs >= since || info.ctimeMs >= since)) return true
+  }
+  return false
+}
+
 /** A folder that's an output, not a place: never `/`, a home, the temporary folder itself, or a folder tools rebuild. */
 function keepableFolder(path: string): boolean {
   const places = new Set(["/", homedir(), tmpdir(), "/tmp", "/private/tmp", "/var/tmp", "/Users", "/home", "/root", "/workspace"])
@@ -143,12 +211,45 @@ export async function unsavedPaths(git: Git, cwd: string | undefined, paths: rea
   return unsaved
 }
 
+/**
+ * A page that draws a video's frame a second in (or halfway, if shorter) at most 640 wide, and puts it on its body as a
+ * JPEG data URL, where Chromium's `--dump-dom` reads it; or `error`.
+ */
+const POSTER_PAGE = `<!doctype html><video id=v muted preload=auto></video><canvas id=c></canvas><script>
+const v = document.getElementById("v"), say = (what) => document.body.setAttribute("data-poster", what)
+v.onloadeddata = () => { v.currentTime = Math.min(1, v.duration / 2) }
+v.onseeked = () => {
+  const c = document.getElementById("c"), scale = Math.min(1, 640 / v.videoWidth)
+  c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale)
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height)
+  try { say(c.toDataURL("image/jpeg", 0.85)) } catch { say("error") }
+}
+v.onerror = () => say("error")
+v.src = decodeURIComponent(location.hash.slice(1))
+</script>`
+
+/** A video's poster frame, drawn by headless Chromium from `POSTER_PAGE` in a folder of its own, removed after. */
+async function chromiumPoster(path: string, folder: string, timeout: number): Promise<Buffer | undefined> {
+  await mkdir(folder, { recursive: true })
+  try {
+    const page = join(folder, "poster.html")
+    await writeFile(page, POSTER_PAGE)
+    // Its own profile, and no sandbox of its own: it reads only this page and the video, as the machine's user that made it.
+    const args = ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--mute-audio", "--allow-file-access-from-files", `--user-data-dir=${join(folder, "profile")}`, "--virtual-time-budget=10000", "--dump-dom", `${pathToFileURL(page).href}#${encodeURIComponent(pathToFileURL(path).href)}`]
+    const dom = await hostCommand("chromium", args, { timeout, maxBuffer: 16 * 1024 * 1024 }).then((ran) => ran.stdout, () => "")
+    const data = /data-poster="data:image\/jpeg;base64,([A-Za-z0-9+/=]+)"/.exec(dom)?.[1]
+    return data ? Buffer.from(data, "base64") : undefined
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+}
+
 /** How long making one preview may take before it's let go. */
 const PREVIEW_MS = 20_000
 
 /**
  * A small picture of a video (a frame a second in) or a PDF (its first page), when a tool that makes one is here:
- * `ffmpeg` for a video, `pdftoppm` for a PDF, or on a Mac its own `sips`. Into `folder`; undefined when none could.
+ * `ffmpeg` or else Chromium (a cloud machine's) for a video, `pdftoppm` for a PDF, or on a Mac its own `sips`. Into `folder`; undefined when none could.
  */
 export async function previewOf(path: string, mime: string, folder: string): Promise<string | undefined> {
   const video = mime.startsWith("video/")
@@ -158,6 +259,14 @@ export async function previewOf(path: string, mime: string, folder: string): Pro
   const made = async (file: string) => ((await stat(file).catch(() => undefined))?.size ? file : undefined)
   const run = (command: string, args: string[]) => hostCommand(command, args, { timeout: PREVIEW_MS, maxBuffer: 64 * 1024 }).then(() => true, () => false)
   if (video && (await run("ffmpeg", ["-v", "error", "-y", "-ss", "1", "-i", path, "-frames:v", "1", "-vf", "scale='min(640,iw)':-2", `${out}.jpg`]))) return made(`${out}.jpg`)
+  // A cloud machine has no FFmpeg, but has Chromium, which decodes what a browser plays (H.264, VP9, AV1).
+  if (video && !onMac()) {
+    const poster = await chromiumPoster(path, `${out}-page`, PREVIEW_MS)
+    if (poster) {
+      await writeFile(`${out}.jpg`, poster)
+      return made(`${out}.jpg`)
+    }
+  }
   if (!video && (await run("pdftoppm", ["-png", "-r", "48", "-f", "1", "-l", "1", "-singlefile", path, out]))) return made(`${out}.png`)
   // Quick Look's `qlmanage` waits forever on a PDF it can't read; `sips` says so at once.
   if (!video && onMac() && (await run("sips", ["-s", "format", "png", "-Z", "640", path, "--out", `${out}.png`]))) return made(`${out}.png`)
