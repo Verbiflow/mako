@@ -1,7 +1,7 @@
 {
   "harness": "grok",
   "version": "1.0.106",
-  "on": "2026-12-08",
+  "on": "2026-12-09",
   "source": "the tools in the model request of grok agent stdio as Mako's ACP source launches it, once per Mako mode, and as a lead (nativeSpawnsOff)",
   "configurations": [
     {

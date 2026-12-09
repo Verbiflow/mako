@@ -7,7 +7,7 @@
   "stores": [
     {
       "reader": "grok",
-      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a2597a-fad9-7021-a846-0eb5b4d99e39/updates.jsonl",
+      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a25cd5-d160-79a2-9acb-3acd78474d98/updates.jsonl",
       "known": [
         {
           "side": "-",

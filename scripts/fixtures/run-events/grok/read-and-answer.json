@@ -3,8 +3,8 @@
  "events": [
   {
    "v": 1,
-   "seq": 21,
-   "at": "2026-12-07T12:00:20.000Z",
+   "seq": 14,
+   "at": "2026-12-07T12:00:13.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.started",
@@ -12,8 +12,8 @@
   },
   {
    "v": 1,
-   "seq": 21,
-   "at": "2026-12-07T12:00:20.000Z",
+   "seq": 14,
+   "at": "2026-12-07T12:00:13.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",
