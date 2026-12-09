@@ -284,12 +284,10 @@ function QueueRow({
   const [error, setError] = useState<string>()
   const [waiting, setWaiting] = useState(false)
   const harness = useAcp((state) => activeLiveAcp(state)?.harness)
-  const canSteer = useAcp(
-    (state) =>
-      target.kind === "live" &&
-      activeLiveAcp(state)?.key === target.id &&
-      acp.canSteer()
-  )
+  // The ↑ keeps its place whenever this queue's harness steers, and shows once a turn runs to take it: drawn only then,
+  // it came as the turn was taken as running and moved the pencil and × over, under a pointer on its way to them.
+  const steers = useAcp((state) => target.kind === "live" && activeLiveAcp(state)?.key === target.id && acp.steers())
+  const canSteer = useAcp((state) => steers && activeLiveAcp(state)?.session.status === "running")
   async function sendNow() {
     setBusy(true)
     setError(undefined)
@@ -343,14 +341,15 @@ function QueueRow({
         ) : (
           <div className="flex shrink-0 items-center gap-0.5 text-faint">
             {request.status === "held" && !request.signIn && !limitWait ? <button type="button" data-queued-action="resume" aria-label={request.wake ? "Send this message now" : request.folder ? "Look for the folder again and send" : "Resume queued message"} disabled={busy} onClick={() => void change("resume")} className="pressable h-6 px-2 text-label text-foreground hover:bg-fill-hover disabled:opacity-40">{request.wake ? "Send now" : request.folder ? "Try now" : "Resume"}</button> : null}
-            {canSteer ? (
+            {steers ? (
               <button
                 type="button"
                 data-queued-action="steer"
                 aria-label="Send now, into the running turn"
+                aria-hidden={!canSteer || undefined}
                 title="Send now, into the running turn"
-                disabled={!editable || busy}
-                className="pressable grid size-6 place-items-center hover:bg-fill-hover hover:text-foreground disabled:opacity-30"
+                disabled={!canSteer || !editable || busy}
+                className={`pressable grid size-6 place-items-center hover:bg-fill-hover hover:text-foreground disabled:opacity-30 ${canSteer ? "" : "invisible"}`}
                 onClick={() => void sendNow()}
               >
                 <ArrowUpIcon className="size-3.5" />
