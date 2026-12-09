@@ -86,9 +86,11 @@ FROM node AS install
 WORKDIR /opt/mako
 COPY app/ ./
 # The install keeps only what runs (scripts/linux-host/prune-install.mjs): no type declarations, source maps or
-# TypeScript sources. npm's compile cache, which it keeps in /tmp, isn't the image's either.
+# TypeScript sources. npm's compile cache, which it keeps in /tmp, isn't the image's either. `.mako-node` names the
+# Node it runs on, which a machine's launcher starts it with (packages/host/src/base/linux-host-layout.ts).
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace @mako/host --no-audit --no-fund \
     && node scripts/linux-host/prune-install.mjs /opt/mako && rm -rf /tmp/node-compile-cache \
+    && node -p process.versions.node >/opt/mako/.mako-node \
     && if node -e 'require.resolve("electron")' 2>/dev/null; then echo "electron resolves in the host's install" >&2; exit 1; fi
 
 FROM node AS system
@@ -172,6 +174,11 @@ FROM install AS device-install
 ARG HARNESSES=opencode
 RUN node scripts/linux-host/keep-harnesses.mjs /opt/mako ${HARNESSES}
 
+# The host's build as the rolling host-linux release publishes it (scripts/linux-host/release.mjs): the device's install,
+# which a machine following the release unpacks beside the build it runs. `--output type=local` writes it out.
+FROM scratch AS release
+COPY --from=device-install /opt/mako /
+
 FROM system AS device
 ARG HARNESSES=opencode
 COPY --from=device-install /opt/mako /opt/mako
@@ -186,9 +193,12 @@ RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 node /opt/mako/i
 USER root
 RUN install -d -o node -g node -m 700 /data
 USER node
-ENV MAKO_PROD=1 MAKO_DATA_ROOT=/data
+# The image's host is read-only. It follows the rolling host-linux release: a newer build is downloaded into the
+# volume, and the launcher runs the newest of it and the image's own, moving to a new one once no turn runs
+# (docs/linux-device.md, "How it stays current"). MAKO_HOST_UPDATES=ask or off changes that.
+ENV MAKO_PROD=1 MAKO_DATA_ROOT=/data MAKO_HOST_ROOT=/data/mako-host MAKO_HOST_IMAGE_BUILD=/opt/mako MAKO_HOST_FOLLOWS=release
 VOLUME /data
-ENTRYPOINT ["/bin/sh", "-c", "mako-host join \"$@\" && exec mako-host", "mako-device"]
+ENTRYPOINT ["/bin/sh", "-c", "mako-host join \"$@\" && exec mako-host launch", "mako-device"]
 
 # The proof of item 1.1: those harnesses started by the host, and measured.
 FROM harnesses AS proof

@@ -106,7 +106,7 @@ import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
 import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, declareRunArtifactMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, turnWrites, unsavedPaths } from "./media/index.js"
 import { loginShell, terminalShell, type TerminalClients } from "./terminals/index.js"
-import { declareApplicationMethods, declarePlaceUpdateMethods, Updates, type Application } from "./application/index.js"
+import { declareApplicationMethods, declarePlaceUpdateMethods, openLinuxHostUpdates, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
 import type { HostOwner } from "./create-host.js"
 import { backgroundWork } from "./contracts/background-work.js"
@@ -362,6 +362,8 @@ interface LateParts {
   /** Threads linked to GitHub issues: links from the person's messages and agents' `issue_link`, and the closings that mark them Done. */
   issueLinks?: IssueLinks
   updates?: Updates
+  /** The host's own lifecycle, once its methods are declared: a Linux machine's update installs through it. */
+  lifecycle?: Application["lifecycle"]
   attribution?: Attribution
   /** On a cloud machine: its tracker (`openMachineTracker`), made once the conversations are. */
   machineTracker?: MachineTracker
@@ -710,10 +712,22 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     cloudMachine ? async (bindingId) => (await control.load("an agent's first computer use")).wantNative(bindingId) : undefined
   )
   const simulatorTools = new SimulatorTools(simulatorAgent, borrowedSimulators !== undefined)
+  // A Linux machine whose launcher runs its host from a layout updates itself, and installs once its turns end.
+  const linuxUpdates = fixtureDesk || config.machineAgentFd !== undefined ? undefined : openLinuxHostUpdates(environment.appRoot, {
+    changed: () => late.updates?.desktopChanged(),
+    installWhenIdle: async () => {
+      const lifecycle = late.lifecycle
+      const operation = lifecycle?.snapshot().operation
+      if (!lifecycle || (operation && operation.kind !== "idle" && operation.kind !== "error")) return
+      await lifecycle.command({ kind: "wait", action: "install" })
+      hostLog("updates", "the host's update installs once its turns end")
+    },
+  })
   const appUpdates = new Updates({
     environment,
     git,
     emit,
+    ...(linuxUpdates && { linux: linuxUpdates }),
     prefetch: async (next) => {
       await late.pinnedBuilds?.prefetch(next)
     },
@@ -3975,6 +3989,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     crashes,
     logPath: owner.logPath,
   })
+  late.lifecycle = application.lifecycle
   // This device's update, asked from another of the person's devices; and another's, asked from here (the place picker).
   declarePlaceUpdateMethods(methods, { updates: appUpdates, lifecycle: application.lifecycle }, (device, channel, args) => devicesLink.call({ kind: "device", device, name: device }, channel, args))
   opened.share((event) => {
@@ -4015,6 +4030,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   const builds = config.development ? watchOwnBuild(devHostBuildDirectories(environment.appRoot), emit) : []
   appUpdates.start()
+  linuxUpdates?.start((name, everyMs, run, firstAfterMs) => shell.jobs.every(name, everyMs, run, { firstAfterMs }))
   trace("updates ready")
   // The last host's readings paint first; this host's own run a few seconds
   // behind startup, and hourly for the public versions.

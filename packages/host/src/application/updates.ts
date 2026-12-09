@@ -13,6 +13,7 @@ import { onMac } from "../base/platform.js"
 import { readFile } from "node:fs/promises"
 import { harnessBuildsFromSource, type HarnessBuilds } from "../contracts/harness-builds.js"
 import { errorMessage } from "../base/error-message.js"
+import type { LinuxHostUpdates } from "./linux-host-updates.js"
 
 /**
  * Updates, as the host shows them to every window and installs them once its
@@ -26,6 +27,10 @@ import { errorMessage } from "../base/error-message.js"
  *   * **A locally signed install builds its update from a checkout** here
  *     (`local-updates.ts`), and an installer the host starts replaces the app
  *     once the host has left.
+ *   * **A Linux machine whose host a launcher runs updates itself**
+ *     (`linux-host-updates.ts`): from the rolling host-linux release, or the
+ *     build the Mac that set it up laid out beside it; the launcher starts
+ *     the new build once the host has left.
  */
 
 /** The desktop's updater, as the host reaches it (`desktop-channel.ts`). */
@@ -51,12 +56,16 @@ export interface UpdatesOptions {
    * installs with them ready: the app and its harnesses switch together (`docs/pinned-harness-builds.md`).
    */
   prefetch?(next: HarnessBuilds): Promise<void>
+  /** A Linux machine's own updater, where a launcher runs its host from a layout (`openLinuxHostUpdates`). */
+  linux?: LinuxHostUpdates
 }
 
 /** Where a release's harness builds are named, at its tag: a downloaded update's are read from there. */
 const RELEASE_BUILDS = "https://raw.githubusercontent.com/Verbiflow/mako/v{version}/packages/host/src/harnesses/harness-builds.ts"
 /** How long an install waits for the next release's harness builds still downloading, before it goes without them. */
 const PREFETCH_WAIT_MS = 5 * 60_000
+/** How long a look on a Linux machine is waited for before its caller hears how it stands. */
+const LINUX_ANSWER_MS = 15_000
 
 export class Updates {
   private readonly environment: HostEnvironment
@@ -70,8 +79,10 @@ export class Updates {
   private readonly prefetch: UpdatesOptions["prefetch"]
   /** The ready update the next release's harness builds were fetched for, and that fetch. */
   private prefetched: { key: string; done: Promise<void> } | null = null
+  private readonly linux: LinuxHostUpdates | undefined
 
-  constructor({ environment, git, emit, desktop, writers, prefetch }: UpdatesOptions) {
+  constructor({ environment, git, emit, desktop, writers, prefetch, linux }: UpdatesOptions) {
+    this.linux = linux
     this.environment = environment
     this.git = git
     this.emit = emit
@@ -91,9 +102,11 @@ export class Updates {
     const local = this.local?.builtFrom()
     const desktop = this.desktop.state()
     const available = desktop?.status === "ready" ? desktop.available : undefined
-    const key = local ? `local ${local.build}` : available ? `release ${available}` : null
+    const linux = this.linux?.state()
+    const key = local ? `local ${local.build}` : available ? `release ${available}` : linux?.status === "ready" ? `linux ${linux.available ?? ""}` : null
     if (!key || this.prefetched?.key === key) return
     const read = async (): Promise<HarnessBuilds | null> => {
+      if (!local && !available && this.linux) return this.linux.nextHarnessBuilds()
       if (local) return harnessBuildsFromSource(await readFile(join(local.folder, "packages/host/src/harnesses/harness-builds.ts"), "utf8"))
       const response = await fetch(RELEASE_BUILDS.replace("{version}", encodeURIComponent(available ?? "")), { signal: AbortSignal.timeout(60_000) })
       if (response.status === 404) return null
@@ -163,7 +176,7 @@ export class Updates {
   }
 
   state(): UpdateState {
-    return this.desktop.state() ?? { status: "unsupported", version: this.environment.version }
+    return this.desktop.state() ?? this.linux?.state() ?? { status: "unsupported", version: this.environment.version }
   }
 
   get building(): boolean {
@@ -182,6 +195,10 @@ export class Updates {
     if (waiting) await Promise.race([waiting, new Promise((resolve) => setTimeout(resolve, PREFETCH_WAIT_MS).unref())])
     if (this.local) return prepareLocalInstall(await this.local.prepared(), join(this.environment.dataRoot, "updates/install-result.json"))
     if (this.state().status !== "ready") throw new Error("The downloaded update is no longer available.")
+    const linux = this.linux
+    // The swap is made before the host leaves, so one that can't be made fails the install and the host stays; a
+    // window that keeps the host from leaving puts it back.
+    if (!this.desktop.state() && linux) return { install: () => {}, cancel: linux.swap() }
     const desktop = this.desktop
     return {
       install: () => {
@@ -197,9 +214,13 @@ export class Updates {
     this.emit({ type: "update", update: this.state() })
   }
 
-  /** Look for an update now, through the desktop; without one, updates don't apply here. */
+  /** Look for an update now, through the desktop or a Linux machine's own updater; without either, updates don't apply here. */
   check(): Promise<UpdateState> {
-    return this.desktop.state() ? this.desktop.check() : Promise.resolve(this.state())
+    if (this.desktop.state()) return this.desktop.check()
+    const linux = this.linux
+    if (!linux) return Promise.resolve(this.state())
+    // A download takes minutes: the caller hears how it stands by then, and asks again.
+    return Promise.race([linux.check(), new Promise<UpdateState>((resolve) => setTimeout(() => resolve(linux.state()), LINUX_ANSWER_MS).unref())])
   }
 
   private installationChanged(): void {
