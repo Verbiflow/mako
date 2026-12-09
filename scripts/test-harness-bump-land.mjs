@@ -91,6 +91,13 @@ const rerun = decide({ ...green(), checkRuns: [run("gate (5)", "failure"), run("
 assert.equal(rerun.verdict, "merge")
 console.log("PASS: a check run rerun green counts as green")
 
+// A workflow that cancels in progress, started again on the same head (a pull request's edit after its push): the
+// cancelled run was superseded, and the newer one decides. A cancellation nothing replaced is still red.
+assert.equal(decide({ ...green(), checkRuns: [...green().checkRuns, run("public-text", "cancelled", "completed", 3), run("public-text", "success", "completed", 4)] }).verdict, "merge")
+assert.equal(decide({ ...green(), checkRuns: [...green().checkRuns, run("public-text", "cancelled", "completed", 3), run("public-text", null, "in_progress", 4)] }).verdict, "wait")
+assert.equal(decide({ ...green(), checkRuns: [...green().checkRuns, run("public-text", "success", "completed", 3), run("public-text", "cancelled", "completed", 4)] }).verdict, "red", "cancelled last is red")
+console.log("PASS: a run cancelled for a newer one on the same head doesn't make a bump red")
+
 // A conflicting green bump isn't merged; it waits for the bump run to regenerate it on main.
 const conflict = decide({ ...green(), mergeable: false })
 assert.equal(conflict.verdict, "conflict")
