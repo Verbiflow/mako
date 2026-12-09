@@ -15,8 +15,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/desk-light.png" />
-  <img src="docs/images/desk-dark.png" alt="Mako: the rail of Threads on the left, an Apex and its twelve Fins in the middle, its overview on the right" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.png" />
+  <img src="docs/images/hero-dark.png" alt="Mako: the rail of Threads on the left, an Apex and its twelve Fins in the middle, its overview on the right" />
 </picture>
 
 ## Every agent in one place
@@ -39,13 +39,26 @@ in a terminal, so you can pick them up here.
 
 <p align="center"><img src="docs/images/agents.png" width="460" alt="The model picker listing every installed harness and its models" /></p>
 
-## Agents that run agents
+## Orchestration
 
 Make a Thread an Apex and give it an area of work. It starts Fins, each a Thread of its own, on whichever agent and
-model suit the job: Claude on one, Codex on the next, in parallel, each on its own branch and worktree. It follows
-their work and brings you only what needs you: a command to approve, a question to answer, a pull request to merge.
+model suit the job: Claude on one, Codex on the next, in parallel, each on its own branch and worktree, on this Mac,
+in the cloud or on another of your machines. It waits on their pull requests and CI, and brings you only what needs
+you: a command to approve, a question to answer, a pull request to merge.
 
 <p align="center"><img src="docs/images/fins.gif" width="720" alt="Approving a Fin's command and answering another Fin's question from the Apex" /></p>
+
+## Computer and browser use
+
+Agents drive your browser and your Mac's apps through one JavaScript API. They read a page or a window as an outline
+of what's on it, act on what they found, and take screenshots and recordings. They work in your signed-in browser
+tabs, so there's nothing to log in to again, and you watch each Thread's tab or window live in its Control panel.
+
+Every agent gets the API as the `mako-computer` MCP server and the `mako-control` CLI. On your other machines it also
+runs commands, moves files, forwards ports and drives the browser there, asking you on that machine first unless the
+Thread has full access.
+
+<p align="center"><img src="docs/images/control.gif" width="760" alt="An agent fills in a settings form in the browser while its Control panel shows the tab live" /></p>
 
 ## Cloud and remote
 
@@ -61,13 +74,45 @@ Sign in and the same Threads are on your phone and in any browser.
 
 ## Usage across every agent
 
-See how much of each account's limit is left, for every agent, in one place, and what each model costs at API prices,
-day by day. Add several accounts to an agent; when one runs out, switching to the next is one click.
+See how much of each account's limit is left, for every agent, in one place, and what your agents cost at API
+prices, day by day and by model. Add several accounts to an agent; when one runs out, switching to the next is one
+click.
+
+<p align="center"><img src="docs/images/usage.png" width="620" alt="Settings, Usage: Claude Code's 5-hour, weekly and Opus limits across two accounts, and 30 days of spend by agent" /></p>
 
 ## Share a Thread
 
 Share a Thread as a live, read-only link: anyone with the link, or only the people you add. They watch it update as
-the agent works, with keys and home-folder paths hidden. Stop sharing and anyone watching is cut off at once.
+the agent works, on a phone or in any browser, with keys and home-folder paths hidden. Stop sharing and anyone
+watching is cut off at once.
+
+<p align="center"><img src="docs/images/share.png" width="680" alt="The Share panel with a link for two people, beside the shared Thread on a phone" /></p>
+
+## API and MCP
+
+Start, follow, steer and stop runs from code. A run is an ordinary Thread, in the cloud or on one of your machines
+that turns on Accept API runs. Start one with `POST /v1/runs` and read what it does as Server-Sent Events
+([run events](docs/run-events.md)):
+
+```bash
+curl https://api.runmako.co/v1/runs \
+  -H "Authorization: Bearer $MAKO_API_KEY" -H "Content-Type: application/json" \
+  -d '{"prompt": "Fix the flaky login test", "repo": "acme/web", "deliver": "pr"}'
+
+curl -N https://api.runmako.co/v1/runs/$RUN/events -H "Authorization: Bearer $MAKO_API_KEY"
+```
+
+Or let another agent hand work to Mako. The `mako-external` MCP server works from Claude Code, Cursor, Codex,
+VS Code, ChatGPT and Claude.ai, and signs in with OAuth ([setup for each](https://runmako.co/docs/mcp)):
+
+```bash
+claude mcp add --transport http mako-external https://api.runmako.co/mcp
+```
+
+MCP servers go the other way too: add one once in Mako and every agent gets it. A server's keys stay in Mako and
+never reach the agents' own config files ([more](docs/mcp.md)).
+
+<p align="center"><img src="docs/images/api-mcp.png" width="620" alt="Settings: an MCP server added for every harness with its Authorization header kept in Mako, and a machine that accepts API runs" /></p>
 
 ## Your look
 
@@ -79,7 +124,6 @@ Pick a look, in light or dark. Ask an agent and it makes you a new one.
 
 - Changes, diffs, commits and pull requests beside the conversation, with CI checks and reviews.
 - Rewind to any prompt, files included.
-- Agents can use your browser and your Mac's apps.
 - Automations: saved prompts that run as Threads on a schedule, on a commit or by hand.
 - Each Thread runs its app on its own ports, so parallel agents don't collide.
 - A terminal dock whose shells survive restarts.
@@ -110,7 +154,8 @@ You need at least one agent CLI installed. Mako is alpha and changes every day; 
 
 - [How each agent runs](docs/providers.md) · [Access, approvals, Fins and Apexes](docs/access-and-steering.md)
 - [Devices and moves](docs/device-network.md) · [Your own Linux machine](docs/linux-device.md) · [Windows](docs/windows.md)
-- [Browser and computer control](docs/browser-and-computer-control.md)
+- [Browser and computer control](docs/browser-and-computer-control.md) · [Its API](docs/local-control-api.md)
+- [Run events](docs/run-events.md) · [MCP](docs/mcp.md) · [mako-external](https://runmako.co/docs/mcp)
 - [Architecture](docs/architecture.md) · [Development](docs/development.md) · [Contributing](CONTRIBUTING.md)
 
 ## Privacy
