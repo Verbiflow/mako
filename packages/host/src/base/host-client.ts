@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
-const clients = new AsyncLocalStorage<{ id: string; history: boolean; correlationId?: string }>()
+/** A call through the socket, with the Session proof it carried (`callers.ts`). */
+export interface SocketCall {
+  sessionProof?: string
+}
+
+const clients = new AsyncLocalStorage<{ id: string; history: boolean; correlationId?: string; socket?: SocketCall }>()
 
 export function hostClient(): string {
   return clients.getStore()?.id ?? "app"
@@ -38,6 +43,9 @@ export function hostHistoryPaging(): boolean { return clients.getStore()?.histor
 /** The call this code runs for, as its caller and every hop between logged it; absent outside a call. */
 export function hostCorrelation(): string | undefined { return clients.getStore()?.correlationId }
 
-export function withHostClient<Result>(id: string, run: () => Result, history = false, correlationId?: string): Result {
-  return clients.run({ id, history, correlationId }, run)
+/** A socket call's own, undefined for the host's own code and the gateway's. */
+export function hostSocketCall(): SocketCall | undefined { return clients.getStore()?.socket }
+
+export function withHostClient<Result>(id: string, run: () => Result, history = false, correlationId?: string, socket?: SocketCall): Result {
+  return clients.run({ id, history, correlationId, ...(socket && { socket }) }, run)
 }

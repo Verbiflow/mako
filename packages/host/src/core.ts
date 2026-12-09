@@ -59,6 +59,7 @@ import { NativeUnknown } from "./base/native-unknown.js"
 import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
+import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
 import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
 import { ProposalFile } from "./base/proposal-file.js"
@@ -178,6 +179,8 @@ export interface CoreShell {
   /** On while any client is subscribed to events; work that only tells subscribers pauses without one. */
   subscribed: JobDemand
   secrets: HostSecretStore
+  /** What each Thread's agent proves its Session with (`MAKO_SESSION_PROOF`). */
+  sessionProofs?: SessionProofs
   terminals: Domain<TerminalClients>
   /**
    * Browser and computer use, the host's control domain: built by `Core.openControl` at its first use, which is an
@@ -207,6 +210,8 @@ export interface Core {
   peerAgents(pids: readonly number[]): PeerAgent[]
   /** The conversation a Session of this host's runs in. */
   conversationOfSession(session: string): string | undefined
+  /** Whether a Session runs here and its Thread isn't archived: a proof of one that doesn't proves nothing. */
+  sessionLive(session: string): boolean
   desktop: NonNullable<Parameters<typeof startWebHost>[7]>
   /** Builds browser and computer use and declares its methods: the control domain's load, once (`CoreShell.control`). */
   openControl(): Promise<Control>
@@ -1806,6 +1811,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   catalog.start()
   trace("catalog starting")
   const opened = await openConversations({
+    sessionProof: (session) => shell.sessionProofs?.prove(session),
     ruleProposals: () => late.ruleProposals,
     heldRedaction: () => variableValues.redaction(),
     harnessProcesses: () => children.processes(),
@@ -4234,6 +4240,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       })
     },
     conversationOfSession: (session) => threads.store?.conversationsOf(session).at(-1),
+    sessionLive: (session) => {
+      const conversation = threads.store?.conversationsOf(session).at(-1)
+      return conversation !== undefined && late.archivedHere?.(conversation) !== true
+    },
     disconnected: (client) => {
       workspaceMovers.outputHints?.reconcile()
       shell.terminals.current()?.release(client)

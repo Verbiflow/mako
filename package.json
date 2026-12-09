@@ -450,6 +450,7 @@
     "test:agents-status": "tsx scripts/test-agents-status.ts",
     "test:unwaited-work": "tsx scripts/test-unwaited-work.ts",
     "test:socket-peers": "tsx scripts/test-socket-peers.ts",
+    "test:session-proof": "tsx scripts/test-session-proof.ts",
     "test:fin-pull-waits": "tsx scripts/test-github-sign-in.ts && tsx scripts/test-github-cli-install.ts && tsx scripts/test-github-reads.ts && tsx scripts/test-github-reads-host.ts && tsx scripts/test-github-status-limits.ts && tsx scripts/test-github-worktree-remote.ts && tsx scripts/test-github-ref-refresh.ts && tsx scripts/test-github-summary-siblings.ts && tsx scripts/test-github-idle.ts && tsx scripts/test-git-marker-rearm.ts && tsx scripts/test-fin-pull-waits.ts && tsx scripts/test-pull-wait-delays.ts && tsx scripts/test-fin-pull-wake-crash.ts",
     "test:stage-narrow": "node scripts/test-stage-narrow.mjs",
     "test:limit-notice-ui": "esbuild scripts/test-shiver-limit-ui.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --loader:.png=dataurl --outfile=node_modules/.tmp/test-shiver-limit-ui.mjs --log-level=warning && node node_modules/.tmp/test-shiver-limit-ui.mjs && node scripts/test-limit-notice-ui.mjs",

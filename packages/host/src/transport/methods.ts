@@ -1,7 +1,7 @@
 import { HostStopping } from "../base/host-stopping.js"
 import { CLOUD_MACHINE_CALLS, GATEWAY_ALLOWED, MACHINE_REFUSED, gatewayAllows } from "../contracts/gateway-allowed.js"
 import { GATEWAY_REFUSED } from "../contracts/host-operations.js"
-import { GATEWAY_CLIENT, withHostClient, hostHistoryPaging } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, hostCorrelation, hostSocketCall, withHostClient, hostHistoryPaging, type SocketCall } from "../base/host-client.js"
 import { hostCallSchema, hostChannels, isHostChannel, type HostArguments, type HostCallInput, type HostChannel } from "../contracts/host-call-inputs.js"
 import type { MethodTable } from "../base/methods.js"
 import type { HostWork } from "../base/event-loop.js"
@@ -11,6 +11,7 @@ import { EncodedAnswer, decodeRuntimeValue, encodeRuntimeValue, type EncodedValu
 import { HostCallLifetime, stoppedCallError } from "./call-lifetime.js"
 import { RepeatedCalls } from "./repeated-calls.js"
 import { FailedCalls } from "./failed-calls.js"
+import { RefusedAnswerSchema, callChanges, callerOf, callerRefusal, noteCall, type CallerProofs } from "./callers.js"
 import { ControlPreviewSchema, type ControlPreview } from "@mako/control-runtime/preview-contracts"
 import { z } from "zod"
 
@@ -52,6 +53,8 @@ export interface HostMethodsOptions {
   held?(channel: HostChannel, args: unknown[]): Promise<void> | undefined
   /** This host is a cloud machine's: it answers a window's shells and pull requests through the gateway (`CLOUD_MACHINE_CALLS`). */
   cloudMachine?: boolean
+  /** Checks the Session proofs socket calls carry (`callers.ts`); a table without it (a test's own) takes every claim. */
+  proofs?: CallerProofs
 }
 
 /** The host's method table: each domain declares its methods here, and the socket calls them. */
@@ -81,20 +84,35 @@ export class HostMethods implements MethodTable {
       this.refuseOutsideFixture(channel)
       // SAFETY: the schema is selected by this exact Channel and parses every argument; TypeScript loses that key/output correlation when indexing the heterogeneous table.
       const parsed = (schema ??= hostCallSchema(channel)).parse(args) as HostArguments<Channel>
+      // Who calls, from where the call came and what it carried; a claim to a Session without its proof does nothing
+      // only a lead may do. Every call that changes something says who made it and how it went, never its values.
+      const client = hostClient()
+      const caller = callerOf(parsed, client, hostSocketCall(), this.options.proofs)
+      const changes = callChanges(channel)
+      const refusal = callerRefusal(channel, caller, client)
+      if (refusal) {
+        if (changes) noteCall(channel, caller, "refused", hostCorrelation())
+        throw new Error(refusal)
+      }
       // A refused call is returned to the renderer. Recording it as a crash
       // filled the local store with expected validation errors and hid the
       // failures that actually killed a process.
       this.options.breadcrumb(channel)
       // An answer already encoded, the owner's or another call's, had its history paged by whoever encoded it.
       const owner = await this.options.route(channel, parsed)
-      if (owner.handled) return encoded(owner.value)
+      if (owner.handled) {
+        if (changes) noteCall(channel, caller, "done", hostCorrelation())
+        return encoded(owner.value)
+      }
       let value: Awaited<Result>
       try {
         value = await listener(...parsed)
       } catch (error) {
         this.failed.note(channel, { error })
+        if (changes) noteCall(channel, caller, "failed", hostCorrelation())
         throw error
       }
+      if (changes) noteCall(channel, caller, !(value instanceof EncodedAnswer) && RefusedAnswerSchema.safeParse(value).success ? "refused" : "done", hostCorrelation())
       if (value instanceof EncodedAnswer) return encoded(value.value)
       return local(hostHistoryPaging() ? this.options.presentHistory(value) : value)
     })).catch((error: Error) => {
@@ -114,7 +132,8 @@ export class HostMethods implements MethodTable {
   }
 
   /** Every value is encoded here, once: the socket and the gateway carry the same text to the caller. */
-  async invoke(channel: string, args: unknown[], client = "web", history = hostHistoryPaging(), correlationId?: string): Promise<EncodedValue> {
+  /** `socket`: the call came through the socket from a process on this computer (`SocketCall`); absent for the host's own code and the gateway. */
+  async invoke(channel: string, args: unknown[], client = "web", history = hostHistoryPaging(), correlationId?: string, socket?: SocketCall): Promise<EncodedValue> {
     if (isClientCall(channel)) throw new Error(CLIENT_CALL_ON_SOCKET)
     this.refuseOutsideFixture(channel)
     if (channel === "mako:control-preview" || channel === "mako:control-video" || channel === "mako:control-preview-frame") throw new Error("Preview delivery requires a matching binary-capable client. Update the Mako client and host.")
@@ -130,7 +149,7 @@ export class HostMethods implements MethodTable {
     const call = await this.declared(channel)
     if (client.startsWith(GATEWAY_CLIENT)) await this.options.held?.(channel, args)
     this.repeated.note(client, channel, args, correlationId)
-    return withHostClient(client, () => call(args), history, correlationId)
+    return withHostClient(client, () => call(args), history, correlationId, socket)
   }
 
   /** The same validated handler and client authority, without serializing pixels. */

@@ -1,0 +1,99 @@
+import { z } from "zod"
+import { GATEWAY_CLIENT, MACHINE_CLIENT, accountCall, type SocketCall } from "../base/host-client.js"
+import { hostLog } from "../base/host-log.js"
+import { SESSION_PROOF_VARIABLE, SESSION_VARIABLE } from "../contracts/agent-tools.js"
+import { hostCallReplay } from "../contracts/host-call-policy.js"
+
+/**
+ * Who made a host call, as far as the host can tell, for the one line each call that changes something leaves in its
+ * log, and for refusing what only a lead may do to a caller that only claims to be one.
+ *
+ * - `desk`: this computer's socket with no Session named: the app's windows, or a command run as the person.
+ * - `session`: a Thread's agent, by the Session its call names. Through the socket it's verified only when the call
+ *   carries that Session's proof (`SessionProofs`) and the Session still runs here: anyone on the socket can name any
+ *   Session. A call the host's own code makes (a Thread's tools, bound to its conversation) is its own word.
+ * - `apex`: an Apex on another device acting through the account for the Fins it placed here.
+ * - `device`, `machine`, `account`: through the gateway, as it stamped the call (`gatewayClientId`); the account's
+ *   relay of a public API key's run is said as `api key`.
+ */
+export type Caller =
+  | { kind: "desk" }
+  | { kind: "session"; session: string; verified: boolean }
+  | { kind: "apex"; device: string }
+  | { kind: "device"; client: string; device: string }
+  | { kind: "machine" }
+  | { kind: "account" }
+
+/**
+ * What a Session's lead does to it, or an Apex does with its tree: answering for it, stopping it, moving it, settling
+ * its report, and an Apex's own acts. An unverified claim can't make these: on 2026-12-08 any shell could name its
+ * Apex's Session and stop or answer for that Apex's other Fins.
+ */
+export const LEAD_ONLY: ReadonlySet<string> = new Set(["mako:agents-answer", "mako:agents-stop", "mako:agents-move", "mako:agents-settle", "mako:apex-act"])
+
+const AgentCallerSchema = z.lazy(() => z.object({ kind: z.literal("agent"), session: z.string().min(1) }).loose())
+const ApexCallerSchema = z.lazy(() => z.object({ kind: z.literal("apex"), device: z.string() }).loose())
+
+/** Whether a Session's proof is its own, and whether it still runs here (not archived, not deleted). */
+export interface CallerProofs {
+  verify(session: string, proof: string | undefined): boolean
+  live(session: string): boolean
+}
+
+/** Who made a call with `args`, from `client`, through the socket (`socket`, with what it carried) or not. */
+export function callerOf(args: readonly unknown[], client: string, socket: SocketCall | undefined, proofs: CallerProofs | undefined): Caller {
+  const named = AgentCallerSchema.safeParse(args[0]).data
+  if (named) {
+    // A table given no proofs (a test's own) takes a claim as every table did before proofs.
+    const proved = socket === undefined || proofs === undefined || (proofs.verify(named.session, socket.sessionProof) && proofs.live(named.session))
+    return { kind: "session", session: named.session, verified: proved }
+  }
+  const apex = ApexCallerSchema.safeParse(args[0]).data
+  if (apex) return { kind: "apex", device: apex.device }
+  if (!client.startsWith(GATEWAY_CLIENT)) return { kind: "desk" }
+  if (accountCall(client) !== undefined) return { kind: "account" }
+  if (client.startsWith(MACHINE_CLIENT)) return { kind: "machine" }
+  const [kind = "client", device = ""] = client.slice(GATEWAY_CLIENT.length).split(":")
+  return { kind: "device", client: kind, device }
+}
+
+/** A caller in a log line's words: never a proof, never a value. */
+export function callerWords(caller: Caller, channel: string): string {
+  switch (caller.kind) {
+    case "desk": return "desk"
+    case "session": return `session ${caller.session} ${caller.verified ? "verified" : "unverified"}`
+    case "apex": return `apex on device ${caller.device}`
+    case "device": return caller.client === "web" ? `web device ${caller.device}` : `${caller.client} ${caller.device}`
+    case "machine": return "cloud machine"
+    // The account relays a public API key's run as its own call (`mako:api-run-*`).
+    case "account": return channel.startsWith("mako:api-run-") ? "api key" : "account"
+  }
+}
+
+/** Why `caller` may not make this call, or undefined to let it run. */
+export function callerRefusal(channel: string, caller: Caller, client: string): string | undefined {
+  if (caller.kind !== "session" || caller.verified || client.startsWith(GATEWAY_CLIENT) || !LEAD_ONLY.has(channel)) return undefined
+  return `This call names Session ${caller.session} (${SESSION_VARIABLE}) without its proof (${SESSION_PROOF_VARIABLE}), so it can't do what only that Session may do. Run it from that Thread's own tools or its shell, which carry both.`
+}
+
+/**
+ * Calls that change only what a window looks at, or carry a terminal's keystrokes: as many a second as the person types
+ * or a preview draws, each a line would bury the rest, and none is anything anyone asks who did.
+ */
+const PASSING = /^mako:(control-preview|control-video|terminal-(write|acknowledge|resize)|(watch|unwatch)-file|usage-shown)|-(follow|unfollow)$/
+
+/** Whether a call changes something, and so leaves its line: every call but a declared read or a passing one. */
+export function callChanges(channel: string): boolean {
+  return hostCallReplay(channel) !== "read" && !PASSING.test(channel)
+}
+
+/** How a call ended, as its line says it: done, refused by its answer (`{ refused }`) or before it ran, or failed. */
+export type CallOutcome = "done" | "refused" | "failed"
+
+/** An answer that refuses, as every door's do (`AgentRefused`, `ApexActResult`'s refusals). */
+export const RefusedAnswerSchema = z.lazy(() => z.looseObject({ refused: z.string() }))
+
+/** The one line a call that changes something leaves: its method, its caller and how it ended. */
+export function noteCall(channel: string, caller: Caller, outcome: CallOutcome, correlationId: string | undefined): void {
+  hostLog("calls", "a call changed something", { method: channel, caller: callerWords(caller, channel), outcome, ...(correlationId && { correlationId }) })
+}

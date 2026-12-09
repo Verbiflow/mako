@@ -12,13 +12,14 @@ import { z } from "zod"
 import { ROSTER_LIVE_FORM, saidWindowForm, type WindowLiveForm } from "@mako/protocol/live-form"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { TerminalEvent } from "../contracts/terminal.js"
-import { CORRELATION_HEADER, CorrelationIdSchema, LIVE_FORM_HEADER, RuntimeCallSchema, decodeRuntimeArgs, runtimeEventRouting, runtimeFailure, type RuntimeInfo } from "../contracts/runtime.js"
+import { CORRELATION_HEADER, CorrelationIdSchema, LIVE_FORM_HEADER, RuntimeCallSchema, SESSION_PROOF_HEADER, decodeRuntimeArgs, runtimeEventRouting, runtimeFailure, type RuntimeInfo } from "../contracts/runtime.js"
 import { encodeRuntimeEvent, payloadFor, runtimeEventLine, runtimeSuccessBody, type EncodedValue, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
 import { HOST_CLOSED_CODE, HOST_RECONNECTING_MESSAGE, HOST_RESTARTING_CODE } from "../contracts/host-connection.js"
 import { historyChangedNotice } from "./gateway.js"
 import { isPipePath } from "./pipe.js"
 import { requireProof } from "../base/pipe-handshake.js"
 import { restrictPipe } from "../base/pipe-restriction.js"
+import type { SocketCall } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { topic } from "../base/topic.js"
 import { failedCallWords } from "./failed-calls.js"
@@ -38,7 +39,7 @@ export const hostAnswers = topic<{ channel: string; args: readonly unknown[]; re
 export const streamWrites = topic<{ client: string; type: string | undefined; conversation: string | undefined; line: string }>("mako:stream-write")
 
 /** How the host runs one call: the encoded value of `channel(...args)`, on behalf of `client`. */
-export type HostInvoke = (channel: string, args: unknown[], client?: string, history?: boolean, correlationId?: string) => Promise<EncodedValue>
+export type HostInvoke = (channel: string, args: unknown[], client?: string, history?: boolean, correlationId?: string, socket?: SocketCall) => Promise<EncodedValue>
 
 /**
  * What an event stream may hold unsent before its live batches wait. A burst passes this with the reader reading as
@@ -57,6 +58,12 @@ const STREAM_LOST_BYTES = 64 * 1024 * 1024
  */
 const AHEAD_HOLD_BYTES = 64 * 1024
 const WorkspaceClientSchema = z.string().uuid().optional()
+/** A command's Session proof (`SessionProofs`): read only to be checked, never logged. */
+const SessionProofHeaderSchema = z.string().min(1).max(200)
+const proofOf = (request: IncomingMessage): SocketCall => {
+  const sessionProof = SessionProofHeaderSchema.safeParse(request.headers[SESSION_PROOF_HEADER]).data
+  return sessionProof ? { sessionProof } : {}
+}
 
 /** One client's subscription to `/events`. */
 type EventStream = {
@@ -384,7 +391,9 @@ export async function startWebHost(
           args,
           clientId,
           request.headers["x-mako-history"] === "1",
-          correlationId
+          correlationId,
+          // From a process on this computer: a Session it names counts only with that Session's proof.
+          proofOf(request)
         )
         // close() may already have answered this call with the farewell.
         if (response.destroyed || response.headersSent) return

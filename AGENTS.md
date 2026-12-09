@@ -605,7 +605,9 @@ verb is defined once in `contracts/agent-tools.ts` as `mako:agents-<verb>`
 (start, move, link, list, read, report, stop, wait, status), its schema generated from the
 handler, and reaches the agent three ways from the one projection
 (`conversations/agent-tools.ts`): the in-Thread `mako` server, `mako agents
-<verb>` and `mako mcp`, the caller named by `MAKO_SESSION_ID`. A start
+<verb>` and `mako mcp`, the caller named by `MAKO_SESSION_ID` and proved by
+`MAKO_SESSION_PROOF` (a claim without it can't do what only a lead may, and
+every call that changes something logs its caller: `docs/oir.md`). A start
 commits the Fin's Thread, its edge, its Session and its first request (the
 brief, the Apex's words, not the person's) together
 (`LiveStartOptions.parent`), at an access tier no higher than its Apex's.

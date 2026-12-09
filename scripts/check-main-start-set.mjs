@@ -35,9 +35,10 @@ for (const file of kept)
  * 897,000: the host's channel list, its gateway list and its replay policy grow with each new host call
  * (`mako:api-run-start` took it 206 bytes past 896,000). 898,000: `mako:account-check-key`, a pasted key's models listed
  * before it's kept, in the channel list and the replay policy (90 bytes past 897,000). 899,000: `mako:appearance-get`
- * and `mako:appearance-set`, an agent's read and change of the person's look.
+ * and `mako:appearance-set`, an agent's read and change of the person's look. 900,000: a command's Session proof, sent
+ * in a header and kept with its call (`SESSION_PROOF_HEADER`, `hostSocketCall`).
  */
-const BUDGET = { files: 124, bytes: 899_000 }
+const BUDGET = { files: 124, bytes: 900_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

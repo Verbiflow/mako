@@ -21,6 +21,7 @@ import { RUNTIME_PROTOCOL, previewFramesSocket, type RuntimeInfo } from "./contr
 import { hostChannelDomain, hostChannels, type HostChannel } from "./contracts/host-call-inputs.js"
 import { isClientCall, socketCalls } from "./contracts/client-calls.js"
 import { hostSecretStore, secretKeyFile, type SecretKeyHandover } from "./base/host-secrets.js"
+import { SessionProofs, sessionProofKeyFile } from "./base/session-proof.js"
 import type { CrashReports } from "./base/crash.js"
 import { IdleShutdown, PROFILE_HOST_IDLE_MS, activeHostLeases, removeRuntimeDirectory } from "./base/host-idle.js"
 import type { TerminalClients } from "./terminals/index.js"
@@ -131,6 +132,8 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
   const subscribed = jobs.demand("a client is subscribed")
   const domains = new HostDomains(hostDomainOptions(), loop)
   const secrets = hostSecretStore(environment, { keyFile: secretKeyFile(environment.userRoot, { env: process.env, cloudMachine: config.machineAgentFd !== undefined }) })
+  // What each Thread's agent is given to prove its Session with (`MAKO_SESSION_PROOF`), and what checks it.
+  const sessionProofs = new SessionProofs(sessionProofKeyFile(environment.userRoot))
   let web: Awaited<ReturnType<typeof startWebHost>> | undefined
   let machine: MachineRuntime | undefined
   let closing = false
@@ -162,6 +165,8 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     work: loop,
     held: (channel, args) => machine?.held(channel, args, readOnlyHostCalls),
     cloudMachine: config.machineAgentFd !== undefined,
+    // A Session's proof stops proving it once its Thread is archived or gone; before the core loads, no Session runs here.
+    proofs: { verify: (session, proof) => sessionProofs.verify(session, proof), live: (session) => core.current()?.sessionLive(session) ?? false },
   })
   const terminals: Domain<TerminalClients> = domains.declare("terminals", {
     load: "on-demand",
@@ -198,7 +203,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
       stillStarting()
       const { openCore } = await import("./core.js")
       const opened = await stopping.run(() => openCore({
-        config, owner, methods, jobs, foreground, subscribed, secrets, terminals, control, stopping, journals,
+        config, owner, methods, jobs, foreground, subscribed, secrets, sessionProofs, terminals, control, stopping, journals,
         retryMachineWorkspace: () => machine?.retryWorkspace() ?? false,
         refreshMachineCarried: async () => {
           await machine?.refreshCarried()
@@ -515,7 +520,7 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
   if (config.fixtureDesk) runtime.fixture = true
   const web = await startWebHost(
     socket,
-    (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId),
+    (channel, args, client, history, correlationId, socket) => methods.invoke(channel, args, client, history, correlationId, socket),
     handlers.file,
     handlers.disconnected,
     () => ({ ...runtime, domains: domains.snapshot(), jobs: jobs.list(), eventLoop: loop.snapshot() }),
