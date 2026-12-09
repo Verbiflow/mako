@@ -1,20 +1,18 @@
-import { childGroup, childStateOf, childWord, finLine, openAsk, orderedChildren } from "@mako/host/contracts/children"
+import { childStateOf, childWord, finLine } from "@mako/host/contracts/children"
 import { placeDevice } from "@mako/host/contracts/agents"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { memo } from "react"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { StatusDot } from "@/components/rail/status-dot"
 import { finMarkState } from "@/lib/live-mark-state"
-import { useNeedsYouFins } from "@/state/fin-pips"
+import { apexHungFins, useNeedsYouFins } from "@/state/fin-pips"
 import { acp, acpStore } from "@/state/acp"
 import { apexConversation, openFinInApex, useApexView, useFinOpenable, useThreadChildren } from "@/state/apex-fins"
+import { finRowLine } from "@/state/fin-asks"
 import { stage } from "@/state/stage"
 import { threads, threadsStore } from "@/state/threads"
 import { cn } from "@/lib/utils"
 import { FinContextMenu } from "@/components/apexes/fin-menu"
-
-/** Open Fins listed under an Apex before the rest wait behind "N more". */
-const FINS_SHOWN = 6
 
 /** Opens the Apex's own conversation and, beside it, its Overview: every Fin by where it stands. */
 function openApexOverview(apex: string): void {
@@ -39,11 +37,7 @@ export const ApexAsks = memo(function ApexAsks({ apex, apexTitle, open = false }
   const asking = useNeedsYouFins(open ? apex : undefined)
   const all = useThreadChildren(open ? apex : undefined)
   if (!apex || !open) return null
-  const asks = new Set(asking.map((agent) => agent.nativeId))
-  const live = orderedChildren(all.filter((agent) => childStateOf(agent).kind !== "ended" && childGroup(childStateOf(agent)) !== "failed"))
-  const ordered = [...live.filter((agent) => asks.has(agent.nativeId)), ...live.filter((agent) => !asks.has(agent.nativeId))]
-  const shown = ordered.slice(0, FINS_SHOWN)
-  const more = ordered.length - shown.length
+  const { shown, more, asks } = apexHungFins(all, asking)
   return (
     <div data-hung-fins={apex} data-hung-fins-open>
       {shown.map((agent, index) => (
@@ -82,10 +76,9 @@ const FinRow = memo(function FinRow({ apex, apexTitle, agent, needs, last }: { a
   const openable = useFinOpenable(agent)
   // A Fin on another device says which, in its tip, as its row there would.
   const where = agent.child?.place ? placeDevice(agent.child.place) : undefined
-  const ask = openAsk(state)
   const line = finLine(state)
   // Beside the title there's room for a few words: the question itself, without the "Done · needs you" the fin already shows.
-  const beside = ask ? ask.question : line
+  const beside = finRowLine(state)
   const asked = needs && Boolean(beside)
   return (
     <FinContextMenu agent={agent} apex={{ thread: apex }} apexTitle={apexTitle}>

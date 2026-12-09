@@ -377,7 +377,7 @@ function BackgroundWorkReadout({ work }: { work: NonNullable<ProviderResidencySn
 }
 
 /** The Fins Threads started here, the trees nearest their budgets, and where the person's messages went. */
-function FinsReadout({ agents }: { agents: AgentsDiagnostics }) {
+export function FinsReadout({ agents }: { agents: AgentsDiagnostics }) {
   const fullest = [...agents.trees].sort((a, b) => b.running - a.running || b.started - a.started).slice(0, 5)
   return (
     <div data-agents-diagnostics="" className="mt-2 bg-raised px-3 py-2">

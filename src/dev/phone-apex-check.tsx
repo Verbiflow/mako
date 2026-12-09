@@ -18,7 +18,7 @@ import { applyTheme } from "@/web-client/theme"
 import { chooseListView, type ListView } from "@/web-client/list-view"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { installMockBridge } from "./mock-bridge"
-import { apexCopySnapshot, apexFins, apexSnapshot, apexSnapshots, placedSnapshot, APEX_CONVERSATION, APEX_CWD, APEX_SESSION, APEX_THREAD, APEX_TITLE, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX, PLACED_ASKS, PLACED_CONVERSATION, PLACED_DEVICE, PLACED_SCENE, PLACED_SESSION, PLACED_THREAD, PLACED_TITLE, PLACED_WHERE } from "./mock-apex-thread"
+import { apexCopySnapshot, apexFins, apexSnapshot, apexSnapshots, APEX_CONVERSATION, APEX_CWD, APEX_SESSION, APEX_THREAD, APEX_TITLE, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX, PLACED_DEVICE, PLACED_WHERE } from "./mock-apex-thread"
 import { listedFins } from "@mako/host/contracts/children"
 import { checkPlanItem, listedApex } from "@mako/host/contracts/apexes"
 import { PhoneApexScreen } from "./phone-apex-screen"
@@ -27,7 +27,7 @@ import "../web-client/style.css"
 
 /**
  * The phone's list and an Apex's screen through their production pieces (`ThreadList`, `ThreadScreen`: the bar, the
- * chips, the Fin, the dock and its Stop) on the mock bridge's Apex scene (`?app=apex`), for `test-orch-ui.mjs`.
+ * chips, the Fin, the dock and its Stop) on the mock bridge's Apex scene (`?app=apex`), for the phone's UI checks.
  * The list's Apex row wears its badge from the Apex's snapshot this page holds, as a phone that opened it does.
  */
 
@@ -39,19 +39,12 @@ chooseListView((["apexes", "project", "recent"] as const).find((view: ListView) 
 applyTheme(search.get("theme") === "light" ? "light" : "dark")
 
 installMockBridge()
-// The phone writes a value an agent asked for to the account under its own sign-in: kept here by name alone, as the
-// account lists one, for `test-agent-ask-ui.mjs` to read.
-const mockWebVariables: string[] = []
-Object.assign(globalThis, { mockWebVariables })
-setVariablesWriter(async (put) => {
+// The phone writes a value an agent asked for to the account under its own sign-in: here it takes a moment and keeps nothing.
+setVariablesWriter(async () => {
   await new Promise((resolve) => setTimeout(resolve, 200))
-  mockWebVariables.push(`${put.scope}:${put.repository ?? put.thread ?? ""}:${put.name}`)
 })
 threadsStore.set({ descriptors: fixtureHarnesses })
 for (const snapshot of apexSnapshots()) applyLiveSnapshot(snapshot)
-// `?placed=loft|off`: a Fin placed on Loft, which lists it to the account; `off` leaves the Apex's device quiet.
-const placed = placedSnapshot()
-if (placed) applyLiveSnapshot(placed)
 // The Apex's host moving its Fins on (an answer, a stop), as the gateway brings its batches to the phone.
 // A Mac that's off sends nothing: its conversation stands as its copy says until it's back (`?listed=off`).
 getMako().onEvent((event) => {
@@ -68,7 +61,6 @@ function row(session: string, thread: string, conversation: string, title: strin
 }
 
 const apexRow = row(APEX_SESSION, APEX_THREAD, APEX_CONVERSATION, APEX_TITLE, "claude", QUIET_APEX ? "idle" : "working", 1)
-if (PLACED_SCENE) apexRow.fins = listedFins(apexFins())
 // `?apex=quiet`: the person last wrote to the Apex ten days ago and a Fin's report woke it two days after; their work
 // on it since went to a terminal's session, listed by its Mac as a Thread of its own (`MOCK_ELSEWHERE`).
 const quietRows: ListedSession[] = []
@@ -97,21 +89,19 @@ if (LISTED && sceneApex) {
     updateAcpConversation(APEX_CONVERSATION, (conversation) => (conversation.kind === "live" ? { ...conversation, elsewhere: "Studio", quietSince: QUIET_SINCE, ...(QUIET_WHY && { quietWhy: QUIET_WHY }) } : conversation))
   }
 }
-const placedRow: ListedSession = { ...row(PLACED_SESSION, PLACED_THREAD, PLACED_CONVERSATION, PLACED_TITLE, "opencode", "waiting", 3), folder: "/home/you/.mako/projects/mako/.mako/worktrees/docs-sweep", runsOn: { kind: "device", deviceId: PLACED_DEVICE }, waitingOn: PLACED_ASKS, waitingFor: "approval" }
 accountListStore.set({
   phase: "live",
-  ...((PLACED_SCENE === "off" || LISTED === "off") && { quiet: new Map([[DEVICE, new Date(QUIET_SINCE).toISOString()]]) }),
+  ...(LISTED === "off" && { quiet: new Map([[DEVICE, new Date(QUIET_SINCE).toISOString()]]) }),
   ...(QUIET_WHY && { quietWhy: new Map([[DEVICE, QUIET_WHY]]) }),
   rows: [
     apexRow,
     ...quietRows,
-    ...(placed ? [placedRow] : []),
     row("00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b1", "00000000-0000-4000-8000-0000000000c1", "Release 3 checks", "codex", "idle", 12),
     row("00000000-0000-4000-8000-0000000000a2", "00000000-0000-4000-8000-0000000000b2", "00000000-0000-4000-8000-0000000000c2", "Fix the flaky login test", "cursor", "idle", 20),
     row("00000000-0000-4000-8000-0000000000a3", "00000000-0000-4000-8000-0000000000b3", "00000000-0000-4000-8000-0000000000c3", "Composer focus after paste", "claude", "idle", 64),
   ],
   // `?machine`: they run on a machine of the person's own, beside a Mac, so its rows and bar wear a server and its name.
-  // The placed Fin's device, Loft, is listed either way.
+  // Loft, another of the person's devices, is listed either way.
   devices: search.has("machine")
     ? new Map([
         [DEVICE, { id: DEVICE, kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", link: { up: true, at: new Date().toISOString(), quiet: false } }],

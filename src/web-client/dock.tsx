@@ -40,6 +40,7 @@ import { canProvideHere } from "@/state/project-variables"
 import { serverSecretsDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
 import { runChoice, wantLine, type AskChoice } from "@/lib/ask-card"
 import { optionWords } from "@/lib/question-options"
+import { answeredQuestion, answersComplete, asksWords, pickAnswer } from "@/lib/question-steps"
 import { askBringBack } from "./moves"
 import { shallowEqual } from "@/state/store"
 import { record, type AnsweredRecord } from "./answered"
@@ -558,9 +559,9 @@ function QuestionCard({ ask, conversation, harness, answerTyped }: { ask: Extrac
   )
   const [sent, setSent] = useState(false)
   const shown = activeInputQuestions(ask.questions, answers)
-  const complete = (given: Record<string, string[]>) => activeInputQuestions(ask.questions, given).every((question) => question.required === false || given[question.id]?.some((value) => value.trim()))
+  const complete = (given: Record<string, string[]>) => answersComplete(ask.questions, given)
   const quick = shown.length === 1 && shown[0]!.options.length > 0 && shown[0]!.valueType !== "string-array"
-  const answered = (question: LiveInputQuestion) => answers[question.id]?.some((value) => value.trim()) === true
+  const answered = (question: LiveInputQuestion) => answeredQuestion(question, answers)
   const answeredCount = shown.filter(answered).length
   const submit = (given: Record<string, string[]> | null) => {
     if (sent) return
@@ -577,11 +578,7 @@ function QuestionCard({ ask, conversation, harness, answerTyped }: { ask: Extrac
   const pick = (question: LiveInputQuestion, value: string) => {
     if (sent) return
     if (quick) return submit({ ...answers, [question.id]: [value] })
-    setAnswers((current) => {
-      const had = current[question.id] ?? []
-      const next = question.valueType === "string-array" ? (had.includes(value) ? had.filter((each) => each !== value) : [...had, value]) : [value]
-      return { ...current, [question.id]: next }
-    })
+    setAnswers((current) => pickAnswer(current, question, value))
   }
   useEffect(() => {
     answerTyped((text) => {
@@ -598,7 +595,7 @@ function QuestionCard({ ask, conversation, harness, answerTyped }: { ask: Extrac
   return (
     <div className="web-ask-body" aria-busy={sent || undefined} data-busy={sent || undefined}>
       <p className="web-ask-asker">
-        {shown.length > 1 ? `${harness} asks ${shown.length} questions` : `${harness} asks`}
+        {asksWords(harness, shown.length)}
         {shown.length > 1 && answeredCount ? <span data-answered-count> · {answeredCount} answered</span> : null}
       </p>
       <div className="web-ask-scroll">

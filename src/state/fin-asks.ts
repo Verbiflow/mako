@@ -1,7 +1,7 @@
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { toast } from "sonner"
-import type { AgentsRespondInput } from "@mako/host/contracts/agents"
-import { askWords, finAskWaiting, openAsk, rosterChildren } from "@mako/host/contracts/children"
+import type { AgentsRespondInput, ChildState } from "@mako/host/contracts/agents"
+import { askWords, childGroup, childLine, childStateOf, finAskWaiting, finLine, openAsk, rosterChildren } from "@mako/host/contracts/children"
 import type { FinAsk, NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native-agents"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { conversationRoster, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
@@ -53,6 +53,30 @@ export function finAskLine(state: AcpState, conversation: Pick<LiveAcpConversati
 
 /** A roster's line, read once: an Apex's row asks for it on every change the rail hears, over a few hundred Fins. */
 const askLines = new WeakMap<NativeAgentRoster, { line: string | undefined }>()
+
+/**
+ * What a Fin opened in its Apex's Thread asks the person, over its own composer: its asks from its Apex's roster, less an
+ * approval its own conversation holds (`approving`), which that conversation's own card draws already; with none to
+ * answer here, the line saying what it waits on while it needs the person (`waits`).
+ */
+export function shownFinAsks(asks: readonly PersonAsk[], children: readonly NativeAgent[], child: string | undefined, approving: boolean) {
+  const own = child ? asks.filter((ask) => ask.fin === child && !(approving && ask.ask.kind === "approval")) : NO_ASKS
+  const agent = child ? children.find((entry) => entry.child?.thread === child) : undefined
+  const state = agent ? childStateOf(agent) : undefined
+  const waits = !own.length && !approving && state && childGroup(state) === "needs" ? childLine(state) : undefined
+  return { asks: own, ...(waits && { waits }) }
+}
+
+const NO_ASKS: readonly PersonAsk[] = []
+
+/**
+ * What a Fin's rail row says under its name: what it asks, as the question alone (the fin already says it needs the
+ * person, "Done · needs you" included), else its line.
+ */
+export function finRowLine(state: ChildState): string | undefined {
+  const ask = openAsk(state)
+  return ask ? ask.question : finLine(state)
+}
 
 /** How the person answers: one of its options by its place, their own words, or for an approval, allow or refuse. */
 export type FinAnswer = Pick<AgentsRespondInput, "option" | "answer" | "allow">

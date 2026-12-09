@@ -8,7 +8,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEven
 import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, CloudIcon, InboxIcon, MessagesSquareIcon, MoonIcon, SearchIcon, ServerIcon, SquarePenIcon } from "lucide-react"
 import { loadWebSettings, paletteThreads, useThreadOpener } from "./palette-threads"
 import type { PaletteItem } from "@/components/palette/palette-search"
-import { askWords, childStateOf, childWord, finLine, finsAsChildren, rollup, rollupLabel, type Rollup } from "@mako/host/contracts/children"
+import { childStateOf, childWord, finLine, finsAsChildren, rollup, rollupLabel, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { RailRow } from "@/components/rail/rail-row"
@@ -16,7 +16,6 @@ import { WorkGlyph } from "@/components/rail/work-status"
 import { apexMark, finMarkState, liveMarkWord } from "@/lib/live-mark-state"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { threadChildren, useAcp } from "@/state/acp-state"
-import { personAsks } from "@/state/fin-asks"
 import { createHook, createStore, shallowEqual } from "@/state/store"
 import { Avatar } from "@/components/ui/avatar"
 import { useRowFlip } from "@/components/rail/use-row-flip"
@@ -55,7 +54,8 @@ import { ConnectMac } from "./connect-mac"
 import { macConnection } from "./mac-connection"
 import { macPlace, useReach } from "./reach"
 import { DiagnosisCard } from "./trouble"
-import { placedWaiting, useWebFinAsks, webInboxCount } from "./inbox"
+import { useWebFinAsks, webInboxCount } from "./inbox"
+import { hungFins, type HungAsk, type HungFins } from "./hung-fins"
 import { checkList, useListDiagnosis, useTryAgain } from "./trouble-state"
 import { CHATS_KEY, railGroups, type RailGroup } from "./rail-groups"
 import { SetupCard } from "./setup-card"
@@ -379,41 +379,6 @@ function ListedThread({ made, placed = NO_THREADS, onOpenThread, ...row }: RowPr
 }
 
 const NO_THREADS: readonly WebThread[] = []
-
-/** What hangs under an Apex: its placed Fins and its own to show, what each asks the person, and how many finished. */
-/** A Fin's ask of the person: the whole of it for a reader, and the question alone for the few words its row has room for. */
-interface HungAsk {
-  words: string
-  question: string
-}
-
-interface HungFins {
-  placed: readonly WebThread[]
-  fins: ReadonlyArray<{ agent: NativeAgent; ask: HungAsk | undefined }>
-  finished: number
-}
-
-/**
- * Folded, the Fins that wait on the person; open, every Fin still in play, those that need the person first, then the
- * finished counted. A Fin placed on another device is its own Thread's row, which says it rather than the roster.
- */
-function hungFins(roster: readonly NativeAgent[], placed: readonly WebThread[], open: boolean): HungFins {
-  const asks = new Map(personAsks(roster).map((ask) => [ask.fin, ask]))
-  const own = new Set(placed.map((thread) => thread.id))
-  const fins = roster.filter((agent) => !own.has(agent.child?.thread ?? ""))
-  const asked = (agent: NativeAgent) => asks.has(agent.child?.thread ?? "")
-  const waiting = new Set(placedWaiting(placed).map((thread) => thread.id))
-  const asking = fins.filter(asked)
-  const live = open ? fins.filter((agent) => !asked(agent) && childStateOf(agent).kind !== "ended") : []
-  return {
-    placed: [...placed.filter((thread) => waiting.has(thread.id)), ...(open ? placed.filter((thread) => !waiting.has(thread.id)) : [])],
-    fins: [...asking, ...live].map((agent) => {
-      const ask = asks.get(agent.child?.thread ?? "")
-      return { agent, ask: ask ? { words: askWords(ask), question: ask.question } : undefined }
-    }),
-    finished: open ? fins.filter((agent) => !asked(agent) && childStateOf(agent).kind === "ended").length : 0,
-  }
-}
 
 /**
  * An Apex's Fins under its row, as the desk's rail hangs them: a 1 px line from the Apex's fin and a square elbow into

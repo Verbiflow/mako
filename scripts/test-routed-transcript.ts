@@ -81,4 +81,30 @@ for (const [harness, name] of Object.entries(NAMES)) {
   }
 }
 
+// A message to another Apex: once its call returns, one quiet line where the turn has it (`apex-sent`, which
+// `ApexSentLine` draws as "Handed off to Backend"), read from the call and keyed by its answer's request, on every
+// harness's name for the tool; never for a refusal.
+for (const [harness, name] of Object.entries(NAMES)) {
+  const args = { to: "apex:Backend", kind: "handoff", task: " github:acme/app#431 ", text: "/v2/orders returns 100× prices.", clientKey: "k" }
+  const tool = identifyTool({ harness, name, args })
+  const sent = (text: string): ChatMessage[] => [{
+    id: "send-message",
+    role: "assistant",
+    provider: harness,
+    timestamp: 1_000,
+    blocks: [
+      { type: "toolCall", id: "send-1", name: tool.name, tool, arguments: args },
+      { type: "toolResult", id: "send-1", name: tool.name, text },
+      { type: "text", text: "Handed to Backend." },
+    ],
+  }]
+  const sections = responseSections(sent(JSON.stringify({ child: "thread-backend", name: "apex:Backend", request: "m:held", delivery: "queued" })))
+  const line = sections.find((section) => section.kind === "apex-sent")
+  assert.ok(line?.kind === "apex-sent", `${harness}: the handoff's line`)
+  assert.deepEqual(line.sent, { to: "Backend", kind: "handoff", task: "github:acme/app#431", text: "/v2/orders returns 100× prices." })
+  assert.equal(line.request, "m:held", "keyed as its Between Apexes row")
+  assert.equal(sections.filter((section) => section.kind === "routed").length, 0, `${harness}: no Fin's routing line for it`)
+  assert.equal(responseSections(sent("refused: Backend refused.")).filter((section) => section.kind === "apex-sent").length, 0, `${harness}: a refusal sent nothing`)
+}
+
 console.log("routed transcript ok")

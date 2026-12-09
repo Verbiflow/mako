@@ -2,10 +2,11 @@ import { useExit } from "@/components/ui/exit-motion"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { useIsMadeApex } from "@/state/apexes"
 import { useLeadsFins } from "@/state/fin-pips"
+import { agentsChipReading } from "@/state/agents-offered"
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { ChevronDownIcon, GitBranchIcon, HourglassIcon, SquareIcon } from "lucide-react"
-import { acp, activeLiveAcp, useAcp } from "@/state/acp"
-import { conversationWork, useAcpConversation, useRailAcp, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
+import { acp, useAcp } from "@/state/acp"
+import { useAcpConversation, useRailAcp, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
 import { toggleAgentsPanel } from "@/state/window-routes"
 import { shallowEqual } from "@/state/store"
 import { useThreads } from "@/state/threads"
@@ -14,10 +15,9 @@ import { descriptorFor } from "@/state/descriptors"
 import { capabilityText } from "@mako/host/contracts/harness-capabilities"
 import { backgroundWork, backgroundWorkText } from "@mako/host/contracts/background-work"
 import { isActiveNativeAgent, isProviderWork, type NativeWork } from "@mako/host/contracts/native-agents"
-import { rollup, rollupChip, rollupLabel, rosterChildren } from "@mako/host/contracts/children"
 import { ApexOverview, OverviewHeading, OverviewMore } from "@/components/inspector/apex-overview"
 import { foldKey, OVERVIEW_SHOWN, toggleOverviewFold, toggleOverviewOpened, useOverviewFolds } from "@/state/apex-overview"
-import { apexConversation, openFinInApex, threadRollup, useApexView } from "@/state/apex-fins"
+import { apexConversation, openFinInApex, useApexView } from "@/state/apex-fins"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { HarnessIcon } from "@/components/ui/provider-icon"
@@ -430,26 +430,7 @@ export const AgentRow = memo(function AgentRow({ agent, conversation, transcript
  */
 export function AgentsToggle() {
   useHarnessIdentity()
-  const reading = useAcp((state) => {
-    const live = activeLiveAcp(state)
-    // Its provider's own work; its Fins are its Thread's (`conversationRoster`), whichever of its Sessions is on screen.
-    const work = (live?.nativeAgents?.agents ?? []).filter((agent) => !agent.child)
-    // An Apex's Fins say how they stand by the Thread's one rollup, as the Shiver card, the pips and the phone read it;
-    // the rest of the roster counts as it runs.
-    const children = live?.threadId ? threadRollup(state, live.threadId) : rollup(rosterChildren(live?.nativeAgents))
-    const running = work.filter((agent) => isActiveNativeAgent(agent) && !agent.ambient)
-    return {
-      total: work.length + children.total,
-      fins: children.total ? rollupChip(children) : "",
-      finsLabel: children.total ? rollupLabel(children) : "",
-      finsTotal: children.total,
-      needs: children.needs,
-      running: running.length,
-      // The harnesses at work, as one string so a step elsewhere in the roster re-renders nothing.
-      harnesses: [...new Set(running.filter((agent) => (agent.work ?? "agent") === "agent").map((agent) => agent.provider))].slice(0, SHOWN_MARKS).join(" "),
-      waiting: Boolean(live && conversationWork(state, live)),
-    }
-  }, shallowEqual)
+  const reading = useAcp(agentsChipReading, shallowEqual)
   if (!reading.total) return null
   const label = reading.fins || (reading.running ? `${reading.running} running` : `${reading.total} finished`)
   const marks = reading.harnesses && !reading.fins ? reading.harnesses.split(" ") : []
@@ -484,5 +465,3 @@ export function AgentsToggle() {
   )
 }
 
-/** Harness marks the toggle shows at most, overlapped. */
-const SHOWN_MARKS = 3
