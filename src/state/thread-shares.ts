@@ -1,5 +1,6 @@
 import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
 import { toast } from "sonner"
+import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { getMako } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
@@ -74,6 +75,20 @@ export async function copyShareLink(share: Pick<ShareListing, "url">): Promise<b
   }
 }
 
+/** What sharing calls on: the account's shares, made, changed and stopped, and a conversation's earlier turns kept. */
+export type ShareBridge = Pick<MakoBridge, "shares" | "shareThread" | "changeShare" | "stopShare" | "keepMade">
+
+let shareBridge: () => Promise<ShareBridge> = async () => getMako()
+
+/**
+ * Where sharing's calls go: the renderer's bridge by default, as a Mac's app has it from the start. The web app installs
+ * its bridge only once a conversation is first opened, so it sets one that installs it first; a Thread shared from the
+ * list, or Settings' shared links, is answered before any conversation is opened. Undefined goes back to the default.
+ */
+export function setShareBridge(source: (() => Promise<ShareBridge>) | undefined): void {
+  shareBridge = source ?? (async () => getMako())
+}
+
 export const threadShares = {
   /**
    * The account's shares, read again. One that fails keeps what was read before (none, the first time), so sharing
@@ -81,7 +96,7 @@ export const threadShares = {
    */
   async load(): Promise<void> {
     try {
-      sharesStore.set({ shares: await getMako().shares(), listFailure: null })
+      sharesStore.set({ shares: await (await shareBridge()).shares(), listFailure: null })
     } catch (error) {
       sharesStore.set({ shares: sharesStore.get().shares ?? [], listFailure: error instanceof Error ? error.message : String(error) })
     }
@@ -103,9 +118,10 @@ export const threadShares = {
   async share(conversation: string, audience: ShareAudience = { kind: "link" }): Promise<ShareListing | undefined> {
     sharesStore.set({ busy: conversation, failure: null })
     try {
-      const share = await getMako().shareThread(conversation, audience)
+      const bridge = await shareBridge()
+      const share = await bridge.shareThread(conversation, audience)
       kept(share)
-      void getMako().keepMade(conversation).catch(() => undefined)
+      void bridge.keepMade(conversation).catch(() => undefined)
       return share
     } catch (error) {
       sharesStore.set({ failure: { conversation, message: error instanceof Error ? error.message : String(error) } })
@@ -119,7 +135,7 @@ export const threadShares = {
   async change(share: Pick<ShareListing, "token" | "conversation">, audience: ShareAudience): Promise<boolean> {
     sharesStore.set({ busy: share.conversation, failure: null })
     try {
-      kept(await getMako().changeShare(share.token, audience))
+      kept(await (await shareBridge()).changeShare(share.token, audience))
       return true
     } catch (error) {
       sharesStore.set({ failure: { conversation: share.conversation, message: error instanceof Error ? error.message : String(error) } })
@@ -133,7 +149,7 @@ export const threadShares = {
   async stop(share: Pick<ShareListing, "token" | "conversation">): Promise<boolean> {
     sharesStore.set({ busy: share.conversation, failure: null })
     try {
-      kept(await getMako().stopShare(share.token))
+      kept(await (await shareBridge()).stopShare(share.token))
       return true
     } catch (error) {
       sharesStore.set({ failure: { conversation: share.conversation, message: error instanceof Error ? error.message : String(error) } })

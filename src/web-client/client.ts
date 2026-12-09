@@ -10,6 +10,7 @@ import { WebPush } from "./push"
 import { loadReadState } from "./read-state"
 import { RETURNED_EVENT, watchReturns, type Returned, type ReturnKind } from "./resume"
 import { setWakeDriver } from "@/lib/wake-device"
+import { setShareBridge } from "@/state/thread-shares"
 import { webWakeDriver } from "./wake-web"
 
 /** What the page that hosts the client gives it: where the gateway is, and this browser's sign-in. */
@@ -85,6 +86,10 @@ export class WebClient {
     // Wake, wherever a quiet device shows: sent through the gateway to the device on its network (`webWakeDriver`).
     setWakeDriver(webWakeDriver(client))
     client.#stops.push(() => setWakeDriver(undefined))
+    // Sharing, from the list or Settings before any conversation is opened: through the conversations' bridge, installed
+    // first if it isn't yet.
+    setShareBridge(async () => (await client.conversations()).bridge)
+    client.#stops.push(() => setShareBridge(undefined))
     client.#stops.push(reportAttention(gateway))
     client.#stops.push(
       watchReturns({
