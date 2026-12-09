@@ -17,6 +17,7 @@ import { fitsReply, retainText } from "../base/retained-output.js"
 import type { McpProxy } from "./mcp-proxy.js"
 import { OAUTH_CALLBACK_PATH } from "./mcp-oauth.js"
 import { fitTools, OverflowServers, registerOverflowTools, ToolListings, type HandedServer, type Launch } from "./tool-overflow.js"
+import { heardToolCalls, type ToolCallHeard } from "../base/tool-refusals.js"
 
 /** Whose agents call: it throws unless `bindingId` is the conversation's binding that is running now. */
 export interface AgentOwner {
@@ -158,7 +159,9 @@ export async function startConversationMcp(
   stepsOf?: (conversationId: string, steps: ToolSteps | null) => void,
   /** Where a conversation's oversized answers are kept (`retainText`): its Thread's scratch folder, as it launched. */
   outputs?: (conversationId: string) => string | undefined,
-  proxy?: Pick<McpProxy, "open" | "handle" | "close" | "callback" | "listening">
+  proxy?: Pick<McpProxy, "open" | "handle" | "close" | "callback" | "listening">,
+  /** Hears each `mako` tool call a conversation's agent made and how it went (`ToolRefusals`), its harness read by `harnessOf`. */
+  calls?: { heard(call: ToolCallHeard): void; harnessOf(conversationId: string): string | undefined }
 ) {
   const scopes = new Map<string, Scope>()
   const retire = (token: string, scope: Scope, reason: "revoked" | "server-closed") => {
@@ -174,6 +177,10 @@ export async function startConversationMcp(
   const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined, url?: string, overflow?: OverflowServers) => {
     compactToolLists(mako, { fieldWords: new URLSearchParams(url?.split("?", 2)[1]).get(FIELD_WORDS_PARAM) !== "0" })
     retainToolResults(mako, () => conversation === undefined ? undefined : outputs?.(conversation))
+    if (conversation !== undefined && calls) heardToolCalls(mako, (tool, code) => {
+      const harness = calls.harnessOf(conversation)
+      calls.heard({ door: "mcp", tool, conversation, ...(code !== undefined && { code }), ...(harness && { harness }) })
+    })
     for (const register of makoTools) register(mako, conversationId, conversation)
     if (overflow?.names.length) registerOverflowTools(mako, overflow, conversationId)
   }

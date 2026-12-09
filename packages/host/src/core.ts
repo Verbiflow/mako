@@ -50,6 +50,7 @@ import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/proto
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
+import { ToolRefusals } from "./base/tool-refusals.js"
 import { errorMessage } from "./base/error-message.js"
 import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, readPlaceHarnesses, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
@@ -429,6 +430,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   if (config.machineAgentFd === undefined && !onWindows() && !fixtureDesk) providerHost.accounts.launchOnLoginPath(readLoginPath(loginShell))
   const unknown = new NativeUnknown(logsRoot(environment.dataRoot))
   const mismatches = new StreamMismatches(logsRoot(environment.dataRoot), streams)
+  const toolRefusals = new ToolRefusals(logsRoot(environment.dataRoot))
   const late: LateParts = {}
   /**
    * What this host says of itself in every frame on its runtime link, beside what it lends: that it runs cloud Threads
@@ -3308,7 +3310,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // with no report is sent back once to make one.
     return conversationGateAnswer(event, body, { thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), ...spawns && { spawns } })
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }), (conversationId) => workspaces.environments?.launchedWith(conversationId)?.scratchDir,
-  mcpProxy)
+  mcpProxy, { heard: (call) => toolRefusals.heard(call), harnessOf: (conversationId) => live.session(conversationId)?.harness })
   trace("conversation tools ready")
   /**
    * The control domain's load: the modules a turn at a time, as the core's own load (`CORE_IMPORTS`), then control
@@ -3841,6 +3843,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // What a host before this one left to copy goes up now, from the parts the account holds.
   void late.runArtifacts.restore().catch((error: Error) => hostWarn("artifacts", "the turns left to copy weren't read back", { error: errorMessage({ error }) }))
   declareConversationMethods(methods, {
+    toolRefusals,
     heldRedaction: () => variableValues.redaction(),
     // An Apex on another of the person's devices on its Fins here: held to this device's grant first.
     ...(deviceTrust && {

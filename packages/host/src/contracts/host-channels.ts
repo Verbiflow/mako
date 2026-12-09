@@ -625,6 +625,7 @@ export const HOST_CHANNELS = [
   "mako:threads",
   "mako:threads-act",
   "mako:threads-move",
+  "mako:tool-told",
   "mako:transcript-document",
   "mako:turn-wait",
   "mako:unopened-conversations",

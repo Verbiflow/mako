@@ -77,7 +77,8 @@ import { PlacedCheckouts } from "./placed-checkouts.js"
 import { cloneableRemote, PlaceCheckoutInputSchema, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
 import { PlaceReachInputSchema, type DeviceMoveCheck, type PlaceReach, type PlaceReachInput } from "../contracts/device-move-check.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
-import type { AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
+import type { AgentCaller, AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
+import type { ToolCallTold, ToolRefusals } from "../base/tool-refusals.js"
 import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
 import { continueOn as continuing, type ContinueOn } from "./continue-on.js"
 import { MacCapacity } from "./mac-capacity.js"
@@ -1033,6 +1034,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 }
 
 export interface ConversationMethodsDeps {
+  /** Where the `mako` command's refused calls are kept, beside those of the `mako` server (`mako:tool-told`). */
+  toolRefusals?: Pick<ToolRefusals, "heard">
   /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
   agentCallTrust?: AgentCallTrust
   /** The values this host holds or held, hidden in what an agent writes through Mako's tools (`redactHeld`). */
@@ -1099,6 +1102,13 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return conversations.snapshotBudget.preview()
   })
   declareAgentMethods(methods, () => conversations.agents, deps.agentCallTrust, (value) => redactHeld(value, deps.heldRedaction?.()))
+  // How a call of the `mako` command went, as it tells it after printing the answer: the harness is read from the
+  // caller's Session, so the call counts with that conversation's calls through the `mako` server.
+  methods.handle("mako:tool-told", (caller: AgentCaller, call: ToolCallTold) => {
+    const conversation = caller.kind === "agent" ? threads.store?.conversationsOf(caller.session).at(-1) : undefined
+    const harness = conversation === undefined ? undefined : live.session(conversation)?.harness
+    deps.toolRefusals?.heard({ door: call.door, tool: call.tool, ...(call.code !== undefined && { code: call.code }), ...(conversation !== undefined && { conversation }), ...(harness && { harness }) })
+  })
   declareApexMethods(methods, () => conversations.apexes, () => conversations.router, () => conversations.belonging)
   declareRoutingMethods(methods, { routes: () => conversations.automationRoutes, records: () => conversations.routing, router: () => conversations.router, apexes: () => conversations.apexes })
   methods.handle("mako:thread-continuation-resolve", (path: string) => continuation.resolve(path))

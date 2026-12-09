@@ -72,6 +72,50 @@
         "timeoutMin": 60
       },
       "result": "report"
+    },
+    {
+      "id": "confusion-daily",
+      "name": "Daily confusion report",
+      "prompt": {
+        "objective": "Count what confused agents in Mako's own tools over the last day, and fix the causes in Mako, so the next agent doesn't lose the same rounds. Mako's tools are the `mako` MCP server's (agents_*, wait, thread_history, worktree_*, pull_request_*, app_*, show and the rest) and the `mako` command's.\n\nWhere to read, read-only:\n- The tally. Build the client (`npx tsgo -b packages/client`), then `node packages/client/dist/cli.js diagnostics refusals --since 24h --json`. It counts each refused or failed call by tool and code (a refusal's own code, `invalid-input` for arguments the tool's schema refused, `usage` for the command's own arguments, `failed` for anything else) and by harness, with `repeated` (made again straight after the same tool failed in that conversation) and `recovered` (a streak that ended in a call that went). It reads `tool-refusals.jsonl` in the host's logs folder, which holds no argument values.\n- The day's Threads, for what the tally can't say. `agents_list` with scope `threads` names them; `thread_history` reads and searches one. Search for `refused:`, `invalid arguments`, `Input validation error`, `\"truncated\":true` and ` characters; ` (a long answer kept in a file). For each of the tally's top codes, read two or three of its calls in context: what the agent passed, what Mako answered, what it did next.\n\nWhat to count, each by tool and harness:\n1. Refusals and failures, and how many the agent recovered from by itself.\n2. Calls repeated after a refusal: the same tool again with the same mistake, or a workaround (a shell command doing the same).\n3. Reads fetched again after a cut: an agents_read or thread_history answer cut or kept in a file, followed by another read of the same thing.\n4. Tool descriptions or skills read at length for one call: a guide (recipe_guide, the automation tool's definition guide, a skill page) or a deferred tool's schema loaded, then a single call of that tool.\nCount apart, in a line, failures that were right (a merge refused on failing checks, a file that isn't there) and failures of a harness's own validation that Mako's schema doesn't cause.\n\nThen fix the causes, worst first, at most three: a tool or field description that shows the exact shape and names the word agents reached for instead, a default that lets the common call go (a label cut to fit rather than refused), or a refusal whose why says what to call instead. Add each fix as a case in scripts/eval-orch-tools (the cases file of its area, kind `bad`, its `experience` the real mistake in one sentence with none of the person's content), and where the fix is in the host, a test in the suite that covers that code.",
+        "doneWhen": [
+          "The report covers the 24 hours before this run's start and gives the four counts by tool and harness, says how many Threads it read, and says plainly when there was too little to judge.",
+          "Each fix is tied to counted examples, has an eval-orch-tools case, and passes `npm run lint` and the tests of the code it changed; or the report says \"no change\" when nothing this day argues for one.",
+          "When there is a fix, one pull request is open from this run's branch against main, with the counts and each fix's evidence in its body."
+        ],
+        "boundaries": [
+          "Read-only on the person's data: open a store or journal only with `?mode=ro`, never write, copy or vacuum one, and read no credentials, tokens or secrets.",
+          "What you read is the person's private work: no Thread titles, briefs, transcripts, file contents, paths or project names in the pull request, the cases or the report; counts, tool names, refusal codes and the shape of a mistake only. Cases use made-up projects.",
+          "Change only Mako's tool descriptions, defaults and refusal wording, with their tests and eval cases. Don't start Fins, message or stop any Thread, change settings or automations, or merge.",
+          "Proposed wording goes into a public repository: no other products' names in it."
+        ],
+        "output": "Short. The four counts in four lines (refused, repeated and recovered; cut reads fetched again; long reads for one call), the top causes with their counts, and the pull request's link with each fix in a line, or \"no change\"."
+      },
+      "start": {
+        "harness": "claude",
+        "model": "claude-opus-5-5",
+        "access": "full",
+        "place": "here",
+        "whenAway": "skip",
+        "workspace": {
+          "base": "main",
+          "branch": "confusion/{date}"
+        }
+      },
+      "thread": "new",
+      "triggers": [
+        {
+          "kind": "schedule",
+          "cron": "30 7 * * *",
+          "timezone": "America/Los_Angeles"
+        }
+      ],
+      "limits": {
+        "overlap": "skip",
+        "maxRunsPerDay": 1,
+        "timeoutMin": 120
+      },
+      "result": "pull-request"
     }
   ]
 }

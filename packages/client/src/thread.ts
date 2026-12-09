@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto"
 import { parseArgs } from "node:util"
 import type { AgentCaller } from "@mako/host/contracts/agents"
 import { SESSION_VARIABLE } from "@mako/host/contracts/agent-tools"
-import { AUTOMATION_TOOL, HARNESS_TOOL, SETTINGS_TOOL, THREAD_ACT_TOOL, THREAD_MOVE_TOOL, type AutomationActInput, type HarnessActInput, type SettingsInput, type ThreadActInput, type ThreadsMoveInput } from "@mako/host/contracts/thread-tools"
+import { AUTOMATION_TOOL, HARNESS_TOOL, SETTINGS_TOOL, THREAD_ACT_TOOL, THREAD_MOVE_TOOL, type AutomationActInput, type HarnessActInput, type SettingsInput, type ThreadActInput, type ThreadsMoveInput, type ThreadToolDefinition } from "@mako/host/contracts/thread-tools"
 import { ThreadMoveAnswerSchema, threadToolText } from "@mako/host/conversations/thread-move-tool"
 import { localHost } from "./transport.js"
+import { toldHost } from "./agents.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 export const THREAD_HELP = localWords(`  mako thread move cloud|back|device <name> [--conversation <id>] [--key <k>]
@@ -100,27 +101,36 @@ export function automationInput(argv: string[]): AutomationActInput {
 export async function settingsMain(argv: string[]): Promise<void> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
   if (values.help) return void process.stdout.write(`${THREAD_HELP}\n`)
-  const [tool, input] = positionals[0] === "harness" ? [HARNESS_TOOL, harnessInput(argv)] : positionals[0] === "automation" ? [AUTOMATION_TOOL, automationInput(argv)] : [SETTINGS_TOOL, settingsInput(argv)]
-  const transport = localHost(values.socket ? { socket: values.socket } : {})
-  try {
-    const result = ThreadMoveAnswerSchema.parse(await transport.call(tool.channel, [caller(), input]))
-    process.stdout.write(`${values.json ? JSON.stringify(result) : threadToolText(result)}\n`)
-    if (result.refused !== undefined) process.exitCode = 1
-  } finally {
-    transport.close()
-  }
+  const tool = positionals[0] === "harness" ? HARNESS_TOOL : positionals[0] === "automation" ? AUTOMATION_TOOL : SETTINGS_TOOL
+  await toolMain(values.socket, values.json, tool, () => tool === HARNESS_TOOL ? harnessInput(argv) : tool === AUTOMATION_TOOL ? automationInput(argv) : settingsInput(argv))
 }
 
 /** `mako thread`: the same host calls as the in-Thread `thread_move` and `thread`. A refusal exits 1. */
 export async function threadMain(argv: string[]): Promise<void> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
   if (values.help) return void process.stdout.write(`${THREAD_HELP}\n`)
-  const [tool, input] = positionals[1] === "move" ? [THREAD_MOVE_TOOL, threadMoveInput(argv)] : [THREAD_ACT_TOOL, threadActInput(argv)]
-  const transport = localHost(values.socket ? { socket: values.socket } : {})
+  const tool = positionals[1] === "move" ? THREAD_MOVE_TOOL : THREAD_ACT_TOOL
+  await toolMain(values.socket, values.json, tool, () => tool === THREAD_MOVE_TOOL ? threadMoveInput(argv) : threadActInput(argv))
+}
+
+/**
+ * One Thread tool's call from the command: its input from the arguments, the host's answer printed. A refusal exits
+ * 1; how it went, and arguments the command can't read, are told to the host (`toldHost`).
+ */
+async function toolMain(socket: string | undefined, json: boolean | undefined, tool: ThreadToolDefinition, input: () => object): Promise<void> {
+  const transport = localHost(socket ? { socket } : {})
   try {
-    const result = ThreadMoveAnswerSchema.parse(await transport.call(tool.channel, [caller(), input]))
-    process.stdout.write(`${values.json ? JSON.stringify(result) : threadToolText(result)}\n`)
+    let read: object
+    try {
+      read = input()
+    } catch (error) {
+      await toldHost(transport, "cli", tool.mcp.name, "usage")
+      throw error
+    }
+    const result = ThreadMoveAnswerSchema.parse(await transport.call(tool.channel, [caller(), read]))
+    process.stdout.write(`${json ? JSON.stringify(result) : threadToolText(result)}\n`)
     if (result.refused !== undefined) process.exitCode = 1
+    await toldHost(transport, "cli", tool.mcp.name, result.refused)
   } finally {
     transport.close()
   }

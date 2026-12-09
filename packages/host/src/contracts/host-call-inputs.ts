@@ -5174,6 +5174,15 @@ const inputs = {
         clientKey: z.string(),
       }),
     ]),
+  "mako:tool-told": () =>
+    z.tuple([
+      sharedInput1(),
+      z.object({
+        door: z.union([z.literal("mcp"), z.literal("cli")]),
+        tool: z.string(),
+        code: z.string().optional(),
+      }),
+    ]),
   "mako:transcript-document": () =>
     z.tuple([
       z.union([
@@ -5986,6 +5995,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:threads", "threads"],
   ["mako:threads-act", "conversations"],
   ["mako:threads-move", "conversations"],
+  ["mako:tool-told", "conversations"],
   ["mako:transcript-document", "conversations"],
   ["mako:turn-wait", "conversations"],
   ["mako:unopened-conversations", "conversations"],
