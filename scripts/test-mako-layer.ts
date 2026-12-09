@@ -13,6 +13,7 @@ import { primerEntries } from "@mako/host/harnesses/codex/primer-cadence"
 import { cursorLayer, type CursorLayerFragment } from "@mako/host/harnesses/cursor/layer"
 import { opencodeLayer } from "@mako/host/harnesses/opencode/layer"
 import { acpLayer } from "@mako/host/harnesses/acp-layer"
+import { sessionMeta } from "@mako/host/harnesses/acp"
 import { GROK_LAYER } from "@mako/host/harnesses/grok/layer"
 import { DEVIN_LAYER } from "@mako/host/harnesses/devin/layer"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
@@ -139,6 +140,12 @@ assert.equal(prompt.offered(offers), true, "1.5.16's initialize offers the appen
 assert.equal(prompt.offered({ loadSession: true }), false, "an agent that offers nothing gets the note")
 assert.equal(prompt.offered({ _meta: { antigravity: { systemPrompt: { append: false } } } }), false)
 same(prompt.meta("Mako's blocks"), { antigravity: { systemPrompt: { append: "Mako's blocks" } } }, "the append rides the session request's _meta")
+// agy 1.5.26 offers the servers a client hands it only by name, through `call_mcp_tool`, unless the session names them
+// eager: every server Mako hands it is named, and the request's `_meta` keeps the append beside them.
+const handed = ["mako", "mako-computer"].map((name) => ({ type: "http" as const, name, url: `http://127.0.0.1:1/${name}`, headers: [] }))
+same(sessionMeta(antigravityAcp, undefined, true, handed, prompt.meta("Mako's blocks")),
+  { antigravity: { eagerMcpServers: ["mako", "mako-computer"], systemPrompt: { append: "Mako's blocks" } } }, "every handed server is eager, beside the append")
+assert.equal(sessionMeta(antigravityAcp, undefined, true, []), undefined, "no server handed, nothing to name")
 assert.equal(antigravityAcp.layer.instructions.kind, "native")
 // Its hooks are a `hooks.json` of Mako's, in a folder each launch routing calls adds as a workspace.
 assert.equal(antigravityAcp.layer.hooks.kind, "native")

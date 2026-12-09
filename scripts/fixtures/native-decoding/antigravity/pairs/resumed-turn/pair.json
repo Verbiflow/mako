@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.25"
+    "version": "1.5.26"
   },
   "about": "Read notes.md and tell me the release day. Don't run commands. / (resumed) / Without reading anything, which day did notes.md name? Answer with just the day. A turn with a tool, the harness's process closed and the session resumed in a new one, then a turn that leans on the first. What the harness replays while it opens is history.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/dd03ef46-a9d4-4098-9862-09c4cdecfa68.db",
+      "path": ".gemini/mako-antigravity-key/conversations/5542cc96-6fc9-4735-856d-134d92a2dce7.db",
       "known": []
     }
   ],

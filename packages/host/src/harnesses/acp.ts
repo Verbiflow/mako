@@ -235,13 +235,41 @@ interface Live {
 
 /**
  * A session request's `_meta`: the source's own for the launch's settings, Mako's call hooks where the launch routes
- * calls, and Mako's blocks for the agent's system prompt where it takes them (`ProviderAcpSource.systemPrompt`).
+ * calls, what the agent is told of the MCP servers it's handed (`ProviderAcpSource.mcpServersMeta`), and Mako's blocks
+ * for the agent's system prompt where it takes them (`ProviderAcpSource.systemPrompt`). Parts that share an agent's
+ * namespace (agy's `antigravity`) are merged, so one never drops another's.
  */
-function sessionMeta(source: ProviderAcpSource, tuning: AcpTuning | undefined, routesCalls: boolean, prompt?: NewSessionRequest["_meta"]): NewSessionRequest["_meta"] {
-  const own = tuning ? source.sessionMetadata?.(tuning) : undefined
-  const hooks = routesCalls ? source.callHooks?.meta : undefined
-  return hooks || prompt ? { ...own, ...hooks, ...prompt } : own
+export function sessionMeta(
+  source: ProviderAcpSource,
+  tuning: AcpTuning | undefined,
+  routesCalls: boolean,
+  mcpServers: readonly McpServer[],
+  prompt?: NewSessionRequest["_meta"]
+): NewSessionRequest["_meta"] {
+  const parts = [
+    tuning ? source.sessionMetadata?.(tuning) : undefined,
+    routesCalls ? source.callHooks?.meta : undefined,
+    mcpServers.length ? source.mcpServersMeta?.(mcpServers.map((server) => server.name)) : undefined,
+    prompt,
+  ].filter((part) => part != null)
+  return parts.length ? parts.reduce<SessionMeta>((merged, part) => mergeMeta(merged, part), {}) : undefined
 }
+
+type SessionMeta = NonNullable<NewSessionRequest["_meta"]>
+
+/** `b` over `a`, object values merged key by key at every depth; any other value of `b` wins. */
+function mergeMeta(a: SessionMeta, b: SessionMeta): SessionMeta {
+  const merged: SessionMeta = { ...a }
+  for (const [key, value] of Object.entries(b)) {
+    const before = MetaObject.safeParse(merged[key]).data
+    const after = MetaObject.safeParse(value).data
+    merged[key] = before && after ? mergeMeta(before, after) : value
+  }
+  return merged
+}
+
+/** A `_meta` value that is an object of its own (an agent's namespace), not a list or a scalar. */
+const MetaObject = z.lazy(() => z.record(z.string(), z.unknown()))
 
 function newSessionRequest(
   cwd: string,
@@ -252,7 +280,7 @@ function newSessionRequest(
   prompt?: NewSessionRequest["_meta"]
 ): NewSessionRequest {
   const request: NewSessionRequest = { cwd, mcpServers }
-  const meta = sessionMeta(source, tuning, routesCalls, prompt)
+  const meta = sessionMeta(source, tuning, routesCalls, mcpServers, prompt)
   if (meta) request._meta = meta
   return request
 }
@@ -267,7 +295,7 @@ function loadSessionRequest(
   prompt?: NewSessionRequest["_meta"]
 ): LoadSessionRequest {
   const request: LoadSessionRequest = { sessionId, cwd, mcpServers }
-  const meta = sessionMeta(source, tuning, routesCalls, prompt)
+  const meta = sessionMeta(source, tuning, routesCalls, mcpServers, prompt)
   if (meta) request._meta = meta
   return request
 }

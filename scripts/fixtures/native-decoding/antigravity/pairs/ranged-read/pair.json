@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.25"
+    "version": "1.5.26"
   },
   "about": "Read only lines 10 to 20 of log.md with your file read tool, once, and tell me the last line you were shown. Don't run commands. A read of lines 10 to 20 of a long file, so a harness's own cut can be told from one the model asked for.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/3ac6dce9-9730-429f-a382-0c8eeaba0591.db",
+      "path": ".gemini/mako-antigravity-key/conversations/8d8176d3-bc33-494e-9035-55d44cfdb626.db",
       "known": []
     }
   ]

@@ -100,6 +100,12 @@ export const antigravityAcp: ProviderAcpSource = {
   planning: { via: "mode", mode: "plan", proposal: "A completed implementation_plan.md artifact that requests feedback.",
     feedback: { kind: "next-message", reason: "An ACP permission answer carries the selected option." } },
   nativeRouting: { kind: "per-call", via: "The PreToolUse command hook of Mako's `hooks.json` refuses `invoke_subagent`, `swarm` `add` and `run_workflow` (its subagents', workers' and workflow agents' too) with words naming `agents_start` and the same work as its calls, and `send_message` with words naming `agents_send`, read by the model as the call's error. On a launch with Mako's hooks (one routing calls).", verified: { version: "1.5.19", how: "test:native-routing-live (2026-12-03), against the scripted model in a scratch home and a scripted Gemini endpoint: on an ordinary Thread and an Apex each of `invoke_subagent`, a `swarm` `add` of two and a `run_workflow` of two agents was refused by the hook and the model read the agents_start message next, no child agent asked the model or was observed; with no Mako tools each ran and its children were observed" }, spawns: AGY_SPAWNS },
+  // agy 1.5.26 offers the tools of servers a client hands it over ACP only by name, reached through `call_mcp_tool`, unless
+  // the session names them eager: Mako's tools then reached its model without a description, and a tool Mako's
+  // `call_tool` reached sent its answer nowhere (`npx tsx scripts/probe-mako-tools-seen.ts antigravity`, 2026-12-08).
+  // Every server Mako hands it is named, so it offers them in full as 1.5.25 did, within the budget Mako fits them to
+  // (`layer.toolBudget`). Builds before 1.5.26 offered them so already and read no such field.
+  mcpServersMeta: (names) => ({ antigravity: { eagerMcpServers: [...names] } }),
   systemPrompt: {
     via: "`_meta.antigravity.systemPrompt.append` on `session/new` and `session/load`, where `initialize` offers it (`agentCapabilities._meta.antigravity.systemPrompt.append`, Antigravity 1.5.16); else Mako's note.",
     offered: (capabilities) => SystemPromptOffer.safeParse(capabilities).success,
@@ -107,7 +113,7 @@ export const antigravityAcp: ProviderAcpSource = {
   },
   layer: {
     instructions: { kind: "native", via: "system-append", how: "`_meta.antigravity.systemPrompt.append` on each session request, where the agent's `initialize` offers it; Mako's note otherwise", inUse: true, verified: { version: "1.5.16", how: "its `initialize` advertised `systemPrompt.append`, in a scratch home" } },
-    toolServing: { kind: "native", via: "http-mcp", how: "HTTP MCP servers on each ACP session request, the grant as a bearer header; agy names a server's tools `mcp_<server>_<tool>`", inUse: true, verified: { version: "1.5.22", how: "`npm run harness:layer`, 2026-12-02: its model was offered both servers' tools and its call reached Mako's server" } },
+    toolServing: { kind: "native", via: "http-mcp", how: "HTTP MCP servers on each ACP session request, the grant as a bearer header, each named in `_meta.antigravity.eagerMcpServers` so agy 1.5.26 and later offer their tools in full; agy names a server's tools `mcp_<server>_<tool>`", inUse: true, verified: { version: "1.5.26", how: "`npm run harness:layer` and `npx tsx scripts/probe-mako-tools-seen.ts antigravity`, 2026-12-08: its model was offered all 53 of Mako's tools with their descriptions and its call reached Mako's server; on 1.5.22, 2026-12-02, both servers' tools" } },
     environment: { kind: "native", via: "process-env", how: "the `agy acp` process's environment, which its per-session workers and their commands inherit", inUse: true },
     removal: { kind: "fallback", via: "words", loses: "Native tools stay available." },
     interception: { kind: "native", via: "pre-tool-hook", how: "the PreToolUse command hook of Mako's `hooks.json`, posting each shell, MCP and other writing call to Mako: a refusal is the call's error; a note goes to the model's next request through PostInvocation", inUse: true, verified: AGY_HOOKS_VERIFIED },

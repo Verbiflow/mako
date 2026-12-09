@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.25"
+    "version": "1.5.26"
   },
   "about": "Read notes.md, then tell me in one sentence what its second line says, citing the file and that line. An answer that cites a file and a line of it, which Devin 3000.10.23's model marks up for its client to link.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/082f129a-db8a-4d2c-9617-dc06c550f19b.db",
+      "path": ".gemini/mako-antigravity-key/conversations/ed53a0d8-2c92-4a13-8c70-61658b0b0298.db",
       "known": []
     }
   ]

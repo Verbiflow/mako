@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.25"
+    "version": "1.5.26"
   },
   "about": "Plan how to move the release to Monday. Read notes.md first; don't change any file. Propose the plan when it's ready. / Thanks. Without changing anything, tell me in one line what the plan's first step is. A plan-mode turn that reads a file and proposes a plan, approved where the harness asks, then a turn in the session's own mode.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/debfc336-5023-4ec5-8b75-a36b421d95e5.db",
+      "path": ".gemini/mako-antigravity-key/conversations/0ccd46b5-cc0d-4d06-a173-cf5ea4dfd11e.db",
       "known": []
     }
   ]

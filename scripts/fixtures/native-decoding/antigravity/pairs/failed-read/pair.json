@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.25"
+    "version": "1.5.26"
   },
   "about": "Read missing.md and tell me what it says. Don't look for it anywhere else. A read of a file that does not exist fails, and the answer says so.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/bfc00065-9d74-4e2b-9b0e-d010750c90ff.db",
+      "path": ".gemini/mako-antigravity-key/conversations/a48b98b8-b737-4ed8-bf28-45a67e223f35.db",
       "known": []
     }
   ]
