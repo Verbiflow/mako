@@ -5,8 +5,8 @@
 <h1 align="center">Mako</h1>
 
 <p align="center">
-  One desk for your coding agents.<br />
-  Claude Code, Codex, Cursor, Grok, Devin, OpenCode and Antigravity, side by side.
+  A single workspace to run all your coding agents.<br />
+  Claude Code, Codex, Cursor, Grok, Devin, OpenCode and Antigravity, on your Mac, in the cloud and on your phone.
 </p>
 
 <p align="center">
@@ -19,9 +19,21 @@
   <img src="docs/images/desk-dark.png" alt="Mako: the rail of Threads on the left, an Apex and its twelve Fins in the middle, its overview on the right" />
 </picture>
 
-## Every agent, one desk
+## Every agent in one place
 
-Each conversation is a Thread. Pick the agent, model, effort and account per Thread, and switch mid-conversation.
+<table align="center">
+  <tr>
+    <td align="center" width="100"><img src="docs/images/harnesses/claude.svg" width="40" height="40" alt="" /><br /><sub><b>Claude Code</b></sub></td>
+    <td align="center" width="100"><img src="docs/images/harnesses/codex.svg" width="40" height="40" alt="" /><br /><sub><b>Codex</b></sub></td>
+    <td align="center" width="100"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/harnesses/cursor-dark.svg" /><img src="docs/images/harnesses/cursor-light.svg" width="40" height="40" alt="" /></picture><br /><sub><b>Cursor</b></sub></td>
+    <td align="center" width="100"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/harnesses/grok-dark.svg" /><img src="docs/images/harnesses/grok-light.svg" width="40" height="40" alt="" /></picture><br /><sub><b>Grok</b></sub></td>
+    <td align="center" width="100"><img src="docs/images/harnesses/devin.svg" width="40" height="40" alt="" /><br /><sub><b>Devin</b></sub></td>
+    <td align="center" width="100"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/harnesses/opencode-dark.svg" /><img src="docs/images/harnesses/opencode-light.svg" width="40" height="40" alt="" /></picture><br /><sub><b>OpenCode</b></sub></td>
+    <td align="center" width="100"><img src="docs/images/harnesses/antigravity.svg" width="40" height="40" alt="" /><br /><sub><b>Antigravity</b></sub></td>
+  </tr>
+</table>
+
+Each conversation is a Thread. Pick the agent, model, effort and account for each Thread, and switch mid-conversation.
 Mako runs the agent CLIs you already have, signed in with your own accounts. It also lists the sessions you started
 in a terminal, so you can pick them up here.
 
@@ -29,21 +41,33 @@ in a terminal, so you can pick them up here.
 
 ## Agents that run agents
 
-Make a Thread an Apex and give it an area of work. It starts Fins, each a Thread of its own, on whichever agents suit
-the job, follows their work, and brings you only what needs you: a command to approve, a question to answer.
+Make a Thread an Apex and give it an area of work. It starts Fins, each a Thread of its own, on whichever agent and
+model suit the job: Claude on one, Codex on the next, in parallel, each on its own branch and worktree. It follows
+their work and brings you only what needs you: a command to approve, a question to answer, a pull request to merge.
 
 <p align="center"><img src="docs/images/fins.gif" width="720" alt="Approving a Fin's command and answering another Fin's question from the Apex" /></p>
 
-## Run it anywhere
+## Cloud and remote
 
-Move a Thread to the cloud, another Mac or your own Linux machine in the middle of the work, and bring it back. The
-worktree and every agent's session go with it. Sign in and the same Threads are on your phone.
+Start a Thread on Mako Cloud, another Mac or your own Linux machine, or move one there in the middle of the work and
+bring it back. The worktree and every agent's session go with it, and cloud Threads keep going while your Mac sleeps.
+Sign in and the same Threads are on your phone and in any browser.
 
 <p align="center">
   <img src="docs/images/move.gif" height="420" alt="Moving a Thread from this Mac to the cloud" />
   &nbsp;
   <img src="docs/images/phone.png" height="420" alt="The same Threads on a phone" />
 </p>
+
+## Usage across every agent
+
+See how much of each account's limit is left, for every agent, in one place, and what each model costs at API prices,
+day by day. Add several accounts to an agent; when one runs out, switching to the next is one click.
+
+## Share a Thread
+
+Share a Thread as a live, read-only link: anyone with the link, or only the people you add. They watch it update as
+the agent works, with keys and home-folder paths hidden. Stop sharing and anyone watching is cut off at once.
 
 ## Your look
 
@@ -53,10 +77,11 @@ Pick a look, in light or dark. Ask an agent and it makes you a new one.
 
 ## Also
 
-- Changes, diffs, commits and pull requests beside the conversation.
+- Changes, diffs, commits and pull requests beside the conversation, with CI checks and reviews.
 - Rewind to any prompt, files included.
 - Agents can use your browser and your Mac's apps.
 - Automations: saved prompts that run as Threads on a schedule, on a commit or by hand.
+- Each Thread runs its app on its own ports, so parallel agents don't collide.
 - A terminal dock whose shells survive restarts.
 
 ## Install
