@@ -258,6 +258,8 @@ export const STEPS = [
   [32, "npm run test:agents-cli"],
   [7, "npm run test:thread-move-tool"],
   [12, "npm run test:thread-act-tool"],
+  // A palette validated and checked for contrast, Mako's own written as index.css has it, and an agent's appearance_set landing in the person's preference.
+  [1, "npm run test:appearance"],
   [32, "npm run test:orch-update"],
   [94, "npm run test:fins-placed"],
   // The npm suites that need no window, which ran on the macOS shards before (`ci-suites.mjs` keeps the rest).

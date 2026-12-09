@@ -99,7 +99,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
+import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessCheck, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
@@ -140,6 +140,8 @@ const CommandExitSchema = z.lazy(() => z.object({ code: z.number().int(), stdout
 const CommandKilledSchema = z.lazy(() => z.object({ killed: z.literal(true) }).loose())
 /** A proof's Apex call's answer, as the device it reached gave it (`mako:device-trust-proof-call`). */
 const ProofAnswer = z.json()
+/** A host call's answer as Settings' own calls give it: any JSON, or none. */
+const HostAnswerSchema = z.lazy(() => z.json().optional())
 /** A return another device answered (`ThreadReturnOutcome`), read only as far as its kind and why. */
 const RelayedReturnSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("back") }).loose(),
@@ -309,6 +311,7 @@ interface LateParts {
   threadMoves?: ThreadMoveTool
   threadActs?: ThreadActTool
   settingsTool?: SettingsTool
+  appearanceTool?: AppearanceTool
   harnessTool?: HarnessTool
   machineSetups?: MachineSetups
   deviceSlots?: DeviceSlots
@@ -2460,6 +2463,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     harnesses: () => providerHost.profiles.list().map((loader) => loader.provider),
     gate: late.agentAsks,
   })
+  // An agent's `appearance_get` and `appearance_set`: the person's palette, through the preference Settings writes.
+  late.appearanceTool = new AppearanceTool({
+    conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
+    titleOf: (id) => live.listedOne(id)?.threadTitle,
+    invoke: async (channel, args) => HostAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))),
+    readOnly: config.machineAgentFd !== undefined,
+  })
   late.harnessTool = new HarnessTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     tier: (id) => sessionAccessTier(live.session(id)),
@@ -3286,10 +3296,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       filled: () => ({ cwd: live.session(conversationId())?.cwd }),
     }, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation)),
     // Always as the Thread's agent: a conversation without a Session is refused, never taken for the person.
-    (server, conversationId) => registerThreadTools(server, {
+    (server, conversationId, conversation) => registerThreadTools(server, {
       invoke: async (channel, args) => ThreadMoveAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))),
       caller: () => ({ kind: "agent", session: threads.store?.journalPlacement(conversationId())?.session ?? "" }),
-    }),
+    }, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation)),
     (server, conversationId) => simulatorTools.register(server, {
       invoke: async (channel, args) => decodeRuntimeValue(await methods.invoke(channel, args)),
       caller: () => {
@@ -3916,6 +3926,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareThreadMoveMethods(methods, () => late.threadMoves)
   declareThreadActMethods(methods, () => late.threadActs)
   declareSettingsMethods(methods, () => late.settingsTool)
+  declareAppearanceMethods(methods, () => late.appearanceTool)
   declareHarnessToolMethods(methods, () => late.harnessTool)
   declareMachineToolMethods(methods, () => late.machineTool)
   declareMachineSetupMethods(methods, () => late.machineSetups)

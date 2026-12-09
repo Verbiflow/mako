@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit"
 import "@xterm/xterm/css/xterm.css"
 import { Shimmer } from "@/components/ui/shimmer"
 import { terminalTheme } from "@/lib/terminal-theme"
+import { THEME_PAINTED } from "@/state/appearance"
 import {
   TERMINAL_LINE_HEIGHT,
   TERMINAL_MINIMUM_CONTRAST,
@@ -65,7 +66,6 @@ export function AppOutputView({ cwd, outputKey }: { cwd: string; outputKey: AppO
   const host = useRef<HTMLDivElement>(null)
   const fontSize = usePrefs((prefs) => prefs.terminalFontSize)
   const fontFamily = usePrefs((prefs) => prefs.terminalFontFamily)
-  const theme = usePrefs((prefs) => prefs.theme)
   const view = useThreadApp((state) => state.byCwd[cwd])
   // The selected output's controls stay current even if its pane's strip is offscreen.
   useEffect(() => threadAppDriver()?.watch?.(cwd), [cwd])
@@ -107,13 +107,19 @@ export function AppOutputView({ cwd, outputKey }: { cwd: string; outputKey: AppO
     })
     resize.observe(element)
     fit.fit()
+    // A change of look recolours this terminal in place, never building it again (Auto's flip of light and dark too).
+    const recolour = () => {
+      terminal.options.theme = terminalTheme(getComputedStyle(element))
+    }
+    document.addEventListener(THEME_PAINTED, recolour)
     return () => {
+      document.removeEventListener(THEME_PAINTED, recolour)
       unsubscribe()
       resize.disconnect()
       stopWebgl()
       terminal.dispose()
     }
-  }, [cwd, outputKey, fontSize, fontFamily, theme])
+  }, [cwd, outputKey, fontSize, fontFamily])
 
   return (
     <div data-app-output-view={outputKey} className="flex min-h-0 min-w-0 flex-1 flex-col">

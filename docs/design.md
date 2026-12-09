@@ -1,7 +1,9 @@
 # Mako's design system
 
 One brand, one set of primitives. Everything on screen is built from what's below; a new surface uses these rather
-than its own. `src/index.css` holds the tokens and nothing else does. `npm run lint` enforces what a rule can check
+than its own. `src/index.css` holds the tokens and nothing else does, but for the person's palette: Mako's own is
+`index.css` as it stands, and each other one (`contracts/appearance.ts`) re-sets the planes, inks, lines and sea from
+five seeds at the same lightness, never the status, syntax, ANSI or diff hues. `npm run lint` enforces what a rule can check
 (eslint for classes, `scripts/check-design-tokens.mjs` for stylesheets); the rest is review.
 
 ## Tone

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { z } from "zod"
-import { followPage, measuredNothing, PAGE_HEIGHT_MESSAGE, PAGE_MIN_HEIGHT, type PageFollowing } from "@mako/host/contracts/page-frame"
+import { followPage, measuredNothing, PAGE_HEIGHT_MESSAGE, PAGE_MIN_HEIGHT, PAGE_THEME_ASK, PAGE_THEME_MESSAGE, type PageFollowing } from "@mako/host/contracts/page-frame"
+import { pageThemeTokens, THEME_PAINTED } from "@/state/appearance"
 import { useVisible } from "@/components/transcript/use-visible"
 import { pageFrameUrl } from "@mako/host/contracts/page-url"
 
@@ -8,6 +9,8 @@ import { pageFrameUrl } from "@mako/host/contracts/page-url"
 export const HTML_FRAME_INLINE_MAX = 960
 /** The frame's height before the page reports its own. */
 const HTML_FRAME_INITIAL = 360
+
+const ThemeAsk = z.object({ type: z.literal(PAGE_THEME_ASK) })
 
 const HeightMessage = z.object({
   type: z.literal(PAGE_HEIGHT_MESSAGE),
@@ -66,8 +69,12 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
   // placeholder's 404 px and no "Show all" (test-page-fit-ui, CI, 2026-12-04).
   useLayoutEffect(() => {
     if (!visible) return
+    // The person's theme, as the page asks for it and again on every change of look, live (`PAGE_THEME_SCRIPT`).
+    const theme = () => frame.current?.contentWindow?.postMessage({ type: PAGE_THEME_MESSAGE, tokens: pageThemeTokens() }, "*")
+    document.addEventListener(THEME_PAINTED, theme)
     const listener = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow) return
+      if (ThemeAsk.safeParse(event.data).success) return theme()
       const message = HeightMessage.safeParse(event.data)
       // A report from a page not laid out yet would shrink the frame to its minimum, and a page that follows its
       // viewport then chases the frame from there (`measuredNothing`).
@@ -81,7 +88,10 @@ export function HtmlFrame({ url, name, expanded = false, fill = false, max = HTM
       heard.current?.({ height: reported, drawn: message.data.drawn ?? true, settled: message.data.settled ?? true, fills })
     }
     window.addEventListener("message", listener)
-    return () => window.removeEventListener("message", listener)
+    return () => {
+      window.removeEventListener("message", listener)
+      document.removeEventListener(THEME_PAINTED, theme)
+    }
   }, [visible])
   const fitted = Math.max(PAGE_MIN_HEIGHT, Math.min(height ?? initial, max))
   return (

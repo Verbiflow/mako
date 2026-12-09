@@ -93,6 +93,19 @@ export function setWindowCovered(next: boolean | null): void {
   attended = true
   attention()
   updateAll()
+  for (const listener of coverListeners) listener()
+}
+
+const coverListeners = new Set<() => void>()
+
+/** Whether other windows wholly cover this one as last said, and each change: for motion that keeps its own gate (`OceanScene`). */
+export function windowCovered(): boolean {
+  return covered === true
+}
+
+export function onWindowCovered(listener: () => void): () => void {
+  coverListeners.add(listener)
+  return () => coverListeners.delete(listener)
 }
 
 /** How long an unattended window keeps moving, counted from now: a check's stand-in for two minutes of nobody. */

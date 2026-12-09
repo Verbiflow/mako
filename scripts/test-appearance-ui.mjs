@@ -1,0 +1,119 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { manualDevUpdates } from "../electron/dev-updates.mjs"
+import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
+import { atSize, capturedPage, navigate, press, withMotion } from "./lib/test-window.mjs"
+import { testScratch } from "./lib/test-scratch.mjs"
+
+/**
+ * A palette chosen in one window is worn by every window at once: two desk windows on the mock desk (whose mock
+ * windows announce a preference to each other, as the host announces it to every window), Settings › Appearance in
+ * the first, a press on a palette's tile, and the root's tokens change in both. Pointing at a tile shows it in its own
+ * window only, and leaving puts the choice back. Screenshots of the picker, dark and light, go to `MAKO_UI_SHOTS`
+ * (else the printed scratch folder).
+ */
+
+if (process.versions.electron) {
+  void checkWindows().catch(async (error) => {
+    console.error(error)
+    const { app } = await import("electron")
+    app.exit(1)
+  })
+} else {
+  const { createServer } = await import("vite")
+  const root = testScratch("mako-appearance-ui-")
+  const server = await createServer({
+    cacheDir: join(root, "cache"),
+    define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
+    plugins: [manualDevUpdates()],
+    server: { host: "127.0.0.1", port: 0 },
+  })
+  await server.listen()
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-appearance-check", main: fileURLToPath(import.meta.url) }))
+  const env = { ...process.env, MAKO_UI_TEST_ROOT: root, MAKO_UI_TEST_URL: server.resolvedUrls.local[0] }
+  delete env.ELECTRON_RUN_AS_NODE
+  try {
+    const child = spawn(resolve("node_modules/.bin/electron"), [root], { stdio: "inherit", env })
+    process.exitCode = await new Promise((resolveExit, reject) => {
+      child.once("error", reject)
+      child.once("exit", (code, signal) => resolveExit(electronExit("The appearance UI check", code, signal)))
+    })
+  } finally {
+    await server.close()
+  }
+}
+
+async function checkWindows() {
+  const { app, BrowserWindow } = await import("electron")
+  const root = process.env.MAKO_UI_TEST_ROOT
+  const base = process.env.MAKO_UI_TEST_URL
+  const shots = process.env.MAKO_UI_SHOTS ?? join(root, "shots")
+  await mkdir(shots, { recursive: true })
+  console.log(`Screenshots: ${shots}`)
+  app.setPath("userData", join(root, "profile"))
+  withMotion(app)
+  await app.whenReady()
+  const make = () => atSize(new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } }), 1280, 860)
+  const [first, second] = [make(), make()]
+  const guard = guardElectronCheck({ app, page: first.webContents, name: "The appearance UI check", ms: 180_000 })
+  const evaluate = (window, code) => window.webContents.executeJavaScript(code)
+  const until = async (window, code, label) => {
+    guard.at(label)
+    const deadline = Date.now() + 10_000
+    while (!(await evaluate(window, code))) {
+      if (Date.now() > deadline) throw new Error(`UI condition timed out: ${label}`)
+      await new Promise((done) => setTimeout(done, 30))
+    }
+  }
+  const shell = (window) => evaluate(window, "getComputedStyle(document.documentElement).getPropertyValue('--shell').trim()")
+  const capture = async (window, name) => {
+    await evaluate(window, "document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))")
+    await writeFile(join(shots, name), (await capturedPage(first.webContents)).toPNG())
+  }
+
+  for (const window of [first, second]) {
+    await navigate(window, `${base}?mock&plugins=none`)
+    await until(window, "document.querySelector('[data-rail-threads-heading]') !== null", "the rail draws")
+  }
+  first.webContents.debugger.attach("1.3")
+  await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ theme: 'dark' }), true))")
+  const mako = await shell(first)
+  assert.equal(await shell(second), mako, "both start on Mako's own palette")
+  assert.equal(await evaluate(first, "document.getElementById('mako-theme')?.textContent ?? ''"), "", "which puts no stylesheet on the page")
+
+  await evaluate(first, "window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'appearance#palette' })), true")
+  await until(first, "document.querySelector('[data-look-option=\"Abyss\"]') !== null", "the palette picker draws")
+
+  // Pointed at: shown in its own window only, and put back once the pointer leaves.
+  await first.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...(await evaluate(first, "(() => { const box = document.querySelector('[data-look-option=\"Kelp\"]').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + 10 } })()")) })
+  await until(first, `getComputedStyle(document.documentElement).getPropertyValue('--shell').trim() !== ${JSON.stringify(mako)}`, "a preview on the pointer")
+  assert.equal(await shell(second), mako, "a preview is the window's own")
+  await first.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 })
+  await until(first, `getComputedStyle(document.documentElement).getPropertyValue('--shell').trim() === ${JSON.stringify(mako)}`, "the preview ends")
+  console.log("PASS: pointing at a palette shows it in its own window, and leaving puts the choice back")
+
+  await press(first.webContents, '[data-look-option="Abyss"]')
+  await until(first, "document.querySelector('[data-look-option=\"Abyss\"]')?.getAttribute('aria-selected') === 'true'", "Abyss is chosen")
+  const abyss = await shell(first)
+  assert.notEqual(abyss, mako, "the first window wears Abyss")
+  await until(second, `getComputedStyle(document.documentElement).getPropertyValue('--shell').trim() === ${JSON.stringify(abyss)}`, "the second window wears it too")
+  console.log(`PASS: Abyss chosen in one window is worn in both (--shell ${mako} → ${abyss})`)
+  // What a page the agent shows wears (`PAGE_THEME_TOKENS`): the palette's own values, every one of them.
+  const tokens = await evaluate(second, "import('/src/state/appearance.ts').then(({ pageThemeTokens }) => pageThemeTokens())")
+  assert.equal(tokens["--mako-bg"], abyss, "a shown page's background is the palette's")
+  assert.deepEqual(Object.entries(tokens).filter(([, value]) => !value).map(([name]) => name), [], "every token a page reads has a value")
+  await capture(first, "appearance-dark.png")
+  await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ theme: 'light' }), true))")
+  await until(first, "document.documentElement.classList.contains('light') && [...document.querySelectorAll('[role=dialog] button[aria-pressed=true]')].some((button) => button.textContent === 'Light')", "the light mode")
+  await capture(first, "appearance-light.png")
+
+  // Back to Mako's own: the stylesheet goes from both.
+  await press(first.webContents, '[data-look-option="Mako"]')
+  await until(second, "(document.getElementById('mako-theme')?.textContent ?? '') === ''", "Mako's own again in the second window")
+  console.log("PASS: Mako's own palette takes the stylesheet away in both windows")
+  guard.done()
+  app.exit(0)
+}

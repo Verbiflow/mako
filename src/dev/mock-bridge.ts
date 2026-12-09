@@ -1183,6 +1183,13 @@ export function installMockBridge() {
   let planBuilds: PlanBuilds = {}
   let accessChoices: AccessChoices = {}
   let preferenceValues: PreferenceValues = {}
+  // Every mock window of this page is one host's: a preference set in one is announced in each, as the host announces it.
+  // A page's alone: in Node (the tests that load this mock) an open channel would hold the process up.
+  const preferenceWindows = "document" in globalThis ? new BroadcastChannel("mako.mock.preferences") : undefined
+  preferenceWindows?.addEventListener("message", (event: MessageEvent<PreferenceValues>) => {
+    preferenceValues = event.data
+    emit({ type: "preferences", values: preferenceValues })
+  })
   // Codex's Fins chosen in Settings › Models; the rest as the person uses each harness.
   let finChoices: FinChoicesReading = {
     chosen: { codex: { model: "gpt-6.1-sol", options: { effort: "high", fast: true } } },
@@ -1438,6 +1445,7 @@ export function installMockBridge() {
       // The account holds its default plan's daily spend to the ceiling, as the gateway does at the next start.
       if (name === "cloud.dailySpendCents" && finChoices.cloud) finChoices = { ...finChoices, cloud: { ...finChoices.cloud, dailySpendCents: readPreference("cloud.dailySpendCents", value) ?? CLOUD_SPEND_DEFAULT_CENTS } }
       emit({ type: "preferences", values: preferenceValues })
+      preferenceWindows?.postMessage(preferenceValues)
       return preferenceValues
     },
     offerPreference: async (name, value) => {

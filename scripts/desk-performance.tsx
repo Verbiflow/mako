@@ -17,13 +17,14 @@ async function start() {
   }
   performance.mark("perf:mock-ready")
   Reflect.set(window, "__deskPerf", async () => {
-    const [{ acpStore }, { applyLiveBatch }, { stage }, { codeHighlights }] = await Promise.all([
+    const [{ acpStore }, { applyLiveBatch }, { stage }, { codeHighlights }, { prefsStore }] = await Promise.all([
       import("../src/state/acp-state.ts"),
       import("../src/state/live-recovery.ts"),
       import("../src/state/stage.ts"),
       import("../src/lib/highlight-client.ts"),
+      import("../src/state/prefs.ts"),
     ])
-    return { acpStore, applyLiveBatch, stage, codeHighlights }
+    return { acpStore, applyLiveBatch, stage, codeHighlights, prefsStore }
   })
   await import("../src/main.tsx")
 }

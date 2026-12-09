@@ -1,4 +1,4 @@
-import { PAGE_FIT_SCRIPT } from "../contracts/page-frame.js"
+import { PAGE_FIT_SCRIPT, PAGE_THEME_SCRIPT } from "../contracts/page-frame.js"
 
 /**
  * What a served file may do once a renderer loads it, by its type, as the
@@ -37,7 +37,7 @@ export const INERT_POLICY = "sandbox; default-src 'none'"
 
 
 /**
- * The page with its height reporter as the first thing it runs. Spliced in
+ * The page with its height reporter and the person's theme (`PAGE_THEME_SCRIPT`) as the first things it runs. Spliced in
  * by byte offset, never decoded, so a page in any ASCII-compatible encoding
  * keeps its bytes and its own charset declaration.
  */
@@ -46,5 +46,5 @@ export function fitPage(page: Buffer): Buffer {
   const head = /<head(?:\s[^>]*)?>/i.exec(text)
   const doctype = /^\s*<!doctype[^>]*>/i.exec(text)
   const at = head ? head.index + head[0].length : doctype ? doctype[0].length : 0
-  return Buffer.concat([page.subarray(0, at), Buffer.from(PAGE_FIT_SCRIPT), page.subarray(at)])
+  return Buffer.concat([page.subarray(0, at), Buffer.from(PAGE_THEME_SCRIPT + PAGE_FIT_SCRIPT), page.subarray(at)])
 }
