@@ -344,8 +344,8 @@ export async function releaseLeftPage(contents) {
 const CPU_THROTTLE = Number(process.env.MAKO_UI_CPU_THROTTLE ?? 0)
 
 /**
- * How many times slower the pages run than unslowed (1 when they aren't): for a check that budgets the page's own work
- * in its CPU time, which slowing multiplies, as phone-open-ui's does.
+ * How many times slower the pages run than unslowed (1 when they aren't): for a check whose wait or budget slowing
+ * stretches, as phone-open-ui's owner's answer.
  */
 export const PAGE_SLOWDOWN = CPU_THROTTLE > 1 ? CPU_THROTTLE : 1
 

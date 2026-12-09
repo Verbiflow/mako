@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate, press } from "./lib/test-window.mjs"
+import { capturedPage, navigate, press, pressPoint } from "./lib/test-window.mjs"
 
 // A limit on the production components and the mock bridge's Apex scene as an account ran out (`?mock&app=apex&fins=limit`),
 // on the desk, the phone and the laptop's browser. Under continue it is one line of the transcript and nothing asks the
@@ -117,10 +117,17 @@ async function check() {
   }
   /** A person's press on the first `selector` whose text matches `text` (`press` in `lib/test-window.mjs`). */
   const click = (selector, text) => press(page, selector, { text })
-  /** The composer's stacked notices opened, when they're stacked, to reach the row under the front one. */
-  const MORE = "[data-composer-notices] [data-notice-place=front] button"
+  /**
+   * The composer's stacked notices opened, when they're stacked, to reach the row under the front one, as a person with
+   * a mouse opens them: the pointer on the stack opens it, and its "N more" goes as it does, so a press aimed at that
+   * button lands on the front notice's words instead (CI, 2026-12-08). "N more" is for a finger or the keyboard.
+   */
+  const FRONT = "[data-composer-notices] [data-notice-place=front]"
   const openMore = async () => {
-    if (await evaluate(`[...document.querySelectorAll('${MORE}')].some((button) => button.innerText.trim().endsWith(' more'))`)) await click(MORE, / more$/)
+    if (!(await evaluate(`[...document.querySelectorAll('${FRONT} button')].some((button) => button.innerText.trim().endsWith(' more'))`))) return
+    const at = await pressPoint(page, FRONT)
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })
+    await until("Boolean(document.querySelector('[data-composer-notices][data-expanded]'))", "the stack opened under the pointer")
   }
   const MOVED = "Continued on "
   const OUT = "Out of accounts until Sun 12:00 AM PST: Cursor and Claude Code (work)"

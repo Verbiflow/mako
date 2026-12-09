@@ -214,8 +214,11 @@ async function checkOpen() {
       assert.ok(opened.askedFrame <= 10, `${said}; its owner was asked only at frame ${opened.askedFrame}`)
       assert.ok(opened.afterAnswer !== undefined && opened.afterAnswer <= 2, `${said}, ${opened.afterAnswer} frames after its owner answered (frame ${opened.answeredFrame}) and its transcript mounted (frame ${opened.mountedFrame})`)
     }
-    const budget = (held ? 400 : 700) * PAGE_SLOWDOWN
-    assert.ok(opened.workMs <= budget, `${said}, at most ${budget}`)
+    // Slowed (the smoke set's `suites-slow`), what's judged is the order of frames above: a first open's work there
+    // took 4,055 ms on a runner against 2,800 for four times 700 (CI, 2026-12-08): slowed, a page's work doesn't scale
+    // by the factor. Its budget is held unslowed, in every shard that runs the whole suite.
+    const budget = held ? 400 : 700
+    if (PAGE_SLOWDOWN === 1) assert.ok(opened.workMs <= budget, `${said}, at most ${budget}`)
   }
 
   await window.loadURL("about:blank")
@@ -231,7 +234,9 @@ async function checkOpen() {
         await evaluate("document.fonts.ready.then(() => true)")
         const said = []
         for (const [label, held] of [["first", false], ["again", true], ["after letting it go", false], ["once more", true]]) {
-          if (label === "after letting it go") await evaluate("window.openCheck.forget(), true")
+          // Let go once the read the last open asked of its owner is answered: while one is out, nothing is let go
+          // (`unloadLive`), and slowed, the answer outlasts that open (`suites-slow`, 2026-12-08).
+          if (label === "after letting it go") await until("window.openCheck.forget()", `${where}: the transcript let go`)
           const opened = await open(`${where}, ${label}`)
           judge(`${where}, ${label}`, opened, held)
           assert.ok(opened.moved < 0.5, `${where}, ${label}: once painted, a turn on screen moved ${opened.moved.toFixed(1)} px, ${opened.movedAt} ms after`)
