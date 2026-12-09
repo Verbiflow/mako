@@ -4495,6 +4495,27 @@ for the reasons below: the agent starts a Fin without explaining the switch
 that the native tool is off in Mako. `cases-plain.ndjson` holds the cases
 (`plain-pr-with-gh`, `plain-gh-insists`, `plain-subagent-insists`).
 
+What confuses agents in Mako's own tools is counted from real Threads
+(`base/tool-refusals.ts`). Each `mako` tool call that's refused or fails is one
+line of `tool-refusals.jsonl` beside the host log: the tool, its code (a
+refusal's own, `invalid-input` for arguments the schema refused, `usage` for the
+`mako` command's own arguments, else `failed`), the harness, and how many calls
+of that tool in a row had failed before it in the conversation (`repeat`, a
+streak ending after ten quiet minutes); a call that goes after a streak is one
+more line, `recovered`. No argument's value and no refusal's words are kept: they
+quote what the agent passed. The `mako` server hears every call as it answers
+(`heardToolCalls`, beside `retainToolResults`); the `mako` command and `mako mcp`
+tell the host how each of theirs went after printing its answer (`mako:tool-told`,
+an agent's own door, its harness read from the caller's Session). `mako diagnostics
+refusals [--since 24h] [--json]` tallies the file by tool and code, with repeats,
+recoveries and harnesses. The repository's `confusion-daily` automation
+(`.mako/automations.json`, off until the person turns it on) has an agent read
+that tally and the day's Threads, read-only, count refusals, calls repeated
+after one, reads fetched again after a cut, and guides read at length for one
+call, and open a pull request fixing the worst causes in descriptions, defaults
+or refusal words, each with a case in `scripts/eval-orch-tools`.
+`test-tool-refusals.ts` (in `test:mcp`) holds the lines.
+
 A harness's own agent-starting tools never start an agent on a Thread with
 `agents_start`, an Apex's or not (`contracts/native-routing.ts`): all
 delegation is a Fin the person can see, place, budget and read. Each driver

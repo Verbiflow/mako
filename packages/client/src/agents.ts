@@ -7,6 +7,7 @@ import { heavy } from "@mako/host/base/heavy-packages"
 import type { AgentCaller } from "@mako/host/contracts/agents"
 import { AGENT_TOOLS, ORCHESTRATION_INSTRUCTIONS, SESSION_VARIABLE, WAIT_LIMIT_MS, type AgentToolDefinition } from "@mako/host/contracts/agent-tools"
 import { AgentAnswerSchema, agentToolText, registerAgentTools, type AgentToolDoor } from "@mako/host/conversations/agent-tools"
+import { heardToolCalls, type ToolCallTold, type ToolDoor } from "@mako/host/base/tool-refusals"
 import { registerThreadTools, ThreadMoveAnswerSchema } from "@mako/host/conversations/thread-move-tool"
 import { z } from "zod"
 import { localHost, type HostTransport } from "./transport.js"
@@ -41,6 +42,15 @@ const BriefSchema = z.object({ objective: z.string(), doneWhen: z.array(z.string
 function caller(): AgentCaller {
   const session = process.env[SESSION_VARIABLE]
   return session ? { kind: "agent", session } : { kind: "person" }
+}
+
+/**
+ * Tells the host how a call of the `mako` command went, the tool and why it failed only (`mako:tool-told`), so it counts
+ * with the `mako` server's (`ToolRefusals`). Its own failure goes unsaid: it's a count, never the call's answer.
+ */
+export async function toldHost(transport: HostTransport, door: ToolDoor, tool: string, code: string | undefined): Promise<void> {
+  const call: ToolCallTold = { door, tool, ...(code !== undefined && { code }) }
+  await transport.call("mako:tool-told", [caller(), call]).catch(() => undefined)
 }
 
 function door(transport: HostTransport, cwd: string): AgentToolDoor {
@@ -215,11 +225,19 @@ export async function agentsMain(argv: string[]): Promise<void> {
   const cwd = parsed.values.cwd ?? process.cwd()
   try {
     if (command === "mcp") return await serveAgentsMcp(transport, cwd)
-    if (!verb) throw new Error("agents needs a command: start, move, list, read, report, settle, wait, send, stop or link")
-    const call = await input(verb, { ...parsed, positionals: rest }, cwd)
+    const named = AGENT_TOOLS.find((definition) => definition.verb === verb)?.mcp.name ?? "agents"
+    let call: Awaited<ReturnType<typeof input>>
+    try {
+      if (!verb) throw new Error("agents needs a command: start, move, list, read, report, settle, wait, send, stop or link")
+      call = await input(verb, { ...parsed, positionals: rest }, cwd)
+    } catch (error) {
+      await toldHost(transport, "cli", named, "usage")
+      throw error
+    }
     const result = await door(transport, cwd).invoke(call.tool.channel, [caller(), call.input])
     process.stdout.write(`${parsed.values.json ? JSON.stringify(result) : agentToolText(result, call.tool.mcp.name)}\n`)
     if (result.refused !== undefined) process.exitCode = 1
+    await toldHost(transport, "cli", named, result.refused)
   } finally {
     transport.close()
   }
@@ -229,6 +247,7 @@ export async function agentsMain(argv: string[]): Promise<void> {
 async function serveAgentsMcp(transport: HostTransport, cwd: string): Promise<void> {
   const { McpServer, StdioServerTransport } = await heavy.mcpStdio.load("mako mcp")
   const server = new McpServer({ name: "mako", version: "1.0.0" }, { instructions: ORCHESTRATION_INSTRUCTIONS })
+  heardToolCalls(server, (tool, code) => void toldHost(transport, "mcp", tool, code))
   registerAgentTools(server, door(transport, cwd))
   registerThreadTools(server, { invoke: async (channel, args) => ThreadMoveAnswerSchema.parse(await transport.call(channel, args)), caller })
   const ended = new Promise<void>((resolve) => process.stdin.once("end", resolve))

@@ -23,6 +23,7 @@ import { GROK_VERSIONS } from "@mako/host/harnesses/grok/versions"
 import { invokeRuntime, probeRuntime } from "@mako/host/transport/connection"
 import { runtimeLocation } from "@mako/host/transport/service"
 import { removeScratch } from "./lib/scratch-processes.mjs"
+import { readToolRefusals, TOOL_REFUSALS_FILE } from "@mako/host/base/tool-refusals"
 
 const repo = resolve(import.meta.dirname, "..")
 const cli = join(repo, "packages/client/dist/cli.js")
@@ -152,6 +153,26 @@ exit 2
   const refused = await run(process.execPath, [cli, "agents", "start", "grok", "--brief-file", briefFile, "--socket", location.socket, "--cwd", project, "--json"], { env }).then(() => undefined, (error: { code?: number; stdout?: string }) => error)
   assert.equal(refused?.code, 1, "a caller with no Session is refused")
   assert.equal(JSON.parse(refused?.stdout ?? "{}").refused, "no-parent")
+  const unread = await run(process.execPath, [cli, "agents", "start", "grok", "--socket", location.socket, "--cwd", project], { env: { ...env, MAKO_SESSION_ID: session } }).then(() => undefined, (error: { code?: number }) => error)
+  assert.equal(unread?.code, 2, "arguments the command can't read fail it")
+  // Each told to the host as one line of tool-refusals.jsonl, its harness read from the Session, never a value.
+  const told = join(dataRoot, "logs", TOOL_REFUSALS_FILE)
+  const expected = [
+    { door: "cli", tool: "agents_start", code: "access", harness: "grok", repeat: 0 },
+    { door: "cli", tool: "agents_start", code: "access", harness: "grok", repeat: 1, recovered: true },
+    { door: "cli", tool: "agents_move", code: "unknown-harness", harness: "grok", repeat: 0 },
+    { door: "cli", tool: "agents_start", code: "no-parent", repeat: 0 },
+    { door: "cli", tool: "agents_start", code: "usage", harness: "grok", repeat: 0 },
+  ]
+  for (const deadline = Date.now() + 10_000; ; await new Promise((settle) => setTimeout(settle, 50))) {
+    const lines = await readToolRefusals(join(dataRoot, "logs"), 0)
+    const kept = lines.map(({ door, tool, code, harness, repeat, recovered }) => ({ door, tool, code, ...(harness && { harness }), repeat, ...(recovered && { recovered }) }))
+    if (kept.length >= expected.length || Date.now() > deadline) {
+      assert.deepEqual(kept, expected, "a refusal, the call that went after it, the command's other refusals and its arguments it couldn't read")
+      break
+    }
+  }
+  assert.ok(!(await readFile(told, "utf8")).includes(briefFile), "no argument's value")
   console.log(JSON.stringify({ receiptMs: Math.round(receiptMs), children: listed.children.map((child: { name: string; state: { kind: string } }) => [child.name, child.state.kind]) }))
   console.log("PASS: mako agents started children from an Apex's shell, each report woke the Apex once, and list, wait and read answered")
 } catch (error) {
