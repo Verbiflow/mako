@@ -3,7 +3,8 @@
 `@mako/protocol/run-events` is the public, versioned stream of what a run does: what a program that started work
 through Mako's API reads as Server-Sent Events, or a long poll's page. It reads the same whichever harness runs the
 work, and it changes only by adding: a new field or event type can appear within v1, and a reader skips what it
-doesn't know.
+doesn't know. A new one appears as `experimental_<name>` until it's promoted into v1's promise
+(`packages/protocol/stable-public-api.json`), and a name v1 promised is never taken away.
 
 A run is a Thread, and its events are projected from the Thread's log. The log's entries are Mako's own live batches,
 which change between builds; the projection (`RunProjection`) reads only what it names and drops the rest (another

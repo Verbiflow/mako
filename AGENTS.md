@@ -5135,6 +5135,29 @@ Mako's hosted service is developed in a separate private repository, checked out
 
 Planning and audit docs under `docs/` that are gitignored (`docs/audits/`, `docs/meta-harness/`, `docs/meta-harness*.md` and the other ignored pages) are symlinks into the private checkout. Read and write them at their usual paths; a new audit in `docs/audits/<date>/<topic>/` lands in the private checkout directly. Never `git add -f` them. Audits meant to be public go in `docs/public-audits/<date>/<topic>/`, which is committed here. On a fresh checkout, run `npm run wayfinder:link` in `../mako-backend` to create the symlinks.
 
+## Wire versions
+
+Five surfaces cross between builds that update apart, each gated by its own version: the link (`LINK_VERSION`, with
+`PROTOCOL_VERSION` for envelopes, `packages/protocol/src/version.ts`, every module of `@mako/protocol` but the two
+below), the public API (`PUBLIC_API_VERSION`) and its events (`RUN_EVENTS_VERSION`), the sync daemon's requests and
+answers (`PROTOCOL_VERSION` in `packages/sessions/src/daemon.ts`, `daemonWireSurface`) and the terminal daemon's frames
+(`TERMINAL_PROTOCOL_VERSION`, `terminalWireSurface`). `packages/protocol/protocol-fingerprint.json` holds a hash of
+each surface's exported zod schemas (as JSON Schema, so a field, a type or a `.max()` shows) and constants, key by
+key, against its versions (`scripts/lib/protocol-fingerprint.ts`). `scripts/test-protocol-fingerprint.ts`, in
+`npm run test:protocol`, fails when a key changed or went while its surface's version stayed: raise the version, or,
+when every build out there still reads it and a test proves it, record it with
+`npm run protocol:record -- --compatible "<why, and the test that proves it>"`. A key that's only new needs
+`npm run protocol:record` alone. On 2026-12-07 an installed sync daemon read 4,096 characters of a link's
+authorization while the cloud's connection tokens had grown to 4.7 KB: #1587 had raised the limit to 8,192 under the
+same daemon protocol, and the check refuses exactly that. A limit kept in a refinement says it with `.meta()`, which
+the hash sees (`boundedText`). `npx tsx scripts/protocol-fingerprint-history.ts <range>` runs the check over history:
+over the 300 commits before it landed it would have stopped 16 changes, 10 of them in the last 100.
+
+The public API's v1 promises the names in `packages/protocol/stable-public-api.json`: its calls, the fields of what
+it takes and answers, its events and their fields, and its words (scopes, statuses, webhooks, problem codes). A name
+v1 promised stays; a new one ships as `experimental_<name>` (a field, an event type or a word) until
+`npm run protocol:record -- --promote` makes it part of the promise (`scripts/lib/public-api-names.ts`).
+
 ## Zero lint debt
 
 Every source change must leave both ESLint and Oxlint clean. Run `npm run lint`
