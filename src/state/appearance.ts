@@ -1,4 +1,4 @@
-import { appearanceBackground, appearanceName, appearanceSidebar, appearanceTheme, MAKO_THEME, themeCss, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
+import { appearanceBackground, appearanceName, appearanceSidebar, appearanceTheme, builtInTheme, glassHolds, MAKO_THEME, sidebarWorn, themeCss, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
 import { createHook, createStore } from "@/state/store"
 import { PAGE_THEME_TOKENS } from "@mako/host/contracts/page-frame"
 
@@ -8,8 +8,8 @@ import { PAGE_THEME_TOKENS } from "@mako/host/contracts/page-frame"
  * nothing, and no box moves, since only colours change. Mako's own palette is no stylesheet at all, so a window that
  * wears it does nothing here, at start or after.
  *
- * The background behind an empty Thread is the one scene component's (`OceanScene`), which alone reads it here. The
- * sidebar look is the stylesheet's too.
+ * The background is the one scene component's (`OceanScene`), which alone reads it here: behind an empty Thread, or,
+ * with a glass sidebar, behind the whole window (`WindowBackdrop`). The sidebar look is the stylesheet's too.
  */
 
 const SHEET_ID = "mako-theme"
@@ -24,8 +24,27 @@ interface Look {
 /** The look chosen, and one shown for a moment while the person looks at another in the picker. */
 let chosen: Look = { theme: undefined, background: appearanceBackground(undefined), sidebar: "solid" }
 let previewing: Partial<Look> | undefined
-export const backgroundStore = createStore<{ background: BackgroundId }>({ background: chosen.background })
+/** The background on the page, and whether it's behind the whole window (a glass sidebar) or an empty Thread alone. */
+export const backgroundStore = createStore<{ background: BackgroundId; window: boolean }>({ background: chosen.background, window: false })
+
+const REDUCED_TRANSPARENCY = "(prefers-reduced-transparency: reduce)"
+/**
+ * Whether glass holds here, for `theme` (Mako's own for none): the window can blur what's behind its rail, the system
+ * hasn't asked for less transparency, and the palette's text reads on the rail at its worst (`glassHolds`). Where any
+ * fails, the look is worn tinted.
+ */
+export function glassAllowed(theme: Theme | undefined): boolean {
+  if (globalThis.matchMedia?.(REDUCED_TRANSPARENCY).matches) return false
+  if (!globalThis.CSS?.supports("backdrop-filter", "blur(1px)") && !globalThis.CSS?.supports("-webkit-backdrop-filter", "blur(1px)")) return false
+  // SAFETY: the built-ins always hold Mako's own.
+  return glassHolds(theme ?? builtInTheme(MAKO_THEME)!)
+}
 export const useBackground = createHook(backgroundStore)
+
+/** Whether the background is behind the whole window now (a glass sidebar's), so an empty Thread draws none of its own. */
+export function useBackdropBehindWindow(): boolean {
+  return useBackground((state) => state.window)
+}
 
 /** Said on the document once the look on the page changed (mode, palette or both), for what draws colours itself. */
 export const THEME_PAINTED = "mako:theme-painted"
@@ -33,8 +52,10 @@ export const THEME_PAINTED = "mako:theme-painted"
 function paint(): void {
   const theme = previewing && "theme" in previewing ? previewing.theme : chosen.theme
   const background = previewing?.background ?? chosen.background
-  const sidebar = previewing?.sidebar ?? chosen.sidebar
-  if (backgroundStore.get().background !== background) backgroundStore.set({ background })
+  const sidebar = sidebarWorn(previewing?.sidebar ?? chosen.sidebar, glassAllowed(theme))
+  const window = sidebar === "glass"
+  const shown = backgroundStore.get()
+  if (shown.background !== background || shown.window !== window) backgroundStore.set({ background, window })
   const css = themeCss(theme, sidebar)
   if (css === painted) return
   painted = css
@@ -86,6 +107,9 @@ export function paintAppearance(appearance: Appearance | null | undefined): void
   paint()
 }
 
+
+/** The system asked for less transparency, or no longer does: glass gives way to tinted, or comes back. */
+globalThis.matchMedia?.(REDUCED_TRANSPARENCY).addEventListener?.("change", () => paint())
 
 /** Shows a palette (`undefined`: Mako's own), background or sidebar until the preview ends; the choice stays. */
 export function previewAppearance(preview: { theme?: Theme; background?: BackgroundId; sidebar?: SidebarLook }): void {

@@ -114,6 +114,17 @@ async function checkWindows() {
   await press(first.webContents, '[data-look-option="Mako"]')
   await until(second, "(document.getElementById('mako-theme')?.textContent ?? '') === ''", "Mako's own again in the second window")
   console.log("PASS: Mako's own palette takes the stylesheet away in both windows")
+
+  // Glass: the background behind the whole window, the rail frosted over it; under Reduce transparency, tinted.
+  const transparency = (value) => first.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value }] })
+  await transparency("no-preference")
+  await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ appearance: { theme: 'Dusk', background: 'aurora', sidebar: 'glass' } }), true))")
+  await until(first, "document.querySelector('[data-window-shell] > .ocean-scene[data-behind-window]') !== null", "the background behind the whole window")
+  assert.match(await evaluate(first, "getComputedStyle(document.querySelector('[data-rail]')).backdropFilter"), /blur/, "the rail is frosted")
+  await transparency("reduce")
+  await until(first, "document.querySelector('.ocean-scene[data-behind-window]') === null", "Reduce transparency wears it tinted")
+  assert.equal(await evaluate(first, "getComputedStyle(document.querySelector('[data-rail]')).backdropFilter"), "none", "no blur while transparency is reduced")
+  console.log("PASS: glass puts the background behind the window under a frosted rail, and Reduce transparency wears it tinted")
   guard.done()
   app.exit(0)
 }

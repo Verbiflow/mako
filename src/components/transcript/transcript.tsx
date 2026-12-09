@@ -1,4 +1,5 @@
 import { OceanScene } from "@/components/ui/ocean-scene"
+import { useBackdropBehindWindow } from "@/state/appearance"
 import { useMemo, type ReactNode } from "react"
 import { ConversationTimeline } from "@/components/transcript/conversation-timeline"
 import { Launcher } from "@/components/transcript/launcher"
@@ -20,6 +21,7 @@ export function Transcript() {
 function SessionTranscript({ sessionId }: { sessionId: string | undefined }) {
   const messages = useSession((state) => state.messages)
   const stream = useSession((state) => state.stream)
+  const behindWindow = useBackdropBehindWindow()
   const exchanges = useMemo(() => {
     const list = toExchanges(foldTools(messages))
     if (!stream) return list
@@ -36,7 +38,7 @@ function SessionTranscript({ sessionId }: { sessionId: string | undefined }) {
       <Slot name="transcript.header" meta={undefined} />
       {exchanges.length === 0 ? (
         <>
-          <OceanScene />
+          {behindWindow ? null : <OceanScene />}
           <FolderDrop className="min-h-0 flex-1 overflow-y-auto" data-empty-transcript>
             <EmptyTranscript />
           </FolderDrop>
