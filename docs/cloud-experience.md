@@ -330,8 +330,7 @@ while it sleeps. So a Thread that keeps its artifacts copies what each turn made
 - **What**: the images a call returned (a browser's or computer use's screenshots), the files a call showed, made or
   wrote, images the answer attached or embedded, files its Fin reports name, and, for a branch with commits of its own,
   its diff against the default branch (cut at 1 MiB). Read from the turn's records the same way for every harness.
-- **Which Threads**: API runs, by default. A shared Thread, from the moment it's shared (section 10). Any other Thread
-  its person turns it on for. A Fin of either keeps its own,
+- **Which Threads**: API runs, by default. Any other Thread its person turns it on for. A Fin of either keeps its own,
   copied by the host that runs it as its turns end, so a Fin on another machine or a device keeps them too, and its
   lead's run lists them marked with the Fin. Every other Thread keeps nothing and is never read for it.
 - **Caps**: 64 MiB a file, 512 MiB and 200 files a Thread, each file counted once however often it's made. What
@@ -343,40 +342,6 @@ while it sleeps. So a Thread that keeps its artifacts copies what each turn made
   a fresh one.
 - **Retention**: they live as long as their Thread and are deleted with it. Copies are content-addressed per account,
   so a file two Threads made is stored once, and the account counts what it holds.
-
-## 10. Sharing a Thread
-
-A person shares a Thread with anyone by a link: they watch it live, read-only, with everything it made, until the
-person stops it (`@mako/protocol/shares`). Nobody signs in to watch, and nothing a viewer does reaches the Thread.
-
-- **One action, the same words everywhere**: Share… in a Thread's menu on the desk, in a laptop's browser and on a
-  phone opens the same panel (`components/share`): one line saying what's shared, Create link (it copies the link too),
-  then Copy link and Stop sharing. A conversation has one live link; sharing it again gives the same one. Shares are
-  off until made, and offered on the desk once it's signed in to the account.
-- **What the viewer sees** (`web-client/share`, its own page and entry, `/s/<token>`): the desktop's transcript, as
-  `AcpPanel` draws it, in a laptop's browser, and the phone's look on a phone, with new messages, steps and results as
-  they come; what its turns made beside it (pictures and recordings shown, pages, files and the diff summary opened or
-  saved); and Copy as Markdown, the host's own transcript (`mako:transcript-document`, full). Nothing in it acts:
-  `ViewOnlyContext` takes edit, rewind, fork, undo, version switches and originals out of the transcript, and the
-  page's bridge refuses every call but the reads a viewer makes (`SHARED_READS`), which the gateway also holds to.
-- **Every place is equal**: the account reads a shared conversation of whichever place runs it now, a Mac, another
-  device or a cloud machine, and relays its live updates; the viewer never reaches a device, and a Thread that moves
-  stays shared. A place that's off shows the conversation as it stood when last read there, and goes on live once
-  it's back, by itself. A sleeping cloud machine is never woken for a viewer.
-- **What it made**: sharing turns artifact keeping on for the Thread (section 9), and asks the host that runs it to
-  copy what its earlier turns made too (`mako:live-keep-made`, `RunArtifacts.keepEarlier`), while their files are where
-  they left them; a turn under way is copied at its own end. A file the transcript draws is read from its artifact,
-  found by the hash its host confirmed, and a page `show` showed is drawn from its own text in a sandboxed frame.
-- **Privacy**: everything a viewer reads is redacted before it leaves the account (`sharedRedacted`): the owner's home
-  folder in a path reads `~`, and whatever looks like a credential (keys, tokens, a URL's password, a secret-named
-  variable's value) is masked. The person's variables are hidden already by the host, in everything it records or
-  shows. A shared page is never indexed and names nothing of its link to a site it links to.
-- **Stopping**: Stop sharing in the panel, or Settings › Devices & sync › Shared links, which lists the account's
-  links with Copy and Stop and those stopped in the last week. A stopped link's page says "This share was stopped" and
-  nothing more; its live view ends at once, and its artifacts' URLs stop working.
-- **Copy transcript** on the web and the phone: the desk's Copy concise and full transcript, read of the host that runs
-  the conversation (`mako:transcript-document` with the conversation as its source, which another device may ask; a
-  record's path is a Mac's own windows' to name).
 
 ## Scale: many projects, many Threads
 

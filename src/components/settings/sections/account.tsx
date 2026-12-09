@@ -18,7 +18,6 @@ export const section = {
     { title: "Handing off", keywords: ["sleep", "lid", "hand off", "quit", "cloud"] },
     { title: localWords("When this Mac sleeps or quits while agents work"), anchor: "when-this-mac-sleeps-or-quits", keywords: ["quit", "sleep", "lid", "keep here", "hand off", "ask"] },
     { title: "Browsers", keywords: ["browser", "web", "signed in", "sign out"] },
-    { title: "Shared links", keywords: ["share", "shared", "link", "public", "stop sharing", "viewer"] },
   ],
   Component: AccountSection,
 } as const satisfies SettingsSection

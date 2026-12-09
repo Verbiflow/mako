@@ -183,38 +183,6 @@ test("two turns that end before the first one's copy runs (a Fin's, then the rep
   assert.equal(turnOf("t", "c", "codex", entries, undefined, { endedAt: NOW - 70_000 }), undefined, "no turn had ended by then")
 })
 
-test("a Thread shared after its turns ran: what its earlier turns made is copied from its first turn, and a turn under way is left to its own end", async () => {
-  const folder = await mkdtemp(join(scratch, "shared-"))
-  const first = join(folder, "first.png")
-  await writeFile(first, Buffer.concat([PNG, Buffer.from("first")]))
-  const second = join(folder, "second.png")
-  await writeFile(second, Buffer.concat([PNG, Buffer.from("second")]))
-  const third = join(folder, "third.png")
-  await writeFile(third, Buffer.concat([PNG, Buffer.from("third")]))
-  for (const path of [first, second, third]) await utimes(path, new Date(NOW - 45_000), new Date(NOW - 45_000))
-  const entries: Entry[] = [
-    { type: "user", id: "u1", requestId: "req-1", text: "Draw one", at: NOW - 60_000 },
-    { type: "tool", id: "c1", name: "write", status: "completed", at: NOW - 50_000, endedAt: NOW - 40_000, effects: [{ kind: "write", path: first }] },
-    { type: "user", id: "u2", requestId: "req-2", text: "And another", at: NOW - 30_000 },
-    { type: "tool", id: "c2", name: "write", status: "completed", at: NOW - 50_000, endedAt: NOW - 40_000, effects: [{ kind: "write", path: second }] },
-    { type: "user", id: "u3", requestId: "req-3", text: "One more", at: NOW - 10_000 },
-    { type: "tool", id: "c3", name: "write", status: "completed", at: NOW - 50_000, endedAt: NOW - 40_000, effects: [{ kind: "write", path: third }] },
-  ]
-  const { account, manifests, asked } = fakeAccount({ keep: true, by: "person", used: { bytes: 0, files: 0 } })
-  let working = true
-  const artifacts = new RunArtifacts({ sources: { ...sources(account, new Map([["shared", { entries, cwd: folder }]])), atWork: () => working }, media: new TurnMedia(join(scratch, "media")), scratch: join(scratch, "out") })
-  artifacts.keepEarlier("shared")
-  await artifacts.settled()
-  assert.equal(asked.length, 1, "the account is asked again, not taken from an answer kept before the share")
-  assert.deepEqual(manifests.map((manifest) => [manifest.turn, manifest.entries.map((entry) => entry.label).sort()]), [["req-2", ["first.png", "second.png"]]], "every turn before the one under way, from the first")
-  working = false
-  artifacts.turnEnded("shared")
-  await artifacts.settled()
-  assert.deepEqual(manifests.slice(1).map((manifest) => [manifest.turn, manifest.entries.map((entry) => entry.label)]), [["req-3", ["third.png"]]], "the turn under way is copied at its own end, once")
-  assert.equal(turnOf("t", "c", "codex", entries, undefined, { endedAt: NOW, fromStart: true, after: "req-1" })?.turn, "req-3", "after a copied turn, only what came since")
-  assert.equal(turnOf("t", "c", "codex", entries.slice(0, 2), undefined, { endedAt: NOW, fromStart: true, beforeLast: true }), undefined, "a first turn under way has nothing before it")
-})
-
 test("a cloud machine asks for its own Thread by its credential, and names only the Fins it runs, whose answer names them as the account does", async () => {
   const asked: string[] = []
   const fetching: typeof fetch = async (input) => {

@@ -9,7 +9,6 @@ import { requestOf } from "@/state/acp-state"
 import { scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreadTitles } from "@/state/thread-titles"
 import type { RewindPreview } from "@/lib/types"
-import { useViewOnly } from "./view-only"
 
 type PreviewState =
   | { kind: "loading" }
@@ -32,13 +31,12 @@ export function RewindButton({
   iconOnly?: boolean
 }) {
   const scope = useConversationScope()
-  const viewOnly = useViewOnly()
   const snapshots = useAcp((state) => requestOf(scopedLiveAcp(state, scope), requestId)?.snapshots)
   const thread = useAcp((state) => scopedLiveAcp(state, scope)?.threadId)
   const [open, setOpen] = useState(false)
   const [state, setState] = useState<PreviewState>({ kind: "loading" })
   const [busy, setBusy] = useState(false)
-  if (!snapshots || viewOnly) return null
+  if (!snapshots) return null
   const boundary = snapshots[position]
   const pointLabel =
     position === "before" ? "before this prompt" : "after this answer"
@@ -309,8 +307,7 @@ function WritersLabel({ writers, thread }: { writers: RewindWriter[] | undefined
 }
 
 export function PromptRewindButton({ requestId }: { requestId?: string }) {
-  const viewOnly = useViewOnly()
-  return requestId && !viewOnly ? (
+  return requestId ? (
     <RewindButton requestId={requestId} position="before" iconOnly />
   ) : null
 }

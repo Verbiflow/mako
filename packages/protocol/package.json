@@ -51,7 +51,6 @@
     "./cloud-fins": "./dist/cloud-fins.js",
     "./tree-notices": "./dist/tree-notices.js",
     "./run-artifacts": "./dist/run-artifacts.js",
-    "./shares": "./dist/shares.js",
     "./apex-mail": "./dist/apex-mail.js",
     "./apex-cloud": "./dist/apex-cloud.js",
     "./device-control": "./dist/device-control.js",

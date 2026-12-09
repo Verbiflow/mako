@@ -31,7 +31,6 @@ import { SessionListingsSchema, type SessionListings } from "@mako/protocol/thre
 import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
-import { SHARES_PATH, ShareListSchema, ShareListingSchema, sharePath, type ShareListing } from "@mako/protocol/shares"
 import { artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
@@ -1508,24 +1507,6 @@ export class CloudAccounts {
     // A cloud from before artifacts keeps none.
     if (response.status === 404) return { keep: false, used: { bytes: 0, files: 0 } }
     return ArtifactKeepSchema.parse(await response.json())
-  }
-
-  /** The account's shared Threads, live and lately stopped, newest first (`@mako/protocol/shares`). */
-  async shares(): Promise<ShareListing[]> {
-    return ShareListSchema.parse(await (await this.#call("shares.list", "GET", SHARES_PATH)).json()).shares
-  }
-
-  /**
-   * A link anyone can open to watch one of the account's conversations, read-only and live: its live share if it has
-   * one, else a new one. The account keeps what its turns make from now on, so the viewer sees it.
-   */
-  async shareThread(conversation: string): Promise<ShareListing> {
-    return ShareListingSchema.parse(await (await this.#call("shares.create", "POST", SHARES_PATH, { conversation })).json())
-  }
-
-  /** A share stopped: its link, its live view and its artifacts' URLs end at once. One stopped already stays stopped. */
-  async stopShare(token: string): Promise<ShareListing> {
-    return ShareListingSchema.parse(await (await this.#call("shares.stop", "DELETE", sharePath(token))).json())
   }
 
   /**

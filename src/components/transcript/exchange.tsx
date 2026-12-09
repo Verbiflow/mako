@@ -125,7 +125,6 @@ import { CornerDownRightIcon,
   TargetIcon,
   TriangleAlertIcon,
 } from "lucide-react"
-import { useViewOnly } from "./view-only"
 
 /**
  * One question and the answer to it.
@@ -744,7 +743,6 @@ function personPart(prompt: ChatMessage, text: string): ChatMessage {
 }
 
 function Prompt({ message }: { message: ChatMessage }) {
-  const viewOnly = useViewOnly()
   const raw = textOf(message.blocks)
   // One reading of what was sent (`readSent`): the words with a marker where
   // each chip stood and the items they number, from this build's context
@@ -838,7 +836,7 @@ function Prompt({ message }: { message: ChatMessage }) {
           >
             {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
           </button>
-          {viewOnly ? null : <button
+          <button
             type="button"
             data-transcript-action="edit"
             aria-label="Edit"
@@ -847,7 +845,7 @@ function Prompt({ message }: { message: ChatMessage }) {
             className="pressable flex size-7 items-center justify-center hover:bg-fill-hover hover:text-foreground"
           >
             <PencilLineIcon className="size-3.5" />
-          </button>}
+          </button>
           <PromptRewindButton requestId={message.requestId} />
         </span>
         <ShowOriginal origins={[message.origin]} />
@@ -1510,7 +1508,6 @@ function useLiveFork(exchange: ExchangeData): (() => Promise<string | undefined>
  */
 function ForkButton({ exchange }: { exchange: ExchangeData }) {
   useHarnessIdentity()
-  const viewOnly = useViewOnly()
   const [open, setOpen] = useState(false)
   const scope = useConversationScope()
   const globalViewing = useThreads((state) => state.viewing?.ref)
@@ -1540,7 +1537,6 @@ function ForkButton({ exchange }: { exchange: ExchangeData }) {
     : !viewing && fromNative && anchor
       ? { kind: "native", anchor }
       : undefined
-  if (viewOnly) return null
   if (liveAnswer)
     return (
       <>

@@ -1,7 +1,6 @@
 import { useRef, useState, type ReactElement } from "react"
-import type { TranscriptSource } from "@mako/host/contracts/transcript-document"
 import { toast } from "sonner"
-import { ArchiveIcon, ArchiveRestoreIcon, ClipboardCopyIcon, ClipboardListIcon, CopyIcon, FolderOpenIcon, HistoryIcon, MoreHorizontalIcon, PencilLineIcon, PinIcon, PinOffIcon, ScrollTextIcon, Share2Icon, SquareIcon, Trash2Icon, WorkflowIcon } from "lucide-react"
+import { ArchiveIcon, ArchiveRestoreIcon, ClipboardCopyIcon, ClipboardListIcon, CopyIcon, FolderOpenIcon, HistoryIcon, MoreHorizontalIcon, PencilLineIcon, PinIcon, PinOffIcon, ScrollTextIcon, SquareIcon, Trash2Icon, WorkflowIcon } from "lucide-react"
 import { CheckIcon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
 import { ContextMenuContent, ContextMenuOnDemand, MenuContent, MenuItem, MenuLabel, MenuOnDemand, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { WORK_STATUSES, WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
@@ -23,9 +22,6 @@ import { restoreVersionsCode } from "@/desk/pieces"
 import { useWindowRoutes, windowRoutesStore } from "@/state/window-routes"
 import { automationFromThread } from "@/state/automations-view"
 import { ApexMenuItems } from "@/components/apexes/apex-menu-items"
-import { SHARE_ACTION } from "@/components/share/share-words"
-import { threadShares } from "@/state/thread-shares"
-import { useCloudAccount } from "@/state/cloud-account"
 
 export interface ThreadMenuProps {
   target: ThreadTarget
@@ -158,10 +154,6 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
   const { controls, error } = menu
   const { archive, worktree, oneOfMany, cloud } = useArchive(props)
   const uncommitted = useWorktreeSummaries((state) => (worktree ? state.byPath[worktree.path]?.changes ?? 0 : 0))
-  // A record's transcript where it has one; a live conversation's, read of the host that runs it, where it hasn't.
-  const transcript: TranscriptSource | undefined = path ? { kind: "file", path } : target.kind === "live" ? { kind: "live", id: target.id } : undefined
-  // A share is the account's: offered once this Mac is signed in to it.
-  const signedIn = useCloudAccount((state) => state.account?.state.status === "signed-in")
   return (
     <>
       {thread ? <ThreadMarkItems thread={thread} title={title} cwd={cwd} /> : null}
@@ -187,15 +179,10 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
           <ScrollTextIcon className="size-3.5" />Open transcript
         </MenuItem>
       ) : null}
-      {transcript ? <>
-        <MenuItem onSelect={() => { void threadLifecycle.copyTranscript(transcript, "concise") }}><ClipboardListIcon className="size-3.5" />Copy concise transcript</MenuItem>
-        <MenuItem onSelect={() => { void threadLifecycle.copyTranscript(transcript, "full") }}><ClipboardCopyIcon className="size-3.5" />Copy full transcript</MenuItem>
+      {path ? <>
+        <MenuItem onSelect={() => { void threadLifecycle.copyTranscript(path, "concise") }}><ClipboardListIcon className="size-3.5" />Copy concise transcript</MenuItem>
+        <MenuItem onSelect={() => { void threadLifecycle.copyTranscript(path, "full") }}><ClipboardCopyIcon className="size-3.5" />Copy full transcript</MenuItem>
       </> : null}
-      {target.kind === "live" && signedIn ? (
-        <MenuItem data-thread-action="share" onSelect={() => threadShares.openDialog(target.id, title)}>
-          <Share2Icon className="size-3.5" />{SHARE_ACTION}
-        </MenuItem>
-      ) : null}
       {target.kind === "live" ? (
         <MenuItem data-thread-action="make-automation" onSelect={() => { void automationFromThread(target.id, title) }}>
           <WorkflowIcon className="size-3.5" />Make this an automation

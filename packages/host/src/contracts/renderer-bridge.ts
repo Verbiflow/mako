@@ -10,7 +10,6 @@ import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { ThreadDesktop } from "@mako/protocol/machine-time"
-import type { ShareListing } from "@mako/protocol/shares"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "./cloud-machines.js"
 import type { CheckoutRefreshView } from "./checkout-refresh.js"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
@@ -773,14 +772,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     machineSetup: ((call = "setups", ...args: Array<MachineSetupInput | string | undefined>) => invokeTrustedHost(`mako:machine-${call}`, ...args.filter((arg) => arg !== undefined))) as MachineSetupCall,
     /* Mako's update on another of the person's devices, asked of its own updater over the account (`PlaceUpdate`). */
     deviceUpdate: (device: string) => invokeTrustedHost<PlaceUpdate>("mako:device-update", device),
-    /*
-     * Shared Threads (`@mako/protocol/shares`): the account's links, one conversation shared or its share stopped, from
-     * any device; and what a shared conversation's earlier turns made kept by the host running it (`keepMade`).
-     */
-    shares: () => invokeTrustedHost<ShareListing[]>("mako:shares"),
-    shareThread: (conversation: string) => invokeTrustedHost<ShareListing>("mako:share-thread", conversation),
-    stopShare: (token: string) => invokeTrustedHost<ShareListing>("mako:share-stop", token),
-    keepMade: (conversation: string) => invokeTrustedHost<void>("mako:live-keep-made", conversation),
     /* The browsers signed in to the account on the cloud's pages, and signing them out. */
     cloudBrowserSessions: () => invokeTrustedHost<CloudBrowserSession[]>("mako:cloud-browser-sessions"),
     cloudBrowserSessionEnd: (id: string) => invokeTrustedHost<void>("mako:cloud-browser-session-end", id),

@@ -265,8 +265,6 @@ const reads = [
   /** May refresh the connection token, which another caller would have refreshed the same way. */
   "mako:cloud-devices",
   "mako:cloud-browser-sessions",
-  /** The account's shared Threads as it lists them. */
-  "mako:shares",
   /** This Mac's machine setups, from memory. */
   "mako:machine-setups",
   "mako:machine-slot-has",
@@ -380,12 +378,6 @@ const reads = [
  * content differs.
  */
 const replays = [
-  /** A conversation has one live share: shared again, the account answers with the same link. */
-  "mako:share-thread",
-  /** A stopped share stays stopped: stopped again, the account answers with it as it is. */
-  "mako:share-stop",
-  /** Copies what earlier turns made by their content's hash: the account keeps one copy however often it's sent. */
-  "mako:live-keep-made",
   /** `DiffComments.write`: settled by the ids the change names; an add of a kept id or a resolve of a resolved comment changes nothing. */
   "mako:diff-comment-write",
   /** `ProjectFolders.clone`: the window's clone id; a repeat with other details is refused, and one after the clone ended finds the checkout. */

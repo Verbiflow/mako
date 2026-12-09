@@ -2,7 +2,6 @@ import { useEffect } from "react"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import { useAcp } from "@/state/acp"
 import { loadPromptVersions, showPromptVersion, usePromptVersions } from "@/state/prompt-versions"
-import { useViewOnly } from "./view-only"
 
 /**
  * "‹ 1/2 ›" beside a prompt that was edited: the version this conversation holds among the conversation it was first
@@ -10,12 +9,11 @@ import { useViewOnly } from "./view-only"
  * shows nothing.
  */
 export function PromptVersionSwitcher({ conversation, requestId }: { conversation: string; requestId: string }) {
-  const viewOnly = useViewOnly()
   const versions = usePromptVersions((state) => state.answers[conversation]?.[requestId])
   // One question a conversation, whichever of its prompts asks first; again once the window holds another conversation.
   const held = useAcp((state) => Object.keys(state.conversations).length)
-  useEffect(() => (viewOnly ? undefined : loadPromptVersions(conversation, held)), [viewOnly, conversation, held])
-  if (viewOnly || !versions || versions.conversations.length < 2) return null
+  useEffect(() => loadPromptVersions(conversation, held), [conversation, held])
+  if (!versions || versions.conversations.length < 2) return null
   const { conversations, at } = versions
   const step = (by: number) => {
     const target = conversations[at + by]

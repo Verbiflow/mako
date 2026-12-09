@@ -9,16 +9,11 @@
       "types": "./index.d.ts",
       "default": "./dist/index.js"
     },
-    "./share": {
-      "types": "./share.d.ts",
-      "default": "./dist/share.js"
-    },
     "./style.css": "./dist/index.css"
   },
   "files": [
     "dist",
-    "index.d.ts",
-    "share.d.ts"
+    "index.d.ts"
   ],
   "scripts": {
     "build": "node build.mjs"
