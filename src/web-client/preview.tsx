@@ -137,7 +137,7 @@ export function PreviewSheet({ conversation, owner, folder, title }: { conversat
   }
   const address = stage.kind === "open" ? `localhost:${stage.port}` : title
   return (
-    <Sheet open={open} onDismiss={dismiss} label={`${title}: its app`} className="web-preview">
+    <Sheet open={open} onDismiss={dismiss} label={`${title}: its app`} className="web-preview" viewer>
       <div className="web-preview-bar">
         <GlobeIcon aria-hidden className="ml-1 size-4 shrink-0 text-faint" />
         <span className="flex min-w-0 flex-1 flex-col">

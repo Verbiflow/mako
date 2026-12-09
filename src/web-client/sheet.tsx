@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
+import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
 import { cn } from "@/lib/utils"
 import { catchElement, EASE_OUT, EASE_SWIFT, reducedMotion, rubberband, SETTLE, SLOP_PX, springTo, THROWN, Velocity } from "./motion"
 import { useWide } from "./route"
@@ -23,15 +24,28 @@ const EDGE_PX = 12
 const FIRST_FOCUS = "textarea:not([disabled]), input:not([disabled]):not([type='search']), button:not([disabled])"
 
 /**
- * How a sheet is drawn: from the bottom on a phone; wide, as the desk draws a choice, a popover under (or over) the chip
- * that opened it, or a dialog in the middle when nothing did.
+ * How a sheet is drawn: from the bottom on a phone; wide, as the desk draws a choice, a menu under (or over) the chip
+ * that opened it (`pop`), a form at the control pressed to ask for it (`dialog`), or a viewer the size of the window
+ * (`viewer`: a Thread's running app; `scripts/check-centered-modals.mjs` lists who may). None dims what's behind it.
  */
-type Form = "sheet" | "pop" | "dialog"
+type Form = "sheet" | "pop" | "dialog" | "viewer"
 
-/** Where a popover goes: under its chip when there's room, else over it; never past the window's edges. */
-function place(panel: HTMLElement, anchor: HTMLElement): void {
-  const chip = anchor.getBoundingClientRect()
+/** What a wide sheet opens at: a chip, or where the press that asked for it was (`pressedAnchor`). */
+type Anchor = HTMLElement | PressedPlace
+
+/**
+ * Where a wide sheet goes: under its anchor when there's room, else over it, from its anchor's left edge; never past the
+ * window's edges. With nothing pressed (a route opened from a link) it opens near the top, centered, as the palette.
+ */
+function place(panel: HTMLElement, anchor: Anchor | null): void {
   const width = panel.offsetWidth
+  if (!anchor) {
+    const top = Math.round(innerHeight * 0.14)
+    const left = Math.max(EDGE_PX, Math.round((innerWidth - width) / 2))
+    Object.assign(panel.style, { left: `${left}px`, top: `${top}px`, bottom: "auto", maxHeight: `${innerHeight - top - EDGE_PX}px`, transformOrigin: "50% 0" })
+    return
+  }
+  const chip = anchor.getBoundingClientRect()
   const below = innerHeight - chip.bottom - GAP_PX - EDGE_PX
   const above = chip.top - GAP_PX - EDGE_PX
   const under = below >= Math.min(panel.scrollHeight, 360) || below >= above
@@ -52,17 +66,22 @@ function place(panel: HTMLElement, anchor: HTMLElement): void {
  * and Escape close it too. It can be caught mid-flight. `open` is the parent's; `onDismiss` asks it to close, and the
  * sheet leaves on its own path before it unmounts.
  *
- * Wide, the same choices are the desk's: a popover grown from `anchor` (the chip that opened it), or without one a
- * dialog in the middle, each in under 200 ms and gone faster.
+ * Wide, the same choices are the desk's: a popover grown from `anchor` (the chip that opened it), or without one a form
+ * at the control pressed to open it, each in under 200 ms and gone faster. Nothing behind it dims, on a phone either; a
+ * tap outside closes it (`docs/design-rules.md`, "A popover at its control, not a dialog in the middle").
  *
  * `expandable`: a sheet the full height of the screen that opens at a little over half of it, its top lower down; pulled
  * up, from its handle or its content, it rises to all of it, and it rests at whichever of the two is nearer, or the one
  * it was flicked towards. Pulled down from half, it closes as any sheet does.
  */
-export function Sheet({ open, onDismiss, label, children, className, tall, anchor, expandable = false }: { open: boolean; onDismiss: () => void; label: string; children: ReactNode; className?: string; tall?: boolean; anchor?: HTMLElement | null; expandable?: boolean }) {
+export function Sheet({ open, onDismiss, label, children, className, tall, anchor, expandable = false, viewer = false }: { open: boolean; onDismiss: () => void; label: string; children: ReactNode; className?: string; tall?: boolean; anchor?: HTMLElement | null; expandable?: boolean; viewer?: boolean }) {
   const wide = useWide()
-  const form: Form = !wide ? "sheet" : anchor ? "pop" : "dialog"
+  const form: Form = !wide ? "sheet" : viewer ? "viewer" : anchor ? "pop" : "dialog"
   const [mounted, setMounted] = useState(open)
+  // The press that opened it, read as it opens: a sheet with no chip of its own opens there.
+  const [pressed, setPressed] = useState<{ open: boolean; at: Anchor | null }>({ open: false, at: null })
+  if (pressed.open !== open) setPressed({ open, at: open ? pressedAnchor() : pressed.at })
+  const at = anchor ?? pressed.at
   const panel = useRef<HTMLDivElement>(null)
   const backdrop = useRef<HTMLDivElement>(null)
   const release = useRef(0)
@@ -81,12 +100,12 @@ export function Sheet({ open, onDismiss, label, children, className, tall, ancho
       if (opener.current instanceof HTMLElement && document.contains(opener.current)) opener.current.focus({ preventScroll: true })
     }
     if (form !== "sheet") {
-      // The desk's: grown from its chip (or the middle) on the arriving curve, gone on the leaving one, faster.
-      const lift = form === "pop" && sheet.style.bottom !== "auto" && sheet.style.bottom !== "" ? 4 : -4
-      const from = { opacity: 0, transform: reducedMotion() ? "none" : `translate3d(0, ${form === "dialog" ? 8 : lift}px, 0) scale(0.97)` }
+      // The desk's: grown from its anchor on the arriving curve, gone on the leaving one, faster.
+      if (open && form !== "viewer") place(sheet, at)
+      const lift = sheet.style.bottom !== "auto" && sheet.style.bottom !== "" ? 4 : -4
+      const from = { opacity: 0, transform: reducedMotion() ? "none" : `translate3d(0, ${lift}px, 0) scale(0.97)` }
       if (open) {
         opener.current = document.activeElement
-        if (form === "pop" && anchor) place(sheet, anchor)
         if (!sheet.contains(document.activeElement)) sheet.querySelector<HTMLElement>(FIRST_FOCUS)?.focus({ preventScroll: true })
         sheet.animate([from, { opacity: 1, transform: "none" }], { duration: 180, easing: EASE_OUT })
         shade.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: EASE_OUT, fill: "forwards" })
@@ -118,7 +137,7 @@ export function Sheet({ open, onDismiss, label, children, className, tall, ancho
     }
     const from = catchElement(sheet).y
     void springTo(sheet, "y", height, { from, velocity: Math.max(velocity, 0), spring: velocity > FLICK ? THROWN : SETTLE, also: [{ element: shade, frame: (progress) => fade(1 - progress) }] }).then(done)
-  }, [open, mounted, form, anchor, expandable])
+  }, [open, mounted, form, at, expandable])
 
   // Escape closes the sheet on top, the one opened last; Back (a route the parent pushed) is the parent's.
   const dismiss = useRef(onDismiss)
@@ -241,7 +260,7 @@ export function Sheet({ open, onDismiss, label, children, className, tall, ancho
   return createPortal(
     <div className="web-sheet-layer" data-open={open || undefined} data-form={form}>
       <div ref={backdrop} className="web-sheet-backdrop" style={{ opacity: 0 }} onClick={onDismiss} aria-hidden />
-      <div ref={panel} role="dialog" aria-modal aria-label={label} data-form={form} className={cn("web-sheet", tall && "web-sheet-tall", expandable && form === "sheet" && "web-sheet-full", className)}>
+      <div ref={panel} role="dialog" aria-label={label} data-form={form} className={cn("web-sheet", tall && "web-sheet-tall", expandable && form === "sheet" && "web-sheet-full", className)}>
         {form === "sheet" ? (
           <div data-sheet-grab className="web-sheet-grab" aria-hidden>
             <span />

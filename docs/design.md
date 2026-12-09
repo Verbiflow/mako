@@ -84,7 +84,7 @@ Use these; don't redraw them.
 | A switch | `Toggle` |
 | Something to read or act on above the composer | `Notice` (`ui/notice.tsx`), on the composer box's own edges: whatever stands over it (notices, the queue, a goal, a plan) is its width, on every form |
 | A menu, a popover | `ui/menu.tsx`, `ui/popover.tsx` |
-| A short choice, form or confirmation opened from a control | `AnchoredPopover` (`ui/anchored.tsx`) at that control, never a dialog in the middle; `confirmAction` opens one at whatever was pressed |
+| A short choice, form or confirmation opened from a control | `AnchoredPopover` (`ui/anchored.tsx`) at that control, never a dialog in the middle; `confirmAction` opens one at whatever was pressed. The web app's `Sheet` does the same wide, and never dims |
 | What really takes the whole window (a lightbox, the palette) | `ui/dialog.tsx`, and only from the list in `scripts/check-centered-modals.mjs`, each with why |
 | A tooltip | `ui/tooltip.tsx`, or `title` naming the action ("Send", "Copy") |
 | Loading | `Skeleton` for a shape to come, `Shimmer` for words at work, `Spinner` only inside a control that waits |
