@@ -139,6 +139,9 @@ const SUITES = [
   // Left out until the composer kept its own undo (2026-12-06): ⌘Z did nothing after a pasted chip.
   [20, "test:clipboard-ui", MAC],
   [20, "test:composer-undo-ui", MAC],
+  // The desk's anchored popovers (2026-12-09): at their control, nothing dimmed, held while a list arrives, a phone's
+  // sheet. 28 s on a Mac with its own server.
+  [28, "test:anchored-popover-ui", MAC],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
   [30, "test:approval-answer-ui", MAIN],
   [30, "test:model-picker-ui", MAIN],
