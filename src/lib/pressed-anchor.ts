@@ -20,13 +20,18 @@ function note(target: EventTarget | null) {
 
 // A window's page only: a test in Node loads this with no document.
 globalThis.document?.addEventListener("pointerdown", (event) => note(event.target), true)
+// Return or Space presses the focused control; a plain key on a focused control that isn't a field is its shortcut
+// (T on an automation's row turns it on). A chord (⌘K) is the window's, wherever focus is.
 globalThis.document?.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" || event.key === " ") note(document.activeElement)
+  const focused = document.activeElement
+  if (!focused || focused === document.body) return
+  const field = focused.matches("input, textarea, [contenteditable=true]")
+  if (event.key === "Enter" || event.key === " " || (!field && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.length === 1)) note(focused)
 }, true)
 
 /**
- * What a popover asked for from state opens at: the control just pressed, by pointer or by Return or Space on it (a
- * composer's field for a slash command), or where it stood if it's gone since (a menu's row, its menu closed while the
+ * What a popover asked for from state opens at: the control just pressed, by pointer, by Return or Space on it (a
+ * composer's field for a slash command) or by its own key, or where it stood if it's gone since (a menu's row, its menu closed while the
  * ask read something first). Null when nothing was, such as a shortcut pressed on the window: then it opens near the
  * top, centered, where the palette does.
  */

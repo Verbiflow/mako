@@ -15,6 +15,7 @@ import { automationFingerprint, isApproved } from "@mako/host/contracts/automati
 import type { JsonValue } from "@mako/host/contracts/json"
 import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
+import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 
 /**
@@ -53,6 +54,8 @@ export interface AutomationReview {
   action: "on" | "run" | "save"
   before?: JsonValue
   after: JsonValue
+  /** The control pressed to ask (Turn on, Run now, Save): the review opens there (`pressedAnchor`). */
+  anchor: Element | PressedPlace | null
   answer(approved: boolean): void
 }
 
@@ -205,14 +208,15 @@ export function approvedNow(view: Pick<AutomationView, "local" | "fingerprint">)
 }
 
 /** Shows what approving would approve and waits for the person's answer; a second review answers the first with no. */
-export function reviewChange(request: Omit<AutomationReview, "answer">): Promise<boolean> {
+export function reviewChange(request: Omit<AutomationReview, "answer" | "anchor">): Promise<boolean> {
+  const anchor = pressedAnchor()
   automationsStore.get().review?.answer(false)
   return new Promise((resolve) => {
     const answer = (approved: boolean) => {
       if (automationsStore.get().review?.answer === answer) automationsStore.set({ review: null })
       resolve(approved)
     }
-    automationsStore.set({ review: { ...request, answer } })
+    automationsStore.set({ review: { ...request, anchor, answer } })
   })
 }
 

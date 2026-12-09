@@ -5,7 +5,7 @@ import type { FinTarget } from "@mako/host/contracts/fin-tuning"
 import { TargetPicker } from "@/components/settings/fin-rules"
 import { FileIcon } from "@/components/ui/file-icon"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
 import { Action, FIELD, Keys } from "@/components/ui/kit"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { DescriptionCount, DescriptionField } from "@/components/apexes/description-field"
@@ -15,6 +15,7 @@ import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { acp } from "@/state/acp"
 import { acpStore } from "@/state/acp-state"
+import { confirmStore } from "@/state/confirm"
 import { closeApexDialog, confirmMoveIn, createApex, draftApexDescription, moveIntoApex, promoteToApex, useApexDialog } from "@/state/apexes"
 import { promoteApexFolder } from "@/state/apex-places"
 import { draftForCluster, muteCluster, quietApexSuggestion } from "@/state/routing"
@@ -30,22 +31,30 @@ import { useThreads } from "@/state/thread-store"
  * model it starts on. No kinds: its description says what it's for, and the Apex writes the lasting parts of it into
  * its rules and plan at its first task. An Apex owns an ongoing area; a one-off task is a Thread, which leads Fins as
  * well, and the form says so with examples from the person's own projects. Making one runs no turn: it opens for the
- * person's first task. Keyboard first: the name has focus, ⌘↩ makes it, Escape leaves.
+ * person's first task. Keyboard first: the name has focus, ⌘↩ makes it, Escape leaves. It opens at what asked for it
+ * (New Apex, a menu's row), with the desk still there.
  */
 export function ApexDialog() {
   const open = useApexDialog((state) => state.open)
+  const anchor = useApexDialog((state) => state.anchor)
   return (
-    <Dialog open={open !== null} onOpenChange={(next) => (next ? undefined : closeApexDialog())}>
-      <DialogContent data-apex-dialog={open?.mode} className="flex max-h-[min(44rem,calc(100vh-4rem))] flex-col gap-0 p-0">
-        {open?.mode === "new" ? (
-          <NewApex {...(open.folder && { folder: open.folder })} {...(open.cluster && { cluster: open.cluster })} {...(open.suggestion && { suggestion: open.suggestion })} {...(open.name && { named: open.name })} />
-        ) : open?.mode === "promote" ? (
-          <PromoteApex conversation={open.conversation} name={open.name} {...(open.suggestion && { suggestion: open.suggestion })} />
-        ) : open?.mode === "promote-folder" ? (
-          <NewApex named={open.folder.name} {...(open.folder.project && { folder: open.folder.project })} gathering={open.folder} />
-        ) : null}
-      </DialogContent>
-    </Dialog>
+    <AnchoredPopover
+      open={open !== null}
+      onOpenChange={(next) => (next ? undefined : closeApexDialog())}
+      anchor={anchor}
+      data-apex-dialog={open?.mode}
+      className="max-h-[min(44rem,calc(100vh-4rem))] w-[min(36rem,calc(100vw-24px))]"
+      // Moving a Thread in from another project asks first, in a confirmation of its own: a press there isn't outside.
+      onInteractOutside={(event) => { if (confirmStore.get().request) event.preventDefault() }}
+    >
+      {open?.mode === "new" ? (
+        <NewApex {...(open.folder && { folder: open.folder })} {...(open.cluster && { cluster: open.cluster })} {...(open.suggestion && { suggestion: open.suggestion })} {...(open.name && { named: open.name })} />
+      ) : open?.mode === "promote" ? (
+        <PromoteApex conversation={open.conversation} name={open.name} {...(open.suggestion && { suggestion: open.suggestion })} />
+      ) : open?.mode === "promote-folder" ? (
+        <NewApex named={open.folder.name} {...(open.folder.project && { folder: open.folder.project })} gathering={open.folder} />
+      ) : null}
+    </AnchoredPopover>
   )
 }
 
@@ -56,7 +65,7 @@ function Heading({ title, line }: { title: string; line?: string }) {
         <ApexMark className="size-4" />
       </span>
       <div className="min-w-0">
-        <DialogTitle className="text-title font-semibold">{title}</DialogTitle>
+        <AnchoredTitle className="font-semibold">{title}</AnchoredTitle>
         {line ? <p className="mt-0.5 text-label text-muted-foreground">{line}</p> : null}
       </div>
     </div>

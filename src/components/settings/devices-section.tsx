@@ -4,7 +4,8 @@ import { XIcon } from "lucide-react"
 import { Devices, type MachineSheetProps, type OwnWake } from "@/components/settings/devices"
 import { DeviceAccessPanel } from "@/components/settings/device-access"
 import { DeviceGrantsPanel } from "@/components/settings/device-grants"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
+import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
 import { IconAction } from "@/components/ui/kit"
 import { useAcp } from "@/state/acp"
 import { cloudAccount, useCloudAccount, watchAccountDetail } from "@/state/cloud-account"
@@ -155,24 +156,29 @@ function AccessFromElsewhere() {
   return <DeviceAccessPanel devices={devices?.list ?? []} label={localWords("this Mac")} />
 }
 
-/** Add a machine in a window: a dialog over Settings, closed by its cross, Escape or a click outside. */
+/** Add a machine at the button that asked, over Settings, closed by its cross, Escape or a press outside. */
 function MachineDialog({ open, onDismiss, title, children }: MachineSheetProps) {
+  // The press that opened it, read as it opens: it opens there.
+  const [shown, setShown] = useState<{ open: boolean; anchor: Element | PressedPlace | null }>({ open: false, anchor: null })
+  if (shown.open !== open) setShown({ open, anchor: open ? pressedAnchor() : shown.anchor })
   return (
-    <Dialog
+    <AnchoredPopover
       open={open}
       onOpenChange={(next) => {
         if (!next) onDismiss()
       }}
+      anchor={shown.anchor}
+      align="end"
+      className="max-h-[90vh] w-[min(32rem,calc(100vw-24px))] overflow-y-auto p-5"
+      data-machine-sheet
     >
-      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto p-6" data-machine-sheet>
-        <header className="mb-4 flex items-center gap-3">
-          <DialogTitle className="min-w-0 flex-1 truncate text-title">{title}</DialogTitle>
-          <IconAction label="Close" onClick={onDismiss}>
-            <XIcon />
-          </IconAction>
-        </header>
-        {children}
-      </DialogContent>
-    </Dialog>
+      <header className="mb-4 flex items-center gap-3">
+        <AnchoredTitle className="min-w-0 flex-1 truncate">{title}</AnchoredTitle>
+        <IconAction label="Close" onClick={onDismiss}>
+          <XIcon />
+        </IconAction>
+      </header>
+      {children}
+    </AnchoredPopover>
   )
 }

@@ -20,6 +20,7 @@ import type { BetweenRow } from "@mako/host/contracts/apexes"
 import type { RouteAnswer } from "@mako/host/contracts/routing"
 import { apexNamedBy } from "@mako/host/contracts/automations"
 import { getMako, hasBridge } from "@/lib/bridge"
+import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
 import { threadChildren } from "@/state/acp-state"
 import { acpStore, useAcpConversation, useRailAcp } from "@/state/acp-state"
 import { confirmAction } from "@/state/confirm"
@@ -278,11 +279,12 @@ export type ApexDialog =
   | { mode: "promote"; conversation: string; name: string; suggestion?: string }
   | { mode: "promote-folder"; folder: { id: string; name: string; threads: readonly string[]; project?: string } }
   | null
-export const apexDialogStore = createStore<{ open: ApexDialog }>({ open: null })
+/** `anchor`: the control pressed to open it (New Apex, a menu's row): the form opens there (`pressedAnchor`). */
+export const apexDialogStore = createStore<{ open: ApexDialog; anchor: Element | PressedPlace | null }>({ open: null, anchor: null })
 export const useApexDialog = createHook(apexDialogStore)
 
 export function openNewApex(folder?: string, cluster?: { key: string; name: string }, from?: { suggestion: string; name: string }): void {
-  apexDialogStore.set({ open: { mode: "new", ...(folder && { folder }), ...(cluster && { cluster }), ...(from && { suggestion: from.suggestion, name: from.name }) } })
+  apexDialogStore.set({ open: { mode: "new", ...(folder && { folder }), ...(cluster && { cluster }), ...(from && { suggestion: from.suggestion, name: from.name }) }, anchor: pressedAnchor() })
 }
 
 /**
@@ -307,12 +309,12 @@ export function usePromoteOffered(): boolean {
 }
 
 export function openPromoteApex(conversation: string, name: string, suggestion?: string): void {
-  apexDialogStore.set({ open: { mode: "promote", conversation, name, ...(suggestion && { suggestion }) } })
+  apexDialogStore.set({ open: { mode: "promote", conversation, name, ...(suggestion && { suggestion }) }, anchor: pressedAnchor() })
 }
 
 /** Promote folder to Apex: a new Apex named for the folder, its Threads moved in as its Fins. */
 export function openPromoteFolder(folder: { id: string; name: string; threads: readonly string[]; project?: string }): void {
-  apexDialogStore.set({ open: { mode: "promote-folder", folder } })
+  apexDialogStore.set({ open: { mode: "promote-folder", folder }, anchor: pressedAnchor() })
 }
 
 export function closeApexDialog(): void {

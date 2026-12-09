@@ -134,13 +134,14 @@ async function shoot() {
     await click("[data-turn-bar] [role=switch]")
 
     // The undo's preview, three groups, then after it.
-    await click("[data-turn-bar] [data-undo-turn]")
+    // Pressed as a person does, so the preview opens at the button (`pressedAnchor`), and shot with the window round it.
+    await pointer("[data-turn-bar] [data-undo-turn]")
     await until(`document.querySelector("[data-turn-undo='ready']")`, "the undo preview")
     assert.deepEqual(await evaluate(`[...document.querySelectorAll("[data-undo-group]")].map((el) => el.dataset.undoGroup)`), ["Undo", "Kept", "Can't split"])
-    await capture(`attr-review-undo-preview-${theme}.png`, "[data-slot=dialog-content]")
+    await capture(`attr-review-undo-preview-${theme}.png`)
     await click("[data-turn-undo-confirm]")
     await until(`document.querySelector("[data-turn-undo='done']")`, "the undo done")
-    await capture(`attr-review-undo-done-${theme}.png`, "[data-slot=dialog-content]")
+    await capture(`attr-review-undo-done-${theme}.png`)
   }
   app.exit(0)
 }
