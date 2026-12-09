@@ -137,6 +137,12 @@ export class ControlRecording {
   }
   private dropped = 0
   private writing: Promise<void> | undefined
+  /**
+   * The time of a frame taken in and not yet in the video's queue, its timeline line still being written: the video
+   * waits for it at any slot from then on, rather than show the picture before it there and this one only once its
+   * line is written (40 ms and more late on a loaded Linux runner, 2026-12-09).
+   */
+  private storingAt: number | undefined
   private pendingFrame: IncomingFrame | undefined
   private frameTimer: ReturnType<typeof setTimeout> | undefined
   private nextWriteAt = -Infinity
@@ -429,6 +435,7 @@ export class ControlRecording {
       return Promise.resolve()
     }
     const bytes = data
+    this.storingAt = at
     this.writing = (async () => {
       const metadataStart = performance.now()
       // Capture already uses this bounded header reader. Do not dispatch a
@@ -524,6 +531,7 @@ export class ControlRecording {
         this.videoQueue.push(queued)
         this.queuedVideoBytes += bytes.length
       }
+      this.storingAt = undefined
       this.encodingTiming.maxQueuedFrames = Math.max(
         this.encodingTiming.maxQueuedFrames,
         this.videoQueue.length
@@ -549,6 +557,10 @@ export class ControlRecording {
       })
       .finally(() => {
         this.writing = undefined
+        if (this.storingAt !== undefined) {
+          this.storingAt = undefined
+          this.videoWake?.()
+        }
         void this.flushFrame()
       })
     return this.writing
@@ -725,6 +737,11 @@ export class ControlRecording {
         const remaining = this.start + at - performance.now()
         if (!this.sourceEnded && remaining > 0) {
           await wait(remaining)
+          continue
+        }
+        // A frame from this slot's time or before is still on its way into the queue: wait for it (`storingAt`).
+        if (!this.sourceEnded && this.storingAt !== undefined && this.storingAt <= at) {
+          await wait(interval)
           continue
         }
         this.skippedFrameSlots += Math.max(0, ordinal - nextOrdinal)

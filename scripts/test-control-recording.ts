@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile } from "node:fs/promises"
+import { mkdtemp, open, readFile, type FileHandle } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { execFile } from "node:child_process"
@@ -33,11 +33,27 @@ const frame = async (color: string, width = 640, height = 480) =>
       .jpeg()
       .toBuffer()
   )
+// The second frame's line in the timeline is written slowly, as a loaded runner writes it: the frame is the scene from
+// the time it came, and the video shows it from then, not from when its line was written. Shown from then, it
+// reached the video more than 40 ms late on a Linux runner (gate 23, 2026-12-09), and "New source pixels reach the video"
+// failed one run in 80.
+const handle = await open(join(directory, "probe"), "w")
+// Every FileHandle shares this prototype, the recording's journal too.
+const fileHandle: FileHandle = Object.getPrototypeOf(handle)
+await handle.close()
+const journalWrite = fileHandle.writeFile
+let slowWrites = false
+fileHandle.writeFile = async function (this: FileHandle, ...args: Parameters<FileHandle["writeFile"]>) {
+  if (slowWrites) await delay(200)
+  return journalWrite.apply(this, args)
+}
 await recording.frame(await frame("#3a2828", 480, 300), 1600, 1000)
 await delay(80)
 recording.pointer({ x: 100, y: 100, pressed: true })
 await delay(80)
+slowWrites = true
 await recording.frame(await frame("#283a28", 1600, 1000), 1600, 1000)
+slowWrites = false
 await delay(80)
 recording.pointer({ x: 260, y: 180, pressed: false })
 await delay(80)

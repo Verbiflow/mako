@@ -375,6 +375,33 @@ test("the actual compaction worker observes cancellation without deleting staged
 // A reader that answers every read with nothing, and ends itself when stopped, as `exitWhenStopped` does.
 const readerEntry = new URL("data:text/javascript," + encodeURIComponent(`import{parentPort,workerData}from'node:worker_threads';const stop=workerData.${STOP_PORT};stop.once('message',()=>process.exit(0));stop.unref();parentPort.on('message',m=>parentPort.postMessage({id:m.id,rows:null}))`))
 
+// The real reader, its connections' close slowed and marked in a file beside the journal, so the order of a close
+// and the answer is pinned whatever the machine's timing.
+const slowCloseReader = new URL("data:text/javascript," + encodeURIComponent(`import{DatabaseSync}from'node:sqlite';import{writeFileSync}from'node:fs';const close=DatabaseSync.prototype.close;DatabaseSync.prototype.close=function(){Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,300);close.call(this);writeFileSync(${JSON.stringify(join(tmpdir(), "mako-reader-closed-"))}+process.pid,'closed')};await import(${JSON.stringify(import.meta.resolve("@mako/host/conversations/journal-reader-worker"))})`))
+
+test("a journal reader lets go of the file before it answers", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mako-reader-close-"))
+  const marked = join(tmpdir(), `mako-reader-closed-${process.pid}`)
+  rmSync(marked, { force: true })
+  const snapshot = auditSnapshot(0)
+  const journal = new LiveJournal(root, snapshot.session.id)
+  journal.commit(snapshot)
+  await journal.close()
+  const readers = new JournalReaders(slowCloseReader)
+  try {
+    const rows = await readers.read(join(root, `${snapshot.session.id}.sqlite`), false)
+    // Answered first, the reader's connection was at times the file's last: its close checkpointed and removed the log
+    // after the host had let go of the journal and stamped its files, and the next history sweep read the journal in
+    // again with nothing new (gate 24 on Linux, 2026-12-09).
+    assert.ok(existsSync(marked), "the reader closed its connection before the answer came")
+    assert.ok(rows, "the rows still come")
+  } finally {
+    await readers.stop()
+    rmSync(marked, { force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("journal reader stop calls share the worker's actual exit", async context => {
   const readers = new JournalReaders(readerEntry)
   await readers.read("/unused-lifetime-fixture", false)
