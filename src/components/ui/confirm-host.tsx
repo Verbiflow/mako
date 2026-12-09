@@ -1,6 +1,6 @@
 import { useId, useState, type KeyboardEvent } from "react"
 import { AppWindowIcon, CircleStopIcon, FileIcon, FolderIcon, GitBranchIcon, GitMergeIcon, InfoIcon, MessageSquareIcon, Trash2Icon } from "lucide-react"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
 import { cn } from "@/lib/utils"
 import { useConfirm } from "@/state/confirm"
 import { PathLabel } from "@/components/ui/path-label"
@@ -12,11 +12,14 @@ const proseSubjects: ReadonlySet<string> = new Set(["app", "session"])
 /** Both answers share one box, so neither reads heavier than the other. */
 const answer = "pressable inline-flex h-7 min-w-18 items-center justify-center px-3 text-ui font-medium transition-colors duration-100 focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-ring"
 
-/** The one dialog `confirmAction` opens, mounted once beside the toaster. */
+/**
+ * The one confirmation `confirmAction` opens, mounted once beside the toaster: at the control that asked, with the
+ * desk still there behind it, not a dialog dimming the middle of the window.
+ */
 export function ConfirmHost() {
   const live = useConfirm((state) => state.request)
   const bodyId = useId()
-  // Answering clears the request at once; the closing dialog keeps showing what was asked.
+  // Answering clears the request at once; the closing popover keeps showing what was asked.
   const [shown, setShown] = useState(live)
   if (live && live !== shown) setShown(live)
   const request = live ?? shown
@@ -30,77 +33,78 @@ export function ConfirmHost() {
   }
 
   return (
-    <Dialog open={Boolean(live)} onOpenChange={(open) => { if (!open) live?.answer(false) }}>
-      <DialogContent
-        className="w-[calc(100vw-32px)] max-w-dialog overflow-hidden"
-        aria-describedby={bodyId}
-        data-confirm-dialog=""
-        data-corners="square"
-        tabIndex={-1}
-        onKeyDown={keys}
-        onOpenAutoFocus={(event) => {
-          // The dialog takes focus itself: a ring on either answer before anyone pressed a key reads as a choice made for them.
-          event.preventDefault()
-          if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
-        }}
-      >
-        <div className="flex gap-2.5 px-5 pt-4.5">
-          {Icon ? <Icon className={cn("mt-1 size-4 shrink-0", negative ? "text-negative/90" : "text-muted-foreground")} strokeWidth={1.75} aria-hidden /> : null}
-          <div className="min-w-0 flex-1">
-            <DialogTitle className="text-title leading-6">{request?.title}</DialogTitle>
-            <p id={bodyId} className="mt-0.5 text-ui leading-relaxed text-muted-foreground">{request?.body}</p>
-          </div>
+    <AnchoredPopover
+      open={Boolean(live)}
+      onOpenChange={(open) => { if (!open) live?.answer(false) }}
+      anchor={request?.anchor}
+      className="w-[min(26rem,calc(100vw-24px))]"
+      aria-describedby={bodyId}
+      data-confirm-dialog=""
+      data-corners="square"
+      tabIndex={-1}
+      onKeyDown={keys}
+      onOpenAutoFocus={(event) => {
+        // The popover takes focus itself: a ring on either answer before anyone pressed a key reads as a choice made for them.
+        event.preventDefault()
+        if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
+      }}
+    >
+      <div className="flex gap-2.5 px-4 pt-3.5">
+        {Icon ? <Icon className={cn("mt-1 size-4 shrink-0", negative ? "text-negative/90" : "text-muted-foreground")} strokeWidth={1.75} aria-hidden /> : null}
+        <div className="min-w-0 flex-1">
+          <AnchoredTitle>{request?.title}</AnchoredTitle>
+          <p id={bodyId} className="mt-0.5 text-ui leading-relaxed text-muted-foreground">{request?.body}</p>
         </div>
-        {request?.subjects?.length ? (
-          <ul className="mx-5 mt-3.5 bg-shell/55 py-1">
-            {request.subjects.map((subject) => {
-              const SubjectIcon = subjectIcons[subject.kind]
-              return (
-                <li key={`${subject.kind}:${subject.id ?? subject.name}`} className="flex h-8 items-center gap-2.5 px-3">
-                  <SubjectIcon className="size-3.5 shrink-0 text-faint" aria-label={subject.kind} />
-                  {subject.kind === "file" ? <PathLabel path={subject.name} className="flex-1" nameClassName="text-foreground/90" /> :
-                  <span className={cn("min-w-0 flex-1 truncate text-label text-foreground/90", !proseSubjects.has(subject.kind) && "font-mono")} title={subject.name}>{subject.name}</span>}
-                  {subject.detail ? (
-                    <span className={cn("shrink-0 text-label", subject.lost ? "text-negative/85" : "text-faint")}>{subject.detail}</span>
-                  ) : null}
-                </li>
-              )
-            })}
-            {request.more ? (
-              <li className="flex h-8 items-center px-3 pl-9 text-label text-faint">And {request.more} more</li>
-            ) : null}
-          </ul>
-        ) : null}
-        {request?.note ? (
-          <p className="mx-5 mt-2.5 flex gap-2 text-label leading-relaxed text-faint">
-            <InfoIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-            {request.note}
-          </p>
-        ) : null}
-        <div className="mt-2 flex justify-end gap-2 px-5 py-3">
-          <button
-            type="button"
-            data-confirm-cancel=""
-            onClick={() => live?.answer(false)}
-            className={cn(answer, "text-foreground/85 hover:text-foreground bg-fill-hover hover:bg-fill-selected")}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            data-confirm-action=""
-            onClick={() => live?.answer(true)}
-            className={cn(
-              answer,
-              negative
-                ? "bg-negative/12 text-negative hover:bg-negative/20"
-                : "bg-primary text-primary-foreground hover:opacity-90"
-            )}
-          >
-            {request?.confirm}
-          </button>
-        </div>
-      </DialogContent>
-    </Dialog>
+      </div>
+      {request?.subjects?.length ? (
+        <ul className="mx-4 mt-3 bg-shell/55 py-1">
+          {request.subjects.map((subject) => {
+            const SubjectIcon = subjectIcons[subject.kind]
+            return (
+              <li key={`${subject.kind}:${subject.id ?? subject.name}`} className="flex h-8 items-center gap-2.5 px-3">
+                <SubjectIcon className="size-3.5 shrink-0 text-faint" aria-label={subject.kind} />
+                {subject.kind === "file" ? <PathLabel path={subject.name} className="flex-1" nameClassName="text-foreground/90" /> :
+                <span className={cn("min-w-0 flex-1 truncate text-label text-foreground/90", !proseSubjects.has(subject.kind) && "font-mono")} title={subject.name}>{subject.name}</span>}
+                {subject.detail ? (
+                  <span className={cn("shrink-0 text-label", subject.lost ? "text-negative/85" : "text-faint")}>{subject.detail}</span>
+                ) : null}
+              </li>
+            )
+          })}
+          {request.more ? (
+            <li className="flex h-8 items-center px-3 pl-9 text-label text-faint">And {request.more} more</li>
+          ) : null}
+        </ul>
+      ) : null}
+      {request?.note ? (
+        <p className="mx-4 mt-2.5 flex gap-2 text-label leading-relaxed text-faint">
+          <InfoIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          {request.note}
+        </p>
+      ) : null}
+      <div className="mt-1 flex justify-end gap-2 px-4 py-3">
+        <button
+          type="button"
+          data-confirm-cancel=""
+          onClick={() => live?.answer(false)}
+          className={cn(answer, "text-foreground/85 hover:text-foreground bg-fill-hover hover:bg-fill-selected")}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          data-confirm-action=""
+          onClick={() => live?.answer(true)}
+          className={cn(
+            answer,
+            negative
+              ? "bg-negative/12 text-negative hover:bg-negative/20"
+              : "bg-primary text-primary-foreground hover:opacity-90"
+          )}
+        >
+          {request?.confirm}
+        </button>
+      </div>
+    </AnchoredPopover>
   )
 }

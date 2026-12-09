@@ -14,6 +14,7 @@ import { prefsStore, setPref } from "@/state/prefs"
 import { createStore } from "@/state/store"
 import { causeText } from "@/lib/mend"
 import { TERMINAL_NOT_ON_MACHINE } from "@mako/host/contracts/terminal"
+import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
 
 export interface TerminalOutput {
   sessionId: string
@@ -28,6 +29,8 @@ export interface TerminalState {
   snapshots: Record<string, TerminalSnapshot | undefined>
   faults: Record<string, string | undefined>
   closingId?: string
+  /** The control pressed to close it: the ask opens there (`pressedAnchor`). */
+  closingAnchor?: Element | PressedPlace | null
   fault?: string
   /** A cloud conversation whose machine can't open a shell: its words, which its Terminal panel says beside Bring back. */
   unplaced: Record<string, string | undefined>
@@ -541,7 +544,7 @@ export const terminalActions = {
     const session = terminalStore.get().sessions.find((s) => s.id === sessionId)
     if (!session) return
     if (session.status === "running")
-      terminalStore.set({ closingId: session.id })
+      terminalStore.set({ closingId: session.id, closingAnchor: pressedAnchor() })
     else void terminalActions.kill(session.id)
   },
   cancelClose() {

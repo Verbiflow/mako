@@ -1,8 +1,9 @@
+import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
 import { createHook, createStore } from "@/state/store"
 
 /**
- * The person's own time for a message a limit holds ("Wait ▾ › At a time…"): one dialog asks for it, mounted once
- * beside the confirm dialog (`WaitAtHost`). `earliest` is the limit's reset when it named one: a wait never ends before
+ * The person's own time for a message a limit holds ("Wait ▾ › At a time…"): one popover asks for it, at the menu's
+ * row that asked, mounted once beside the confirmation (`WaitAtHost`). `earliest` is the limit's reset when it named one: a wait never ends before
  * it, so the picker starts there and refuses anything sooner.
  */
 export interface WaitAtRequest {
@@ -11,6 +12,8 @@ export interface WaitAtRequest {
   earliest?: number
   /** The time the picker opens on. */
   initial: number
+  /** The control pressed to ask, where the popover opens (`pressedAnchor`). */
+  anchor: Element | PressedPlace | null
   answer(at: number | null): void
 }
 
@@ -21,13 +24,15 @@ interface WaitAtState {
 export const waitAtStore = createStore<WaitAtState>({ request: null })
 export const useWaitAt = createHook(waitAtStore)
 
-/** Asks for a time; null when the person closed the dialog. A second ask answers the first with null. */
-export function askWaitAt(request: Omit<WaitAtRequest, "answer">): Promise<number | null> {
+/** Asks for a time; null when the person closed the popover. A second ask answers the first with null. */
+export function askWaitAt(request: Omit<WaitAtRequest, "answer" | "anchor">): Promise<number | null> {
+  const anchor = pressedAnchor()
   waitAtStore.get().request?.answer(null)
   return new Promise((resolve) => {
     waitAtStore.set({
       request: {
         ...request,
+        anchor,
         answer: (at) => {
           waitAtStore.set({ request: null })
           resolve(at)

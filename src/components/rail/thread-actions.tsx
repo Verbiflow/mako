@@ -19,6 +19,7 @@ import { wholeThreadTargets } from "@/state/session-archive"
 import { viewer } from "@/state/viewer"
 import { lostVersions } from "@/state/lost-versions"
 import { CodePiece } from "@/components/ui/code-piece"
+import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
 import { restoreVersionsCode } from "@/desk/pieces"
 import { useWindowRoutes, windowRoutesStore } from "@/state/window-routes"
 import { automationFromThread } from "@/state/automations-view"
@@ -65,6 +66,8 @@ function useThreadMenu(props: ThreadMenuProps) {
   // Versions of its files the disk lost: asked when the menu opens, so the entry shows only when there are some.
   const [lost, setLost] = useState(0)
   const [restoring, setRestoring] = useState(false)
+  // The menu's row that chose it: the restore list opens there.
+  const [restoreAnchor, setRestoreAnchor] = useState<Element | PressedPlace | null>(null)
   // Restore chosen at least once: its dialog mounts from then (`Restore`).
   const [restored, setRestored] = useState(false)
   const renaming = useRef(false)
@@ -74,7 +77,9 @@ function useThreadMenu(props: ThreadMenuProps) {
     lost,
     restoring,
     restored,
+    restoreAnchor,
     restore: () => {
+      setRestoreAnchor(pressedAnchor())
       setRestored(true)
       setRestoring(true)
     },
@@ -288,12 +293,12 @@ function MenuKey({ children }: { children: string }) {
   return <span className="ml-auto pl-4 text-label text-faint">{children}</span>
 }
 
-/** A Thread's Restore dialog, code of its own: mounted once first chosen, and kept for its closing to play. */
+/** A Thread's Restore popover, code of its own: mounted once first chosen, and kept for its closing to play. */
 function Restore({ thread, title, menu }: { thread: string | undefined; title: string; menu: ReturnType<typeof useThreadMenu> }) {
   if (!menu.restored) return null
   return (
     <CodePiece code={restoreVersionsCode} what="Restore">
-      {({ RestoreVersions }) => <RestoreVersions thread={menu.restoring ? thread : undefined} title={title} onClose={menu.doneRestoring} />}
+      {({ RestoreVersions }) => <RestoreVersions thread={menu.restoring ? thread : undefined} title={title} anchor={menu.restoreAnchor} onClose={menu.doneRestoring} />}
     </CodePiece>
   )
 }
