@@ -44,8 +44,6 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * - `MOVES`: on a Mac for a pull request that moves a Thread or names its place (`ci-changes.mjs`'s `moves`), in a job of
  *   its own (`--moves`), and on main.
  * - `NIGHTLY` (below): once a night on main's newest commit (`nightly-suites.yml`), on a Mac, and on no push.
- * - `QUARANTINED`: on main alone, failing there more than on pull requests: a flake to fix, named with its record,
- *   never skipped silently. Each is tracked until it's fixed and moved back.
  * Cut on 2026-12-08, with what of each was worth keeping moved to the gate (the pull request says where): twelve
  * suites that failed 83 times in the three weeks before and caught no change that broke anything, transcript-rows-ui,
  * composer-edges-ui, animations-ui, preview-recovery-ui, apex-adopt-ui, background-work-ui, surfaces-ui,
@@ -63,7 +61,6 @@ const MAC = "mac"
 const LINUX = "linux"
 const MAIN = "main"
 const MOVES = "moves"
-const QUARANTINED = "quarantined"
 const SUITES = [
   // Main alone until 2026-12-08, where it caught two changes that broke a move: now on the pull requests that reach one.
   [150, "test:moves-ui", MOVES],
@@ -100,6 +97,15 @@ const SUITES = [
   [15, "test:shell-run-ui", LINUX],
   [8, "test:fins-fresh-on-return-ui", MAC],
   [12, "test:recipe-approval-ui", LINUX],
+  // Quarantined on main until 2026-12-09, and each failure there was the product's. page-fit-ui (13 main commits, 6
+  // pull requests): a frame that chased its own page (#1465), took a height from a page not laid out yet (#1670), or
+  // listened for its page only after paint (#1811). checkpoints-ui (red on main from #1754 to #1802): the composer's
+  // late read of the hand-off settings dropped a held Thread's notice and its project's switch. Neither failed on main
+  // in the 119 runs since. On Linux page-fit-ui failed one run of three: it judged the frame by its last sampled
+  // height, a second old, not the one it held as the watch ended. Read then, it passed ten of ten there, and
+  // checkpoints-ui eight of eight.
+  [88, "test:page-fit-ui", LINUX],
+  [42, "test:checkpoints-ui", LINUX],
   [42, "test:cloud-start-ui", MAC],
   [44, "test:question-card-ui", LINUX],
   [21, "test:history-ui", LINUX],
@@ -199,12 +205,6 @@ const SUITES = [
   [23, "test:appshot-ui", MAIN],
   [23, "test:cloud-machine-ui", MAIN],
   [22, "test:provider-ui", MAIN],
-  // Flakes, by their failures on main and on pull requests from 2026-11-09 to 12-04.
-  // page-fit-ui: 13 main commits failed, 6 pull requests; "every page settles at one height".
-  [76, "test:page-fit-ui", QUARANTINED],
-  // checkpoints-ui: no flake but red on main since #1754 (b09e7caa51, 2026-12-04), "the project's switch is offered",
-  // every run; until that is fixed, at review it would fail every pull request that reaches the UI.
-  [46, "test:checkpoints-ui", QUARANTINED],
 ]
 /**
  * Moved to the nightly run on 2026-12-08: suites that caught no change that broke anything in the audit's three weeks
