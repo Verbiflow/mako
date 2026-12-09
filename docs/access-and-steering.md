@@ -1048,6 +1048,19 @@ in starts with the Thread's values its launch read (`Resident.startedWith`);
 past the window, in another folder or title, or after its worktree was made
 again, it reads them again. The resume verdict and the tools' grant are asked
 at every wake.
+A close that can't prove its process gone (`ProviderProcessOutlivedError`)
+leaves the provider where it was: its execution owner takes no input, and
+nothing starts in its place while the process may still write the session.
+That close is never where the Thread stays. It goes again when Node sees the
+process exit, when a message comes or the person writes (`drain`, `prewarm`),
+and on a backoff from 15 s to five minutes (`LiveHibernation.closeAgain`), as a
+hibernation that lets what never reached the provider wait; once it succeeds,
+the provider wakes for what is queued. "Outlived" itself is judged a grace
+after SIGKILL was actually sent, by the clock, and after one poll of the loop,
+where Node reads an exit: a loop held while the process exited (a Mac waking
+from sleep runs every due timer at once) once read as a process still running,
+and its Thread refused every message until the host restarted
+(`endProviderProcess`, `test-provider-process.ts`, `test-close-again.ts`).
 While a provider rests warm, a job has its harness's held credential reads
 checked every 2.5 s (`keepAccountsFresh`, `CredentialRevisions.refresh`): on
 Claude, the Keychain item's last-written stamp, read from its attributes by

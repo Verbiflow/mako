@@ -8,6 +8,7 @@ import { hostWarn } from "../base/host-log.js"
 import { hostStopping } from "../base/host-stopping.js"
 import { oomKills } from "../base/memory-kills.js"
 import { errorMessage } from "../base/error-message.js"
+import type { FailureBoundary } from "../contracts/error-message.js"
 import { onWindows } from "../base/platform.js"
 import { signalProcessTree } from "../base/process-tree.js"
 import { trackProviderPid, untrackProviderPid } from "../base/provider-children.js"
@@ -130,35 +131,73 @@ export function providerProcessGone(child: ChildProcess): boolean {
 /** How ending a provider process came out: Node saw it exit, or it was still there a grace after SIGKILL and may still write. */
 export type ProviderProcessEnd = "exited" | "outlived"
 
-/** A close that couldn't prove its process gone. Whoever holds the process's place keeps it, and a later close tries again. */
+/**
+ * A close that couldn't prove its process gone. Whoever holds the process's place keeps it, and closes again once
+ * `exited` says Node saw the process end: a close that failed is never where its holder stays.
+ */
 export class ProviderProcessOutlivedError extends HostFailureError {
   readonly pid: number | undefined
+  /** Settles when Node sees the process exit, or at once if it already has. */
+  readonly exited: Promise<void>
 
-  constructor(pid: number | undefined) {
-    super("resume-failed", `A provider process${pid ? ` (pid ${pid})` : ""} is still running after Mako tried to end it.`)
+  constructor(child: ChildProcess) {
+    super("resume-failed", `A provider process${child.pid ? ` (pid ${child.pid})` : ""} is still running after Mako tried to end it.`)
     this.name = "ProviderProcessOutlivedError"
-    this.pid = pid
+    this.pid = child.pid
+    this.exited = providerProcessGone(child) ? Promise.resolve() : new Promise((resolve) => {
+      const gone = () => {
+        child.off("exit", gone)
+        child.off("error", failed)
+        resolve()
+      }
+      const failed = () => { if (providerProcessGone(child)) gone() }
+      child.once("exit", gone)
+      child.on("error", failed)
+    })
   }
+}
+
+/** The `ProviderProcessOutlivedError` behind a close that failed, through its causes and an `AggregateError`'s errors. */
+export function outlivedProcess({ error }: FailureBoundary, depth = 0): ProviderProcessOutlivedError | undefined {
+  if (error instanceof ProviderProcessOutlivedError) return error
+  if (!(error instanceof Error) || depth > 4) return undefined
+  const inner: unknown[] = error instanceof AggregateError ? Array.from<unknown>(error.errors) : []
+  for (const each of [...inner, error.cause]) {
+    const found = outlivedProcess({ error: each }, depth + 1)
+    if (found) return found
+  }
+  return undefined
 }
 
 const ending = new WeakMap<ChildProcess, Promise<ProviderProcessEnd>>()
 
 /**
  * Ends a provider process this host spawned, and says how that came out: `first` asks it to go (its input closed, or
- * SIGTERM), then SIGTERM if it hasn't, then SIGKILL, a grace apart; a process still there a grace after SIGKILL is
- * warned of and no longer waited for, which is `outlived`, not `exited`. Every signal goes through the process's own
- * handle and only before Node has seen it exit, while it is this process's unreaped child and its pid can't be
- * another's. A second call joins the first while it runs; one after `outlived` starts over. Never rejects, so it can
- * run in the background; what holds a place on this process uses `closeProviderProcess`.
+ * SIGTERM), then SIGTERM if it hasn't, then SIGKILL, each a grace after the one before was actually sent; a process
+ * still there a grace after SIGKILL, by the clock, is warned of and no longer waited for, which is `outlived`, not
+ * `exited`. Every signal goes through the process's own handle and only before Node has seen it exit, while it is this
+ * process's unreaped child and its pid can't be another's. A second call joins the first while it runs; one after
+ * `outlived` starts over. Never rejects, so it can run in the background; what holds a place on this process uses
+ * `closeProviderProcess`.
+ *
+ * A loop held past the grace (a Mac waking from sleep runs every due timer at once) is not the process outliving
+ * anything: it may well have exited meanwhile, with Node yet to read it. Each step is timed from the one before, the
+ * verdict needs the grace since SIGKILL on the clock, and it waits for one turn of the loop's polling, where Node
+ * reads a process's exit, before it is given (2026-12-09: a Thread refused every message until the host restarted).
  */
 export function endProviderProcess(child: ChildProcess, first: "input" | "SIGTERM" = "SIGTERM", graceMs = END_GRACE_MS): Promise<ProviderProcessEnd> {
   const already = ending.get(child)
   if (already) return already
   const ended = new Promise<ProviderProcessEnd>((resolve) => {
     if (providerProcessGone(child)) return resolve("exited")
-    const timers: ReturnType<typeof setTimeout>[] = []
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let polled: ReturnType<typeof setImmediate> | undefined
+    let settled = false
     const done = (end: ProviderProcessEnd) => {
-      for (const timer of timers) clearTimeout(timer)
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (polled) clearImmediate(polled)
       child.off("exit", exited)
       child.off("error", failed)
       resolve(end)
@@ -174,15 +213,35 @@ export function endProviderProcess(child: ChildProcess, first: "input" | "SIGTER
       if (onWindows() && child.pid) signalProcessTree(child.pid, name)
       else child.kill(name)
     }
+    const harder: NodeJS.Signals[] = first === "input" ? ["SIGTERM", "SIGKILL"] : ["SIGKILL"]
+    let killedAt: number | undefined
+    const judge = () => {
+      if (settled) return
+      const waited = killedAt === undefined ? 0 : performance.now() - killedAt
+      if (waited < graceMs) {
+        timer = setTimeout(judge, graceMs - waited)
+        return
+      }
+      // A timer runs before the loop polls, and the poll is where Node reads an exit that came while the loop was held.
+      polled = setImmediate(() => {
+        if (settled || providerProcessGone(child)) return done("exited")
+        hostWarn("provider", "a provider process outlived SIGKILL; no longer waiting for it", { pid: child.pid ?? "", waitedMs: Math.round(performance.now() - (killedAt ?? 0)) })
+        ending.delete(child)
+        done("outlived")
+      })
+    }
+    const escalate = (step: number) => {
+      timer = setTimeout(() => {
+        const name = harder[step]
+        if (!name) return judge()
+        signal(name)
+        if (name === "SIGKILL") killedAt = performance.now()
+        escalate(step + 1)
+      }, graceMs)
+    }
     if (first === "input") endChildInput(child)
     else signal("SIGTERM")
-    const harder: NodeJS.Signals[] = first === "input" ? ["SIGTERM", "SIGKILL"] : ["SIGKILL"]
-    harder.forEach((name, step) => timers.push(setTimeout(() => signal(name), graceMs * (step + 1))))
-    timers.push(setTimeout(() => {
-      hostWarn("provider", "a provider process outlived SIGKILL; no longer waiting for it", { pid: child.pid ?? "" })
-      ending.delete(child)
-      done("outlived")
-    }, graceMs * (harder.length + 1)))
+    escalate(0)
   })
   ending.set(child, ended)
   return ended
@@ -190,7 +249,7 @@ export function endProviderProcess(child: ChildProcess, first: "input" | "SIGTER
 
 /** `endProviderProcess` for what holds a place on the process: resolves only once it's gone, and rejects when it can't say so. */
 export async function closeProviderProcess(child: ChildProcess, first: "input" | "SIGTERM" = "SIGTERM", graceMs = END_GRACE_MS): Promise<void> {
-  if (await endProviderProcess(child, first, graceMs) === "outlived") throw new ProviderProcessOutlivedError(child.pid)
+  if (await endProviderProcess(child, first, graceMs) === "outlived") throw new ProviderProcessOutlivedError(child)
   // The provider itself has ended, so nothing of it writes its session any more: what it left in its process group (a
   // tool's helper, a server a command started) is reaped from here on and never holds the session. A cleanup that
   // failed refused the close, so a Fin whose harness had run out couldn't move to another one (2026-11-30).
