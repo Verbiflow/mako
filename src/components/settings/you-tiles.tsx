@@ -20,7 +20,7 @@ export function YouTiles() {
   useEffect(() => cloudAccount.load(), [])
   const mako = account && account.state.status !== "unavailable"
   return (
-    <div className={mako ? "grid gap-2 @[34rem]:grid-cols-2" : "grid gap-2"} data-you-tiles>
+    <div id="you" className={mako ? "grid scroll-mt-4 gap-2 @[34rem]:grid-cols-2" : "grid scroll-mt-4 gap-2"} data-you-tiles>
       {mako ? <MakoTile /> : null}
       <GitHubTile />
     </div>

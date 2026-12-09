@@ -43,7 +43,7 @@ export const section = {
   ],
   perHarness: true,
   rows: [
-    { title: "Mako account", anchor: "you-mako", keywords: ["sign in to mako", "cloud", "devices"] },
+    { title: "Mako account", anchor: "you", keywords: ["sign in to mako", "cloud", "devices"] },
     { title: "GitHub", anchor: "you-github", keywords: ["gh", "github", "pull requests", "connected"] },
     { title: "Gateways and local models", anchor: "connections", keywords: ["gateway", "local model", "ollama", "openai compatible", "endpoint", "connection"] },
   ],
