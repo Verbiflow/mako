@@ -385,6 +385,9 @@ function driftTools(provider: string, steps: Step[]): void {
   // docs/harness-concepts.md names each harness's self-report and recorded tools, generated from them.
   run("harness:concepts", "npm", ["run", "harness:concepts"], steps)
   run("session flows against the scripted model", "npm", ["run", "harness:decode-pairs", "--", provider, "--write", "--sealed"], steps)
+  // The run events each recorded pair projects to (scripts/fixtures/run-events/<harness>/) follow the pairs just recorded:
+  // left behind, test:run-events failed every bump, one at the same version too, on new session ids alone.
+  run("run events from the recorded pairs", "npx", ["tsx", "--tsconfig", "tsconfig.app.json", "scripts/test-run-events.ts", "--update"], steps)
 }
 
 function checks(steps: Step[]): void {
