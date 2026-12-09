@@ -279,7 +279,9 @@ if (mode === "--learn") {
   const seen = {}
   for (const [, name, seconds] of readFileSync(0, "utf8").matchAll(/(?:passed|FAILED): (test:.+) in (\d+) s$/gm)) (seen[name] ??= []).push(Number(seconds))
   const median = (values) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]
-  const learned = { ...MEASURED[runner], ...Object.fromEntries(Object.entries(seen).map(([name, values]) => [name, median(values)])) }
+  // Only parts that still run: a log from before a suite was cut or split names parts no shard will ever hold.
+  const running = new Set(SUITES.flatMap(parts).flatMap(split).map((unit) => unit.name))
+  const learned = Object.fromEntries(Object.entries({ ...MEASURED[runner], ...Object.fromEntries(Object.entries(seen).map(([name, values]) => [name, median(values)])) }).filter(([name]) => running.has(name)))
   const next = { ...MEASURED, [runner]: Object.fromEntries(Object.entries(learned).sort(([a], [b]) => a.localeCompare(b))) }
   console.log(JSON.stringify(next, null, 2))
   process.exit(0)
