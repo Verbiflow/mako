@@ -1,13 +1,13 @@
 {
   "harness": "grok",
   "native": {
-    "version": "1.0.104"
+    "version": "1.0.106"
   },
   "about": "What colour is the attached image? Don't run commands. A prompt that carries an image, answered without a tool.",
   "stores": [
     {
       "reader": "grok",
-      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a24cff-0c73-7651-9bc1-892c46f7d3b8/updates.jsonl",
+      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a2597a-f671-7f81-9135-d7ee2f9ef9c9/updates.jsonl",
       "known": [
         {
           "side": "-",
