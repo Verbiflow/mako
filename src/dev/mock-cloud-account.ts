@@ -1,5 +1,5 @@
 import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
-import type { ShareListing } from "@mako/protocol/shares"
+import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
 import type { PlaceUpdate } from "@mako/host/contracts/place-update"
 import type { DeviceAccessView } from "@mako/host/contracts/device-access"
 import type { DeviceTrustAct, DeviceTrustView } from "@mako/host/contracts/device-trust"
@@ -319,12 +319,12 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     cloudSignOut: async () => signedOut(),
     // Shared Threads: one link a conversation, kept here as the account would; stopped ones stay listed, stopped.
     shares: async () => [...shares.values()].sort((a, b) => Number(Boolean(a.stoppedAt)) - Number(Boolean(b.stoppedAt))),
-    shareThread: async (conversation: string): Promise<ShareListing> => {
+    shareThread: async (conversation: string, audience: ShareAudience = { kind: "link" }): Promise<ShareListing> => {
       await new Promise((resolve) => setTimeout(resolve, 300))
       const live = [...shares.values()].find((share) => share.conversation === conversation && !share.stoppedAt)
       if (live) return live
       const token = `s1-${"mock".repeat(7).slice(0, 26)}-${conversation.replace(/[^a-z2-7]/g, "").padEnd(26, "a").slice(0, 26)}`
-      const share: ShareListing = { token, url: `https://app.example.com/s/${token}`, conversation, thread: `t-${conversation}`, title: "A shared Thread", harness: "codex", createdAt: new Date().toISOString() }
+      const share: ShareListing = { token, url: `https://app.example.com/s/${token}`, conversation, thread: `t-${conversation}`, title: "A shared Thread", harness: "codex", audience, createdAt: new Date().toISOString() }
       shares.set(token, share)
       return share
     },
@@ -335,6 +335,14 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
       const stopped = share.stoppedAt ? share : { ...share, stoppedAt: new Date().toISOString() }
       shares.set(token, stopped)
       return stopped
+    },
+    changeShare: async (token: string, audience: ShareAudience): Promise<ShareListing> => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      const share = shares.get(token)
+      if (!share) throw new Error("No such share")
+      const changed = { ...share, audience }
+      shares.set(token, changed)
+      return changed
     },
     keepMade: async () => undefined,
     // Add a machine over SSH: a target with "denied" in it stops at the key; any other installs, shows a code, and

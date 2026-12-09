@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { SHARES_PATH, SHARE_STOPPED, sharedPath, sharedReadPath, sharePath, type SharedThread, type ShareListing } from "@mako/protocol/shares"
-import { ShareReader, ShareStoppedError, VIEW_ONLY } from "../src/web-client/share/reader"
+import { ShareAccessError, ShareReader, ShareStoppedError, VIEW_ONLY } from "../src/web-client/share/reader"
 import { answerShareCall } from "../src/web-client/shares"
 import type { Gateway } from "../src/web-client/gateway"
 
@@ -30,7 +30,7 @@ function served(answers: (asked: Asked) => Response): Asked[] {
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
     assert.equal(url.origin, ORIGIN, "only the page's own origin")
-    assert.equal(init?.credentials, "omit", "a viewer sends no cookie: it's signed in to nothing")
+    assert.equal(init?.credentials, "same-origin", "a viewer sends only this page's own sign-in, which a share for named people reads")
     const one = { method: init?.method ?? "GET", path: url.pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined }
     asked.push(one)
     return answers(one)
@@ -84,8 +84,15 @@ test("a stopped share is said as stopped, by its status or its problem's type, a
   assert.equal(reads, 0)
 })
 
+test("a share for named people: not signed in, the page offers to sign in; signed in as another, it says so", async () => {
+  served(() => json({ type: "urn:mako:problem:share-sign-in", title: "Sign in to watch this Thread" }, 401))
+  await assert.rejects(new ShareReader({ origin: ORIGIN, token: TOKEN }).read(), (error: Error) => error instanceof ShareAccessError && error.why === "signIn")
+  served(() => json({ type: "urn:mako:problem:share-not-invited", title: "This Thread is shared with other people" }, 403))
+  await assert.rejects(new ShareReader({ origin: ORIGIN, token: TOKEN }).read(), (error: Error) => error instanceof ShareAccessError && error.why === "other")
+})
+
 test("in a browser, the person's share calls are the account's routes", async () => {
-  const share: ShareListing = { token: TOKEN, url: `${ORIGIN}/s/${TOKEN}`, conversation: "conv-1", thread: "t-1", title: "Fix", harness: "codex", createdAt: "2026-12-09T10:00:00.000Z" }
+  const share: ShareListing = { token: TOKEN, url: `${ORIGIN}/s/${TOKEN}`, conversation: "conv-1", thread: "t-1", title: "Fix", harness: "codex", audience: { kind: "link" }, createdAt: "2026-12-09T10:00:00.000Z" }
   const asked: Array<[string, string, unknown]> = []
   const gateway: Pick<Gateway, "rest"> = {
     rest: async <Body,>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: Body) => {
@@ -95,6 +102,7 @@ test("in a browser, the person's share calls are the account's routes", async ()
   }
   assert.deepEqual(await answerShareCall(gateway, "mako:shares", []), [share])
   assert.deepEqual(await answerShareCall(gateway, "mako:share-thread", ["conv-1"]), share)
+  assert.deepEqual(await answerShareCall(gateway, "mako:share-change", [TOKEN, { kind: "emails", emails: ["ada@example.com"] }]), share)
   assert.deepEqual(await answerShareCall(gateway, "mako:share-stop", [TOKEN]), share)
-  assert.deepEqual(asked, [["GET", SHARES_PATH, undefined], ["POST", SHARES_PATH, { conversation: "conv-1" }], ["DELETE", sharePath(TOKEN), undefined]])
+  assert.deepEqual(asked, [["GET", SHARES_PATH, undefined], ["POST", SHARES_PATH, { conversation: "conv-1" }], ["PATCH", sharePath(TOKEN), { audience: { kind: "emails", emails: ["ada@example.com"] } }], ["DELETE", sharePath(TOKEN), undefined]])
 })

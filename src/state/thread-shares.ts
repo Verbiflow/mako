@@ -1,4 +1,4 @@
-import type { ShareListing } from "@mako/protocol/shares"
+import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
 import { toast } from "sonner"
 import { getMako } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
@@ -72,16 +72,30 @@ export const threadShares = {
    * Shares a conversation: its live link, or a new one. Then the host that runs it keeps what its earlier turns made
    * too, best effort: a host from before this, or one that's off, keeps what later turns make, from the account's word.
    */
-  async share(conversation: string): Promise<ShareListing | undefined> {
+  async share(conversation: string, audience: ShareAudience = { kind: "link" }): Promise<ShareListing | undefined> {
     sharesStore.set({ busy: conversation, failure: null })
     try {
-      const share = await getMako().shareThread(conversation)
+      const share = await getMako().shareThread(conversation, audience)
       kept(share)
       void getMako().keepMade(conversation).catch(() => undefined)
       return share
     } catch (error) {
       sharesStore.set({ failure: { conversation, message: error instanceof Error ? error.message : String(error) } })
       return undefined
+    } finally {
+      sharesStore.set({ busy: null })
+    }
+  },
+
+  /** Who may open a share now; its link stays the same. */
+  async change(share: Pick<ShareListing, "token" | "conversation">, audience: ShareAudience): Promise<boolean> {
+    sharesStore.set({ busy: share.conversation, failure: null })
+    try {
+      kept(await getMako().changeShare(share.token, audience))
+      return true
+    } catch (error) {
+      sharesStore.set({ failure: { conversation: share.conversation, message: error instanceof Error ? error.message : String(error) } })
+      return false
     } finally {
       sharesStore.set({ busy: null })
     }

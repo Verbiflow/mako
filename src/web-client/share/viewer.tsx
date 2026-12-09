@@ -76,11 +76,11 @@ export function ShareViewer({ reader }: { reader: ShareReader }) {
               <LiveState asleep={thread.asleep} asOf={thread.asOf} conversation={conversation} />
             </div>
             {artifacts.length ? (
-              <button type="button" data-share-made aria-pressed={made} onClick={() => setMade((open) => !open)} className={cn("pressable flex h-7 shrink-0 items-center gap-1.5 px-2 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground", made && "bg-fill-selected text-foreground")}>
-                <LayersIcon className="size-3.5" />What it made <span className="tabular text-faint">{artifacts.length}</span>
+              <button type="button" data-share-made aria-label="What it made" aria-pressed={made} onClick={() => setMade((open) => !open)} className={cn("pressable flex h-7 shrink-0 items-center gap-1.5 px-2 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground", made && "bg-fill-selected text-foreground")}>
+                <LayersIcon className="size-3.5" />{desk ? "What it made " : null}<span className="tabular text-faint">{artifacts.length}</span>
               </button>
             ) : null}
-            <CopyMarkdown reader={reader} />
+            <CopyMarkdown reader={reader} compact={!desk} />
           </header>
           {thread.asleep ? (
             <p data-share-asleep className="shrink-0 bg-surface px-4 py-1.5 text-center text-label text-faint">
@@ -147,7 +147,7 @@ function LiveState({ asleep, asOf, conversation }: { asleep: boolean; asOf: stri
 const TranscriptDocumentSchema = z.object({ markdown: z.string() }).loose()
 
 /** The whole conversation as Markdown on the clipboard, as its host writes it for a person (`buildTranscript`). */
-function CopyMarkdown({ reader }: { reader: ShareReader }) {
+function CopyMarkdown({ reader, compact }: { reader: ShareReader; compact: boolean }) {
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const copy = async () => {
@@ -165,9 +165,9 @@ function CopyMarkdown({ reader }: { reader: ShareReader }) {
     }
   }
   return (
-    <button type="button" data-share-copy disabled={busy} onClick={() => void copy()} className="pressable flex h-7 shrink-0 items-center gap-1.5 px-2 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground disabled:opacity-50">
+    <button type="button" data-share-copy aria-label="Copy as Markdown" disabled={busy} onClick={() => void copy()} className="pressable flex h-7 shrink-0 items-center gap-1.5 px-2 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground disabled:opacity-50">
       {copied ? <CheckIcon className="size-3.5" /> : <ClipboardCopyIcon className="size-3.5" />}
-      {copied ? "Copied" : "Copy as Markdown"}
+      {copied ? "Copied" : compact ? null : "Copy as Markdown"}
     </button>
   )
 }
@@ -258,6 +258,32 @@ export function ShareMissing() {
     <div data-share-missing className="flex h-dvh flex-col items-center justify-center gap-4 bg-shell px-8 text-center">
       <MakoMark className="size-8 opacity-60" />
       <p className="text-title font-medium text-foreground">This link doesn't open a shared Thread</p>
+    </div>
+  )
+}
+
+/**
+ * A share for named people, opened by someone who isn't signed in as one of them: the one way in, signing in to Mako as
+ * their own address, and back here after. Who it's for isn't said.
+ */
+export function ShareSignIn({ why, message }: { why: "signIn" | "other"; message: string }) {
+  const next = location.pathname
+  const signIn = () => location.assign(`/sign-in?${new URLSearchParams({ next })}`)
+  const signOutFirst = async () => {
+    // The web app's own sign-out, as its Settings does: this browser's sign-in ends, then the sign-in page opens.
+    await fetch("/v1/web/sign-out", { method: "POST", credentials: "same-origin", headers: { "x-mako-web": "1", "content-type": "application/json" }, body: "{}" }).catch(() => undefined)
+    signIn()
+  }
+  return (
+    <div data-share-sign-in={why} className="flex h-dvh flex-col items-center justify-center gap-4 bg-shell px-8 text-center">
+      <MakoMark className="size-8 opacity-60" />
+      <p className="text-title font-medium text-foreground">{message}</p>
+      <p className="max-w-[340px] text-ui text-muted-foreground">
+        {why === "signIn" ? "It's shared with the people its owner named. Sign in to Mako with your email address to watch it." : "It's shared with the people its owner named, and you're signed in as someone else."}
+      </p>
+      <button type="button" className="web-button" onClick={() => void (why === "signIn" ? signIn() : signOutFirst())}>
+        {why === "signIn" ? "Sign in" : "Sign in as someone else"}
+      </button>
     </div>
   )
 }

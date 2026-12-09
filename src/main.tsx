@@ -6,6 +6,13 @@ import { ErrorBoundary } from "./components/shell/error-boundary.tsx"
 import { watchForFailures } from "./desk/failures.ts"
 
 async function start() {
+  // `?share-mock`: a shared Thread's page on fixtures (`dev/mock-share.ts`), in place of the desk.
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has("share-mock")) {
+    const { startMockShare } = await import("./dev/mock-share.ts")
+    const root = document.getElementById("root")
+    if (root) await startMockShare(root)
+    return
+  }
   // `?mock` boots the desk against fixtures so the UI can be worked on in a
   // plain browser. Tree-shaken out of production builds.
   if (import.meta.env.DEV && new URLSearchParams(location.search).has("mock")) {

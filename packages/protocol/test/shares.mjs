@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import {
-  SHARE_TOKEN, SharedReadSchema, redactSharedJson, SharedThreadSchema, ShareListingSchema, redactSharedText, sharePageToken, sharePagePath, sharedRedacted, sharedReadAllowed,
+  SHARE_TOKEN, SharedReadSchema, redactSharedJson, ShareAudienceSchema, ShareStartSchema, audienceOpen, SharedThreadSchema, ShareListingSchema, redactSharedText, sharePageToken, sharePagePath, sharedRedacted, sharedReadAllowed,
 } from "../dist/shares.js"
 
 const token = `s1-${"a".repeat(26)}-${"b".repeat(26)}`
@@ -57,6 +57,17 @@ describe("a shared Thread on the wire", () => {
     const redacted = redactSharedJson(line)
     assert.deepEqual(Object.keys(JSON.parse(redacted)), ["channel", "type", "conversation", "payload"])
     assert.equal(JSON.parse(redacted).payload.text, "ran\n~/app\tGITHUB_TOKEN=••••")
+  })
+
+  test("a share's audience: anyone with the link, the people it names, or a team's, which isn't open yet", () => {
+    assert.deepEqual(ShareStartSchema.parse({ conversation: "c-1" }), { conversation: "c-1" }, "no audience is the link's")
+    const named = ShareAudienceSchema.parse({ kind: "emails", emails: ["Someone@Example.com"] })
+    assert.deepEqual(named, { kind: "emails", emails: ["someone@example.com"] }, "an address is read as its lower case")
+    assert.equal(ShareAudienceSchema.safeParse({ kind: "emails", emails: [] }).success, false, "named people are at least one")
+    assert.equal(ShareAudienceSchema.safeParse({ kind: "emails", emails: ["not an address"] }).success, false)
+    assert.ok(audienceOpen({ kind: "link" }) && audienceOpen(named))
+    assert.equal(audienceOpen({ kind: "team" }), false, "a team's is in the type, refused until Teams")
+    assert.equal(ShareListingSchema.parse({ token, url: `https://app.example.com/s/${token}`, conversation: "c-1", thread: "t-1", title: "x", harness: "codex", createdAt: new Date().toISOString(), later: 1 }).audience.kind, "link", "a listing without one is the link's, and a field added later is passed over")
   })
 
   test("the person's list and the viewer's Thread parse", () => {

@@ -384,6 +384,8 @@ const replays = [
   "mako:share-thread",
   /** A stopped share stays stopped: stopped again, the account answers with it as it is. */
   "mako:share-stop",
+  /** Sets who may open a share to what it names: set again, the same. */
+  "mako:share-change",
   /** Copies what earlier turns made by their content's hash: the account keeps one copy however often it's sent. */
   "mako:live-keep-made",
   /** `DiffComments.write`: settled by the ids the change names; an add of a kept id or a resolve of a resolved comment changes nothing. */

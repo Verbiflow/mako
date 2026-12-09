@@ -371,6 +371,13 @@ person stops it (`@mako/protocol/shares`). Nobody signs in to watch, and nothing
   folder in a path reads `~`, and whatever looks like a credential (keys, tokens, a URL's password, a secret-named
   variable's value) is masked. The person's variables are hidden already by the host, in everything it records or
   shows. A shared page is never indexed and names nothing of its link to a site it links to.
+- **Who may watch** (`ShareAudience`, one primitive): anyone with the link, or only the people the person names, each
+  of whom signs in to Mako as that address to watch (a viewer who isn't signed in is offered sign-in; one signed in as
+  someone else is told it's shared with other people, never who). A team's audience is in the type and the API, and is
+  refused as not available yet until Teams opens it; the panel doesn't offer it. The audience changes in place, from the
+  Thread's Share panel, and its link stays the same.
+- **The owner's look**: the page wears the person's theme and palette as their account keeps them, painted on that
+  page alone. `?share-mock` on the dev server draws a shared Thread's page on fixtures (`dev/mock-share.ts`).
 - **Stopping**: Stop sharing in the panel, or Settings › Devices & sync › Shared links, which lists the account's
   links with Copy and Stop and those stopped in the last week. A stopped link's page says "This share was stopped" and
   nothing more; its live view ends at once, and its artifacts' URLs stop working.
