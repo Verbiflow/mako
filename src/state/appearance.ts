@@ -1,4 +1,4 @@
-import { appearanceBackground, appearanceName, appearanceTheme, MAKO_THEME, themeCss, type Appearance, type BackgroundId, type Theme } from "@mako/host/contracts/appearance"
+import { appearanceBackground, appearanceName, appearanceSidebar, appearanceTheme, MAKO_THEME, themeCss, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
 import { createHook, createStore } from "@/state/store"
 import { PAGE_THEME_TOKENS } from "@mako/host/contracts/page-frame"
 
@@ -8,21 +8,22 @@ import { PAGE_THEME_TOKENS } from "@mako/host/contracts/page-frame"
  * nothing, and no box moves, since only colours change. Mako's own palette is no stylesheet at all, so a window that
  * wears it does nothing here, at start or after.
  *
- * The background behind an empty Thread is the one scene component's (`OceanScene`), which alone reads it here.
+ * The background behind an empty Thread is the one scene component's (`OceanScene`), which alone reads it here. The
+ * sidebar look is the stylesheet's too.
  */
 
 const SHEET_ID = "mako-theme"
 /** What the sheet says now: "" while Mako's own palette is on, as before any is chosen. */
 let painted = ""
-/** The palette and background chosen, and those shown for a moment while the person looks at others in the picker. */
-/** A look on the page: its palette (none: Mako's own) and its background. */
+/** A look on the page: its palette (none: Mako's own), its background and how its chrome sits on it. */
 interface Look {
   theme: Theme | undefined
   background: BackgroundId
+  sidebar: SidebarLook
 }
-let chosen: Look = { theme: undefined, background: appearanceBackground(undefined) }
+/** The look chosen, and one shown for a moment while the person looks at another in the picker. */
+let chosen: Look = { theme: undefined, background: appearanceBackground(undefined), sidebar: "solid" }
 let previewing: Partial<Look> | undefined
-
 export const backgroundStore = createStore<{ background: BackgroundId }>({ background: chosen.background })
 export const useBackground = createHook(backgroundStore)
 
@@ -32,8 +33,9 @@ export const THEME_PAINTED = "mako:theme-painted"
 function paint(): void {
   const theme = previewing && "theme" in previewing ? previewing.theme : chosen.theme
   const background = previewing?.background ?? chosen.background
+  const sidebar = previewing?.sidebar ?? chosen.sidebar
   if (backgroundStore.get().background !== background) backgroundStore.set({ background })
-  const css = themeCss(theme)
+  const css = themeCss(theme, sidebar)
   if (css === painted) return
   painted = css
   const sheet = document.getElementById(SHEET_ID)
@@ -80,15 +82,17 @@ export function themePainted(): void {
 
 /** Wears the palette and background `appearance` names; none (or Mako's) takes the stylesheet's text away. */
 export function paintAppearance(appearance: Appearance | null | undefined): void {
-  chosen = { theme: appearanceTheme(appearance ?? undefined), background: appearanceBackground(appearance) }
+  chosen = { theme: appearanceTheme(appearance ?? undefined), background: appearanceBackground(appearance), sidebar: appearanceSidebar(appearance) }
   paint()
 }
 
-/** Shows `theme` (`undefined`: Mako's own) or `background` until the preview ends; the choice in effect is untouched. */
-export function previewAppearance(preview: { theme?: Theme; background?: BackgroundId }): void {
+
+/** Shows a palette (`undefined`: Mako's own), background or sidebar until the preview ends; the choice stays. */
+export function previewAppearance(preview: { theme?: Theme; background?: BackgroundId; sidebar?: SidebarLook }): void {
   previewing = {
     ...("theme" in preview && { theme: preview.theme?.name === MAKO_THEME ? undefined : preview.theme }),
     ...(preview.background && { background: preview.background }),
+    ...(preview.sidebar && { sidebar: preview.sidebar }),
   }
   paint()
 }
@@ -99,15 +103,15 @@ export function endPreview(): void {
   paint()
 }
 
-/** The person's own choice of a palette: no Thread named on it. A built-in carries only its name. */
-export function chosenAppearance(appearance: Appearance | null, theme: Theme, builtIn: boolean): Appearance {
-  const background = appearance?.background
-  return { theme: theme.name, ...(!builtIn && { custom: theme }), ...(background && { background }) }
+/** The person's own choice of a whole look: a palette with its background and sidebar, no Thread named on it. */
+export function chosenLook(theme: Theme, builtIn: boolean, background: BackgroundId, sidebar: SidebarLook): Appearance {
+  return { theme: theme.name, ...(!builtIn && { custom: theme }), background, sidebar }
 }
 
-/** The person's own choice of a background, the palette kept. */
-export function chosenBackground(appearance: Appearance | null, background: BackgroundId): Appearance {
-  return { theme: appearance?.theme ?? MAKO_THEME, ...(appearance?.custom && { custom: appearance.custom }), background }
+/** The person's own change of one part of the look, the rest kept. */
+export function chosenPart(appearance: Appearance | null, part: { background?: BackgroundId; sidebar?: SidebarLook }): Appearance {
+  const base = appearance ?? { theme: MAKO_THEME }
+  return { theme: base.theme, ...(base.custom && { custom: base.custom }), ...(base.background && { background: base.background }), ...(base.sidebar && { sidebar: base.sidebar }), ...part }
 }
 
 /** What Undo puts back of an agent's change: what was in effect before it, Mako's own if nothing was. */
@@ -122,7 +126,7 @@ export function undoneAppearance(appearance: Appearance): Appearance {
 export function noteAgentAppearance(before: Appearance | null | undefined, after: Appearance | null | undefined, undo: () => void): void {
   const by = after?.by
   if (!by || document.visibilityState !== "visible") return
-  if (before?.by && before.by.thread === by.thread && appearanceName(before) === appearanceName(after) && before.background === after.background) return
+  if (before?.by && before.by.thread === by.thread && appearanceName(before) === appearanceName(after) && before.background === after.background && before.sidebar === after.sidebar) return
   // Loaded with the first such change: a window that never hears one reads none of it at start.
   void Promise.all([import("sonner"), import("@/lib/toast-duration")]).then(([{ toast }, { ACTION_TOAST_MS }]) =>
     toast(`Look set to ${appearanceName(after)}`, { id: "appearance-by", description: by.title ? `by ${by.title}` : undefined, duration: ACTION_TOAST_MS, action: { label: "Undo", onClick: undo } }))

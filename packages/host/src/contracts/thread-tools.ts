@@ -113,6 +113,10 @@ export interface AppearanceSetInput {
   custom?: JsonValue
   /** What lies behind an empty Thread, by id (`BACKGROUNDS`). */
   background?: string
+  /** How the window's chrome sits on it: solid or tinted (`SIDEBARS`). */
+  sidebar?: string
+  /** A whole look by name (`LOOKS`): its palette, background and sidebar together. */
+  look?: string
   /** custom: keep it by name too, so the person and agents can choose it again. */
   save?: boolean
   /** The caller's own key for this. */
@@ -120,8 +124,8 @@ export interface AppearanceSetInput {
 }
 
 export type AppearanceResult =
-  | { outcome: "read"; mode: string; theme: string; background: string; backgrounds: string[]; setBy?: string; tokens?: JsonValue; themes: { name: string; saved?: true; tokens?: JsonValue }[] }
-  | { outcome: "set"; theme: string; background: string; saved?: true; next: string }
+  | { outcome: "read"; mode: string; theme: string; background: string; sidebar: string; looks: string[]; backgrounds: string[]; setBy?: string; tokens?: JsonValue; themes: { name: string; saved?: true; tokens?: JsonValue }[] }
+  | { outcome: "set"; theme: string; background: string; sidebar: string; saved?: true; next: string }
   | { refused: "unavailable" | "no-thread" | "unknown-theme" | "invalid" | "contrast" | "failed"; why: string }
 
 /** Reads each harness's versions, or installs or updates one. */
@@ -310,11 +314,13 @@ export const APPEARANCE_SET_TOOL: ThreadToolDefinition = {
   notForFins: true,
   mcp: {
     name: "appearance_set",
-    description: "Change the person's palette or background when they ask, live everywhere at once; they Undo it in one click.",
+    description: "Change the person's look when they ask, live everywhere at once; they Undo it in one click.",
     fields: {
       theme: "A palette's name from appearance_get.",
       custom: "Your own, checked for WCAG AA: {name, seeds: {neutralHue, neutralChroma ≤0.04, neutralChromaLight ≤0.02, accentHue, accentChroma ≤0.16}}, or {name, dark, light}, each {background, surface, text, accent} and optionally raised, popover, muted, faint, border; colours #rrggbb or oklch(L C H); a mode left out stays.",
       background: "Behind an empty Thread, as appearance_get lists them.",
+      sidebar: "solid or tinted.",
+      look: "A whole look by name: palette, background and sidebar together.",
       save: "custom: true keeps it by name.",
       clientKey: "Your own key: a repeat is the same change.",
     },
