@@ -2127,3 +2127,43 @@ test("Finish setting up on a phone: the steps it can know, the card gone once al
     else Reflect.deleteProperty(globalThis, "localStorage")
   }
 })
+
+test("sharing from the list or Settings, before any conversation is opened, goes through the bridge the web app installs first", async () => {
+  const { setShareBridge, sharesStore, threadShares } = await import("../src/state/thread-shares")
+  // SAFETY: only read to put back after the test; Node has no window of its own.
+  const held = (globalThis as { window?: unknown }).window
+  // The web app before any conversation is opened: no renderer bridge yet.
+  Object.assign(globalThis, { window: {} })
+  try {
+    sharesStore.set({ shares: undefined, busy: null, failure: null, listFailure: null, dialog: null })
+    await threadShares.load()
+    assert.match(sharesStore.get().listFailure ?? "", /desktop bridge is unavailable/, "with nothing set, as before: no bridge, no list")
+
+    const listing = { token: "s1-x", url: "https://app.example/s/s1-x", conversation: "c-1", thread: "t-1", title: "A Thread", harness: "claude", audience: { kind: "link" as const }, createdAt: "2026-12-09T12:00:00.000Z" }
+    const calls: string[] = []
+    let installed = 0
+    // As the web client sets it: the conversations' bridge, installed the first time sharing asks for it.
+    setShareBridge(async () => {
+      installed++
+      // SAFETY: sharing calls only these five methods, each answered here in the shape the bridge returns.
+      return {
+        shares: async () => (calls.push("shares"), [listing]),
+        shareThread: async (conversation: string) => (calls.push(`share ${conversation}`), listing),
+        changeShare: async () => (calls.push("change"), listing),
+        stopShare: async () => (calls.push("stop"), { ...listing, stoppedAt: "2026-12-09T12:05:00.000Z" }),
+        keepMade: async (conversation: string) => void calls.push(`keep ${conversation}`),
+      } as never
+    })
+    await threadShares.load()
+    assert.equal(sharesStore.get().listFailure, null)
+    assert.deepEqual(sharesStore.get().shares?.map((share) => share.conversation), ["c-1"], "the live share the panel shows as live")
+    assert.equal((await threadShares.share("c-1"))?.token, "s1-x")
+    assert.equal(await threadShares.stop(listing), true)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(calls, ["shares", "share c-1", "keep c-1", "stop"])
+    assert.ok(installed >= 1)
+  } finally {
+    setShareBridge(undefined)
+    Object.assign(globalThis, { window: held })
+  }
+})
