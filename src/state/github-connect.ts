@@ -2,7 +2,7 @@ import { getMako } from "@/lib/bridge"
 import { github } from "@/state/github"
 
 /**
- * Connecting GitHub on this Mac (Settings › Git's GitHub on this Mac): installing gh, its device sign-in, and signing it
+ * Connecting GitHub on this Mac (Settings › Projects & Git's GitHub on this Mac): installing gh, its device sign-in, and signing it
  * in with the account's token. Apart from `github`, so the desk's start doesn't load what only that row needs.
  */
 export const githubConnect = {

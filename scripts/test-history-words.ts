@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { backupEntryWords, homeShown } from "../src/lib/history-words.ts"
 
 /**
- * Settings › History's rows (`history-words.ts`): each kept copy says what it is, where it goes back to with the home
+ * Settings › Rules & skills's rows (`history-words.ts`): each kept copy says what it is, where it goes back to with the home
  * folder as `~`, and when Mako kept it. The list itself, newest first and a restore keeping what it replaced, is the
  * host's (`test-backup-history.ts`).
  */

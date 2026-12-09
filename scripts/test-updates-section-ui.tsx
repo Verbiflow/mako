@@ -15,7 +15,7 @@ import { applicationStore } from "../src/state/application"
 import { updatesStore } from "../src/state/updates"
 
 /**
- * Settings › Updates for a locally signed install says what Build will take
+ * Settings › Maintenance for a locally signed install says what Build will take
  * before it runs: the upstream's new changes and the one click that builds
  * them clean without touching the checkout, beside it the checkout as it is
  * with every uncommitted file and who changed it, or the revision already

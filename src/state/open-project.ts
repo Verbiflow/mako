@@ -390,7 +390,7 @@ export function takeDrop(items: ReadonlyArray<{ file: File; folder: boolean }>):
   return true
 }
 
-/** Settings › Projects › Clone into: the chooser, opened where clones go now; the folder picked is where they go from then. */
+/** Settings › Projects & Git › Clone into: the chooser, opened where clones go now; the folder picked is where they go from then. */
 export async function chooseCloneInto(): Promise<void> {
   const folder = await getMako().pickFolder(cloneDirectory())
   if (folder) setPref("cloneInto", folder)

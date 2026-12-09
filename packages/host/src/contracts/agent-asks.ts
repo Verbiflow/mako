@@ -21,23 +21,23 @@ export const SettingSchema = z.lazy(() => z.discriminatedUnion("name", [
   /** The harnesses alone, first to last: what `models` was before it, still taken from an agent that says it. */
   z.object({ name: z.literal("harness-order"), value: z.array(z.string().min(1).max(40)).min(1).max(16) }),
   z.object({ name: z.literal("commit-model"), value: z.string().min(1).max(400) }),
-  /** Settings › Git: agents' commits and pull requests credit Mako. */
+  /** Settings › Projects & Git: agents' commits and pull requests credit Mako. */
   z.object({ name: z.literal("commit-attribution"), value: z.boolean() }),
-  /** Settings › Conversation: keep this Mac awake while agents work, and with its lid closed on power. */
+  /** Settings › General: keep this Mac awake while agents work, and with its lid closed on power. */
   z.object({ name: z.literal("keep-awake"), value: z.boolean() }),
   z.object({ name: z.literal("keep-awake-lid-closed"), value: z.boolean() }),
   /** The look on every surface (`theme`, a preference that follows the account). */
   z.object({ name: z.literal("theme"), value: z.enum(["system", "light", "dark"]) }),
-  /** Settings › Storage's Free up: removes what Mako may remove by itself now (`ReclaimClass` `now`), nothing needing the person's OK. */
+  /** Settings › Maintenance's Free up: removes what Mako may remove by itself now (`ReclaimClass` `now`), nothing needing the person's OK. */
   z.object({ name: z.literal("free-space"), value: z.literal("now") }),
-  /** Settings › Storage's days: Threads worked in within them stay whole here; a finished one quiet longer gives back its worktree. */
+  /** Settings › Maintenance's days: Threads worked in within them stay whole here; a finished one quiet longer gives back its worktree. */
   z.object({ name: z.literal("hot-days"), value: z.enum(HOT_DAYS) }),
 ]))
 
 /** A `run-out` ask kept while agents could still ask for `continue`, read as the ask it now is. */
 const LegacyRunOutSchema = z.lazy(() => z.object({ name: z.literal("run-out"), value: z.literal("continue") }).transform(({ name }) => ({ name, value: "ask" as const })))
 
-/** The choices of hot days Settings › Storage offers, as the tool takes them. */
+/** The choices of hot days Settings › Maintenance offers, as the tool takes them. */
 export const HOT_DAYS = ["3", "7", "14", "30"] as const
 export type Setting = z.infer<typeof SettingSchema>
 

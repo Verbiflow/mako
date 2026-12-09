@@ -8,7 +8,7 @@ import { openSettings } from "@/lib/open-settings"
 /** How long a plugin runtime that didn't load waits before it's asked again, once. */
 export const PLUGINS_RETRY_MS = 2_000
 
-/** Settings › UI extensions, where each plugin's error is on its row. */
+/** Settings › Integrations, where each plugin's error is on its row. */
 function openPlugins() {
   openSettings("plugins")
 }
@@ -53,7 +53,7 @@ export function usePlugins() {
         const loaded = await loadPlugin(file.id, file.source, file.error)
         // A broken save should say so the moment it happens — the person
         // (or agent) who wrote it is looking at the wrong window to notice.
-        // Its error is on its row in Settings › UI extensions, where it can be read whole; the toast says where.
+        // Its error is on its row in Settings › Integrations, where it can be read whole; the toast says where.
         if (loaded.error) {
           console.warn(`A plugin didn't load ${JSON.stringify({ plugin: file.id, error: loaded.error })}`)
           toast.error(`Plugin "${file.id}" didn't load`, { duration: ACTION_TOAST_MS, action: { label: "Show the error", onClick: openPlugins } })

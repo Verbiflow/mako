@@ -193,7 +193,7 @@ export interface WorldOptions {
   folderCatalogs?: Partial<Record<string, readonly SessionModel[]>>
   /** Harnesses whose driver never names where its session's records are: a binding of theirs has no path to resume. */
   unlocated?: readonly string[]
-  /** The person's Settings › Fins and what they last used, by harness. */
+  /** The person's Settings › Models and what they last used, by harness. */
   fins?: { chosen?: Partial<Record<string, SessionSettings>>; used?: Partial<Record<string, SessionSettings>> }
   /** Harnesses whose account in use is at its limit, as `HarnessAccounts.limited` reads them. */
   limits?: Partial<Record<string, HarnessLimit>>

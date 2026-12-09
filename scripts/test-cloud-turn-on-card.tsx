@@ -13,7 +13,7 @@ import { fixtureHarnesses } from "../src/dev/harness-fixtures"
 import { dropTags, unescapeMarkup } from "./lib/markup-text"
 
 /**
- * Mako Cloud in Settings › Account and the sidebar (`cloud-turn-on.tsx`), rendered from the turn-on the host follows:
+ * Mako Cloud in Settings › Devices & sync and the sidebar (`cloud-turn-on.tsx`), rendered from the turn-on the host follows:
  * an account waiting for its invite (Check now asks the cloud), getting ready, ready with what's going said in plain
  * words, a machine warming for the first Thread, one thing at a time that needs the person (an agent signed out here,
  * a private project, the files Git leaves out), what Mako retries by itself only in Details, on with how it went, the

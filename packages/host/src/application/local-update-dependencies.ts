@@ -11,7 +11,7 @@ import { missingDependenciesText } from "../contracts/update-source-text.js"
  * package-lock.json lists. Bringing the checkout forward (or the person's
  * own pull) can change the lockfile without an install after it: a new
  * workspace package once stopped every build with "Run npm install there".
- * Settings › Updates and `npm run update:local` now run that install
+ * Settings › Maintenance and `npm run update:local` now run that install
  * themselves, here, with the npm and Node the build uses.
  *
  * Install scripts: npm's `allowScripts` lets unreviewed dependency scripts

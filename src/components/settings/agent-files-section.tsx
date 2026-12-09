@@ -4,7 +4,7 @@ import { SettingRow, Toggle } from "@/components/ui/kit"
 import { setPref, usePrefs } from "@/state/prefs"
 
 /**
- * Settings › Skills and hooks: what each agent reads from its own files, edited where they live. Skills, copied
+ * Settings › Rules & skills: what each agent reads from its own files, edited where they live. Skills, copied
  * between agents; then each agent's hooks and commands. They were two pages.
  */
 export function AgentFilesSection() {

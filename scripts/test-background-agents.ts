@@ -2164,7 +2164,7 @@ async function projectModelWords(): Promise<void> {
 
 /** A Fin runs on the model its spawn names, else its Apex's own on the Apex's harness, else its harness's default; its strip shows it. */
 /**
- * What a Fin runs on: its Apex's model on the Apex's harness, the person's own choices on another (Settings › Fins,
+ * What a Fin runs on: its Apex's model on the Apex's harness, the person's own choices on another (Settings › Models,
  * then what they last used there), Mako's pick only after those, and what a spawn names held to the harness's catalog.
  * On `main` before this, a Fin on another harness ran on that harness's default and a named model went unchecked.
  */

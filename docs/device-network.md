@@ -257,7 +257,7 @@ row's line and fix on the desk and the web app alike (`src/lib/place-fixes.ts`, 
 reach in a hook (`usePlaceFixes`, `useWebPlaceFixes`): a machine this Mac set up over SSH is set up again from here
 (Update nas, Start Mako on nas, Sign nas in again: `mako:machine-setup-again`, by its device in `machines.json`), its
 setup's steps on its row; a Mac behind on Mako is asked over the account (`mako:device-update` relaying the
-gateway-allowed `mako:place-update`, the same check and Install once agents finish as Settings › Updates), its row
+gateway-allowed `mako:place-update`, the same check and Install once agents finish as Settings › Maintenance), its row
 reading "Updating…" until the account lists it current (`askDeviceUpdate`); anything else says what to do on the
 device. Wake is a slot (`src/state/device-wake.ts`, `provideDeviceWake`), filled by the shared Wake
 ([device-wake.md](device-wake.md)): a row another device on its network can wake offers Wake; any other asleep or

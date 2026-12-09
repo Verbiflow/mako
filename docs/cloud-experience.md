@@ -125,14 +125,14 @@ web client's sheet alike.
 
 ### Move my Threads to the cloud when this Mac goes offline
 
-A switch under Settings › Account › Handing off, below "Hand off when this Mac sleeps": **"Move my Threads to the
+A switch under Settings › Devices & sync › Handing off, below "Hand off when this Mac sleeps": **"Move my Threads to the
 cloud when this Mac goes offline"**, "If it loses power, crashes or drops off the network while agents work, they go
 on in the cloud from their last checkpoint." It is the account's `handoff-auto` switch, now shown, and it covers a
 device that went quiet without a note: two minutes after the account marks it quiet (its link down past the quiet
 limit), each Thread that was working, and each that a message is waiting for, continues from its newest checkpoint as
 if pressed. A device back before then cancels it. Off by default: it moves work without a press.
 
-**Built:** the protocol (`@mako/protocol/device-checkpoints`, `ListedSession.checkpoint`, the offer's checkpoint, link 39 for a lost turn), the Mac's uploader (`conversations/cloud-checkpoints.ts`: triggers, spacing, budget, power, secrets and large files left), the continue words on the desk and the web (`continueFromWords`), and the switches in Settings › Account › Handing off and each project's Cloud part. The account's half (records, sealing, collection, limits, continue and offline continue from a record, `CHECKPOINTS_DEFAULT`) is in the service. Differences from the design: the per-account key is derived from the environment's sealing key, not a new secret; increments are not built. Since then: a metered network is read through the sleep watch helper's `NWPathMonitor`; a turn's start reaches the account as the record alone; a Mac back from a crash holds every Thread it kept a checkpoint of until the account says whose it is; and the account collects its older move checkpoints too (machines' saves but each Thread's newest, after a day), cold worktrees' never.
+**Built:** the protocol (`@mako/protocol/device-checkpoints`, `ListedSession.checkpoint`, the offer's checkpoint, link 39 for a lost turn), the Mac's uploader (`conversations/cloud-checkpoints.ts`: triggers, spacing, budget, power, secrets and large files left), the continue words on the desk and the web (`continueFromWords`), and the switches in Settings › Devices & sync › Handing off and each project's Cloud part. The account's half (records, sealing, collection, limits, continue and offline continue from a record, `CHECKPOINTS_DEFAULT`) is in the service. Differences from the design: the per-account key is derived from the environment's sealing key, not a new secret; increments are not built. Since then: a metered network is read through the sleep watch helper's `NWPathMonitor`; a turn's start reaches the account as the record alone; a Mac back from a crash holds every Thread it kept a checkpoint of until the account says whose it is; and the account collects its older move checkpoints too (machines' saves but each Thread's newest, after a day), cold worktrees' never.
 
 ## 2. A cloud start says what stays behind, and can bring it
 
@@ -234,7 +234,7 @@ says "2 of 8 running now; past 8, Mako Cloud is full until one finishes". `test:
 ## 6. One-tap environment setup
 
 **Today.** A project without a recipe runs in the cloud with no setup; the recipe is written by an agent from
-Settings › Projects › Environment ("Set up in a new Thread"), and the cloud snapshot is rebuilt by its own button.
+Settings › Projects & Git › Environment ("Set up in a new Thread"), and the cloud snapshot is rebuilt by its own button.
 
 When Cloud is chosen for a project with no recipe, or with a snapshot older than its published recipe, or whose last
 build failed, the line under the chip says so with **Let an agent set it up**. One press starts the recipe Thread
@@ -270,7 +270,7 @@ chosen (`githubAccess`), not after the send.
 **Built (private repositories):** checked as Cloud is chosen: Give access where Mako's GitHub App is what's missing,
 Run on this Mac where the person's own GitHub account can't read it, and on the turn-on card Open on GitHub (read again
 on coming back). An account whose person didn't sign in with GitHub (`no-github`) is offered **Connect GitHub**
-everywhere that's said (beside the Cloud choice, a cloud Thread's Pull requests, Settings › Git › GitHub for cloud
+everywhere that's said (beside the Cloud choice, a cloud Thread's Pull requests, Settings › Projects & Git › GitHub for cloud
 Threads, and a start that failed on the web or a phone): Mako's GitHub App's device flow, a code entered on
 github.com/login/device, or on a Mac whose `gh` is signed in already, that sign-in checked once. The account keeps
 only who the person is on GitHub, never a token, and the App's installation tokens follow as for a sign-in with
@@ -435,9 +435,9 @@ output, against 15 to 26 s for a clone.
   carries go only by the existing encrypted path, and only after the person said Bring them for the project.
 - **At rest**: each bundle is sealed under a key of the person's account (AES-256-GCM) beside the storage's own
   encryption, and read only by the account's devices and its machines.
-- **Per project**: Settings › Projects › *project* › "Cloud checkpoints" turns it off for that project; its
+- **Per project**: Settings › Projects & Git › *project* › "Cloud checkpoints" turns it off for that project; its
   checkpoints are deleted at once.
-- **Seeing and deleting**: Settings › Account › Handing off › In the cloud lists each Thread's checkpoint as the account
+- **Seeing and deleting**: Settings › Devices & sync › Handing off › In the cloud lists each Thread's checkpoint as the account
   holds it (age, size, what it holds, what stayed here) with Delete and Delete all; turning cloud checkpoints off
   deletes this Mac's; archiving a Thread deletes its own.
 - **Told once**: the first time this Mac keeps one, a line above the composer (never while the person writes) says
@@ -449,7 +449,7 @@ Uploading an idle Thread's unpushed work is new data going to the cloud, so it s
 sets:
 
 - **Staging and development**: on.
-- **Production**: off, until the person approves it. The Mac's switch, Settings › Account › Handing off › "Keep a
+- **Production**: off, until the person approves it. The Mac's switch, Settings › Devices & sync › Handing off › "Keep a
   cloud checkpoint of unpushed work", follows the account's default until the person sets it.
 - **Working Threads**: unchanged. They already send their checkout while they work, as "Hand off when this Mac
   sleeps" (on by default) has since it shipped.

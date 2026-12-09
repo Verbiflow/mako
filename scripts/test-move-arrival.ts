@@ -236,7 +236,7 @@ try {
     arrivedMove(move)
     const { deps } = arriving({ cursor: "API key is required for cloud operations." }, { codex: true, cursor: false })
     await assert.rejects(arriveMove(deps, input(move)), (error: Error) => {
-      assert.equal(error.message, `Cursor couldn't start in the cloud: API key is required for cloud operations. Mako Cloud has no sign-in for Cursor: turn on "Use this Mac's sign-ins" in Settings › Account, then move the Thread again.`)
+      assert.equal(error.message, `Cursor couldn't start in the cloud: API key is required for cloud operations. Mako Cloud has no sign-in for Cursor: turn on "Use this Mac's sign-ins" in Settings › Devices & sync, then move the Thread again.`)
       return true
     })
     // Signed in, or before the machine was given any set, the harness's own words stand alone.

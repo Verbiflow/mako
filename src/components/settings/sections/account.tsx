@@ -1,4 +1,5 @@
-import { CircleUserRoundIcon } from "lucide-react"
+import { localWords } from "@mako/protocol/computer-words"
+import { LaptopIcon } from "lucide-react"
 import { AccountSection } from "@/components/settings/account-section"
 import type { SettingsSection } from "./manifest"
 
@@ -6,16 +7,16 @@ export const section = {
   id: "account",
   // Devices merged in; its deep link lands here.
   aliases: ["devices"],
-  title: "Account",
+  title: "Devices & sync",
   group: "Mako",
-  icon: CircleUserRoundIcon,
+  icon: LaptopIcon,
   keywords: ["sign in", "sign out", "log in", "mako account", "browsers", "cloud", "github", "google", "devices", "machine", "linux", "server", "add a machine", "mako-host", "join", "docker", "remove device", "online", "quiet", "mac"],
   rows: [
     { title: "Devices", anchor: "devices", keywords: ["mac", "machine", "phone", "add a machine", "ssh"] },
     { title: "Sync", keywords: ["cloud", "upload", "last 7 days", "backup"] },
     { title: "Agents in the cloud", keywords: ["sign-ins", "cloud", "share sign-ins"] },
     { title: "Handing off", keywords: ["sleep", "lid", "hand off", "quit", "cloud"] },
-    { title: "When you quit while agents work", keywords: ["quit", "keep here", "hand off", "ask"] },
+    { title: localWords("When this Mac sleeps or quits while agents work"), anchor: "when-this-mac-sleeps-or-quits", keywords: ["quit", "sleep", "lid", "keep here", "hand off", "ask"] },
     { title: "Browsers", keywords: ["browser", "web", "signed in", "sign out"] },
   ],
   Component: AccountSection,

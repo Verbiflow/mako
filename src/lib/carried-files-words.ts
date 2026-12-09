@@ -2,7 +2,7 @@ import type { CarriedFilesView, CarriedFileView } from "@mako/host/contracts/clo
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
- * A project's carried files in Mako Cloud, in the words Settings › Projects and a Thread's first move say them
+ * A project's carried files in Mako Cloud, in the words Settings › Projects & Git and a Thread's first move say them
  * (`project-app.tsx`, `run-place-choice.tsx`): whether they're copied, where each one stands, and the question asked
  * once per project. Apart from the components, so `test-carried-files-words.ts` checks them without a window.
  */
@@ -68,7 +68,7 @@ export function carriedQuestionWords(paths: readonly string[]): CarriedQuestion 
   const one = paths.length === 1
   return {
     title: `Copy ${one ? "this file" : "these files"} to the cloud too?`,
-    detail: `Git leaves out ${named}, so ${one ? "it doesn’t" : "they don’t"} go with the worktree. Mako can keep an encrypted copy in your account and give ${one ? "it" : "them"} to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Projects.`,
+    detail: `Git leaves out ${named}, so ${one ? "it doesn’t" : "they don’t"} go with the worktree. Mako can keep an encrypted copy in your account and give ${one ? "it" : "them"} to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Projects & Git.`,
     decline: `Move without ${one ? "it" : "them"}`,
     accept: "Copy and move",
   }

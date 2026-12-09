@@ -8,7 +8,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { readBackups, restoreBackup } from "@/state/backups"
 
 /*
- * Settings › History: what Mako replaced or removed for you, newest first. A skill a sync, an agent or a removal took
+ * Settings › Rules & skills: what Mako replaced or removed for you, newest first. A skill a sync, an agent or a removal took
  * away, and a harness's own settings file as it was before Mako wrote it. Restore puts one back; what was there is
  * kept in turn, so it's listed here too.
  */

@@ -53,18 +53,19 @@ export function Settings({ onBack, onSetup, onUsage }: { onBack: (() => void) | 
       </header>
       <div className="web-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+24px)]">
         <div className="mx-auto flex max-w-[560px] flex-col gap-7 pt-3">
+          {/* In the desk's order (Agents, App, Work, Mako), one screen under a finger. */}
           <AccountGroup />
           <AgentsSettings />
           <ModelsSettings />
+          <Fins />
           <UsageEntry onOpen={onUsage} />
-          {onSetup ? <Setups onOpen={onSetup} /> : null}
           <Notifications />
           <Conversation />
-          <Fins />
-          <WebDevices />
+          <Appearance />
+          {onSetup ? <Setups onOpen={onSetup} /> : null}
           <PullRequests />
           <WebCloudAccess />
-          <Appearance />
+          <WebDevices />
           <ThisBrowser />
           <Diagnostics />
         </div>
@@ -121,7 +122,7 @@ export function Setups({ onOpen }: { onOpen: (project: string) => void }) {
 
 /**
  * What Send does while an agent works: steer it, or queue the message for after the turn. The desk's own choice
- * (Settings › Conversation, "Enter steers a running turn"), the same preference, read by this browser's composers.
+ * (Settings › General, "Enter steers a running turn"), the same preference, read by this browser's composers.
  */
 export function Conversation() {
   const steer = usePrefs((prefs) => prefs.steerOnEnter)
@@ -322,7 +323,7 @@ export function ThisBrowser() {
   const [steps, setSteps] = useState(false)
   const [confirming, setConfirming] = useState(false)
   return (
-    <Group title="This browser" footer="Signing out here, or removing this browser in Settings › Account › Devices on another device, ends it at once.">
+    <Group title="This browser" footer="Signing out here, or removing this browser in Settings › Devices & sync › Devices on another device, ends it at once.">
       {way !== "none" ? (
         <button type="button" onClick={() => (way === "prompt" ? void install() : setSteps(true))} className="web-row flex min-h-12 w-full items-center gap-3 px-4 text-left text-ui">
           <SmartphoneIcon className="size-4 text-muted-foreground" />

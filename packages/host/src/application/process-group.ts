@@ -80,7 +80,7 @@ function signalTree(pid: number, name: NodeJS.Signals | 0, failed: (error: Error
  * started (install scripts, the compile) writing node_modules and dist; a
  * second run then installed over the first. A stopped step therefore
  * settles only once nothing in its group is left, so whatever runs next
- * never overlaps it. Settings › Updates and `npm run update:local` both run
+ * never overlaps it. Settings › Maintenance and `npm run update:local` both run
  * their steps through this.
  */
 export async function runProcessGroup(command: string, args: string[], options: GroupRunOptions): Promise<GroupRunResult> {

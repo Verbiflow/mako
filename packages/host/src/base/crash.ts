@@ -246,7 +246,7 @@ export class CrashReports {
 
   /**
    * The reports kept, newest first. Read off the thread (`fs/promises`): the desktop's main process answers this for
-   * Settings › Diagnostics, up to `KEEP` files, and the host for its web clients, and neither should hold its loop for
+   * Settings › Maintenance, up to `KEEP` files, and the host for its web clients, and neither should hold its loop for
    * a folder of files. Writing stays synchronous, since a report is written as its process may be going down.
    */
   async list(): Promise<CrashReport[]> {

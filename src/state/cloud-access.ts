@@ -5,7 +5,7 @@ import { getMako } from "@/lib/bridge"
 import { openSettings } from "@/lib/open-settings"
 
 /**
- * Settings › Cloud access as it reads and changes the account's, the same on the desktop, in a laptop's browser and on
+ * Settings › Integrations as it reads and changes the account's, the same on the desktop, in a laptop's browser and on
  * a phone or iPad: each reaches the account its own way (the Mac through its host, a browser through the gateway), and
  * none keeps a credential. Connections are the account's, each by its ID.
  */

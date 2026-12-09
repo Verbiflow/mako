@@ -13,7 +13,7 @@ import { capturedPage, navigate, press as pressAt } from "./lib/test-window.mjs"
  *   Keep on answers it for good;
  * - a Thread an unpushed commit's secret keeps out (the host's settings say so of the Thread on screen, one of
  *   `&app=busy`'s): the file and the fix, with the project's switch, which lets it go;
- * - Settings › Account › Handing off › In the cloud (`list`): each Thread's checkpoint, its age, size and what stayed,
+ * - Settings › Devices & sync › Handing off › In the cloud (`list`): each Thread's checkpoint, its age, size and what stayed,
  *   read when opened; Delete removes one.
  * Each is captured dark and light into `MAKO_UI_SHOTS` (or the printed directory) as `checkpoints-*.png`, under a
  * scratch HOME, so nothing of the person's is read or shown.
@@ -170,7 +170,7 @@ async function checkWindow() {
     assert.ok(await press("Turn off for this project"), "the project's switch is offered")
     await until(`!(${notice("held")})`, "the project turned off lets the Thread go")
 
-    // 3. Settings › Account › Handing off › In the cloud: read when opened, Delete removes one.
+    // 3. Settings › Devices & sync › Handing off › In the cloud: read when opened, Delete removes one.
     await open("list")
     await evaluate(`window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" })); true`)
     await until(`document.querySelector('[data-handoff-in-the-cloud]') !== null`, "the In the cloud row")

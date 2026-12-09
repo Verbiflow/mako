@@ -151,7 +151,7 @@ export interface ApexesDeps {
    * (`MachineRules`), which stand over this host's own file, where the machine keeps none of the person's.
    */
   accountRules?(folder: string): ProjectRules | undefined
-  /** The person's rules for every Apex or every Fin (Settings › Fins), which the preview shows as their own line. */
+  /** The person's rules for every Apex or every Fin (Settings › Models), which the preview shows as their own line. */
   roleRules?(role: RoleRules): string | undefined
   /** The account's devices but this one, where an Apex can start Fins; none when it isn't signed in. */
   devices?(): Promise<readonly PlaceDevice[]>
@@ -193,7 +193,7 @@ interface ConversationReading {
 const RuleLayersFileSchema = z.lazy(() => z.looseObject({
   version: z.literal(1),
   you: z.string().max(RULE_LAYER_CHARS).optional(),
-  /** When each layer was last saved (absent from a build before Settings › Memory): what that page says of it. */
+  /** When each layer was last saved (absent from a build before Settings › Rules & skills): what that page says of it. */
   youAt: z.number().optional().catch(undefined),
   folders: z.record(z.string(), z.looseObject({
     you: z.string().max(RULE_LAYER_CHARS).optional(),
@@ -1420,7 +1420,7 @@ export class Apexes {
     // The older one it replaces, in the same scope and folder, by its topic.
     const replaces = input.replaces?.trim().toLowerCase()
     const older = replaces ? memories.find((memory) => memory.id !== id && !memory.supersededBy && memory.scope === input.scope && (memory.folder === input.folder || sameFolder(memory.folder, input.folder)) && memory.topic.toLowerCase() === replaces) : undefined
-    if (replaces && !older) return { refused: "invalid", why: `No lesson on "${input.replaces!.trim()}" in scope ${input.scope} to replace: memory_save it without replaces, or name a topic Settings › Memory lists.` }
+    if (replaces && !older) return { refused: "invalid", why: `No lesson on "${input.replaces!.trim()}" in scope ${input.scope} to replace: memory_save it without replaces, or name a topic Settings › Rules & skills lists.` }
     // Saved again in the same words with nothing new said of it: where it came from stays.
     const provenance = before && before.lesson === lesson && !quote && input.kind === undefined ? memoryProvenance(before) : said
     const next: Memory = { id, scope: input.scope, ...(input.folder && input.scope !== "you" && { folder: input.folder }), topic, lesson, savedAt: before?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }), ...provenance }
@@ -1449,7 +1449,7 @@ export class Apexes {
   }
 
   /**
-   * A lesson the person edited in Settings › Memory, or one put back after Forget: kept by its id, in the scope and
+   * A lesson the person edited in Settings › Rules & skills, or one put back after Forget: kept by its id, in the scope and
    * folder it names; another lesson of that scope with the same topic gives way to it, as a save would replace it.
    */
   putMemory(memory: Memory): boolean {
@@ -1470,7 +1470,7 @@ export class Apexes {
   }
 
   /**
-   * Everything agents are told to remember on this device, for Settings › Memory: the person's layers in every folder,
+   * Everything agents are told to remember on this device, for Settings › Rules & skills: the person's layers in every folder,
    * every lesson, and the rule files of each Thread that keeps notes. Read off the same files the notes are made of.
    */
   remembered(): Remembered {

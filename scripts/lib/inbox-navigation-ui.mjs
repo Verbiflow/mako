@@ -190,7 +190,7 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
     await openInbox()
     await click(`[data-rail-top-row="${destination}"]`)
     await until(`Boolean(document.querySelector('[aria-label="Search settings"]'))`, `${destination} full Settings`)
-    assert.equal(await evaluate(`document.querySelector('[role="dialog"] main h2')?.textContent`), "Projects")
+    assert.equal(await evaluate(`document.querySelector('[role="dialog"] main h2')?.textContent`), "Projects & Git")
     assert.equal(await evaluate(`window.navigationProbe.selection().key`), liveRow)
     await click('[role="dialog"] header button')
     await until(`!document.querySelector('[aria-label="Search settings"]')`, "Settings Back")

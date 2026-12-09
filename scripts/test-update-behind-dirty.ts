@@ -19,7 +19,7 @@ import { updateSourceText } from "@mako/host/contracts/update-source-text"
  * 2 commits behind `origin/main`, with another session's uncommitted files,
  * its own code carrying a test that fails only in the updater's environment
  * (`concluded()`'s default took the updater's verdict file, fixed upstream).
- * Settings › Updates built that old code three times and failed each time.
+ * Settings › Maintenance built that old code three times and failed each time.
  *
  * Against real repositories, Settings' own `LocalUpdates`:
  *   - the reading says what each build takes before anything builds: where

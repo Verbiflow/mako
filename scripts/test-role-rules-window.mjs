@@ -7,7 +7,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
 import { capturedPage } from "./lib/test-window.mjs"
 
 /**
- * Settings › Fins' fields for the person's standing rules, the production section on the mock bridge, driven with
+ * Settings › Models' fields for the person's standing rules, the production section on the mock bridge, driven with
  * trusted input: a rule typed and saved on blur, read back from the bridge, each Preview opened with its rough token
  * count, and dark and light captures. `node scripts/test-role-rules-window.mjs [evidence folder]`.
  */

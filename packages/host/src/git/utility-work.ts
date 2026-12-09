@@ -108,7 +108,7 @@ export class UtilityWork {
     if (found.kind !== "ready") return found
     const stored = await this.options.models.load(found.connection.provider)
     const id = connectionId(found.connection)
-    if (!stored || connectionId(stored) !== id) throw new UtilityModelError("auth", `${id} is no longer connected. Connect it again in Settings › Git.`)
+    if (!stored || connectionId(stored) !== id) throw new UtilityModelError("auth", `${id} is no longer connected. Connect it again in Settings › Projects & Git.`)
     const { utilityLanguageModel } = await adapters.utilityLanguage.load("utility model")
     return {
       kind: "ready",
@@ -138,8 +138,8 @@ function find(task: UtilityTask, choice: string, connections: readonly UtilityCo
   return {
     kind: "unavailable",
     reason: choice === AUTOMATIC
-      ? `Connect an API key in Settings › Git to generate ${TASK_NAMES[task]}.`
-      : `${choice} is no longer connected. Connect it again, or choose another, in Settings › Git.`,
+      ? `Connect an API key in Settings › Projects & Git to generate ${TASK_NAMES[task]}.`
+      : `${choice} is no longer connected. Connect it again, or choose another, in Settings › Projects & Git.`,
   }
 }
 

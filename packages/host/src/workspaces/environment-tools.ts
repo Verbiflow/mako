@@ -769,7 +769,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     // machine's environment: one neither has is said now, not as a crash midway.
     if (current.read.where?.place === "cloud") {
       const missing = (current.recipe.secretNames ?? []).filter((name) => !deps.hasSecret?.(name))
-      if (missing.length) throw new Error(`This cloud machine has no value for ${missing.join(", ")}, which the recipe names as ${missing.length === 1 ? "a secret" : "secrets"} the app reads, so nothing was started. A cloud machine gets the files the recipe carries from the person's account, once they copy them to the cloud in Settings › Projects; until then, or after they removed one there, it isn't here. Never ask for a value or write one yourself: tell the person what's missing.`)
+      if (missing.length) throw new Error(`This cloud machine has no value for ${missing.join(", ")}, which the recipe names as ${missing.length === 1 ? "a secret" : "secrets"} the app reads, so nothing was started. A cloud machine gets the files the recipe carries from the person's account, once they copy them to the cloud in Settings › Projects & Git; until then, or after they removed one there, it isn't here. Never ask for a value or write one yourself: tell the person what's missing.`)
     }
     const { app } = current.environment
     const before = await deps.processes.status(app)

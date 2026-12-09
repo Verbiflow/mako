@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { Action, ListCard, SettingRow, Toggle } from "@/components/ui/kit"
+import { Action, ListCard, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
 import { nameThreads, refreshCommitModel, suggestPrompts, useCommitModelSettings } from "@/state/commit-model"
 import { togglePref, usePrefs } from "@/state/prefs"
 import { keepAwake, keepAwakeWarning, useKeepAwake } from "@/state/keep-awake"
@@ -8,10 +8,12 @@ import { localWords } from "@mako/protocol/computer-words"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import { openSettings } from "@/lib/open-settings"
 
+/** While agents work, the Mac: left to sleep as usual, kept awake, or kept awake with its lid closed too. */
+type Awake = "sleep" | "awake" | "lid"
+
+/** Settings › General's conversation rows: how Enter behaves mid-turn, the Mac awake while agents work, titles and suggestions. */
 export function ConversationSection() {
-  const showThinking = usePrefs((prefs) => prefs.showThinking)
   const steerOnEnter = usePrefs((prefs) => prefs.steerOnEnter)
-  const denseTools = usePrefs((prefs) => prefs.denseTools)
   const awake = useKeepAwake((store) => store.state)
   useEffect(() => {
     void keepAwake.load()
@@ -19,6 +21,7 @@ export function ConversationSection() {
   const awakeOn = awake?.settings.on ?? false
   const awakeLid = awake?.settings.lidClosed ?? false
   const awakeOff = !awake || awake.unavailable !== undefined
+  const awakeValue: Awake | undefined = awakeOff ? undefined : !awakeOn ? "sleep" : awakeLid ? "lid" : "awake"
 
   return (
     <ListCard>
@@ -32,32 +35,37 @@ export function ConversationSection() {
           onChange={() => togglePref("steerOnEnter")}
         />
       </SettingRow>
+      {/* Keeping the Mac awake and keeping it awake with the lid closed were two switches; one is a choice of three. */}
       <SettingRow
-        title={localWords("Keep this Mac awake while agents work")}
+        title={localWords("This Mac while agents work")}
         anchor="keep-awake"
         warning={keepAwakeWarning(awake?.hold)}
-        description={awake?.unavailable ?? localWords(`Holds off idle sleep while an agent here works or runs a command, not while it waits on you. ${awakeLid ? "" : "Closing the lid still sleeps it. "}Below ${KEEP_AWAKE_BATTERY_FLOOR}% battery, Mako lets the Mac sleep and says so`)}
+        description={awake?.unavailable ?? localWords(`Awake holds off idle sleep while an agent here works or runs a command, not while it waits on you, and closing the lid still sleeps it. Lid closed too asks macOS to stay awake on power with the lid closed, and it may not. Below ${KEEP_AWAKE_BATTERY_FLOOR}% battery, Mako lets the Mac sleep and says so`)}
       >
-        <Toggle
-          label={localWords("Keep this Mac awake while agents work")}
-          on={awakeOn && !awakeOff}
+        <Segmented<Awake>
+          label={localWords("This Mac while agents work")}
+          value={awakeValue}
           disabled={awakeOff}
-          onChange={() => void keepAwake.set({ on: !awakeOn })}
-        />
-      </SettingRow>
-      <SettingRow
-        title="Try to stay awake with the lid closed"
-        description="Asks macOS to stay awake, on power only, and it may not. Off, closing the lid sleeps the Mac as usual"
-      >
-        <Toggle
-          label="Try to stay awake with the lid closed"
-          on={awakeOn && awakeLid && !awakeOff}
-          disabled={awakeOff || !awakeOn}
-          onChange={() => void keepAwake.set({ lidClosed: !awakeLid })}
+          options={[
+            { value: "sleep", label: "Sleeps" },
+            { value: "awake", label: "Awake" },
+            { value: "lid", label: "Lid closed too" },
+          ]}
+          onChange={(next) => void keepAwake.set({ on: next !== "sleep", lidClosed: next === "lid" })}
         />
       </SettingRow>
       <ThreadTitlesRow />
       <PromptSuggestionsRow />
+    </ListCard>
+  )
+}
+
+/** Settings › Appearance's conversation rows: how much of a turn's working the transcript shows. */
+export function ConversationDisplay() {
+  const showThinking = usePrefs((prefs) => prefs.showThinking)
+  const denseTools = usePrefs((prefs) => prefs.denseTools)
+  return (
+    <ListCard>
       <SettingRow
         title="Show reasoning"
         description="Collapsed by default; this hides it entirely"

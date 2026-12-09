@@ -7,7 +7,7 @@ export const section: SettingsSection = {
   // Hooks and commands merged in; its deep link lands here.
   aliases: ["native-authoring"],
   title: "Skills and hooks",
-  group: "Tools",
+  group: "Work",
   icon: ScrollTextIcon,
   keywords: ["agent skills", "SKILL.md", "agents", "sync", "global", "project", "native", "hook", "hooks", "command", "commands", "slash", "instructions", "configuration"],
   perHarness: true,

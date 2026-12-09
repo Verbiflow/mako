@@ -74,7 +74,7 @@ function PlaceHeader({ folder, place, away }: { folder: string; place: SetupPlac
   )
 }
 
-/** Settings › Projects › a project › Setup: what each place has for the project, a place at a time. */
+/** Settings › Projects & Git › a project › Setup: what each place has for the project, a place at a time. */
 export function SetupPage({ folder, addOpen }: { folder: string; addOpen?: boolean }) {
   const { view, failed } = useSetupView(folder)
   const picked = useSetup((state) => state.place[folder])

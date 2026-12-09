@@ -1,4 +1,4 @@
-// Explicit isolated fixture for the phone's Settings › Fins; never imported by the application entry point.
+// Explicit isolated fixture for the phone's Settings › Models; never imported by the application entry point.
 import { createRoot } from "react-dom/client"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
 import { Toaster } from "@/components/ui/sonner"
@@ -14,7 +14,7 @@ import { installMockBridge } from "./mock-bridge"
 import "../web-client/style.css"
 
 /**
- * The phone's Settings › Fins (`FinsGroup`) on the mock bridge's catalogs and choices, as a Mac answers them through
+ * The phone's Settings › Models (`FinsGroup`) on the mock bridge's catalogs and choices, as a Mac answers them through
  * the gateway: `?open=<harness>` opens that harness's sheet, `?open=rule:<id>` a rule's, `?theme=light` the light theme,
  * and `?mac=none` the screen with every Mac asleep, from the account's preferences alone.
  */

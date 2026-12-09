@@ -236,7 +236,7 @@ function useSessionName(): (failure: SyncFailureView) => { title?: string; harne
 
 /**
  * Above the rail's footer while Sessions aren't synced, as the sync daemon says (a failure that lasted, kept until the
- * Session goes): how many, and what kept the first out, opening Settings › Account, where each is said. Nothing at all
+ * Session goes): how many, and what kept the first out, opening Settings › Devices & sync, where each is said. Nothing at all
  * while sync is well, and nothing for a failure the next try heals: the rule is the daemon's, not read off a clock here.
  * The rail reads the status and draws this only when there's something to say (`rail-cloud-lines.tsx`).
  */

@@ -3,7 +3,7 @@ import { VariablesPart } from "./project-variables"
 import { EnvironmentSetupPart } from "./project-environment-setup"
 
 /**
- * A project's environment, in Settings › Projects: the variables its Threads get, wherever they run, and how each
+ * A project's environment, in Settings › Projects & Git: the variables its Threads get, wherever they run, and how each
  * machine is set up for it. One section, so the two read as what a Thread starts with.
  */
 export function EnvironmentSection({ root }: { root: string }) {

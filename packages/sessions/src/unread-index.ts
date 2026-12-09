@@ -244,7 +244,7 @@ function compareNullable(a: string | null, b: string | null): number {
   return compareVersions(a, b)
 }
 
-/** Where the index at `file` stands for this build, read without writing: for Settings › Diagnostics. */
+/** Where the index at `file` stands for this build, read without writing: for Settings › Maintenance. */
 export function unreadIndexStanding(file: string): StoreStanding {
   const format = inspectStoreFormat(file, "meta")
   return format ? { access: storeAccess(format, SCHEMA), build: SCHEMA, format } : { access: "write", build: SCHEMA }

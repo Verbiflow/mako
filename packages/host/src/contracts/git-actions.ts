@@ -49,7 +49,7 @@ export type CloudGitHubWords = { title: string; detail: string }
 
 /**
  * Why a cloud machine can't reach GitHub, and the two things on the desk that fix it: Give access (Mako's GitHub App on
- * the repository) or Use your GitHub sign-in (Settings › Git, "Open pull requests as me"). The account has neither.
+ * the repository) or Use your GitHub sign-in (Settings › Projects & Git, "Open pull requests as me"). The account has neither.
  */
 export function cloudGitHubWords(repo: string | undefined): CloudGitHubWords {
   const where = repo ?? "this repository"

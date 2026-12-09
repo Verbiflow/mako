@@ -9,11 +9,11 @@ import { useForm } from "./route"
 import { Sheet, SheetScroll } from "./sheet"
 import { macCall } from "./start"
 
-/** How often the devices' records are read again while Settings › Account › Devices shows. */
+/** How often the devices' records are read again while Settings › Devices & sync › Devices shows. */
 const DEVICES_EVERY_MS = 60_000
 
 /**
- * Settings › Account › Devices in a browser: the desktop's own component (`Devices`), fed from the account's list this browser
+ * Settings › Devices & sync › Devices in a browser: the desktop's own component (`Devices`), fed from the account's list this browser
  * follows. The devices and what each runs are the list's; while the list is current, a quiet device is the account's
  * own word (`device-quiet`) and one that lists work and isn't quiet is there, whatever its record's last sign-in says
  * (`deviceReadings`). A list from this browser's cache, or one being followed again, leaves each record to speak;

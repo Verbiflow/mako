@@ -53,4 +53,4 @@ After: every live, status, reconnect and quiet budget is met (49 of 57). The eig
 - the gateway: `{"msg":"live trace","trace":"st-328a1b52-86df","conversation":"6ffc4282-…","seq":1793248281598,"watchers":2}`
 - B's host: `sync traced update heard trace=st-328a1b52-86df conversation=6ffc4282-… lagMs=1`
 
-Settings › Diagnostics shows the readings as Sync (a development build, its fixture readings): `sync-readout-light.png`, `sync-readout-dark.png`.
+Settings › Maintenance shows the readings as Sync (a development build, its fixture readings): `sync-readout-light.png`, `sync-readout-dark.png`.

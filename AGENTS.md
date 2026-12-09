@@ -225,7 +225,7 @@ conversations?.live`) rather than a domain importing another's files.
   slice at a time (`listJournals`, `LiveClosing.stop`, `settleNow`,
   `unloadOverBudget`), and a whole catalog is placed a batch a turn
   (`ThreadStore.placeAll`). Whether a Thread's journals had settled, which
-  the scratch, worktree, record and collector passes and Settings › Storage
+  the scratch, worktree, record and collector passes and Settings › Maintenance
   ask of every Thread, is read on a worker and kept while the file's stat
   stands (`JournalRetirements`); read on the thread, the hourly cold pass held
   the person's host 5.5 to 6.6 s. That worker lives while reads come
@@ -727,7 +727,7 @@ while a waiting check says so. What a stop has seen is kept beside the run's
 record (`<key>.stopping`), so the next host counts it and goes on with the stop. A check the last host left holds its slot by
 those same two rules, and finding it ends nothing. It's counted before any
 slot goes out, and a read of it that fails holds them all (`recoverSlots`). The person
-can fix a number per device instead of Auto (Settings › Fins), and
+can fix a number per device instead of Auto (Settings › Models), and
 `FinCapacity` reads the machine on the engine's 10 s tick, which runs only
 while a Fin here holds a place or a start waits (`roomNeeded`, a `HostJobs`
 demand): an idle host reads no load and no process table. The one other
@@ -737,7 +737,7 @@ machine per Fin, is bounded by the plan and the daily spend ceiling only
 (`cloudCapacity`, `AgentsDeps.cloudLimits`), for when placement lands. Until
 billing installs a plan, every account with the cloud has the gateway's
 default: 8 sandboxes, and a day's spend at the person's ceiling
-(`cloud.dailySpendCents`, Settings › Fins' "Cloud spend a day", $20 unless they
+(`cloud.dailySpendCents`, Settings › Models' "Cloud spend a day", $20 unless they
 set one, `CLOUD_SPEND_DEFAULT_CENTS`), which the account reads at each start. Over
 every place the person's ceiling (`FIN_CEILING`, 64) is a safety net, and a
 tree's running budget (32) caps one Apex's fan-out. Finished Fins cost
@@ -1093,7 +1093,7 @@ Mako drives it. What a Fin runs on is decided once, at admission
 (`resolveFinTuning`, `contracts/fin-tuning.ts`): a `model`, `reasoning` or
 `fast` the spawn names is held to its harness's catalog, read leniently, and
 refused (`unknown-model`) with the choices it offers; left out, the person's
-Settings › Fins choice for that harness, else its Apex's model and options on
+Settings › Models choice for that harness, else its Apex's model and options on
 the Apex's harness (never its plan mode), else the model the person last
 started or sent with there, else Mako's pick (`HarnessDefaults.work`), else
 the harness's own. A layer whose model the harness stopped listing is passed
@@ -1169,7 +1169,7 @@ no notice speaks for it. Its row and strip say "Continued on work: you chose
 it when personal hit its 5-hour limit" (`child.moved`, `movedLine`), its
 transcript has the line, and its Apex's next digest says it once without
 being woken for it (`test:fin-fallback`). The person's rules for Fins (`FinPolicy`,
-Settings › Fins: their own words, each to a harness and maybe a model, first
+Settings › Models: their own words, each to a harness and maybe a model, first
 fit wins, and where the rest go) reach every Thread's agent ahead of the
 person's next message once they change (`finPolicyNote`, `rulesNote`), and
 an Apex of its own with its brief. `agents_start`'s `rule` names the one a
@@ -1197,7 +1197,7 @@ prompt, a Fin's being its brief's, then only when they change, whoever's
 message starts the turn (`standingLines`). A request keeps which rule lines
 its prompt carried (`LiveRequest.ruleLines`), so a conversation that read
 rules the person cleared is told they no longer apply, in every later process
-too. Settings › Fins on the desk and the phone (`web-client/fins.tsx`)
+too. Settings › Models on the desk and the phone (`web-client/fins.tsx`)
 edits both through the same calls and previews only what each adds to the
 note, from the same functions (`roleRulesPreview`); `npm run test:person-rules` covers it. A worktree in a project folder of several
 repositories can be on a branch it names, adopted in each repository that
@@ -1821,8 +1821,8 @@ Thread whose agent saved it (`by`), the person's own words when they said it (`q
 topic: that one is kept with `supersededBy`, never read, and comes back if the newer is forgotten. Provenance stays on
 the Mac that knows it: the account's lessons keep their shape (`AccountMemory`, strict, so a cloud from before reads
 them), a lesson from the account in the same words keeps this Mac's provenance, and a replaced one leaves the account
-as removed while this Mac keeps it (`RulesAccount`). Settings › Memory (`memory-section.tsx`) lists all of it in one place, by who reads it: the account's two
-(`fins.forFins`, `fins.forLeads`, `fins.forApexes`, the same preferences Settings › Fins edits), the person's layers everywhere and in
+as removed while this Mac keeps it (`RulesAccount`). Settings › Rules & skills (`memory-section.tsx`) lists all of it in one place, by who reads it: the account's two
+(`fins.forFins`, `fins.forLeads`, `fins.forApexes`, the same preferences Settings › Models edits), the person's layers everywhere and in
 every folder, every lesson with the Thread whose agent saved it (`Memory.by`) and when it was saved or confirmed, and
 each notes keeper's RULES.md (its rules, then each line under "## Learned" on its own, `learnedItems`) and
 FIN-RULES.md. It reads the files the notes are made of (`mako:remembered`, `Apexes.remembered`, which lists only
@@ -1840,7 +1840,7 @@ ten-minute look with skills and MCP servers, never on a turn's path): a project 
 entry the later edit wins, a removal stays one, and a folder with no GitHub remote keeps its own here
 (`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project). The person's own
 instruction files (each harness's for every project, `HarnessConcepts.instructions.user`) reach cloud Threads only once
-they turn on Settings › Memory's "Your instruction files in the cloud": a move or a Fin carries them (`home/`), and the
+they turn on Settings › Rules & skills's "Your instruction files in the cloud": a move or a Fin carries them (`home/`), and the
 account keeps the same set, sealed under a key of the account, for Threads started in the cloud
 (`@mako/protocol/account-home`, `CloudGlobalInstructions.sync`). The Mac sends it only when its digest changed, at a
 cloud start or prepare, a move, and an edit its watch pool hears; turned off, the account's copy is deleted and the
@@ -2420,7 +2420,7 @@ aren't written by an older build, and every rewrite of
 entries it doesn't name (`unknownFields`, or a loose schema); an account lease whose accounts
 an older build can't read holds them. `mako:store-formats` reports every
 store's standing; the rail shows the Thread store's line above its footer
-and Settings › Diagnostics one per store, each with Update, which installs
+and Settings › Maintenance one per store, each with Update, which installs
 a ready update, checks on a release build and otherwise opens Updates
 (`store-format-line.tsx`). `packages/sessions/test/store-formats.mjs`,
 `scripts/test-store-formats.ts` and `test-store-formats-hosts.ts` (a
@@ -2641,7 +2641,7 @@ id, the record they name, never their content) in
 with every decode. `unreadCounts` adds them up by harness, the version that
 wrote each record's bytes (`RecordWriterLookup`: a session one version wrote
 takes it whole; one several wrote, the version that captured the record's
-first offset) and reason. Settings › Diagnostics shows them beside this
+first offset) and reason. Settings › Maintenance shows them beside this
 host's live unknown kinds (`mako:unread-records`, `unread-records.tsx`),
 each row opening the newest one's bytes as Show original does (a live one
 from its stream line, `mako:stream-original`); `npm run harness:doctor`
@@ -4168,7 +4168,7 @@ words (`quietTitle`, `quietFix`, `quietLine`), never only in Copy diagnostics:
   waiting messages show; in a laptop's browser and on the desk, the notice
   over the composer (`useCopyNotice`), the fix on its line. The bar's moon
   stays; no card or strip says it again.
-- Settings › Account › Devices, on every form: "Asleep since 14:02" ("Mako
+- Settings › Devices & sync › Devices, on every form: "Asleep since 14:02" ("Mako
   closed", "Signed out"; "Quiet" where it said nothing), its fix under it.
 - A row in the rail or the phone's list: its tip and spoken label
   ("Studio is asleep, last seen 3 hours ago").
@@ -4187,7 +4187,7 @@ one. Every quiet-device surface and the place picker's rows use one action
 cleared when it answers, or after 30 s why it probably didn't and its fix. No
 peer on its network: no Wake, the fix on the device, Continue in the cloud
 where the Thread may move. Turning a Mac's waking on (`pmset -a womp 1`) takes
-the person's password, asked from that Mac's own row in Settings › Account ›
+the person's password, asked from that Mac's own row in Settings › Devices & sync ›
 Devices. A proof never wakes or sleeps the Mac it runs on: a screenless host
 neither stirs it nor holds it, and `test:device-wake-live` sends to a made-up
 MAC on a high port.
@@ -4252,7 +4252,7 @@ test:cloud-conversations` (`test-direct-routes.ts`) and `bench:sync-latency
 -- --direct` cover it.
 
 The account's devices are one component on a Mac and in a browser
-(`src/components/settings/devices.tsx`, `Devices`): Settings › Account › Devices on the
+(`src/components/settings/devices.tsx`, `Devices`): Settings › Devices & sync › Devices on the
 desk (`devices-section.tsx`, fed by the host's `mako:cloud-devices`) and the
 web app's Settings (`web-client/devices.tsx`, fed by the account's list and
 the gateway). It reads nothing itself; `form` picks a window's sizes or a
@@ -4672,9 +4672,9 @@ with no vault (a Mac) refuses to copy and points at `d.run` on the device
 AWS role (`$MAKO_CLOUD_ACCESS/access.json` lists an `aws` target,
 `MACHINE_CLOUD_ACCESS_ENV`), `d.credential({aws})` refuses, naming the role,
 and asks the device nothing: `aws` already works there. A copy made where no
-role is set says so in its `note`, pointing at Settings › Cloud access.
+role is set says so in its `note`, pointing at Settings › Integrations.
 
-Settings › Cloud access (`cloud-access.tsx`, one account page on the
+Settings › Integrations (`cloud-access.tsx`, one account page on the
 desktop, in a laptop's browser and, laid out for a finger, in a phone's or
 iPad's Settings) keeps the account's cloud connections
 (`contracts/cloud-access.ts`): the account is an OIDC issuer, and a cloud
@@ -5175,7 +5175,7 @@ never the data folder (`$MAKO_THREAD_DATA_DIR`, for screenshots and reports),
 and you delete them before you hand off the task. Mako removes a Thread's scratch
 once it is archived, its Fin finished, or it has been quiet three days; told to
 use the data folder, Fins left 175 GB there on one Mac (`thread-data/<app key>`,
-which `AppDataRetention` now offers to remove in Settings › Storage). The
+which `AppDataRetention` now offers to remove in Settings › Maintenance). The
 benches that write a scratch tree take `$MAKO_THREAD_SCRATCH_DIR` first. Never copy `release/` or `node_modules` by hand: one hand-made update
 rehearsal copied `release/`, reached 25.6 GB and filled the disk. To rehearse
 a Settings update, run `npm run test:settings-build` (`-- --as-installed-updater`
@@ -5211,7 +5211,7 @@ canary measures is still dated by its
 modification time, and calls are kept that much longer for it to reach
 (`TrackerOptions.deliveryLagMs`). History reads leave Mako's own folders to fseventsd (`exclude`, at most
 eight inside a root). `WatchReadings` counts all of it and logs each change of
-state under `watch`; Settings › Diagnostics shows it as Mako's footprint
+state under `watch`; Settings › Maintenance shows it as Mako's footprint
 (`mako:mako-footprint`, `FootprintReadout`), with Mako's own processes apart
 from the agents it started. Once a 5 s canary deadline on such a Mac muted
 every watch, restarted the child and rescanned every root about once a
@@ -5424,7 +5424,7 @@ Debug Git through host.log: with `MAKO_GIT_TRACE=1` (`HostConfig.gitTrace`) ever
 Drafting lives in the package too: `draftCommit`, `draftPullRequest` and `commitDraft` take a `DraftingModel`. `packages/host/src/git/drafting.ts` supplies that model from `UtilityWork.resolve("commit")`, which picks one of the person's API connections, never a harness. A chunked draft makes up to 80 model calls, and a harness would start its CLI process for each one and spend the person's subscription, so harnesses don't draft; a saved `agent:` choice from older builds reads as Automatic. `draftPullRequest` reads what the branch's commits change since `merge-base` with `origin/<base>`, never uncommitted files; the app doesn't call it. A pull request is written by the Thread's harness with its `pull_request_open` tool, by `PULL_REQUEST_WRITING`, in the session on screen or a new session of the Thread (`handGitAction` in `src/state/git-actions.ts`); the Changes form is the hand-written override. The `@` menu and the pull request's row attach it as a snapshot (`pull-request-context.ts`), as Git conflicts are. The commit prompt is the fixed `COMMIT_RULES` plus the person's style, or `COMMIT_STYLE` when they haven't written one; Settings shows `COMMIT_STYLE` as the default, so what is shown is what is sent. Structured output goes through `completeUtilityText` with the AI SDK's native structured output (`Output.object`, so Gemini gets `responseSchema`, OpenAI a non-strict `json_schema`, Anthropic `output_format` or a JSON tool, OpenAI-compatible `json_schema`) plus `extractJsonMiddleware`; a prompt-only "return JSON" request fails because Gemini wraps plain-text replies in ```json fences. A failed draft is logged under `git-drafting`, never with the model's text. `npm run test:git` checks the package against real temporary repositories and a fake model, including 120 random edits compared against full status reads.
 
 `ChangesPanel` stages, commits, and pushes. Commit drafting uses the host-only
-AI SDK connections in `utility-models.ts`, configured in Settings › Git ›
+AI SDK connections in `utility-models.ts`, configured in Settings › Projects & Git ›
 Commit messages, never a coding-agent session. API keys are sealed in the host's secret
 store (Secrets, above); no key is returned in a settings snapshot. Connections are per
 user, not per profile: they live in `~/.mako/utility-models` beside the other
@@ -5449,7 +5449,7 @@ names shows as the id. Which model drafts commits is the host's
 (`UtilityWork`), read by every view through one snapshot in
 `src/state/commit-model.ts`; with no key Generate becomes Connect API key,
 and a chosen key that's gone becomes Reconnect key, both opening
-`git#commit-messages`. Settings › Git › Commit messages holds it all: the
+`git#commit-messages`. Settings › Projects & Git › Commit messages holds it all: the
 connected keys as one radio group (the checked key writes, Automatic being
 the first), the Fast/Deep depth (the `commitAnalysis` preference), and the
 instructions. Settings › Models keeps only Your models (with when a model runs
@@ -5478,6 +5478,18 @@ window's loadout from before (`Prefs.modelLoadout`) is merged in once, each
 pin after its harness's first row, so the harness order stays. Agents read and
 change it, and when a model runs out, with the `settings` tool (`models`,
 `run-out`). The web's and phone's Settings › Models show the same list.
+
+Settings is eleven pages in four groups (`SETTINGS_GROUPS`, `settings-dialog.tsx`): Agents (Accounts, Models,
+Usage, Rules & skills), App (General, Appearance, Shortcuts), Work (Projects & Git, Integrations) and Mako
+(Devices & sync, Maintenance). A page that took in what were pages of their own is composed from them
+(`sections/pages.ts`, `composeSection`): each old page a part under its own heading, its words and rows kept so
+search and the palette find each setting where it is now, and its id an alias, so `mako:settings` links, notices and
+agents' links land there; a link to a setting that moved off the page its id names lands where that setting is
+drawn (`sectionForLink`). Settings that were pairs are one control: the Mac awake while agents work (sleeps, awake,
+lid closed too), Tell me when, Interface sounds with its volume, Send Mako (usage analytics and error reports),
+Thread scratch and Fins' data, Worktrees when work is done, commit messages' Depth in their heading, and what
+happens when the Mac sleeps or quits while agents work. A browser's Settings has the same groups, and the phone's one
+screen lists them in that order. `scripts/test-settings-rows.ts` holds the pages, every old id and the app's links.
 
 Every sign-in lives on one page, Settings › Accounts (section id `agents`,
 `agents-section.tsx`). At its top the person's own two (`you-tiles.tsx`): the
@@ -6010,7 +6022,7 @@ beside `agents.addTools` in Skills), off by default and following the account;
 a run of removals of any kind (`RemovalHold`, shared with `skill`) waits for the
 person whatever they say. `scripts/test-config-proposals.ts` covers the kinds,
 `test:automations-ui` their cards.
-Settings › History (`history-section.tsx`, `BackupHistory` in
+Settings › Rules & skills (`history-section.tsx`, `BackupHistory` in
 `tools/backup-history.ts`, `mako:backups`, `mako:backup-restore`) lists what
 those backups and native config's (`<dataRoot>/backups/native-config`,
 `AuthoringFiles`) keep, newest first, by kind and where each goes back to.
@@ -6181,7 +6193,7 @@ where it runs and the access level drop to their glyphs first, the branch
 second, and what still overflows scrolls behind a faded edge instead of being
 cut off silently. The model and its reasoning are never shortened.
 
-Settings › Projects is one page per project (`projects-section.tsx`, opened by `openProjectSettings`, the rail's
+Settings › Projects & Git is one page per project (`projects-section.tsx`, opened by `openProjectSettings`, the rail's
 project menu and the palette's "Project settings: <name>"), the list grouped Active and Hidden (`hiddenProjects`).
 It shows the folder, the branch new Threads start from, the recipe's setup and run commands, its values and carried
 files, and the GitHub repository cloud Threads use (the folder's `origin`). The branch is the host's
@@ -6207,7 +6219,7 @@ saves with `recipe_save` runs nothing, not even in its own Thread, and can't be 
 that text, so saving can't run through Mako what the harness would ask about; what the person saves in Settings and
 what a full-access agent saves is approved as it's saved (`RecipeApprovals.vouch`), and a published version runs as
 before. The places to answer are the card above the composer (`RecipeApprovalCard`, from `ThreadAppView`'s
-`approval`) and the project's page in Settings › Projects (`ProjectRecipeState`'s `approval`, its row saying "Waiting
+`approval`) and the project's page in Settings › Projects & Git (`ProjectRecipeState`'s `approval`, its row saying "Waiting
 for approval"): every command, value and carried file, and Approve (`mako:recipe-approve`); the strip offers no setup
 meanwhile, and the primer doesn't send agents to set up another. Agents see it in `app_status` and `app_start`'s refusal; one on full access may approve
 with `recipe_approve`, since it can run any command unasked anyway, and below full access only the person approves,
@@ -6229,7 +6241,7 @@ it, never a row that only says it's stuck. A machine this Mac set up over SSH is
 (`mako:machine-setup-again`, by its device in `machines.json`; `mako:machine-setup-known` lists them), which updates
 its host, starts its service or joins it again; a Mac behind on Mako is asked over the account (`mako:device-update`
 on the desk relays the gateway-allowed `mako:place-update`, which checks for the update and installs it once the
-turns end, as Settings › Updates' Install once agents finish does), and `askDeviceUpdate` (`state/device-updates.ts`)
+turns end, as Settings › Maintenance' Install once agents finish does), and `askDeviceUpdate` (`state/device-updates.ts`)
 asks again every 10 s, the row reading "Updating…" until the account lists the device current. Waking a device is a
 slot (`state/device-wake.ts`): `provideDeviceWake(waker)` fills it and every asleep or silent row offers the waker's
 action; empty, those rows say how to wake it there. On the desk the composer's chip is the place picker (`NewThreadPicker` in `new-thread-picker.tsx`, loaded with the cloud start line's code,
@@ -6275,8 +6287,8 @@ the selection's tone, no border (`revealSetting`, `data-setting-reveal`), again 
 `test-palette-rank.ts` and `test-settings-rows.ts` (every listed setting is drawn where its link lands) cover it.
 
 Setup is what each place a project's Threads run in has for the project:
-Settings › Projects › a project › Setup, a Setup tab in a Thread's side panel
-showing that Thread's own place, and the phone's Settings › Projects. A
+Settings › Projects & Git › a project › Setup, a Setup tab in a Thread's side panel
+showing that Thread's own place, and the phone's Settings › Projects & Git. A
 segmented control picks the place (this Mac, each device, Cloud); six parts
 follow in a fixed order (Needs you, Code, Files, Accounts and secrets, Tools,
 Services), and every row ends in one dot and a few words against its source
@@ -7360,7 +7372,7 @@ suggestions") whose excerpt and reply are never logged. Nothing is made for
 a Thread nobody looks at: a window asks (`mako:live-suggest`, routed to the
 Thread's host like any conversation call) only once the turn has settled and
 while it's shown (`usePromptSuggestion`), and the host makes at most one a
-turn however many windows and devices ask. Settings › Conversation › Suggest
+turn however many windows and devices ask. Settings › General › Suggest
 the next prompt (`PROMPT_SUGGESTIONS`) is on unless turned off; off, no
 harness is asked and no call is made. `test-prompt-suggestions.ts` (in
 `test:thread-titles`) and `test-claude-sdk.ts` cover it, and
@@ -7405,7 +7417,7 @@ each start, eight times. So every load from disk is counted to the work
 running (`HostWork.current`, set by `run` for every call, job and domain
 load, and only while it runs: a timer or a process the work set up that fires
 after it ended names the run around it, or none, never work long done), the
-residency lines name it (`by`, `loads`), Settings › Diagnostics
+residency lines name it (`by`, `loads`), Settings › Maintenance
 lists who read what in, and one reader loading `BULK_LOADS` conversations
 between two sweeps is named in the log as a bug. A host whose heap crosses
 `HEAP_PRESSURE` says so once with that readout and writes it whole to
@@ -7510,7 +7522,7 @@ as any gap is. A Mac relays another device's conversation to its windows as
 heard, marked compact (`form`), and a window that reads only the whole form
 gets the notice to read again in its place. The owner's host logs each change
 of form under `sync`; the gateway logs `live-form` with how many read it and
-how many of them read only the whole form; Settings › Diagnostics' Sync says
+how many of them read only the whole form; Settings › Maintenance' Sync says
 how many watched conversations go compact, or why they go whole, and each
 followed stream how much of it came compact. `test-live-form.ts` and
 `test-machine-runtime.ts` cover mixed readers on a Mac and a machine, and the
@@ -7541,7 +7553,7 @@ traced lag, skipped numbers asked for again, rereads, probes, and why it
 followed again (`closed`, `silent`, `gap`, `failed`); for the account's
 list, its stream's number, its gaps, and each change's time from its owner
 (`changedAt`); and on a Mac what it sends of its own watched conversations
-(in which live form, resent, notices). Settings › Diagnostics shows them as Sync
+(in which live form, resent, notices). Settings › Maintenance shows them as Sync
 (`mako:sync-readings`, `SyncReadout`), the phone's Diagnostics in its
 lines, both in the same words (`describeFollow`, `describeList`). Lags are
 each device's clock against its owner's, good to a few milliseconds where
@@ -7809,7 +7821,7 @@ folders and folders of more than 2,000 untracked files (`checkoutWork`'s `skip`
 pathspecs, which Git prunes as it walks). An unpushed commit that adds a secret
 keeps the whole Thread out (`unpushedSecret`, `held`), said once in the composer
 (`useCheckpointsNotice`) with the project's switch; so is the first checkpoint
-kept (`checkpointsNotice`, answered once), and Settings › Account › Handing off ›
+kept (`checkpointsNotice`, answered once), and Settings › Devices & sync › Handing off ›
 In the cloud lists them from the account (`mako:cloud-checkpoints`), with Delete.
 The account seals each bundle under the person's account, keeps a Thread's two
 newest records, marks its rows (`ListedSession.checkpoint`) and collects what no
@@ -8025,7 +8037,7 @@ in the store's `meta` (`mako.compaction-readings`) before the roots their
 search read go. A run the index still calls running after a day of nothing
 is a dead process's, and its agent is collected.
 The host runs it in a worker per agent (`harnesses/cursor/sdk/checkpoint-collector.ts`),
-every six hours, on a disk under 10 GB free and from Settings › Storage, and
+every six hours, on a disk under 10 GB free and from Settings › Maintenance, and
 stops a sweep of an agent the driver or the native runner is about to open
 (`hold`). A VACUUM holds the store for seconds, so `patch-cursor-sdk.mjs`
 raises the SDK's busy wait to a minute. The same pass removes the agent of a
@@ -8043,7 +8055,7 @@ reads the same after; `scripts/test-storage.ts` removes an ended agent and
 restores it on its next message; `scripts/prove-cursor-checkpoints.ts --root
 <copy>/cursor-sdk` collects a copy of a real store and diffs every agent's read.
 
-Settings › Storage (`usage/storage.ts`, `mako:storage`, `mako:storage-free`)
+Settings › Maintenance (`usage/storage.ts`, `mako:storage`, `mako:storage-free`)
 measures each folder in the user and data roots with `du` off the event
 loop, lists each harness's `HarnessStorage` (`host.storage`), frees what they
 collect on request, and warns once through a `notice` when the disk drops
@@ -8511,7 +8523,7 @@ alone mark a continuation, the same live and saved: a store keeps only the
 words, so `continueTurnPrompt(reason, sender)` ends with a sentence naming
 who sent it, and `savedContinuation` reads both back whole; words from
 before that sentence existed name no one. The facts stay one switch away:
-with Settings › Diagnostics' originals on, the seam is a quiet line saying
+with Settings › Maintenance' originals on, the seam is a quiet line saying
 why and who ("Mako restarted Claude Code and continued the turn"), opening
 onto the exact words, with their Original. A step a lost machine undid
 changed the person's files, so that seam always says so ("The last step was
@@ -9184,7 +9196,7 @@ one goes over and compares the row with that old commit. Devin's saved open
 crossed at a person's update that way, +69% over its baseline's commit, from
 two changes neither over budget: a subagent analysis on every read, and the
 media `_meta` parses below. `npm run update:local` runs no performance check;
-Settings › Updates runs `test:update-performance` (`test-update-performance.ts`),
+Settings › Maintenance runs `test:update-performance` (`test-update-performance.ts`),
 unless CI passed the commit (below):
 only `perf:decoders` and the budgets, never the harness's unit tests or the
 rest of `test:performance`, alone after `test:application` and
@@ -9342,7 +9354,7 @@ each file names who changed it, from the change journal (`writers`,
 `readUncommitted` (`local-update-source.ts`, `git status -z` with renames)
 names each tracked change and untracked, non-ignored file (edited, added,
 deleted, renamed from, untracked, conflicted; the first 200 by name, the rest
-counted), and the reading carries it: Settings › Updates says "Includes 41
+counted), and the reading carries it: Settings › Maintenance says "Includes 41
 uncommitted changes" on the offer with the files behind a disclosure, and
 `update:local` lists them before it builds. Each updater reads them again as
 the build takes its source and hands that list to packaging
@@ -9514,7 +9526,7 @@ when the Session falls behind at its next capture (it was, so the rail's line
 came and went at every capture of a live Session). Each failure carries its
 `kind` (refused, unreachable, conflict, unread), which the rail ("2 Sessions not
 synced · The account turned down part of it · since 5:20 AM", `SyncRailLine`),
-Settings › Account and Diagnostics say in the same words (`syncFailureWords`,
+Settings › Devices & sync and Diagnostics say in the same words (`syncFailureWords`,
 `describeSending` in `contracts/sync-status.ts`), the account's own words and
 correlation ID one disclosure away. A refusal carries the gateway's `detail`
 (`GatewayHttpError.detail`: which chunk, and why). `test/record-refused-chunks.mjs`,
@@ -9627,6 +9639,6 @@ rotation and scrub `host-log.ts` uses. A reader can't log its own SIGKILL or
 out-of-memory abort, so the host that spawned it logs its exit code or signal
 (`catalog-connection.ts`), and every host keeps the last 50 adoptions and
 losses of its reader with the reason it saw (`threads/reader-history.ts`),
-shown in Settings › Diagnostics with the reader's log. Once a reader restarted
+shown in Settings › Maintenance with the reader's log. Once a reader restarted
 every 20 to 60 s for an hour and nothing said why. `test/syncd-log.mjs` and
 `test-reader-history.ts` cover these.

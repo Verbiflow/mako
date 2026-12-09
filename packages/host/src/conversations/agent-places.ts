@@ -80,7 +80,7 @@ export function deviceNamed(devices: readonly PlaceDevice[], self: string, name:
   const found = devices.filter((device) => device.name.trim().toLowerCase() === wanted)
   const others = devices.filter((device) => device.id !== self).map((device) => device.name)
   if (!found.length) return { why: `No device of this account is named ${name}. ${others.length ? `Its other devices: ${others.join(", ")}.` : "It has no other device: add one with mako-host join."}` }
-  if (found.length > 1) return { why: `${found.length} devices of this account are named ${name} (${found.map((device) => `${device.name}${device.platform ? `, ${device.platform}` : ""}`).join("; ")}), so the place is ambiguous. Rename one in Settings › Account › Devices, then name it.` }
+  if (found.length > 1) return { why: `${found.length} devices of this account are named ${name} (${found.map((device) => `${device.name}${device.platform ? `, ${device.platform}` : ""}`).join("; ")}), so the place is ambiguous. Rename one in Settings › Devices & sync › Devices, then name it.` }
   const device = found[0]!
   return { here: device.id === self, device }
 }

@@ -14,7 +14,7 @@ import { openSettings } from "@/lib/open-settings"
  * A cloud Thread whose machine can't reach GitHub, with what fixes what the account says is missing: Connect GitHub
  * alone when Mako doesn't know the person's GitHub account (Mako's GitHub App gives a repository only to a GitHub user
  * who can read it); otherwise Give access, the App's install page, where the App isn't on the repository, and Use your
- * GitHub sign-in, Settings › Git, where pull requests go as the person. Never `gh auth login`, which no one runs on a
+ * GitHub sign-in, Settings › Projects & Git, where pull requests go as the person. Never `gh auth login`, which no one runs on a
  * machine they don't sit at.
  */
 export function CloudGitHubAccess({ repo }: { repo?: string }) {

@@ -7,7 +7,7 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
-// Settings › Cloud access from `scripts/cloud-access-check.html` (src/dev/cloud-access-check.tsx), in Settings' own
+// Settings › Integrations from `scripts/cloud-access-check.html` (src/dev/cloud-access-check.tsx), in Settings' own
 // panes: the account's clouds with a test passed, AWS's guided setup in its views and narrowed to a project, a refusal
 // in the cloud's words, each other cloud's setup, an environment with no cloud logins, and the page as a phone's and
 // an iPad's Settings draw it. Fixture projects and the mock

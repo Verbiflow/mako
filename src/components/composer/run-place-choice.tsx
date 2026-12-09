@@ -410,7 +410,7 @@ function OfferRow({ data, icon, title, detail, disabled, onClick }: { data: Reco
 
 /**
  * Asked once per project, the first time one of its Threads moves to the cloud: whether the files its recipe carries,
- * which Git leaves out, go too. Either answer moves the Thread; the answer is kept, and Settings › Projects changes it.
+ * which Git leaves out, go too. Either answer moves the Thread; the answer is kept, and Settings › Projects & Git changes it.
  */
 function CarriedFilesQuestion({ view, busy, onAnswer }: { view: CarriedFilesView; busy: string | undefined; onAnswer: (allowed: boolean) => Promise<void> }) {
   const words = carriedQuestionWords(view.files.map((file) => file.path))

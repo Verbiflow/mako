@@ -2,7 +2,7 @@ import type { CloudCheckpointItem, HandOffChange, HandOffSettings } from "@mako/
 
 /**
  * The fixture's cloud checkpoints, by `?checkpoints=`: `first`, this Mac's first one kept and its notice not read yet;
- * `list`, three kept, for Settings › Account › Handing off › In the cloud. A delete removes one, or every one, as the
+ * `list`, three kept, for Settings › Devices & sync › Handing off › In the cloud. A delete removes one, or every one, as the
  * account would.
  */
 const scene = () => new URLSearchParams(globalThis.location?.search).get("checkpoints")

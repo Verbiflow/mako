@@ -7,7 +7,7 @@ import { fixtureHarnesses } from "./harness-fixtures"
 import { installMockBridge } from "./mock-bridge"
 import "../index.css"
 
-/** Settings › Fins on the mock bridge, `?theme=light` or dark: its rules and the switch for a Fin whose account runs out. */
+/** Settings › Models on the mock bridge, `?theme=light` or dark: its rules and the switch for a Fin whose account runs out. */
 installMockBridge()
 threadsStore.set({ descriptors: fixtureHarnesses })
 prefsStore.set({ theme: new URLSearchParams(location.search).get("theme") === "light" ? "light" : "dark" })

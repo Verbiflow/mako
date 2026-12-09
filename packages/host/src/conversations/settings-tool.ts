@@ -40,7 +40,7 @@ const StorageSchema = z.lazy(() => z.object({
   reclaims: z.array(z.object({ freedBytes: z.number(), removed: z.array(z.unknown()), kept: z.array(z.unknown()) }).loose()),
 }).loose())
 type StorageReading = z.infer<typeof StorageSchema>
-/** How long freeing space waits for Settings › Storage's look at each store, and then for its removal. */
+/** How long freeing space waits for Settings › Maintenance's look at each store, and then for its removal. */
 const STORAGE_WAIT_MS = 5 * 60_000
 const STORAGE_POLL_MS = 1_000
 
@@ -129,7 +129,7 @@ export class SettingsTool {
     return { outcome: "read", settings: { handOff: handOff ?? null, conversations: conversations ?? null, models: models.map(entryWords), runOut: RunOutReadingSchema.safeParse(fins).data?.onRunOut ?? null, keepAwake: keepAwake ? { ...keepAwake.settings, ...(keepAwake.unavailable && { unavailable: keepAwake.unavailable }) } : null, commitAttribution: commits ?? null, theme: ThemeSchema.safeParse(preferences).data?.theme ?? "system", storage: await this.#storage(storage, RetentionSchema.safeParse(retention).data?.settings.days) } }
   }
 
-  /** Settings › Storage in numbers: what Mako keeps, and what can go by itself or with the person's OK, as last looked. */
+  /** Settings › Maintenance in numbers: what Mako keeps, and what can go by itself or with the person's OK, as last looked. */
   async #storage(value: JsonValue | undefined, hotDays: number | undefined): Promise<JsonValue> {
     const report = StorageSchema.safeParse(value).data
     if (!report) return null
@@ -144,7 +144,7 @@ export class SettingsTool {
     }
   }
 
-  /** Settings › Storage's Free up: a fresh look at each store, then what may go by itself, each looked at again as it goes. */
+  /** Settings › Maintenance's Free up: a fresh look at each store, then what may go by itself, each looked at again as it goes. */
   async #freeSpace(): Promise<string> {
     const { invoke } = this.#deps
     const settled = async (reading: StorageReading, busy: (report: StorageReading) => boolean): Promise<StorageReading> => {
@@ -159,7 +159,7 @@ export class SettingsTool {
     }
     const planned = await settled(StorageSchema.parse(await invoke("mako:storage-plan", [])), (report) => report.planning)
     const ids = planned.plan?.items.filter((item) => item.class === "now").map((item) => item.id) ?? []
-    if (!ids.length) return "Nothing can go by itself now; what's left is in use, holds work, or needs the person's OK in Settings › Storage."
+    if (!ids.length) return "Nothing can go by itself now; what's left is in use, holds work, or needs the person's OK in Settings › Maintenance."
     const before = planned.reclaims.length
     const done = await settled(StorageSchema.parse(await invoke("mako:storage-reclaim", ["now", ids])), (report) => report.reclaiming || report.reclaims.length === before)
     const outcome = done.reclaims[0]

@@ -3,7 +3,7 @@ export type LentOperation = { lease: string; what: string; for: string; since: n
 
 /**
  * What this device lends now: each session lease it serves takes one of its Fins' places (one pool, so the Mac never
- * runs more than it can between its own Fins and another place's work), and Settings › Fins says what holds it.
+ * runs more than it can between its own Fins and another place's work), and Settings › Models says what holds it.
  */
 export class LentHere {
   readonly #lent = new Map<string, LentOperation>()
@@ -29,7 +29,7 @@ export class LentHere {
     return this.#lent.size
   }
 
-  /** Each operation as Settings › Fins says it, oldest first: "an iOS simulator for a cloud Thread". */
+  /** Each operation as Settings › Models says it, oldest first: "an iOS simulator for a cloud Thread". */
   words(): string[] {
     return [...this.#lent.values()].sort((left, right) => left.since - right.since).map((operation) => `${operation.what} for ${operation.for}`)
   }

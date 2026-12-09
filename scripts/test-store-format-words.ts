@@ -6,7 +6,7 @@ import { ledgerReply } from "@mako/host/contracts/thread-continuation"
 import { applyStoreFormats, storeFormatsStore } from "@/state/store-formats"
 
 /**
- * Shared stores a newer Mako changed, as the window says them: one quiet line each in Settings › Diagnostics, the
+ * Shared stores a newer Mako changed, as the window says them: one quiet line each in Settings › Maintenance, the
  * Thread store's in the rail's "N to resolve" too, arriving with the host's event; nothing for a store this build
  * writes; one Update, which checks for the release and then installs it; and a catalogued session's composer says,
  * before a reply, that this build can't resume it and a reply goes on from its transcript.
@@ -35,7 +35,7 @@ applyStoreFormats({ stores })
 assert.deepEqual(threadStoreChanged(storeFormatsStore.get().stores), stores[0], "the host's event brings the line")
 assert.equal(threadStoreChanged([stores[1]!, stores[2]!]), undefined, "the rail lists Threads, so only their store's change is its")
 
-// Update: checks for the release on a signed build, then installs it; elsewhere it opens Settings › Updates.
+// Update: checks for the release on a signed build, then installs it; elsewhere it opens Settings › Maintenance.
 assert.deepEqual(updateMakoStep("idle", "signed", false), { label: "Update", busy: false, act: "check" })
 assert.deepEqual(updateMakoStep("checking", "signed", false), { label: "Checking…", busy: true, act: "check" })
 assert.deepEqual(updateMakoStep("downloading", "signed", false), { label: "Downloading…", busy: true, act: "check" })

@@ -278,7 +278,7 @@ const reads = [
   "mako:project-variables",
   /** A project's Setup: what each place reads of itself and what the broker grants, read, never changed. */
   "mako:setup",
-  /** A project's setup in Settings › Projects › Environment, and one cloud build's log: read, never changed. */
+  /** A project's setup in Settings › Projects & Git › Environment, and one cloud build's log: read, never changed. */
   "mako:environment-setup",
   "mako:environment-setup-log",
   /** Who the account's own GitHub token belongs to, read from the cloud; never the token. */
@@ -335,12 +335,12 @@ const reads = [
   /** Asks Ollama's and LM Studio's usual ports on this Mac what they have loaded. */
   "mako:model-connection-local",
   "mako:harness-order-saved",
-  /** Reads Settings › Fins and what the person used on each harness from one small file. */
+  /** Reads Settings › Models and what the person used on each harness from one small file. */
   "mako:fin-defaults",
   "mako:integrations",
   "mako:skills-discover",
   "mako:skills-resolve",
-  /** Settings › History: Mako's backups as kept, read from their folders. */
+  /** Settings › Rules & skills: Mako's backups as kept, read from their folders. */
   "mako:backups",
   /** Automations (`contracts/automations.ts`): reads of the project's file and this Mac's records. */
   "mako:automations-read",

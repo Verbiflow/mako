@@ -6,7 +6,7 @@ import { localWords } from "@mako/protocol/computer-words"
 
 const REPOSITORY = "https://github.com/Verbiflow/mako"
 
-/** The foot of Settings › Updates: what Mako is, where its code and issues live, and its licence. */
+/** The foot of Settings › Maintenance: what Mako is, where its code and issues live, and its licence. */
 export function AboutMako() {
   return (
     <section className="flex flex-col gap-3 pt-2" data-about-mako>

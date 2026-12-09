@@ -2,7 +2,7 @@ import { CLOUD_ACCESS_UNAVAILABLE, CloudAccessAnswerSchema, CloudAccessTestSchem
 import type { CloudAccessClient } from "@/state/cloud-access"
 import { GatewayError, type Gateway } from "./gateway"
 
-/** Settings › Cloud access from a browser: the account's through the gateway, as a Mac's host reaches it. */
+/** Settings › Integrations from a browser: the account's through the gateway, as a Mac's host reaches it. */
 export function webCloudAccess(gateway: Gateway, accountId: string): CloudAccessClient {
   const path = `/v1/accounts/${encodeURIComponent(accountId)}/cloud-access`
   const one = (id: string) => `${path}/${encodeURIComponent(id)}`

@@ -15,8 +15,6 @@ export const section = {
     "name threads",
     "suggestion",
     "next prompt",
-    "reasoning",
-    "thinking",
     "diff",
     "changes",
     "turns",
@@ -35,12 +33,9 @@ export const section = {
   ],
   rows: [
     { title: "Enter steers a running turn", keywords: ["steer", "queue", "enter", "mid-turn"] },
-    { title: localWords("Keep this Mac awake while agents work"), anchor: "keep-awake", keywords: ["sleep", "awake", "caffeinate", "battery", "power"] },
-    { title: "Try to stay awake with the lid closed", keywords: ["lid", "clamshell", "sleep", "power"] },
+    { title: localWords("This Mac while agents work"), anchor: "keep-awake", keywords: ["sleep", "awake", "keep awake", "caffeinate", "battery", "power", "lid", "clamshell", "lid closed"] },
     { title: "Title Threads", keywords: ["titles", "name threads", "rename", "api key"] },
     { title: "Suggest the next prompt", keywords: ["suggestion", "next prompt", "ghost", "tab", "autocomplete", "composer"] },
-    { title: "Show reasoning", keywords: ["thinking", "reasoning", "chain of thought"] },
-    { title: "Compact tool calls", keywords: ["compact", "dense", "tool calls", "tool output", "commands"] },
   ],
   Component: ConversationSection,
 } as const satisfies SettingsSection

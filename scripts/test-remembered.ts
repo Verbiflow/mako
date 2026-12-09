@@ -18,7 +18,7 @@ import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
 import { PreferenceStore } from "@mako/host/harnesses/preferences"
 
 /*
- * Settings › Memory (`mako:remembered`, `mako:memory-put`): everything agents are told to remember, read off the files
+ * Settings › Rules & skills (`mako:remembered`, `mako:memory-put`): everything agents are told to remember, read off the files
  * their notes are made of, and each edit or Forget written back where it's kept, so the next note says it changed.
  */
 
@@ -188,7 +188,7 @@ try {
   service.demote(mobile.thread)
   assert.deepEqual(service.remembered().notes, [], "files nobody reads aren't listed as remembered")
 
-  // A rule-layers.json from before Settings › Memory: no times, read as it was; written again, its fields kept.
+  // A rule-layers.json from before Settings › Rules & skills: no times, read as it was; written again, its fields kept.
   writeFileSync(join(root, "user", "rule-layers.json"), `${JSON.stringify({ version: 1, you: "Old rules.", folders: { [folder]: { shared: "Old shared." } }, memories: [], future: { kept: true } })}\n`)
   assert.deepEqual(service.remembered().layers.map((layer) => [layer.layer, layer.text, layer.at]), [["you", "Old rules.", undefined], ["folder", "Old shared.", undefined]])
   service.saveRule("you", "New rules.", {})

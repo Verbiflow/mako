@@ -25,7 +25,7 @@ const SCOPE_CHIPS = { project: "Project", personal: "Personal", thread: "Thread"
 const SAID_MS = 8_000
 
 /**
- * A project's environment variables, in Settings › Projects › Environment: a table of names, each with its scope and
+ * A project's environment variables, in Settings › Projects & Git › Environment: a table of names, each with its scope and
  * when it was last written, and Add, Replace and Delete. A value is typed once and never shown again: replacing one
  * writes a new value without reading the old.
  */

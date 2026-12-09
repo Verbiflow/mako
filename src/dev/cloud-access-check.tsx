@@ -1,4 +1,4 @@
-// Settings › Cloud access as the desktop draws it, in Settings' own panes, from the mock bridge's fixture
+// Settings › Integrations as the desktop draws it, in Settings' own panes, from the mock bridge's fixture
 // (`mock-cloud-access.ts`) and fixture projects: no host, no real project or path. `?theme=dark` draws the dark theme,
 // anything else the light one; `&touch` draws it as a phone's or an iPad's Settings do, alone in a column (`&width=`
 // holds that column to a device's width, as a headless browser's window is never narrower than about 500 px);

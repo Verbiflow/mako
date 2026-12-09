@@ -1,3 +1,4 @@
+import { sectionForLink } from "@/components/settings/sections/manifest"
 import { useEffect, useMemo, useState } from "react"
 import { SettingsPanes } from "@/components/settings/settings-panes"
 import type { ScreenRoute } from "./route"
@@ -28,10 +29,7 @@ function anchorOf(asked: string | undefined): { anchor: string; at: number } | u
 function DeskSettingsPanes({ open, named }: { open: (next: ScreenRoute) => void; named: string | undefined }) {
   const sections = useMemo(() => webSettingsSections((project) => open({ kind: "setup", project })), [open])
   // A section asked for by name opens here as on the desk: its id or an id merged into it, the part after "#" a group.
-  const resolve = (asked: string | undefined) => {
-    const id = asked?.split("#")[0]
-    return sections.find((entry) => entry.id === id || entry.aliases?.includes(id ?? ""))?.id
-  }
+  const resolve = (asked: string | undefined) => (asked === undefined ? undefined : sectionForLink(sections, asked)?.id)
   const [first] = useState(() => takeAskedSettingsSection())
   const [section, setSection] = useState(() => resolve(first) ?? resolve(named) ?? sections[0]!.id)
   // A newly named one moves the panes once; choosing another section after is the person's.

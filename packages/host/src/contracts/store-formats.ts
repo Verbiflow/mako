@@ -5,7 +5,7 @@ import { z } from "zod"
  * stands for this build (`@mako/sessions/store-format`). A store keeps the
  * format a build needs to write it and the oldest that can read it; a build
  * between the two reads it and changes nothing a newer Mako's layout holds,
- * and only one older than both leaves it. Settings › Diagnostics and the
+ * and only one older than both leaves it. Settings › Maintenance and the
  * rail say so in one line each, with Update.
  */
 export const SharedStoreSchema = z.enum(["threads", "session-memory", "records", "unread", "outputs", "archive"])

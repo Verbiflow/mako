@@ -18,7 +18,7 @@ assert.deepEqual(
   "Automatic shows what it resolved to"
 )
 assert.deepEqual(
-  resolveCommitModel(withCommit({ choice: "auto", reason: "Connect an API key in Settings › Git to generate commit messages.", options: [] })),
+  resolveCommitModel(withCommit({ choice: "auto", reason: "Connect an API key in Settings › Projects & Git to generate commit messages.", options: [] })),
   { model: undefined, label: undefined, status: { kind: "unknown" } },
   "no key at all is the Connect API key state, not a disconnection"
 )

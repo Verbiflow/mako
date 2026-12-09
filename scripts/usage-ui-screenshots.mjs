@@ -219,7 +219,7 @@ async function shoot() {
     await evaluate("[...document.querySelectorAll('[aria-label=Measure] button')].find((button) => button.textContent === 'Cost').click()")
     await evaluate("[...document.querySelectorAll('[aria-label=\"Break down by\"] button')].find((button) => button.textContent === 'Project').click()")
     await until("/more projects/.test(document.querySelector('[data-usage-breakdown=project]')?.textContent ?? '')", "the projects past the twelfth summed as one row")
-    await until("Boolean(document.querySelector('[data-fixture-settings] [data-changes-total]'))", "the changes agents made (Settings › Diagnostics) read")
+    await until("Boolean(document.querySelector('[data-fixture-settings] [data-changes-total]'))", "the changes agents made (Settings › Maintenance) read")
     const changes = await text("[aria-labelledby='usage-changes']")
     assert.match(changes, /1,284 files/)
     assert.match(changes, /by 23 threads in the last 14 days/)

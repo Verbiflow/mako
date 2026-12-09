@@ -580,7 +580,7 @@ export class ThreadWorktreeService {
    * conversation a hundred times.
    * `looking`, whether a window shows a worktree now and whether a tree watch covers it: a shown worktree's landing is
    * read ahead of the others' when the main checkout moves, and its files' events read its status.
-   * `chosenBase`, the branch the person chose for a repository's new Threads in Settings › Projects.
+   * `chosenBase`, the branch the person chose for a repository's new Threads in Settings › Projects & Git.
    */
   constructor(
     git: Git,
@@ -794,7 +794,7 @@ export class ThreadWorktreeService {
       .map(({ name, remote, at, checkedOut }) => ({ name, remote, at, checkedOut }))
   }
 
-  /** Where a new Thread of the repository would start by Mako's own rule, whatever the person chose in Settings › Projects. */
+  /** Where a new Thread of the repository would start by Mako's own rule, whatever the person chose in Settings › Projects & Git. */
   automaticStart(repoRoot: string): Promise<WorktreeStartPoint> {
     return this.starts.automatic(repoRoot, false)
   }

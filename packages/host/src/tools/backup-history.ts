@@ -31,7 +31,7 @@ export interface BackupHistoryDeps {
   skillsChanged(): void
 }
 
-/** Mako's backups as Settings › History lists them, and Restore. */
+/** Mako's backups as Settings › Rules & skills lists them, and Restore. */
 export class BackupHistory {
   readonly #deps: BackupHistoryDeps
 

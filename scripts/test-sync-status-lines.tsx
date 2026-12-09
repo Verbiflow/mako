@@ -9,7 +9,7 @@ import { fixtureHarnesses } from "../src/dev/harness-fixtures"
 import { dropTags, unescapeMarkup } from "./lib/markup-text"
 
 /**
- * Settings › Account's Sync and the rail's line (`sync-section.tsx`), rendered from the status the host reads: what of
+ * Settings › Devices & sync's Sync and the rail's line (`sync-section.tsx`), rendered from the status the host reads: what of
  * the last 7 days is in the cloud, by tier (working now, today, this week), as it catches up, once it's all there,
  * while it waits for power, and Sessions not synced said in a person's words, the account's own and their correlation
  * IDs kept for each line's menu; a Session this Mac couldn't read offers Read again, which reads it and the status.

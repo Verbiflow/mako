@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { ListCard, SettingRow, Toggle } from "@/components/ui/kit"
+import { Check, ListCard, SettingRow } from "@/components/ui/kit"
 import { telemetry } from "@/state/telemetry"
 import type { TelemetryChoice, TelemetryOff, TelemetryState } from "@mako/host/contracts/telemetry"
 
@@ -37,17 +37,20 @@ export function PrivacySection() {
         turn them off.
       </p>
       <ListCard>
+        {/* Usage analytics and error reports were two rows; they're one, each kept a choice of its own. */}
         <SettingRow
-          title="Usage analytics"
-          description="Which agents, models, modes and features you use, and how turns end and how long they take. Counted for this computer, by a one-way hash of its ID, or for your Mako account while you're signed in."
+          title="Send Mako"
+          anchor="send-mako"
+          description="Usage analytics: which agents, models, modes and features you use, and how turns end and how long they take, counted for this computer by a one-way hash of its ID, or for your Mako account while you're signed in. Error reports: crash messages and stack traces with file paths, emails and secrets taken out, the kinds of agent output Mako couldn't read, and how long calls to the Mako cloud take."
         >
-          <Toggle label="Usage analytics" on={state?.usage ?? false} disabled={disabled} onChange={() => flip("usage")} />
-        </SettingRow>
-        <SettingRow
-          title="Error reports"
-          description="Crash messages and stack traces with file paths, emails and secrets taken out, the kinds of agent output Mako couldn't read, and how long calls to the Mako cloud take."
-        >
-          <Toggle label="Error reports" on={state?.errors ?? false} disabled={disabled} onChange={() => flip("errors")} />
+          <div className="flex shrink-0 flex-col gap-2">
+            {([["usage", "Usage analytics"], ["errors", "Error reports"]] as const).map(([key, label]) => (
+              <label key={key} className="flex items-center gap-2 text-ui">
+                <Check label={label} checked={state?.[key] ?? false} disabled={disabled} onChange={() => flip(key)} />
+                {label}
+              </label>
+            ))}
+          </div>
         </SettingRow>
       </ListCard>
       <p className="text-label leading-relaxed text-faint">

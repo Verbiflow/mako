@@ -530,7 +530,7 @@ export async function openArrivedSessions(
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       const name = deps.label(session.harness)
-      const signIn = deps.signedIn(session.harness) === false ? localWords(` Mako Cloud has no sign-in for ${name}: turn on "Use this Mac's sign-ins" in Settings › Account, then move the Thread again.`) : ""
+      const signIn = deps.signedIn(session.harness) === false ? localWords(` Mako Cloud has no sign-in for ${name}: turn on "Use this Mac's sign-ins" in Settings › Devices & sync, then move the Thread again.`) : ""
       throw new Error(`${name} couldn't start ${deps.place ?? "in the cloud"}: ${why}${signIn}`, { cause: error })
     }
     at.opened = { ms: Math.round(performance.now() - opening) }

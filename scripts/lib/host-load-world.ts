@@ -42,7 +42,7 @@ export interface WorldScale {
   journalsMb?: readonly number[]
   /**
    * Seeded Fins with scratch of their own, registered as a launch registers it (`ThreadScratch.ensure`): what the
-   * hourly scratch pass, a minute after the start, and Settings › Storage look at, each its Thread's journals.
+   * hourly scratch pass, a minute after the start, and Settings › Maintenance look at, each its Thread's journals.
    */
   scratch?: number
 }

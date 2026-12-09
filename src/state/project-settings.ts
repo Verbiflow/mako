@@ -18,7 +18,7 @@ export const PROJECTS_SECTION = "projects"
 const LISTED = 40
 
 interface ProjectSettingsState {
-  /** The project Settings › Projects shows, by its folder; none shows the list. */
+  /** The project Settings › Projects & Git shows, by its folder; none shows the list. */
   chosen?: string
 }
 
@@ -64,7 +64,7 @@ export function useProjectRoots(): string[] {
   return useMemo(() => projectRoots(refs, folderMap), [refs, folderMap])
 }
 
-/** Every project: those the rail lists, and those the person hid from it, as Settings › Projects groups them. */
+/** Every project: those the rail lists, and those the person hid from it, as Settings › Projects & Git groups them. */
 export interface ProjectGroups {
   active: string[]
   hidden: string[]

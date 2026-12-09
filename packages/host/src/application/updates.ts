@@ -115,7 +115,7 @@ export class Updates {
     this.local = local
     void local.load().then(() => {
       this.installationChanged()
-      // Where the checkout stands, from what it last fetched; Settings › Updates fetches when it opens.
+      // Where the checkout stands, from what it last fetched; Settings › Maintenance fetches when it opens.
       void local.check({ fetch: false }).catch((error: Error) => hostWarn("updates", "the source checkout couldn't be read", { reason: error.message }))
     }).catch((error: Error) => {
       hostWarn("updates", "the saved update state couldn't be read", { reason: error.message })

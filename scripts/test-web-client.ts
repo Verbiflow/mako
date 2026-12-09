@@ -277,7 +277,7 @@ test("a connection token is renewed before it runs out, never on every ask, howe
 })
 
 test("a row says one fact under its title: what it waits on, that it failed or works, else its project", () => {
-  // A machine of the person's own beside the Mac, as #468's Settings › Account › Devices adds one.
+  // A machine of the person's own beside the Mac, as #468's Settings › Devices & sync › Devices adds one.
   const BUILD_BOX = uuid(960)
   const rows = [
     row(10, { thread: uuid(110), state: "waiting", waitingOn: "Approve: npm test" }),
@@ -2004,9 +2004,13 @@ test("a desk rail row says what the Mac's list says of it: the background work i
   assert.equal(threadStatusLabel({ kind: "external-open", app: "devin" }), "Open in Devin; no running turn reported")
 })
 
-test("the browser's Settings are the sections a browser reaches, under the desktop's ids", async () => {
+test("the browser's Settings are the sections a browser reaches, under the desktop's ids and groups, the old ids landing in them", async () => {
   const { webSettingsSections } = await import("../src/web-client/settings-sections")
-  assert.deepEqual(webSettingsSections(() => undefined).map((section) => section.id), ["agents", "models", "usage", "fins", "notifications", "transcript", "appearance", "projects", "pull-requests", "cloud-access", "account", "diagnostics"])
+  const { sectionForLink } = await import("../src/components/settings/sections/manifest")
+  const sections = webSettingsSections(() => undefined)
+  assert.deepEqual(sections.map((section) => `${section.group} › ${section.id}`), ["Agents › agents", "Agents › models", "Agents › usage", "App › general", "App › appearance", "Work › projects", "Work › integrations", "Mako › account", "Mako › maintenance"])
+  for (const [old, now] of [["fins", "models"], ["notifications", "general"], ["transcript", "general"], ["pull-requests", "projects"], ["git", "projects"], ["cloud-access", "integrations"], ["diagnostics", "maintenance"], ["devices", "account"]] as const)
+    assert.equal(sectionForLink(sections, old)?.id, now, `${old} opens ${now}`)
 })
 
 test("a phone's held row asks the Thread's owner for its marks, and opening one marked unread asks it to read it, once", async () => {

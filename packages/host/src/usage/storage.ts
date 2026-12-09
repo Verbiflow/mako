@@ -35,7 +35,7 @@ const PartialOutputSchema = z.lazy(() => z.object({ stdout: z.string().min(1) })
 const BudgetSchema = z.lazy(() => z.object({ autoFree: z.boolean() }).strict())
 /** A folder's measured size stands this long: a preview opened twice in a row measures once. */
 const SIZE_FRESH_MS = 30 * 60_000
-/** How many removals Settings › Storage lists. */
+/** How many removals Settings › Maintenance lists. */
 const KEPT_OUTCOMES = 8
 
 /** What each of Mako's folders holds, by its name under its root; one not named here is listed by its name. */
@@ -112,7 +112,7 @@ export interface StorageDeps {
   collectors: () => readonly HarnessStorage[]
   /** Mako's Threads and records, for a collector that takes an ended Thread's session out of its harness's store. */
   context?: CollectContext
-  /** The stores whose folders Settings › Storage previews and removes, and the low-disk pass frees. */
+  /** The stores whose folders Settings › Maintenance previews and removes, and the low-disk pass frees. */
   reclaimers?: () => readonly StorageReclaimer[]
   /** Where the person's low-disk switch is kept. */
   budgetFile?: string
@@ -124,7 +124,7 @@ export interface StorageDeps {
 }
 
 /**
- * What Mako keeps on this Mac (Settings › Storage): each folder at the top
+ * What Mako keeps on this Mac (Settings › Maintenance): each folder at the top
  * of its roots, measured by `du` in its own process, and the harnesses'
  * collectors, run every six hours, when the person asks, and when the disk
  * runs low; and each store's folders that belong to Threads, projects or
@@ -309,7 +309,7 @@ export class MakoStorage {
       total.kept.push(...outcome.kept)
     }
     if (!total.removed.length) return undefined
-    // The pass's removals read as one in Settings › Storage, not one line an item.
+    // The pass's removals read as one in Settings › Maintenance, not one line an item.
     this.#reclaims = [total, ...this.#reclaims.filter((outcome) => outcome.trigger !== "low disk" || outcome.at < total.at)].slice(0, KEPT_OUTCOMES)
     return total
   }

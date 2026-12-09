@@ -7,7 +7,7 @@ export const section = {
   // MCP servers and Simulators merged in; their deep links (and anchors, as mcp#browser-use) land here.
   aliases: ["mcp", "simulators"],
   title: "Integrations",
-  group: "Tools",
+  group: "Work",
   icon: PlugIcon,
   keywords: [
     "slack", "gmail", "google", "calendar", "linear", "github", "jira", "atlassian", "notion", "teams", "sentry",

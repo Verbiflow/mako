@@ -199,7 +199,7 @@ export async function uncommittedText({ count, files }) {
   ].join("\n")
 }
 
-/** The checkout's uncommitted files, named, read the way Settings › Updates reads them. */
+/** The checkout's uncommitted files, named, read the way Settings › Maintenance reads them. */
 export async function readCheckoutUncommitted(project) {
   const { Git } = await import("@mako/git")
   const { readUncommitted } = await import("@mako/host/application/local-update-source")
@@ -218,7 +218,7 @@ export async function buildLine(label, build) {
 }
 
 /**
- * Read the checkout against its upstream as Settings › Updates does, say
+ * Read the checkout against its upstream as Settings › Maintenance does, say
  * where it stands in the same words, and bring it forward when it can be and
  * the person agrees. False when there is nothing to build: the installed app
  * already carries what the checkout would.
@@ -250,12 +250,12 @@ export async function prepareSource({ project, installed, say, ask }) {
     }
     if (reading.plan.checkout.installed) {
       if (reading.plan.upstream && !reading.plan.upstream.installed)
-        say(`Your installed app already runs ${name} at ${shortRevision(reading.head)}, so there's nothing to build here. Settings › Updates builds ${reading.upstream?.name ?? "the upstream"} without touching this checkout.`)
+        say(`Your installed app already runs ${name} at ${shortRevision(reading.head)}, so there's nothing to build here. Settings › Maintenance builds ${reading.upstream?.name ?? "the upstream"} without touching this checkout.`)
       return false
     }
     // update:local builds in place, so it builds what the checkout holds; Settings builds the upstream clean.
     const work = reading.uncommitted.count ? ` with ${uncommittedCount(reading.uncommitted.count)}` : ""
-    say(`update:local builds this checkout in place: ${name} at ${shortRevision(reading.head)}${work}.${reading.behind && reading.upstream ? ` It's ${reading.behind} ${reading.behind === 1 ? "commit" : "commits"} behind ${reading.upstream.name}; Settings › Updates builds that clean without touching the checkout.` : ""}`)
+    say(`update:local builds this checkout in place: ${name} at ${shortRevision(reading.head)}${work}.${reading.behind && reading.upstream ? ` It's ${reading.behind} ${reading.behind === 1 ? "commit" : "commits"} behind ${reading.upstream.name}; Settings › Maintenance builds that clean without touching the checkout.` : ""}`)
     return true
   } finally {
     await git.close()
@@ -264,7 +264,7 @@ export async function prepareSource({ project, installed, say, ask }) {
 
 /**
  * Install what the checkout's package-lock.json lists and its node_modules
- * doesn't hold, as Settings › Updates does before it builds: the same check,
+ * doesn't hold, as Settings › Maintenance does before it builds: the same check,
  * the same npm install and the same words. A fast-forward that changed the
  * lockfile otherwise left the build to fail on a missing package.
  */
@@ -524,7 +524,7 @@ async function main() {
   )
   if (args.includes("--help")) {
     console.log(
-      "npm run update:local\n\nFetches origin and, when this checkout is on the branch that tracks it, behind it and without uncommitted changes, offers to fast-forward it first; otherwise builds it as it is and says why, naming every uncommitted file the build takes (tracked changes and untracked files alike); the installed app records them, and Settings › Updates lists them. Stops when the installed app already carries that revision. Runs npm install first when node_modules doesn't hold what package-lock.json lists, unless package.json or package-lock.json has uncommitted changes. Builds a locally signed Mako, asks before installing, waits for Mako to close safely, installs, and reopens it. Never force-stops agents. Refuses to build when the disk is short of space, and removes the build output when it finishes.\n\n--check  Verify signer selection and report the installed build and running processes without building or installing."
+      "npm run update:local\n\nFetches origin and, when this checkout is on the branch that tracks it, behind it and without uncommitted changes, offers to fast-forward it first; otherwise builds it as it is and says why, naming every uncommitted file the build takes (tracked changes and untracked files alike); the installed app records them, and Settings › Maintenance lists them. Stops when the installed app already carries that revision. Runs npm install first when node_modules doesn't hold what package-lock.json lists, unless package.json or package-lock.json has uncommitted changes. Builds a locally signed Mako, asks before installing, waits for Mako to close safely, installs, and reopens it. Never force-stops agents. Refuses to build when the disk is short of space, and removes the build output when it finishes.\n\n--check  Verify signer selection and report the installed build and running processes without building or installing."
     )
     return
   }

@@ -57,7 +57,7 @@ export class WorktreeStarts {
   private readonly held: HeldPoints
   /** Reads under way, by repository and key: those who ask while one runs share it. */
   private readonly reading = new Map<string, Promise<WorktreeStartPoint>>()
-  /** The branch the person chose for the repository's new Threads in Settings › Projects, if they did. */
+  /** The branch the person chose for the repository's new Threads in Settings › Projects & Git, if they did. */
   private readonly chosen: (repoRoot: string) => Promise<string | undefined>
 
   constructor(git: Git, now: () => number = Date.now, held: HeldPoints = new Map(), chosen: (repoRoot: string) => Promise<string | undefined> = async () => undefined) {

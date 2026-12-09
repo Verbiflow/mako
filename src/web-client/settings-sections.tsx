@@ -1,5 +1,6 @@
-import { ActivityIcon, BellIcon, KeyRoundIcon, CloudIcon, CpuIcon, GaugeIcon, CircleUserRoundIcon, FolderGit2Icon, GitPullRequestIcon, MessagesSquareIcon, PaletteIcon, WorkflowIcon } from "lucide-react"
+import { CpuIcon, FolderGit2Icon, GaugeIcon, KeyRoundIcon, LaptopIcon, PaletteIcon, PlugIcon, SlidersHorizontalIcon, WrenchIcon } from "lucide-react"
 import type { SettingsSection } from "@/components/settings/sections/manifest"
+import { SettingsParts } from "@/components/settings/sections/parts"
 import { AgentsSettings } from "./agents-settings"
 import { ModelsSettings } from "./models-settings"
 import { UsageSettings } from "./usage-settings"
@@ -17,22 +18,27 @@ import { AccountGroup, Appearance, Conversation, Diagnostics, Notifications, Pul
 export function webSettingsSections(onSetup: (project: string) => void): readonly SettingsSection[] {
   return [
     { id: "agents", title: "Accounts", group: "Agents", icon: KeyRoundIcon, keywords: ["harness", "sign in", "signed in", "models", "mac"], perHarness: true, Component: AgentsSettings },
-    { id: "models", title: "Models", group: "Agents", icon: CpuIcon, keywords: ["model", "your models", "order", "default", "pin", "run out", "runs out", "limit", "wait", "continue", "next"], perHarness: true, Component: ModelsSettings },
+    { id: "models", aliases: ["fins"], title: "Models", group: "Agents", icon: CpuIcon, keywords: ["model", "your models", "order", "default", "pin", "run out", "runs out", "limit", "wait", "continue", "next", "fins", "apex", "rules", "at once"], perHarness: true, Component: () => (
+      <SettingsParts page="Models" parts={[{ title: "Models", Component: ModelsSettings }, { title: "Fins", Component: Fins }]} />
+    ) },
     { id: "usage", title: "Usage", group: "Agents", icon: GaugeIcon, keywords: ["cost", "spend", "tokens", "limits", "plan"], Component: UsageSettings },
-    { id: "fins", title: "Fins", group: "Agents", icon: WorkflowIcon, keywords: ["apex", "rules", "at once", "model"], Component: Fins },
-    { id: "notifications", title: "Notifications", group: "App", icon: BellIcon, keywords: ["push", "quiet hours", "alerts"], Component: Notifications },
-    { id: "transcript", title: "Conversation", group: "App", icon: MessagesSquareIcon, keywords: ["steer", "queue", "send"], Component: Conversation },
+    { id: "general", aliases: ["notifications", "transcript"], title: "General", group: "App", icon: SlidersHorizontalIcon, keywords: ["push", "quiet hours", "alerts", "notifications", "steer", "queue", "send", "conversation"], Component: () => (
+      <SettingsParts page="General" parts={[{ title: "Notifications", Component: Notifications }, { title: "Conversation", Component: Conversation }]} />
+    ) },
     { id: "appearance", title: "Appearance", group: "App", icon: PaletteIcon, keywords: ["theme", "dark", "light"], Component: Appearance },
-    { id: "projects", aliases: ["setup", "apps"], title: "Projects", group: "Projects", icon: FolderGit2Icon, keywords: ["project", "setup", "files", "accounts", "environments"], Component: () => <Setups onOpen={onSetup} /> },
-    { id: "pull-requests", aliases: ["git"], title: "Pull requests", group: "Projects", icon: GitPullRequestIcon, keywords: ["github", "token", "commits", "author"], Component: PullRequests },
-    { id: "cloud-access", title: "Cloud access", group: "Tools", icon: CloudIcon, keywords: ["cloud", "AWS", "IAM", "role", "Google Cloud", "GCP", "Azure", "Vault", "OIDC", "trust policy", "credentials", "account"], Component: WebCloudAccess },
-    { id: "account", aliases: ["devices"], title: "Account", group: "Mako", icon: CircleUserRoundIcon, keywords: ["sign out", "email", "browser", "devices", "mac", "machine", "phone", "add a machine"], Component: () => (
+    { id: "projects", aliases: ["setup", "apps", "git", "pull-requests"], title: "Projects & Git", group: "Work", icon: FolderGit2Icon, keywords: ["project", "setup", "files", "accounts", "environments", "github", "token", "commits", "author", "pull requests"], Component: () => (
+      <SettingsParts page="Projects & Git" parts={[{ title: "Projects", Component: () => <Setups onOpen={onSetup} /> }, { title: "Pull requests", Component: PullRequests }]} />
+    ) },
+    { id: "integrations", aliases: ["cloud-access"], title: "Integrations", group: "Work", icon: PlugIcon, keywords: ["cloud", "AWS", "IAM", "role", "Google Cloud", "GCP", "Azure", "Vault", "OIDC", "trust policy", "credentials", "account", "cloud access"], Component: () => (
+      <SettingsParts page="Integrations" parts={[{ title: "Cloud access", Component: WebCloudAccess }]} />
+    ) },
+    { id: "account", aliases: ["devices"], title: "Devices & sync", group: "Mako", icon: LaptopIcon, keywords: ["sign out", "email", "browser", "devices", "mac", "machine", "phone", "add a machine"], Component: () => (
       <>
         <AccountGroup />
         <WebDevices />
         <ThisBrowser />
       </>
     ) },
-    { id: "diagnostics", title: "Diagnostics", group: "Mako", icon: ActivityIcon, keywords: ["connection", "logs", "copy"], Component: Diagnostics },
+    { id: "maintenance", aliases: ["diagnostics"], title: "Maintenance", group: "Mako", icon: WrenchIcon, keywords: ["connection", "logs", "copy", "diagnostics"], Component: Diagnostics },
   ]
 }

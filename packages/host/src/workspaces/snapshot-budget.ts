@@ -134,7 +134,7 @@ export class SnapshotBudget {
   }
   preview(): Promise<SnapshotBudgetReport> { return this.#plan(0) }
   /**
-   * Settings › Storage's rows, one per workspace and class: `now` the oldest settled checkpoints over the budget,
+   * Settings › Maintenance's rows, one per workspace and class: `now` the oldest settled checkpoints over the budget,
    * `approve` the other settled ones (Rewind no longer reaches their turns once they go), `keep` what a running turn,
    * a rewind or unproven settlement holds.
    */

@@ -361,19 +361,29 @@ function HandOffSettings() {
     <div className="flex flex-col gap-2" data-handoff-settings>
       <Eyebrow>Handing off</Eyebrow>
       <ListCard>
-        <ListCardRow className="flex items-center justify-between gap-6">
+        {/* Handing off as the Mac sleeps and what quitting does were two rows: one choice says what happens to the work. */}
+        <ListCardRow className="flex items-center justify-between gap-6" data-setting-row="when-this-mac-sleeps-or-quits">
           <div className="min-w-0">
-            <div className="text-ui font-medium">{localWords("Hand off when this Mac sleeps")}</div>
+            <div className="text-ui font-medium">{localWords("When this Mac sleeps or quits while agents work")}</div>
             <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
-              {settings?.unavailable ??
-                localWords("Close the lid while agents work and they go on in the cloud: each turn pauses, moves with its Thread, and continues there. To fit in the few seconds sleep allows, a Thread at work keeps a cloud machine ready, paused, and sends its changes ahead every half minute while this is on. Anything that can't go in time stays here and goes on when the Mac wakes.")}
+              {settings?.unavailable
+                ? `${settings.unavailable} Quitting can still keep the work here or ask.`
+                : localWords("Hand off: close the lid or quit and they go on in the cloud. Each turn pauses, moves with its Thread and continues there; while this is on, a Thread at work keeps a cloud machine ready and sends its changes ahead every half minute, and anything that can't go in time stays here until the Mac wakes. Keep here: they wait for this Mac. Ask: quitting asks each time. Stopping them is always asked.")}
             </p>
           </div>
-          <Toggle
-            label={localWords("Hand off to the cloud when this Mac sleeps")}
-            on={onSleep && !settings?.unavailable}
-            disabled={!settings || settings.unavailable !== undefined}
-            onChange={() => void handOff.setOnSleep(!onSleep)}
+          <Segmented
+            label={localWords("When this Mac sleeps or quits while agents work")}
+            value={quitWithAgents}
+            options={[
+              { value: "hand-off", label: "Hand off" },
+              { value: "keep", label: "Keep here" },
+              { value: "ask", label: "Ask" },
+            ]}
+            onChange={(value) => {
+              setPref("quitWithAgents", value)
+              // Sleep can't ask, so only Hand off hands off on sleep; a cloud that isn't there leaves sleep as it is.
+              if (settings && settings.unavailable === undefined && (value === "hand-off") !== onSleep) void handOff.setOnSleep(value === "hand-off")
+            }}
           />
         </ListCardRow>
         <ListCardRow className="flex items-center justify-between gap-6" data-handoff-offline>
@@ -407,24 +417,6 @@ function HandOffSettings() {
           />
         </ListCardRow>
         {settings?.checkpoints && !settings.unavailable ? <InTheCloud /> : null}
-        <ListCardRow className="flex items-center justify-between gap-6">
-          <div className="min-w-0">
-            <div className="text-ui font-medium">When you quit while agents work</div>
-            <p className="mt-0.5 max-w-[30rem] text-label leading-relaxed text-pretty text-muted-foreground">
-              {localWords("Ask each time, keep them working on this Mac, or hand them to the cloud. Stopping them is always asked.")}
-            </p>
-          </div>
-          <Segmented
-            label="When you quit while agents work"
-            value={quitWithAgents}
-            options={[
-              { value: "ask", label: "Ask" },
-              { value: "keep", label: "Keep here" },
-              { value: "hand-off", label: "Hand off" },
-            ]}
-            onChange={(value) => setPref("quitWithAgents", value)}
-          />
-        </ListCardRow>
       </ListCard>
     </div>
   )

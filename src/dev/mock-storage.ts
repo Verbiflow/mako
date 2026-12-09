@@ -56,7 +56,7 @@ function planItems(): ReclaimItem[] {
   }))
 }
 
-/** Settings › Storage on the mock desk; `?mock&storage=low` draws a disk under the warning line. */
+/** Settings › Maintenance on the mock desk; `?mock&storage=low` draws a disk under the warning line. */
 export function mockStorage() {
   const low = new URLSearchParams(globalThis.location?.search).get("storage") === "low"
   const totalBytes = 926 * GB

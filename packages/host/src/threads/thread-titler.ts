@@ -45,7 +45,7 @@ export interface TitleModel {
 
 export interface ThreadTitlerOptions {
   store: Pick<ThreadStore, "writable" | "journalPlacement" | "thread" | "edges" | "purposes" | "generatedTitleOpen" | "claimGeneratedTitle" | "writeGeneratedTitle" | "releaseGeneratedTitle">
-  /** Whether the person turned generated titles on (Settings › Git); read when a Thread is due, so a change needs no restart. */
+  /** Whether the person turned generated titles on (Settings › Projects & Git); read when a Thread is due, so a change needs no restart. */
   enabled(): Promise<boolean>
   /**
    * The API connection small tasks run on, or nothing while none is

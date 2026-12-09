@@ -1,4 +1,4 @@
-// Settings › Storage as the production component draws it, from the mock bridge's
+// Settings › Maintenance as the production component draws it, from the mock bridge's
 // fixture (`mock-storage.ts`). `?theme=dark` draws the dark theme, anything else the
 // light one; `&storage=low` a disk under the warning line; `&free` presses Free up space
 // once the parts are measured; `&open=now|approve|keep` opens that class's preview, and

@@ -5,7 +5,7 @@ import { localWords } from "@mako/protocol/computer-words"
  */
 export function variablesDetail(names: readonly string[]): string {
   const one = names.length === 1
-  return `${one ? "The value goes" : "Each value goes"} to your account's variables, as in Settings › Projects › Environment, and is hidden in everything Mako keeps. The agent hears only that ${one ? "it was" : "they were"} provided.`
+  return `${one ? "The value goes" : "Each value goes"} to your account's variables, as in Settings › Projects & Git › Environment, and is hidden in everything Mako keeps. The agent hears only that ${one ? "it was" : "they were"} provided.`
 }
 
 /** The same, for an MCP server's values (`VariablesWant.server`): kept for that server alone. */

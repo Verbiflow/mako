@@ -51,7 +51,7 @@ interface Deps {
   fetch(common: string): Promise<void>
   /**
    * `finished`: what the checkout was is kept to make it again (a checkout of several repositories whole), as for any
-   * retirement now. `person`: the person chose this checkout's removal, in Settings › Storage or its removal setting,
+   * retirement now. `person`: the person chose this checkout's removal, in Settings › Maintenance or its removal setting,
    * so its Thread needn't be a finished Fin or archived.
    */
   remove(path: string, finished: boolean, person?: boolean): Promise<void>
@@ -109,7 +109,7 @@ export class WorktreeRetention {
   }
 
   /**
-   * Settings › Storage's rows, judged as if the person had chosen removal, without fetching: `now` where Mako retires it
+   * Settings › Maintenance's rows, judged as if the person had chosen removal, without fetching: `now` where Mako retires it
    * by itself (a finished Fin's or an archived Thread's one worktree, clean, pushed and quiet), `approve` where only the
    * person's choice is missing, `keep` with the guard that holds it otherwise.
    */

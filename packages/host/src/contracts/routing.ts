@@ -2,7 +2,7 @@ import { z } from "zod"
 
 /**
  * Which of the person's Apexes a piece of work belongs to, judged by a cheap call to their utility model (the one
- * Settings › Git's commit messages use), never by waking an Apex. Its answer is a level, not a score: models say
+ * Settings › Projects & Git's commit messages use), never by waking an Apex. Its answer is a level, not a score: models say
  * words better than probabilities, and the composer needs only four behaviours. `clear` addresses the draft to the
  * Apex, `likely` offers it with one tap, `unsure` and `none` show nothing and the work stays a Thread of its own.
  */

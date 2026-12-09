@@ -85,7 +85,7 @@ export function updateResolves(outdated: OutdatedRestore): boolean {
   return Boolean((outdated.wrote || outdated.upTo || outdated.lacks?.length) && outdated.line === undefined && outdated.reader === undefined)
 }
 
-/** The notice's one action: run the update, open Settings › Updates for Mako's own, or copy the command to run. */
+/** The notice's one action: run the update, open Settings › Maintenance for Mako's own, or copy the command to run. */
 export type RestoreAction = { kind: "update"; label: string } | { kind: "updates"; label: "Updates" } | { kind: "copy"; label: "Copy command"; command: string }
 
 /** The notice above the composer, as `restoreNoticeView` works it out. */

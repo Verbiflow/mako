@@ -3,7 +3,7 @@ import type { UtilityWork } from "./utility-work.js"
 
 /**
  * An automation trigger's `runWhen`: one sentence a fast model holds an incoming event to, before a run starts. It
- * runs on the person's utility model connection (Settings › Git's commit messages choice), called once, briefly: the
+ * runs on the person's utility model connection (Settings › Projects & Git's commit messages choice), called once, briefly: the
  * same path commit drafts take, never a harness, which would start a whole agent for a yes or no.
  */
 

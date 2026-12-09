@@ -98,7 +98,7 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
   assert.deepEqual(used.settings, { model: "gpt-6-luna", options: { effort: "high", serviceTier: "priority" } }, "the person's last Codex model, on high and the fast lane")
   assert.equal(used.source, "used")
   const chosen = ran("codex", { chosen: { model: "gpt-5.6-terra", options: { effort: "max" } }, apex, used: { model: "gpt-6-luna" } })
-  assert.equal(chosen.source, "fins", "Settings › Fins outranks what the person uses, even on the Apex's harness")
+  assert.equal(chosen.source, "fins", "Settings › Models outranks what the person uses, even on the Apex's harness")
   assert.deepEqual(chosen.settings, { model: "gpt-5.6-terra", options: { effort: "max" } })
   refused("codex", { asked: { model: "daybreak", fast: true } }, /Daybreak Blue on Codex has no fast lane.*GPT-6\.1-Sol/)
   assert.deepEqual(ran("codex", { asked: { model: "GPT-6.1-Sol", reasoning: "Ultra" } }).settings, { model: "gpt-6.1-sol", options: { effort: "ultra" } }, "ids and levels in any case")
@@ -169,7 +169,7 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
   assert.deepEqual(resolveFinTuning({ label: "Cursor", models: [], asked: {}, apex: { model: "auto-smart" } }), { settings: { model: "auto-smart" }, source: "apex", notes: [] })
 }
 
-// ── The host's file: Settings › Fins and what the person used, read by every host of theirs and kept across a restart.
+// ── The host's file: Settings › Models and what the person used, read by every host of theirs and kept across a restart.
 {
   const folder = mkdtempSync(join(tmpdir(), "mako-fin-defaults-"))
   try {

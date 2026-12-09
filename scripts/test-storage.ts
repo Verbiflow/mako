@@ -18,7 +18,7 @@ import { MakoStorage, type HarnessStorage } from "@mako/host/usage/storage"
 import { LeftoverFiles, RecordRepacks } from "@mako/host/usage/storage-collectors"
 
 /**
- * Settings › Storage (`usage/storage.ts`): each folder at the top of Mako's roots, the small ones counted together; a
+ * Settings › Maintenance (`usage/storage.ts`): each folder at the top of Mako's roots, the small ones counted together; a
  * disk under the line warned about once, collected at once, and warned about again only after it had room. The Cursor
  * collector (`checkpoint-collector.ts`) sweeps in a worker, never a store a session holds, and skips a store it
  * already collected that hasn't moved. An ended Thread's Cursor agent leaves the SDK's store once Mako's records hold
@@ -69,7 +69,7 @@ test("parts, the warning and the collectors", async () => {
   await storage.watch()
   await storage.watch()
   assert.equal(events.length, 1, "under the line, Mako says so once")
-  assert.deepEqual(events[0], { type: "notice", level: "error", message: "This Mac has 29.0 GB free.", action: { label: "Free 1.0 GB", does: "open-storage" } }, "with the one thing that fixes it: what's left to free, in Settings › Storage")
+  assert.deepEqual(events[0], { type: "notice", level: "error", message: "This Mac has 29.0 GB free.", action: { label: "Free 1.0 GB", does: "open-storage" } }, "with the one thing that fixes it: what's left to free, in Settings › Maintenance")
   assert.deepEqual(triggers, ["low disk"], "and collects without waiting for the schedule")
   free = STORAGE_LOW_BYTES + GB
   await storage.watch()
@@ -107,7 +107,7 @@ test("copies a process died before renaming go once it's gone and they're an hou
   assert.equal(collector.last(), pass)
 
   const measured = await new MakoStorage({ roots: [root], collectors: () => [collector], emit: () => {}, measure: async () => new Map([[join(root, "settings.json"), 1000]]), disk: async () => ({ freeBytes: 40 * GB, totalBytes: 926 * GB }) }).measure()
-  assert.deepEqual(measured.parts.map((part) => [part.id, part.collected]), [["rest", true]], "Settings › Storage says Mako collects the rest")
+  assert.deepEqual(measured.parts.map((part) => [part.id, part.collected]), [["rest", true]], "Settings › Maintenance says Mako collects the rest")
 })
 
 test("the records' repack shows as the daemon's last pass wrote it", async () => {

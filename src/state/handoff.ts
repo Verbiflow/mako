@@ -48,7 +48,7 @@ export const handOff = {
   reset(): void {
     handOffStore.set({ running: null, candidates: null })
   },
-  /** This Mac's cloud checkpoints as the account holds them, for Settings › Account › Handing off › In the cloud. */
+  /** This Mac's cloud checkpoints as the account holds them, for Settings › Devices & sync › Handing off › In the cloud. */
   listCheckpoints(): Promise<CloudCheckpointItem[]> {
     return getMako().cloudCheckpoints()
   },

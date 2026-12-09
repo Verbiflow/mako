@@ -508,7 +508,7 @@ function MovedDivider({ at }: { at: number | undefined }) {
  * Mako sent them on its own or the person pressed Continue turn, and the
  * turn reads as one: nothing stands where they were sent. Two exceptions:
  * a step the loss of a machine undid changed the person's files, so where
- * it was picked up again is one quiet line; and with Settings › Diagnostics'
+ * it was picked up again is one quiet line; and with Settings › Maintenance'
  * originals on, the line says why and who, opens onto the exact words, and
  * offers their Original.
  */

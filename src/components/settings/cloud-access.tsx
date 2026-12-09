@@ -30,7 +30,7 @@ const OFFERS = {
 } as const satisfies Record<CloudKind, string>
 
 /**
- * Settings › Cloud access, one page for the account: each cloud's connections, to connect, test, change and
+ * Settings › Integrations, one page for the account: each cloud's connections, to connect, test, change and
  * disconnect. A connection is the whole account's unless narrowed to some projects or Apexes. `candidates` are the
  * person's projects (undefined while they're read), offered to narrow a connection to and to test as; `apexes` the
  * account's Apex names; `blocked` what stands in the way of reading the account at all, with the one action that

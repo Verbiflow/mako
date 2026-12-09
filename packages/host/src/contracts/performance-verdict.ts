@@ -43,7 +43,7 @@ function percent(multiple: number): string {
   return `${change >= 0 ? "+" : "−"}${Math.abs(change)}%`
 }
 
-/** A row in a line, as Settings › Updates and the host's log say it: `merge/merge large (same): +43% beside 3c2c7d6d, between −5% and +60%, 15 rounds, 12 busy`. */
+/** A row in a line, as Settings › Maintenance and the host's log say it: `merge/merge large (same): +43% beside 3c2c7d6d, between −5% and +60%, 15 rounds, 12 busy`. */
 export function describeRow(row: MeasuredRow): string {
   const between = row.interval ? `, between ${percent(row.interval[0])} and ${percent(row.interval[1])}` : ""
   const busy = Math.round(row.busyShare * row.rounds)

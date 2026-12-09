@@ -75,7 +75,7 @@ export const ORCHESTRATION_VERSION = 1
 
 /**
  * The rules a Fin placed on another device or a cloud machine reads there, as its Apex's device read them when it
- * placed it (`AgentsPlaceInput.rules`): the person's rules for every Fin (Settings › Fins) and its Apex's FIN-RULES.md.
+ * placed it (`AgentsPlaceInput.rules`): the person's rules for every Fin (Settings › Models) and its Apex's FIN-RULES.md.
  * Where it runs, the place's own copy of either wins when it has one; these stand in where it has none (a cloud
  * machine keeps neither). They're as they stood at the placement: the Apex's later edits reach the next Fin it places.
  */

@@ -197,7 +197,7 @@ export async function completeUtilityText(
       )
         throw new UtilityModelError(
           "auth",
-          "The provider rejected this API key. Check the key and its model access in Settings › Git."
+          "The provider rejected this API key. Check the key and its model access in Settings › Projects & Git."
         )
       if (status === 429)
         throw new UtilityModelError(
@@ -207,7 +207,7 @@ export async function completeUtilityText(
       if (status === 404)
         throw new UtilityModelError(
           "request",
-          "This model or endpoint was not found. Check the model ID and base URL in Settings › Git."
+          "This model or endpoint was not found. Check the model ID and base URL in Settings › Projects & Git."
         )
       throw new UtilityModelError(
         "request",

@@ -44,7 +44,7 @@ export type AccountMcpList = Record<string, { server: McpListServer | null; at: 
 export const PREFERENCE_SCHEMAS = {
   /** The look on every surface: the system's, or one of Mako's two. */
   theme: z.enum(["system", "light", "dark"]),
-  /** Settings › Fins, by harness: what Fins on each run on. */
+  /** Settings › Models, by harness: what Fins on each run on. */
   "fins.chosen": FinDefaultsSchema,
   /** The person's rules for which work goes where, in their order, and where the rest go. */
   "fins.rules": z.object({ rules: z.array(FinRuleSchema).max(FIN_RULES_LIMIT), otherwise: FinTargetSchema.optional() }),
@@ -70,9 +70,9 @@ export const PREFERENCE_SCHEMAS = {
   "agents.addTools": z.boolean(),
   /** The same for servers on Mako's MCP list, the project's and the person's (Settings › Integrations › MCP servers). */
   "agents.addServers": z.boolean(),
-  /** The same for the project's and the person's rule layers (Settings › Memory). */
+  /** The same for the project's and the person's rule layers (Settings › Rules & skills). */
   "agents.editRules": z.boolean(),
-  /** The same for a harness's hooks, the project's and the person's (Settings › Skills and hooks). */
+  /** The same for a harness's hooks, the project's and the person's (Settings › Rules & skills). */
   "agents.editHooks": z.boolean(),
   /** The person's harness order, most preferred first: each harness at its first row in Settings › Models (`model-order.ts`). */
   harnessOrder: z.array(z.string().min(1).max(64)).max(32),
@@ -84,7 +84,7 @@ export const PREFERENCE_SCHEMAS = {
    */
   "rail.projectOrder": z.array(z.string().min(1).max(4096)).max(400),
   /**
-   * The icon the person chose for a project in Settings › Projects, by its name as every device knows it
+   * The icon the person chose for a project in Settings › Projects & Git, by its name as every device knows it
    * (`projectIdentity`): one of Mako's generated icons by id. A project not in it wears its own picture or the icon its
    * name picks (`project-icons.ts`); an id this build doesn't know reads as no choice.
    */

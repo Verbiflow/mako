@@ -1,4 +1,3 @@
-import { localWords } from "@mako/protocol/computer-words"
 import { GitBranchIcon } from "lucide-react"
 import { GitSection } from "@/components/settings/git-section"
 import type { SettingsSection } from "./manifest"
@@ -7,7 +6,7 @@ export const section = {
   id: "git",
   title: "Git",
   aliases: ["commits", "worktrees"],
-  group: "Projects",
+  group: "Work",
   icon: GitBranchIcon,
   keywords: [
     "commit",
@@ -49,7 +48,6 @@ export const section = {
     "landed",
   ],
   rows: [
-    { title: localWords("GitHub on this Mac"), keywords: ["github", "gh", "sign in", "connected"] },
     { title: "Commit messages", anchor: "commit-messages", keywords: ["commit", "generate", "api key", "prompt", "instructions"] },
     { title: "Depth", keywords: ["commit", "analysis", "diff", "depth"] },
     { title: "Credit Mako in commits and pull requests", keywords: ["co-authored-by", "trailer", "co-author", "attribution", "made with mako", "generated with", "harness", "bot"] },

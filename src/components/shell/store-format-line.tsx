@@ -21,7 +21,7 @@ export function StoreFormatLine({ row, className, update = true }: { row: StoreS
 }
 
 /**
- * Mako's own update, as Settings › Updates runs it: install one that's
+ * Mako's own update, as Settings › Maintenance runs it: install one that's
  * ready, check for one on a release build, and otherwise open Updates,
  * where a local or development build says how it updates.
  */

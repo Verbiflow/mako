@@ -1,4 +1,4 @@
-// Settings › Projects › Environment's Setup part as the production component draws it, from the mock bridge's fixture
+// Settings › Projects & Git › Environment's Setup part as the production component draws it, from the mock bridge's fixture
 // (`mock-environment-setup.ts`). `?theme=dark` draws the dark theme; `&setup=building|behind|off` the fixture's other
 // states; `&open=<build>` opens that build's log; `&test=<ref>` asks for a test build at a ref. No host is touched.
 import { createRoot } from "react-dom/client"

@@ -22,7 +22,7 @@ import { providers, useProviders } from "@/state/providers"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
- * Settings › Fins: what each harness's Fins start on when their Apex names no
+ * Settings › Models: what each harness's Fins start on when their Apex names no
  * model. "Same as you" by default, which the host reads as the person's own
  * use; or a model of its own, with its reasoning and speed, from the harness's
  * catalog through the composer's own picker.

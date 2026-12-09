@@ -54,7 +54,7 @@ export function DiagnosticsSection() {
   const [continues, setContinues] = useState<ContinueReading[]>([])
   const stores = useStoreFormats((state) => state.stores)
   const fileEventsService = useFileEvents((state) => state.service)
-  // The sync daemon's status, as the rail and Settings › Account read it.
+  // The sync daemon's status, as the rail and Settings › Devices & sync read it.
   const sending = useSyncStatus((state) => state.status)
   useEffect(() => syncStatus.watch(), [])
 

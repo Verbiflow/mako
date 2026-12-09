@@ -4,15 +4,16 @@
  * (`findSetting`: its anchor, an id, or a heading of its name), except the rows a section draws only once it has read
  * the host or the account. The palette finds a setting by its name or a word people use for it and opens its link;
  * Settings' own search lands on the section and the first setting the words name as they're typed, and Enter on the
- * first setting found. Conversation's Compact tool calls switch reads and sets `denseTools`.
+ * first setting found. Appearance's Compact tool calls switch reads and sets `denseTools`. Twenty pages are eleven in four
+ * groups, and every id a link, a notice or the palette ever named still opens the page its setting is on now.
  */
 import assert from "node:assert/strict"
 import { createElement, type ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { SETTINGS_SECTIONS } from "@/components/settings/settings-dialog"
-import { enterLanding, matchedRows, rowAnchor, rowLink, searchLanding, sectionMatches } from "@/components/settings/sections/manifest"
-import { ConversationSection } from "@/components/settings/conversation-section"
+import { enterLanding, matchedRows, rowAnchor, rowLink, searchLanding, sectionForLink, sectionMatches, SETTINGS_GROUPS } from "@/components/settings/sections/manifest"
+import { ConversationDisplay } from "@/components/settings/conversation-section"
 import { settingsItems } from "@/components/palette/settings-items"
 import { flatRows, searchPalette } from "@/components/palette/palette-search"
 import { NAMED, settingAnchor } from "@/lib/setting-anchor"
@@ -36,34 +37,56 @@ function found(root: MarkupNode, anchor: string, title: string): boolean {
  * Their links are still checked to be well formed and unique; a window with a host draws them.
  */
 const READ_FIRST = new Set([
-  "fins#fins-at-once",
-  "fins#how-fins-are-picked",
-  "appearance#keep-sessions-in-sync",
-  "git#credit-mako-in-commits-and-pull-requests",
-  "cloud-access#what-your-cloud-sees",
+  "models#fins-at-once",
+  "models#how-fins-are-picked",
+  "general#keep-sessions-in-sync",
+  "projects#credit-mako-in-commits-and-pull-requests",
+  "integrations#what-your-cloud-sees",
   "integrations#computer-use",
   "account#devices",
   "account#sync",
   "account#agents-in-the-cloud",
   "account#handing-off",
-  "account#when-you-quit-while-agents-work",
+  "account#when-this-mac-sleeps-or-quits",
   "account#browsers",
   "usage#usage-account",
   "usage#usage-breakdown",
-  "updates#whats-new",
-  "storage#how-long-mako-keeps-things",
-  "storage#free-space-when-the-disk-runs-low",
-  "storage#thread-scratch",
-  "storage#fins-data",
-  "storage#rewind-checkpoints",
-  "storage#worktrees-of-finished-threads",
-  "storage#worktrees-of-finished-fins-and-archived-threads",
-  "diagnostics#host-log",
-  "diagnostics#makos-footprint",
-  "diagnostics#sync",
-  "diagnostics#continue-in-the-cloud",
-  "diagnostics#provider-residency",
+  "maintenance#whats-new",
+  "maintenance#how-long-mako-keeps-things",
+  "maintenance#free-space-when-the-disk-runs-low",
+  "maintenance#thread-scratch",
+  "maintenance#rewind-checkpoints",
+  "maintenance#worktrees-when-done",
+  "maintenance#host-log",
+  "maintenance#makos-footprint",
+  "maintenance#sync",
+  "maintenance#continue-in-the-cloud",
+  "maintenance#provider-residency",
 ])
+
+// Eleven pages in four groups, and every page's old id and every link written to one lands where its setting is now.
+{
+  assert.deepEqual(SETTINGS_GROUPS, ["Agents", "App", "Work", "Mako"])
+  assert.deepEqual(SETTINGS_SECTIONS.map((section) => `${section.group} › ${section.title}`), [
+    "Agents › Accounts", "Agents › Models", "Agents › Usage", "Agents › Rules & skills",
+    "App › General", "App › Appearance", "App › Shortcuts",
+    "Work › Projects & Git", "Work › Integrations",
+    "Mako › Devices & sync", "Mako › Maintenance",
+  ])
+  const lands = (link: string) => sectionForLink(SETTINGS_SECTIONS, link)?.id
+  const OLD = {
+    agents: "agents", models: "models", fins: "models", memory: "rules", skills: "rules", "native-authoring": "rules", history: "rules", usage: "usage",
+    appearance: "appearance", editor: "general", privacy: "general", notifications: "general", transcript: "general", keyboard: "keyboard", appshots: "keyboard",
+    projects: "projects", apps: "projects", setup: "projects", git: "projects", commits: "projects", worktrees: "projects",
+    integrations: "integrations", mcp: "integrations", simulators: "integrations", "cloud-access": "integrations", plugins: "integrations",
+    account: "account", devices: "account", updates: "maintenance", about: "maintenance", storage: "maintenance", diagnostics: "maintenance",
+  } as const satisfies Record<string, string>
+  for (const [old, now] of Object.entries(OLD)) assert.equal(lands(old), now, `${old} opens ${now}`)
+  // Links the app writes, and one to a setting that moved off the page its id names.
+  for (const [link, now] of [["git#commit-messages", "projects"], ["transcript#keep-awake", "general"], ["integrations#mcp-servers", "integrations"], ["integrations#browser-use", "integrations"], ["appearance#open-files-with", "general"], ["agents#account-claude", "agents"]] as const)
+    assert.equal(lands(link), now, `${link} opens ${now}`)
+  console.log(`PASS: eleven pages in four groups; ${Object.keys(OLD).length} old ids and the app's links land where their settings are`)
+}
 
 // Every row each section lists: a link of its own, drawn under its anchor or its name.
 {
@@ -93,10 +116,10 @@ const READ_FIRST = new Set([
 {
   const items = settingsItems(SETTINGS_SECTIONS)
   const top = (text: string) => flatRows(searchPalette({ items, query: text, category: "all", now: Date.UTC(2026, 11, 8) }))[0]?.item
-  assert.equal(top("show reasoning")?.id, "settings:transcript#show-reasoning")
-  assert.equal(top("show reasoning")?.meta, "Settings › Conversation", "the palette says where it is")
-  assert.equal(top("rewind checkpoint")?.id, "settings:storage#rewind-checkpoints", "a setting low in a long section, by a word people use")
-  assert.equal(top("rewind checkpoint")?.meta, "Settings › Storage")
+  assert.equal(top("show reasoning")?.id, "settings:appearance#show-reasoning")
+  assert.equal(top("show reasoning")?.meta, "Settings › Appearance", "the palette says where it is")
+  assert.equal(top("rewind checkpoint")?.id, "settings:maintenance#rewind-checkpoints", "a setting low in a long section, by a word people use")
+  assert.equal(top("rewind checkpoint")?.meta, "Settings › Maintenance")
   const asked: unknown[] = []
   const window = new EventTarget()
   window.addEventListener("mako:settings", (event) => asked.push(event instanceof CustomEvent ? event.detail : undefined))
@@ -107,8 +130,8 @@ const READ_FIRST = new Set([
   } finally {
     Reflect.deleteProperty(globalThis, "window")
   }
-  assert.deepEqual(asked, ["transcript#show-reasoning", "storage#rewind-checkpoints"], "Enter opens Settings at the setting's link")
-  console.log("PASS: the palette finds 'show reasoning' under Conversation and 'rewind checkpoint' under Storage, each opening its own link")
+  assert.deepEqual(asked, ["appearance#show-reasoning", "maintenance#rewind-checkpoints"], "Enter opens Settings at the setting's link")
+  console.log("PASS: the palette finds 'show reasoning' under Appearance and 'rewind checkpoint' under Maintenance, each opening its own link")
 }
 
 // Settings' own search: the section and the setting it lands on as the words are typed, and Enter.
@@ -118,26 +141,27 @@ const READ_FIRST = new Set([
     const found = searchLanding(SETTINGS_SECTIONS, activeId, term, harnesses)
     return found && `${found.section.id}#${found.row ? rowAnchor(found.row) : ""}`
   }
-  assert.equal(landing("agents", "lid"), "transcript#try-to-stay-awake-with-the-lid-closed", "'lid' opens Conversation at the lid setting")
-  assert.equal(landing("transcript", "lid"), "transcript#try-to-stay-awake-with-the-lid-closed", "and stays there as it's typed")
-  assert.equal(landing("transcript", "badge"), "notifications#count-on-the-app-icon", "'badge' names a setting in another section, which opens")
+  assert.equal(landing("agents", "lid"), "general#keep-awake", "'lid' opens General at the Mac-awake choice")
+  assert.equal(landing("general", "lid"), "general#keep-awake", "and stays there as it's typed")
+  assert.equal(landing("general", "badge"), "general#count-on-the-app-icon", "'badge' lands on the app icon's count")
+  assert.equal(landing("general", "rewind"), "maintenance#rewind-checkpoints", "a word for a setting on another page opens that page")
   assert.equal(landing("agents", ""), undefined, "an empty search goes nowhere")
   assert.equal(landing("agents", "zzzz-no-such-setting"), undefined, "nor one nothing answers")
-  const transcript = SETTINGS_SECTIONS.find((section) => section.id === "transcript")!
-  assert.ok(matchedRows(transcript, "lid").some((row) => rowLink(transcript, row) === "transcript#try-to-stay-awake-with-the-lid-closed"), "the nav lists the lid setting under Conversation")
+  const general = SETTINGS_SECTIONS.find((section) => section.id === "general")!
+  assert.ok(matchedRows(general, "lid").some((row) => rowLink(general, row) === "general#keep-awake"), "the nav lists the Mac-awake choice under General")
   const shown = (term: string) => SETTINGS_SECTIONS.filter((section) => sectionMatches(section, term, harnesses))
   const enter = (activeId: string, term: string) => {
     const found = enterLanding(shown(term), activeId, term)
     return found && `${found.section.id}#${found.row ? rowAnchor(found.row) : ""}`
   }
-  assert.equal(enter("transcript", "lid"), "transcript#try-to-stay-awake-with-the-lid-closed", "Enter lights the lid setting again")
-  assert.equal(enter("agents", "badge"), "notifications#count-on-the-app-icon", "Enter goes to the first setting found")
-  console.log("PASS: Settings' search lands 'lid' on Conversation's lid setting and 'badge' on Notifications' app icon count, Enter again")
+  assert.equal(enter("general", "lid"), "general#keep-awake", "Enter lights the Mac-awake choice again")
+  assert.equal(enter("agents", "badge"), "general#count-on-the-app-icon", "Enter goes to the first setting found")
+  console.log("PASS: Settings' search lands 'lid' on General's Mac-awake choice and 'badge' on the app icon count, Enter again")
 }
 
 // Compact tool calls: its switch shows `denseTools`, off by default, and its toggle sets it on and off again.
 {
-  const compact = () => query(draw(createElement(ConversationSection)), `[aria-label="Compact tool calls"]`)
+  const compact = () => query(draw(createElement(ConversationDisplay)), `[aria-label="Compact tool calls"]`)
   assert.equal(prefsStore.get().denseTools, false, "denseTools starts off")
   assert.equal(compact()?.attrs.role, "switch")
   assert.equal(compact()?.attrs["aria-checked"], "false", "Compact tool calls is off by default")

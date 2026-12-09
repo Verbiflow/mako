@@ -4,50 +4,27 @@ import { ArrowLeftIcon, FileCodeIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useUpdates } from "@/state/updates"
 import { openSettingsFile } from "@/state/project-settings"
-import type { SettingsSection } from "@/components/settings/sections/manifest"
+import { sectionForLink, type SettingsSection } from "@/components/settings/sections/manifest"
 import { SettingsPanes } from "@/components/settings/settings-panes"
 import { section as agents } from "@/components/settings/sections/agents"
-import { section as models } from "@/components/settings/sections/models"
-import { section as fins } from "@/components/settings/sections/fins"
-import { section as memory } from "@/components/settings/sections/memory"
 import { section as usage } from "@/components/settings/sections/usage"
 import { section as appearance } from "@/components/settings/sections/appearance"
-import { section as notifications } from "@/components/settings/sections/notifications"
-import { section as conversation } from "@/components/settings/sections/conversation"
 import { section as keyboard } from "@/components/settings/sections/keyboard"
-import { section as projects } from "@/components/settings/sections/projects"
-import { section as git } from "@/components/settings/sections/git"
-import { section as cloudAccess } from "@/components/settings/sections/cloud-access"
-import { section as integrations } from "@/components/settings/sections/integrations"
-import { section as skills } from "@/components/settings/sections/skills"
-import { section as plugins } from "@/components/settings/sections/plugins"
-import { section as history } from "@/components/settings/sections/history"
 import { section as account } from "@/components/settings/sections/account"
-import { section as updates } from "@/components/settings/sections/updates"
-import { section as storage } from "@/components/settings/sections/storage"
-import { section as diagnostics } from "@/components/settings/sections/diagnostics"
+import { generalPage, integrationsPage, maintenancePage, modelsPage, projectsPage, rulesPage } from "@/components/settings/sections/pages"
 
 const SECTIONS: readonly SettingsSection[] = [
   agents,
-  models,
-  fins,
-  memory,
+  modelsPage,
   usage,
+  rulesPage,
+  generalPage,
   appearance,
-  notifications,
-  conversation,
   keyboard,
-  projects,
-  git,
-  cloudAccess,
-  integrations,
-  skills,
-  plugins,
-  history,
+  projectsPage,
+  integrationsPage,
   account,
-  updates,
-  storage,
-  diagnostics,
+  maintenancePage,
 ]
 
 /** Every section, in the nav's order: what the palette lists of Settings (`useSettingsItems`). */
@@ -77,8 +54,8 @@ export function SettingsDialog({
   const searchRef = useRef<HTMLInputElement>(null)
 
   // A deep link may name a setting or a group within its section, as `git#depth` or `git#commit-messages`.
-  const [sectionId = "", anchor] = section.split("#")
-  const active = SECTIONS.find((entry) => entry.id === sectionId || entry.aliases?.includes(sectionId)) ?? SECTIONS[0]
+  const anchor = section.split("#")[1]
+  const active = sectionForLink(SECTIONS, section) ?? SECTIONS[0]
   // Each time Settings is asked for, the setting it names is lit again, even the one already shown.
   const [askedAt, setAskedAt] = useState(() => performance.now())
   useEffect(() => {

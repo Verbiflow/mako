@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { causeText } from "@/lib/mend"
 import { threadAppDriver, type RecipeApprovalView } from "@/state/thread-app"
 
-/** What the card and Settings › Projects call a recipe waiting for approval. */
+/** What the card and Settings › Projects & Git call a recipe waiting for approval. */
 export function approvalTitle(approval: RecipeApprovalView): string {
   if (approval.draft) return "A recipe an agent saved wants to run commands"
   return approval.changed ? "This project's recipe changed since you approved it" : "This project's recipe wants to run commands"

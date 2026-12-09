@@ -93,7 +93,7 @@ export const STEPS = [
   [2, "esbuild scripts/test-opening-send.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --log-level=warning --outfile=node_modules/.tmp/test-opening-send.mjs && node node_modules/.tmp/test-opening-send.mjs"],
   // A reload, a raw one included, comes back on the conversation the window showed; New stays New.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-reload-selection.ts"],
-  // Settings › History's rows: what each is, where it goes back to under ~, and when.
+  // Settings › Rules & skills's rows: what each is, where it goes back to under ~, and when.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-history-words.ts"],
   // What `show` showed under one name: each card's version, and the earlier ones' link to the newest.
   [2, "esbuild scripts/test-shown-versions.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --splitting --outdir=node_modules/.tmp/shown-versions --out-extension:.js=.mjs --log-level=warning && node --max-old-space-size=256 node_modules/.tmp/shown-versions/test-shown-versions.mjs"],
@@ -245,7 +245,7 @@ export const STEPS = [
   [41, "MAKO_TEST_HARNESSES=opencode,devin npm run test:delivery-retry"],
   [109, "npm run test:orch-front-door"],
   [72, "npm run test:person-rules"],
-  // Settings › Memory: everything agents remember, read off the files their notes are made of, and each edit and Forget written back.
+  // Settings › Rules & skills: everything agents remember, read off the files their notes are made of, and each edit and Forget written back.
   [3, "npm run test:remembered"],
   [73, "CASES=siblingsMessageDirectly,notificationDoesNotReportCompletion,notificationsAcrossApexes,oldQueuedKeepsNewerInstructions,aRowCountsItsTurn npm run test:orch-deliver"],
   [90, "CASES=idleTakesATurn,queueByDefault,steerAcrossHarnesses,refusedSteerQueues,cursorHoldsASteer,interruptGoesFirst,forwardTakesTheChoice npm run test:orch-deliver"],
@@ -451,19 +451,19 @@ export const STEPS = [
   // On Linux every child the host starts asks the kernel to end it before the host, and a provider process the kernel
   // ends for memory fails its turn in those words, for the person to continue (`test:memory-kills-linux` boots systemd).
   [2, "npm run -s test:memory-kills"],
-  // What Settings › Cloud access hands the person to paste into each cloud: trust policy, commands and template.
+  // What Settings › Integrations hands the person to paste into each cloud: trust policy, commands and template.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-cloud-access-setup.ts"],
   // Settings' rows: each listed setting's link, drawn where it lands, found by the palette and Settings' search; Compact tool calls.
   [3, "tsx --tsconfig tsconfig.app.json scripts/test-settings-rows.ts"],
-  // Settings › Account › Devices without a window: each device's row, Remove's and Add a machine's words and lines, Wake as it goes, use from elsewhere, trusted devices, browsers and a join's toast.
+  // Settings › Devices & sync › Devices without a window: each device's row, Remove's and Add a machine's words and lines, Wake as it goes, use from elsewhere, trusted devices, browsers and a join's toast.
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-account-devices-pane.tsx"],
-  // Mako Cloud's turn-on in Settings › Account and the sidebar: each state's words, one need at a time, retries only in Details, Start's machine ahead and first Thread.
+  // Mako Cloud's turn-on in Settings › Devices & sync and the sidebar: each state's words, one need at a time, retries only in Details, Start's machine ahead and first Thread.
   [1, "esbuild scripts/test-cloud-turn-on-card.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-cloud-turn-on-card.mjs --log-level=warning && node node_modules/.tmp/test-cloud-turn-on-card.mjs"],
-  // Settings › Account's Sync and the rail's line: tiers, backfill, power, Sessions not synced in a person's words, Read again.
+  // Settings › Devices & sync's Sync and the rail's line: tiers, backfill, power, Sessions not synced in a person's words, Read again.
   [1, "esbuild scripts/test-sync-status-lines.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-sync-status-lines.mjs --log-level=warning && node node_modules/.tmp/test-sync-status-lines.mjs"],
   // Who cloud commits and pull requests are authored as: the words on every form, the App's fallback line, a save read back however it went.
   [1, "esbuild scripts/test-commit-authorship.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-commit-authorship.mjs --log-level=warning && node node_modules/.tmp/test-commit-authorship.mjs"],
-  // Settings › Fins' cloud spend a day: $20 by default, dollars as typed, what's kept, the preference sent in cents.
+  // Settings › Models' cloud spend a day: $20 by default, dollars as typed, what's kept, the preference sent in cents.
   [1, "esbuild scripts/test-cloud-spend.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-cloud-spend.mjs --log-level=warning && node node_modules/.tmp/test-cloud-spend.mjs"],
   // Settings › Accounts: one list, a harness installed from its row or the composer's line through to its sign-in, a key refused in place, Antigravity's kinds.
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-agent-settings.tsx"],
@@ -475,7 +475,7 @@ export const STEPS = [
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-run-out-choice.tsx"],
   // Browser use and Computer use: the extension's browsers, a choice that connects nothing, setup, on and off, a Linux desktop's asks.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-browser-settings.tsx"],
-  // A project's page and app in Settings › Projects: Hidden, its base branch, Change with an agent, its palette commands.
+  // A project's page and app in Settings › Projects & Git: Hidden, its base branch, Change with an agent, its palette commands.
   [2, "esbuild scripts/test-project-settings-page.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-project-settings-page.mjs --log-level=warning && node node_modules/.tmp/test-project-settings-page.mjs"],
   // A project's environment variables: names and scopes, never a value; Add, Replace's quiet word, Delete asked once, this Mac.
   [2, "esbuild scripts/test-project-variables-part.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-project-variables-part.mjs --log-level=warning && node node_modules/.tmp/test-project-variables-part.mjs"],

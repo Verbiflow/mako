@@ -13,17 +13,15 @@ import { PullRequestsAsMe } from "./pull-requests-as-me"
 import { desktopGitHubTokens } from "@/state/github-token"
 import { desktopGitHubAuthorships } from "@/state/github-authorship"
 import { useGitHub } from "@/state/github"
-import { GitHubOnThisMac } from "./github-sign-in"
 import { GitHubForCloud } from "./github-for-cloud"
 import { desktopGitHubCloud } from "@/state/github-cloud"
 
-/** Settings › Git: GitHub on this Mac, what writes commit messages, who cloud commits and pull requests are from, and worktrees. How Changes looks is its own panel's menu. */
+/** Settings › Projects & Git's Git part (GitHub on this Mac is on Accounts): what writes commit messages, who cloud commits and pull requests are from, and worktrees. How Changes looks is its own panel's menu. */
 export function GitSection() {
   // The repository in view, which a new GitHub token is checked against.
   const repository = useGitHub((state) => state.status?.repo)
   return (
     <div className="flex flex-col gap-8">
-      <GitHubOnThisMac />
       <CommitMessages />
       <AgentCommits />
       <GitHubForCloud client={desktopGitHubCloud} />
@@ -94,21 +92,21 @@ function CommitMessages() {
             and was left out. Your agents' subscriptions aren't used.
           </p>
         </div>
-        <span className="mt-0.5 flex shrink-0 items-center gap-1 text-label text-faint">
-          <Keys keys={formatChord(draftKeys)} /> Generate
+        {/* How hard Generate reads was a row of its own; it's the heading's one choice, said in its tip. */}
+        <span className="mt-0.5 flex shrink-0 items-center gap-3 text-label text-faint">
+          <span data-setting-row="depth" title={DEPTH_TEXT[depth]} className="flex items-center gap-1.5">
+            Depth
+            <Segmented
+              label="Depth"
+              value={depth}
+              options={[{ value: "fast", label: "Fast" }, { value: "deep", label: "Deep" }]}
+              onChange={(next) => setPref("commitAnalysis", next)}
+            />
+          </span>
+          <span className="flex items-center gap-1"><Keys keys={formatChord(draftKeys)} /> Generate</span>
         </span>
       </div>
       <CommitKeys />
-      <ListCard>
-        <SettingRow title="Depth" description={DEPTH_TEXT[depth]}>
-          <Segmented
-            label="Depth"
-            value={depth}
-            options={[{ value: "fast", label: "Fast" }, { value: "deep", label: "Deep" }]}
-            onChange={(next) => setPref("commitAnalysis", next)}
-          />
-        </SettingRow>
-      </ListCard>
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <label htmlFor="commit-instructions" className="text-ui font-medium">Instructions</label>

@@ -23,7 +23,7 @@ import { TouchPullRequests } from "@/web-client/settings"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
 /**
- * Who cloud commits and pull requests are authored as (Settings › Git on the desktop, and the web client's Settings in
+ * Who cloud commits and pull requests are authored as (Settings › Projects & Git on the desktop, and the web client's Settings in
  * a laptop's browser and on a phone, which say it in the same words): As you by default; under As you with no token,
  * one line that Mako's App opens pull requests until one is added, pointing at "Open pull requests as me"; under As
  * Mako, one line that commits name Mako's bot with the person as co-author. A cloud without the setting says so

@@ -31,7 +31,7 @@ export async function setCloudSpend(cents: number | null): Promise<void> {
   }
 }
 
-/** A ceiling in cents as Settings › Fins' field shows it, in dollars: "20", or "12.50". */
+/** A ceiling in cents as Settings › Models' field shows it, in dollars: "20", or "12.50". */
 export function spendDollars(cents: number): string {
   return cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2)
 }

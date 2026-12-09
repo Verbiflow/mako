@@ -19,7 +19,7 @@ import { localWords } from "@mako/protocol/computer-words"
 import { openSettings } from "@/lib/open-settings"
 
 /**
- * Mako Cloud in Settings › Account: one calm surface that says where the cloud stands and what it's doing, in the
+ * Mako Cloud in Settings › Devices & sync: one calm surface that says where the cloud stands and what it's doing, in the
  * person's words, with the one thing worth doing next. What happens by itself (this Mac's agent sign-ins carried
  * over, the projects set up, the last 7 days synced) is said as it goes, never as a checklist; only what needs the
  * person is asked, one thing at a time, as what to do. Each step's time and the cloud's own words are folded into
@@ -434,7 +434,7 @@ function copyDetails(turnOn: CloudTurnOn) {
 
 /**
  * The sidebar's one line while the cloud gets ready, and until its first Thread runs: the mark, where it stands, and
- * what's next or what needs the person. It opens Settings › Account. Gone once it's on.
+ * what's next or what needs the person. It opens Settings › Devices & sync. Gone once it's on.
  */
 export function TurnOnRailLine() {
   const turnOn = useCloudTurnOn((state) => state.turnOn)

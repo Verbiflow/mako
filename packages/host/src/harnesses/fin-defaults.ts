@@ -302,7 +302,7 @@ export class FinDefaultsStore {
   }
 
   /**
-   * The person's rules for which work goes where, whole, as Settings › Fins saved them: in their order, each id once,
+   * The person's rules for which work goes where, whole, as Settings › Models saved them: in their order, each id once,
    * and where the rest go. Their standing rules for each role are saved on their own (`saveRoleRules`) and kept here.
    */
   savePolicy(policy: FinPolicy): FinChoicesReading {
@@ -428,7 +428,7 @@ function withOwn(stored: Stored, key: "limit" | "ceiling", value: number | undef
   return next
 }
 
-/** Settings › Fins on every window and the web app's Macs: read, with this device's capacity, and chosen. */
+/** Settings › Models on every window and the web app's Macs: read, with this device's capacity, and chosen. */
 export function declareFinDefaultMethods(methods: MethodTable, store: FinDefaultsStore, capacity?: () => FinCapacityReading | undefined, changed?: () => void, cloud?: { reading(): CloudFinLimits }): void {
   const read = (reading: FinChoicesReading): FinChoicesReading => {
     const held = capacity?.()

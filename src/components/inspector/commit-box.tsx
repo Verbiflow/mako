@@ -257,7 +257,7 @@ function CommitEditor({
         ) : null}
         {/* One row, never wrapping: Generate's word and the shortcut hint go
             before the primary action does. Which key drafts, and how hard
-            it reads, are Settings › Git; the row holds only the two
+            it reads, are Settings › Projects & Git; the row holds only the two
             actions, Generate in the quiet foreground and Commit lit. */}
         <div className="@container/commit flex items-center gap-2 px-1.5 pb-1.5">
           <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -299,7 +299,7 @@ function CommitEditor({
                 size="xs"
                 tone="quiet"
                 aria-label="Connect an API key to generate commit messages"
-                title="Generate writes with your own API key. Connect one in Settings › Git."
+                title="Generate writes with your own API key. Connect one in Settings › Projects & Git."
                 onClick={openModelSettings}
               >
                 <DraftMark />

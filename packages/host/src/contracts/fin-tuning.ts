@@ -16,7 +16,7 @@ import {
  * What a Fin runs on, decided once as it starts and the same on every harness.
  *
  * Without a model named, a Fin runs on what the person uses: their own choice
- * for Fins on that harness (Settings › Fins), else its Apex's model and
+ * for Fins on that harness (Settings › Models), else its Apex's model and
  * options when it shares the Apex's harness, else the model they last chose
  * there themselves, else Mako's pick for the harness (`HarnessDefaults.work`),
  * and only then the harness's own default. A layer whose model the harness no
@@ -58,7 +58,7 @@ export const ROLE_RULE_WHEN = {
   verifier: "Fins started with role verifier",
 } as const satisfies Record<ChildRole, string>
 
-/** A rule for a role as Settings › Fins names it, in place of its words. */
+/** A rule for a role as Settings › Models names it, in place of its words. */
 export const ROLE_RULE_LABELS = {
   lead: "Fins that start Fins",
   researcher: "Researchers",
@@ -88,7 +88,7 @@ export type FinRule = z.infer<typeof FinRuleSchema>
 export const ROLE_RULES_CHARS = 2000
 
 /**
- * How the person wants an Apex to pick its Fins' harness and model (Settings › Fins): rules in their own words, first
+ * How the person wants an Apex to pick its Fins' harness and model (Settings › Models): rules in their own words, first
  * fit wins, read by every Apex as it starts a Fin and named on the Fin it chose, and where the rest go (`otherwise`;
  * absent, the Apex's own harness). `forFins`, `forLeads` and `forApexes` are their standing rules for every agent of each
  * role (`ROLE_READERS`), in their own words; absent or empty, there are none.
@@ -167,7 +167,7 @@ export function roleRulesPreview(role: RoleRules, policy: FinPolicy, target: (ta
 
 /**
  * How many of the person's Fins run at once on one device, every tree's: its capacity, from its hardware and what a
- * Fin costs there (`fin-capacity.ts`), unless they fix a number for it (Settings › Fins), at most `FIN_LIMIT_MAX`.
+ * Fin costs there (`fin-capacity.ts`), unless they fix a number for it (Settings › Models), at most `FIN_LIMIT_MAX`.
  * The count protects that machine, so each device keeps its own. `FIN_LIMIT` is a host's without a capacity reading.
  * A start past it is refused unless its Apex asks it to wait (`agents_start` `queue`).
  */
@@ -179,7 +179,7 @@ export const FIN_CEILING = 64
 export const FIN_CEILING_MAX = 500
 export const FinCeilingSchema = z.number().int().min(1).max(FIN_CEILING_MAX)
 /**
- * The person's ceiling on a day's cloud spend, in cents (`cloud.dailySpendCents`, Settings › Fins): the daily spend of
+ * The person's ceiling on a day's cloud spend, in cents (`cloud.dailySpendCents`, Settings › Models): the daily spend of
  * the default plan the account holds every cloud Fin, automation and API run to until billing installs another
  * (mako-backend's `identity/default-plan.ts`, which reads the same key with the same bounds). Read by the account at
  * each start, so a change holds the next one. $20 a day for a person who never set one.
@@ -188,7 +188,7 @@ export const CLOUD_SPEND_DEFAULT_CENTS = 2_000
 export const CLOUD_SPEND_MAX_CENTS = 1_000_000
 export const CloudSpendCeilingSchema = z.number().int().min(0).max(CLOUD_SPEND_MAX_CENTS)
 
-/** A device's capacity as Settings › Fins shows it: the number in force, the one it computed, and what it's based on. */
+/** A device's capacity as Settings › Models shows it: the number in force, the one it computed, and what it's based on. */
 export interface FinCapacityReading {
   /** In force now: the person's own number, else the computed one as pressure allows. */
   atOnce: number
@@ -221,7 +221,7 @@ export interface CloudFinLimits {
 /** What a place's Fins at once are held to: a device's own count, or the cloud's plan and spend. */
 export type FinPlaceLimit = { place: "device"; atOnce: number } | ({ place: "cloud" } & CloudFinLimits)
 
-/** The cloud's bounds as Settings › Fins says them: "8 at once · $20.00 a day", or "By your plan". */
+/** The cloud's bounds as Settings › Models says them: "8 at once · $20.00 a day", or "By your plan". */
 export function cloudWords(limits: CloudFinLimits): string {
   if (limits.unavailable) return "Cloud limits unavailable"
   const parts = [...limits.atOnce !== undefined ? [`${limits.atOnce} at once`] : [], ...limits.dailySpendCents !== undefined ? [`$${(limits.dailySpendCents / 100).toFixed(2)} a day`] : []]
@@ -240,13 +240,13 @@ export function placeFull(limit: FinPlaceLimit, working: number): string | undef
 
 /** What the host keeps of the person's model choices for Fins (`mako:fin-defaults`). */
 export interface FinChoicesReading {
-  /** Settings › Fins, by harness. */
+  /** Settings › Models, by harness. */
   chosen: FinDefaults
   /** The model and options the person last started or sent with on each harness, as "what I use" there. */
   used: Readonly<Record<string, SessionSettings>>
   /** The person's rules for which work goes where. */
   policy: FinPolicy
-  /** When each role's standing rules were last written, where the account knows (Settings › Memory says it). */
+  /** When each role's standing rules were last written, where the account knows (Settings › Rules & skills says it). */
   roleRulesAt?: Partial<Record<RoleRules, number>>
   /** The person's own number of Fins at once for this device; absent: its capacity (Auto). */
   limit?: number
@@ -333,7 +333,7 @@ export interface FinTuningInput {
   asked: FinAsked
   /** The person's rule the Apex followed, or their `otherwise`, on this harness: who it is in a note, and its model. */
   rule?: { who: string; settings: SessionSettings }
-  /** Settings › Fins for this harness. */
+  /** Settings › Models for this harness. */
   chosen?: SessionSettings
   /** The Apex's model now, when the Fin runs on the Apex's harness. */
   apex?: SessionSettings

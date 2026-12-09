@@ -14,7 +14,7 @@ import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import type { MethodTable } from "@mako/host/base/methods"
 
 /**
- * Settings › Projects on the host: the branch a project's new Threads start from, kept per repository in one file that
+ * Settings › Projects & Git on the host: the branch a project's new Threads start from, kept per repository in one file that
  * keeps what it doesn't name; every start point (`WorktreeStarts.point`) honoring it, a remote branch fetched first,
  * one that's gone falling back to Mako's own rule; the two host calls' work, their declared names, arguments and replay policy; and Open
  * settings file's `mako:preferences-file`, which makes the file when nothing is kept yet.

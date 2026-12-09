@@ -148,7 +148,7 @@ export const awsRoleRefusal = (roleArn: string) =>
   `This Thread already reaches AWS as ${roleArn} through the account's cloud access: 15-minute credentials Mako refreshes. Run aws here as is; nothing was copied.`
 
 /** What a copy of a device's AWS profile says, made only where the project has no AWS role. */
-export const AWS_COPY_NOTE = "No AWS role is set up for this Thread, so this is a copy of the device's profile. Connect AWS in Settings › Cloud access to use 15-minute credentials instead."
+export const AWS_COPY_NOTE = "No AWS role is set up for this Thread, so this is a copy of the device's profile. Connect AWS in Settings › Integrations to use 15-minute credentials instead."
 
 /** What a copy says of itself to the Thread: never a value. */
 export type CopySummary = {

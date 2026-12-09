@@ -1,4 +1,4 @@
-// Isolated fixture for Settings › Fins; never an app entry.
+// Isolated fixture for Settings › Models; never an app entry.
 import { createRoot } from "react-dom/client"
 import { FinsSection } from "@/components/settings/fins-section"
 import { TooltipProvider } from "@/components/ui/tooltip"

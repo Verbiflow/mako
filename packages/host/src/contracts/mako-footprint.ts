@@ -1,4 +1,4 @@
-/** What Mako itself costs this Mac now (`mako:mako-footprint`), for Settings › Diagnostics and the footprint bench. */
+/** What Mako itself costs this Mac now (`mako:mako-footprint`), for Settings › Maintenance and the footprint bench. */
 export interface MakoFootprint {
   at: string
   /** File attribution is unavailable while its owner is being recovered. */

@@ -6,7 +6,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: CLOUD_ACCESS_SETTINGS,
   title: "Cloud access",
-  group: "Tools",
+  group: "Work",
   icon: CloudIcon,
   keywords: [
     "cloud",

@@ -7,7 +7,7 @@ import { applyCloudSpend, setCloudSpend, spendCents, spendDollars, spendToSave }
 import { finDefaultsStore } from "@/state/fin-defaults"
 
 /**
- * Settings › Fins' "Cloud spend a day": the person's ceiling on the cloud's daily spend, which the account holds its
+ * Settings › Models' "Cloud spend a day": the person's ceiling on the cloud's daily spend, which the account holds its
  * default plan's starts to (mako-backend's `identity/default-plan.ts`). $20 until they set one; a new number is kept as
  * they leave the field or press Return, as the `cloud.dailySpendCents` preference that follows their account, and the
  * Cloud row reads it back; a number that isn't one is marked and never kept, and Escape puts back what's kept.
