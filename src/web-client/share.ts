@@ -1,11 +1,9 @@
 import { createElement, StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import "./style.css"
-import { Toaster } from "@/components/ui/sonner"
 import { Starting, Unreachable } from "./start-screens"
 import { applyShownPalette, applyTheme, followSystemTheme } from "./theme"
 import { ShareMissingError, ShareReader, ShareStoppedError } from "./share/reader"
-import { ShareMissing, ShareStopped, ShareViewer } from "./share/viewer"
 
 /** What the page showing a shared Thread gives the viewer. */
 export interface ShareViewerOptions {
@@ -26,13 +24,18 @@ export async function startShareViewer(element: HTMLElement, options: ShareViewe
   const root = createRoot(element)
   root.render(createElement(Starting))
   const reader = new ShareReader(options)
-  try {
-    await reader.read()
-  } catch (error) {
-    if (error instanceof ShareStoppedError) return root.render(createElement(ShareStopped))
-    if (error instanceof ShareMissingError) return root.render(createElement(ShareMissing))
-    return root.render(createElement(Unreachable, { message: error instanceof Error ? error.message : String(error) }))
-  }
+  // The transcript's code (the desktop's renderer) is read while the Thread is: the page's first script is only this.
+  const failed = (error: Error) => root.render(createElement(Unreachable, { message: error.message }))
+  const [viewer, sonner, refused] = await Promise.all([
+    import("./share/viewer").catch(failed),
+    import("@/components/ui/sonner").catch(failed),
+    reader.read().then(() => undefined, (error: Error) => error),
+  ])
+  if (!viewer || !sonner) return
+  const { ShareMissing, ShareStopped, ShareViewer } = viewer
+  if (refused instanceof ShareStoppedError) return root.render(createElement(ShareStopped))
+  if (refused instanceof ShareMissingError) return root.render(createElement(ShareMissing))
+  if (refused) return failed(refused)
   window.mako = reader.bridge
-  root.render(createElement(StrictMode, null, createElement(ShareViewer, { reader }), createElement(Toaster)))
+  root.render(createElement(StrictMode, null, createElement(ShareViewer, { reader }), createElement(sonner.Toaster)))
 }
