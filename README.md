@@ -10,7 +10,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Verbiflow/mako/releases"><img src="https://img.shields.io/github/v/release/Verbiflow/mako?display_name=tag&sort=semver&color=black" alt="Latest release" /></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20silicon-black" alt="macOS on Apple silicon" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Elastic%202.0-black" alt="Elastic License 2.0" /></a>
 </p>
@@ -26,7 +25,7 @@ Each conversation is a Thread. Pick the agent, model, effort and account per Thr
 Mako runs the agent CLIs you already have, signed in with your own accounts. It also lists the sessions you started
 in a terminal, so you can pick them up here.
 
-<p align="center"><img src="docs/images/agents.png" width="560" alt="The model picker listing every installed harness and its models" /></p>
+<p align="center"><img src="docs/images/agents.png" width="460" alt="The model picker listing every installed harness and its models" /></p>
 
 ## Agents that run agents
 
