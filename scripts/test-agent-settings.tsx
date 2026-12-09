@@ -75,10 +75,10 @@ accountsStore.set({
     { provider: "devin", label: "Devin", mode: "selectable", loginCommand: "devin auth login", nativeLogin: true },
   ],
   accounts: [
-    { harness: "claude", name: "work", email: "developer@company.com", active: true },
-    { harness: "codex", name: "default", email: "developer@company.com", active: true },
+    { harness: "claude", name: "work", email: "developer@example.com", active: true },
+    { harness: "codex", name: "default", email: "developer@example.com", active: true },
     { harness: "opencode", name: "anthropic", providerId: "anthropic", authType: "api", source: "model-provider", active: false },
-    { harness: "opencode", name: "openai", email: "developer@company.com", providerId: "openai", authType: "oauth", source: "model-provider", active: false },
+    { harness: "opencode", name: "openai", email: "developer@example.com", providerId: "openai", authType: "oauth", source: "model-provider", active: false },
   ],
 })
 const cursor = { provider: "cursor", label: "Cursor", description: "Sign in to run Cursor agents in Mako.", state: { status: "signed-out" as const }, secureStorage: true, keyUrl: "https://cursor.com/dashboard" }
