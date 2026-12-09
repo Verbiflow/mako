@@ -620,6 +620,8 @@ export const STEPS = [
   [1, "tsx scripts/test-retained-output.ts"],
   [6, "node scripts/test-reviewed-data-decoder-rule.mjs"],
   [1, "tsx scripts/test-runtime-read-failure.ts"],
+  // A command's Session proof: verified or not, what only a lead may do refused to a claim, and each change logged by caller.
+  [2, "tsx scripts/test-session-proof.ts"],
   [4, "tsx scripts/test-socket-peers.ts"],
   [2, "tsx scripts/test-startable-before-copy.ts"],
   [20, "tsx scripts/test-steer-harness-turn.ts"],

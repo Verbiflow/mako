@@ -397,6 +397,8 @@ export function commandEnvironment(environment?: ThreadEnvironment): NodeJS.Proc
   applyControlEnvironment(base)
   // App state must never follow an agent's retirable artifact root, even if its launch binding reaches this caller.
   applyThreadEnvironment(base, environment && { ...environment, threadDataDir: undefined })
+  // An app isn't the agent: it may name the Session that started it, never prove it.
+  delete base.MAKO_SESSION_PROOF
   return base
 }
 

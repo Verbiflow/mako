@@ -27,6 +27,8 @@ export interface ThreadEnvironment extends Omit<ThreadEnvironmentValues, "usedAt
   thread?: ThreadId
   /** The conversation's Session, which an agent CLI its shell runs is found by (`AgentRuns`). */
   session?: string
+  /** That Session's proof (`SessionProofs`), which a command its shell runs sends to be taken for it. Never shown. */
+  sessionProof?: string
   /** `THREAD_PORT_COUNT` ports from `port`. */
   ports: number
   /** App state, shared by Threads using the same checkout. Recipe {data} always resolves here. */

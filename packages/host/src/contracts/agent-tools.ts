@@ -793,6 +793,12 @@ export interface AgentToolFilled {
 export const SESSION_VARIABLE = "MAKO_SESSION_ID"
 
 /**
+ * Beside it, the proof that the process was started for that Session (`SessionProofs`): a command sends it in
+ * `SESSION_PROOF_HEADER`, and a call that names a Session without it is unverified. Never logged, never shown.
+ */
+export const SESSION_PROOF_VARIABLE = "MAKO_SESSION_PROOF"
+
+/**
  * The longest a wait (`agents_wait`, a `wait` start) holds a call on any door:
  * half the 60 s after which Cursor's MCP client, and any client left at the
  * MCP default, ends a tool call, so the start's own launch fits too. A longer

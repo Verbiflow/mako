@@ -2,7 +2,7 @@ import { request } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
 import { LineAssembler } from "@mako/sessions/line-assembler"
 import { WHOLE_LIVE_FORM, type WindowLiveForm } from "@mako/protocol/live-form"
-import { CORRELATION_HEADER, LIVE_FORM_HEADER, RuntimeEventHeadSchema, RuntimeFailureSchema, RuntimeInfoSchema, RuntimeReadySchema, encodeRuntimeCall, runtimeFailureError, type RuntimeFailure, type RuntimePacket, type RuntimeValue } from "../contracts/runtime.js"
+import { CORRELATION_HEADER, LIVE_FORM_HEADER, SESSION_PROOF_HEADER, RuntimeEventHeadSchema, RuntimeFailureSchema, RuntimeInfoSchema, RuntimeReadySchema, encodeRuntimeCall, runtimeFailureError, type RuntimeFailure, type RuntimePacket, type RuntimeValue } from "../contracts/runtime.js"
 import { decodeRuntimeValue, runtimeSuccessValue, splitRuntimeEventLine, type EncodedValue } from "../contracts/runtime-value.js"
 import { HostCallTimeoutError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import type { z } from "zod"
@@ -64,6 +64,8 @@ interface RuntimeRequest<Reply> {
   onTransfer?: (transfer: RuntimeTransfer) => void
   history?: boolean
   correlationId?: string
+  /** The proof of the Session a command's call names (`SESSION_PROOF_HEADER`), sent beside it and never logged. */
+  sessionProof?: string
 }
 
 /** A body that is JSON of `schema`'s shape. */
@@ -81,12 +83,14 @@ export async function runtimeRequest<Reply>({
   onTransfer,
   history = false,
   correlationId,
+  sessionProof,
 }: RuntimeRequest<Reply>): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const headers = new Map([["content-type", "application/json"]])
     if (client) headers.set("x-mako-window", client)
     if (history) headers.set("x-mako-history", "1")
     if (correlationId) headers.set(CORRELATION_HEADER, correlationId)
+    if (sessionProof) headers.set(SESSION_PROOF_HEADER, sessionProof)
     let receivedReply = false
     const req = request(
       {
@@ -215,6 +219,8 @@ export type RuntimeCallOptions = {
   history?: boolean
   /** The same for every attempt of one call, so its replay is found beside the first try. */
   correlationId?: string
+  /** The Session proof a command was started with (`SESSION_PROOF_VARIABLE`). */
+  sessionProof?: string
 }
 
 /**
@@ -245,6 +251,7 @@ async function callRuntime<Value>(socket: string, client: string, channel: strin
       onTransfer: options?.onTransfer,
       history: options?.history ?? false,
       correlationId: options?.correlationId,
+      sessionProof: options?.sessionProof,
     })
   } catch (error) {
     throw error instanceof Error ? (disconnection(error) ?? error) : error

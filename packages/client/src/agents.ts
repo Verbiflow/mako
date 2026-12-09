@@ -38,7 +38,11 @@ export const AGENTS_HELP = `  mako agents start <harness> --brief-file <f> [--mo
 
 const BriefSchema = z.object({ objective: z.string(), doneWhen: z.array(z.string()).optional(), boundaries: z.array(z.string()).optional(), output: z.string().optional() }).strict()
 
-/** Who a command speaks for: the Session `MAKO_SESSION_ID` names, which labels the call (the socket is the person's either way). */
+/**
+ * Who a command speaks for: the Session `MAKO_SESSION_ID` names. The transport sends `MAKO_SESSION_PROOF` beside it,
+ * set with it on that Session's agent, and the host takes the Session as verified only with it: a claim without it
+ * labels the call and does nothing only that Session's lead may (`LEAD_ONLY`).
+ */
 function caller(): AgentCaller {
   const session = process.env[SESSION_VARIABLE]
   return session ? { kind: "agent", session } : { kind: "person" }

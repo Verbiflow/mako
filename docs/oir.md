@@ -115,7 +115,34 @@ At full access it may call whatever the person can. `scripts/test-socket-peers.t
 What this can't see:
 - a process an agent fully detached (a new session, its parent gone);
 - one another app started for it;
-- anything on Linux, where callers aren't told apart yet.
+- anything on Linux or Windows, where callers aren't told apart yet.
+
+### A Session named, and proved
+
+A command names the Session it acts for with `MAKO_SESSION_ID`, which anyone on the socket can set to any Session.
+So beside it each agent is started with `MAKO_SESSION_PROOF`: HMAC-SHA256 of its Session under a key only the
+person's hosts read (`<userRoot>/session-proof.key`, 0600, `base/session-proof.ts`). Both are set last on the agent's
+process, after the person's variables and the recipe's values, which may not use either name (`MAKO_OWNED`); an app
+the recipe starts gets the Session, never the proof. The client sends the proof in a header, never in the call.
+
+The host reads each call's caller (`transport/callers.ts`): a Session is verified when its call carries its proof (or
+came through the Thread's own tools, bound to its conversation) and the Session still runs here, not archived or
+deleted. An unverified claim may still do what a Fin does for itself, labelled so, but nothing only a lead may:
+answer, stop, move or settle for a Fin, or an Apex's own acts (`LEAD_ONLY`). Before, a Fin's shell could name its
+Apex's Session and stop its siblings.
+
+Every call that changes something leaves one line in the host's log, `calls: a call changed something`, with its
+method, its caller (`desk`, `session <id> verified|unverified`, `web device`, another device, `cloud machine`,
+`account`, `api key`, `apex on device`) and how it went (`done`, `refused`, `failed`). Never an argument, a value or a
+proof. `scripts/test-session-proof.ts` holds all of this, over a real socket.
+
+What the proof doesn't close: a call that names no Session is the person's. On macOS a shell below full access that
+drops the variable is still its Thread's agent to the socket's peer check above, so dropping it gains nothing. On
+Linux and Windows nothing reads who's at the other end of the socket yet, so a shell at Auto that reaches it drops the
+variable and calls as the person. It does reach it: it runs as the person, and Codex's sandbox lets Unix sockets
+through (`linux-sandbox/src/seccomp.rs` allows `AF_UNIX`) where the other harnesses run commands without one. Closing that
+needs the peer's process there too: `SO_PEERCRED` (or `ss -xp`) on Linux, `GetNamedPipeClientProcessId` on Windows,
+then the same lineage rule. At full access an agent may act as the person by design, and can read the key besides.
 
 ## Measuring steering
 

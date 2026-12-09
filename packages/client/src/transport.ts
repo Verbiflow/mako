@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { type ClientSessionOverSockets, clientSessionOverSockets, subprotocols, threadStream, type Actor } from "@mako/protocol"
 import { hostCallInput, hostReplyValue, toHostOperation } from "@mako/host/contracts/host-operations"
+import { SESSION_PROOF_VARIABLE } from "@mako/host/contracts/agent-tools"
 import { invokeRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { appDataFolder, runtimeDataRoot, runtimeLocation } from "@mako/host/transport/service"
 import { z } from "zod"
@@ -39,9 +40,11 @@ export function localHost(options: { socket?: string; client?: string } = {}): H
   // A host knows each client by a UUID: its own tabs, drafts and previews, apart from every window's.
   const client = options.client ?? randomUUID()
   const stops = new Set<() => void>()
+  // Run in a Thread's shell, the command carries its Session's proof, which makes the Session it names verified.
+  const sessionProof = process.env[SESSION_PROOF_VARIABLE] || undefined
   return {
     where: socket,
-    call: async (channel, args) => z.json().optional().parse(await invokeRuntime(socket, client, channel, args)),
+    call: async (channel, args) => z.json().optional().parse(await invokeRuntime(socket, client, channel, args, 1, { ...sessionProof && { sessionProof } })),
     events(listener) {
       let ended = false
       const unsubscribe = subscribeRuntime(socket, client, (packet) => {

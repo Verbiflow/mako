@@ -244,6 +244,8 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
+  /** The proof a Session's agent is started with (`MAKO_SESSION_PROOF`, `SessionProofs`); none where no key is kept. */
+  sessionProof?(session: string): string | undefined
   /** An agent's change to a rule layer, applied or proposed as the person's switch says (`RuleProposals`). */
   ruleProposals?(): RuleProposals | undefined
   /** Every saved journal's listing, read ahead on worker threads (`listJournalsAhead`); listed here when none, or one left out. */
@@ -561,7 +563,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         (values) => {
           const session = threads.store?.journalPlacement(conversationId)?.session
           const commits = { hooks: commitAttribution.hooks }
-          return values && session ? { ...values, session, commits } : values && { ...values, commits }
+          const sessionProof = session === undefined ? undefined : deps.sessionProof?.(session)
+          return values && session ? { ...values, session, ...(sessionProof && { sessionProof }), commits } : values && { ...values, commits }
         },
         (error) => {
           hostWarn("threads", "a Thread's values could not be assigned; its agent starts without them", { conversation: conversationId, error: error instanceof Error ? error.message : String(error) })

@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises"
 import { connect } from "node:net"
 import { basename, join } from "node:path"
 import { hostWarn } from "../base/host-log.js"
+import { SESSION_PROOF_VARIABLE, SESSION_VARIABLE } from "../contracts/agent-tools.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { worktreeCheckout, worktreeSlug } from "../contracts/thread-worktrees.js"
 import {
@@ -24,7 +25,7 @@ import type { Recipe, RecipeAccounts, RecipeWhere } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 // `MAKO_COMMIT_ATTRIBUTION` is an older Mako's, cleared so a Mako started from one of its Threads doesn't carry it.
-const VARIABLES = ["MAKO_SESSION_ID", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_THREAD_VALUES", "MAKO_THREAD_VARIABLES", "MAKO_COMMIT_ATTRIBUTION"] as const
+const VARIABLES = ["MAKO_SESSION_ID", "MAKO_SESSION_PROOF", "MAKO_THREAD_ID", "MAKO_THREAD_HOST", "MAKO_THREAD_PORT", "MAKO_THREAD_PORTS", "MAKO_THREAD_URL", "MAKO_THREAD_DATA_DIR", "MAKO_APP_DATA_DIR", "MAKO_THREAD_SCRATCH_DIR", "MAKO_THREAD_VALUES", "MAKO_THREAD_VARIABLES", "MAKO_COMMIT_ATTRIBUTION"] as const
 /** Lists the recipe's names Mako set, so a Mako started inside a Thread can clear them. */
 const RECIPE_NAMES = "MAKO_THREAD_VALUES"
 /** Lists the names of the person's variables Mako set (`ThreadEnvironment.variables`), for the same. */
@@ -46,7 +47,6 @@ export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: Thr
   for (const name of VARIABLES) delete env[name]
   if (!environment) return
   if (environment.thread) env.MAKO_THREAD_ID = environment.thread
-  if (environment.session) env.MAKO_SESSION_ID = environment.session
   env.MAKO_THREAD_HOST = environment.host
   env.MAKO_THREAD_PORT = String(environment.port)
   env.MAKO_THREAD_PORTS = String(environment.ports)
@@ -63,6 +63,9 @@ export function applyThreadEnvironment(env: NodeJS.ProcessEnv, environment?: Thr
   const values = Object.entries(environment.values ?? {})
   for (const [name, value] of values) env[name] = value
   if (values.length) env[RECIPE_NAMES] = values.map(([name]) => name).join(",")
+  // Who the agent is, set last: nothing the person or a recipe sets can name another Session or carry its proof.
+  if (environment.session) env[SESSION_VARIABLE] = environment.session
+  if (environment.session && environment.sessionProof) env[SESSION_PROOF_VARIABLE] = environment.sessionProof
 }
 
 /**
