@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { machinePreferences, machinePreferencesPath } from "@mako/host/harnesses/machine-preferences"
-import { applyPreferenceWrites, laterEdit, type Preferences } from "@mako/protocol/preferences"
+import { applyPreferenceWrites, laterEdit, PreferenceWritesSchema, type Preferences, type PreferencesAnswer } from "@mako/protocol/preferences"
 import { PreferenceStore, type AccountPreferences } from "@mako/host/harnesses/preferences"
 import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
 import { readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
@@ -360,14 +360,19 @@ test("a second Mac takes the keyboard's chords and each harness's model defaults
   assert.equal(third.value("keybindings"), undefined)
 })
 
-test("a cloud machine reads its person's preferences through its gateway link, never writing, and its Fins hear the person's Fin rules", async () => {
+test("a cloud machine reads its person's preferences through its gateway link, writes only their look, and its Fins hear the person's Fin rules", async () => {
   const machine = "m-00000000000000c3"
-  const answer = { preferences: { "fins.forFins": { value: "Run the tests you touch.", at: 5, op: "o-1" }, "fins.forApexes": { value: "Ask before four Fins.", at: 6, op: "o-2" } }, revision: 4 }
-  const heard: Array<{ method: string; path: string; authorization?: string }> = []
+  let answer: PreferencesAnswer = { preferences: { "fins.forFins": { value: "Run the tests you touch.", at: 5, op: "o-1" }, "fins.forApexes": { value: "Ask before four Fins.", at: 6, op: "o-2" } }, revision: 4 }
+  const heard: Array<{ method: string; path: string; authorization?: string; names?: string[] }> = []
   let gone = false
-  const server = createServer((request, response) => {
-    heard.push({ method: request.method ?? "", path: request.url ?? "", ...request.headers.authorization && { authorization: request.headers.authorization } })
+  const server = createServer(async (request, response) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(Buffer.from(chunk))
+    const writes = chunks.length ? PreferenceWritesSchema.parse(JSON.parse(Buffer.concat(chunks).toString())).preferences : undefined
+    heard.push({ method: request.method ?? "", path: request.url ?? "", ...request.headers.authorization && { authorization: request.headers.authorization }, ...writes && { names: Object.keys(writes) } })
     if (gone) return void response.writeHead(404).end()
+    // The account keeps a machine's write of the look, as `PATCH /v1/preferences` keeps a device's.
+    if (writes) answer = { preferences: applyPreferenceWrites(answer.preferences, writes, Date.now()).preferences, revision: answer.revision + 1 }
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
   })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
@@ -382,9 +387,14 @@ test("a cloud machine reads its person's preferences through its gateway link, n
     preferences.change("theme", "dark")
     await preferences.sync()
     assert.ok(heard.length > 0, "it reads the account")
-    assert.deepEqual(new Set(heard.map(({ method, path, authorization }) => `${method} ${path} ${authorization}`)), new Set([`GET ${machinePreferencesPath(machine)} Bearer mmc_test`]), "only reads, on its own credential: nothing written")
+    assert.deepEqual(new Set(heard.map(({ method, path, authorization }) => `${method} ${path} ${authorization}`)), new Set([`GET ${machinePreferencesPath(machine)} Bearer mmc_test`]), "only reads, on its own credential: an edit of anything but the look isn't written")
     assert.equal(preferences.value("fins.forFins"), "Run the tests you touch.")
     assert.equal(preferences.value("theme"), "dark", "an edit on the machine stays the machine's")
+    // The look is the one thing a machine writes: an agent in a cloud Thread sets it, and the account keeps it.
+    heard.length = 0
+    await preferences.set("appearance", { theme: "Abyss", by: { thread: "t-cloud", title: "Calmer", previous: null } })
+    assert.deepEqual(heard.filter((each) => each.method === "PATCH").map((each) => [each.path, each.authorization, each.names]), [[machinePreferencesPath(machine), "Bearer mmc_test", ["appearance"]]], "the look alone goes up, on its own credential, the machine's theme staying behind")
+    assert.equal(readPreference("appearance", answer.preferences.appearance?.value)?.theme, "Abyss", "the account keeps it")
     const fins = new FinDefaultsStore(join(root, "fin-defaults.json"), preferences)
     assert.deepEqual([fins.reading().policy.forFins, fins.reading().policy.forApexes], ["Run the tests you touch.", "Ask before four Fins."], "what its Fins and Apexes read")
     gone = true

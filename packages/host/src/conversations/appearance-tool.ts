@@ -14,8 +14,6 @@ export interface AppearanceToolDeps {
   titleOf(conversation: string): string | undefined
   /** A host call through the table every client calls: the preferences read and set as Settings reads and sets them. */
   invoke(channel: string, args: unknown[]): Promise<JsonValue | undefined>
-  /** A cloud machine reads the person's preferences and never writes them: its agents can look, not change. */
-  readOnly: boolean
 }
 
 const PreferencesSchema = z.lazy(() => z.record(z.string(), z.json()))
@@ -64,7 +62,6 @@ export class AppearanceTool {
   async set(caller: AgentCaller, input: AppearanceSetInput): Promise<AppearanceResult> {
     const own = caller.kind === "agent" ? this.#deps.conversationOf(caller.session) : undefined
     if (caller.kind === "agent" && !own) return { refused: "no-thread", why: "No conversation here has that Session. Call it from a Thread's mako tools." }
-    if (this.#deps.readOnly) return { refused: "unavailable", why: "A cloud Thread reads the person's look but can't change it; they change it in Settings › General, or a Thread on one of their devices can." }
     const values = await this.#values()
     const appearance = readPreference("appearance", values.appearance)
     const saved = readPreference("appearance.saved", values["appearance.saved"]) ?? []

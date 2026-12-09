@@ -122,7 +122,7 @@ const ArgumentsSchema = z.array(z.json())
  * preference through the calls Settings makes (`mako:preferences`, `mako:preference-set`, each checked as the socket
  * checks it), and every window hears what the store announces.
  */
-function host(options: { readOnly?: boolean } = {}) {
+function host() {
   const root = mkdtempSync(join(tmpdir(), "mako-appearance-"))
   roots.push(root)
   const announced: PreferenceValues[] = []
@@ -139,7 +139,6 @@ function host(options: { readOnly?: boolean } = {}) {
     conversationOf: (session) => (session === "s-agent" ? "c-1" : undefined),
     titleOf: (id) => (id === "c-1" ? "Make it calmer" : undefined),
     invoke: (channel, args) => invoke(channel, ArgumentsSchema.parse(args)),
-    readOnly: options.readOnly ?? false,
   })
   const call = async (channel: "mako:appearance-get" | "mako:appearance-set", input: Record<string, JsonValue>, session = "s-agent") => {
     const caller = { kind: "agent" as const, session }
@@ -201,7 +200,7 @@ test("an agent's appearance_set is the person's appearance preference, heard by 
   assert.deepEqual(store.value("appearance")?.by?.previous, { theme: MAKO_THEME })
 })
 
-test("appearance_set refuses what it can't wear, and a cloud machine's agent only reads", async () => {
+test("appearance_set refuses what it can't wear", async () => {
   const { store, call } = host()
   const unreadable = await call("mako:appearance-set", { custom: { name: "Murk", dark: { background: "#111111", surface: "#161616", text: "#333333", accent: "#444444" } }, clientKey: "k" })
   assert.equal(unreadable.refused, "contrast")
@@ -211,9 +210,6 @@ test("appearance_set refuses what it can't wear, and a cloud machine's agent onl
   assert.equal((await call("mako:appearance-set", { theme: "Nope", clientKey: "k" })).refused, "unknown-theme")
   assert.equal((await call("mako:appearance-set", { theme: "Abyss", clientKey: "k" }, "s-stranger")).refused, "no-thread")
   assert.equal(store.value("appearance"), undefined, "nothing was changed")
-  const machine = host({ readOnly: true })
-  assert.equal((await machine.call("mako:appearance-get", {})).outcome, "read")
-  assert.equal((await machine.call("mako:appearance-set", { theme: "Abyss", clientKey: "k" })).refused, "unavailable")
 })
 
 test("a look sets palette, background and sidebar together, and Mako's own, solid, is still no stylesheet", () => {

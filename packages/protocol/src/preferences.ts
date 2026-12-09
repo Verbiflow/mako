@@ -40,6 +40,14 @@ export type Preferences = z.infer<typeof PreferencesSchema>
 export const PREFERENCES_PATH = "/v1/preferences"
 
 /**
+ * What a cloud machine may write of its person's preferences, on its own credential (`PATCH` on its machine's
+ * preferences path, the account answering as `PATCH /v1/preferences` does): the look, which an agent in a cloud Thread
+ * changes for the person as one on a Mac does (`appearance_set`). Every other preference a machine reads only; a write
+ * that names one is refused whole.
+ */
+export const MACHINE_PREFERENCES: readonly string[] = ["appearance", "appearance.saved"]
+
+/**
  * `GET /v1/preferences`, and what a `PATCH` answers: every preference the account keeps, and their revision, which each
  * change raises by one. A device keeps the highest revision it heard: an answer or an event older than that changes
  * nothing.

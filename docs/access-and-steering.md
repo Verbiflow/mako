@@ -203,9 +203,11 @@ An agent reads and changes it with the in-Thread `mako` server's
 `appearance_get` and `appearance_set` (`AppearanceTool`), offered to Threads and
 Apexes but not Fins, and not on `mako-external`. Its change is an ordinary
 edit: the person's next choice replaces it, and it names the Thread and what it
-replaced, which Settings and a toast offer to Undo in one click. A cloud
-machine's agent can read the look but not change it (a machine never writes the
-person's preferences). The backgrounds (`BACKGROUNDS`, `OceanScene`) move only
+replaced, which Settings and a toast offer to Undo in one click. It works from
+any place: a device writes the account as a Mac does, and a cloud machine, which
+otherwise only reads its person's preferences, writes the look alone
+(`MACHINE_PREFERENCES`, on its own credential), so the change reaches every
+window of the person's from the account. The backgrounds (`BACKGROUNDS`, `OceanScene`) move only
 on the compositor, in steps, and rest while the window is hidden, covered or
 left alone, the composer has focus, anything scrolls, motion is reduced or the
 battery is low and draining (`npm run audit:desk -- --phases backgrounds`).
