@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate, press, pressPoint } from "./lib/test-window.mjs"
+import { capturedPage, navigate, press } from "./lib/test-window.mjs"
 
 // A limit on the production components and the mock bridge's Apex scene as an account ran out (`?mock&app=apex&fins=limit`),
 // on the desk, the phone and the laptop's browser. Under continue it is one line of the transcript and nothing asks the
@@ -118,16 +118,21 @@ async function check() {
   /** A person's press on the first `selector` whose text matches `text` (`press` in `lib/test-window.mjs`). */
   const click = (selector, text) => press(page, selector, { text })
   /**
-   * The composer's stacked notices opened, when they're stacked, to reach the row under the front one, as a person with
-   * a mouse opens them: the pointer on the stack opens it, and its "N more" goes as it does, so a press aimed at that
-   * button lands on the front notice's words instead (CI, 2026-12-08). "N more" is for a finger or the keyboard.
+   * The composer's stacked notices opened, when they're stacked, to reach the row under the front one: a person's press
+   * on "N more" (`press`), which fails if the button moved or went between aim and press. The pointer on its way to it
+   * opens the stack, and until 2026-12-09 the count went as the stack opened, so the press landed on the front notice's
+   * words instead (CI, 2026-12-08). Once open, the count is still there, where it was.
    */
   const FRONT = "[data-composer-notices] [data-notice-place=front]"
+  const MORE = `${FRONT} [data-notice-more]`
   const openMore = async () => {
-    if (!(await evaluate(`[...document.querySelectorAll('${FRONT} button')].some((button) => button.innerText.trim().endsWith(' more'))`))) return
-    const at = await pressPoint(page, FRONT)
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })
-    await until("Boolean(document.querySelector('[data-composer-notices][data-expanded]'))", "the stack opened under the pointer")
+    if (!(await evaluate(`Boolean(document.querySelector('${MORE}'))`))) return
+    const before = await evaluate(`(() => { const r = document.querySelector('${MORE}').getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })()`)
+    await press(page, MORE)
+    await until("Boolean(document.querySelector('[data-composer-notices][data-expanded]'))", "the stack opened by its count")
+    const after = await evaluate(`(() => { const node = document.querySelector('${MORE}'); if (!node) return null; const r = node.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })()`)
+    assert.deepEqual(after, before, '"N more" stays where it was with the stack open')
+    assert.equal(await evaluate(`document.querySelector('${MORE}').getAttribute('aria-expanded')`), "true", '"N more" says the stack is open')
   }
   const MOVED = "Continued on "
   const OUT = "Out of accounts until Sun 12:00 AM PST: Cursor and Claude Code (work)"
