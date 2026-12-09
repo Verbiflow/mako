@@ -1,0 +1,315 @@
+# The hot path
+
+This page holds streaming, batching and keeping the desk fast. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+
+## The hot path
+
+Token streaming must never re-send the session. The host emits `stream` with
+only the in-flight message; `messages`, `tree`, and `git` go out only when they
+actually change. A conversation's first change after a quiet frame flushes at
+once, and the rest of a burst one flush per frame (`LIVE_FRAME_MS`, 50 ms, in
+`contracts/live-conversations.ts`): windows, watching devices and the journal
+get the same batches. The frame is the window's paint frame (`StreamFrames`
+takes it): on 33 ms the batches beat against the paints, a third of them were
+painted over unseen and a word waited longer for its paint. A long answer going
+on (past `LONG_ANSWER_CHARS`, 1,500, with nothing else changed) waits up to
+`LONG_ANSWER_FLUSH_MS` (400 ms) or a paragraph's end instead
+(`conversations/answer-pace.ts`): sent each frame, its batches were mostly
+envelope, 156 bytes a token to a phone with 7 of them its words. Status changes,
+questions and approvals don't wait for it. A turn's first words (its first
+text or thinking) flush at once whatever flushed before them: the turn's own
+status flushes had just started a frame, and its first token waited that frame
+out, 46 to 51 ms in every turn `npm run bench:vs-bare` measured. A window on the
+host's own machine doesn't wait for the batches' pace at all: every paint frame
+(`LIVE_AHEAD_MS`, 16 ms) it hears the text that waits for the next batch
+(`LiveAhead`, `LiveConversations.ahead`), all of it each time, said of the
+revision the last batch made, and draws it over its last block until that batch
+lands (`shownBlocks`); the batch then carries the same text to everyone. Nothing
+of it is journaled or numbered, no other device, outlet or reader of the compact
+form hears it (`windowEvent` in `transport/server.ts`), and a window whose
+stream holds more than 64 KB unread is told nothing ahead until it has caught
+up, nor is a window that said nobody can see it (`mako:window-shown`, kept on
+its stream; a stream that never says is shown, as an older window's is). Only text going on with the last block is said ahead; a new block or a call
+waits for its batch, a frame at most. Held to the batches' pace, a token reached
+the window 30 ms after the host had it at the median and 400 ms at worst;
+`scripts/test-live-ahead.ts` holds the batches to what they were and the
+window to its frame. A batch says `activityAt` only when
+it moved into another second, and carries a whole value (a control, a request,
+a roster) only when its content changed (`sharedFields`); a message whose
+record lands on what streamed travels as its frames alone
+(`deliverLiveUpdates`). On the
+renderer side components subscribe through selectors, so a token wakes the one
+turn rendering it — not the rail, the stage strip, or the titlebar's readings.
+
+**A hidden window draws nothing, so it does nothing for drawing**
+(`lib/window-shown.ts`, `state/window-hidden.ts`). While
+`document.visibilityState` is hidden (minimized, hidden, another Space) a
+window still takes every batch in, so its revisions stay continuous and
+nothing is read again when it's back, but the conversation on screen isn't
+projected (its projection stays the object it was, `undrawnWhileHidden`),
+text said ahead is dropped, and every clock that only ages a label is gone,
+timer and all (`everyWhileShown`: the second clocks, the rail's and the
+tabs' minutes, the wait and quiet clocks, the layout watch, the transcript's
+second's row check, the composer's minute asking which account has room). It tells its
+host, which sends it no `live-ahead`. Shown again, it tells the host, draws
+the conversation once from what it last drew (`drawUndrawn`) and reads each
+clock at once. `test-window-hidden.ts` holds a hidden window to no
+projection and no tick, and to the same state on return as a window that was
+visible throughout; `test-window-shown-host.ts` holds the host's side. Text
+said ahead of a conversation that isn't on screen sets nothing either, and
+what follows only the rail's facts of the live store (which folders run,
+what's on screen for notifications, the first-run agent) hears the rail's
+store, not every batch.
+
+Chromium hides a page when macOS says its window is occluded, but macOS
+doesn't say so of a window wholly under another of its own size: a
+maximized desk under a maximized editor still reads `visible`, and with a
+Fin working it drew its marks, spinners and shimmer every frame, 12–15% of
+a core in the GPU process and about as much in its renderer (`npm run
+audit:desk -- --phases gpu`). On a Mac the desktop app reads it itself
+(`electron/window-cover-electron.ts`): while a desk window shows without
+focus, `mako-sleep-watch --covered` reads where the app windows above it
+are once a second, by bounds and level only (no permission), and the page
+hears `window-covered`; covered, the animation gate
+(`lib/visible-animation.ts`) rests every mark at once. A desk in view without
+focus (read beside an editor while Fins work) keeps its marks moving for as
+long as it shows: frozen marks there read as stopped work. So on a Mac motion
+rests only covered, minimized or hidden, never for want of attention. Where
+nothing says whether the window is covered (Windows, Linux, the browser, the
+phone, or a Mac whose helper is gone: `covered: null`), the gate falls
+back to a stand-in: two minutes with neither focus nor a pointer, key or
+wheel in the window, the marks stand on a still frame, and the first focus
+or pointer over it moves them again. Clocks that age labels keep running in
+a covered window; only motion rests. A loading bar's glint (`Skeleton`,
+`.skeleton::after`) is on the same gate as the spinners, so a placeholder
+left on screen in a hidden window draws nothing either. `npm run test:window-cover` covers a
+window with another app's of its exact bounds and holds what the page hears.
+
+Four rules hold this together, and each has a specific failure it prevents:
+
+- **Select the narrowest slice.** `useSession((s) => s.meta)` in the transcript
+  re-renders the whole list whenever a token count moves. Take `s.meta?.cwd`.
+  A selector on `useAcp` runs on every streamed batch of every conversation,
+  so the rail's rows read `useRailAcp` (`railAcpStore` in `acp-state.ts`): the
+  same state, said only when a fact a row shows moved. What's derived from
+  every conversation (`selectAcpPresence`, the Fin indexes) is kept across the
+  batches that move none (`railDerived`, `sayings`), and a list of
+  conversations goes in as one change (`admitAcpConversations`). A
+  transcript's rows read their own conversation through `useAcpConversation`
+  (`keyedSubscriptions` in `store.ts`), which another conversation's batch
+  doesn't wake, and find a turn's request with `requestOf`, a map made once
+  for the requests as they stand; what delivery and recovery read of the requests is kept per list too
+  (`deliveryOf`, `candidatesOf` in `prompt-delivery.ts`), and which requests the transcript holds is read from the
+  blocks a batch changed, its head taken from the list before (`userTurnsOf`): on a 13,000-block Thread those reads
+  were 1 to 1.4 ms a batch at the median and 16 to 88 ms at the 95th percentile, and are 0.15 and 0.8; the maps a row is handed from the requests
+  keep the values that say the same (`keptEntries`).
+- **Reconcile message identity** (`src/lib/reconcile.ts`). The host rebuilds
+  the entire message array whenever a tool returns, so every object arrives
+  new; without reconciliation one tool result re-parses the markdown of every
+  turn in the session. Entries that are the same objects are told so by
+  identity, and only ones read again are serialized to compare. A batch
+  re-projects the tail from its last turn's start (`projectLive`), through a
+  change of requests or status too, where the prompts they name stand. A
+  conversation that isn't shown isn't projected at each batch: what it last
+  drew waits (`behind`), and opening it projects from that, so an open costs
+  what its batches changed and every turn before them is the object it was
+  (`test-warm-open.ts`). Opening one this window holds reads one snapshot,
+  its own (`acp.openThread`), never its owner's as well; one it holds nothing
+  of is read at its newest page, and a place a pane was reading further back
+  is read after that page is drawn, in one read (`loadEarlierLive`).
+- **Long lists are virtualized, long content uses `content-visibility`.** The
+  rail isn't windowed: it draws only the rows of open folders, a few per
+  folder behind "More" (`FolderSection`), and a closed folder's rows aren't
+  in the page; transcript turns and
+  surface-panel rows carry `.contain-turn`. Timelines above 40 turns or 120
+  messages and calls (a few prompts can hold thousands of calls), and
+  navigators above 100 prompts, additionally window measured rows; a timeline
+  stays windowed while it's shown. Its rows are measured to the fraction of a
+  pixel they're laid out at, and the crossing puts the scroller on a whole
+  device pixel through an unread row's estimate, so a reader's text crosses
+  into a window without moving: rounded, it painted a pixel lower on a 1×
+  screen. A window keeps two turns mounted each side
+  of the pane, and each of those is skipped, at the height it was laid out at,
+  until it's read (`data-sized`). A row measured before stands at that size
+  again, for the window's life and across a reload (`RowHeights`, twelve
+  conversations in `localStorage`, a row dropped when what it holds or the
+  window's width changed), and one never measured is estimated from its
+  words and calls at the pixels a character has been taking in this window,
+  not at one constant: scrolling a 300-turn transcript end to end corrected
+  its column by 243,000 px with the constant, and by nothing once measured
+  (`test-row-heights.ts`). Below the window, an open draws the turns
+  that fill the pane and a pane's worth above them before it paints, and the
+  rest in idle moments (`FIRST_TURNS`); the answers of turns about to mount
+  are parsed ahead in the prose worker (`warmSettledProse`), a text block
+  at a time as a reply's parts draw them (`drawnProse`), so mounting one
+  builds elements from a tree and parses nothing. A row coming in restyles itself, never the
+  page: no `group-has-[…]`, whose universal last part restyles all of `main` for
+  any element added, so write `[.group:has(…)_&]:…`
+  (`check-sibling-selectors.mjs`, in lint, refuses a `:has()` with a universal last part). Its mounted rows are also held against the
+  virtualizer before each paint (`row-check.ts`), so an observer that goes quiet
+  never shows, and a correction it didn't report is logged with what was found
+  (`Transcript row corrected` in the host's log): the rows something changed
+  in for that change, and every row when rows come or go, the reader scrolls,
+  and each second, since a stream changes one row a frame apart and reading
+  every row's box for each was its cost. What a pane is reading (the report
+  memory cleanup and bookmarks go by) is set up once per pane and said on the
+  reader's input and when the turns on the page change, at most once a second
+  while a followed answer grows: nothing measures the page for a streamed
+  frame but the end being followed. A conversation keeps at most 24 MB of
+  finished turns (`CONVERSATION_MEMORY` in `live-residency.ts`), the one being
+  read included: what's on screen, near it, read in the last minute or still
+  at work stays, and the rest come back as the reader nears them. Preserve
+  prompt identity, prepend anchors and complete answer-copy data. Only actual
+  user scrolling may release follow mode; virtualizer size adjustments must not.
+  Follow changes only as the reader moves: up leaves the end, down into it
+  follows again, and a scroll's end decides nothing. A move counts from 24 px
+  (`LEFT_END`), a wheel's as its travel within 500 ms since it last turned, so
+  a trackpad's rest jitter never lets go while a flick up does at once, and a
+  wheel up then as far back down follows the end again (its net was nothing,
+  which read as rest, and the end went unfollowed). A wheel taken by a
+  scroller inside the transcript (the Shiver card's list, a code block) stays
+  with it until it settles, as the browser's own gesture does. Input ends when
+  it settles (`INPUT_SETTLE_MS`), for input that moved nothing and a browser
+  with no `scrollend`: left standing, the next layout shift would read as the
+  reader's. Focus resting in a turn keeps that turn, and only a selection or
+  moving input postpones what's released; `test-follow-ui.mjs` holds all of it
+  through bursts of reports on every form. So a UI check that brings something
+  in the transcript into view to hover, press, read as drawn or picture it does
+  so with the wheel (`wheelIntoView`, `wheelUntil` in
+  `scripts/lib/test-window.mjs`): moved by script (`scrollIntoView`,
+  `scrollTop`), the transcript still follows its end and goes back there at its
+  next change, from under the pointer (#1974). A message the person just sent is
+  placed 24 px below the pane's top with its answer growing under it
+  (`sentTurn`): still the end being followed, over room kept after the
+  column (`data-send-room`) that is as tall as it takes and shorter by every
+  line the answer adds, so nothing moves while it fills, and once the turn
+  fills the pane the room is nothing and the end is followed as ever. The
+  room isn't kept past the transcript being shown. Under a finger the end
+  waits for it to lift, and a `scrollend` there (the browser sends one for the
+  page's own writes too) doesn't end the gesture;
+  `test-follow-ui.mjs` holds the follow on the desk, in a laptop's browser and on a phone, and
+  `npm run mobile-behavior` measures the phone's scrolling in WebKit and the iOS simulator. A Thread
+  opened paints its newest turn at the end and nothing moves it after: its
+  entrance (`animate-thread`) only fades, since a 4 px rise read as the
+  transcript settling late, and a windowed one opened again places its rows
+  at the sizes they last measured (`measuredRows`), since the virtualizer's
+  own measurements land a frame after it paints and jumped the newest turn
+  48 px; `test-phone-open-ui.mjs` holds both. A Thread's transcript whose
+  code is here draws without a Suspense boundary (`chunks.ts`): React holds
+  a fallback it showed for 300 ms, and every cold open waited that long. One
+  opened with nothing of it on the page (its first open, or after a reload)
+  shows the transcript's loader (`TranscriptLoading`; in a laptop's browser the
+  desktop's own `ConversationSkeleton`, in the transcript's column) over its still-empty
+  transcript until its turns arrive, never an empty column under the bar: the
+  transcript stays mounted under it, so the turns land at its end as a held
+  one's do (mounted only once they'd arrived, a 260-turn one jumped 48 px).
+  `test-phone-open-ui.mjs` reads every frame for it, a Thread and an Apex,
+  cold and warm, on a Mac and on a machine. It judges each open by what the
+  page did, not the wall clock: a held one paints its newest turn in the
+  first frames after the tap, a read one asks its owner at once and paints in
+  the frame after the answer (or after its transcript mounts, when its code
+  comes later: the dev server's and the network's time, not the page's), and
+  the main thread's CPU time (CDP
+  `ThreadTime`) stays within 400 ms held, 700 ms read. A shared runner stops
+  a renderer for seconds at a time: a cold Apex open read 2,745 ms beside
+  twelve opens at 409–515 ms, the same as stopping its renderer for 2.3 s
+  here, while its page needs 850 ms at six times slower CPU. The Thread's
+  screen opens its conversation as it mounts (`useOpenConversation`), beside
+  the transcript's code, not the transcript once that code is here: opened by
+  the transcript, a cold Apex open asked its owner only once the code had
+  arrived, 42 frames after the tap on a loaded runner (#2077's run).
+- **Streamed prose is throttled, not debounced.** `useStreamedText`
+  (`use-live-answer.ts`) paints through `StreamFrames`
+  (`src/lib/stream-frames.ts`): the first token of a burst at once, then at
+  most every 32 ms for a paragraph, up to 90 ms for a long piece, by how much
+  a paint parses (`streamFrameMs`, about 1.2 ms per 1,000 characters). A
+  reply being written reads its words from its conversation itself, outside
+  React, as each batch and each line said ahead lands: a paint renders that
+  prose alone, never the turn or the timeline, so a word is drawn a frame or
+  two after the window hears it however long the answer has grown. The turn
+  around it is drawn again once a second while only words arrive
+  (`ExchangePacer`, `STREAM_PACE_MS`), and at once for anything else. Words
+  once reached the page only through the turn's draw, which a long answer
+  paced at 400 ms: a long answer's prose was drawn 57 ms after the window was
+  told of it at the median and 368 at the 95th percentile, against 29 and 44
+  now (`npm run bench:window`).
+  A pending frame survives further tokens (cancelling it per token would
+  never fire under a steady stream). Only unmount stops it, and stopping must
+  forget it was pending: StrictMode's simulated remount once ran that cleanup,
+  re-ran the scheduling effect against a ref that still looked pending, and
+  every answer sat on its first character until the turn ended ("I", then the
+  tool rows). `test-streaming-markdown.ts` holds `StreamFrames` to both, and
+  `test-workspace-ui.mjs` streams a reply and requires the prose to catch up
+  while the turn is still running. What a paint brings is revealed at a
+  steady pace and fades in (`useStreamReveal`, `RevealPace`): each lump over
+  about the gap the lumps come at, whole words at a time, never more than
+  120 ms behind the page (`REVEAL_MAX_MS`, past the longest gap between two
+  paints) and all of it within 160 ms of the stream's end; at once
+  in a hidden tab or with reduced motion. It adds nothing to the page: the
+  text is there as it's painted, and CSS custom highlights (`mako-reveal-*`)
+  draw what isn't revealed yet transparent and what just was part-way to
+  the text colour, so the parse runs no more often and a row is as tall as
+  it would be without it. `test-reveal-pace.ts` holds the pace.
+- **Heavy content is made once, off the page.** A code block's tokens come
+  from a worker and are kept by language and source (`codeHighlights`), so a
+  block mounting again draws its colours in its first render and an answer's
+  blocks colour a frame apart, not in the tick it settles. An opened Edit or
+  Write reads its lines once per content (`editLines`) and draws 400 of them,
+  the rest on "Show all", a part at a time as each nears the viewport: every
+  line is four elements, and a 5,000-line Write was 25,000 in one click.
+  `test-render-caches.ts` holds each to once.
+
+The rail bounds mounted rows through folder pagination and an explicit search
+result cap; it never renders the full catalog. A virtualized list takes its rows
+from `useVirtualRows` (`src/lib/virtual-rows.ts`), which hands the component the
+rows in view and the list's height as values. react-virtual's `useVirtualizer`
+has the component read them off one mutable object, which the React Compiler
+cannot memoize, so lint reports every component calling it. Only the
+transcript's timeline still calls it, for `directDomUpdates`.
+
+Native JSONL files can contain multi-gigabyte tool output. Readers must cap one
+record before retaining it, skip into a tail from the next newline, and collect
+bounded chunks before one final concatenation. Never carry `Buffer.concat`
+through a loop. Catalog scans use bounded concurrency, and provider metadata
+queries select only the native session IDs being peeked rather than hydrating a
+whole provider database. A file that grew reuses its cached ref only when that
+ref already has a title and a model; a session captured before its first prompt
+(Codex writes `session_meta` first) is re-read, and providers with a separate
+title store (`refine`: Codex's state database, Claude's appended `ai-title`)
+update the reused ref. While watching, followed and recently updated files are
+stat-ed every 15 seconds so a missed watcher event cannot leave a row at its
+first kilobytes. `test/catalog-growth.mjs` covers these.
+
+A write refreshes one file unless the provider's `rescanRoot(path)` says the
+path belongs to a shared database (Devin's `sessions.db`, OpenCode's, Cursor's
+desktop `state.vscdb`); Cursor's SDK and `cursor-agent` stores are one SQLite
+file per session and refresh alone, with `watchTarget` folding `-wal`, `-shm`
+and `meta.json` writes onto their `store.db`, an SDK `index.db` write onto
+the store of the agent it moved for, and `stat` reporting a revision that
+covers all of them. Logs, shell transcripts and extension storage beside a store
+are ignored, never a reason to rescan. Refreshes are throttled with a settle
+window (`rescanDebounceMs`, at most four windows of latency under a
+continuous stream), a refresh that changes nothing a rail can show emits no
+event. Cursor's follower reads the root
+blob's hash list and re-folds only from the exchange that moved; this once
+re-read the whole provider — every store stat-ed, the desktop header table
+queried, the followed store folded entirely — on each write of each running
+`cursor-agent`, 24 ms after the write, on the host's main thread.
+
+A row's `updatedAt` is when the conversation last moved, which is not
+always when the file did. Claude Code appends `last-prompt` and
+`cost-state` records when a resident CLI exits, so every host restart and
+every install once bumped each idle Claude session to "now"; an open Grok
+TUI rewrites `summary.json` every minute. Claude stamps rows from the newest
+message's timestamp and declares `activityFromContent`, which keeps the
+catalog from re-stamping a grown file until `refine` finds a message in the
+appended bytes; Grok stamps from the transcript's mtime and ignores the
+sidecar's stamps. `test/activity-stamps.mjs` covers both. Claude Code stamps
+messages it composed itself ("API error", "no response requested") with the
+model `<synthetic>`; that is never a row's model (`test/claude-title.mjs`).
+`ClaudeProvider` honours `CLAUDE_CONFIG_DIR` only for the default home: a
+provider built on another home is an isolated world and reads nothing from
+the process environment. A shell inside Claude Code or a router sets the
+variable for its own store, and `catalog-growth.mjs` once listed the
+developer's real sessions among its fixtures and failed on one of their
+titles (`test/catalog-growth.mjs` covers both readings).

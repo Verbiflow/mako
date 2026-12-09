@@ -1,0 +1,5 @@
+{
+  "no-pi-provider": {
+    "src/state/prefs.ts": 1
+  }
+}

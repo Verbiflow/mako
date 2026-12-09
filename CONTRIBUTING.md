@@ -9,8 +9,8 @@ anything larger than a fix.
 
 ## Before you start
 
-Read [AGENTS.md](AGENTS.md). It is the rulebook for the host, the state layer,
-the providers and the design system, and a change that contradicts it will be
+Read [AGENTS.md](AGENTS.md): the rules that hold everywhere, and where each
+area's design is written down in `docs/`. A change that contradicts them will be
 asked to change. Mako is a provider-neutral meta-harness: no provider gets a
 privileged path in public types, bridge names, UI language or session handling.
 
@@ -26,8 +26,8 @@ npm run typecheck
 Every source change must leave `npm run lint` at zero warnings and zero
 errors. Do not disable, downgrade or bypass a rule to make a change pass.
 Host handler argument changes need `npm run generate:host-inputs`. Tests for
-the layer you touched are named in AGENTS.md beside the behaviour they cover;
-run them.
+the layer you touched are named in its `docs/` page beside the behaviour they
+cover; run them.
 
 Provider checks create real sessions in your own Claude, Codex, Cursor, Grok,
 Devin or OpenCode history. Run them only when you mean to.

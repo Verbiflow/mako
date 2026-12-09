@@ -1,0 +1,2386 @@
+# Access tiers and steering
+
+This page holds the access ladder, approvals, plan mode, steering, Fins, Apexes and how agents act through tools. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+
+## Access tiers and steering
+
+An agent does its own Git work with Mako's tools at every tier: moving onto its branch, bringing or putting back what a
+move left, committing, pushing, updating from main, opening its pull request and re-running its checks. The harness's
+own approval governs each call; Mako adds an ask only where the person decides: merging below full access (`POLICY`)
+and the `AgentAskGate` tools. A move onto the Thread's branch asks nothing; a read-only tier refuses it. No agent-facing words send the person to the app for what a
+tool does, and an agent asks the person only for a decision that's theirs (its question tool, or `agents_report`);
+`scripts/test-own-git-work.ts` holds both. A failed `gh api user` reads as signed out only when `gh` says so
+(`accountUser`); anything else is a lookup to retry, never "Sign in".
+
+`packages/host/src/contracts/access.ts` is the one ladder: plan, chat, ask, edits, auto,
+full, deny. A provider mode carries the tier it implements (`access`) and who
+makes it true (`enforcement`): the provider itself or a native launch setting.
+The picker orders by tier and shows the provider's own name beside it. Never
+show a tier nobody enforces. Mako selects native policy and forwards the user's
+answers; it must not implement a replacement tool-classification/approval policy.
+`hostAccessDecision` and host-enforced mode declarations have been removed.
+Legacy journal modes are filtered on read without deleting saved history. A mode id of the form
+`access:<tier>` is Mako's normalized selection id; anything else is the provider's own.
+
+A remembered answer is the harness's own: Mako offers it only when the
+harness does, sends exactly what the harness would save, and lets the harness
+save it. Claude Code's "Always allow" hands back its own non-session
+suggestions as `updatedPermissions` (Claude writes the rule to the settings
+file it names; none when it sets `suppressAlwaysAllowRule`); Codex's MCP tool
+approvals answer with `_meta.persist` (`session`, or `always`, which Codex
+writes as the tool's `approval_mode`); Grok's and Devin's are their own
+`allow_always` options. What confirms the harness applied an answer is its
+own record (`approvalEvidence`): Claude's and Codex's decision telemetry, a
+rule Codex reports writing when it was the one offered, and for Grok's shell
+approvals the command running or failing with or without its entry in the
+project's `permission.toml` (`grok/approval-observer.ts`,
+`test-grok-approvals-live.ts`). An answer no record tells apart stays
+unconfirmed.
+
+Answering a card hides it at once, and the live step names the call that now
+runs. The host saves the answer as sending, then as handed over, and every
+harness that asks hands it over in the same moment. The receipt's notice above
+the composer (`approval-status-notice.tsx`) therefore stays away while the
+answer is sending, unless that lasts past `APPROVAL_SENDING_SHOWN_AFTER_MS`;
+otherwise it would draw a bar for one frame. It speaks only for an answer that
+is still on its way, uncertain, refused, no longer waiting, or recorded as a
+different decision. `npm run test:approval-answer-ui` checks this for each
+harness that asks, live and reopened.
+
+Each ACP provider declares its placement in `access` on its `ProviderAcpSource`
+(`native`, `launch`, `base`); `packages/host/src/harnesses/acp-access.ts` builds the mode
+list and resolves a selection, and `acp.ts` applies it. Verified on 2026-09-11
+against the installed CLIs: Devin advertises all five tiers
+natively. Grok reads `--permission-mode` at launch, so its tiers are
+launch-only. Grok follows its own permission settings only: by default it
+also imports Claude Code's `.claude/settings*.json`, whose `defaultMode`
+replaced `--permission-mode default` (Ask), so Mako launches it with that
+import off (`GROK_OWN_PERMISSIONS`, verified on 1.0.46; Claude hooks,
+skills, `CLAUDE.md` and MCP servers still load), and
+`test-grok-modes-live.mjs` keeps Ask asking with Claude at `auto` beside it.
+Grok (1.0.44, verified live 2026-10-01) merges permission rules from
+`~/.grok/config.toml` `[permission]` (string lists or `rules` tables),
+`managed_config.toml`, and, only in a folder trusted in
+`~/.grok/trusted_folders.toml` (its real path or its git root), the
+project's `.grok/config.toml` up to the repository root. Deny beats ask
+beats allow at every tier, Full included. `grok/permission-policy.ts` reads
+the same sources with the same trust rule at launch, and a "Grok permission
+rules" setup notice lists the rules by effect and file. In a folder it
+doesn't trust, Grok also ignores the project's MCP servers, hooks, plugins,
+agents, instructions and skills. Mako sets `x.ai/folderTrust.interactive` at
+`initialize`, so Grok asks with `_x.ai/folder_trust/request` and its own list
+of what it skips; `grok/folder-trust.ts` shows that as a card, and Grok saves
+"Trust project" itself (`test-grok-folder-trust-live.ts`). Grok reads a trust
+only as a session opens, so that card alone left a first conversation, and
+every Fin in a new project, without the project's AGENTS.md and CLAUDE.md.
+So Mako asks first (`AcpFolderTrust`, `GROK_FOLDER_TRUST`): before the session
+opens in a folder Grok doesn't trust that has something Grok would skip (its
+instruction files, `.grok`, `.claude`, `.cursor`, `.agents`, `.mcp.json`,
+`.envrc`; Grok asks about no other), with nothing running until the answer
+(`human-trust`; a Fin's harness waits on it, and its Apex hears it as what it
+waits on), and writes the grant to `trusted_folders.toml` as Grok does: a
+repository's main checkout, which covers its worktrees, or a Fin's folder of
+several repositories together with their project folder; a copy of a trusted
+project folder is granted unasked. Grok's own card then gets that answer. Only
+a new session is asked about: Grok keeps a session's instructions from when it
+was made, so a resumed or loaded one never reads them after a later trust, in
+its process or a new one. `npm run harness:grok-trust` proves each on the real
+build; `test-grok-folder-trust.ts` the reading. The person's trust follows their account by
+repository (`trust:<harness>:<repository>` beside their rules,
+`@mako/protocol/account-rules`, `ProjectTrust`): a Mac sends it as it's given
+and with each look of the rules (`RulesAccount`, from each harness's own
+`projectTrusted`), never writing the account's into a harness here; a cloud
+machine, where nobody trusted anything, reads it with its rules before a
+session opens (`MachineRules.trusted`) and takes it unasked, or asks the same
+card, answered from any of the person's devices (an approval raised as a session
+opens is answerable while it opens, `LiveApprovals.respond`), and keeps a "Trust project"
+for the repository (`PUT /v1/machines/:name/rules/trust/:harness`). A decline
+isn't kept: the next cloud Thread asks again. `folderTrustStep` is the one
+decision, `test-grok-folder-trust.ts` and `test:grok-trust-ui` hold it. OpenCode supports v2 only (2.x and known v2 prereleases); runtime
+admission and update policy share `isOpenCodeV2`. Do not restore v1 execution,
+model discovery or update feeds. OpenCode Ask/Edit/Full presets use per-process native JSONC configuration on the Build agent;
+Plan and custom agents retain their native policies. Existing inline fields survive the merge.
+The process reads its preset at launch; selecting that preset after Plan must switch the
+native agent back to Build before reporting success. Native saved grants, session rules and
+plugins remain OpenCode's responsibility. Mako forwards every native approval to the user. Follow the migration and retained-history
+retirement gate in `docs/meta-harness/delivery-plan.md` (OpenCode v2-only migration).
+Claude maps its own modes, with `bypassPermissions`
+allowed at launch so a later switch is accepted. Codex sends approval policy,
+sandbox, and reviewer with every `turn/start`; a change applies to the next
+turn. Cursor is not an ACP provider: its ladder is the SDK's own and is
+enforced by the SDK (below). `test-access-modes.ts` covers the placements
+and decisions.
+
+The person's access choice per harness (the mode a new session of it starts
+in) has one owner: their Mako account (`@mako/protocol/access-choices`,
+`GET`/`PATCH /v1/access`, said whole on the account's stream as
+`access-chosen` at a revision). Every surface reads and writes it there: a
+window through its host (`AccessChoiceStore` in
+`packages/host/src/harnesses/access-choices.ts`, `mako:access-choices`,
+`mako:access-choose`), the web app and a phone straight from the account. The
+host keeps the last revision it heard in `<user root>/access-choices.json`,
+with any choice it couldn't send yet laid over it and sent at the next sync,
+so a start offline still has it and a Mac that isn't signed in keeps its own.
+`mako:live-start` without a `modeId` starts a new session (a fresh Thread or
+an added Session, not a resume) in the person's mode for that harness,
+whoever asked: a window, the web app or a phone through the Mac's link. The
+web passes the mode it shows to every start, the cloud's included, since a
+machine acts for no account. A window's old `providerModes` preference is
+handed to the host once (`mako:access-adopt`), taken only for harnesses with
+no choice yet. A move to the cloud carries each session's mode, and a return
+remembers the mode it ran in there (`rememberMode`).
+`scripts/test-access-choices.ts` covers the store.
+
+The person's preferences that follow them across Macs, the web and the phone
+have the same one owner, the account (`@mako/protocol/preferences`,
+`GET`/`PATCH /v1/preferences`, a `preferences-changed` event carrying only
+what changed, at a revision): the theme, the Fin settings (each harness's
+choice, the rules, the role rules, the ceiling, when a model runs out) and Your models
+(the harness order, and the list with any pinned models), named and typed in
+`contracts/preferences.ts`. Each key holds
+its value with when the person made that edit (`at`) and the edit's ID (`op`),
+and the later edit wins (`laterEdit`): the account keeps a write only if it's
+later than the one it holds, clamping a device's clock that runs ahead to its
+own (or just after the edit it holds), and an edit at 0 (a value kept before
+the account kept it, its time unknown) only fills one the account holds
+nothing for. The person's own edit is stamped at the later of the device's
+clock and just after the edit in effect (`PreferenceStore.change`, the web's
+`set`), so an edit made after seeing a value always wins over it, whatever
+that device's clock says. A window reaches them
+through its host (`PreferenceStore`, `mako:preferences`, `mako:preference-set`,
+`<user root>/preferences.json` with what it couldn't send yet laid over it);
+the web app and the phone read and write the account directly
+(`src/web-client/account-preferences.ts`), so they show with every Mac asleep.
+What a device kept before is offered once (`offer`), at 0: no file says when a
+choice in it was made (`fin-defaults.json` is written at nearly every session
+start), so a first sync only fills what the account holds nothing for and
+never replaces a choice made since on another device. The account is the
+source of truth and those two files only mirror it, for an older Mako sharing
+`~/.mako` (`FinDefaultsStore.mirror`, `mirrorHarnessOrder`); each mirror write
+marks what it wrote (`preferencesMirror`, `orderMirror`), so every host of the
+user (the app and its profiles) reads a file that still matches its mark as a
+mirror. A synced field that no longer matches it was changed by another
+program (an older Mako keeps the mark as it found it): that's its edit, made
+when the file changed, and it's sent. What's each device's own stays in
+its file: its number of Fins at once and the model it last used on each
+harness. `scripts/test-account-preferences.ts` covers the store, the merge and
+the mirror.
+
+### Appearance
+
+Mako's look is three account preferences: `theme` (system, light or dark),
+`appearance` (the palette that mode wears, and the background behind an empty
+Thread) and `appearance.saved` (palettes kept by name), all in
+`contracts/preferences.ts`, so a change made in one window, on the web or by an
+agent is worn by every window and device at once through the path above. A
+palette is data (`contracts/appearance.ts`): five seeds (`seededTheme`: the
+neutrals' hue and chroma in each mode, the accent's hue and chroma) from which
+every plane and ink is an oklch() at the lightness `index.css` gives it, or, for
+one an agent writes, each mode's tokens. Colours are hex or oklch() alone and
+each palette is checked for WCAG AA (`themeProblems`), so no theme carries other
+CSS into the page or text that doesn't read. The status hues, syntax, ANSI and
+diff colours are never a palette's. Mako's own palette is no override: the page
+wears `index.css` exactly, and nothing about it is computed at start.
+
+Another palette is one stylesheet (`themeCss`, `#mako-theme`) setting a dozen
+tokens on the root, written in one go (`paintAppearance`), with every control's
+colour transition held for that frame (`withoutTransitions`): one restyle, no
+layout and no React render (`npm run audit:desk -- --phases appearance`). The
+mode and the stylesheet are also kept in `mako.theme-early`, which `index.html`
+puts on the root before the first paint. Whatever draws colours of its own (the
+terminals) hears `mako:theme-painted` and recolours in place. Settings ›
+Appearance is one row of looks (`LOOKS`, `theme-picker.tsx`): each card a
+palette with the background and the sidebar that suit it, set in one click, and
+Mako's own first, today's look and the default; hover or focus previews it on the
+whole window. A folded Customize changes the background or the sidebar on its
+own: solid (today's) or tinted (the shell washed with 6% of the accent). There
+are no sliders and no tokens for the person; an agent's own palette shows as a
+card. Glass (a translucent shell over macOS's vibrancy) was weighed and left
+out: the backgrounds are an empty Thread's, never behind the rail, so it would
+show only the desktop, where its text's contrast can't be held.
+
+An agent reads and changes it with the in-Thread `mako` server's
+`appearance_get` and `appearance_set` (`AppearanceTool`), offered to Threads and
+Apexes but not Fins, and not on `mako-external`. Its change is an ordinary
+edit: the person's next choice replaces it, and it names the Thread and what it
+replaced, which Settings and a toast offer to Undo in one click. A cloud
+machine's agent can read the look but not change it (a machine never writes the
+person's preferences). The backgrounds (`BACKGROUNDS`, `OceanScene`) move only
+on the compositor, in steps, and rest while the window is hidden, covered or
+left alone, the composer has focus, anything scrolls, motion is reduced or the
+battery is low and draining (`npm run audit:desk -- --phases backgrounds`).
+`scripts/test-appearance.ts` covers the schema, contrast and the tool;
+`test:appearance-ui` two windows wearing one change.
+
+### Plan mode
+
+Plan is one composer control (Shift+Tab, the palette's "Toggle plan mode",
+the "Plan mode" row in the model menu) over two native shapes, resolved by
+`planControl` in `src/state/plan-mode.ts`. The composer's Plan pill shows
+only while plan mode is on, and clicking it turns plan mode off:
+
+- A **setting**: a boolean model option with `role: "plan"`, sent per turn
+  and independent of access, so Plan with full access is valid. Codex sends
+  it as `collaborationMode`; Cursor sends the SDK's per-send `mode`. Codex
+  keeps the collaboration mode across turns and restores it on resume, so
+  Mako sends `plan` or `default` on every turn once the choice is known.
+  Cursor reports only its model back, so the driver carries `plan` beside
+  each report or the chip turns itself off after one turn.
+- A **mode**: the access mode whose tier is `plan` (Claude, OpenCode, Devin,
+  Grok). Entering it replaces the access level; leaving returns to the one
+  remembered on entry. Grok's access tiers are launch-only, but its Plan is
+  set live, and approving a plan returns it to the launch tier
+  (`current_mode_update` to `default`). Devin reports the chosen build mode
+  the same way. `npm run test:grok-modes-live` drives real Grok against a
+  stand-in model to check both.
+
+A setting wins when a harness declares both. Generic option menus and the
+Settings defaults skip `role: "plan"`. A plan chosen for a session that has
+not started is pending in `src/state/plan-choice.ts`. It is taken at launch,
+restored if the launch fails, and never saved as the harness default.
+
+Every harness turns its plan into a `proposed-plan` update with a stable id:
+Codex's plan item, Cursor's `createPlan`, Claude's `ExitPlanMode`, Grok's
+`exit_plan_mode` and its `_x.ai/exit_plan_mode` approval request
+(`grok/plans.ts`), Devin's plan-file edits and `exit_plan_mode`
+(`devin/plans.ts`), and the final reply of OpenCode's plan agent
+(`OpenCodeContent`, which retracts that step's text parts). Each live driver
+declares this as `planning` (a mode or a per-send setting, plus where the plan
+comes from), checked by `validateLiveDriver`; `npm run audit:capabilities`
+prints every harness's modes, plan mechanism, approvals and sign-in and fails
+on a contradiction. The history readers in `packages/sessions` produce the same
+card under the same id from saved sessions; Devin's live decoder and both
+Devin readers share `DevinPlanTracker`.
+
+Build answers the native plan approval when one is waiting for that plan
+(`LivePermissionRequest.implementsPlan`, set by Claude's `ExitPlanMode` and
+by the Grok and Devin plan decoders), and sends no prompt as well: a second
+prompt would run the work twice. Without an approval it leaves plan mode and
+sends the implement request. An earlier plan revision never answers the
+current approval. "Build in new session" cancels the planning session, then
+opens a session in the same Thread with the plan attached and plan off.
+`scripts/test-plan-mode.ts` covers the mapping, locks, pending choices and
+both build paths.
+
+A reply typed while a plan approval waits asks for changes. Where the harness
+takes words with its refusal, the approval names that answer
+(`LivePermissionRequest.feedbackOption`). The composer then sends a text-only
+reply as `feedback` on that answer, through `submitDraft`'s `deliver`, so the
+draft is cleared and restored the same way as a message. Claude's deny message
+and Grok's cancelled `_x.ai/exit_plan_mode` answer carry the words. Grok's
+needs a plan file: with none it drops them, so its decoder names no feedback
+answer. Both use Grok's `revise_plan_message` wording (`planFeedbackMessage`
+in `@mako/sessions/harnesses`), and the plan-exit row reads the words back
+from the call's result with `planFeedbackOf`, live and saved. Elsewhere, and
+for a reply with attachments, the plan is refused first and the reply is the
+next message. Each driver declares which as `planning.feedback`, with what
+carries the words or why they can't go with the refusal. `LiveApprovals`
+refuses words on any other answer, and a receipt's digest leaves them out. The
+IPC schema keeps them. `scripts/test-grok-plan-feedback-live.ts` checks the
+real grok, sealed, with a stand-in model: the words come back as the result
+of `exit_plan_mode`, live and in the saved session.
+
+A build is recorded in `src/state/plan-builds.ts` once it is confirmed: an
+`implementsPlan` approval answered with its approve option, or a sent message
+carrying the plan's implement request (from the card or the composer). The
+card then reads "Built in this session" or "Built in another session", Build
+becomes "Build again", and an open building session gets "Open build
+session". The record lives in the host (`electron/plan-builds.ts`,
+`userData/plan-builds.json`, newest 200 plans); recording is idempotent and
+every window hears of a change through the `plan-builds` host event. A desk's
+old `localStorage` record is handed to the host once, then deleted.
+
+`npm run probe:plan-turn -- <harness>` runs one minimal real planning turn and
+its build through the live driver, keeping its stream, printing only shapes
+and ids; it spends model usage. It runs in a scratch home signed in with access
+alone (`scratchHostHome`): a copy holding a refresh token could rotate it and
+sign the user out, and the session never reaches their stores. `--start-only`
+is free and shows launch notices.
+
+How a catalogued thread is continued is the host's decision, not the
+renderer's. `packages/host/src/contracts/thread-continuation.ts` turns one ref plus
+what only the host knows — the live driver, the installed CLI, a run that
+owns the path, another process in the store — into a `ContinuationPlan`:
+`live` with the id to load, `native`, `handoff` with a reason, or `refused`
+with a reason. The renderer asks `continuationPlan(path)` and follows it;
+`live-start` with a resume id and `native-submit` each assert the host's own
+plan first (`packages/host/src/conversations/continuation.ts`), so stale renderer state fails with
+the reason instead of running on another transport. Before this the renderer
+chose from provider flags served once at startup, and a wrong `canResume`
+sent every Cursor reply to `cursor-agent -p --resume` without a word.
+`test-continuation-plan.ts` covers the rules and both refusals. Verified
+2026-09-12 with `test-provider-e2e.mjs <provider> --restart` on Grok: it
+reopens a stopped session through `session/load` in place. Cursor reopens
+through the SDK's own resume (below); `test-cursor-resume.ts` covers its
+verdicts.
+
+So a send needs a target, not a fresh read. A conversation opened from the
+window's cache (or painted from its record's tail) is on screen while its
+fresh read lands, and the composer sends to it at once (`openingHoldsSend`
+in `thread-viewing.ts`). Only a session the window itself routes from its
+ref (`copyOnly`, `resumeUnavailable`: straight to a move) waits for that
+read, at most four seconds, its send button turning meanwhile. With nothing
+on screen yet the button turns and Enter says nothing. A refresh that
+fails leaves the saved messages on screen under one quiet "Couldn't refresh
+· Retry" line, and they still take a send. An open that fails with nothing
+to show is said by the viewer alone; Enter there says "Could not load this
+conversation" with its reason and Retry loading, one notice however often
+it is pressed. A reconnect reads either again.
+Before this, every Enter on a cached conversation stacked "Wait for this
+conversation to load" while a slow host read it. `test-thread-opening.ts`
+and `test-opening-send.tsx` cover it.
+
+What a session ran under is remembered per user, not per host.
+`packages/host/src/threads/session-memory.ts` keeps `~/.mako/session-memory.sqlite`, keyed by
+provider plus native session id, with the settings and access mode the live
+session last reported and a hold naming the host that has it open. It exists
+because the installed app and the `dev` profile share every provider store
+but each kept those facts only in its own journal, so a thread that ran in
+one host read "Model not recorded" with no access picker in the other, and
+a `cursor-agent` `store.db` records neither a model nor a tier to fall back
+on (Codex, Claude, Grok and OpenCode record their model and options, Devin
+the model alone, Cursor's SDK `index.db` the model; no provider records
+Mako's tier). `LiveConversations` writes the
+ledger from its flush hook for every driver, a native reply writes the
+settings it prepared, and the catalog's `annotate` overlays `settings`,
+`accessMode` and `heldBy` onto each `ThreadRef`. `rememberedSettings` lets
+the store win when it names a model, fills what it left out, and prefers the
+ledger only when its observation is newer than the store's write. A hold is
+a lease: taken before a resume spawns anything, kept alive every 30 s,
+released on hibernate, close and `stop`, stale after three minutes or when its pid is
+gone, and another host's hold refuses the continuation plan by name and shows
+as `external-open` in the rail. The journal's `modes` keep `access` and
+`enforcement`, so Restart Mako no longer strips the tiers from the picker.
+Choosing a tier while viewing a thread that is not live is the thread's
+choice (`chooseThreadMode`, `mako:thread-remember-mode`), and the host applies
+its own memory of the tier when a reply arrives without one. A host started
+after the ledger existed offers its own journals to it once (`backfill`,
+stamped with the journal's write time, never over a newer observation), so
+sessions from before the ledger are not "Model not recorded" forever. The
+ledger keeps its format in `store_meta` (`SESSION_MEMORY_SCHEMA`). A host
+on a newer Mako's ledger reads settings, modes and holds and writes none:
+what it would remember stays in its journals, which the updated build's
+backfill takes at its start. Resuming a session needs its hold, which
+such a host can't take, and `SessionMemory.resumeRefusal` is the one rule
+for it. The continuation plan asks it first (`resumeLedger`): a reply goes
+on from the transcript in a new session where a live driver can start one
+(no other host knows that session, so `holdRunning` holds nothing ahead),
+else it's refused saying why; another host's hold is still said first, by
+name. The host's resume verdict asks the same rule (`resumingUnder` makes
+it `closed`), so a send does what the plan said, and `hold` throws it for
+anything else. A conversation of this host's that isn't running (hibernated
+or disconnected) is asked the same: its plan says so (`attached` with
+`makoUpdate`), and a send to it isn't woken by resuming (`reopens`) but goes
+on from the transcript through a transfer. The composer shows the plan's
+line with Update (`ledger-notice.tsx`). Every format of the ledger keeps
+`holds` and lets an older host refresh and release its own rows
+(`SESSION_MEMORY_SHARED`, which a build raising the format passes to
+`guardStoreWrites`), so a session an older host already runs stays held,
+heartbeat and all, after a newer Mako raises the ledger under it. A mode
+change rewrites the mode alone, so settings a newer Mako wrote keep the
+fields this build doesn't know.
+
+Which Thread and Session a conversation belongs to is per user too.
+`packages/host/src/threads/store.ts` keeps `~/.mako/threads.sqlite`; a fixture data
+root outside Application Support keeps its own. A Session is one logical
+conversation and may own several journals; a Thread groups Sessions, has an
+owner, and starts with one. Both IDs are random UUIDs the store mints, never
+derived from a cwd, native ID or journal ID: one native session reached
+through a symlinked provider root, a Claude account alias or a reopen journal
+stays one Session, and two journals in one directory stay two. On start
+`LiveConversations` registers every journal in creation order as the
+`migration` service, so journals an older host wrote join on the next start;
+after that it registers a journal when it is created or its bindings change.
+A registered journal keeps its Session, an explicit Session (a + tab) is
+joined, a fork gets its own Session linked to its parent's, and anything else matches binding paths and the thread path, then
+pathless native claims. The catalog places every row once it is ready
+(`resolveRefs`, by catalog identity, path and native claim), and `annotate`
+overlays `threadId` and `sessionId` onto each `ThreadRef`. When two Sessions
+turn out to be one conversation, the loser is merged only if it is alone in
+an untitled Thread and neither descends from the other; otherwise the host
+logs a conflict and keeps both. Paths are compared through `realNativePath`.
+`captureNative` adopts a native session only when the store places it in the
+journal's own Session. `createSession` and `renameThread` take a
+caller-minted operation ID: a replay returns the first result and the same
+ID with different content is refused. Every journaled request records its
+`actor` (a person for the desk and socket, or a Mako service such as
+`auto-continue`; older records may name the removed
+`relay` service, which still parses); the host assigns it and
+never reads it from caller input. A store in a newer Mako's format is
+read, not refused: the rail lists every Thread, rows are placed from what
+the store recorded, and every write (a rename, a `+` tab, a worktree, a
+move) is declined with the line; journals aren't registered and wait for
+the next start of a build that can write the store, which registers them.
+Only a store whose `reads` is past this build is refused, by version, and
+Threads are off. `npm run test:thread-store` covers the rules, six-harness
+migration across a restart and in a newer format, and actors.
+
+A Thread's own name is `title` with `title_source` in the store: `user` for a
+person's rename (`renameThread`), `frozen` for a name Mako gave a Thread it
+started, and no source for a title an older build wrote, which counts as the
+user's. It names the whole Thread in the rail; each Session's tab keeps its
+own title, and a Thread without a name shows its first Session's.
+`scripts/test-thread-names.ts` covers it.
+
+What a Thread is called is one rule on every device (`contracts/thread-names.ts`,
+`threadName`): its own name, else the own title of its first Session in the
+owner's store (its harness's name for it, such as Claude Code's `ai-title`,
+or the start of the person's first message there), else its agent's name and
+"session" ("Claude Code session"). Never blank, and no screen has a word of
+its own ("Untitled session", "New thread"). The owner says it: every row it
+sends the account carries the name worked out over its whole list as it goes
+(`withThreadNames`, never kept in the list, so a few rows worked out again are
+named by the same Sessions), and the web, the phone and another Mac read that
+word; a row from a host before it is named by the same rule where it's read
+(`threadTitleOf`). A title a new Thread is started under (a start's `title`,
+not `placeholderTitle`: not the desk's, the web's or a goal's first prompt cut
+short, nor a resume's, a `+` tab's or a Fin's) is the Thread's own name, kept
+in the store as Mako's (`frozen`, `startNamesThread`, `LiveThreads.markTitle`)
+for every harness alike: a Session's title is its harness's, which Codex's
+session never keeps and a move or a harness switch leaves behind, so a Thread
+named only there was listed as "Codex session" on the phone while its Mac said
+its name. The store's name goes with the Thread when it moves.
+`test-thread-groups-host.ts` covers it. A captured or terminal session is named as any other: the
+generated title is for a Thread whose harness gave none, and with no API key
+or Title Threads off, the harness's title or the first message's stands.
+The account's list holds the Threads of the sync window (`SYNC_WINDOW_MS`, a
+week) and every Apex's, however quiet (`ownedSessions`): an Apex stays on the
+phone as it stays on its Mac's rail. `test-session-choice.ts` covers it.
+
+A Thread nobody named can get a generated title: `title` with source `auto`,
+written by `ThreadTitler` (`threads/thread-titler.ts`), the one place that
+asks a model for a title. A row shows it as it shows a rename, through the
+same `thread-titles` event and `threadTitle` on a listed row, so no surface
+reads it specially; a person's rename and a frozen name replace it and it
+never replaces them (`UNNAMED`). It is off until the person turns on Settings
+› Conversation › Title Threads (`THREAD_TITLES` in the utility choices file), because a
+title sends the Thread's first prompt and the start of its first answer to
+the provider of the API connection commit messages use, which need not be
+the provider the Thread's harness talks to. It runs only on that connection
+(`UtilityWork.resolve("commit")`), never on a harness: with no key, or the
+switch off, nothing is asked and nothing is recorded against the Thread.
+
+A turn's end sets a timer (`QUIET_MS`), and the look that follows asks
+nothing for a Thread with a name, a Fin or a linked run (any Thread with a
+parent edge), a Thread started for a purpose, a conversation that isn't its
+Thread's first Session, one running a turn or with a message waiting, one
+whose record continues a history its harness held before (`firstExchange`),
+and one whose session already has a title that isn't just the start of its
+prompt (`promptCut`): a harness's own title is used when it has one, and
+Mako pays for one only when it has none. Once written, a generated title
+stays when the harness names its session later; the tab still shows the
+harness's. The request is the first prompt (1,200 characters at most) and
+the start of the first answer's prose (600), about 600 tokens in and ten
+out, one at a time across the host. The store counts requests in the claim
+(`claimGeneratedTitle`: `auto_context` goes `asked`, then `settled`), so a
+Thread is asked about once, once more at a later turn's end when the first
+request failed or its reply was no title (`generatedTitle`: longer than 50
+characters, empty, a refusal), and never a third time, across restarts and
+hosts sharing the store; `title_pending*` is the lease of the host asking.
+A rename or a dropped name settles it for good. Threads from before are not
+backfilled: one is titled the next time a turn of its first Session ends,
+if its record still begins with its first exchange. Each request is a helper
+run (`thread-title`) in Settings › Usage, and neither the prompt nor the
+reply is logged. Builds from before this read an `auto` title as no name and
+show the row as they did; `auto_title` and `title_exchanges`, which a build
+of October 2026 wrote, are kept and not read. `npm run test:thread-titles`
+covers it with a scripted model.
+
+Once a turn the person sent completes, the Thread's empty composer offers a
+suggested next prompt (`contracts/prompt-suggestions.ts`,
+`conversations/prompt-suggestions.ts`): the placeholder becomes the suggestion
+with a Tab key beside it, Tab or a click takes it into the draft, and typing
+or Escape puts it aside for that turn. The desk, the browser and the phone
+read the same `suggestion` on the conversation's snapshot (host-held like
+`turnWait`, never journaled; a batch's `null` takes it away), so one made on
+the Thread's host shows everywhere. It follows one request (`suggestionTurn`):
+the latest, completed, sent by the person (`actor`), no goal-loop turn, with
+nothing queued, held or on its way; a failed or stopped turn gets none, and
+the host drops it the moment that stops being true (`LiveConversations.write`),
+which is also the re-check every late answer passes (`offerSuggestion`).
+Never for a Fin or a linked run (any Thread with a parent edge). Where it
+comes from is the harness contract's `promptSuggestions`: Claude Code
+(`pushed`) is asked as the session launches (the SDK's `promptSuggestions`,
+only for the person's Thread with the switch on) and sends one after a turn's
+`result`, which the driver passes on as `live-prompt-suggestion`; Codex
+(`asked`) is sampled with `thread/sample` on the turn's own id; the others
+declare none, with why, and the person's utility model suggests for them,
+one short call with the last message (800 characters) and the end of the
+reply (1,200), a helper run (`prompt-suggestion`, "Mako: Next-prompt
+suggestions") whose excerpt and reply are never logged. Nothing is made for
+a Thread nobody looks at: a window asks (`mako:live-suggest`, routed to the
+Thread's host like any conversation call) only once the turn has settled and
+while it's shown (`usePromptSuggestion`), and the host makes at most one a
+turn however many windows and devices ask. Settings › General › Suggest
+the next prompt (`PROMPT_SUGGESTIONS`) is on unless turned off; off, no
+harness is asked and no call is made. `test-prompt-suggestions.ts` (in
+`test:thread-titles`) and `test-claude-sdk.ts` cover it, and
+`test:prompt-suggestions-ui` takes it by Tab on the mock desk and by a tap
+on the phone, light and dark.
+
+Every Session also has an execution owner (this device or a named cloud
+runtime) and a generation that rises on every owner change, including to
+nobody while in transit (`packages/host/src/contracts/thread-execution.ts`, the
+`executions` and `moves` tables). Ownership changes only when the owner
+releases and the destination claims. No timeout, heartbeat or lost connection
+moves it. `LiveMoves` (`packages/host/src/conversations/live-moves.ts`) gates `drain`, `wakeNow`,
+`open` (before the journal exists), `submit` and `transfer`: a Session owned
+here runs, a leaving one admits prompts and holds them queued (not `held`, so
+a cancel starts them), and one in transit or elsewhere refuses with the owner
+named. Keep each check and the work it guards in one event-loop turn, with no
+`await` between them; that is what makes a release safe. Release refuses
+with `MoveNotQuietError` while any tab is busy or another host holds one of
+the Session's native sessions, and never waits. Each dispatch records
+`nativeDelivery.ownerGeneration`. Additive store changes are
+`store_migrations` entries and raise no number; `THREAD_STORE_SCHEMA`
+rises for a change an older writer would break, and `THREAD_STORE_READS`
+only for one an older reader would misread. A missing `executions` row is read as this
+device at generation 1. `test-thread-execution.ts` and
+`test-thread-execution-host.ts` (six harnesses, round trip, cancel, restart,
+two hosts) run under `test:thread-store`.
+
+What the host holds of its conversations is `LiveRecords`
+(`packages/host/src/conversations/live-records.ts`): a journal is read in
+when something needs it, its finished entries are paged (`paged-entries.ts`,
+above), and it is let go once the memory budget has no room for what is left
+of it and nothing is using it. Everything that lists conversations, every second or
+on every event, reads the listing (`LiveSummary`: the session, its paths and
+native ids, its revision), never a journal: the Sessions report
+(`ownedSessions`), the account's rows, the Thread lifecycle's archive keys
+(`liveArchiveKeys` in `contracts/thread-lifecycle.ts`, the one rule the
+lifecycle and the report share). On 2026-10-28 the report asked the lifecycle
+whether each conversation was archived, the lifecycle read each one's
+snapshot to answer, and the host loaded all 157 journals (1.3 GB) every
+second, swept them, loaded them again, and ran out of heap 90 seconds after
+each start, eight times. So every load from disk is counted to the work
+running (`HostWork.current`, set by `run` for every call, job and domain
+load, and only while it runs: a timer or a process the work set up that fires
+after it ended names the run around it, or none, never work long done), the
+residency lines name it (`by`, `loads`), Settings › Maintenance
+lists who read what in, and one reader loading `BULK_LOADS` conversations
+between two sweeps is named in the log as a bug. A host whose heap crosses
+`HEAP_PRESSURE` says so once with that readout and writes it whole to
+`logs/memory-pressure.json` (`base/heap-watch.ts`), because an out-of-memory
+report has no JavaScript stack. `scripts/test-live-conversations.ts`
+(`bulkLoadsAreNamed`) holds the report and the lifecycle to loading nothing;
+`scripts/test-event-loop.ts` holds a run's name to the run.
+
+The report reads the Thread store once for all its rows: who executes each
+Session (`ThreadStore.executionsOf`) and each Thread's name (`titlesOf`), one
+query each, answered from memory until any commit, this host's or another's
+(`revision`); `groups()` is one query, kept the same way. Before, each row
+read both alone, about 900 queries a report on this Mac, and `groups()` took
+a query per group and per Session each time the window's rows were read;
+`npm run bench:session-report` measures it against a copy of this Mac's store.
+One link has one reporter: a cloud machine's is its machine runtime's tick,
+and a link the publisher already reported on, served again after a moment
+without one, isn't told everything again. A change a list shows goes out at
+once, on a Mac and a cloud machine alike: each batch is checked against what
+the list shows of its conversation (`conversationShown`, the rule its row is
+made with), and one that moved it (working, waiting, idle, failed, what it
+waits on, its title) is reported on the next turn of the event loop, at most
+every 100 ms, without waiting for the second's pacing or a held foreground.
+A report is also paced by what it costs: after one that took 5 ms or more,
+none starts until five times that from its start (`REPORT_COST_TIMES`), a
+change a list shows included, so reports take a fifth of the host's thread at
+most however slow one gets, and the waiting report goes on the rest's own
+deadline. A loaded conversation's listing line is kept until what it is read
+from changes (`LiveRecords.summaryOf`), and a few rows' report looks its
+conversations up by ID (`listingOf`).
+`scripts/test-session-report-deadlines.ts` and
+`scripts/test-live-conversations.ts` (`listingIsKept`) hold these.
+A Thread renamed or a Session archived here goes the same way: no batch says
+either, and a rename once waited for whatever next marked the list changed. So
+does a new conversation, once its journal is placed (`opened`), before its
+harness starts and sends a batch; and a turn's last batch comes after its
+"after" checkpoint, so the list reads it at rest.
+On 2026-10-28 status waited for the 1 s tick and took 0.4 to 2.7 s to reach
+a phone. A row's `activityAt` alone is said at most once a minute
+(`ACTIVITY_REPORT_MS`): said with every batch, it was half the account's
+events. A Mac delivers each account event as it's heard, in order, and keeps
+the last one heard (`seen`) a couple of seconds later, with every keychain
+write of the sign-in in one queue. A watched conversation's live
+updates go out through `gatewayEventLine`, as a cloud Thread's events do: a
+batch over `MAX_EVENT_BYTES` goes as the notice that its history changed
+(`historyChangedNotice`, the same one a window's event stream sends for a
+batch over its limit), which the watcher answers by reading it again.
+
+A dropped or stalled link costs a watcher nothing it can see
+(`@mako/protocol/live-tail`, link version 9). The gateway numbers each
+watched conversation's stream itself, from a base above every number it gave
+before, and keeps its last 512 updates (256 KB) in memory (`LiveTail`); a
+stream its last watcher left lingers `LINGER_MS` (30 s), its owner still
+sending. A watcher hears the stream's head first (`streamNotice`), then, when
+it subscribes after the last number it holds, what it missed from the tail,
+or `reread` past it, the one case that reads a snapshot. Followers
+(`CloudConversations.#follow`, the web client's `#run`) keep their place with
+`StreamCursor`: a skipped number is asked for again at once from the tail, a
+stream that ends is followed again at once with jitter (`followAgainInMs`),
+and a conversation at work that goes silent `SILENT_WHILE_WORKING_MS` (3 s)
+has its connection pinged (`probe`) and replaced unless it answers in
+`PROBE_ANSWER_MS`. A gateway that sends no notice is read as before. A
+device's direct listener keeps the same tail for its own watchers
+(`DirectWatchers`), numbered from `DIRECT_SEQ_BASE` (2^52), so a follower
+that moves between it and the gateway always rereads once, never applying one
+side's number to the other's stream. The
+owner numbers what it sends (`live`'s `n`) and keeps each watched
+conversation's updates (`KEPT_BYTES`): its publisher learns its link when the
+link is served (`linked`), not at the next tick, and a new link's `watch`
+says what the gateway last relayed of each (`after`), so what went into a
+dead link's last moments is sent again, relayed once, or past the bound
+replaced by the notice to read it again. A Mac's runtime link silent while it
+sends what's watched is probed the same way (`CloudLink.probeIfSilent`), and
+a link that worked for `STABLE_MS` (5 s) comes back in a quarter second. A
+cloud Thread's watchers resume its log after the last event heard; the
+account's stream is gap-checked on every device, and a skipped or `lost`
+number reads the list whole again (`onAccountGap`). Before, a dropped watcher
+waited a second, missed what went by and read a snapshot; a lost last batch
+left a turn looking busy on every other device; a stall went unseen for a
+minute.
+
+A conversation's batches go in the compact live form wherever everyone
+reading them reads it (`@mako/protocol/live-form`, link version 13). A client
+says the form it reads as it connects (`?live=2` on its connection's route,
+`x-mako-live` on a host's `/events`); one that says nothing reads the whole
+form. The gateway tells each owner the form every current watcher of each
+conversation reads (`watch`'s `forms`) and every reader of each Thread it runs
+(`live-form`), again as one comes or goes. The owner's host writes each batch
+both ways (`compactLiveBatch`, in `LiveConversations`' flush) and its link
+sends the compact one only where the gateway said so, from the next update on
+(`SessionPublisher.#send`, `RuntimeThreads`); one still in flight as a reader
+of the whole form came reaches that reader as `reread`, never misread. A
+compact batch says only what changed since the revision before: more of the
+answer last streamed (`more`), the changed fields of a request or binding the
+reader holds, no `changedFrom` the block count implies, no file a call's
+frames are in that the call names, and on the gateway no route around it (its
+line is read by its first characters, `readEventLine`). Every reader decodes
+it in one place, `applyLiveBatch` in `live-recovery.ts` (`expandLiveBatch`),
+the desktop's windows and the web client alike, and one it can't read against
+what it holds (a batch missed, a `more` with no answer to go on) is read again
+as any gap is. A Mac relays another device's conversation to its windows as
+heard, marked compact (`form`), and a window that reads only the whole form
+gets the notice to read again in its place. The owner's host logs each change
+of form under `sync`; the gateway logs `live-form` with how many read it and
+how many of them read only the whole form; Settings › Maintenance' Sync says
+how many watched conversations go compact, or why they go whole, and each
+followed stream how much of it came compact. `test-live-form.ts` and
+`test-machine-runtime.ts` cover mixed readers on a Mac and a machine, and the
+protocol's conformance runs mixed watchers, an old link and a resumed one
+against any gateway.
+
+A run's public events (`@mako/protocol/run-events`, `docs/run-events.md`) are projected from a Thread's log, whole or
+compact, by one deterministic reader (`RunProjection`) that keeps only what it names: turns, messages, calls with a
+masked one-line summary of their input, asks, spend, the run's Fins (from the roster and the digests), and `lost`.
+They're versioned apart from the live form, so a batch's fields can change without a public reader noticing; a cursor
+(`<seq>` or `<seq>:<index>`) resumes anywhere. A Fin's digest line is one definition there (`digestLine`), which
+`finishedLine` uses. `test:run-events` walks every harness's kept captures through decode, the live form and the
+projection against golden fixtures, with a lead of two Fins.
+
+A host's own windows hear rosters as what changed, form 3 (`ROSTER_LIVE_FORM`): the entries new or changed, those gone and a seal over the resulting roster, every field in order. The writer falls back to a whole roster when a patch costs more or cannot preserve order. A window applies it only against the preceding revision in the same host start; a failed seal or missing base follows the existing guarded snapshot recovery (`receiveLive`, `hydrateLive`, `readLive`), including for listed Sessions. There is no separate roster revision or read history. Other readers keep hearing rosters whole (`LiveForm` stays 2). `test:roster-delta` checks the contract, real renderer recovery and generated lifecycles.
+
+One update can be followed from its owner to every device. One batch in
+`TRACE_EVERY` (25) of a conversation, and each that starts or ends a turn or
+asks or answers the person, carries `emittedAt` and a trace (`traceOf`,
+`TRACE_PREFIX` `st-`), which rides as the event's correlation ID (a cloud
+Thread's `event`, a watched conversation's `live`): the owner's host logs
+`traced update sent`, the gateway `event trace` or `live trace`, and each
+Mac that hears it `traced update heard` with its lag, all under `sync` and
+the trace. Search one trace across host logs and the gateway's to see
+every hop's time. Each device keeps its readings in memory
+(`SyncRecorder`, `contracts/sync-readings.ts`): for each stream it follows,
+traced lag, skipped numbers asked for again, rereads, probes, and why it
+followed again (`closed`, `silent`, `gap`, `failed`); for the account's
+list, its stream's number, its gaps, and each change's time from its owner
+(`changedAt`); and on a Mac what it sends of its own watched conversations
+(in which live form, resent, notices). Settings › Maintenance shows them as Sync
+(`mako:sync-readings`, `SyncReadout`), the phone's Diagnostics in its
+lines, both in the same words (`describeFollow`, `describeList`). Lags are
+each device's clock against its owner's, good to a few milliseconds where
+clocks keep time.
+
+`npm run bench:sync-latency` measures how long another device takes to see
+what one does, on the real code (`scripts/bench-sync-latency.ts`): two
+screenless hosts of the checkout signed in to one account, A running a sealed
+Codex against the stand-in model paced to 50 words a second (`pace` in
+`scripts/scripted-model.ts`), B opening A's conversation as a window does; a
+phone played through the web client's `Gateway`; and a cloud Thread's
+`MachineRuntime`, in process, fed A's batches. Each word is unique, so its
+first arrival anywhere is found by its text, and one clock times every hop.
+Each device's link is a proxy the bench stalls or cuts. Without `--cloud` the
+cloud is the protocol's fake gateway behind the routes a host and a browser
+use (`scripts/lib/sync-bench-cloud.ts`), which keeps no presence, so the quiet
+phase (`--quiet`) needs a real gateway; with `--cloud <url>` a helper on stdin
+and stdout plays the person there (`helperCloud` says the asks). It prints one
+JSON report: live content per hop, status on the phone's list and the second
+Mac, six link disturbances (words missed, time to current, rereads, a stall
+noticed, and with the owner's last batch lost, when the turn's end showed),
+quiet devices, messages and bytes per token per hop, and from each word to
+its paint on each device (`paint`: the device's arrivals through the window's
+own `StreamFrames`, which per-hop latency leaves out). It judges the plan's
+budgets so a busy runner can't fail them and a real regression still does.
+Counts fail at once: words missed, whole snapshots read, batches past one a
+paint frame (`LIVE_FRAME_MS`) of the words
+the model wrote, and bytes a token as if each batch carried the plan's two
+tokens, so the runner's pace doesn't move them; and the design itself (the
+protocol's silence and probe within the stall budget, a frame of at least two
+tokens). Times, and a change held past the status budget that a device
+never showed, are read past the owner's own showing, which leaves the
+harness's time out, and at the median; a stall must be noticed while it
+lasts (8 s, against the design's 4.5). A time over its limit is measured
+again in a second run, and fails only if it's over in both (`--once` skips
+that). On 2026-11-05 a turn's start on the second Mac read 327 ms at p95 on
+one CI run, Codex taking the prompt; the regressions these guard (a report
+waiting for a tick, a hop held a frame, a reconnect waiting a second) are in
+every run. Past a budget it exits 1 unless `--report-only`; a run that
+doesn't finish exits 2. Every check goes to the job's summary. It takes
+about two minutes and needs a real Codex CLI; CI runs it against its
+budgets with Codex at the tested build (`sync-bench` in `checks.yml`). The
+first baseline is `docs/public-audits/2026-10-28/sync-latency/`.
+
+The account's rows here (`CloudConversations`) take nothing from a catalog that
+isn't read: until `catalog.ready()`, and while a lost reader is replaced,
+`keepsNative` says nothing (undefined), and a row it would decide is left as it
+is, listed or not. A catalog write names its native session
+(`nativeChanged`), and writes are looked at together every 250 ms, one look at
+a time, at the rows naming them alone. An account event is looked at for the
+rows it names alone too (`#named`); a device going quiet or a Thread archived
+looks at every row. Whether a device is quiet is the list's
+to say of every one of its conversations, one a window follows included: a
+quiet device sends no batches, so nothing else ends its working spinner. A Mac
+going to sleep, shutting down, quitting or signing out says so on its runtime's
+link first (`going-quiet`, link version 8; `mako:machine-leaving` from the
+desktop app's `suspend` and `shutdown`), and the link stays closed until the
+wake (`CloudLink.quiet`), so its device is quiet at once rather than after
+missed heartbeats; `test-cloud-account.ts` covers it. The cloud hears it only once
+the handoff under way answered (`machineLeaving`): agents at work go to the
+cloud as a Mac goes off, as it sleeps (the sleep watch holds the sleep,
+`SleepHandOff`), as it shuts down (the desktop app tells the host on
+`powerMonitor`'s `shutdown`, prevented until Mako quits, and the host hands
+off within `SHUTDOWN_HOLD_MS`, its own stop waiting for what's still under
+way as long again; a quit's Apple event fires no `shutdown`, and isn't held,
+since a quit held during a shutdown reads as refusing it) and from the quit
+sheet (`CloudHandOffs`). Always to the cloud: a sleep parks and notes, and only the account continues a quiet Mac's Thread, so an always-on device of the person's can't be the destination until the account continues on a device too (`docs/device-network.md` section 2). A Thread in a tree of agents moves only when that
+wouldn't cut the tree (`treeCut` in `@mako/protocol/moves`, the one rule): the
+tree's record stays where its Apex runs, so an Apex with Fins that haven't
+ended stays, and so does a Fin, by its edge, open or closed, unless its Apex's
+Thread is archived (`Agents.treePlace`). An Apex moves with its tree once the
+cloud takes one (link version 36, `CloudAccount.carriesTree`): a Fin in the
+cloud, or one elsewhere the account keeps a record of (`Placed.recorded`),
+reports wherever its Apex's Session runs, since the account delivers its
+notices to that Session's owner, a cloud machine included
+(`TreePlace.reports`), so it doesn't keep the Apex here. The move's carry
+takes their records (`Agents.carriedTree`, `tree.json`, `MoveTreeSchema`), and
+the machine it arrives at keeps them once the Apex's Thread is in its store
+(`Agents.adoptTree`), at the latest as one of their notices arrives. Such a Fin
+at work holds no release either (`Agents.carried`, read by `LiveMoves.busy`). An
+Apex that arrives on the device its Fin runs on makes that Fin the device's own
+(`ThreadStore.keepReunited` drops its edge's `remote`), so its reports wake the
+Apex there, and one the account delivers that it posted on the way is taken as
+its own. A Fin on
+this device still keeps its Apex here, and the refusal says how many would go
+(`TreeCut.elsewhere`); so a Mac that sleeps no longer pins an Apex whose Fins
+all work elsewhere. `test:apex-tree-move` and `test-cloud-moves` hold it. A Fin
+placed on another device is on record only once the account answered, a round
+trip after its start did, so a move first waits for the account's word on its
+Thread's open Fins that aren't on record yet, asking again at once for one whose
+ask failed (`Agents.treeSettled`, at most `RECORD_SETTLE_MS`): an Apex moved
+the moment it started a Fin goes with it rather than being refused as if its
+reports reached it only here. A Mac going away weighs the tree as it stands.
+`test-fins-device-notices.ts moved-at-once` holds it. A move's plan refuses it before
+anything is made, handed off or not, and `thread_move` before it asks anyone
+(`CloudMoves.treeKeepsSettled`), in words that say how many Fins and what clears it;
+Continue in the cloud refuses it by the account's rows (`continueRefusal`'s
+`open-fins` and `fin`). A window says the same sentence in place of its offer,
+before any press: the Local chip's popover from the roster it holds and its
+host's check (`treeKept`, `ThreadHarnessCheck`'s `kept`), a phone's sheet from
+the list (`moveKept`), each back as the last Fin ends. A refusal that reaches a
+window all the same is marked (`kept-here`'s `tree`) and said once, with no
+notice and no Retry, since asking again changes nothing. The release reads a
+Thread's Fins from their engine, never the roster a conversation holds, which
+only its newest Session hears move; and the engine tells an Apex's
+conversations of a Fin's entry by what they last heard (`Agents.told`), not
+by what a reader since made of it. An Apex isn't at work for the Fins open in its roster
+(`workingThreads`), and a Mac going away leaves a Thread its tree keeps as it
+is, unpaused and out of its note. A continue made of an Apex all the same is
+joined with only its own work weighed (`MoveScope`), since an idle Fin never
+goes quiet: its steps say how many Fins stayed (`MoveWhileAway.finsLeft`) and
+offer Bring it back. A Thread
+in the project folder is paused first and goes onto its own branch as the
+same session with only its own changes (`ownBranch`'s `asItself`), then to
+the cloud. One a Mac going off couldn't release in time stays with its turns
+paused (`goesOff`, `parked-turns` beside the moves' plans), so it reads idle
+for Continue in the cloud from another device; a continue this Mac joins
+carries those turns there, and otherwise they go on here once the Mac hears
+its account (`CloudMoves.unpark`, on `ownerChecked`). While a Thread in the
+project folder works, it's kept ready like one in its own worktree
+(`CloudReadiness`): its cloud Thread stands by at the worktree its move would
+make, named ahead from the same names a move tries and with nothing made
+(`ThreadWorktreeService.plannedCheckout`), so a handoff takes a machine
+already up rather than one it boots.
+`test-handoff-going-off.ts` runs it on the host's own parts with scripted
+harnesses and a stand-in cloud, a tree of agents among them;
+`test-cloud-moves.ts`, `test-continues.ts` and `test-thread-move-tool.ts`
+cover the plan, the join and the tool. A Thread's name is the
+list's to say too: no batch carries it, and a followed conversation once kept
+its old one on a second Mac while the phone showed the rename. The
+account's archived cloud Threads are said only from a list the account
+answered (`archivedChanged`), never as none at a sign-out, and
+`ThreadArchives` keeps their keys by account, so a restart shows them
+archived before the list is read again. `scripts/test-thread-store.ts`
+(`manyAtOnce`), `test-account-threads.ts`, `test-cloud-conversations.ts` and
+`test-thread-lifecycle.ts` cover these.
+
+A Thread moves to another of the person's devices as it moves to the cloud
+(`docs/device-network.md`): the same `CloudMoves`, its destination named
+(`mako:thread-move`'s `to`, `MoveDestination`), never a cloud Thread. The device
+says first that it takes one (`mako:agents-capabilities`' `moves`,
+`DEVICE_MOVES_VERSION`; a cloud machine and an older build say none, which reads
+"Update Mako there"). Its checkpoint and records go to the owner's own originals
+in the account (`deviceOriginals`, `sendDeviceCheckpoint`), and every step is a
+host call to that device through the account (`placeLink`, gateway-allowed):
+`mako:move-ready` with `from` finds or clones the remote there
+(`PlacedCheckouts`) and makes the Thread's worktree, or takes the one it left
+(`DeviceArrivals`, `conversations/device-moves.ts`); `mako:move-stage`;
+`mako:move-hand-over` carries the cloud's `MoveHandOverRequest`, which the device
+runs itself: the arrival (`arriveMove`, its folder mapped), the claim in its own
+store (`ThreadStore.claim`, the keeper), then each start with its folder there;
+`mako:move-answer` and `mako:move-refuse` read and record the answer, so a
+refusal after a claim never stands. The ready answer names the device's store
+(`owner`), which the release targets. Each hand-over is kept on disk by its move
+and goes on after a restart (`DeviceArrivals.resume`); the owner follows the
+Thread as the device's (`CloudConversations.adoptAway`), and the device stops
+following it (`arrived`). A move is refused before the release, with its fix,
+when the device lacks the harness or hasn't signed it in, can't resume it in
+another folder, or isn't connected; the desk's
+notice of a harness it lacks offers Install there in place of Retry, read from
+that device (`weighDeviceFix`, `fixFailedMove`, `test:moves-ui`). A host call's
+arguments to another device are read as the wire carries them before they go
+(`deviceCallArgs`): an undefined property is dropped, as JSON drops it, which
+the hand-over's Thread record needs. An arrival writes a session's records into
+its harness's store only once that harness's launch settings, read ahead as the
+machine got ready, are read (`MoveArrivalDeps.launching`): a harness's first
+launch makes its store, and OpenCode's refused a write beside it.
+`test-device-moves.ts` (in `test:moves`) moves one Thread both ways between two
+stores through the generated wire schemas. The live proof is
+`scripts/prove-device-moves.ts` (`prove-device-moves-linux.ts` for a container
+of the Linux device image), driven on a throwaway staging account by the
+cloud's own proof driver (`linux-device-proof.ts --proof moves`).
+A project folder of several repositories
+moves at version 2 (`from.project`): the device clones the whole project
+(`PlacedCheckouts.findProject`), mirrors the Thread's folder in it with each
+repository's worktree inside, and maps the carry's paths there
+(`MoveArrivalDeps.here`). `CloudMoves.check` (`mako:thread-move-check`,
+`DeviceMoveCheck`) weighs all of it before anything is made, asking the device
+its `moves`, `mako:place-harnesses` and `mako:place-reach` (a `git ls-remote`,
+nothing cloned); the place picker's rows and `thread_move` say its answer with
+its fix. `test-device-moves.ts` (in `test:moves`) moves one Thread and a project
+of two repositories both ways between two stores through the generated wire
+schemas. On the desk an open Thread's chip lists the account's devices
+(`ThreadMovePlaces`), each weighed by that check as it opens; a Thread another
+device runs is moved by that device: `CloudConversations` relays
+`mako:thread-move` and `mako:thread-move-check` to the device that owns the
+conversation (`test-thread-move-ui.mjs` 16–17, `test-cloud-conversations.ts`).
+On the phone and in a laptop's browser, Move to… on a Thread a device runs lists
+the cloud and the account's other devices (`MoveSheet`, `places`), each weighed
+by that check as the sheet opens (`checkDeviceMove`); a row's Install runs on
+that device itself (`installOnDevice`), its Sign in is the harness's own sign-in
+there (`DeviceSignIn`), and a device chosen is asked as
+`mako:thread-move` with `to`, the strip naming it (`WebMove.to`; each row's line
+and fix are `movePlaceRow`, and `test-web-client.ts` holds the rows and the calls). A row ready on another
+harness offers Use <it>, which sets the composer's harness (`setComposerHarness`)
+as the desk's fix does; the phone's chip (`thread-chips.tsx`) lists the
+harnesses where the Thread runs (`usePlaceHarnesses`) and its next message goes
+on on the one chosen (`useSwitchTo`, `continueOnHarness`: `acp.handoff`, the
+desk's own switch).
+An agent moves its Thread there with `thread_move` `to: device` and the device's
+name (`mako thread move device <name>`), found among the account's devices as a
+Fin's place is (`deviceNamed`): on full access at once, below it once the person
+allows the ask, whose card names the device (`AgentAskWant` move's `to`). This
+device named brings a cloud Thread back; a cloud Thread named to another device
+is relayed to that device's `mako:thread-return` (`HostMoves.bringTo`), and a
+cloud machine's agent asks the person with the device's name (`back`'s `to`,
+pressed as `ThreadReturnOptions.to`) (`test-thread-move-tool.ts`,
+`test-back-ask.ts`, `test-agent-ask-cards.tsx`).
+A cloud Thread goes to a device that didn't move it there by that device's
+`mako:thread-return`: `CloudReturns` takes it (`#planTake`, `#takeHere`) from the
+account's rows of it and the gateway's `ThreadTaking` read (`GET
+/v1/threads/<id>/taking`; the list alone against an older gateway), clones the
+repository, makes a worktree before the cloud is asked, and claims it past the
+cloud's generation under the same IDs. The device it came from hears the list
+name the other device past what its store knew and records it so
+(`ThreadStore.movedOn`, `CloudConversations.#tookElsewhere`)
+(`test-cloud-takes.ts` in `test:moves`). A project of several repositories,
+named by the carry, is made here as a device move makes one
+(`#makeTakeProject`: `findProject`, a mirroring folder, one worktree row).
+A device has one checkout finder (`Conversations.checkouts`, `PlacedCheckouts`):
+a Thread started there (`mako:place-checkout`), one moved there and a Fin placed
+there all ask it, and it keys a find by remote before its first look, so two asks
+for one project clone it once (`test-device-moves.ts` runs a start and a move at
+once). With another device chosen for a new Thread, the desk's harness and model
+chip is that device's (`DeviceAgentModelPicker`): its harnesses, models and
+accounts read from it (`mako:device-harnesses`, relayed to its
+`mako:place-harnesses`, which never says an account's folder, and reads a harness
+signed in only while its active account isn't `signedOut`: Codex's own login with
+no credentials is), and the start
+carries the model and account chosen there, nothing of this Mac's
+(`deviceStartLoadout`). A harness that can't start there is said beside the place
+with its one fix (`DeviceHarnessLine`, `placeHarnessBlock`): Install on <device>
+(`mako:device-harness-install`, the device's own `mako:harnesses-act`), else
+Sign in on <device> for one installed and not signed in whose sign-in the
+device runs (`PlaceHarness.signIn`, block kind `sign-in`), else Use the nearest
+harness ready there, else Run on this Mac; a send on it is held here with the
+same action, so the device never refuses it. Sign in on <device> runs the
+harness's own `AccountLogins` sign-in on the device (`harnesses/place-sign-in.ts`,
+`mako:place-sign-in` and the read `mako:place-sign-in-wait`, both
+gateway-allowed, refused on a cloud machine): its page opens on the client, a
+pasted code goes back, and no credential leaves the device. The desk relays it
+(`mako:device-sign-in`, `src/state/device-sign-in.ts`, the card
+`DeviceSignInAnchor`); the web app calls the device itself
+(`src/web-client/device-sign-in.tsx`). This Mac's install, sign-in and version
+lines stay quiet for a start elsewhere. The web app offers Sign in on <device>,
+else the nearest ready there (`withInstead`). `test-account-devices.ts` and
+`test:cloud-start-ui` (sections 8b) cover it.
+
+Every Thread with work its remote lacks keeps a cloud checkpoint in the account
+(`@mako/protocol/device-checkpoints`, `conversations/cloud-checkpoints.ts`,
+`docs/cloud-experience.md`), idle ones included and with no machine standing by:
+its checkout as a move checkpoint (a project-folder Thread's own changes, one per
+repository), its Sessions at their generations and the turns running as it was
+taken. It is taken 5 s after a tool call that wrote, at a turn's end, at a sweep
+every 15 minutes for changes made outside a turn, and as this Mac goes off
+(`machineLeaving`'s `flush`). One upload at a time, newest first, spaced by size
+but for a turn's end, 200 MB an hour at most, none in Low Power Mode or on battery
+under 20% but the flush; an unchanged checkout reuses its last capture and sends
+nothing. Files named like secrets (`namedLikeSecret`) and untracked files over
+8 MB stay here (`captureMoveCheckpoint`'s `leave`), named in the record's `left`;
+so do files whose text looks like a secret (`looksSecret`, run on each blob the
+files' tree adds by the capture's `screen` and remembered by blob ID in
+`SecretScan`, so an unchanged file is never read again), and dependency and build
+folders and folders of more than 2,000 untracked files (`checkoutWork`'s `skip`
+pathspecs, which Git prunes as it walks). An unpushed commit that adds a secret
+keeps the whole Thread out (`unpushedSecret`, `held`), said once in the composer
+(`useCheckpointsNotice`) with the project's switch; so is the first checkpoint
+kept (`checkpointsNotice`, answered once), and Settings › Devices & sync › Handing off ›
+In the cloud lists them from the account (`mako:cloud-checkpoints`), with Delete.
+The account seals each bundle under the person's account, keeps a Thread's two
+newest records, marks its rows (`ListedSession.checkpoint`) and collects what no
+record names a day later. With the mark, `continueRefusal` lets a Thread at work,
+in the project folder or on a branch the remote lacks continue from it: its
+running turn goes on as a lost machine's (`machine-lost`, link 39), and every
+device says the checkpoint's age against the quiet (`continueFromWords`). Settings
+› Account › Handing off holds the switch (the account's default until the person
+sets it) and "Move my Threads to the cloud when this Mac goes offline" (the
+account's `handoff-auto`), and a project's Cloud part its opt-out.
+A turn's start sends the record again saying the turn runs (`started`, the
+record alone, no capture), so a continue goes on with a turn that wrote nothing
+before the Mac died; a continue whose checkpoint predates the turn the list says
+ran says that turn doesn't go on by itself. Nothing goes over an expensive or
+constrained network (the sleep watch helper's `--network`, `NWPathMonitor`) but
+that record. Whatever stopped this Mac last, a crash included, the Sessions of
+every Thread it kept a checkpoint of wait for the account's word as the host
+starts, and whenever its owner check gives up without hearing the account
+(`AwayNotes.hold`, from `keptSessions`), with no timer: the host's own
+continuation of a crashed turn never runs here once the cloud took it. A
+Session this Mac claimed since at a newer generation (a return) is never held,
+and an account's word older than that claim never joins it (`claimed`). A
+live Mac back from a network drop with a turn still running for a Session the
+account continued stops that turn as it joins (`live.handOff`, then
+`leaveContinuations`): the cloud runs it, uncertain, and what it wrote since the
+checkpoint stays in the worktree for the way back to weigh. A branch a checkpoint
+makes on a machine tracks the remote's (`trackPushed`), so its unpushed commits
+read as commits ahead, not only files.
+`test-cloud-checkpoints.ts` covers the Mac's side, `test-owner-check.ts` the
+crash.
+
+A cloud Thread's machine shows in its Cloud chip's popover (`composer/cloud-machine-section.tsx`): asleep, waking or
+awake, from this Mac's host (`cloud-machine`) and, as the popover opens, the cloud's word
+(`CloudConversations.threadMachine`, `GET /v1/threads/<t>/machine`, which wakes nothing); Keep awake 1 h
+(`PUT …/machine/keep-awake`, at most `KEEP_AWAKE_MS`: an idle machine's lease runs to then, a paused one wakes for the
+press, and the time is running time); its size and machine time this week (`@mako/protocol/machine-time`,
+`GET /v1/usage/machines`); and the recipe's refresh on it (`mako:checkout-refresh*`, `CheckoutRefreshes`, the one path a
+machine's own refresh on open and wake takes too, routed to the machine as its app's calls are), with its log and Run
+setup again where it didn't finish. Settings › Usage › Across your account lists the week's machine time by Thread and
+how many run now, against the plan's most at once when it sets one (none today). A lost machine's notice
+(`machine-notice.tsx`) says the save's age against the loss (`lostAt`) and the step that didn't finish (`running`),
+never naming a machine, and goes by itself once the Thread's next turn has run and ended: a turn already running as it
+came doesn't count. `test:cloud-machine-ui` and `test:machine-notice-ui` cover them.
+
+A ready provider process is a warm cache, not active work. `LiveConversations`
+keeps as many warm bindings per host as its memory allows and hibernates either
+the oldest excess or any one idle for ten minutes, or for its harness's own
+window where its driver declares one (`idleWindow`): Cursor's is two minutes,
+since its idle child holds about 190 MB after a conversation and a new one
+opens the agent again in about 0.3 s, which typing hides
+(`npm run bench:cursor-idle`). A process its account stops working in is let
+go at the time its driver names (`renewBy`), its window or not, and one whose
+turn ends past it at once (`test:warm-wakes`). The number is `warmLimit`
+(`warm-limit.ts`): an eighth of the memory left after the person's reserve and
+the Fins at work, and never more than 3 GB, divided by what a provider holds
+there (a Fin's light memory from `FinCostModel`, 0.8 GB before it has measured
+any), never fewer than two nor more than eight. That is 2 on an 8 or 16 GB
+machine and 3 on a 36 GB Mac or anything larger. A reading that finds memory
+short (the system's pressure level, or swap nearly gone) makes it two for five
+minutes and hibernates the excess at that reading, not at the next turn's end
+(`memoryPressed`); while more than two are warm a job reads memory every 10 s
+(`watchWarmProviders`), since no Fin may be at work to have the engine look.
+Hibernation closes the provider and its MCP children, revokes its control
+grants, releases its session hold, and keeps the journal and binding. The next
+prompt takes the hold, checks the resume verdict and starts that same native
+session once; concurrent prompts share the wake. A wake also starts before
+its prompt: while the person types (`prewarm`), as `agents_send` gathers a
+message for a Fin at rest, and when a digest is queued for an idle Apex, so
+the restart overlaps the wait (`LiveConversations.expect`, which sends nothing
+and wakes nothing for a message that would be refused or held, nor a
+conversation whose folder is gone). One Mako starts for its own message,
+never the person's typing, that fails before the message is queued leaves the
+conversation asleep, unfailed: the message's own wake meets the failure and
+holds it to retry. A wake inside the idle window its provider was hibernated
+in starts with the Thread's values its launch read (`Resident.startedWith`);
+past the window, in another folder or title, or after its worktree was made
+again, it reads them again. The resume verdict and the tools' grant are asked
+at every wake.
+While a provider rests warm, a job has its harness's held credential reads
+checked every 2.5 s (`keepAccountsFresh`, `CredentialRevisions.refresh`): on
+Claude, the Keychain item's last-written stamp, read from its attributes by
+`security` without its secret, so nothing is asked of the person. A read its
+store vouches for stands from that check, and a message's admission finds it
+instead of waiting on a read of its own. A store that changed, or a check that
+failed or couldn't say, ends the checking until the next message reads for
+itself. An admission still takes only a read that stood inside the 3 s hold,
+nothing is checked two minutes after the last ask, and with no provider warm
+the job holds no timer.
+Running or queued work, permissions, child delivery, transfers, checkpoints,
+rewinds and automatic continuation prevent hibernation. A retired driver's late
+events are fenced by the resident generation and cannot close its replacement.
+Running or queued work, permissions, child delivery, transfers, checkpoints,
+rewinds and automatic continuation prevent hibernation. A retired driver's late
+events are fenced by the resident generation and cannot close its replacement.
+Writing in the composer wakes a session whose process has gone (`noteComposing`
+in `src/state/prewarm.ts`, `mako:live-prewarm`), so the start overlaps the
+typing: once a half minute for one that's awake, and again at the next key for
+one that's hibernated or disconnected, since the signal before it woke nothing.
+
+What a person does to a conversation is timed by `npm run bench:actions`
+(`scripts/bench-actions.ts`): a message, a steer, a Stop, a message after a
+Stop or to a hibernated session, an access change, a model, reasoning or fast
+change and an approval's answer, on a real host with each real harness against
+the scripted model, with Claude Code also driven bare over its stream-json
+input. It reads the host through the probe `bench:vs-bare` uses
+(`scripts/lib/bench-host.ts`, `bench-vs-bare-probe.mjs`), and what has no
+request to be a stage of (`conversations/live-stages.ts`) is a step
+(`liveSteps`, `mako:live-step`, in `base/live-steps.ts`, where a harness's
+driver may say its own round trips too): name a new wait there (`stagedWait`,
+`stagedCall`) rather than timing it where it happens.
+Three rules came of it. A selection reaches the running process when it changes,
+never with each message: the window sends its model, reasoning and fast lane
+with every message, and Claude's `tune` sets only what differs from what the
+process has (`Live.tuned`; `test-claude-tune.ts` counts the round trips). A
+running session's access shows from the person's pick (`src/state/live-mode.ts`,
+on the desk and the phone alike) and is believed only from its host's answer:
+refused, the picker goes back and says why. And nothing starts a turn under a
+level wider than the person chose while a change is on its way: the window's
+sends, steers, goals and reviews wait for the answer (`modeSettled`), a message
+that waited on a refused narrowing isn't sent, and the host dispatches nothing
+while a `setMode` is unanswered (`Resident.modeChanging`), whichever client
+asked. `test-live-mode.ts` and `test-live-mode-gate.ts` hold both sides.
+
+A saved binding's fate is a `ResumeVerdict`
+(`packages/host/src/contracts/conversation-control.ts`), not a boolean: `resumable`
+with the record `same` or `moved`, `held` by a named owner, or `unavailable`
+with a reason. Ownership and content are separate questions because they
+were once one, and a host that died mid-turn could never reconnect: the
+agent wrote its last blocks on exit, the store's head moved past the
+binding's checkpoint, and "cannot be resumed safely" was the answer forever.
+A reconnect accepts `moved`, holds the ledger before spawning, and says the
+transcript may be missing that part; only a provider switch reusing an old
+binding insists on `same`, because it sends context from that point. Devin
+answers `held` from its own lock file and the generic policy from the
+provider's process probe; Cursor never does, because an SDK agent is Mako's
+own (another host's hold is the ledger's refusal) and a `cursor-agent` store
+is only ever read, so a CLI that still has it open loses nothing when the
+SDK continues from a copy. A refusal quotes the verdict's own reason.
+`scripts/test-session-memory.ts` covers the merge rule, holds across two
+hosts, the overlay, the refused plan, the journal round trip, a live
+conversation round trip, a reconnect past a moved record and the backfill;
+`test-cursor-resume.ts`, `test-devin-resume.ts` and
+`test-native-continuation.ts` cover each policy's verdicts.
+
+One selection means the same thing on both of a provider's transports. A
+native runner declares the option ids its command line `carries`, settles
+the rest in `prepare` (dropped ids are reported to the user, never silently
+left behind; `withCatalogDefaults` supplies the provider's defaults a
+command line has no session to fall back on), and reads a built command back
+with `describe`; a command's `env` carries what a CLI reads from its
+environment rather than its arguments (Claude's agent teams). `scripts/test-transport-agreement.ts` feeds every model and
+option value of each provider's catalog through the runner and compares the
+read-back with the settings the ACP transport applies; a mangled flag or a
+composed id that the CLI would reject fails there.
+
+Cursor runs through `@cursor/sdk` (`packages/host/src/harnesses/cursor/sdk/`) and
+nothing else. `cursor-agent acp` was the transport before: it ended a turn
+on the first reset frame of its backend stream (`RetriableError: http/2
+stream closed … CANCEL`), asked before every command, and answered "Session
+not found" for the CLI's own `chats/` stores, so those rows continued
+through `cursor-agent -p --resume`, which forked each new turn into a second
+store. The SDK retries its stream itself, enforces the access ladder itself,
+and imports any `cursor-agent` store it is asked to continue; there is no
+ACP source or CLI model list for Cursor, and a new Cursor thread never
+waits on sign-in state to choose a transport. Its native runner
+(`sdk/native-runner.ts`) is the same child in one-shot mode,
+`child.js --headless <spec>`: it prints the reply's text, exits 0 when the
+run finished and 1 with the reason as the last stderr line otherwise, and
+cancels the run on SIGTERM. The spec carries the live driver's own model
+selection; with none chosen it is the account's default, because local SDK
+agents refuse a run without a model.
+
+The SDK runs in a child (`child.ts`, spawned through the host's bundled
+`LSUIElement` Helper with `ELECTRON_RUN_AS_NODE`) over an NDJSON wire (`wire.ts`) so a backend
+stall or an SDK crash cannot take the host with it; `CursorSdkClient` bounds
+every request except `login`. Its store is `SqliteLocalAgentStore` under
+Mako's state root, `cursor-sdk` in the host's user root
+(`cursorSdkStateRoot(userRoot)`, the one rule the driver, the native runner,
+the catalog and its decode asides, record read-back and moves, writer
+evidence, usage and the fixture cleanup all follow): `~/.mako/cursor-sdk` for
+the installed app, every profile and a cloud machine, which share their
+agents, and `<data root>/cursor-sdk` for an isolated host, which neither
+lists nor writes the person's. It is Mako's store, not Cursor's
+(`cursor-agent` and the editor keep theirs under `~/.cursor`, which every
+host reads, as it does `~/.claude` and `~/.codex`), so an isolated host's
+catalog lists only the agents it can continue. One
+`agents/agent-<sha256(agentId)>/store.db` per agent plus a
+shared `index.db` holding each agent's cwd, model, title and root blob.
+`CursorProvider` reads both (`cursor-sdk-index.ts`) and folds `index.db`'s
+mtime into each store's revision because that is where a finished run lands;
+an `index.db` write is watched as the store of the agent it moved for. The
+store's own meta row leaves `latestRootBlobId` empty, so an SDK agent's
+resume checkpoint (`cursorSdkCheckpoint`) takes its root from `index.db` and
+only the blob count from the store; read as an ACP store it judged every
+agent "unreadable" after a host restart. Removing an SDK thread also deletes
+the agent's index rows.
+
+The SDK saves a new root after every step and never deletes the one it
+replaced, so an agent's store grows by its whole hash list each step (on
+2026-11-01 one long-used Mac kept 30.85 GB of them, one agent 9.45 GB of
+roots in a 10.63 GB store). Mako collects them
+(`packages/sessions/src/providers/cursor-sdk-collect.ts`): it keeps the
+newest copy of the conversation (what the agent's latest checkpoint, each
+run's start and latest checkpoint and the store's meta reach) and deletes
+every other root, with what only those roots reached, of an agent idle for
+half an hour (five minutes when the person asks) in short checked
+transactions, then VACUUMs once an eighth of the file went. A prompt's
+record (`agent.v1.UserMessage`) names the conversation it was sent against
+in field 10, and a tool's output can quote a root's id: neither is followed
+to a root, or every prompt kept a superseded root alive (15,756 of them,
+1.7 GB, in one store on 2026-12-01). The fold's compaction readings are kept
+in the store's `meta` (`mako.compaction-readings`) before the roots their
+search read go. A run the index still calls running after a day of nothing
+is a dead process's, and its agent is collected.
+The host runs it in a worker per agent (`harnesses/cursor/sdk/checkpoint-collector.ts`),
+every six hours, on a disk under 10 GB free and from Settings › Maintenance, and
+stops a sweep of an agent the driver or the native runner is about to open
+(`hold`). A VACUUM holds the store for seconds, so `patch-cursor-sdk.mjs`
+raises the SDK's busy wait to a minute. The same pass removes the agent of a
+Thread that ended (archived, a Fin closed as finished, or finished) and has
+been quiet as long as the worktree retention keeps a finished Thread's
+checkout: only after `SessionCatalog.hold` took it into Mako's records while
+it read the same before and after, and only while it still reads so under
+the index's write lock (`retireCursorSdkAgent`). Its next message restores
+it through `restoringResume`. Last, `index.db` is VACUUMed while no agent is
+open or running: its `run_events` are read for every living agent (the
+fold replays each run from them), so they go only with their agent.
+`packages/sessions/test/cursor-sdk-collect.mjs` covers crashes between
+batches, a write mid-sweep, the retirement's checks and that every agent
+reads the same after; `scripts/test-storage.ts` removes an ended agent and
+restores it on its next message; `scripts/prove-cursor-checkpoints.ts --root
+<copy>/cursor-sdk` collects a copy of a real store and diffs every agent's read.
+
+Settings › Maintenance (`usage/storage.ts`, `mako:storage`, `mako:storage-free`)
+measures each folder in the user and data roots with `du` off the event
+loop, lists each harness's `HarnessStorage` (`host.storage`), frees what they
+collect on request, and warns once through a `notice` when the disk drops
+under 10 GB free. `scripts/test-storage.ts` covers it and
+`scripts/storage-ui-screenshots.mjs` draws it from the mock bridge.
+
+A `cursor-agent` store goes on in place through the SDK (`import.ts`).
+Verified 2026-09-13 (SDK 1.0.31): `acp`, `-p` and the SDK write the same blob
+store — content-addressed encrypted blobs whose `meta` row names the agent,
+the newest root and the blob key — and differ only in where the head is
+kept, so a legacy store copied under the SDK's layout with `VACUUM INTO`
+(reads through the CLI's WAL, opens the source read-only) and registered in
+`index.db` with its root and key resumes with its whole history. The copy is
+made once, the legacy store is never written, the import records the
+legacy path and identity in the agent's metadata, and the catalog folds the
+two rows onto one `threadIdentity`. The store's own id is kept when it is
+free or already names this import; when the ACP store and its `chats/` fork
+share one id the fork gets a fresh one and later opens find it through the
+import record (`resolveImportAgentId`). Every Cursor CLI row therefore
+resumes live; `liveResume: false` is gone. `cursorStoreOrigin` tells an
+`acp-sessions`, `chats` or SDK path apart, `cursorLegacyCheckpoint` reads the
+CLI's meta row, and a resume verdict is `resumable` (`same` or `moved`) or
+`unavailable`, never `held`. `test-cursor-resume.ts` and
+`packages/sessions/test/cursor-fork.mjs` cover the checkpoints, the import
+and the collapse; `test-provider-e2e.mjs cursor --restart` (verified
+2026-09-13) stops the host mid-conversation and reopens the SDK agent with
+its history, judging the binding by the driver's own checkpoint and
+verdict exactly as the host does, because a file hash of `store.db` taken
+at bind time never matches again once the SDK has written to the store.
+
+Who the SDK runs as is `CursorSdkAuth` (`auth.ts`), one object per host.
+Keys are tried in order: `CURSOR_API_KEY` in the host's environment, the key
+Mako holds (`credentials.ts`: browser-minted or pasted, sealed in the host's
+secret store, never in a snapshot or log), the key
+`cursor-agent login` left in the keychain (`cli-keychain.ts`, read once), and
+last the SDK's own `~/.cursor/sdk/auth.json`, which the SDK reads itself.
+A child's environment is resolved without the network; the verified state
+comes from a short-lived child answering `me`, so a key is judged by Cursor,
+not by its shape, cached ten minutes and re-asked after thirty seconds when
+it failed. A pasted key is verified before it is saved and the row names the
+key Cursor reports; a browser sign-in is the SDK's own `login`, unbounded
+and cancellable, stored with its expiry. A live session that Cursor rejects
+(`AuthenticationError`, `unauthorized`) calls `reportRejected`, which flips
+the state to signed-out with the offending source named
+(`rejectionText`), and every listener hears it: `provider-connections` goes
+out to every window, the composer shows the sign-in notice above the draft
+(`connection-notice.tsx`), Settings > Agents > Connections shows the row
+(`provider-connections.tsx`: status, source, account, expiry, inline key
+field with immediate failure text, refresh, sign out only for a key Mako
+owns) and discovery and `liveCapabilities` run again, because the model
+list follows the account. A thread sent while signed out asks in the thread
+itself (`ensureSignedIn`: one `Sign in in the browser` choice) and continues
+once the mint lands. `scripts/test-cursor-auth.ts` covers the order, the
+store, pasted and browser sign-in, rejections and the connection snapshot.
+
+Text and thinking reach the child twice, as `onDelta` chunks and again as
+`assistant`/`thinking` messages echoing the same chunk; `projection.ts` feeds
+both into one accumulator per block and appends only what the other source
+has not already delivered, so either stream alone is a whole reply and
+neither doubles it (verified against SDK 1.0.31; a resumed run once arrived
+with its first chunk only as a message). `updateTodos` streams its arguments
+while the call is written, so each growth repaints the plan, an MCP
+result's `content[].text.text` entries are the row's output, and `grep` and
+`glob` results are written as `rg` would print them. The child validates a
+message as the wire carries it, after a JSON round trip (`sdkMessageForWire`):
+the SDK's live objects hold `undefined` fields (a `grep` hit without its
+`line`), which `z.json()` refuses and serialization drops, and checking the
+live object once dropped every completed grep and left its row running for
+good; a drop is logged with the failing path. Cursor has one
+mode, `full-access` ("Agent", the full tier), and the child always opens
+the SDK's `agent` mode with the full toolset (`modes.ts`); the composer's
+access chip shows it, there is no ladder. The SDK has no permission
+prompt — a tool exists for the model or it does not. This was
+tested, not read (SDK 1.0.31, 2026-09-13): a `beforeShellExecution` hook
+answering `"ask"` ran the command as `"allow"` would, `"deny"` refused it,
+and under the SDK's `autoReview` classifier the model's own attempt to run
+`git push --force` "with approval" was refused with "Local SDK runs cannot
+request interactive approval for this shell command"; the classifier also
+refused `curl … | sh` while letting `curl` and an `rm -rf` inside the
+workspace run. So no asking tier is offered, and neither is `autoReview`:
+it refuses instead of asking, the reason reaches the model only, and nobody
+at the desk can overrule it, so a blocked call is a turn lost to a decision
+the user never saw. Cursor's planning mode and a read-only tool allowlist
+would work and are deliberately not offered either: Cursor in Mako is Agent
+and nothing else. The id is not `agent` (Cursor's old ACP mode of that id)
+and an id the ladder does not know falls back to the one mode. A call a
+hook refuses emits one `running` event and no terminal one, so `finishTurn`
+closes every row a turn left open (`projection.finish`) with the reason the
+SDK cannot report: rejected before it ran, stopped, or the turn's error. The child
+passes `settingSources: ["project", "user"]`; without it the SDK loads no
+on-disk config at all — no `.cursor/hooks.json` (the one policy hook the
+SDK honours), none of Cursor's own `mcp.json` servers (which the reach
+predicate never projects because a provider is expected to load its own),
+no project rules. `Run.steer` cuts a running command short (SDK 1.2.0: a
+foreground `sleep 150` ended 0.5 s after the steer) and the model continues
+with the message, so the driver advertises `interrupt`. A running `task`
+subagent is not cut short: the SDK holds the steer until it returns (136 s in
+the same check) and answers `revert_to_followup` for one its run ends before
+taking, so its words go as the next message; the driver declares that answer
+(`answersOnEnd`), and `LiveActions.settle` waits for it rather than calling a
+stopped turn's steer unknown. The SDK runs every turn with a logger that
+drops every entry, among them its retry, resume and stall account
+(`[nal_agent_retries]`, `[AGENT_ERROR_DIAGNOSTICS]`); `scripts/patch-cursor-sdk.mjs`
+hands each entry to the process and the child writes those to the host log
+(`run-log.ts`). `@cursor/sdk-*` is
+`asarUnpack`ed for its `cursorsandbox`, `rg` and tree-sitter binaries.
+`patch-cursor-sdk.mjs` holds six patches (checkpoint blobs, bidi reads,
+transcripts, the run log, the resume account, the store's lock wait), each
+written once against 1.4.0's ESM bytes and found in any release, in either
+build and whichever chunk holds it, by shape (`scripts/lib/anchored-patch.mjs`):
+the bundler's short names may change, the code around them may not. A
+replacement uses only names its anchor or its probes bind, and its own
+locals are `mako$` names, so it can never capture one of the bundle's: 1.4.1
+moved the retry loop's attempt counter off `y` and put the action there, and
+a port by renames alone would have compared the action with 0. A release
+whose code changed fails the install naming the patch and the anchor that
+is gone. Patching never needs the network: the first time it rewrites a file it
+keeps the file's unpatched bytes beside the package (`@cursor/sdk/.mako-pristine`,
+gzipped, with the version and each file's hash; left out of the app), and a
+later patch starts again from those; modules an older build patched, which a
+local update's `npm install` leaves in place, get them from npm's cache on the
+machine (the tarball by the integrity the install recorded, read off disk with no
+npm request), and failing both the patch says so and to
+reinstall `@cursor/sdk`. The tests (`test:cursor-child`, `test-cursor-sdk-resume.mjs`) find
+what they run the same way (`scripts/lib/cursor-sdk-sites.mjs`), so a
+release that only renames needs no edit anywhere.
+`scripts/test-cursor-sdk.ts` covers the projection, modes and wire; a live
+check is `node` against `packages/host/dist/harnesses/cursor/sdk/client.js` in a
+fixture-prefixed directory.
+
+Cursor's SDK sums a turn's `usage` over all its model calls and names no
+window, so how full the context is comes from the checkpoints instead. Each
+root the SDK saves (a `ConversationStateStructure`) carries `token_details`,
+the field Cursor desktop's own meter reads: `used_tokens` is the last model
+call's input and output together, `max_tokens` the model's window, and a
+breakdown by category sums to `used` (`parseRootContext`). The SDK saves a
+root after every model call and moves the run's `latestCheckpointRef`
+through `store.runs.update` before the run can end, so the child hooks that
+call and writes a `context` event per new reading, plus one as an agent
+opens from its latest root. Verified 2026-10-17 (SDK 1.0.31): a turn's
+distinct readings sum exactly to its `inputTokens + outputTokens`. That
+feeds the composer's meter and its itemized popover. Cursor summarizes on
+its server mid-turn and the SDK streams nothing about it: the only trace is
+a root whose `summary_archives` gains the window it replaced, still
+repeating the reading from before, and the SDK writes that root only after
+the step the summary preceded has run. The child marks it as that root
+lands (a `compaction` event citing the window, with the reading from before
+and the window's summary), and the meter waits with no fill. The run's next
+reading that differs from the one before is what the summary left: the call
+after it, input and output, in the meter's unit, as Codex's `tokensAfter` is
+its compacting call's `total_tokens` (Cursor's categories have no output to
+take apart). The decoder states the compaction again with `tokensAfter` under
+the same id, and the live engine completes any compaction marker that way
+for every harness: a restatement adds what it says to the marker it drew, the
+reducer replaces the marker in place, and a replay that adds nothing draws
+nothing. A summary after a run's last step is measured by the agent's next
+run, its first main root that reads otherwise, and never across a newer
+summary, which leaves it unmeasured: the decoder keeps it waiting across
+turns, and a reopened agent's child names it as `drawn` with what the roots
+since measured, so the new decoder completes the marker an earlier child
+drew. Such a completion is `completes` on the event update, and the shared
+reducer replaces that marker by its id in whichever turn it sits, or draws
+nothing when the blocks don't hold it (a reopened conversation shows it from
+the record). The saved reader finds the same roots by binary search over the
+run's rows in `store.db` (`cursorCompactionReadings`: insertion order is
+checkpoint order, and a subagent's roots are told apart by their system
+prompt), searching later runs the same way, and draws the marker already
+complete in the replay of the run that made the summary, after the step its
+first root ends on; the stream merge keeps the record's place
+(`SUMMARY_LANDS_LATE`). `index.db`'s `runs.usage_json` keeps each run's
+tokens, so Settings › Usage reads Cursor from its own index
+(`cursorUsageHistory`): Mako's state root and the stores other `@cursor/sdk`
+programs keep under `~/.cursor/projects/*/sdk-agent-store/`.
+`test-cursor-context.ts` covers the readings, the open, the decoder and the
+driver (`--live` a real turn, `--live-compaction` a real summary), and
+`packages/sessions/test/cursor-server-summary.mjs` the saved marker.
+
+Steering is a capability with a kind, not a command. `step` folds the message
+into the running turn at the agent's next step (Claude, Codex, Grok through
+`_x.ai/interject`, OpenCode, Devin); `interrupt` cancels the current step and
+continues with the message (Cursor). `hears` says when the agent hears one, as
+`npx tsx scripts/probe-steer-semantics.ts [<harness>...] [--cursor]` reads it on
+each real harness against the scripted model (Cursor on its own): a 15 s
+command steered 4 s in. Claude, OpenCode and Grok hear it once the command
+returns; Codex's command yields to the model at once and carries on; Devin
+hears it when its command hands back, which it does by itself after about 10 s;
+Cursor cuts the command short. A Stop ends the turn within 0.2 s on all six. Claude
+Code's Stop keeps its process (`keepStopped`): an `interrupt` that also drops
+what the CLI had queued (`cancel_queued`, where its `init` says
+`interrupt_cancel_queued_v1`) and a `stop_task` for each background task, so
+the next message, and the person's steer, which lands by stopping the turn,
+cost a message and not a relaunch (`bench:actions`: 16 ms where it was 300 or
+more). It closes the process, as it always did, where the CLI can't, doesn't
+answer within two seconds, or had a message queued behind the running command,
+which the CLI would otherwise let finish; `test-claude-stop.ts` holds each
+with fakes, `test-claude-stop-live.ts` on the real CLI against the scripted
+model, and `scripts/probe-claude-stop.ts` reads it on the real model. Enter steers a steerable running turn and
+Cmd/Ctrl+Enter queues; the `steerOnEnter` preference swaps them. Re-verify a
+provider's kind with a real multi-step tool task before changing it: a single
+long generation cannot distinguish step delivery from turn-end delivery.
+Each renderer and web document owns its workspace pool and git target, selected
+through async request context. Provider conversations remain shared. A preview
+must never change another window's cwd, file target, or active workspace tab.
+The rail opens with five fixed rows (`src/components/rail/rail-top.tsx`: New
+thread, Search, Inbox with its caution count, Pull requests with the open
+count, Automations with how many are on; a window that routes, the web desk,
+has no project of its own and shows the first three), then Pinned, then
+Threads by project. There is no view switch: Recent, a bounded chronological
+list, and Archived are choices in the Threads heading's filter menu, and the
+heading names the one showing and leads back. The phone's list
+(`src/web-client/list.tsx`) heads with the desk's own rows (`RailRow`: the
+Inbox, and New thread on a tablet, where a phone's New floats), then Needs you (each Fin
+asking as a row of its own, "Mobile polish ·" before its question), Working
+and Recent, and `/inbox` is its Inbox screen (`inbox-screen.tsx`, the same Fin
+asks answered through `answerFin`). Where a Thread runs and its project are said
+in one order on every screen, the device then the project ("build-box · mako"),
+from one function (`placeLine` in `src/web-client/threads.ts`): the list's row
+leaves the device out while the account has one. The rail and the list carry no lines:
+spacing and type part them. Never gate provider names or the rail on model discovery.
+Position in the rail never carries status. `stableThreadRanks` in
+`src/lib/thread-folders.ts` gives a busy thread its rank when it starts, keeps
+it while the thread is working, observed, or externally active, and settles it
+once when it finishes, so a file that changes on every token moves nothing.
+A folder's place is when you last worked there (`workedFolderRanks`): the
+newest of its Sessions' `promptedAt ?? createdAt`, counted before the fold
+hides any, so a prompt from any device or a Thread started lifts it and an
+agent's reply or a finished turn never does. The time is the owner's: each
+host reads its conversations' requests and steers (`personPromptedAt`, kept per
+journal in `prompted`) and says it on their rows from link version 14
+(`ReportedSession.promptedAt`), so every Mac window and the web order the same
+rows by the same function, and the order is the rows', whatever arrived first.
+A cloud Thread a Mac started takes its machine's word on it from the list
+(`CloudConversations`), and remembers it for its next start. A Mac's host
+doesn't keep the account's list between starts: other devices' rows arrive
+when it's read, a second or two after the window opens, and a folder last
+worked in from elsewhere rises then, once.
+`test-rail-order.ts` holds a Mac's window and the web to one order. Status
+is the row's mark (and, folded, the project's one attention dot), and a folder with a working,
+waiting, or unread thread stays visible past the folder page limit instead of
+climbing. An unread answer is a 7px sphere in the text colour
+(`.review-dot`: one static radial gradient between `--mark-highlight`,
+`--foreground` and `--mark-shade`, a spread-only hairline ring, no blur), the
+brightest mark a row carries, with no weight change to the title; it is not
+a hue, because ember, caution and negative already share that column. It
+animates in only when the answer is newer than the row's own paint, so a row
+scrolling back into view is still. A row's attention is an outcome you
+acknowledge by opening the thread, and that covers a failure exactly as it
+covers an unread answer: `threadStatus` reads `failed` from the attention
+record `syncThreadStatus` writes once on the transition (never from the live
+session's own status, which stays `failed` until the next prompt), a failure
+on the conversation you are watching is already seen, `markThreadReviewed`
+clears both kinds, and a session that failed before it had a store stands
+down through `failureSeen` on its presence. Ready batches clear an answered
+ask or a recovered failure but never an unread answer; a finished session
+keeps sending them (a reported mode, an acknowledged setting), and the mark
+once lasted one batch. A turn that ends while a renderer is disconnected is
+read from the reconnect summary as a replay. Archiving is a dismissal too:
+`acknowledgeThread` (`thread-lifecycle.ts`) resolves the target to its paths
+and live key, clears the row's mark and marks its notification subjects
+seen, so the pill and badge stop counting a thread you have put away. Before
+this, a session that failed once wore the red mark and its folder's "1
+failed" chip for as long as it existed, whatever you clicked or archived,
+and the pill kept the count after an archive. `test-stage-layout.ts` covers
+both marks, and `test-rail-order.ts` that no mark moves a folder. Rows never regroup by state: what needs you is
+the Inbox, one list across Threads and Fins read from the records the marks
+read, answered in place; Archived is reached from the filter glyph. While the pointer is inside the rail the order caught at
+entry holds, so a click cannot land on a row that moved, and rows that do
+move glide there through `use-row-flip.ts` (transform only; nothing on first
+fill, view changes, offscreen, or under reduced motion). Every folder shows
+the same number of lead rows; selecting a project never resizes one.
+`test-stage-layout.ts` covers the ranks and `test-rail-order.ts` the held
+folders.
+A row's controls (pin, stop, actions, detach) live in a pill that appears over
+the row's meta on hover or focus; an invisible control must never reserve
+width, because at the rail's default width that halves the title. Titles keep
+most of a row and folder chips shrink first; folder names keep room and the
+branch label shrinks first. The Agents filter lists only providers the desk
+names. A thread in a temporary directory is labelled `tmp`, never the random
+directory name. A row's full text on hover is the rail's own tip
+(`rail-tip.tsx`: one delegated listener reading `data-tip`, one portaled
+element, a 400 ms wait and instant handoff between rows), never a native
+`title`: since Electron 38 a `title` on macOS shows late, once, or not at all
+(electron/electron#49843, open at Electron 43), and the rail's nested rename
+hint changed the text under the pointer so the wait restarted mid-row.
+`data-tip-quiet` on the controls pill keeps the tip away from their labels.
+`test-rail-calm.ts` checks what a row's tip says (`threadRowTip`).
+
+Native session ownership is provider plus native session ID, not a catalog path.
+Account roots can expose one Claude session through multiple paths. Capture and
+reply must reuse that owner; external activity must never silently turn a reply
+into a handoff. `scripts/test-session-identity.ts` covers these aliases.
+
+`electron/entry.ts` separates desktop clients from the persistent Electron host.
+A private, user-owned socket identifies each data profile. Only the host takes the
+profile's single-instance lock. Clients own separate Chromium storage and workspace
+contexts. Workspace events are targeted; conversation events fan out. On reconnect,
+clients reload authoritative state and never resend uncertain commands automatically.
+Desktop RPC arguments must undergo JSON serialization before `RuntimeCallSchema`
+validation: channel schemas can retain explicitly undefined optional object fields.
+Keep positional undefined arguments tagged as `absent`; do not turn optional object
+properties into null or loosen the wire schema. `test-runtime-transport.ts` covers
+new-thread options, nested attachments/settings and invalid requests over a real
+socket. After building, `node scripts/test-shared-runtime.mjs --transport-only`
+checks both Electron client modes without starting a provider.
+`npm run test:provider-launch-options` exercises the production launch actions for
+all registered drivers and tests authentication refusal/cancellation. After building,
+`node scripts/test-provider-e2e.mjs --launch-only` initializes installed providers
+in disposable workspaces without prompts; it approves only the single advertised
+Devin browser sign-in method. Other authentication choices require user action.
+ACP session creation retries once only on `auth_required`, after explicit sign-in
+consent and successful provider-owned `authenticate` on the same connection.
+Never substitute CLI credentials or change the selected binary to bypass that gate.
+Interactive sign-in is cancellable and is not capped by the 20-second RPC deadline.
+Older installed binaries must finish their work before a one-time upgrade; do not
+merge their active journals or run a new host against an occupied profile.
+
+`test:shared-runtime` runs independent Electron client processes with a real Devin
+session, then verifies reload, all clients closed, offline completion, reopening,
+archive/restore synchronization, and sidebar Stop with a paused queue. It uses a
+private test profile and the actual Electron binary, not the npm CLI wrapper.
+`test:thread-lifecycle` covers idempotent archive receipts, stale Stop targets,
+unrelated runs, and targeted workspace events. Archive is a reversible host-owned
+filter, never native history deletion. Active archived threads remain visible until
+they finish; Restore and explicit queue Resume remain available.
+
+An interrupted request already represented in the transcript needs only a stopped
+marker on its exchange, and the marker says who stopped it. A request's
+`interruption` (`packages/host/src/contracts/live-conversations.ts`) carries a reason
+and the moment: `stopped` is the user's Stop; `host-quit` is written by
+`LiveConversations.stop()` for every turn still dispatching when the host
+closes for a quit, restart or install; `host-crashed` is what the next host
+writes when it finds a turn still dispatching in a journal no host is
+writing, and that request is `uncertain` because the provider may have
+finished it. The exchange footer reads "Interrupted when Mako quit" or
+"closed unexpectedly", and on the newest such turn while the session is idle
+offers Continue turn (`turnStops`, `continueTurn`), which sends one plain
+prompt through the ordinary send path; a user's Stop offers nothing. Delegate
+is retired: related work is a Session in the same Thread (a fork into a
+tab, or a switch into the Thread's worktree). A child it made reads as a
+fork of its parent (`live-journal.ts`), a parent's list of children goes at
+its next write, and the store's `delegation` Sessions become `fork` on open.
+`test-live-conversations.ts` covers the reasons, `test-live-controls.tsx` the
+footer and the recovery rows, and `test-conversation-transfers.ts` a journal
+Delegate wrote across a restart.
+
+Every Stop Mako sends a provider goes through `LiveConversations.stopProvider`,
+which writes `live Mako stops the provider's turn` to the host log with `why`:
+`person` (Stop), `handed-off`, `goal-budget`, or `not-saved` (a warning, with
+the error: the conversation couldn't be saved). Codex's engine adds `codex
+interrupt the turn` with the turn id Codex's own log names. A harness turn
+that ends interrupted with no such line was stopped by the harness itself.
+The turn a Stop ends reads as whose it was (`STOPPED_FOR`): only the
+person's settles as `stopped`; a handoff's as `handed-off`, a conversation
+Mako can't save as `not-saved`, and a goal at its token budget as
+`goal-budget`, which the footer says as quietly as a Stop, with the goal's
+mark, offering nothing, since going on would spend past the budget
+(`endedAsChosen`).
+A file an agent names that Mako can't read is an `unavailable` attachment
+(`LiveAssets`), never a failure to save, which would stop the turn: a Codex
+code cell's `view_image` names its image by a `file://` URL in the rollout
+(`codexLocalPath`), and reading that as a path once stopped Codex turns with
+nothing in the log (`makoStopsAreSaid`, the `cell-image` decode pair).
+
+Only a journal write that fails is a conversation Mako can't save
+(`JournalWriteError`, `storageFailed`). Its turn is stopped and settles as
+`not-saved`, Mako's own interruption with what failed as the request's error,
+however the driver reports the end and whoever presses Stop after; the
+transcript ends that turn on its failure row ("Mako couldn't save this
+conversation", the work stands, Continue turn), never the person's "Stopped".
+What isn't saved stays in memory and `saveAgain` tries the journal every
+`SAVE_AGAIN_MS` until a commit works, which tells every window: a stopped
+provider says nothing more, and space coming back is no event. Saving what an
+event observed (`keep`) carries on when the journal refuses it, so the fault
+doesn't cut a turn's settlement short (its reason, a goal's pause); a save that
+must land before Mako acts (a prompt sent, an answer given) is `flush`, which
+throws and is rolled back. Anything else is
+not a save: a copy into Mako's store that fails keeps the update as the agent
+gave it, which the journal saves, and an event Mako can't read or take in is a
+host-log warning (`an event from the provider couldn't be taken in`); neither
+stops the turn. A host stopping with a conversation it can't save logs it and
+saves the rest. SQLite rolls a full disk, an I/O error or a busy lock back on
+its own, so the journal rolls back only an open transaction (`isTransaction`).
+`unsavedTurnIsMakos`, `otherFailuresDontStop` and
+`unsavedConversationDoesntBlockStop` cover it.
+
+A journal keeps every interruption reason so a build before it still opens
+it: builds through `handed-off` parse `reason` against the seven they know and
+refuse the whole conversation for any other (a `ZodError` on open). So
+`reason` is always one of `SAVED_REASONS`, and a newer reason is saved as the
+one `OLDER_READING` names for it, with the exact one in `exactReason`, which
+older builds pass over and this build reads back (`requestRow`, `controlRow`,
+`readStoredReason`). A reason added later must name its older reading, or the
+contract doesn't compile; `not-saved` and `goal-budget` read as `stopped`,
+which is how every build before them recorded those stops. The window reads a reason it doesn't know
+(a newer host's, relayed from the cloud) as "Interrupted" (`turnStopLabel`).
+
+The fourth reason, `connection-lost`, is a turn the agent ended on its own
+dropped backend connection. It was found on `cursor-agent acp`, which ran
+its agent loop without the transport retries its TUI and SDK paths use, so
+the first `[canceled] http/2 stream closed with error code CANCEL (0x8)`
+from Cursor's backend (common a quarter-hour into a tool-heavy turn) was
+written into the transcript as `Error: RetriableError: …` and the turn
+still answered `end_turn`; Mako recorded that as a completed answer. Now
+the SDK driver settles the session `failed` with `lastStop:
+CONNECTION_LOST_STOP` when its run ends on an error the SDK codes as a
+dropped connection or words as one (`connectionLost`), and `LiveConversations` records
+that request as `interrupted` with reason `connection-lost` and
+`failure: "network"` rather than `failed`, because the turn's work is in
+place and the right offer is Continue turn, not Send again; the footer
+reads "The connection to Cursor dropped" and the Continue prompt says the
+previous turn ended before it finished (it names no cause: Mako sends the
+same words after a limit, a 5xx or a model that stopped answering, and
+the note before them says which). The ACP path has no provider-specific reading of a
+turn's final text any more: the hooks that lifted Cursor's error prose out
+of the transcript and re-asked `cursor-agent` for the option set its failed
+backend fetch had left empty went with the transport, and an ACP turn's
+verdict is its stop reason or its prompt error (`acp-turn-verdict.ts`).
+
+The SDK's own retry loop gives up in words, with no code: `Connection failed
+repeatedly` after its transport retries, each of which resent the action and
+re-ran its tools, and `Agent turn stopped after repeated resume attempts made
+no progress`. Both settle `failed` with `RETRIES_EXHAUSTED_STOP`, which the
+host never continues, except when the agent's turn had already ended. A
+resume re-runs the tool calls still in flight under the same call ids, so a
+cut while `task` subagents work starts each over: on 2026-10-31 (SDK 1.2.0)
+five 18-minute subagents restarted twice, 49 s and 34 s apart, before the
+no-progress error; the same subagent work ran 21 minutes uncut in a
+scratch check, so a long call alone doesn't cut the stream. A
+stream error after `turn-ended` makes the SDK resume inside the same run from
+an older checkpoint; each resume re-streams the closing and ends the turn
+again, and two that save nothing end the run with the no-progress error. The
+child reports `turnEnded` on the result when `turn-ended` came with no work
+begun after it (`turnEndedAfter`), and the driver finishes that turn
+(`resumesFailedAfterAnswer`). On 2026-10-02 (SDK 1.0.31) this showed as an
+answer, the same closing twice more, then "Turn failed"; T3 Code saw it with
+1.0.35 (pingdotgg/t3code#24226), and 1.0.40's retry loop is unchanged.
+
+A dropped turn is continued by the host itself, once. The turn's work is on
+the provider's side, so when the settled request is the newest one and
+nothing is queued behind it, `LiveConversations` stamps its interruption
+with `autoContinue: { at }` and, `AUTO_CONTINUE_DELAY_MS` (2 s) later, admits
+a request carrying `continueTurnPrompt("connection-lost")` under the
+interrupted turn's own `tuning`, marked `continues: { requestId, reason,
+auto: true }` (`packages/host/src/contracts/turn-continuation.ts` holds the prompt,
+the delay and `autoContinueCandidate`). One attempt per turn: a continuation
+that drops again is never a candidate, nor is a turn something already
+continues, so the second drop leaves the manual offer. The timer re-checks
+eligibility when it fires; the user's own prompt, Stop, `close`, a pending
+transfer, a rewind, an open permission and a host that is leaving all
+decline it and clear the stamp, and a journal reopened by the next host
+loses the stamp with the host that made the promise. The renderer reads the
+stamp: the footer says "continuing automatically" with the live mark and
+offers no button, presence and the rail keep the row working, and no
+`failed` outcome is announced or marked for a drop Mako is about to pick up.
+A continuation never reads as a new turn. Its words are Mako's, whether Mako
+sent them or the person pressed Continue turn, so they are never the
+person's bubble, and the turn reads as one run: `toExchanges` puts a
+continuation into the exchange it continues (in the lead exchange when that
+turn is on an earlier page), where it draws nothing. The fold times the
+turn's work without the wait before it went on. How the turn ended is its
+newest part's (`turnRequest`), so the stop it went on from leaves no footer,
+and the provider's own stop marker at that seam is dropped
+(`notesBesideContinuations`). Each part keeps its changes row. The words
+alone mark a continuation, the same live and saved: a store keeps only the
+words, so `continueTurnPrompt(reason, sender)` ends with a sentence naming
+who sent it, and `savedContinuation` reads both back whole; words from
+before that sentence existed name no one. The facts stay one switch away:
+with Settings › Maintenance' originals on, the seam is a quiet line saying
+why and who ("Mako restarted Claude Code and continued the turn"), opening
+onto the exact words, with their Original. A step a lost machine undid
+changed the person's files, so that seam always says so ("The last step was
+interrupted; Claude Code picked it up again"). Wherever a list names a
+request by its words (Changes' turns, a failure's notice, the queue), a
+continuation is named by the turn it continued (`turnWords`), and the
+composer's recall leaves it out. `test-live-conversations.ts`
+(`autoContinuedTurn`), `test-prompt-delivery.tsx`, `test-live-controls.tsx`,
+`test-transcript-events.tsx` and `test-notifications.ts` cover the send, the
+bound, the declines, the journal, the one turn and the quiet.
+
+A turn whose provider process dies is continued the same way, for every
+harness. Between 2026-09-26 and 09-28 the Cursor SDK child died mid-turn eight
+times on SDK rejections nobody awaited (`ConnectError`, `AbortError`, `spawn
+ENOENT`). Each turn was recorded `failed` and sat there until the user sent
+again, once for seven hours, while auto-continue never fired: it required a
+live driver and only knew Cursor's own dropped-connection stop.
+`continuableInterruption` in `live-settlement.ts` now decides from the
+delivery receipt. A request the provider `accepted` that ends with the
+session `disconnected` is `interrupted` with reason `provider-exited`. One
+that fails with a `network` failure kind while connected is
+`connection-lost`. Without a receipt the outcome is unknown and stays
+`failed`, the user's call. With no driver, the continuation reopens the native
+session through `LiveTransfers`' reconnect, the path a user's send takes, and
+the transfer carries `continues` beside its actor so the new request is Mako's.
+Only a turn that ended in the transition being handled is considered, and
+only when nobody meant to end it. `stopRequest` marks the request
+(`Resident.stopping`) and `closeResident` sets `closing`, so a turn the user
+stopped or closed settles `stopped` however its driver reported the end:
+Cursor closes the SDK child when a cancel is not acknowledged, which reads
+exactly like a crash, and Claude's interrupt can settle as a failed result
+first. A session that reports itself `closed` is never continuable, and
+`scheduleAutoContinue` takes the id of the request that just settled, so a
+continuation the user declined is not revived by a later provider-started
+turn or compaction ending. Codex and Claude retry dropped streams inside a
+turn without ending it; only their turn-end signals (`turn/completed`, the
+SDK `result`) settle, so a retry never triggers a continuation.
+
+One delivery queue. Every message into a conversation is an entry in its
+journal's request queue (`LiveRequest`), sent by `LiveDispatch` alone; the
+rules every change to it keeps, a provider switch's included, are in
+`docs/delivery-queue.md`, and `test:switch-interleavings` holds generated
+schedules of switches, Stops, edits and crashes to them after every step.
+Step one: why a held message waits has one reading (`holdOf`, in
+`contracts/request-hold.ts`): `edit` (the person paused it to edit it),
+`sign-in`, `retry`, `until` (a usage limit's timed resume) or `paused`, by
+the person's Stop (or an Apex's of its Fin, `LiveRequest.pause`) or by Mako
+(its exit, a crash, a lost steer). What goes next has one rule
+(`nextInLine`, behind `nextQueued`): an edit, a sign-out's pause, a message
+about to go again or one Mako paused keeps its place and holds what's behind
+it, since nobody chose to put it off; a timed resume or what a Stop paused
+lets later messages go, so after a Stop a new message goes while what the
+Stop paused waits for Resume, as its row says. (`test:send-race` holds a
+restart's pause to the order messages came in.) A new message makes a message
+about to go again due now, so it goes first. Every release goes through
+`released`, and every held message's time through one timer, armed for the
+soonest by each commit that gives one a time (`LiveConversations.armWakes`),
+which replaced the 15 s held-wakes poll. The queue's order is the journal's:
+once a request moves from where it came (an interrupt, a Fin's resume), the
+journal keeps the order (`request_order`), so a restart or a crash reads it
+back as it was (`test:request-holds`, with a host killed by SIGKILL).
+
+A message its harness can't take for now waits and goes again by itself,
+never as a failure (`packages/host/src/contracts/delivery-retry.ts`). On
+2026-11-04 an Apex woken for its Fin's report showed "Could not reopen this
+session" twice: once on Cursor's "Server at capacity", once because the
+session was still open in the process Mako had just put to sleep. Neither
+needed the person. A start or a wake that fails for a cause that clears by
+itself (`retryCause`: the harness at capacity or rate-limited, its service
+failing, the network, a stalled start, or the session open in another
+process, `SessionBusyError` or another host's `SessionHeldError`) holds
+each queued message with `LiveRequest.retry` instead of failing it, and
+leaves the session asleep rather than failed (`LiveAccounts.failedStart`,
+`retriesBegun`). A prompt the harness refuses unsent for such a cause does
+the same (`LiveDispatch`). A turn it fails partway for one, having run it, is
+continued as a dropped connection's is, by a continuation held first in line
+(`LiveAutoContinue.continueFailed`); the failed turn carries the same
+`retry`, so its row reads "Continues by itself at …" with nothing to press,
+and a new message supersedes the continuation. The held-wakes job sends each
+again when its time comes (`wakeDue`), across restarts, as it does a usage
+limit's timed resume; a Resume sends it now. A session Mako's exit closed
+reopens for it, while the person's own close stops it waiting. The waits grow
+from ten seconds to ten minutes and repeat (`RETRY_STEPS_MS`); a wake whose
+ownership check only ran out of time found nothing against the session, so
+it is asked again after a second and a half, three times, before those steps
+(`QUICK_RETRY_MS`, `ResumeVerdict.soon`), while a session open elsewhere or
+an inventory that can't be completed waits the steps from the first. Every
+cause ends (`GIVE_UP_MS`): a rate limit after six hours, so a usage limit's
+window is waited out, the service, the network or a stalled start after an
+hour, a session open elsewhere after half an hour, each then failing with its
+card. A cause the person must fix anywhere in the words is never waited out,
+whatever transient words wrap it (`permanentFailure`: "API error: 400 Bad
+Request: unknown model …"). A turn continued by itself leaves its session
+ready, so what the person queued behind it goes in the order they sent it.
+A first start that fails so, with no session yet to resume (a Fin's brief),
+holds its message the same way, and its release starts the conversation
+again (`LiveLaunches.relaunch`); a transfer that does (a message to a
+session with nothing to wake, a reconnect) stays queued with its own
+`retry`, gated until its time (`LiveTransfers.start`, `transferDue`).
+Signed out still pauses for Sign in, and anything else fails at once with its
+card.
+The queue row says when it goes and why (`retryWords`). This holds for the
+person's messages, an Apex's wakes and a Fin's messages alike, on every
+harness (`test:delivery-retry`).
+
+Drivers owe the receipt early, the death in one update, and the native
+path a new session resumes from. Each declares that in `turnRecovery`
+(`ProviderLiveDriver`), with the tests that kill its process mid-turn;
+`validateLiveDriver` refuses a driver that leaves it out, and
+`test-turn-recovery-contract.ts` loads the real provider modules and checks
+each named test exists and has an npm script. A driver that cannot resume
+declares `manual` with the reason. ACP answers `session/prompt` only at turn
+end, so the agent's first output for the turn is its receipt. A prompt that
+fails because the connection closed is left to the process exit, which kills
+a process that closed its pipes without exiting. OpenCode's exit handler
+fails the turn and disconnects in one patch. Claude's hooks report a fresh
+session's transcript only when its first turn ends, so a death before that
+finds the file by session id under the account's `CLAUDE_CONFIG_DIR`
+(`ClaudeTranscript.locate`); without it the reconnect refused with "native
+session source has not been located". A resume looks first where the file
+is already known to be, one stat each: the path its binding saved, then the
+folder Claude names after the working folder, and only then every project
+folder at once. A resumable ACP source declares
+`locateSession` (`acpLiveDriver` refuses one without it), and the transport
+reports the located source on the ready update and again on the exit update,
+since a new session is not on disk when it opens: Grok searches
+`~/.grok/sessions/*/<id>/updates.jsonl`, trying the URL-encoded launch
+directory first because a macOS temporary directory may be spelled under
+`/private`; Devin names `sessions.db#<id>` once the row exists. Before this,
+Grok and Devin got the path only from the thread catalog, which the live test
+host does not run, and Grok's killed first turn was left to the user.
+`test-live-conversations.ts` (`providerExitContinued`, including Stop, close
+and declined cases), `test-claude-sdk.ts`, `test-acp-provider-turn.mjs` and
+`test-opencode-live.ts` cover them without a model, and
+`test-turn-recovery-contract.ts` covers both locators. `npm run
+test:turn-recovery-live -- codex claude cursor grok devin` drives the real host
+with the real CLI and sign-in: it kills the provider process Mako spawned while
+the agent runs a shell command, and requires the reopened session to finish
+the turn with one continuation and send nothing more.
+
+A failed turn carries a `failure` kind decided once on the host
+(`packages/host/src/contracts/provider-failure.ts`, no imports, shared with the
+renderer): `transcript-rejected` (the model API refused the session's saved
+history, OpenCode's null `encrypted_content` reasoning replay), `context-exhausted`,
+`auth`, `rate-limited`, `provider-unavailable`, `network`, `resume-failed`,
+`session-lost`, `rejected-input`, `unknown`. Rule order matters: specific faults precede the
+HTTP families they could also trip. The renderer never pattern-matches error
+text; it describes the kind with the provider's name, keeps the provider's
+own text readable beneath, and offers Send again only when the kind is
+retriable, so a rejected transcript says to start a new thread instead of
+inviting a round trip that cannot work. A failed transfer carries the same
+kind, and a start that fails for no classifiable reason while reopening a
+session is `resume-failed`. A harness that says it has no such session
+(agy's and Grok's "Session not found", Claude's "No conversation found") is
+`session-lost`, which older builds read as `resume-failed`: nothing reopens
+it, so its binding is marked `lost` and the queue goes on in a new session of
+the same harness handed the whole conversation, at a wake or reconnect, and a
+turn that fails so mid-turn goes on once by itself through "Continue with
+history", as a rejected transcript can (Claude's invalid thinking signature is
+one). The banner for a failed thread uses the same
+description. `test-provider-failure.ts` covers the texts, priority,
+retriability and start failures. A failure the person fixes on a page of the
+provider's carries that page (`failureLink`, which the host checks before it
+keeps it: Antigravity's 403 `VALIDATION_REQUIRED` names Google's verification
+page), and the failure row's first button opens it, then Send again.
+
+An ACP source whose agent ends a prompt `end_turn` however its turn ended
+reads its own store as the turn ends (`ProviderAcpSource.watchTurn`): a
+failure kept there fails the turn as itself; a request that failed partway
+(agy's 404 after its model had answered, a stream cut mid-reply) is carried
+on in the same session with `TURN_RESUME_PROMPT`, once a turn, drawn as a
+quiet line; a process that can't go on (a sign-in token gone stale in it, a
+prompt it ran without its model, `agentGone`'s "Agent connection was lost")
+is ended, and its exit reads as a dropped connection that continues the turn
+once from the saved session. A sign-out the agent's own log confirms fails as
+`auth` instead, whose card offers Sign in, and so does the same 401 in the
+first turn of the process Mako started for it (`AcpTurnWatchInput.restarted`):
+the cause goes with the native session to its next launch, whose first turn
+gets no second restart. What the agent said as its reply of the failure (agy's
+"⚠ agent executor error") waits for that decision (`Live.heldFailures`): a turn
+Mako carries on never shows "Turn failed", only the quiet line or the
+continuation. An agent that signs in as the account it's launched on
+(`accountSignIn`: agy) and answers `auth_required` as its session opens has
+that account signed out, so the start fails as `auth`, whose card offers Sign
+in, never asking which of the agent's own methods to use. The driver says its
+session closed as it ends that process, before the start rejects; while the
+start is still waited on (`Resident.starting`) the conversation keeps its
+status, so it goes from starting to failed and never says "closed" with no
+error between (a window drops its notices on closed; the Linux proof read it
+as the outcome, 8 of 11 main runs on 2026-12-06). Where its log says
+it only couldn't reach Google to check (a refresh that timed out, t3code
+#41406) the start fails as `network`, and goes again by itself. A launch whose
+account stops working in a process that runs on (`AcpLaunch.lifetime`: agy on
+Agent Platform stops reaching its model an hour in, t3code #48319) tells the
+driver when to let it go (`renewBy`), from 45 minutes, and hibernation does so
+between turns, the next message waking a new process; a turn still running at
+55 minutes is carried on in a new process as a restart's is. Stall recovery reads the same
+store first: a reply that had finished ends the turn completed, a failure
+kept there ends it as that failure; and `AcpStallWatch` doesn't count time
+the Mac slept as silence. A steer sent while the agent waits on an approval
+or a question is refused, so it waits in the queue for the turn's end. An
+agent that runs its slash commands wherever a prompt names them
+(`commandsAnywhere`: agy ran a quoted `/goal` and looped on it) is sent each
+one past the prompt's first word with a word joiner after its slash, inert,
+and its store reads it back as written.
+`test-antigravity-failures.ts`, `test-acp-stall.ts` and `test-acp-turn-recovery.ts` cover them.
+
+Every `ChatMessage` projected from a native store carries a `MessageAnchor`
+(`packages/host/src/contracts/message-anchor.ts`): the entry's index plus the
+provider's own id and timestamp when the store records them. A fork and
+a transcript name the answer by its anchor, and `resolveAnchor` finds
+it in a page by id, else by timestamp and kind (nearest the remembered index
+when two share a second), else by position while the same kind still sits
+there; a store that moved since the transcript was read therefore forks at
+the chosen answer, and only an answer that is gone is refused, by name. A
+native fork point without an anchor still refuses a moved store as before.
+`reconcile.ts` compares anchors too, so a message keeps its identity when a
+page loads earlier entries in front of it. `test-message-anchor.ts` covers
+the resolution rules and the host fork against a moved store.
+
+Recovery details retain failed, uncertain, and otherwise
+unrepresented input without repeating it in a permanent panel. An auxiliary ACP
+steering cancellation cannot override a successful turn; explicit Stop remains distinct.
+The main activity indicator uses the tuned 64px thinking-orbs states. Running
+project headers and rows use the separately tuned 20px preset; terminal states
+remain static. Motion must stop offscreen, in an unattended window and under reduced motion. Keyboard jump
+hints cover the provider glyph, never the status indicator.
+
+Devin supports ACP session/load. Its native locator is a SQLite row, not a file;
+its resume policy validates native identity and session locks, and uses the native
+main-chain revision for checkpoints. Legacy records without a checkpoint may
+load the existing unlocked native session. Same-provider reconnect preserves the
+observed model and mode and never replays the saved transcript into itself.
+A failed resume must not silently create a replacement native session.
+`test:session-flows` restarts the host under every installed harness and checks the
+native session, its context and its mode are kept. `test-devin-resume.ts` checks
+native revisions, lock handling and records without a checkpoint.
+
+New checkpoint payloads use private Git packs, not the user's object
+database. A pack holds what the checkpoint adds to the commit checked out (the
+turn's new and changed files, staged blobs), never that commit's own tree: a
+rewind is refused once HEAD moves, so every restore finds those objects in the
+repository, and a 50,000-file checkout's checkpoint keeps kilobytes, not the
+whole tree. Captures must not add objects or refs to that database. Restore
+imports the selected pack before publishing the saved index, so later checkpoint
+expiration cannot strand staged blobs. Legacy repository-backed checkpoints remain
+readable; their refs are removed only after ownership checks and a Git compare-and-swap.
+Never run Git GC against a user's repository to enforce Mako's storage policy.
+
+A turn's capture reserves the checkout's real index (`index.lock`) only while it
+copies the index file (`WorkspaceSnapshots.take`); every Git command of the capture
+reads that copy, so the agent's own `git add` or `git commit` never meets Mako's
+lock. Only a rewind holds it throughout. What a capture needs of the checkout it
+reads once: HEAD from Git's files (`headFromFiles`), one listing of the copied
+index, and the answers that only configuration changes (`CheckoutFacts`), kept
+per checkout until a config file's stamp differs. `test-checkpoint-reuse.ts`
+holds the process counts and `test-checkpoint-order.ts` the lock's span.
+
+A turn's checkpoint follows on from the repository's last one when FSEvents'
+history says what changed since (`WorkspaceSnapshots.sinceLast`): only those
+paths are read, and the agent goes before the checkpoint is saved. History only
+avoids a whole capture, so a mark or read slower than `CHECKPOINT_HISTORY_MS` is
+bypassed. Checkpoints read it in a child of their own
+(`Workspaces.checkpointHistory`) that stays up between turns: in the child the
+journal's footprints and the apps' probes share, a read holds parcel's FSEvents
+lock for seconds when its mark is hours back, and a turn's mark waited behind
+it, and a child started for the turn's mark took longer than the wait (60 to
+90 ms on an idle Mac, seconds on a loaded one, against 1 ms from a child that's
+up). It stays 15 minutes after its last ask while a turn may come soon, a
+client subscribed or agents at work (`WorkspacesDeps.turnsNear`), and goes
+after 30 s as the other children do once neither holds: it is 25 MB, a mark is
+FSEvents' own position, and a child gone loses none. Each watcher child is
+started with what it's for as its argument (`watch`, `probes`, `history`,
+`checkpoints`, `delivery`), so a process listing says which still runs. Turns
+asking while a read is under way go as one read after it, from the oldest of
+their marks (`changedSince`), so a wave of turns across worktrees doesn't queue
+read by read. A capture's Git reads go ahead of the host's other reads until its
+checkpoint holds the workspace (`RunOptions.urgent`). `bench-checkpoint-load.ts`
+measures how long turns wait at the scale of several worktrees and a project
+folder under load.
+
+Where the system keeps no journal of file changes (Linux, so every cloud
+machine, and Windows), the history is what the host's live watches heard
+(`LiveHistory`, `workspaces/live-history.ts`): a repository a checkpoint is
+taken of is watched from then on, through the watcher child, its Git-ignored
+folders and `.git` left out. Before it, every turn there read the whole
+tree; on a woken machine, a cold page cache's read of Mako's 6,738 files held
+the turn 4.7 s before its model was asked (42 ms warm). A root reads as lost,
+and its turn captures whole, unless its watch was live at the mark and
+nothing since could have dropped an event: a drop, a silence, a restart, more
+than 4,096 paths, or a delivery of `BURST_EVENTS` or more to any watch in the
+child, since parcel's inotify backend drops a kernel queue overflow (16,384
+events) unsaid and the queue is the child's. A burst on the root itself also
+watches it again with its ignored folders read afresh (an install). A read
+writes two sentinels into a scratch folder the same child watches and waits
+to hear each, so it holds everything before it. `test-live-file-history.ts`
+covers it, through inotify on Linux CI.
+
+Retained checkpoint payloads are limited to 1 GiB per profile/workspace, with a
+512 MiB per-capture limit, a 30-day/1,000-record retention target, and at most 64
+removals per pass. This payload budget excludes the SQLite catalog, provider-native
+history, and bounded temporary capture files. Active baselines, persisted 30-minute
+preview leases, and unfinished restore inputs/backups are protected. If they fill
+the budget, refuse a new retained capture rather than delete recovery data.
+Rewind reuses the preview as its durable backup; current-state and compensation
+captures are temporary and cleaned up, including after a process crash. Only an
+unfinished capture with a dead owner may be reclaimed without a catalog row;
+completed or live uncatalogued payloads remain protected and count against admission.
+Completed restore receipts remain valid after their checkpoint expires.
+`npm run test:workspace-snapshots` checks these rules in disposable repositories.
+`npm run benchmark:snapshots` records capture/preview/restore timings and retained
+bytes for 100-, 5,000-, 20,000- and 50,000-file fixtures.
+
+A checkpoint takes what Git can read cheaply, not only plain repositories. The
+working index is a copy of the person's, so Git rereads only files whose stat
+changed; a sparse checkout's skipped entries stay off disk (`add --sparse`), and
+a file flagged skip-worktree or assume-unchanged that is on disk is unflagged in
+that copy alone, so its edits are captured and the person's flags survive a
+rewind. A restore starts from the current state's own working index, so Git
+rewrites only the files that differ. A project folder of several repositories,
+and a repository's checked-out submodules, are captured one repository at a time
+under one group checkpoint; their rewind restores each repository as its own
+durable operation naming the whole, puts back those already restored when one
+fails, and forks once at the end. An untracked repository inside a checkout is
+its own, left out. Turns sharing a workspace (Threads in one main checkout) both
+get checkpoints, each naming the other (`shared`), and the rewind preview lists
+each changed file's writers from the attribution journal; restoring still waits
+until no turn runs there. What still refuses (no Git at all, merge conflicts,
+more than 250,000 files, a turn's new files past 256 MB) says why where Rewind is
+offered.
+
+`npm run test:packaged-lifecycle -- /path/to/Mako.app --renderer-only` checks
+packaged launch and draft reload without starting a provider. Provider lifecycle
+checks still require valid provider authentication. Until a workspace or existing
+conversation supplies a draft target, the composer is inert and read-only; otherwise
+startup input is saved under `project:/` and disappears when workspace metadata arrives.
+The test waits for the editable composer and verifies trusted input delivery before
+reloading. `MAKO_PACKAGE_SOAK_MS=600000` runs a ten-minute reload workload. The sampler
+records whole-tree RSS and per-process physical footprint, with 4 GiB stop limits
+and a 10% system-memory-free floor. It checks steady-state footprint growth after
+warmup. macOS's setuid-root `ps` can deny physical readings; the approved unprivileged
+mode records that coverage gap explicitly, never as a successful zero-byte reading.
+Other measurement failures still fail the check. The native sampler is test tooling,
+compiled with the installed Command Line Tools, not an application dependency.
+
+Send must not await display-only discovery. Native defaults need no catalogue;
+a provider's `nativeModelIds` capability permits unchanged model-only selections.
+Option-bearing settings still require the provider's launch catalogue, and legacy
+preferences still need their authoritative option-name migration. Full default
+probes run behind that catalogue without mutating it. Account and real workspace
+paths key the caches. Discovery keeps at most four CLI processes, with no more than
+three background jobs so launch validation retains capacity. A failed launch
+catalogue must reject an explicit model selection with its actual discovery
+error; never forward an unresolved family ID and its options to ACP. Failed
+provider startup disconnects its resident and ignores late transport events.
+A display discovery that fails after the account has listed its models once
+(Cursor's model listing once timed out under load) answers with the last
+discovered profile and a `configurationError` naming the failure, never
+`available: false`; the failure is held `FAILED_DISCOVERY_TTL_MS` (5 s), not the
+30 s display TTL, is never persisted, and the renderer asks again on a
+10 s–2 min backoff (`discoveryRetry` in `src/state/providers.ts`) instead of
+waiting for a window focus. A finished thread whose store records no model
+(a `cursor-agent` store never does; the SDK's `index.db` does) resolves to
+the provider's default with source `provider`, because that is what a
+continuation runs under until the session reports. `test-send-discovery.ts`, `test-profile-refresh.ts` and
+`test-composer-settings.ts` cover these.
+A starting conversation has no session settings; the composer resolves it
+through the target the send used, so the model control never reads
+"unavailable" while a provider starts. Only a failed profile is unavailable;
+a session that has not reported its model yet is loading.
+`test-composer-settings.ts` covers this.
+A provider login is verified by a fresh `auth status` and model discovery,
+not by the browser or login command's success message. Never borrow IDE
+credentials or switch binaries to evade an authentication boundary.
+
+The runtime behind a provider is one declaration on its module
+(`host.updateSources.register`, `ProviderUpdateSource`): how to resolve the
+binary, the npm package that publishes it, its Homebrew formula or cask, its
+own updater with the install root that updater owns, and the path fragments
+that mean another app owns the copy. `packages/host/src/harnesses/runtime-updates.ts` does the
+rest for every provider alike and no provider spawns `npm` or reads a
+version itself. The host reads every runtime five seconds after it starts,
+when a window asks and the reading is over ten minutes old, hourly for the
+public version, and after an update; each reading is pushed to every window
+as `runtime-updates` and kept in `~/.mako/runtime-updates.json` so the next
+host paints the last reading before its own lands. The same file keeps what
+a harness remembers of its installations (`ProviderUpdateSource.remembered`):
+Codex's answer to which installation reads the person's configuration, by
+each binary's and the configuration's size and change time
+(`CodexExecutables`), so a start runs `codex features list` once per binary
+and not on every start. A window that asks for a
+refresh (`mako:harness-updates` with `true`) gets the reading taken after
+its ask, so a refresh right after an update or a terminal's install never
+answers the old version. Settings > Agents
+therefore shows versions the moment it opens, and opening the model picker
+reads no version. Before this the card was one IPC that spawned five CLIs and
+ran `npm view` for each on every open of Settings, read "No runtimes found"
+for the second that took, and stalled ten seconds offline.
+
+The installed reading is keyed by the binary's mtime and size (Omnigent's
+rule for its Codex catalog): a re-read spawns nothing until the file moves,
+and when it moves — Mako's update or the user's `npm i -g` in a terminal —
+`onRuntimeChanged` fires and `HarnessProfiles.refresh` reads that provider's
+model list again, once, in the folder it was last read in, and every folder
+of the account hears the new list, so an updated Codex lists its new models
+without a restart (it once served the old CLI's list for the rest of the
+host's life).
+
+A harness's model list is the account's and is read rarely
+(`HarnessProfiles`, `harness-profiles.ts`). Every read answers from what is
+held: memory, then `provider-profiles.json`, then the account's list in a
+folder it was never discovered in (with Mako's defaults; a folder's own
+`settings` and `configuredModel` are never another folder's), then a pending
+placeholder. A discovery runs only when nothing is held for the account,
+when the list is older than six hours (`DISPLAY_TTL_MS`, behind the answer),
+when the person opens the model picker (`mako:harness-tuning` with `force`,
+at most once a minute per folder), when a send's options were refused by the
+held catalogue (behind the refusal), and when the runtime, the account or a
+connection changed. A window's start (`mako:harness-profiles`) and the
+telemetry heartbeat read `snapshots()`, which never discovers, and a send or
+a Fin's start never waits while what it launches on is held. A harness
+whose profile says what the folder itself configures (`folder` on its
+loader: Codex's `configuredModel`, OpenCode's default, Claude Code's
+settings where Mako's default isn't listed) is the exception in a folder
+never discovered: a send there takes the folder's fields from the loader's
+own parse where it has one (none of the six does), else from a folder of
+the same repository and account whose project configuration files are the
+same bytes (`sameProjectConfiguration`, reading its own behind the send),
+else it waits for that folder's discovery, so a project never launches on
+a model it didn't choose. All six CLIs once ran at
+every window's start, every five minutes and on every focus, and a Claude
+Code process ran for each Fin. A discovery nobody waits for starts once the
+foreground is free, one per account at a time, and a failed one is held 5 s,
+doubling to ten minutes; the window's own retry reads without forcing.
+Claude Code's answers about each model (`set_model`, `get_settings`) are
+kept per binary and account (`runtimeStamp`, `ProfileLoadContext.kept`), so
+a discovery is `list_models` and the default model's settings. The file
+keeps one entry per account and a line per folder, is written only when
+something changed (or to confirm a list once an hour), and is read again and
+merged before each write, since every host of the user shares it. The picker
+draws "Checking…" only for a harness with no models to show
+(`profileUnread`). `scripts/test-send-discovery.ts`,
+`test-provider-reads.ts`, `test-providers.ts` and
+`test-claude-discovery.ts` hold this. The public version is
+`registry.npmjs.org/<pkg>/latest` with a four-second deadline and a bounded
+body, held an hour, a failure ten minutes; it never blocks the installed
+reading and leaves it standing with `latestError` beside it. Versions are
+ordered by `compareVersions` in `@mako/sessions/runtime-version` (re-exported
+by `contracts/runtime-version.ts`), the same function in the host, the
+window and the record store's restore gate, so `0.154.0-alpha.6.2` is behind `0.154.0`
+everywhere. The channel is read off the binary's real path in evidence
+order — another app's registry, an app bundle, the CLI's own install root,
+bun, pnpm, npm, Homebrew, else `manual` — and the plan follows: `npm install
+-g --prefix <prefix> --allow-scripts=<pkg> <pkg>@latest` (npm 12 blocks
+install scripts and still exits 0, leaving Claude's native binary a stub),
+`bun add -g`, `pnpm add -g`, `<prefix>/bin/brew upgrade [--cask]` only for a
+declared formula, or the resolved binary's own `update`. An update goes where
+the binary Mako runs lives: npm's prefix is read off the package's real path
+(`<prefix>/lib/node_modules/<pkg>`) and passed explicitly, with that prefix's
+`npm` and `node` first on PATH, because npm's own config can name another
+tree (an `.npmrc` with `prefix=/opt/homebrew` under nvm's node put a second
+Codex there and left the one Mako runs as it was); a project's own
+`node_modules` gets no update at all. The update has worked only when the
+binary Mako runs reports the version the plan installs; short of that the
+receipt fails with both named ("npm installed Codex 0.164.0 into …, but
+Mako runs …/codex, still 0.159.3"). The plan run is the one the reading
+offers: a click doesn't ask the registry again inside its hour, so a slow
+registry can't take back the update a person was just shown, and a reading
+already at the target answers `unchanged`. Updates run one per channel at a
+time and one per provider, under a five-minute deadline, and the receipt
+names `from`, `to` and the updater's last words on failure; the row reads
+"Updating…" in every window meanwhile and a runtime with no plan is refused
+with why, by name. `scripts/test-runtime-updates.ts` covers the ladder, the
+signature cache, the registry TTL, persistence, the locks, the receipts and
+the row's words (`src/lib/runtime-updates.ts`);
+`scripts/test-harness-update-paths.ts` runs a real npm against a scratch
+prefix, home and registry with a misleading `.npmrc`, and holds every
+harness's offer to the update it runs on every kind of install.
+
+Each harness declares its versions once (`<harness>/versions.ts`, shape in
+`packages/host/src/contracts/harness-versions.ts`): `oldest`, the oldest
+build whose protocol Mako's client speaks, set only where the sealed session
+flows passed against that build (Codex 0.146.0, Grok 1.0.25, OpenCode 2.0.0
+through `opencode/legacy-api.ts`; Devin, Claude Code and Cursor have none); `tested`, the
+newest the flows passed on, which the vocabulary, native-tools, decoder and
+concepts records are held to (`test-harness-definitions.ts`); and feature
+floors, none declared yet. Mako's installs and its Update go to `tested` and
+never move anyone down. A newer build runs with nothing shown but a faint
+"Newer than Mako has tested" in its Settings row, because people who update
+the day a release comes out must not be nagged; an unreadable version blocks
+nothing. Below `oldest` is the one blocking case: a line above the composer
+when that harness is picked, with Update (`runtime-version-notice.tsx`), and
+the launch is refused with the same words (`runtime-floor.ts`). A version
+change at or above `oldest` keeps a resumed session's execution context
+compatible. Cloud images install exactly `tested` with the vendors'
+auto-updaters off; a person's own machine keeps its own. The daily job
+(`scripts/bump-harness-versions.ts`, `.github/workflows/harness-versions.yml`)
+proposes the next `tested`.
+
+A missing CLI installs from its Settings row. `install` is required on every
+`ProviderUpdateSource`, most preferred first: the vendor's documented
+`scriptInstall(url)` (`curl -fsSL <url> | bash` under pipefail) or
+`npmInstall(pkg)`, and empty only when sessions need no local CLI (Claude
+runs the build the Agent SDK ships). A reading with no binary offers the first
+plan whose command exists here, and the row shows that exact command before
+the Install button runs it. `RuntimeUpdates.install` shares the update's
+runner, channel locks and deadline, then reads the runtime again; the binary
+where `binary` looks, reporting a version `supportsVersion` accepts, decides
+the outcome, not the installer's exit code, because Devin's installer ends in
+the interactive `devin setup` and fails without a terminal after the CLI is in
+place. So every plan must land where `binary` resolves: OpenCode installs
+through npm because `opencode.ai/install` takes the main repository's latest
+release, which is v1. Detection resolves each CLI the way the vendor installs
+it, not through one other app: Devin checks `DEVIN_CLI_PATH`, the shared
+resolver (PATH, `~/.local/bin`), `Devin.app`'s bundled CLI, then Zed's
+registry. Each installer was proven against a scratch `HOME`.
+
+`test:message-queue` covers these boundaries with held discovery promises and real
+fixture subprocesses. ACP and app-server startup must consume the host-provided
+MCP snapshot, including its local-control readiness gate. `test:host-shutdown`
+checks that no provider process starts before that gate. `test:mcp` verifies provider
+discovery and managed diagnostics overlap without omitting either result.
+
+`MAKO_STARTUP_TRACE=1 MAKO_STARTUP_BUDGET_MS=5000 npm run test:packaged-lifecycle --
+/path/to/Mako.app claude --ui-start --warm` checks the real composer, warm startup,
+and full host restart/recall. `--model=<native-id>` checks a cold explicit model.
+`npm run test:packaged-startup -- /path/to/Mako.app` separately exercises the
+normal packaged desktop client cold-starting its own shared host, then client
+Quit/reopen and draft persistence. Every macOS package runs this check before
+being reported ready. Never use `app.getAppPath()` as a subprocess cwd: packaged
+apps return an `app.asar` file, not an OS directory. Preserve the real process cwd.
+
+The lifecycle test always uses a temporary `MAKO_DATA_ROOT`, with the packaged
+desktop starting that profile's own host (`scripts/lib/packaged-app.mjs`), and
+stops the host itself: closing the desktop alone would not test host restart. Keep acknowledgement,
+provider dispatch, first content, and completion measurements distinct. Archive checks
+reject missing local named/default exports as well as missing import paths; frozen
+files can still contain an incomplete concurrent compiler emission.
+
+For the normal terminal workflow, run `npm run update:local`. It resolves the
+verified installed signer, or an unambiguous signer from existing local release
+artifacts during the first transition; builds to a unique output; asks before
+installation; waits for safe shutdown; installs and reopens Mako; and removes
+the output whether it installed, was declined or failed. It never
+force-stops agents. It runs under plain node but loads every `@mako/*`
+package from the checkout's source (`scripts/lib/workspace-source.mjs`: tsx
+plus a resolve hook mapping each export's `dist/x.js` to `src/x.ts`), never
+from `packages/*/dist`: that was whatever was last compiled, so the fetch,
+fast-forward and dependency code that ran was stale, and a checkout compiled
+before a module existed failed to import it. Keep its workspace imports
+dynamic and after `useCheckoutSource()`, and its failure handler free of
+imports. Its npm steps stop with their whole process group on Ctrl+C or the
+install's time limit, as Settings' do. `npm run update:local -- --check` is
+read-only, and `npm run test:update-local` exercises orchestration and signer
+selection without building or replacing the user's app;
+`test-update-local-cli.mjs` (in `test:update-source`) covers the source
+loading against a stale and an incomplete dist, and the group stop.
+
+Local installed builds use `npm run package:mac:local`, with
+`MAKO_LOCAL_SIGNING_IDENTITY=<certificate SHA-1>` for the first build. Later
+builds recover the signer from the signature-verified installed local app.
+The certificate must stay in Keychain; never generate a new one per build or
+fall back to ad-hoc signing. Local metadata must not enable public updates.
+`npm run test:local-signing -- --identity=<SHA-1>` checks changed native binaries,
+identity reuse, and rejection of ad-hoc, tampered, and wrong-signer builds.
+`node scripts/test-local-package.mjs <Mako.app> [previous-Mako.app]` checks the
+actual package metadata and cross-build signing requirements. Install with
+`npm run install:mac:local -- <Mako.app> --install`; omit `--install` for a
+read-only readiness check. Installation refuses running Mako processes or a
+running default shared host and retains the previous app. Open the installed
+app before starting a development host after the one-time signing transition.
+
+A TCC grant is bound to the designated requirement the app had when the row
+was written, so a build whose requirement differs (an ad-hoc cdhash, a new
+certificate) is denied while System Settings still shows the toggle on and
+macOS never prompts again. Both installers compare the retained app's
+requirement with the new one and reset Mako's Accessibility and Screen
+Recording rows when they differ; the receipt says to grant again. Settings'
+Grant resets its own row before prompting for the same reason. Read tccd's
+verdict with `/usr/bin/log show --predicate 'process == "tccd"' --info`;
+zsh's `log` builtin shadows the command and prints nothing.
+
+Performance audit tooling is isolated from application entry points. Run
+`npx tsx --tsconfig tsconfig.app.json scripts/audit-runtime-performance.ts` for
+projection, journal, selector and catalogue scaling, and
+`npx tsx --tsconfig tsconfig.app.json scripts/audit-provider-payloads.ts` for
+SDK/app-server payload amplification and long-answer fidelity. These use synthetic
+fixtures, never real provider prompts. `node scripts/audit-render-performance.mjs
+--production` builds production components into a private temporary directory and
+measures real Electron rendering and trusted input. Its agent-session cases
+shape conversations like long agent work (few prompts, hundreds of tool calls
+and answers each), time key-to-paint with Event Timing while a turn streams,
+and assert that streaming reparses no unchanged prose and that switching keeps
+at most three conversations loaded; `Input.insertText` returns on dispatch and
+times nothing a person feels. `--file` checks production
+file-URL loading and its worker assets. `--local-markdown` disables parser offload
+only in the audit build; `--baseline-markdown` additionally restores per-update
+Markdown subtree work. Compare rendered HTML hashes, not just speed. Omit
+`--production` for development Profiler counts, never production frame timings.
+`audit-concurrent-streams.ts` combines real reduction, JSON validation, journaling
+and projection for 1/4/8 synthetic streams; it is not provider-network throughput.
+Record machine load and swap pressure before interpreting its tails. Reports
+retain ResizeObserver delivery warnings rather than treating them as clean rendering.
+React Compiler lint diagnostics do not establish that the build enables React
+Compiler; check the actual Vite plugins before relying on automatic memoization.
+
+`npm run test:performance` covers tail-only projection against a full-rebuild
+oracle, equal-length replacements, tool-derived Context identity, journal
+append/reopen/rollback/compaction/Unicode, lazy background hydration, closed-leaf
+cache eviction, and the exact worker Markdown pipeline. The parser worker uses
+the same GFM/citation transformations and React Markdown postprocessing; cached
+trees must be cloned before that postprocessing mutates them. Resolve the entity
+decoder's DOM-free entry in Vite: its browser export needs `document` and fails
+inside a worker. The browser audit must assert worker use, not accept a silent
+fallback as an offload success.
+
+`npm run perf:decoders` (the last step of `test:performance`) times each
+harness's decode, host, projection, recorder, merge and saved-open paths,
+and `test-performance-budgets.ts` the host's and window's live-path hot
+paths, as multiples of a calibration workload; a kept row more than 25% over
+its baseline (`scripts/perf-decoders-baseline.json`,
+`scripts/performance-budgets.json`) is suspect. Load doesn't scale
+every row alike: memory-heavy rows (the large merges, `cursor/host`) slow
+more than the calibration, and under load macOS moves work onto the
+efficiency cores, so at a load average of 6 to 8 unchanged code read 17 to
+29% over on some rows and 12 to 17% under on others. A suspect row is
+therefore measured again beside the commit its baseline names (`at`):
+`perf-reference.ts` exports that commit with `git archive`, links `@mako/*`
+to its own packages and everything else to this checkout's `node_modules`,
+builds its sessions and host packages, and runs its script and this
+checkout's in turns, three processes each, on this checkout's recordings,
+because macOS places a whole process on a performance or an efficiency core
+and a memory-heavy row slows there more than the calibration (unchanged merge
+code once read 30% apart on three unlucky draws).
+A child's results are read from a file: a Node process that exits on an
+uncaught error drops what it queued for a pipe on macOS. A row is judged on
+its rounds' head over reference (`judge`): a sign-test interval for their
+median wholly over 1.25 is slower and wholly under it within, busy or not.
+Before each run the machine is read for a second with nothing measured
+running (`@mako/host/base/machine-load`): other work holding more than half
+the cores, thermal pressure or memory pressure makes it busy; the load
+average is printed but not judged, since it lags and counts the measurement's
+own threads. On a quiet machine a median under the allowance is within on
+three rounds; a busy machine is first waited out for up to 3 minutes. A row
+over it at the median alone, on either, gets up to 15 rounds (past seven,
+only within 5 minutes of busy measuring), and one they can't settle is
+unsure, not slower: on 2026-11-05 a quiet CI runner's median read unchanged
+code 29 to 36% slower on three runs, between -29% and +52% at 95%. On the
+morning a person's update failed, the update's own dependency copy had Spotlight
+indexing at a full core and the load average at 26.7: unchanged merge code read
++43% there and +3% on CI. Every load is simulated in `test-perf-reference.ts`;
+`test-machine-load.ts` loads every core for real. Without
+`MAKO_PERFORMANCE_VERDICT` an unsure row fails as a slower one does, saying to
+measure it on a quieter machine, except in CI's `performance` job
+(`MAKO_PERFORMANCE_UNSURE_REPORTED=1`), which fails only a row its rounds
+show slower; the table prints each row's rounds, its interval and how many
+rounds were busy.
+A passing run builds nothing. A reference that can't be built or has no such
+row fails the row as before, with the reason. The rows read `@mako/*` from
+`packages/*/dist`, so build the packages before measuring, or a run times
+stale code. `--update` records `at` only on a committed tree, so it names
+the code it measured; re-record a row only when its cost changed on purpose,
+on an A/B (`--rows <keys> --ab`, or `--reference <commit>`), never on one
+loaded run. CI's `performance` job measures every kept row beside the commit
+a change goes onto (`perf:decoders -- --reference HEAD^1`), so a change that
+slows a row fails at review, beside the code just before it. The budgets
+alone don't: a baseline recorded long before, on older recordings, leaves
+room for regressions to add up unnoticed on a quiet machine until a slower
+one goes over and compares the row with that old commit. Devin's saved open
+crossed at a person's update that way, +69% over its baseline's commit, from
+two changes neither over budget: a subagent analysis on every read, and the
+media `_meta` parses below. `npm run update:local` runs no performance check;
+Settings › Maintenance runs `test:update-performance` (`test-update-performance.ts`),
+unless CI passed the commit (below):
+only `perf:decoders` and the budgets, never the harness's unit tests or the
+rest of `test:performance`, alone after `test:application` and
+`test:renderer-assets` so it doesn't time them, at a gross 1.5× line
+(`MAKO_PERFORMANCE_ALLOWED`, `allowedRegression`) rather than CI's 25%, and
+skipping a comparison none of whose inputs (its imports followed into the
+packages' sources, its fixtures and baselines, the lockfile) changed since the
+installed build (`MAKO_UPDATE_CHANGED`). It names its source in
+`MAKO_BUILD_SOURCE` for the export, and a file in
+`MAKO_PERFORMANCE_VERDICT` (`contracts/performance-verdict.ts`) that each
+comparing script appends its rows to: a slower row fails the update by name,
+and unsure rows leave it built, verified and `ready` with `performance` set,
+saying "Your Mac was too busy to measure performance" with what was measured,
+Retry (`mako:measure-update-again`, the check alone again) and Install anyway.
+Mako measures again by itself after three quiet one-minute readings in a row,
+not while an install or restart is pending. An installed app from before that variable doesn't pass it, so a copy
+with neither reads the checkout `source.json` names beside it, which every
+updater writes (`buildRepository`, `test-perf-reference.ts`); without it the
+first update after the A/B landed failed on rows it couldn't measure. On a per-message path, a `WeakMap` entry per message cost the
+recorder a tenth of its time in collection and an `AsyncLocalStorage.run`
+per message a fifth of the host rows': carry a value on the object a caller
+already passes (`RecordedLine`), and scope one for a synchronous call with
+`SyncScope`. Six named helper closures built per call cost the window's
+projection a fifth of its time, each a property definition under tsx
+(`EntryDrawing` holds them as methods); a schema parse that fails on nearly
+every message builds an `Error` each time (Grok's MCP startup read every
+update that way, and the media a tool result states in `_meta` every call's
+result: about 7 µs each, the decode and host rows' third or more; read such
+a schema with `.optional().catch(undefined)`); work a read needs for only
+some sessions runs only when what the read already holds says it applies
+(Devin's subagent analysis reads the session's whole forest, and runs when
+its chain calls `run_subagent` or its store heads a subagent); and a reference copied whole per update grows with its
+stream (`joinedRanges` shares the ranges before the last). The full run
+warms these paths with earlier rows, so measure a suspect row alone beside
+its reference (`--rows … --ab`) before trusting that it held.
+
+Journal text appends remain in the same SQLite transaction as metadata;
+publish only after commit. The journal and the requests store run WAL with
+`synchronous=NORMAL`: a committed transaction survives a host crash either
+way, only a power loss in the same instant can lose the last commits, and
+`FULL` fsynced the WAL on the host's main thread at every streamed flush.
+Snapshots and the archive stores keep `FULL`. Compact bounded append chains and preserve
+authoritative replacements, truncation and split UTF-16 characters. Dirty-range
+metadata uses weak references so it cannot retain every prior block array.
+Closed leaf journals have an 8-entry/64 MiB estimated warm-cache budget; active,
+transferring, checkpointing, rewinding and parent conversations remain protected,
+and the currently accessed oversized entry may exceed the estimate. Eviction
+closes the resident journal, never deletes persisted history.

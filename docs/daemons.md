@@ -1,0 +1,248 @@
+# Detached daemons and profile hosts
+
+This page holds the terminal and sync daemons and per-profile hosts. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+
+## Detached daemons and profile hosts
+
+Two processes outlive the host on purpose: the terminal daemon
+(`packages/host/src/terminals/daemon.ts`, one per profile) and the session sync daemon
+(`@mako/sessions` `daemon-main.ts`, one per user, optionally a LaunchAgent).
+Both set a process title (`mako-terminal-daemon`, `mako-syncd`) and an
+installer's running-process check excludes exactly those titles; the title is
+trusted only to exclude, never to detect, so nothing that renames itself can
+evade the executable-name check. Every daemon answers with the build that
+spawned it: the terminal daemon echoes `--build`, the LaunchAgent carries
+`MAKO_DAEMON_VERSION`. Both come from `buildTag()` in `build-identity.ts`,
+which includes the packaged build ID because every local build reports the
+same version. A host from another build retires the daemon on first contact
+and respawns it from its own executable, so an update never keeps serving from
+the bundle it replaced. Terminal scrollback is persisted first; live shells
+are reported interrupted. The sync daemon is asked to `retire`, then sent
+SIGTERM if it stays (`retireForeignDaemon`); `scripts/test-daemon-vintage.ts`
+starts a daemon of another protocol, one that leaves and one that doesn't, and
+shows this build's daemon then takes the links the other refused.
+
+The terminal daemon frames a shell's output (`frameOutput`): output after a quiet
+spell goes at once, so a keystroke's echo waits for nothing, and what follows
+within `TERMINAL_OUTPUT_WINDOW_MS` (2 ms) waits for that deadline or a full
+32 KB chunk. A PTY hands output over a read at a time, and `yes` reads 9 bytes
+at a time: 600 KB was 20,000 frames, each numbered, counted and sent
+through the host to the window, and is now about 140. A snapshot holds only
+framed output, so a client attaching meanwhile gets the rest as its next frame;
+a save, the shell's exit and its removal frame what's waiting first.
+`scripts/test-terminal-daemon.ts` holds a 100,000-line burst to few frames.
+
+A request the sync daemon can't read is never dropped: it's logged
+(`mako-syncd: refused a request it couldn't read`) and answered with an error
+its sender shows at once, not at its 3 s timeout. Both say which check failed
+(`refusedRequest`): an op this build doesn't know comes from another build; a
+known op names the field, such as `link.authorization: Too big`, never its
+value. Refusals used to put every failure down to another build, and on
+2026-12-07 a host and its daemon of one build looked mismatched for over a day while
+the cause was the cloud's ML-DSA-65 connection tokens (about 4.7 KB) outgrowing
+an installed build's 4 KB link limit. `daemonIsForeign` keeps
+builds apart, but the wire still reads an earlier build's sync words: the
+sync window was 30 days before it was 7 (`SYNC_WINDOW_MS`), so a scope naming
+a `month` tier reads as `week`, and the status carries an empty `month` for a
+host that requires one (`syncStatusOnWire`). The daemon answers requests on
+the thread that writes reading copies, reads exports and captures records, so
+none of those may hold it for long: a copy is written 64 entries at a time as
+the bytes its view keeps (`SessionView.json`), never parsed and drawn again,
+and an export reads its batch in one query (`RecordStore.exportFor`). Before,
+a 146 MB copy held the thread 1.1 to 1.5 s (5 to 7 s on a loaded Mac) and a
+batch of a 342,965-row Cursor chat 1.4 s, and between them they timed out the
+host's 3 s status request 31 times in a day and a half. A copy waits for its
+turn by the work it costs (`MS_PER_MIB`, 100 ms a MiB: 15 s for 146 MB), and a
+Session changed before its turn goes when the turn comes, not at the next look.
+Captures of Sessions outside the scope (the backfill's) look at nothing, and
+captures during a look are looked at together after it, one look at a time.
+The daemon logs each hold of its thread of a second or more (`loop held
+ms=… during=…`, `loop-watch.ts`) with the work under way by name (`copy`,
+`push`, `capture`, `request <op>`). `test/daemon.mjs`,
+`test/reading-copies.mjs` and `test/loop-watch.mjs` cover these, and `npm run
+bench:sync-pipeline` measures write-to-account latency on the real daemon
+(`--daemon <daemon-main.js>` for another build's).
+
+The hold is the loop's, not only the work the log names: a log names what is
+under way, and a page or a push waiting its turn is named beside what held
+it. Nothing the size of a Session runs on that loop in one stretch. A write to
+the record store takes its lock with SQLite's own wait off and lets the loop
+turn between tries (`beginWriting`): the backfill's process keeps the lock
+until its capture's next commit (`SLICE_MS`, 2 s), and SQLite waited for it on
+the loop, so six of the seven holds of a second or more the daemon logged on
+2026-11-01 fell inside a backfill pass. A capture's read of a harness's database ends
+within `READ_MS` (25 ms). A Cursor chat's fold, a view's write, and a fold's
+comparison with what its listeners hold run as `Steps` `inSlices`, and a
+follow replaces from the first entry that changed, not from the start of its
+exchange: a headless agent's chat is one exchange, so each step it wrote sent
+the whole conversation again. A Cursor SDK agent's run, which a Fin's
+checkpoints fold again from its prompt, replays as `Steps` too: its events
+read from `index.db` a page at a time and projected and reduced between
+yields (`cursorSdkRunEventSteps`, `cursorRunEntrySteps`); one replay in a
+step held the daemon 8 to 14 s on a loaded Mac. A push's export reads 500
+rows and passes at most 2,000 units a read (`RecordStore.exportSteps`), and
+what the account holds after it is noted 500 units a turn (`remoteHolds`).
+What a part's units held before it (`RecordSync.#heldBefore`, a lookup a
+unit) and the sizing of its chunks (`#fits`) go as `Steps` too, each unit
+found by its key (`RecordStore.versionFor`): found from its session's side,
+each lookup read every unit of the session, 8.9 ms in a 645,856-row Cursor
+chat, and pushes of chats whose rows the account held at earlier versions
+(a push cut short, rows written again) held the daemon's loop up to 101 s.
+A push of a Session the account held whole at an earlier change count reads
+only the units changed since: the store's own triggers count each Session's
+changes (`session_changes`) and log the count each unit last changed at
+(`session_unit_changes`), whichever build wrote it, and `RecordSync.push`
+passes `RecordStore.changedUnits` to the export. A push of a turn of the
+645,856-row chat read every row, 340 ms of CPU; it reads the turn's rows, 1 ms
+(`test/push-changed-units.mjs`).
+`test/loop-holds.mjs` times each on a 25MB Cursor chat, a push of 30,000
+versions, a push of 4,000 units past their first versions and an SDK run of
+23,400 events against a 50 ms budget of the
+thread's own CPU time, which a runner taking the CPU away doesn't stretch
+(a push once read 117 ms on the clock on CI, unchanged), and a write
+waiting on another's lock by the loop turning all through the wait. `npm run
+bench:syncd-loop` runs the real daemon on a large chat as it goes on
+(`--store <store.db>` for a copy of a real one, `--sdk <dir>` for copies of an
+SDK agent's `store.db` and of an `index.db` of its rows, `--writer-holds-ms`
+to play a backfill pass's lock), with a window
+reading it and the host asking its status, and fails when a ping waited past
+50 ms or a status read failed. A status read that fails changes nothing the
+rail shows: `SessionUploads` keeps the status the daemon last answered.
+
+A Session is never out of the account without saying so. A pack the account
+refuses is sent again in sixteen smaller ones, and so on down to the chunks it
+refuses alone (`RecordSync.#isolate`); every other chunk goes, each unit's
+versions go up to the first that names a refused chunk, and the failure names
+it ("The account refused one chunk of this Session (8fd50237a1c4, 40,960
+bytes) and took the rest: …", `RecordChunksRefusedError`), tried again alone
+at a refusal's pace. A capture that fails every retry counts the Session out
+of the cloud and is a failure in the status until one is taken. Every 30
+minutes, and when a link is given, `ScopedUploads` sets the account's list of
+its sessions (`GET …/sessions`) against what the store believes it holds
+(`RecordStore.remoteVersionCounts`); a Session it holds less of is caught up
+from its holdings. Whether a Session is not synced is the daemon's word, never
+a clock read in a window: `ScopedUploads.status` says a failure only once the
+Session's pushes have failed for `LASTING_MS` (2 minutes) and been tried again,
+whatever each try said, keeps it while the Session is behind, and drops it the
+moment a push goes; a failure not yet lasting is only counted (`retrying`). A
+refusal the next try heals is never said, and a healed one is never said again
+when the Session falls behind at its next capture (it was, so the rail's line
+came and went at every capture of a live Session). Each failure carries its
+`kind` (refused, unreachable, conflict, unread), which the rail ("2 Sessions not
+synced · The account turned down part of it · since 5:20 AM", `SyncRailLine`),
+Settings › Devices & sync and Diagnostics say in the same words (`syncFailureWords`,
+`describeSending` in `contracts/sync-status.ts`), the account's own words and
+correlation ID one disclosure away. A refusal carries the gateway's `detail`
+(`GatewayHttpError.detail`: which chunk, and why). `test/record-refused-chunks.mjs`,
+`test/sync-not-synced.mjs`, `test/record-reconcile.mjs` and
+`scripts/test-sync-status-lines.tsx` cover these.
+
+A Session is never "not synced" on a token of Mako's own that ran out. Only
+the host can renew the connection token the daemon's links carry, so a link
+says when its token is due (`renewAt`, the host's `renewAtMs`) and the
+daemon's `LinkCredential` asks the host for a fresh one (a `link-due` event,
+`ThreadCatalog.onLinkDue`) before a call goes on a due one; a call the gateway
+refuses with a 401 renews once and goes again (`GatewayHttpOptions.renew`).
+A wait for the host's answer ends at its own 10 s timer or when a later call
+finds it older than that by the clock, never left unanswered: a Mac that slept
+just after a push asked, and woke to an earlier timer's call, left that push
+waiting forever and its Session's reading copy hours behind.
+After the first scope the host gives its links before the scope and each on
+its own (`SessionUploads.#give`): a scope the held daemon didn't answer in 3 s
+once kept every renewed token from it, and six Fins' Sessions went "not
+synced" on "The connection token has expired". `test/link-renewal.mjs` and
+`test-account-threads.ts` cover these.
+
+The sync daemon and the backfill's process write one record store, the same
+newest pack in turn under its write lock. A process's buffer of pack entries
+waiting for its transaction answers reads only for those entries (`written` to
+`size`, `Packs.copyWaiting`); a chunk the other process appended since is read
+from the pack, and a rollback drops what waited (`Packs.abandon`). The buffer
+once answered every read past where its own process last wrote, so the daemon
+sent chunks the backfill had just captured with stale bytes and the account
+refused each (`test/record-pack-reads.mjs`).
+
+When the sync daemon is not enabled, the host still never reads a store on
+its main thread: `packages/host/src/threads/catalog-worker.ts` runs the catalog on a
+`worker_threads` Worker that serves the daemon's own frame protocol
+(`serveCatalogOnPort`) over a `MessageChannel` port transferred in with the
+worker data, and `threads/catalog.ts` adopts it exactly as it adopts the daemon
+(`adoptClient`, `connectDaemonPort`). The protocol is transport-neutral
+(`DaemonLink`): the detached daemon speaks it over its Unix socket, the
+worker over the port. The port matters: a Unix socket delivered a 7 MB
+thread to Electron's Chromium-integrated loop as some nine hundred 8 KiB
+reads and the host spent 200 ms draining it, while the port posts the frame
+whole. Every NDJSON reader (`LineAssembler` in `daemon-wire.ts`: the daemon,
+the Codex app-server, the runtime event stream, the web bridge) assembles a
+line from chunks without rescanning what it already holds; the old
+`buffer += chunk` loops were quadratic in the line's size. The worker's
+heap is bounded by `resourceLimits` rather than the daemon's RSS guard
+(which would read the host's RSS), a lost worker is restarted once before
+the host falls back to reading in-process, `daemonStatus` reports only the
+detached daemon, and an `open` through the worker is never raced against a
+read on the host thread. Before this a 38 MB Cursor store or a locked
+SQLite database stalled every RPC while it was read.
+
+`SessionCatalog.open` keeps translated threads warm within count and native-byte
+budgets defined in `catalog.ts`, and a
+write invalidates only what it can have changed: a per-file store drops its
+own path, a shared database (`rescanRoot`) drops that provider's threads and
+no other's. Before this the cache was one entry that any rescan cleared, so
+Cursor Desktop writing `state.vscdb` on every keystroke made every open of
+the Codex thread on screen re-read a 3.7 GB tail (135 ms, on every reopen and
+every preview). `packages/sessions/test/streaming-correctness.mjs` covers the
+scoping and the bound; `test/daemon.mjs` covers the port transport, including
+a port transferred into a real worker.
+
+Directory notifications can silently stop arriving. Followed sessions therefore
+share file-stat subscriptions, with provider-owned `observationPaths` for WALs,
+metadata and synthetic database locators. Keep these subscriptions scoped to
+viewers, release them with the last viewer, and drain in-flight observation
+before closing provider resources. `test/observation-lifecycle.mjs` exercises
+delivery without directory events and cleanup; the native provider tests
+verify their source mappings. Periodic discovery also runs every 30 seconds,
+shares overlapping sweeps and refreshes missing/configured root subscriptions;
+`test/discovery-lifecycle.mjs` verifies new sessions without directory events.
+A rejected discovery must preserve known sessions, not declare an empty store.
+
+launchd is consulted through `launchctl print`, never through the exit code
+of `bootstrap` or `bootout`: a bootstrap that loads the job has returned an
+I/O error, and deleting the plist on that verdict once left a job running for
+three days with no definition and no host able to see it. A loaded job with no
+plist is booted out by the installed app.
+
+A profile host (dev, sandbox, test) stops itself 15 seconds after nothing
+holds it: no client, no lifecycle work and no launcher lease (`host-idle.ts`;
+the dev launcher holds a pid-keyed lease beside the host socket). Its
+`host.log` records what holds it each time that changes (`lifecycle idle
+watch holds=…`). The installed
+app's default-profile host never does. Every host takes its own things out of
+its runtime directory on exit, and the directory when it is its own and empty
+(`removeRuntimeDirectory`), but the leases a live launcher holds there, which hold the
+profile's next host after a restart, and a new host removes driver sockets whose owner is dead.
+Retained previous applications are pruned after a verified, launched install:
+only the newest backup survives, and only staging directories holding nothing
+but a backup and its installer script are removed, under the install lock.
+`updates/build-*` directories are removed when `LocalUpdates` loads: the
+prepared build is copied into `/Applications` before the host quits and its
+state lives only in that host, so every one an earlier host left is dead
+weight (four held 3.4 GB). `test-host-idle.ts`, `test-local-update-install.ts`
+and `test-local-build-source.ts` cover these.
+
+The sync reader keeps its own log at `~/.mako/logs/syncd.log`, with the
+user's shared state rather than in a profile's data root, because one reader
+serves every profile's host; Node's
+fatal-error reports go to `~/.mako/logs/syncd-reports` (newest five kept). It
+records its start (pid, role, build, socket, identity), each client, each
+backfill pass's process and how it ended, its memory when it moves 64 MB, what
+it prints, and why it exits: retired (`no clients`, `memory` with the guard's
+samples, `asked`), another reader holding the claim, discovery failed, a
+signal, or an uncaught exception or rejection with its stack, written
+synchronously. Its writer is `@mako/sessions/process-log`, the same format,
+rotation and scrub `host-log.ts` uses. A reader can't log its own SIGKILL or
+out-of-memory abort, so the host that spawned it logs its exit code or signal
+(`catalog-connection.ts`), and every host keeps the last 50 adoptions and
+losses of its reader with the reason it saw (`threads/reader-history.ts`),
+shown in Settings › Maintenance with the reader's log. Once a reader restarted
+every 20 to 60 s for an hour and nothing said why. `test/syncd-log.mjs` and
+`test-reader-history.ts` cover these.

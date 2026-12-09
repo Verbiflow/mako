@@ -1,0 +1,541 @@
+# The transcript
+
+This page holds the session tree, exchanges, and never losing a paragraph. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+
+## The built-in runtime's session tree is not a tree
+
+It is a parent-linked chain: every entry is a child of the previous one, so
+nesting depth grows once per _entry_, not once per branch. A real session is
+345 entries nested 334 deep, with 7 user turns and 45 model/thinking changes.
+
+This has bitten twice. Rendered as written it is a staircase that runs off the
+right edge. **Serialized as written it exceeds Electron's contextBridge clone
+depth of 1000** and the window dies with a recursion error. The wire format is
+therefore a flat `TreeNode[]` carrying `parentId` and `childIds`; never
+reintroduce nesting.
+
+`src/lib/thread.ts` is the translation: it collects user turns from the whole
+tree, folds settings into the turn they applied to, and expresses real branch
+points as alternate "takes" rather than as indentation. Turns are gathered from
+the entire tree and not just the live path, because navigating away leaves
+earlier turns on an abandoned branch and those are exactly the ones worth
+rewinding to — sessions exist whose live path contains no messages at all.
+
+## The transcript is grouped by exchange
+
+Built-in sessions, native-store threads, and live ACP/app-server sessions all
+project into `ChatMessage` and render through `conversation-timeline.tsx`.
+Provider-specific headers, permissions, and modes may wrap that timeline; they
+must not introduce another transcript renderer.
+
+`src/lib/exchanges.ts` folds messages into one question plus everything the
+agent did to answer it. Two things depend on that grouping and both were wrong
+before it existed: **copy belongs to the whole answer**, not to each fragment
+of a long reply, and the turn navigator needs something meaningful to jump
+between. The prompt gets its own surface so it is unmistakably the user's.
+
+An answer's file names are links. `inlineFileTarget` (`src/lib/file-citations.ts`)
+turns inline code into one when the whole span reads as a path with a known
+extension, alongside the providers' own citation forms. Most of those names
+carry no directory, because prose says `use-row-flip.ts`, so
+`WorkspaceFiles.locate` resolves a relative request against the workspace root
+first and then by _suffix_ against the tracked file list: one match is the
+answer and `FileContents.path` reports it, so the tab, its refresh, its `@`
+mention and Open in your editor all name the file that was read. Several or
+none is a sentence naming what was looked for; an absolute request is taken
+literally. Before this, clicking `test-notifications.ts` in an answer read
+nothing and showed
+`Error invoking remote method 'mako:read-live-file': Error: ENOENT … stat
+'/Users/you/project/test-notifications.ts'` — a path nobody typed, about a
+file that was one directory away. Electron's IPC wrapper is stripped in
+`createMakoBridge` so no host error reaches a reader wearing a channel name,
+and so the desktop and local-web transports say the same thing; the error
+object is never replaced, because `host-call-recovery.ts` decides by `instanceof`.
+`scripts/test-file-open.ts` covers both halves.
+
+A turn's media is read from its records, never left to the agent to cite.
+`callMedia` in `@mako/sessions/turn-media` reads each call as
+`entriesToMessages` draws it (so live and saved alike): what `show` on the
+`mako` server stated in its result's `_meta` (`MEDIA_META`, or the call's
+own arguments where a harness drops `_meta`, by `identifyTool` whatever the
+call is wrapped in), image blocks a tool returned, files `mako-computer`
+says it made, create/write effects on media files, and media paths a
+command line named. `mergeMedia` keeps each file once under its strongest
+evidence; an image a call only looked at stays out unless the turn made
+it. Only images, video, audio, HTML and PDF, never text. The host
+confirms paths in one call per turn (`mako:resolve-turn-media`,
+`packages/host/src/media/`): a named file counts only when it changed
+while its command ran, each kept file is copied by content hash so the
+turn keeps its own bytes after an overwrite or a `/tmp` cleanup, and the
+answer is stored by call and path, so a reopened conversation reads no
+disk. The turn's record of changes (`LiveRequest.changes`) adds media no
+call names, such as a PNG a script drew (`changedMedia` in
+`src/lib/media-shelf.ts`), but only files the Thread changed for sure
+(`own`): a file only timing names (`maybe`) may be what a pull or another
+process wrote in the checkout while the turn ran, so it is never the
+turn's media. A page counts there only when the turn created it, since an
+`index.html` it edited is an app's entry. `show`'s result draws where it
+was called (a `shown` section, kept in view by a settled fold); the rest
+draws after the stretch of work holding the call that made it, and what
+only the record names ends the answer (`placeMadeMedia`), less what the
+prose already previews. An inline page (`InlinePage`) fits the height the
+page reports (`PAGE_FIT_SCRIPT` in `contracts/page-frame.ts`), between
+`PAGE_MIN_HEIGHT` and a cap. Until a page reports one, or when it is too
+big to be fitted, it holds 16:10 of the column. A page that loaded and
+drew nothing shows a quiet empty state at the minimum height, never a
+sliver.
+What a page loads beside it comes through its signed URL's folder grant
+(`verifyFilePreview`): styles, scripts and modules, data, pictures, fonts,
+media, WebAssembly, and what a 3-D page fetches (models, their buffers and
+textures, shaders), each with its type (`text/javascript`, `application/wasm`).
+A name below the page's folder may be a link elsewhere in the Thread's folder
+the page was read in (`lib -> ../shared/lib`, the grant's `root`), never
+outside it and never to a hidden file. A window loads the page on its own
+scheme, `mako-page://asset/…` (`pageFrameUrl`, `PAGE_SCHEME`): a page loads
+modules, data and WebAssembly with CORS requests, which Chromium sends only to
+a CORS-enabled scheme, and Electron doesn't hold a custom scheme's answers to
+CORS, so `mako-file` and the desk's scheme stay closed to them (a page that
+could reach `mako-file://workspace//…` reads any file) and `mako-page` serves
+signed URLs alone. The web client loads it from the gateway's `/file/asset/…`
+the same way. A link's query (`viewer.html?model=chair.json`) is the page's:
+the page is read without it and shown with it, inline, full screen and in a tab
+(`pageLink`). WebGPU is there for a page that asks; its frame grants no
+permissions beyond scripts, forms and popups. `test:page-assets-ui` holds it.
+An action of the control SDK may say what it does for the person: `{say}` on
+`click`, `activate`, `setValue`, `pressKey`, `scroll`, `selectOption`,
+`navigate`, `hover` and `drag`, and on a locator's (`Said`, at most
+`SAY_CHARS`, 120). It rides the action's call beside its arguments, never in
+them: the program's runtime takes it off before the call reaches the session
+and gives it to the call's step (`ControlStep.say`, `StepLog`), so the
+running row and its step list read the caption over the call's name, and
+the live view of the tab or app shows the running call's newest caption
+over the picture. Once the call settles its steps are gone, so its row reads
+the captions the program's own source wrote as plain literals
+(`callCaptions`), its last beside the row's words. `packages/control/test/say.mjs`,
+`test-control-hibernation.ts` (a real locator click with one) and
+`test-action-captions.ts` hold it.
+`show` with a `name` versions what it shows: the host counts that name's
+shows by the Thread (`TurnMedia.version`, its own `versions` table in
+`media.db`, since an older build sharing the file writes `shown` three
+values a row), the same files again (a retried call) being the same
+version, and states `name` and `version` in `MEDIA_META`; a harness that
+drops `_meta` keeps the name from the call's arguments and the transcript
+counts its place among the name's shows. Each named card says its name and
+version, and an earlier one "v3 is newer", which jumps to the turn that
+showed it (`shownVersions`, `ShownVersion`, read only by a named card, each
+turn once). `test-turn-media.ts` and `test-shown-versions.tsx` hold it.
+
+Every word Mako gives an agent belongs to one layer of OIR, its instruction
+layering (`docs/oir.md`, `packages/host/src/contracts/oir.ts`): read that map
+before adding or moving a sentence an agent reads. Every harness is told
+Mako's primer (`contracts/primer.ts`, whose `routes` block carries
+`SHOW_MEDIA_LINE`): Claude in its appended system prompt, Codex
+as turn context, OpenCode in an instructions file, Antigravity in its system
+prompt where its `initialize` offers an append
+(`_meta.antigravity.systemPrompt.append`, sent on each `session/new` and
+`session/load`; `ProviderAcpSource.systemPrompt`), the others in Mako's note before the prompt
+(`makoInstructions` on the live driver says which, and `holds` whether a
+session took it). Codex shows each `additionalContext` value whole only up to
+4,000 bytes (1,000 tokens at 4 bytes each) and cuts the middle of a longer
+one ("…387 tokens truncated…") without a word to the client: Mako's routes,
+policy and server block went as one 5.9 KB entry until 2026-11-26, and 4 of
+10 Codex rollouts that week lost the policy, the Fins' report rule and the
+pull request wait rule. Each block is now an entry of its own, a longer one
+cut between lines, keyed `mako_01`, `mako_02` in Codex's order
+(`primerEntries`, `CONTEXT_ENTRY_BYTES`), and a rollout holds the primer only
+when the newest entry under every key says it (`rolloutHoldsPrimer`,
+`test-codex-primer-cadence.ts`). That note
+(`makoNote`, `conversations/control-cadence.ts`) has standing
+lines, each under a name (the cloud machine, Local Control, the Thread's
+environment, and on a harness without a slot the primer's `routes` and
+`policy`), and notices (a worktree move, a cloud
+return), each said once when it happens. A binding's process hears the
+standing lines whole on its first prompt, then only those that changed
+(`CHANGED_LINE`), nothing when none did, and the whole note again
+(`REPLACED_LINE`) when one stops applying. `Resident.controlSaid` records
+what it heard under the binding's start (`bindingGenerations`), so a
+relaunch or resume hears it whole; a compaction, a rewound history or a
+failed send forgets it. `scripts/test-control-cadence.ts` covers it, and
+`scripts/test-primer-delivery.ts` the primer on it. The note goes ahead of
+the prompt (`notedPrompt`), which a harness keeps as sent; every harness's
+history reader takes it off again (`withoutMakoFraming`: the sink's
+`cleanEntry`, or the reader itself where it makes its own entries, as
+Antigravity's does), so a Fin's wake or an Apex's message reads back by its
+header as who sent it, never as the person's. Until 2026-12-08
+Antigravity's reader left it on, and a wake behind a "Changed since" note
+drew as the person's message once its history came from agy's store.
+`scripts/test-mako-prompts-saved.ts` reads both back from all seven
+harnesses' stores. The decode pairs draw
+each turn's media, so live and saved must find the same files;
+`scripts/test-turn-media.ts` covers each source and the host.
+
+What a turn made outlives the place it ran when its Thread keeps its
+artifacts (`media/run-artifacts.ts`, `@mako/protocol/run-artifacts`): a
+machine's save keeps only files Git sees, each at most 8 MiB, so a
+screenshot in `/tmp` or a recording would go with a replaced machine. At a
+turn's end its host reads the turn from the records as the transcript does
+(`turnMedia`, confirmed by `TurnMedia`, never a harness's own shape): images
+a call returned, files a call showed, made or wrote, images the answer
+attached or embedded, files its Fin reports name, and the branch's diff when
+it has commits of its own. Each goes to the account once by its SHA-256,
+then the turn's manifest; past 64 MiB a file, or past 512 MiB and 200 files
+a Thread, is named as skipped with why, never dropped unsaid. Copies go up in
+the background, one turn at a time, every read a stream; on a cloud machine
+they're its work (`ARTIFACTS_WORK`), so it says it's idle, and pauses, only
+once they're kept. Only a Thread that keeps them is read at all: an API
+run's by default, any Thread its person turns it on for
+(`PUT /v1/threads/:id/artifacts/keep`), and a Fin of either, which its own
+host copies as its turns end and names its lead as it asks (`?parent=`), so
+its lead's run lists them marked with the Fin. Everything else keeps nothing.
+`scripts/test-run-artifacts.ts` covers it.
+
+The `mako` server's instructions reach the model only up to the shortest cut
+a harness makes: Claude Code's 4,096 characters, Grok's about 2,047. So they
+open with what agents worked around: waiting by ending the turn (`wait:`),
+then `ORCHESTRATION_INSTRUCTIONS`, a Fin's report first, then parallel work
+through `agents_start` and ending the turn after it; what's refused says why
+at the call, so that line may fall past Grok's cut
+(`test:mako-instructions`). Claude Code defers MCP tools behind its tool
+search, and an agent that never loaded `agents_start` or `wait` ran an agent
+CLI or a sleep instead: those two, `agents_report` and `agents_send` are
+listed with `_meta` `anthropic/alwaysLoad` (`ALWAYS_LOADED_TOOLS`,
+`toolMeta`), so they're in its prompt from the first turn.
+
+No answer of Mako's floods an agent's context or meets a harness's own cap on a tool result, which cuts blindly: a
+text past 32,000 characters (`RETAINED`, `base/retained-output.ts`) is kept whole in the Thread's scratch folder
+(`<scratch>/tool-output/<tool>-<digest>.txt`, so a retried call writes the same file), and the reply is its start
+and that path (`retainText`). Every tool of the `mako` server, over HTTP and in-process, and the `computer` server's
+`js` go through it (`retainedContent` in `conversation-mcp.ts`, the folder the conversation launched with); a
+conversation with no scratch folder hears that the rest wasn't kept. A run's output keeps its own budget and
+excerpt (its errors with their lines around and its end, `presentOutput`) and points at the log it already has
+(`retainedReply`). `scripts/test-retained-output.ts` holds both servers and both transports.
+
+An Apex's turns that exist only because its Fins reported read as one row. `foldReportRuns`
+(`src/lib/report-runs.ts`) takes the transcript's turns as the timeline is about to draw them and makes each run of
+report turns one exchange (`Exchange.run`): two or more in a row, between two of the person's messages, whose
+prompt is Mako's digest with its reports as data (`readFinReports`) and whose answer is a remark (`reportTurn`: at
+most `REMARK_CHARS` of words, nothing shown or made, no plan or review, no failed call, no notice a turn's own fold
+keeps drawn). The person's own turns, an answer they'd read, and a turn that streams, stopped or failed always
+stand. So does the transcript's newest turn while nothing follows it, so what the Apex last said reads as a turn,
+which the row keeps only as a faint detail and a phone's row not at all; it joins the run above it once another turn
+follows, and the run keeps its id, so its open fold. The row (`ReportRun`) counts what was reported, what needs the person first (`runPhrase`: "1 Fin needs you ·
+1 failed · 5 finished"), and under the closed line names each report a count must never be all that's said of it: a
+question still open, a failure, an end without a result, an open decision. Opened, it is its turns as they were.
+The timeline windows, measures, keys and names the row as any turn, so it is folded before all of that, from
+what the turns already hold: a settled turn is classified once (`WeakMap`), an unchanged run is the same object from
+frame to frame, and a list with no run is the list given. A question for the person is one line wherever it stands
+in the transcript (`ReportLine`), never a card with buttons: the Shiver card under the transcript answers it, the
+line says "Answer below" while the roster holds it open, then that it was asked, with the answer while the roster
+says it (`WakeReport.answered`). The Overview is the side rail's own surface and keeps its buttons.
+`scripts/test-report-runs.ts` holds the rule and the words, and `scripts/test-shiver-card.tsx` the update's lines,
+the one place to answer and the Shiver card's rows.
+
+## Never lose a paragraph
+
+A draft is the one thing in the desk the user made and cannot get back. Every
+other state — the diff, the tree, the token count — is recoverable by asking
+again. So the composer clears optimistically, because typing the next thing
+should be instant, and `drafts` in `composer.tsx` keeps the text per session so
+switching tabs mid-sentence costs nothing.
+The desk keeps each draft in `localStorage` under a key of its own
+(`src/state/drafts.ts`), beside an index of them that also holds the refused
+sends and the queued edits. The writer (`drafts-writer.ts`) loads as the desk
+starts, out of its first paint. A key writes only the draft it changed, a quarter
+second after the last key and within two seconds of steady typing, and at once
+when the window hides or closes and before Quit or an update
+(`assertDraftsSaved`). Until December 2026 every draft was one value,
+stringified and stored whole on every key; it moves over once, on first read.
+`tsx scripts/test-draft-persistence.ts` holds the writes, the flushes and the move.
+
+Restoring a refused send is where this gets subtle, and the trap is timing.
+`session.prompt()` does not resolve when the prompt is _accepted_; it awaits
+`_runAgentPrompt` and the whole `continue()` loop, so an awaited `send` settles
+minutes later, when the answer is done. Restoring a draft on that promise
+overwrites the paragraph the user has since typed — losing work in the name of
+saving it — and can paint it into whatever session is on screen by then.
+Rejection is a _preflight_ fact (no model, no key), so read it from the
+built-in runtime's `PromptOptions.preflightResult` and settle in one tick, while the composer is
+still provably empty. Anything that repaints the textarea later must first
+check that the draft is still empty and the session has not changed; otherwise
+leave the text in `drafts` and say so.
+
+The same rule covers the quieter losses: `buildPrompt` silently omits an
+attachment that is still `pending`, so sending mid-staging drops a file with no
+notice, and `clear()` revokes preview URLs — which is why detaching for a
+possible restore is separate from discarding for good.
+
+A queued message is edited in the composer, never in its row of "Up next"
+(`src/state/queued-edit.ts`, on the desk, in a laptop's browser and on the
+phone). The pencil holds it on the host (`editQueued` `pause`,
+`LiveRequest.editing`), so a turn ending mid-edit sends what was ahead of it
+and nothing after: it keeps its place and what's behind it waits too
+(`keepsLine`). Its words, files and chips go in the composer under a draft of
+their own (`queuedEditKey`), and the draft being written waits under its own
+key exactly as it was (words, files, chips and, from the textarea, the
+caret), so ending the edit is switching back. A caret the composer places a
+frame later (`focusComposerSoon`) belongs to the draft it was placed in, and
+is dropped once the field holds another: the edit's words asked for one at
+their end, and an edit ended before the next frame drew put it in the draft
+brought back. The edit is kept with the
+drafts (`QueuedEditRecord`), so another Thread opened mid-edit, or a reload,
+comes back to it. Enter or ✓ saves it in its place (`edit` carries the files
+the composer sends now), and the queue goes on; ⌘↩ saves it and sends it
+into the running turn, as the row's ↑ does, whichever way `steerOnEnter`
+turns the two keys for a new message; Escape or Cancel releases it as it
+was. Its row stays, marked Editing; another device sees it held for an edit,
+with Resume. Where it stands is read from the host's queue
+(`editStanding`): one sent or removed before the save (another device, or a
+race) says "Already sent · Send this as a new message", and one another
+device saved first says "Changed on another device · Save yours over it";
+Enter does what the line offers, and a refused save keeps the words in the
+field. `npm run test:queued-edit-ui` plays the host's queue rule in the page
+and holds all of it, phone included.
+
+The web app's phone composer keeps the same promise across a page the system
+may kill at any moment (`src/web-client/drafts.ts`): each Session's draft and
+New's are kept in `localStorage` by account and place, written a quarter second
+after the last key and at once when the page hides or the composer closes. A
+send mints the message's request ID in the composer; the words leave the field
+at once but stay in the draft under that ID until the host confirms them, and
+the renderer's outbox (`message-outbox.ts`) holds the message under the same ID
+across a reload, so a page that dies mid-send finds it again rather than
+losing it or sending it twice: re-asked under its ID, which the host settles by
+(`LiveConversations.submit`), it lands once. A steer is kept the same way
+(`steerTo`): its action takes the composer's ID, and with no turn left to
+steer, or a steer the host refused before the harness heard it, the words go
+as the next message under that ID; the host takes one ID once, as a steer or
+as a message. The host admits messages to a conversation in the order they
+arrived (`admitInOrder`), whatever each resolves first. A host that comes back
+after a crash pauses what was still queued, as a quit does, and Resume wakes
+the conversation. `npm run test:send-race` sends from the Mac, a phone and
+another Mac at once, through the protocol's gateway, with lost replies, cut
+links, messages taken twice from the account and restarts, and holds each to
+landing once, one turn at a time, in arrival order, with nothing left queued.
+The outbox never turns the person away for a host that can't take a message
+yet (`sendTo`, `steerTo`, `delivery-policy.ts`): a message is drawn and kept at
+once, and one conversation's messages reach the host one at a time, in the
+order sent. A host that's away (the composer sends to a live conversation
+while disconnected), slow (an answer past `DELIVERY_PATIENCE_MS`, or the
+bridge's `HostCallTimeoutError`) or busy (a rewind, a provider switch, a turn
+still ending, a move in transit; `waitsFor`) leaves it waiting, with that
+reason on its row in the queue ("Waiting · …", with Send now and Remove), and
+later messages wait behind it; it goes by itself under its one ID. A steer
+shows as steering until the turn takes it; a host busy with the previous steer
+is asked again for `STEER_BUSY_MS` before the words go next, and a steer whose
+outcome is unknown no longer holds the next one (`LiveActions.submit`).
+`npm run test:durable-outbox` holds it to that against a scripted host: away,
+busy, 5 s stalls, a lost answer, duplicate tries, steers mid-turn and a reload
+mid-delivery; `test:steer-landing` checks a message queues and a steer lands
+mid-turn on each of the six harnesses by its own driver's landing.
+A refused message comes back
+into the field only if the field is empty, else it's kept under the composer
+with Retry (`outbox.ts`). Under each sent message the phone says where it is,
+in a word (`delivery.ts`): Waking…, Sending…, Not confirmed · Retry, Queued,
+Delivered; and the status capsule says Working only once the host started the
+turn. `npm run test:cloud-conversations` (`test-web-client.ts`) covers the
+rules, and the web proof's Mac (`prove-web-client.ts`, `begin`) gives the
+phone's behaviour cases a Thread of their own on each scripted cue.
+
+When something can't be reached, the web app says where it stops, never just
+"off" (`src/web-client/diagnosis.ts`): the chain this phone → Mako Cloud →
+the Mac (or the cloud machine) → its harness, each reached, not reached, or
+not checked, from what each call last met (`reach.ts`: the gateway's own
+outcome and correlation ID, kept by the place it went to), the list's word on
+a quiet Mac (last seen, clamped to now) and the open Session's failed start.
+One headline names the first hop that failed. Try again reads the list afresh
+and asks the Mac. Copy diagnostics quotes IDs, versions and times, never
+secrets.
+
+Where the hop that failed is the device, the card names its stage
+(`DiagnosisStage`) and gives the one thing that brings it back (`fix`).
+That's something done on the device itself, since the phone can't do it, and
+the card leaves by itself once the device answers. The stage comes from what
+the device said as it went: its runtime's `going-quiet` reason, which the
+account carries as `QuietDevice.why` on `device-quiet`. The stages are:
+
+- `sleep`: asleep. Where another of the account's devices is awake on its
+  network, Wake (below); otherwise the fix says what to do on it: press a key
+  or open its lid.
+- `quit`: Mako is closed. Open Mako there.
+- `sign-out`: signed out. Sign in there.
+- No reason: it dropped. It's asleep or offline; wake it or check its
+  network, with the causes it may be.
+- A Mako older than `DEVICE_MAKO_NEEDED`: it needs Mako's update. Update it
+  there.
+- A link that fails while the account doesn't call the device quiet: its
+  network. Mako reconnects by itself.
+
+A quiet device's stage and fix are said plainly wherever it shows, in the same
+words (`quietTitle`, `quietFix`, `quietLine`), never only in Copy diagnostics:
+
+- A Thread on it: on a phone or tablet, over the composer's words
+  (`QuietDeviceLine`), whether the Thread is read from its copy or only its
+  waiting messages show; in a laptop's browser and on the desk, the notice
+  over the composer (`useCopyNotice`), the fix on its line. The bar's moon
+  stays; no card or strip says it again.
+- Settings › Devices & sync › Devices, on every form: "Asleep since 14:02" ("Mako
+  closed", "Signed out"; "Quiet" where it said nothing), its fix under it.
+- A row in the rail or the phone's list: its tip and spoken label
+  ("Studio is asleep, last seen 3 hours ago").
+
+Wake (`docs/device-wake.md`): each device says how it's woken (its MACs, a
+hashed name for each network it's on, whether waking is on, a Sleep Proxy on
+Wi-Fi), read without root and carried on the account's list as `wake`.
+`wakePlan` picks a peer awake on the sleeper's network; the peer reads the
+sleeper's MACs from the list itself (`mako:wake-send`), never from the caller,
+and broadcasts the magic packet on UDP 9 and 7. A phone reaches the peer
+through the gateway; a Mac or an agent (`machine`'s `wake`) asks its own host
+(`mako:wake-device`). The woken device is asked to stay up (`mako:wake-hold`:
+`caffeinate -u`, then a 10-minute idle hold), since a packet's wake is a dark
+one. Every quiet-device surface and the place picker's rows use one action
+(`useWake`, `WakeAction`, the pickers' `provideDeviceWake`): Wake, "Waking Studio…",
+cleared when it answers, or after 30 s why it probably didn't and its fix. No
+peer on its network: no Wake, the fix on the device, Continue in the cloud
+where the Thread may move. Turning a Mac's waking on (`pmset -a womp 1`) takes
+the person's password, asked from that Mac's own row in Settings › Devices & sync ›
+Devices. A proof never wakes or sleeps the Mac it runs on: a screenless host
+neither stirs it nor holds it, and `test:device-wake-live` sends to a made-up
+MAC on a high port.
+
+The desk's stage panels say them too. A read the network failed is asked once more; a change never is
+(`Gateway.rest`). An account whose Mac was never heard from gets Connect your
+Mac (`connect-mac.tsx`), which ticks itself from `device-joined` and the Mac's
+first rows or answer; a Mac the account calls quiet connected before, and gets
+the diagnosis instead. Only `owner-unavailable`, `unavailable` and `restarting`
+say a place wasn't reached; any other refusal came from one that answered, and
+a Mac's live update is it answering. Mako Cloud's standing is one fact for the
+list and every Thread (`cloudReach`): the live account stream, else the last
+request. A Thread's app is said once per screen (`appShownAs`): the capsule's
+App running · Open on a phone, a card per server with a tablet's or laptop's
+room (`previews.ts`, read from `mako:thread-app` while the Thread is in front,
+closely while it starts, and passively, so a window left open on a cloud
+Thread neither wakes its machine nor keeps it running); loopback links in its
+transcript open there. A move between a Mac and the cloud is watched, not
+waited on: a Mac's rows say it from its first step (`ListedSession.move`,
+link version 11, `MovesUnderWay`, cleared when the move stops running however
+it ended), a watched conversation's owner relays each `thread-move-step` and
+`thread-return-step` (`SessionPublisher.own`), packing with its upload's bytes
+(`SentProgress`), and a strip above the Thread's transcript, which stays with
+its composer (`move-card.tsx`), draws a bar that only goes forward
+(`move-progress.ts`), written through refs, from the step's start as the list
+said it. After `own-branch` with `to` the forked conversation is followed. A
+move's answer the network lost is `unconfirmed`, never a failure: the Mac is
+asked again under the same move ID (`followAnswer`), and a later step
+overrides it; Retry mints a new move only after the owner's refusal. A turn a
+refused move paused goes on here in words that say it stayed
+(`SavedContinuation.stayed`), so no transcript draws "Moved to the cloud" over
+it.
+
+A client and a device on the same network or tailnet talk directly
+(`docs/direct-routes.md`, `@mako/protocol/direct-routes`). A host client (the
+`CloudAccount.session()` that another Mac's desk uses) and the web client's
+`Gateway` both wrap the gateway session in `directRoutedSession`. It asks the
+device for its routes through the gateway (`mako:direct-routes`, passive),
+probes them, and moves that runtime's calls and live streams onto the first
+that answers. When the route closes or goes silent, it moves them back.
+Repeats stay on the gateway, and the device runs one operation once by ID
+whichever way it came (`CarriedOperations`, shared with the direct listener).
+The device's side is `DirectRoutesHost` (`transport/direct-network.ts`,
+`direct-server.ts`):
+- a TLS listener on each private IPv4 address of a real interface, with its
+  own pinned certificate;
+- Tailscale Serve on 47443 to a loopback listener, set only where HTTPS is on
+  and the port is free, and said only after it reaches itself.
+
+Both take only a gateway-signed connection token for the device's own account
+(checked against the cloud's `/.well-known/jwks.json`, `connection-token.ts`)
+and the same actor rule as the gateway. A device removed or signed out
+(`device-removed` on the account's stream) loses every direct connection at
+once: listeners close its connections and refuse its tokens
+(`DirectRoutesHost.revoke`), across a host restart too (`direct/removed.json`,
+held `REMOVED_HELD_MS`, past its last token's life), and clients stop reaching it directly
+(`DirectRoutedSession.removed`). A browser takes only the tailnet
+route: no browser trusts a LAN IP's self-signed certificate, and an https page
+can't open `ws://`. Cloud machines don't listen; the gateway is their only
+entrance. `MAKO_DIRECT_ROUTES=0` turns it off. `npm run
+test:cloud-conversations` (`test-direct-routes.ts`) and `bench:sync-latency
+-- --direct` cover it.
+
+The account's devices are one component on a Mac and in a browser
+(`src/components/settings/devices.tsx`, `Devices`): Settings › Devices & sync › Devices on the
+desk (`devices-section.tsx`, fed by the host's `mako:cloud-devices`) and the
+web app's Settings (`web-client/devices.tsx`, fed by the account's list and
+the gateway). It reads nothing itself; `form` picks a window's sizes or a
+finger's. Every rule it shows is in `contracts/account-devices.ts`, so both
+say the same of a device: its family (`deviceFamily`: a `runtime` device is a
+machine of the person's own), its health (`deviceHealth`: the account's
+`device-quiet` where the list hears it; then `heard`, a device that lists
+work the account doesn't call quiet, which is there whatever its record says;
+else `lastSeenAt`, which is only as new as the record's last read and which
+the cloud writes as a device joins, so one that never moved past that never
+connected. A row is evidence of when it was heard, never of now, so the
+list's word, quiet or there, counts only while the list is current: in a
+browser, followed live and said something within `HEARD_FRESH_MS`
+(`deviceReadings`; each event and each re-read of the devices while Settings
+shows makes it so), never a list painted from the cache or one being
+followed again; on a Mac, while its own link to the account is up
+(`deviceEvidence` in `lib/device-places.ts`, over the conversations its host
+lists). Otherwise the counts stay and each record speaks for itself),
+whether its Mako is behind (`needsMakoUpdate` against `DEVICE_MAKO_NEEDED`; a
+checkout's 0.0.1 is never judged), and the lines Add a machine shows
+(`joinCommand`, `containerCommand` after `CONTAINER_APPARMOR_COMMAND`, which read the container's profiles from its
+image), which are `docs/linux-device.md`'s and
+change with it. Every line runs as it's written: where a window can't name
+the cloud the container's line passes the shell's own `MAKO_CLOUD_URL` on,
+never a placeholder a shell would read as a redirection. A Mac names the
+cloud it's signed in to; a browser names the one its gateway says of itself
+with its connection (`WebConnection.cloud`), since the app's own host passes
+on only the app's routes and a machine can't join there. A row's facts say each thing once (`deviceFacts`: a Linux
+machine's system leaves out the Linux its kind said), each kept whole when the
+line breaks. What runs on a device is its Threads, counted from what the
+window already holds: a browser folds the list's rows by Thread, a Mac its
+conversations by the place they name; which rows are Fins the list doesn't
+say. Add a machine waits on the account's `device-joined`
+(`cloudAccountStore.joined`, `accountListStore.joined`) and turns into what
+joined; while it's open the join's toast is left out (`addingMachine`). The
+account never says a join failed, so the sheet stops claiming a wait once a
+code's life is past (`JOIN_WAIT_MS`, by the list's clock, which is read again
+when the window comes to the front; copying a line starts the wait again) and
+says how to get a new code (the join line again; in a container
+`CONTAINER_START_COMMAND`, since a container whose code ran out has stopped
+and keeps its name, so its run line can't run twice); a machine that joins
+after still turns it. Over SSH, the first way a Mac's sheet offers (`ssh` on `Devices`,
+`machine-ssh-setup.tsx`), is a setup the Mac's host runs itself
+(`usage/machine-setup.ts`, `MachineSetups`): the person's own `ssh` with
+`BatchMode` and `StrictHostKeyChecking=accept-new`, one POSIX script on its
+stdin (`machine-setup-script.ts`) that lays the host out as the Linux image
+does (Node, `MACHINE_NODE`, runtime/host/Dockerfile's, pointer-compressed on
+arm64 too where its glibc runs that build, `machineNodeBuild`; the Mac's own
+build from `hostBuildCheckout`, `npm ci --omit=dev --workspace @mako/host`
+there, pruned), joins with `mako-host join --json` and runs it as
+`mako-host.service` does. The code is the person's to approve on the account's
+page, which opens once; nothing on the Mac approves it. Every stop is a state
+with its one fix (`MachineSetupFix`: a line to run here, or retry, which goes
+on from what's installed). Settings (`mako:machine-setup-start`, the
+`machine-setup` event), the agents' `machine` tool (`mako:machines-act`,
+`MachineTool`: on full access it runs; below it a machine is the person's, and
+the refusal names the one field in Settings; never another device's Apex's) and
+`mako-host machine add` are its three doors. A setup that's ready is recorded by
+its device (`machines.json` beside the cached Node builds), so Remove in
+Settings, once the account removed the device (`removed` on
+`declareCloudAccountMethods`), takes Mako off that machine over the same SSH
+(`MachineSetups.uninstall`); a device sends the name it joined as with its usage
+digest, not its hostname; the bridge carries Settings' calls
+as one member (`machineSetup`) and the store follows the events once Settings
+loads it, so none of it weighs on the desk's start;
+`scripts/test-account-devices.ts` drives it through a stand-in `ssh`. On a phone a row's facts break between facts and its
+lines wrap, so nothing runs into Remove or is cut;
+`scripts/test-account-devices-pane.tsx` checks each fact is whole and none starts with a dot. A
+removal pressed in the sheet fails in the sheet (`failure.device`), never
+behind it. Where a Thread runs is one glyph
+(`ui/place-mark.tsx`, `runPlace`): a cloud, a server for a machine of the
+person's own, a laptop for a Mac. The device's kind travels with the row
+(`LiveSummary.elsewhereKind`, from the account's devices in
+`CloudConversations` and `sessionOf`), and a conversation's place stays what
+its listing said through its live batches (`summaryOf`), so a window that
+lists after one still names the machine. `scripts/test-account-devices.ts`
+holds the rules, and `scripts/test-account-devices-pane.tsx` draws the pane in
+the desk's and the touch form without a window: each device's row, Add a
+machine joining, its code run out and a removal failing, Wake, trusted devices
+and browsers (`web-desk.html?machine` and `phone-apex.html?machine` still run
+Threads on a machine).

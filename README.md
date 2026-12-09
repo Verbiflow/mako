@@ -246,8 +246,8 @@ Two small processes outlive the host on purpose: a terminal daemon that keeps
 your shells alive, and a session sync daemon that watches provider stores.
 Both are replaced automatically by the build that starts them. Session sync
 runs inside the app by default; "keep syncing when closed" in Settings >
-Agents turns it into a user-level login item. [AGENTS.md](AGENTS.md) has the
-full set of rules.
+Agents turns it into a user-level login item. [docs/daemons.md](docs/daemons.md)
+has the full set of rules.
 
 ## Security
 
@@ -304,7 +304,8 @@ npm run typecheck
 npm test --workspace @mako/sessions
 ```
 
-Read [AGENTS.md](AGENTS.md) before touching provider or host code.
+Read [AGENTS.md](AGENTS.md) before touching provider or host code, and
+[docs/providers.md](docs/providers.md) before changing how a harness runs.
 
 ## License
 

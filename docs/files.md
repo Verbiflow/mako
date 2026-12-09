@@ -1,0 +1,154 @@
+# Files and file watching
+
+This page holds the Files view, its index, and watching. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+
+## File watching
+
+Everything the host watches goes through one watcher child
+(`workspaces/watch-backend.ts`): one FSEvents stream per distinct folder and
+ignore list, which parcel shares, plus the child's canary. The canary calls
+delivery silent only after 30 s with nothing heard, and reports how late beats
+arrive otherwise: a degraded fseventsd delivers in batches, seconds apart,
+with nothing lost. That is a fault, not a busy Mac. One a month up held 24 GB
+(10.5 GB resident) and delivered every app's events 2.6 s late at the median;
+`sudo killall fseventsd` brought it back to 11.5 ms and a few megabytes, and
+it stayed there through three times the traffic. A silence makes every watch poll
+(`pollTree`) and restarts the child, at most once every 10 minutes. The
+tracker rescans a root for lost events at once after a quiet while, then 2 s
+after the last, doubling to 10 minutes while losses keep coming; roots take
+turns, and each next rescan rests 19 times as long as the last ran. A watch
+polling because delivery went silent is rescanned once, when it listens
+again. A canary later than 5 s tells every watch it's `late`, and each also
+polls every 15 s (`CALM_POLL_MS`): an fseventsd that far behind was seen
+holding one stream's events back for minutes. A change heard as late as the
+canary measures is still dated by its
+modification time, and calls are kept that much longer for it to reach
+(`TrackerOptions.deliveryLagMs`). History reads leave Mako's own folders to fseventsd (`exclude`, at most
+eight inside a root). `WatchReadings` counts all of it and logs each change of
+state under `watch`; Settings › Maintenance shows it as Mako's footprint
+(`mako:mako-footprint`, `FootprintReadout`), with Mako's own processes apart
+from the agents it started. Once a 5 s canary deadline on such a Mac muted
+every watch, restarted the child and rescanned every root about once a
+minute, all day: 45 million files stat-ed in two days. `npm run
+bench:mako-footprint` runs a scripted stretch of work against budgets
+(`--drops <s>`, `--slow-delivery`).
+
+The daemon's own health is read apart from any watch
+(`workspaces/file-events-service.ts`, `contracts/file-events-service.ts`),
+without root: every canary beat goes to the host (`beat`), and fseventsd is
+degraded when two readings a minute apart of its resident memory (`ps -o
+rss=`) are past 1 GB, or when the median beat of the last five minutes (three
+at least) is past 1 s, or the canary is unheard for three. Lag counts only on
+a Mac not busy with other work (`busySinceLastAsk`: half the cores, or heat)
+and not in the ten minutes after fseventsd starts over, when only memory is
+judged. Healthy, a beat takes 13 to 60 ms on a quiet Mac and a few hundred on
+a busy one: a first cut at 250 ms told a person with a healthy 11 MB daemon
+it was degraded at 257 ms, two seconds after they had restarted it. The
+degraded daemon this is for was 2.6 s late for days at 10.5 GB. The 5 s
+`SLOW_DELIVERY_MS` is only when watches start polling around it. The host
+decides whether the desk says it (`notice`): once an episode, which only half
+an hour healthy ends; "Not now" (`mako:file-events-dismiss`) holds until
+midnight, kept in `<data root>/file-events/notice.json` for every window and
+the next host, and only a reading twice as bad, or degraded for a new reason,
+says it again. A restart answers its episode the same way. A sample every 15 minutes, and at each change of
+state or daemon, keeps memory, lag and what Mako did since (watches and
+streams, watcher starts, history reads, turns running, wakes) in
+`<data root>/file-events/fseventsd.jsonl` for a week. Degraded, the desk says
+so in a card floating under the title bar (`FileEventsNotice`, with the host's
+link and update notices in `app-shell.tsx`'s `data-window-notices`: in the
+column, arriving after the first paint, it pushed the whole desk down) with the
+numbers, and Settings ›
+Diagnostics shows the readings and the day's samples (`FileEventsReadout`).
+"Restart it" (`mako:file-events-restart`) runs one privileged step through
+macOS's administrator password dialog (`osascript … with administrator
+privileges`): into a folder root makes itself, a 5 s `sample`, `vmmap
+--summary`, `footprint` and two hours of fseventsd's `log show`, then `killall
+fseventsd`, which launchd answers by starting it again, then the folder handed
+to the person. Mako copies it into its crash-report folder as
+`fseventsd-<time>/` with `clients.txt` (the sample's
+`com.apple.fseventsd.client.<pid>` threads: who subscribed, gone or not) and
+`summary.json` (the zones' allocation counts, before and after, the day's
+samples), starts the watcher child over (`recover`: every watch hears
+`dropped` and rescans) and ends history reads under way, and measures
+delivery again with a probe (`probeDelivery`, five beats in a child of its
+own). A new fseventsd pid, from Mako's restart or anyone's, is a restart: a
+history read whose mark is from before one reports every root `lost`
+(`DaemonRestarts`), and app proofs say links weren't checked rather than
+passing. A history read waits for its sentinel with replays spaced from 20 ms
+doubling to 500 ms: each replay is a stream fseventsd registers, and at a
+steady 20 ms a daemon 2.6 s behind was asked 130 times a read.
+`scripts/test-file-events-service.ts` covers it against fakes, and
+`test-watch-backend.ts` through a real child whose canary is held 400 ms
+late. Tests that start apps reap them in `finally` and on a signal
+(`scripts/lib/reap-apps.ts`): they're detached, so they outlived failed runs.
+
+## Files
+
+The Files view (the right sidebar's Files, the web app's Files over a Thread or beside its transcript, and the
+composer's `@` list and the palette's Open file) reads one index per folder on the host that has the folder
+(`workspaces/file-index.ts`, its pure core `contracts/file-index.ts`). It's built once: what Git tracks from its
+index alone, so a 100,000-file repository is browsable in milliseconds, then the untracked files, which take a walk
+of every folder, join it. A folder that isn't a repository is a bounded walk that asks each repository inside it for
+its own files. After that every path the tab's watcher hears is asked of Git again at that path (`listFileStates`,
+`ls-files -t` with the path as a literal pathspec), so ignore rules and new folders come out as Git says and the
+index adds or removes what differs; only a lost event, a burst of more than 500 paths or an index nobody watches and
+nobody read for five seconds reads the folder again. A conversation's folder browsed from another device has an index
+of its own with a watch of its own, dropped three minutes after the last look (`ConversationFiles.index`).
+
+A window asks for folders a few at a time (`mako:files-folders`, `mako:live-files-folders` for a conversation's),
+each listed folders first and to 2,000 entries, a chain of lone folders folded into one row, and says which version
+it holds, so a refresh with nothing changed is one small answer; Git's changed marks follow a step behind and never
+hold a listing up. A name is found at every keystroke (`mako:files-find`): a character mask rules most paths out, a
+query that only grew searches only the last one's matches, a match in the file name outweighs one across folders,
+and letters strewn far from the best are dropped. Text inside files (`mako:files-grep`) waits for a pause, runs
+`git grep` over what each repository tracks without `--untracked` (which walks every folder before its first match:
+5.4 s against 76 ms on 100,000 files), reads the untracked files the index already knows itself, and stops at its
+limit; a newer search in the same folder stops the last. A host older than these calls is answered in the window by
+the same core over `listFiles`. Highlighting runs in Pierre's worker pool (`lib/highlight-pool.tsx`; its workers end 30 s after the last view
+lets go, `lib/idle-pool.ts`, which `scripts/test-idle-pool.ts` holds to that) with one theme, `lib/syntax-theme.ts`, onto the `--syntax-*` tokens; each file wears its kind's mark (`lib/file-kinds.ts`,
+`components/ui/file-icon.tsx`), drawn in one stroke on one grid and told apart by shape, never hue.
+`scripts/test-file-index.ts` holds it to that, and `scripts/bench-file-search.ts` (CI's `file-search`) times it against
+the old way in turns in the same run on this checkout and 100,000 generated files. `node scripts/files-ui.mjs` serves the real
+panel and viewer over a folder's index, and `scripts/files-ui-shots.mjs` draws them, `--phone` as the web app does.
+
+A cloud Thread's folder is its machine's, and the desk acts on it there (`workspaces/elsewhere.ts`): its files, Git
+and pull requests go to its machine through the conversation's route (`ELSEWHERE_CALLS`), its Pull requests tab's
+board when it asks of that folder alone (a machine with no GitHub access for its repository says so,
+`GitHubStatus.cloud`, and the pull request surface offers Give access and Use your GitHub sign-in, never `gh auth
+login`), and a pull request opened from that board when the board named its
+repository (`ElsewhereBoards`). A commit message is drafted by this Mac's model, since machines hold none of the
+person's model connections: the machine reads the changes' evidence (`mako:git-draft-evidence`) and keeps the written
+draft (`mako:git-draft-keep`) only if nothing moved meanwhile, so its Commit commits exactly what the message says
+(`GitDrafting.commitMessageFrom`; `readCommitEvidence` and `writeCommitMessage` in `@mako/git`, `draftCommit` made of
+both). Its shells run on the machine
+(`workspaces/remote-terminals.ts`): a shell made for a cloud conversation (`TerminalCreateOptions.conversation`) is known here as
+`cloud~<conversation>~<id>`, so every later call finds its machine whichever Thread is in front, and a window attached
+to one is sent its output as a local shell's, read on the machine one held read at a time (`mako:terminal-read`,
+`terminals/reads.ts`). A read acknowledges what it passed, so a slow link pauses the shell through the daemon's own
+flow control; reads are passive and never wake a sleeping machine, typing and a resize do. A shell typed in or writing
+within a minute is the machine's work, and so is one running a command, silent or not: the daemon lists each running
+shell's foreground program when it isn't the shell (`TerminalSession.foreground`, from the PTY), the machine reads that
+every 10 s (`TerminalReads.watchForeground`), names it in its work ("Running npm in a shell") and the tab says it
+keeps the machine awake. A host started without `$SHELL`, as a machine's is, opens the login shell the user database
+names (`loginShell`), never `/bin/sh` reading bash's profile. A new host lists the machine's running shells for the cloud Thread in front, without waking
+it, and a new shell asked at a folder where one still runs is that one, so a restart never leaves shells unseen. These calls reach a host through
+the gateway only on a cloud machine (`CLOUD_MACHINE_CALLS`, `HostMethods` `cloudMachine`): no device opens a shell on
+a person's Mac that way. A machine from before them says so in the Terminal panel beside Bring back to this Mac, never
+with one of this Mac's shells in its place. Open in editor and Reveal in Finder open this Mac's copy of a Thread moved
+from here (its followed worktree) and say so; with none they offer Bring back to edit. `scripts/test-terminal-remote.ts` runs a shell
+end to end on the real daemon, `scripts/test-commit-draft-elsewhere.ts` a draft, and `scripts/test-cloud-desk-ui.mjs`
+(`?mock&app=cloud-thread`) the desk.
+
+A shell block in an answer offers Run beside Copy (`ShellRunButton`): a `bash`, `sh`, `zsh` or `shell` block runs as
+written, and a `console` block, or an unnamed one, its `$ ` commands without their prompts or output, with the lines
+the shell would read as part of each (`shellCommand`). Only once its closing fence was written (`remarkClosedFences`)
+and the answer finished, never on the person's own message, and never on a block whose drawn text could differ from
+what the shell gets (a control or invisible format character) or would leave the shell waiting. Nothing runs until the
+person clicks. Run opens the Terminal dock and types into a shell of the Thread's folder where the Thread's shells run
+(`shellPlace`): this Mac's, or its cloud machine's, named by the conversation; a Thread on another device or read from
+its copy has no Run. It takes an idle shell there, the one on screen first, never one with a program in its foreground
+as the daemon lists it this moment, or opens one and waits for its prompt (`runInTerminal`, loaded on the click); where none starts
+(its folder is gone, its machine can't open one) nothing is typed. Several lines go as one bracketed paste where the
+shell says it takes them (zsh, bash 5.1), so a line that reads the terminal never takes the lines after it, and entered
+line by line otherwise. Only the desktop's window offers it (`ShellRunContext`): the web client has no terminals.
+`npm run test:shell-run` holds the parsing and the routing, `test:shell-run-ui` the desk.

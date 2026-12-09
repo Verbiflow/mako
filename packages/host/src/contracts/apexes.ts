@@ -8,7 +8,7 @@ import type { Memory, MemoryKind, MemoryScope } from "./memory.js"
 import type { ProposedLayer } from "./config-kinds.js"
 
 /**
- * An Apex (AGENTS.md, "Apexes"): a top-level Thread the person, or an agent for them, made an Apex to own an area, with
+ * An Apex (docs/providers.md, "Apexes"): a top-level Thread the person, or an agent for them, made an Apex to own an area, with
  * a name, a description of what it handles, its own rules, its Fins' rules and a plan. No kinds or types: what it's for
  * is its description, which the Apex writes the lasting parts of into its rules and plan at its first task. Its profile
  * is what makes it one (`Agents.isMadeApex`), in the Thread store (`apexes`), with its files in its folder of the

@@ -14,7 +14,7 @@ import { AgentsWorld, HARNESSES, type Script } from "./lib/agents-world.ts"
 /**
  * One reading of why a queued message waits, and one rule for what goes next
  * (`npm run test:request-holds`), step one of the one delivery queue
- * (`AGENTS.md`, "One delivery queue"). Covered: the hold each held message is
+ * (`docs/access-and-steering.md`, "One delivery queue"). Covered: the hold each held message is
  * under; an edit, a sign-out, a message about to go again or one Mako's exit
  * paused keeps the line, while after the person's Stop a new message goes and
  * what the Stop paused waits for Resume; a message about to go again goes first when a new one comes;

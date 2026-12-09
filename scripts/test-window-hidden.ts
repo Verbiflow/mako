@@ -10,7 +10,7 @@ const { everyWhileShown, setWindowShown, windowShown } = await import("../src/li
 const { followWindowShown } = await import("../src/state/window-hidden")
 
 /**
- * A window nobody can see (AGENTS.md, "The hot path"): it takes every batch in, so nothing is lost and its revisions
+ * A window nobody can see (docs/hot-path.md): it takes every batch in, so nothing is lost and its revisions
  * stay continuous, and does nothing that only serves drawing. No projection, no text said ahead, no clock. Shown
  * again, it draws once and holds what a window that was visible throughout holds.
  */

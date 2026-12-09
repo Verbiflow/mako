@@ -241,5 +241,5 @@ Left, in this order, each its own pull request behind the same switch, turned on
    `carryDrafts` runs once over `mako.thread-session-drafts.v1` with the host's splits.
 4. **The workbench's tabs** as above, replacing `session-tabs.tsx`, with the live mark from the rail's.
 5. **The place chip** in the header, reading `placeOf`'s worktree.
-6. **Turn it on.** `oneConversation` defaults on for every host (the isolation check goes); `AGENTS.md`'s Product
-   surface is rewritten to match; `ThreadGroup` and `threadGroups` retire once no window reads them.
+6. **Turn it on.** `oneConversation` defaults on for every host (the isolation check goes); the Product surface
+   (`docs/product-surface.md`) is rewritten to match; `ThreadGroup` and `threadGroups` retire once no window reads them.

@@ -1,0 +1,376 @@
+# Developing Mako
+
+This page holds lint, disk space, and running and checking the UI. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+
+## Zero lint debt
+
+Every source change must leave both ESLint and Oxlint clean. Run `npm run lint`
+before handoff; `npm run lint:anti-slop` must report zero warnings and zero
+errors. Do not disable, downgrade, or bypass anti-slop rules. A narrowly scoped
+exception is allowed only when the owning external API makes a typed boundary
+impossible, and it must include a precise safety invariant plus a regression
+test. Existing debt is never a reason to add new debt.
+
+## Disk space
+
+Scratch copies of the checkout, scratch builds, packaged apps, test homes and
+benchmark worlds go in the Thread's scratch folder (`$MAKO_THREAD_SCRATCH_DIR`),
+never the data folder (`$MAKO_THREAD_DATA_DIR`, for screenshots and reports),
+and you delete them before you hand off the task. Mako removes a Thread's scratch
+once it is archived, its Fin finished, or it has been quiet three days; told to
+use the data folder, Fins left 175 GB there on one Mac (`thread-data/<app key>`,
+which `AppDataRetention` now offers to remove in Settings › Maintenance). The
+benches that write a scratch tree take `$MAKO_THREAD_SCRATCH_DIR` first. Never copy `release/` or `node_modules` by hand: one hand-made update
+rehearsal copied `release/`, reached 25.6 GB and filled the disk. To rehearse
+a Settings update, run `npm run test:settings-build` (`-- --as-installed-updater`
+rehearses an older installed updater, which passes no `MAKO_BUILD_SOURCE`); it
+removes its working folder unless given `--keep`. Builds clean up after
+themselves, so keep it that way when you change them: `package-mac.mjs` keeps
+the newest three packaged builds in `release/` (`scripts/lib/prune-release.mjs`),
+`update:local` removes its `.local-update-*` output when it ends, and Settings
+builds and `update:local` refuse to start when the disk lacks room
+(`ensureBuildSpace`). A new script that writes a build or a copy removes it on
+every exit path.
+
+## Working on the UI
+
+`npm run dev` (or `npm run web`) attaches a local web UI to the `dev` profile's
+persistent host, starting it if absent; `npm run desktop` attaches a desktop
+client to that same host. The installed app runs its own host on the default
+profile, so a development restart never drops the desk you work in and an
+in-app install never closes a development session. Pass `--shared` to attach
+development clients to the installed app's host on purpose. The host owns
+provider processes and journals; closing every client or stopping Vite does not
+terminate agents. Open Vite's URL without `?mock` for normal UI verification.
+Opening a thread does not start an agent; sending a prompt does. `MAKO_PROFILE`
+or `--sandbox` explicitly selects another separate host. Never silently create a
+second host when attachment fails.
+
+To look at the interface without being able to change anything, run
+`npm run desk:fixture`. It serves a web page on a `fixture-<checkout>` profile,
+starts no desktop window, and its host refuses every host call outside
+`packages/host/src/contracts/fixture-desk-policy.ts` from every client: the page proxy,
+Electron windows on its socket, and its own hidden desk windows that agents
+drive. Writes, provider calls, git, terminals and unknown calls fail with
+`fixture-refused` before their arguments are parsed. It still reads the real
+conversation catalog, so real titles and transcripts appear. Below the host
+calls, the shared Thread store, session ledger and archive are constructed
+`readOnly`, and the host hands its harnesses strict `NativeStores`
+(`packages/sessions/src/read-only-sqlite.ts`, carried as `HarnessContext.stores`
+and as `strictStores` into the usage worker and the Cursor and OpenCode child
+isolates), so every harness database opens read-only and every removal
+throws `ReadOnlyStoreError`. While a writer has a database open it is read
+`mode=ro&readonly_shm=1`, so the main file and `-shm` are held read-only and
+commits stay visible; SQLite always opens `-wal` read-write but this
+connection never writes it. With no writer it is read `immutable` and
+reopened once the file changes. A plain `--sandbox`
+or `dev` desk changes real conversations and settings.
+
+The host keeps its own log at `<data root>/logs/host.log` (`packages/host/src/base/host-log.ts`,
+rotated to `.1` at 4 MiB) because it is spawned detached with its stdio ignored.
+Every provider spawn, startup step, refused setting, failed prompt and exit is one
+line; `console.warn`/`console.error` are mirrored; crash reports add a summary
+line; Settings > Diagnostics reveals the file. Lines are published on
+`mako:host-log`; `host-main.ts` keeps them (`installHostLog`), and a test that
+wants them opens a log and calls `keepHostLog`. Fields are explicit and stderr
+tails are scrubbed of bearer tokens: never log an environment, a header list or
+a request body. ACP startup is bounded by silence, not a fixed budget
+(`packages/host/src/harnesses/provider-startup.ts`): a step fails after 20 s without any stdout or
+stderr from the process, after 120 s regardless, or at once when the process
+exits, and the error names the step, what had already finished and whether the
+process is alive. Grok once answered `initialize` in 150 ms and then sat silent
+for 19 s inside `session/new`; the old fixed 20 s budget killed it while a
+provider still connecting MCP servers one notification at a time would have
+been killed too. A failed request offers Send again in its recovery details and
+keeps the failed record. JSON-RPC error `data` reaches user-facing messages
+through `errorMessage`; "Invalid params" alone once hid "Unknown model config
+option: effort". In a running ACP session only the current model's unreported
+options are fixed; another model's catalog options stay editable because
+choosing it switches the session. Every provider process the host spawns (ACP
+agents, the Codex app-server, the Claude SDK CLI) is recorded in
+`runtime/provider-children.json` under the data root and removed on exit; the
+next host reaps what an earlier host left, but only a pid that still runs the
+recorded executable and started when the record says (`provider-children.ts`),
+because a killed or replaced host never reaches `stopAcp()` and four idle
+cursor-agent processes from three earlier hosts were once found a day later.
+A host that stops leaves none running: discovery ends its queries and refuses
+any asked after (`DiscoveryProcesses.stop`), and once every owner has stopped
+its own, whatever is still recorded gets SIGTERM, then SIGKILL, with its process
+group (`ProviderChildren.end`). A Grok sign-in check asked as a host began
+stopping once spawned after it and went on writing into a test's scratch home
+while the test removed it. A test removes a scratch folder with `removeScratch`
+(`scripts/lib/scratch-processes.mjs`), which waits for whatever still runs there
+and names it instead of flaking; `test-isolated-host.mjs` asserts none is left.
+Mako-owned Node children use `headlessNodeExecutable` (`headless-node.ts`):
+on macOS it selects Electron's bundled Helper, whose `LSUIElement` policy
+keeps each Cursor SDK process, managed MCP server, browser native host and
+daemon out of the Dock. Never launch a headless script through the main
+Mako/Electron executable when the Helper is available.
+Every harness process (agents, app servers, SDK children, model discovery)
+starts through `spawnProviderProcess` (`providers/provider-process.ts`), which
+refuses a folder that no longer exists with `MissingWorkingDirectoryError`
+before spawning. Node reports that case only as `ENOENT` on the executable, and
+a picker left open on a deleted worktree once retried Claude discovery there every
+two minutes; discovery in a missing folder lists the account's models instead.
+Inside the Cursor SDK child, a shell whose remembered folder was deleted
+(`cd x`, then `rm -rf x`) made SDK 1.0.31 throw an unobserved `spawn /bin/zsh
+ENOENT` rejection that ended the turn with exit code 70. Even with that
+rejection tolerated, every later shell call failed. `shell-folder.ts` turns such a call
+into a refusal naming both folders and moves the shell to the workspace. The
+child logs spawn-failure and abort rejections instead of exiting, and the
+`WriteIterableClosedError` a failed exec's unawaited write to its closed
+stream rejects with (in SDK 1.0.35 and 1.0.40); any other rejection is still
+fatal.
+`test-provider-startup.ts`, `test-provider-process.ts`,
+`test-cursor-shell-folder.ts`, `test-host-log.ts`, `test-provider-children.ts`
+and `test-composer-settings.ts` cover these.
+
+When the host closes for a restart, install or quit it answers every pending
+call with `host-restarting` (`packages/host/src/contracts/host-connection.ts`) instead of
+resetting the connection. The client turns that, and a dropped socket, into
+`RuntimeDisconnectedError`; `packages/host/src/contracts/host-call-recovery.ts`
+repeats a call once a host is there to take it (the same one, shown alive, or
+the one the event stream reattached to) according to one table,
+`packages/host/src/contracts/host-call-policy.ts`: `read` channels change nothing;
+`replay` channels are mutations the host settles by a caller-minted id (a
+request, conversation, transfer, action or fork id) or whose repeat reaches
+the same end state (cancel, close, set a mode), so the host answers a repeat
+with the first acceptance and never starts the work twice; everything else
+is `never` (a commit, a push, shell input) and only the user decides. A
+replay travels as `attempt: 2` in `RuntimeCallSchema` and the host logs it
+under `rpc`. Add a channel to `replay` only after reading its handler: it
+must return the first acceptance for a repeated id and refuse a repeated id
+whose content differs. A send the outage swallowed is kept staged as
+`unconfirmed` and re-issued from `reconnect()` under the same id
+(`replayUnconfirmedPrompts`), so "Delivery unconfirmed" is reserved for a
+host that died with the turn, never for a dropped socket. The renderer
+treats the disconnect as the reconnect banner (`HOST_OUTAGE_MESSAGE`), not a
+toast. `test-runtime-recovery.ts` covers the table and the second attempt.
+
+A window's connection status follows its event stream, never one call
+(`HostLiveness`, `packages/host/src/contracts/host-liveness.ts`, used by
+`client-main.ts` and the web bridge). The stream is open while the host runs
+and carries a heartbeat every 15 s, so the reconnect banner goes up when it
+ends and comes down on the next `ready`, or as soon as the same stream is
+heard again. A dropped call with the stream open asks the host's `/health`
+and listens to the stream; either answering keeps the window connected and
+the call is repeated at once, and only no host at the socket or 35 s of
+silence raises the banner. A call that waits past its deadline is
+`HostCallTimeoutError`: slow, never a disconnect, never repeated, and
+`unconfirmed` for a mutation. Every request to the host opens its own
+connection (`agent: false`): on 2026-10-30 a window kept the banner while its
+host streamed on, because the host, its event loop held past its five-second
+keep-alive, closed a pooled connection a read had just been written to, and
+the reset read as the host leaving. `test-host-liveness.ts` covers these.
+
+Every `live-batch` and `LiveSummary` carries the host's `epoch`, minted per
+`LiveConversations` instance: its start on its data root (`g<generation>.<root>.…`,
+`takeHostStart`, one past the last, kept on disk before it's used), or, from a
+build before starts, none. Revisions climb within one epoch, but a recovering
+host rewrites what it reopens at the same revision and two hosts never share a
+counter, so `live-recovery.ts` merges a batch onto held state only within the
+epoch, and orders what hosts said by their start, then revision (`olderThan`),
+never by a clock. A reply whose order can't be established (a build before
+starts, another data root) never replaces what the window holds: the current
+host is read afresh. A batch of another start buffers and takes a snapshot;
+after it, what waited goes on if it's of a newer start or of the one the stream
+last said, and is otherwise past: replayed, it would ask the new host for a
+snapshot in its numbering forever (a window once reread one conversation every
+280 ms for an hour after a restart). An unstamped batch (an older host) still
+applies by revision. `test-prompt-delivery.tsx` covers both.
+
+What reaches the window about a live conversation goes through one door,
+`receiveLive` (`src/state/live-door.ts`): a batch, one that waited on a
+snapshot, a listing or a reconnect's summaries, an unlisting, its owner's
+connection, a move's, a return's or a continue's step, a snapshot (a read's or
+an action's answer) and a history page. What its host says unasked goes on the
+record of every read of it out (`moved`, `heard`), so no answer of a read
+speaks for what came after it was asked. A reconnect's summary carries no
+permission, so a Session of this host keeps the one it had and is read again.
+`test-ask-notices.ts` generates host restarts, late and stray replies, and
+batches and listings while reads are out (300 runs, in `test:notifications`);
+`test-live-door.ts` drives each way in under a watch of the store that fails on
+any write around the door (`watchDoor`), which the window's suites keep on too
+(`failAroundTheDoor`).
+
+A window reads a conversation's earlier history, released turns and full
+outputs through a view the host captured (`LiveHistoryReader`). A
+conversation keeps its newest four views; its newest stays while memory holds
+the conversation, since it shares what memory holds, and the rest stay while
+what they keep alive beyond memory fits 128 MB, so one conversation's stream
+never pushes out the view of another being read. A read naming a view the host
+doesn't hold is refused, and host.log says why under `history`. The window then
+takes a current view and reads once more (`withLiveView` in
+`live-recovery.ts`); a snapshot its stream overtook still gives its view when
+every batch since merged in order (`takeView`), and rereads that bring nothing
+newer back off to 8 s. A client making the same call about the same thing 40
+times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
+window's console warnings and errors land in desktop.log under `renderer`.
+`test-live-view-recovery.ts`, `test-live-history-paging.ts` and
+`test-repeated-calls.ts` cover them.
+
+A health probe has three answers, not two. `probeRuntime` returns `absent`
+(nothing listens; a host may start), `ready`, or `closing`: a host that still
+owns the socket answered a reused keep-alive connection with a reset or a
+503 while its `close()` swept connections. `runtimeInfo` throws the typed
+disconnect for `closing` rather than passing it off as `null`, because a
+launcher that read `null` would start a second host into the old one's lock.
+Anything that polls the socket while a host leaves or arrives —
+`ensureRuntime`, the local installer's `localRuntime`, its quit wait and
+startup verification — goes through `settleRuntime`, which waits out
+`closing` for ten seconds and then reports it so the caller refuses
+explicitly. The install once died here: a probe during the quit it had asked
+for surfaced a raw `socket hang up`, the installer treated it as fatal, failed
+to cancel the quit for the same reason, and left Mako quitting with nothing
+to reinstall it. `test-runtime-transport.ts` covers all three states, both
+disconnect shapes, settling through a farewell, and the race against the real
+web host's `close()`.
+
+`npm run dev:fixtures` plus `?mock` is an explicit fixture mode for deterministic
+edge cases, not the default UI verification path. Changes to host handler
+arguments require `npm run generate:host-inputs`, which reads every workspace
+package from source, so it needs no build first; `npm run test:web` checks drift
+and rejects invalid requests before dispatch. It writes the host's table, every
+call's name alone (`host-channels.ts`) and the schemas of Electron main's own
+calls (`desktop-call-inputs.ts`, `DESKTOP_OWN_CALLS`); a call main branches on
+must be listed there (`test-host-inputs.ts`). The web gateway stays loopback-only
+and same-origin; the host endpoint is a private local socket.
+
+Dev launches default to manual renderer updates. Reload UI loads current renderer
+code without restarting provider processes; Open shared-host preview opens a separate
+preview with independently persisted drafts. Host changes still require an explicit
+Restart Mako while the shared host is idle. `npm run dev:hot` opts into automatic
+hot updates. Dev UI storage is checkout-specific; agent runtime storage is shared
+by default. Client versions negotiate the runtime protocol and supported methods.
+An incompatible or unreachable host never authorizes an isolated replacement.
+
+A UI check presses as a person does, through `press` in `scripts/lib/test-window.mjs`: it brings the target into
+view, aims at its middle once that's the topmost thing there and has held still two frames with nothing in the page
+settling (`pressPoint`), moves the pointer there and presses with trusted CDP input (a finger's tap with `touch`, a
+long press with `holdFrames`), and a capturing `pointerdown` listener says where the press landed. A press that landed
+outside its target, or on a target whose middle moved since it was aimed at, fails as "<selector> moved between aim and
+press", naming both places and what the press landed on. The audit of the UI suites in December 2026 found their real
+catches were mostly such layout shifts under a click and races on a slow runner, so a check never presses with
+`element.click()` from the page or at a point it computed itself, and nothing retries a press. Nor does a check sleep:
+`scripts/check-ui-sleeps.mjs` (in `npm run lint`) refuses an awaited `wait(300)`, `pause`, `sleep`, `delay` or
+`new Promise((done) => setTimeout(done, 300))` in a UI check outside a `for`, `while` or `do` loop, where a short wait
+between reads of a condition is a poll. A check waits on what it means: a DOM state (`until`), an event, the page's
+own frames (`frames`), the page having run what it queued (`pageIdle`, for something that must not happen), or the
+page saying it settled (the transcript pane's `data-input-settling` while the reader's input is due to end). The files
+that still sleep are listed in the check by name, as they leave pull requests. Eight core flows of the UI suites kept
+on pull requests are the smoke set (`ci-suites.mjs --smoke`, each suite reading `MAKO_UI_SMOKE=1` to run its flow
+alone), which a pull request that reaches the UI runs once on one Mac with every
+page's CPU slowed four times (`suites-slow`, `MAKO_UI_CPU_THROTTLE=4`, applied by `navigate`). Set
+`MAKO_UI_CPU_THROTTLE` to run any check slowed on this Mac.
+
+`npm run test:workspace-ui` exercises production components with isolated fixtures
+and trusted CDP input, retaining screenshots in its printed temporary directory.
+`node scripts/test-composer-ui.mjs <dev-url>` checks attachment editing with trusted
+input, then compares real provider model controls with discovery without sending a
+prompt. `npx tsx scripts/check-harness-models.ts --live` requires fresh defaults
+from every registered provider; a timeout or missing value fails the check.
+`npm run test:tuning` rebuilds the shared session library and checks discovery
+lifecycle failures, defaults, and probe cleanup.
+`npx tsx scripts/test-prompt-clipboard.ts` checks attachment clipboard metadata,
+selection boundaries, and filename collisions. `node scripts/test-clipboard-ui.mjs
+<dev-url>` (`npm run test:clipboard-ui`) tests native clipboard copy/cut/paste, transcript copy, undo/redo,
+preview recovery, and real-host screenshot pixels without sending a provider prompt.
+Omit the URL to run only the isolated fixture checks; screenshots stay in the
+printed temporary directory.
+`npx tsx scripts/test-devin-settings.ts --live` repeats native discovery and checks
+for retained probe sessions;
+`npx tsx scripts/test-opencode-settings.ts --live` compares discovery with a fresh
+ACP session and deletes that verification session. Neither sends an agent prompt.
+`npm run test:dev-updates` checks deferred update delivery. After building Electron,
+`node scripts/test-provider-e2e.mjs <provider> --steer --continuation` checks real
+mid-turn delivery, idle replies, queueing, native identity, and retained context;
+`--restart` stops the host mid-conversation and reopens the same native session
+through the provider's own resume (Cursor's SDK `Agent.resume`, Grok's
+`session/load`, Codex's thread resume) with no portable history, on the first named provider that can.
+`--control` starts the embedded driver and a background AppKit fixture, asks
+the installed provider to read a random workspace value and enter/verify it
+without naming a control tool in the task prompt. The normal startup advertises
+the task-owned `mako-control` MCP adapter. The test checks
+the fixture state and continuous frontmost sample independently, and removes
+the native session even when the turn fails. Grok needs an advertised tier that
+pre-approves lazy MCP calls (currently `MAKO_E2E_MODE=access:full`); Codex needs
+a model the installed CLI and account both accept.
+The installed OpenCode v2 ACP server rejects concurrent prompts. A free
+`opencode/` model passes normal replies and queueing: Zen withdraws them without
+notice (`muse-spark-1.3-contributor-free`, then `space-bunny-free` and
+`mimo-v2.6-flash-free` in October 2026), so the live tests take them from
+OpenCode's own catalog in their isolated home (`scripts/opencode-free-models.ts`,
+Zen's default first; `MAKO_OPENCODE_MODEL` chooses); verify it with `--continuation`, not by advertising unsupported
+steering. OpenCode starts on its last models.dev catalog and refreshes it after
+startup, so a default Mako read from the first can be a model it no longer
+routes: the driver treats `models-dev.refreshed` and `integration.updated` as
+catalog changes, and a session still on the default it was given moves to the
+refreshed default before its next prompt.
+
+A new OpenCode conversation asks its model about 380 ms later through Mako than
+`opencode run` does by itself (`npm run bench:vs-bare -- --harness opencode`,
+N=5 on 2026-11-18: 917 ms against 533), most of it OpenCode's own: Mako runs one
+`opencode serve` per conversation (`opencode/servers.ts`), so each new one pays
+the server's handshake (159 ms) and its plugin activation (310 ms). Starting
+that server ahead while the person types was looked at and left: the server is
+the conversation's own, spawned with its grant (the write-hold plugin's URL and
+token, minted per binding), its permission tier, routing denies, primer and
+Thread values in its environment, so the one a launch would start exists only
+once the conversation does, and a conversation started ahead and never sent
+leaves a journal, a Thread in the person's list and a native session, at some
+400 MB of server for every draft. One server shared by every conversation isn't
+safe as Mako uses OpenCode for the same reason: those settings are the
+process's, so every session's calls would post under one binding's grant and
+one tier. `mako:launch-prewarm` still lists the folder's MCP servers and loads
+what a first launch loads (`host-warmup.ts`); it carries the folder alone, and
+the warm-up already keeps to the harnesses used on this device.
+No test, probe or proof runs a real harness in the person's own home. A
+session it starts there is a real entry in their Codex, Cursor, Claude or
+Grok history, and their own Mako lists it and keeps a copy: deleting the
+native session afterwards leaves the row in their sidebar. On 2026-10-27
+the moves proofs, packaged-app proofs and session flows had left 585 such
+rows there. So each runs in a scratch home (`scripts/scratch-harness-home.ts`):
+a CLI or an in-process driver in `scratchHarnessHome` or `enterScratchHome`,
+a Mako host or app it starts in `scratchHostHome` (`PackagedApp` does so
+itself, in `<root>/home`), each harness signed in with access alone (an
+access token with no refresh token, or an API key), the person's CLIs on
+`PATH`, and on macOS a keychain of the home's own, where a host keeps its
+secrets: macOS finds a login keychain under `HOME`, so the person's is out of
+reach. The copies live only as long as their run: 0600 files in 0700 folders,
+never inside a Git checkout, removed by the process that made them however it
+ends (`ScratchHome.dispose`; a `keep` home such as a moves proof's data root
+loses only its sign-ins and keychain), and a run killed outright is swept by
+the next one through a registry under the temporary folder. A proof that drives a running host takes a host of its own
+(`--data-root`, `scripts/lib/proof-host.ts`), never this Mac's own Mako or
+one of its profiles, and checks that host's catalog lists nothing from the
+person's harness stores (`harnessStoreRoots`). `scripts/test-scratch-home.ts`
+holds every script to it: one that starts a harness session in a host, app or
+SDK it runs, or spawns a harness CLI, does so in a scratch or sealed home, or
+is named there with why no real harness runs. `SessionCatalog.remove` still
+takes a run's sessions out of its scratch stores (`--keep-native` retains
+them); each `SessionProvider.remove` deletes only its own session under its
+own roots and never a Cursor Desktop chat.
+`npm run clean:fixture-sessions` lists sessions left in fixture-named temporary
+directories by earlier runs and removes them with `--delete`: a temporary
+directory named `mako-…`, as every test's `mkdtemp` prefix is.
+`scripts/archive-proof-sessions.ts` lists the rows a running Mako shows in
+any proof folder (`scripts/lib/proof-folders.ts`: those, the moves proof's
+runs and a Thread's data folder) and, given that list, archives them through
+the sidebar's own archive, which the person can undo from Archived. Mako
+itself lists such sessions like any other: a folder's name or place never
+hides a session, since `claude --resume` there lists it, and a second Mako on
+this Mac keeps its Threads' worktrees in its own data root.
+
+Normal desktop Quit closes the client, leaving the shared host and provider
+processes running. Force Quit of the host and system shutdown are different: journals
+recover history, not a running process. Host restart and update installation wait
+for active work to finish. The `--background` launch switch keeps test windows
+hidden until explicitly activated.
+
+A live session's permission switch is saved only after provider acknowledgement,
+separately for each provider. Before a session exists, every live driver declares
+the ladder a new session will offer (`modes` on `LiveCapability`; ACP sources record
+their verified `nativeModes`), the composer offers it for the selected provider, and
+the saved choice travels with the first prompt. The host validates it against the
+session's own list at start. Execution
+preferences sync between windows; draft text and preview layout remain separate.

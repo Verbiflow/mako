@@ -1,0 +1,631 @@
+# Product surface
+
+This page holds what the desk shows and doesn't, the calm rail, and notifications. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+
+## Product surface
+
+Provider sessions, the built-in runtime's session tree, and the current git
+diff. No worktree manager. There is no status bar, and the titlebar is not
+one either: its right cluster carries only what has something to say — a
+lost host, a downloaded update — and the context/cost readings sit beside
+the composer, next to the send they price.
+The project, the branch and the changed-file count are not chrome; they are
+the Changes surface, which shows the same count with the files under it, and
+a second permanently-lit readout in the title strip was clutter that repeated
+the workspace name centred two inches away. Identity is the rail's footer and
+only there, and Settings is a row in the menu it opens. No glyph in the strip
+duplicates a doorway that already exists: the palette is Cmd+K and search is
+the one control there with no other way in. The rail is the vertical thread
+list; horizontal tabs inside the central workbench hold that thread's
+sessions, then its files and diffs. The rail never nests sessions: a Thread
+with several is one row wearing the live mark of the Session its most
+demanding status comes from (`src/lib/thread-fold.ts`), and clicking it
+opens the Session you last had open there; with none remembered, the one with
+news, else the one every client opens a Thread on (`openingChoice` in
+`contracts/session-choice.ts`: one waiting on the person, then the newest at
+work, then the one they last sent a message to), the same rule a phone and a
+browser open it by. It was the Thread's first Session once, which on
+2026-11-01 was a fork untouched for twenty days; when the person last worked
+is their last message, never a journal's write, so a Session read on another
+device never looks newest. `+` and Cmd+T open the Thread's
+new tab; nothing is created until its first message is sent, an empty new
+tab disappears when you leave it, and one holding unsent text stays as a
+Draft tab, its text kept per Thread (`src/state/thread-sessions.ts`). An
+untitled Session's tab shows its agent's name, never a shared placeholder. A fork
+joins its parent's Thread as a tab unless Option-click asks for a new one.
+Moves are per Thread; no control offers to move one Session.
+
+This is changing: a Thread becomes one conversation (`docs/one-conversation.md`).
+The Thread store's split of every multi-Session Thread, forks and `+` as
+Threads beside their source, and shared places (`thread_places`, `placeOf`)
+are built behind `ThreadStoreOptions.oneConversation`, off except on an
+isolated host with `MAKO_ONE_CONVERSATION=1`; the windows' half is listed
+there. `npm run test:thread-split` covers the split.
+
+The composer groups file attachments, screenshots, references, skills, and MCP
+settings under one + popover. `composer.controls` contributions render inside
+that menu and may dismiss it before capture. Three sigils, each one gesture:
+`@` points at context (files, folders as `@src/lib/`, conversations, Mako's
+snapshots), `/` invokes (at the start of the draft the commands too; anywhere
+else a skill or an MCP server the _selected_ provider will have, from the
+same reach predicate the host projects into a launch,
+`packages/host/src/contracts/mcp-reach.ts`), and `#` names a numbered thing,
+any of the repository's pull requests (`usePullRequestSearch`) or issues
+(`useIssueSearch`, `mako:issue-search`: REST only, a conditional list of the
+hundred recently updated, a number looked up by itself, words through GitHub's
+issue search, whose limit is its own; never GraphQL). An issue's chip carries
+its repository, state, labels and, from the board, its description. `$name` is
+how drafts before October 12 spelled a skill; it still reads and nothing
+offers it. Servers on Mako's own list wear the fin. A `/word` no skill answers
+to is a word (`/tmp` stays a path), and a slash inside a word starts
+nothing. Sentence punctuation after a token stays prose.
+`scripts/test-composer-capabilities.ts` covers the tokens, reach and
+ranking.
+The + menu's "What this agent loads" (`AgentLoadPanel`, `agentLoad` in
+`src/lib/agent-load.ts`) says, for the composer's harness, what the next
+message's agent takes in: Mako's primer and its server's instructions
+(`primerText`, `MAKO_SERVER_INSTRUCTIONS`), the person's rule layers for the
+folder as the note carries them, cut to its budget (`ruleParts` over
+`mako:rule-layers`), the skills it loads itself or Mako's `skills` block lists
+(`skillDelivery`; each its name and description), and the MCP servers
+it reaches (`reachableMcpServers`, the predicate the launch and the `/` menu
+read), each with its size in rough tokens where Mako knows it before the
+launch; a server's tools it can't. It reads the snapshots the composer
+already holds and the host's rule layers on open, nothing on a launch's
+path. `test:agent-load-ui` draws it on the mock desk, light and dark.
+
+A `/skill` reaches whichever provider answers. `packages/host/src/contracts/skill-reach.ts`
+is the one rule: a skill under the provider's own roots is `native` (the
+message points at it), one found only under another provider's roots or the
+universal `.agents/skills` is a `handover` (the host reads SKILL.md and the
+message carries its body in a `skill` item that names its source, or a
+pointer above `SKILL_HANDOVER_LIMIT`), and an unknown name is `missing` and
+goes out as typed. Every provider declares `readsUniversalRoot` on its skill
+source, `false` until a live check shows the CLI loading a skill that exists
+in `.agents/skills` alone: Codex, Cursor, OpenCode, Grok and Devin read it,
+Claude and Antigravity don't (Antigravity reads a project's `.agents/skills`,
+`readsUniversalWorkspace`, not the person's), so those two are handed a
+universal skill they hold no copy of. A Mako launch of Claude also reads a
+project's `.agents/skills` and the Thread's own skills (`readsUniversalWorkspace`,
+`readsThreadSkills`): its launch is handed one Mako plugin per Thread
+(`<MAKO_THREAD_DATA_DIR>/claude-plugin`, `claudeThreadPlugin`), a manifest and
+a link per skill, which Claude Code 2.1.335 loads as `mako:<name>` (alias
+`<name>`); a skill written while its session runs is linked and taken by
+`reloadPlugins` (`ProviderLiveDriver.skillsChanged`). Every harness hears
+the skills it doesn't load itself in Mako's note as the `skills` block
+(`skillsBlock`, `unloadedSkills`: one line each, `name: description`, and
+`skill read` for the instructions, within 2,000 characters), a standing line
+said once and again when it changes, so a Thread skill made mid-session is
+named at the next message. It reads kept snapshots (`SkillSnapshots`), read
+again only once a skill is written through Mako (the `skill` tool, a sync,
+the account follow) or ten minutes pass, so a prompt reads no skill folder. A user skill new to `~/.agents/skills`, from the account or made on this
+device, is also copied into those two harnesses' own user folders once, only
+where they hold none of that name (`SkillAccount`, `tools/skill-account.ts`);
+a copy the person removes from one isn't put back. `disable-model-invocation: true` marks a skill
+`manual`; a typed reference is that invocation and carries it like any other.
+A body is carried once per conversation (`skills.resolve` in
+`src/state/skills.ts`), later mentions point back; the key is the
+conversation the send continues on the same harness, and a handoff, a move
+or a fresh start begins with nothing handed. Names are read from the user's
+words alone (never a referenced thread's title), need a letter (`$5` is
+prose), and a host that cannot resolve them keeps the draft with the reason
+rather than sending the bare token. The draft's chip says the route without
+taking width (a dotted underline for a handover), the transcript chip adds
+the source's mark, the menu row names the source, and Settings > Skills is a
+matrix of skills by place — a filled dot is a copy the provider loads
+itself, an outline is a provider that is handed the skill, a caution dot is
+a copy that drifted from the listed one (`SkillOrigin.hash`), and a dot
+opens the install, replace or remove for that one cell, previewed first.
+`scripts/test-skill-references.ts` covers the rule, the items and the round
+trip; `test-skill-ui.tsx` covers the matrix and both chips.
+
+An agent changes skills through the `skill` tool on the `mako` server
+(`tools/skill-tool.ts`, `contracts/skill-tool.ts`): `list` names what this
+Thread reaches and whether its harness loads each itself, `read` gives one's
+instructions to any harness, and `create`, `edit` and `remove` act in three
+scopes. A Thread's own skill (`skills/` in its data folder, gone with it) is
+written at once; the project's (`.agents/skills` in the Thread's checkout) and
+the person's (`~/.agents/skills`, which follows the account and is spread to
+Claude and Antigravity at once) are config proposals (`ConfigProposals`, kind
+`skill`, kept in `<dataRoot>/proposals/skill.json`), approved on their Inbox
+card, which shows SKILL.md's change line by line. With the person's "Agents
+may add skills" (`agents.addTools`, which follows the account) they apply at
+once, but an agent's third removal in ten minutes still waits for the person.
+A skill whose text looks like a key is refused; a removed one goes to Mako's
+backups (`<dataRoot>/backups/skills`, where skill sync's replaced copies go
+too, never beside a harness's folder). `scripts/test-skill-tool.ts` covers it.
+An agent proposes the rest of the person's config the same way, each a kind of
+`ConfigProposals` kept in `<dataRoot>/proposals/<kind>.json`: a server on Mako's
+MCP list (`McpProposals`, kind `mcp`), a rule (`memory_save` with `rule: true`,
+`RuleProposals`, kind `rule`: the lesson becomes a line of its scope's layer, a
+`folder` one the project's, `you` and `you-folder` the person's, or replaces the
+line `replaces` names) and a hook (the `hook` tool, `HookTool`, kind `hook`:
+list, add, edit and remove a harness's hooks, each change previewed through
+native authoring as Settings previews it, its `base` the file's revision, and
+applied only while the file is still that revision). A server on Mako's list may
+be a project's (`McpListServer.project`: its GitHub repository's key, else its
+repository's common folder here, `folderProject`), which reaches only Threads
+there. One Inbox card shows every kind but automations' (`ConfigProposalCard`,
+`mako:config-proposal`, `ProposalCards`): where it applies, the agent's reason,
+the change line by line, and a server's values by name only. Each kind has its
+own "Agents may …" switch at its point of use (`agents.addServers` in MCP
+servers, `agents.editRules` in Memory, `agents.editHooks` in Hooks and commands,
+beside `agents.addTools` in Skills), off by default and following the account;
+a run of removals of any kind (`RemovalHold`, shared with `skill`) waits for the
+person whatever they say. `scripts/test-config-proposals.ts` covers the kinds,
+`test:automations-ui` their cards.
+Settings › Rules & skills (`history-section.tsx`, `BackupHistory` in
+`tools/backup-history.ts`, `mako:backups`, `mako:backup-restore`) lists what
+those backups and native config's (`<dataRoot>/backups/native-config`,
+`AuthoringFiles`) keep, newest first, by kind and where each goes back to.
+Restore writes one back over what's there now, which is kept in turn, so a
+restore is a change of its own: a skill's folder moves into the backups and
+the copy is copied back (and stays listed), a file goes through the one
+writer every edit of Mako's goes through, checked against what it holds now.
+Only an id the list named is restored. `scripts/test-backup-history.ts` and
+`scripts/test-history-words.ts` (each row's kind, place under `~` and time) cover it.
+
+Context reaches an agent in one format, `src/lib/context/`. A chip in a
+draft is either typed text a catalog resolves (`@path`, `@thread:…`,
+`/skill`) or a record in the draft's context bucket (`useAttachments`)
+placed by its anchor `@ctx:<id>`: a file, a snapshot Mako made (terminal
+output, conflicts, the branch's pull request, app setup), or a `detail`
+(`src/lib/context-detail.ts`: a comment on lines, a picked element, a quote
+of a reply, a pull request), with bytes beside it where it has them.
+Anything on screen adds one with `addContext` (`src/state/composer-context.ts`).
+At send `writeDraft` puts a marker where each chip stood,
+`[Comment 3: review.ts:200–208]`, and one `<mako_context version="1">`
+block at the end with an `<item>` per number: attributes for the reader and
+for Mako, a body for the agent (`wire.ts`, `kinds.ts`). A plan and a skill
+are items for the whole message. Words can't open the block and bodies
+can't close an item: those tag openings are escaped (`escapeTags`). The
+transcript, Reuse, Edit, copy, a restored send and the queue all read a
+message with `readSent`, which also turns a prompt from before the format
+(one appendix per kind: `[Attachment N]`, `[Referenced conversation N]`,
+`[Skill …]`, `<mako-plan-context>`) into the same shape, and `sentDraft`
+turns it back into a draft. Adding a kind is a detail schema, a writer and
+reader in `kinds.ts`, a chip in `reference-chip.tsx` and a glyph; nothing
+else branches on it. `scripts/test-context-wire.ts` and
+`test-context-kinds.ts` hold every kind's round trip and the old formats.
+
+A file in a draft is a reference from the composer to the harness, never
+its bytes. `stageAttachment` (`src/lib/attachment-staging.ts`) stages one
+with a path on this Mac by that path (a clone, `workspaces/staging.ts`) and
+one without (a paste, a capture) 510 KiB at a time (`stageFilePart`), so
+the window never reads or encodes a whole file and no call carries more
+than a piece; the draft holds the staged path and an object URL for its
+chip. The message carries the path (`promptAttachment`). The host keeps the
+file before it admits the message: `LiveAssets.hold` hashes it as a stream
+and clones it under `<sha256>-<name>`, or only restarts its times when the
+store holds that hash already, and `retainPrompt` under the same request ID
+then swaps the path in with no file touched, since admission runs in one
+turn (`holdAttachments` in the `mako:live-prompt`, `live-continue`,
+`live-start` and steer handlers; a caller that doesn't hold still works,
+and pays the copy as it's admitted). A message that carries `data` (the web
+app's, which has no path to stage from and stays under its 700 KiB budget;
+a cloud move's; an older window's) is kept the same way, decoded a piece at
+a time, and keeps its bytes for the harnesses that take them inline (ACP
+image blocks, Cursor, OpenCode); Claude's SDK needs base64 and encodes it
+from the kept file as it's read, a step at a time; Codex takes the path.
+What a message is known by (`promptFingerprint`) is still what it came as,
+so a retry is the same message to a host from before this. In the
+transcript a read is kept by its conversation, path and purpose
+(`src/state/transcript-media.ts`: a row scrolled back or a Thread reopened
+draws at once; a file the agent may rewrite is asked again once the
+conversation has moved, and soon while it works), and a large picture alone
+draws the host's `inline` rendition rather than the original
+(`lonePictureUrl`; `MediaRenditions` keeps a picture's renditions by its
+content's hash, so the staged file and the kept one share one, and
+attaching a picture asks for it ahead). The original loads in the lightbox.
+A preview that fails to load (a picture, video, sound, PDF or Office file,
+inline or in the lightbox) is read again once by whoever read it, for a URL
+a restarted host or a rewritten file can't have spoiled
+(`PreviewRecovery`, `components/viewer/preview-recovery.ts`); after that it
+says so with what can be done (`PreviewFailure`): Try again, Open original
+(its own app, `mako:reveal`), Show in Finder (`mako:reveal` with `folder`),
+or Download for bytes only the transcript holds. `test-media-serving.ts`
+holds the readers: a window's signed URL never expires, the gateway's does
+and is refused once it has.
+`tsx --tsconfig tsconfig.app.json scripts/test-attachment-pipeline.ts`
+holds all of it and prints what sending a 10 MB picture costs.
+
+A picture in a draft can be drawn on before it's sent: Draw in its tile's
+preview on the desk, a tap on its tile in the web app. The editor
+(`components/composer/image-markup.tsx`, its code read only when it opens
+through `image-markup-slot.tsx`, never with the window) has a pen, arrows,
+rectangles and words in five inks (`--ink-*`, the picture's and not the
+theme's), undo and redo. The marks are kept in the picture's own pixels
+(`src/lib/image-marks.ts`), and one painter draws the view and the file, so
+Done hands back a PNG at the original's size with what was drawn in it. On
+the desk it takes the attachment's place through `add(files, replacing)`:
+the same record, anchor and number, staged as any file is; a staging that
+lands after a replacement leaves the replacement alone. In the web app the
+new picture is read as any picked file (`readPicked`). Keys: Esc cancels,
+⌘Z and ⇧⌘Z undo and redo, ⌘↩ is Done, P/A/R/T a tool, 1-5 an ink; under a
+finger the picture takes the screen, Cancel and Done above it and its tools
+below at 44 px. `npm run test:image-marks` holds the model, and
+`test:image-markup-ui` draws, undoes, cancels and sends on the mock desk and
+the phone, light and dark.
+
+The textarea holds each chip's label (`@`, which its mark covers, then its
+words: `draftView` in `src/lib/draft-view.ts`), never its token or anchor,
+which stay in the saved draft. A conversation's token is 50 to 100
+characters of ids, and while it sat in the textarea as transparent text
+under its title, the rest of it read as blank space the caret walked
+through one character at a time, and a long one split the chip across two
+lines. Offsets cross between the draft and the labels only at the
+textarea; a label is one unit for the caret, Backspace and any edit
+reaching into it, and an edit over a selection is read with the selection
+taken at `beforeinput`, because comparing texts can't tell typed
+characters from a label's own. Words typed or pasted straight after a chip, and a
+chip pasted straight before words, get a space between them in the draft
+(`editDraftView`): a token runs to the next whitespace, so a letter against
+an anchor would make it an unknown record's and lose the chip. Over a selection, what the replacement
+leaves as it was stays, but never a letter a pasted anchor ends with: the kept
+text can't start inside a word of the replacement. Undo and redo are the draft's own
+(`src/lib/draft-history.ts`): the textarea's text is set from the draft whenever
+a label comes or goes, and setting it wipes Chromium's undo, so after a pasted
+chip ⌘Z did nothing. Each composer records its draft's edits as steps of what
+changed (where, what went, what came, and the selection before), never the
+whole draft: typing and deleting run on until a new word, a second's pause or a
+caret move; a paste, a chip put in or taken out, a pick from `@`, `/` or `$`, a
+suggestion taken and a restored draft are one step each; an IME composition is
+one step, its commit. While an IME composes, the desk's composer leaves the
+field alone: the draft waits for the commit, and a chip's space lands with it,
+since setting the field's text or caret mid-composition breaks Japanese,
+Chinese and Korean typed straight after a chip. ⌘Z,
+⇧⌘Z (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y off Apple), the system's `historyUndo`
+and the desk's Edit menu (a cancelable `mako:edit` the main process runs in
+the window; one the composer leaves gets Chromium's own undo) travel through them,
+the selection put back each time, a chip's record with its chip. A draft
+emptied elsewhere was sent, and its history goes with it. A draft keeps 200
+steps and 200,000 characters of them at most, and 24 drafts keep any. The
+phone's field has the same history (`web-client/field-history.ts`).
+`npm run test:draft-history` holds the steps and `test:composer-undo-ui` presses
+them on the desk and the phone. Copying writes the message as the agent
+reads it as plain text, so another tool still gets every path, and the
+records as rich text, so a paste here brings the chips back. A paste of
+more than 12,000 characters or 250 lines becomes a text file chip, with a
+toast to paste it as text instead; a pasted image is read from the
+clipboard's items as well as its files. A conversation dragged from the
+sidebar onto the composer becomes its chip there (`tab-drag.ts`). Before
+the catalog loads a restored conversation reads `@Conversation`.
+`npm run test:thread-references` covers conversations end to end.
+Terminal remains on Command-J and
+in the command palette, not as an extra composer icon. Context usage is shown
+only with an exact, usable reading; unsupported providers do not get an empty
+ring. Chat activity uses one compact 20px mark and no redundant Responding row
+while answer text streams. Thought-process details remain available without a
+second animated status. The composer carries no Queue/Steer control: the
+placeholder and the send button's icon say what Enter does, Cmd+Enter does
+the other, and the preference is a row in Settings > Conversation. The
+composer bar has no overflow menu either. Its `···` once held a compaction
+control, saved messages, the history of switches, steering and approvals,
+and End live session, and showed a days-old "Steering message not accepted"
+to a person who had never opened it. Each has a home now or is gone:
+compaction is in the context meter beside the composer, a message that
+wasn't answered is its row in the transcript where it failed, a switch, a
+steering message or an approval is a notice above the composer only while it
+is under way or went wrong (`src/desk/notices.ts`), and an idle provider
+closes itself after ten minutes. A notice that no longer stands is not kept
+anywhere to be found later. The
+composer's one control row holds what a person touches every message: plus,
+the harness and model with its reasoning, Plan while it's on, and at its end
+the context reading (a running Session's ring, its popover the account's
+windows and the context) beside the send it prices. The ring and the send are
+the row's fixed end: short of room, the model chip scrolls behind its fade
+first. Where and how the work runs (this Mac or the cloud, the project folder
+or its branch, the access level in words, coloured only for full access, the
+Thread's Fins and relations) is a quiet status line under the box, each still
+the control it was. The ring once stood at that line's end, under the box it
+measures, which read as stray. The status line
+gives way in a fixed order as the pane narrows (the centre can be 450px),
+found by measuring rather than a width breakpoint (`use-compact-row.ts`):
+where it runs and the access level drop to their glyphs first, the branch
+second, and what still overflows scrolls behind a faded edge instead of being
+cut off silently. The model and its reasoning are never shortened.
+
+Settings › Projects & Git is one page per project (`projects-section.tsx`, opened by `openProjectSettings`, the rail's
+project menu and the palette's "Project settings: <name>"), the list grouped Active and Hidden (`hiddenProjects`).
+It shows the folder, the branch new Threads start from, the recipe's setup and run commands, its values and carried
+files, and the GitHub repository cloud Threads use (the folder's `origin`). The branch is the host's
+(`<user root>/project-settings.json`, `ProjectSettingsStore`, by repository) and `WorktreeStarts.point` honors it
+everywhere a start point is read, falling back to Mako's own rule while the branch is gone. A script edited there
+goes, like every recipe change, to a new Thread as a request with the recipe attached (`changeWithAgent`); nothing
+writes `.mako/*` from Settings. What every project shares goes above the list (`PROJECTS_DEFAULTS`). Open settings
+file (Settings' footer, the palette) opens `<user root>/preferences.json` (`mako:preferences-file`) in the person's
+editor. `scripts/test-project-settings.ts` and `test-project-settings-page.tsx` cover them.
+
+A recipe committed with the project (`.mako/recipe.json`) runs only once the person approved it as it's written:
+whoever can push to the repository writes its commands, and Mako would run them as this computer's user, spares
+before any Thread exists. Every read of a recipe that runs or carries anything takes the host's `RecipeApprovals`
+(`readRecipe`, `projectRecipe`, `readProjectRecipe` and a machine's `runBaseSetup`), and an unapproved committed
+recipe reads as no recipe with `unapproved` beside it: spares don't install, new worktrees carry nothing of it, apps,
+checks, refresh and cleanup don't run, and its values stay out of agents' shells. An approval is the text's
+fingerprint (`recipeFingerprint`: the recipe as written out, keys in order, so spacing doesn't count and any change
+does) under the project (`recipeProjectKey`: its GitHub repository, else its folder), the last few texts of each
+kept in the account's preference `recipes.approved`, so a cloud machine runs a committed recipe only as the person
+approved it (it reads them, never writes, and reads again while one waits) and their other Macs don't ask again. A
+recipe saved in Mako comes first. A draft is held the same way (`draftWaiting`): what an agent below full access
+saves with `recipe_save` runs nothing, not even in its own Thread, and can't be published until the person approves
+that text, so saving can't run through Mako what the harness would ask about; what the person saves in Settings and
+what a full-access agent saves is approved as it's saved (`RecipeApprovals.vouch`), and a published version runs as
+before. The places to answer are the card above the composer (`RecipeApprovalCard`, from `ThreadAppView`'s
+`approval`) and the project's page in Settings › Projects & Git (`ProjectRecipeState`'s `approval`, its row saying "Waiting
+for approval"): every command, value and carried file, and Approve (`mako:recipe-approve`); the strip offers no setup
+meanwhile, and the primer doesn't send agents to set up another. Agents see it in `app_status` and `app_start`'s refusal; one on full access may approve
+with `recipe_approve`, since it can run any command unasked anyway, and below full access only the person approves,
+since approving would run commands past the harness's own asking. `test-thread-processes.ts`, `test-app-capacity.ts`
+(spares), `test-thread-worktrees.ts` (carry) and `test-recipe-setup.ts` (a machine's snapshot) cover it, and
+`test-recipe-approval-ui.mjs` draws the card, an agent's draft and Settings.
+
+A new Thread starts on any place the account has, from every client, read from one list
+(`contracts/run-places.ts`, `placeList`): this Mac first on a Mac, then the account's other devices that run Threads
+(Macs and machines of the person's own; never a browser or a terminal), those that can take one first and the most
+recently used first among each, then the cloud when the account has it. A device's state is `deviceHealth`'s and
+`needsMakoUpdate`'s, in one set of words (`placeLine`: "Online", "Asleep since 2:14 PM", "Mako closed since…",
+"Signed out since…", "Off since…" for one that went without a word, "Never connected", "Needs Mako's update"; the
+reason is the account's: the conversations' `quietWhy`, else the `/v1/devices` link's `why`); one that's quiet, never
+connected or behind is listed with that line and can't be chosen (`choosable`). Every picker builds such a row with
+one pure helper (`src/lib/place-fixes.ts`, `placeRowFix(place, now, deps)`; the desk's deps are `usePlaceFixes`, the
+web app's `useWebPlaceFixes`): the one action this client can take that brings the device back, else what to do on
+it, never a row that only says it's stuck. A machine this Mac set up over SSH is set up again from here
+(`mako:machine-setup-again`, by its device in `machines.json`; `mako:machine-setup-known` lists them), which updates
+its host, starts its service or joins it again; a Mac behind on Mako is asked over the account (`mako:device-update`
+on the desk relays the gateway-allowed `mako:place-update`, which checks for the update and installs it once the
+turns end, as Settings › Maintenance' Install once agents finish does), and `askDeviceUpdate` (`state/device-updates.ts`)
+asks again every 10 s, the row reading "Updating…" until the account lists the device current. Waking a device is a
+slot (`state/device-wake.ts`): `provideDeviceWake(waker)` fills it and every asleep or silent row offers the waker's
+action; empty, those rows say how to wake it there. On the desk the composer's chip is the place picker (`NewThreadPicker` in `new-thread-picker.tsx`, loaded with the cloud start line's code,
+over `PlacePicker`/`PlaceList` in `composer/place-picker.tsx`, whose rows, a checked one and an optional action each,
+serve an open Thread's place too); `runPlaceStore.device` names a device chosen, and `mako:live-start` carries it as
+`options.device`. `CloudConversations.route` takes that start (`#startOn`): it reads the folder's `origin`, asks the
+device for its checkout of it (`mako:place-checkout`, gateway-allowed, `PlacedCheckouts.find`: one of its folders,
+else a clone into its projects folder; a remote that's a path is refused), starts there in that folder with the
+person's options less this Mac's (thread path, worktree start), and follows the conversation as that device's from its
+first batch, kept through a list that doesn't name it yet (`STARTED_ON_LIST_MS`). A project with no remote can't start
+elsewhere: each device's row says so (`noRemoteLine`, from the renderer-only `mako:folder-remote`) before anything is
+asked of the device. The web app's New (a phone's sheet, a laptop browser's form; `web-client/new-thread.tsx`,
+`PlaceSheet`) lists the same places in the same words, a Linux machine as a Mac, and starts on any of them as on a Mac
+(`startOnDevice`); a GitHub repository typed for a device it has no Thread in is found or cloned there first
+(`deviceCheckout`). What reads a Mac's own settings in the browser asks a Mac that's on (`awakeMacs`), never a machine.
+`test-account-devices.ts` and `test-web-client.ts` (the list), `test-cloud-conversations.ts` (a start on another
+device) and `test-cloud-start-ui.mjs` (the desk's picker) cover it.
+
+A new Thread's Cloud choice says before the send what its start starts from and what stays here
+(`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2
+commits stay here" with Bring them, read as Cloud is chosen and again as the folder's Git moves. Bring them is asked
+per start (`runPlaceStore.bring`, `CloudPlacement.bring`): the folder's checkout, captured as a cloud checkpoint takes
+it (`CloudStartPlans.capture`, `captureLeaving`: ignored files, secrets, dependency and build folders and files over
+8 MB stay here, said in the checkpoint's words; an unpushed commit holding a secret brings nothing, Can't bring them),
+goes to the cloud Thread and is laid on its machine's clone by `mako:move-stage` with no sessions, before the harness
+starts there; the folder keeps its own, and the entry remembers the hash (`brought`), so a start asked again never
+lays it over the agent's work. A repository no machine can read says so first with its one fix (Give access to Mako's
+GitHub App, or Run on this Mac where the person's own GitHub account can't read it), its access kept ten minutes once
+open and a few seconds once refused; a folder whose remote isn't on GitHub lists the cloud's row in the picker with
+why, and it can't be chosen. A project with no recipe, one that doesn't read, or a last cloud build that failed offers Let an agent
+set it up (`startProjectSetup`); the account builds the snapshot again as soon as a version is published, so no second
+press follows, and a snapshot behind its published version offers Build. `test-cloud-start.ts` (real repositories,
+captured and laid through the router) and `test-cloud-start-ui.mjs` cover it.
+
+Settings finds one setting, not only its section. Each section lists its settings in the order drawn
+(`SettingsSection.rows`: the name, other words for it, and an anchor where the name isn't one), and each is reached
+as `section#anchor`, the same deep link a group always had (`git#commit-messages`): the palette lists every setting
+by its name and words (`settings-items.ts`), Settings' own search lists the ones it finds under their section and
+lights the first as it's typed, and a line elsewhere names its row (`transcript#keep-awake`). A `SettingRow` carries
+its anchor (`data-setting-row`, its name's `settingAnchor` unless given); a group drawn otherwise is found by its id
+or its heading's whole name (`findSetting`). Landing scrolls it to the middle of the pane and lights it a moment with
+the selection's tone, no border (`revealSetting`, `data-setting-reveal`), again each time it's asked for.
+`test-palette-rank.ts` and `test-settings-rows.ts` (every listed setting is drawn where its link lands) cover it.
+
+Setup is what each place a project's Threads run in has for the project:
+Settings › Projects & Git › a project › Setup, a Setup tab in a Thread's side panel
+showing that Thread's own place, and the phone's Settings › Projects & Git. A
+segmented control picks the place (this Mac, each device, Cloud); six parts
+follow in a fixed order (Needs you, Code, Files, Accounts and secrets, Tools,
+Services), and every row ends in one dot and a few words against its source
+(`syncWords`: "Synced 2 d ago", "Mac's is newer" with Send, "Copy · 3 h old",
+"Waiting on you", "Not here" with Add, "Didn't copy: couldn't be read" with Retry,
+"Stays here"), never colour alone. Every row is a borrowing grant or lease
+(`@mako/protocol/borrow`), an agent's ask, or a place's own reading (the
+recipe's carry, prepare and processes, sign-ins and saved keys by name), and
+`setupView` in `@mako/protocol/setup` (re-exported by
+`@mako/host/contracts/setup`) derives them all, with `SetupViewSchema` for the
+page, so the host (`workspaces/setup-view.ts`), the mock bridge and the
+account's broker answer one page by one function. The host reads this device's own brokers (the worktrees' checkouts, the
+saved secrets) and the account's (`/v1/borrow/*`), and sends each answer and
+Stop back to the broker that holds the ask or the grant. Agents propose; only the person's tap adds: an ask is in Needs you, in
+the Inbox and above its Thread's composer, and Keep, Add to setup and the Add
+menu draft the recipe change in a new Thread for the person to send. No value
+is ever shown. `packages/protocol/test/setup.mjs` (in `test:protocol`) covers the
+rows and words; `npm run test:setup` the host's readings and brokers.
+
+An Apex's Overview lists its messages with the other Apexes for a week, below
+its Fins (`BetweenSection`, `Apexes.between`, `mako:apex-between`): when,
+which way and with whom, the kind, its first words or task, and where it stands
+(held, owed, answered), each row opening the Thread it's in, with no Retry since
+the account sends again by itself. Heard messages are kept that week
+(`BETWEEN_APEXES_MS`). A message from another Apex is one divider line in its
+recipient's transcript, "From Mobile · handoff" with its task, then its words,
+read back from the header its agent reads (`mailWords`, `ApexMailLine`; a handoff
+between two Threads of one host reads the same). Its sender's transcript draws its
+`agents_send` to an Apex as one line where the call returned (`apexSentCall`,
+`ApexSentLine`): "Handed off to Backend" with its task, its first words, and where
+it stands as that Apex's Between row says, never the agent's prose: held here,
+held by the account while the other's device was off as it took it (the outbox
+keeps the account's answer a week, `settleMailOut`), delivered, answered, with
+Open Backend while that Apex is on this device. A handoff stays drawn when its
+turn folds; an ask or an fyi folds into the turn's line like a message to a Fin.
+On a handoff, the recipient's line offers Reply (this Apex's composer) and "Send
+it back to Mobile" (`mako:apex-send-back`, `Agents.sendBack`): the person's
+decision, so the handback rule doesn't stop it. It goes as a handoff answering
+the one it came as, keyed by it so a repeat is the same send, here or through the
+account; its chain keeps root and hop less the Apex it returns to, so that Apex
+can't hand it straight on again, and its header says "sent back by the person"
+with no reply owed (`mailHeader`'s `back`, `sentBackMail` on both ends). The task
+leaves the first Apex's queue if it hadn't started, or that Apex is told once.
+`test-apex-mail-line.ts` and `test-routed-transcript.ts` hold the lines. On the
+phone the Apexes come first, Needs you, Running and Done today, each group shown
+only when it has rows (`ApexGlance`), and its + opens New Apex: Name, What it
+handles and Folder, made on the Mac through `mako:apex-create`, with no device
+field (`NewApexSheet`). `test-between-apexes.ts` holds
+them. A description an Apex proposed (`ApexProfile.proposed`) is a card under its description in the Overview,
+"Proposed by Mobile", the words it adds and drops (`wordDiff`), why, then Use this, Edit (its words in the field) and
+×, and a row in the Inbox's Proposed with Use this (`DescriptionProposalRow`). A Fin Mako placed on another device
+names it on its row, and its tip says why (`ChildSpec.placedBecause`, kept from the start's answer; a caller's own is
+dropped). `test-apexes.ts` (Use this and ×) and `test-apex-description.ts` (the word diff) hold them. An Apex's rail row counts what it holds, owes and queues
+(`ApexEntry.health`, `Apexes.healthOf`: messages from other Apexes queued for its next turn ↘, asks and handoffs it
+took and hasn't answered ↗, its Fins waiting for room), only what isn't 0, faint, its tip in words (`healthWords`);
+the host lists the Apexes again when a count moves (`Apexes.healthMoved`, at each turn's end and each message kept).
+Pause all (`LiveConversations.pauseAll`, `mako:pause-all`) is one row in the rail footer's menu and one button in the
+phone's Apexes header (every Mac running an Apex): every turn here stops as the person's Stop does, every waiting
+message pauses (`stopHolds`), and while it stands what anyone but the person sends waits paused, so the mailboxes keep
+holding; Resume (`mako:pause-all-resume`, all or one Apex's conversations) sends on exactly what it paused. "Do this
+first" on a Fin's row (`Agents.first`, `mako:agents-first`) is the person's alone: that Fin is Now (`priorityOf`'s
+`first`) until its work ends. `test-between-apexes.ts`, `test-leases.ts` and `test-rail-health.tsx` hold them.
+
+## The calm rail
+
+The left rail at rest draws a row's fin, its title and its time, and nothing else; the rest is under the pointer, on
+selection, or in the row's tip (`rail-tip.tsx`). A Thread row is 28 px: the fin (`LiveMark`, 18 px, harness badge),
+the title in 14 px fading at its edge (`.rail-fade`) at 72% (full while it needs the person, holds an unread answer
+or a Mark as unread; 45% once Done), and a trailing slot (`RowEnd`): the status glyph the person set
+(`WorkGlyph`), then the time, or "Failed" in faint grey. Under the pointer the slot gives way to Archive and `⋯`.
+The branch, worktree, Sessions, setup purpose, pin, app and the Thread's handle went to the tip. The top rows are quiet with one count,
+the Inbox's in the attention hue; Pull requests and Automations say theirs in their tips, and an automation whose
+last run failed since Automations was opened counts in the Inbox (`failedAutomationRuns`), as a proposal does
+through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at first) is in the rail header's
+`⋯` and a right-click on the top rows. The header names the view in use ("Apexes & Threads", "By project", …), and its
+Filter, `+` and `⋯` show under the pointer.
+
+A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
+GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
+`https://github.com/<owner>.png` once and keeps it under `<dataRoot>/avatars`), else a monogram on one of eight hues
+hashed from the folder (`.rail-hue-*`). Folded, a project shows only a 6 px attention dot. Projects order as worked
+in (`rail-ranks`), and a project the person dragged (`project-drag.ts`, or Move up/down in its menu) holds the place
+it was dropped at while the rest go on moving around it: `rail.projectOrder`, which follows the account, lists the
+rail's places from the top, a folder for a place the person chose and `:` (`UNPLACED`) for one they didn't. A list
+with no `:` is from when a drag placed every project shown; it reads as it did, and the next drag keeps only the
+project dragged. A project that would draw its header and nothing under it waits behind "N more folders"
+(`listedThreadFolders`): one gone cold (nothing in it for seven days, and not worked in either), or one whose Threads
+are all pinned or folded as Done. The window's own project, a pinned one, one with something working, waiting or
+unread, and one the person placed by hand stay listed; a search or a filter lists whatever it found.
+
+Only an Apex the person made (a profile, `useIsMadeApex`) stands in the rail's Apexes, on every surface: the desk, the
+laptop's browser, the phone's glance and its lists. A Thread that leads Fins (`useLeadsFins`) stays a Thread, among
+the Threads or under its project, with the same fold, elbows, asks and Fins count, no avatar, no drop and no Apex
+order, and its menu and Overview offer Make this an Apex; Back to a Thread moves the row back. The laptop's browser
+mounts the desk's own dialog (`ApexDialogSlot` in `web-client/desk.tsx`, New Apex its command there, the Apex rows in its Thread menu,
+`DeskThreadMenu`), its calls asked
+of the Mac that holds the Thread, the Apex or the folder (`WebConversations`, `macOfFolder`); what opens it is drawn
+only where a dialog is mounted (`usePromoteOffered`, `useCommandOffered`), so the phone's Overview offers none. One the person filed in
+an Apexes folder stays there as a Thread's row (no tile, no drag). Person-facing words name what a Fin reports to as
+"the Thread that started it" (or its title), never as an Apex; a Fin's line beside its name is `finLine` on every
+pane (the Shiver card, the Overview, the rail, the phone, the digest), "Asks the Thread that started it: …" for an ask
+of its lead (`ASKS_STARTED_IT`). An Apex is a captain (Capy's pattern): its avatar is
+round, in its project's hue (the hue that project's own icon
+wears; a chat's Apex is neutral) with the Apex's mark on it, turning into the fold's chevron under the pointer; its
+Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default) none hang;
+open (`prefs.openApexes`, its own per Apex: the chevron, Show Fins / Hide Fins, or ←/→ on the row) its open Fins do,
+those that need the person first (each ask on a line under its name), then at work, then queued and quiet, six at
+most, the rest as "N more", which opens its Overview; with none open, "No open Fins". A finished Fin isn't listed.
+One ring, its status dot's, says it or its Fins work, never two side by side (`apexMark`): its own ring while its turn
+runs, the quieter one of a turn done while its Fins run on, and its label and tip say which ("3 Fins working",
+"Working in Mako · 3 Fins working"); a dot asking for the person keeps its fill with their ring beside it. Their counts
+are the tip. Wherever it isn't under its project's header (Apexes & Threads, Recent, Archived) and the density is
+Detailed (`prefs.railDensity`), an Apex is two lines:
+its name with its time, then its project's own square icon and name and, while a Fin asks and the Apex itself isn't at
+work, that ask in the attention hue, else where its Fins stand (`ApexLine`); on one line an asking Apex's dot takes
+the attention hue. The phone's flat lists name the project beside the title. Opening an Apex opens its conversation
+and leaves the rail as it was: its Fins open as tabs beside it, from its hung rows, its Overview or the composer's
+chip. The header's view menu: Group by (Apexes & Threads, Show Fins, By project), Density (Detailed, Compact),
+then Recent and Archived; each its glyph, the one in use lit and checked, ⌥1–4 the four views in that order. The `⋯`
+and the filter repeat none of them. In Apexes & Threads and Show Fins (every row's Fins open), a pinned Apex (Pin in its row's menu)
+leaves the list for a grid of tiles at the section's top (`ApexTile`: its avatar at 34 px, its name under it, its
+row's dot in the corner giving way to its menu under the pointer; three to a row at the rail's width, ⌘1–9 counting
+them first), and opens as its row does. The Apexes header's `⋯` makes folders (`apex-section.tsx`) in a project's row
+language and sorts them Manual, Updated (as last worked, the default) or Created; an Apex is dragged onto a folder's
+header to go in, onto the Apexes title to come out, and under Manual between rows to its place (`apex-drag.ts`; out of
+the rail the drag is the row's own `pressTab`). Folders stand above the Apexes in none; under Manual a new Apex goes
+to the top. All of it is `rail.apexes` (`contracts/apex-places.ts`), kept in prefs and following the account like the
+theme (`account-preferences.ts`); a folded folder is remembered there, and deleting one puts its Apexes back at the
+top level. `test-apex-places.ts` holds it. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
+with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.
+
+A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
+(`thread_marks`, `contracts/thread-marks.ts`, `mako:thread-mark`, replayed by its operation id), told to windows as
+`thread-marks` and to other devices on the Sessions a host reports (`workStatus`, `markedUnread`, link version 29;
+a link negotiated at 28 drops them in `rowsForLink`, and the marks stay on the Mac).
+A merged pull request of a Thread's worktree marks it Done once per pull request (`markPullMerged`), as its linked
+issues all closing do once per closing (`issueRead`), and a Done
+Thread folds into its project's "N done" after three days. Work that starts in a Done Thread ends its Done
+(`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
+at each turn's start and each steer here (`core.ts`'s `turnStarted` and `steered`), and for a Thread running on the
+cloud or another device, from its batches as they reach this Mac (`CloudConversations`' `workStarted`: once a turn,
+and at each message or steer of the person's, `promptedAt`). Any turn or steer does it (the person's, an automation's
+or the API's, an agent's, one its harness started by itself) but Mako's own note of what happened (`isMakoNote`: a pull request's outcome, a wait that
+fired) in a Thread a merge or a closing marked Done; a Done the person set ends at any turn. The merge or closing stays
+counted, so reading it again marks nothing, and a new one marks it Done again. A mark that lands mid-turn stands, and
+the next turn ends it. `test-done-ends-at-work.ts` holds it. Opening a Thread reads it. ⌘1–9 open the first nine rows
+(holding ⌘ 200 ms shows the keys); ⌘⇧1–9 are the strip's surfaces and ⌃⌘1–5 the first five of Your models. ⌘- and ⇧-click pick
+rows (`rail-selection.ts`); the footer is then the selection's bar: Mark read (U), Archive (E), Esc. Turn into
+project… moves a chat's folder out of Chats, `git init`s it and moves its conversations with it
+(`mako:chat-make-project`), or nothing moves. The footer is one row: the identity and, while anything wants a look,
+"N to resolve", whose popover holds the MCP, sync, unopened, turn-on and store-format lines and their fixes (its dot
+violet only for a sign-in). Finish setting up (`setup-checklist.ts`) reads real facts, sits above the footer until
+done or put away, and stays in the palette and the account menu. The phone and iPad list (`src/web-client/list.tsx`)
+draws the same anatomy at touch size (52 px rows on a phone, 44 on an iPad, 20 px tiles and fins): projects with their
+tiles (`rail-groups.ts`), an Apex's Fins on the same elbows, status glyphs and "N done", Mark as unread and Status in
+the long-press menu sent to the owner (`thread-marks.ts`), and on the phone a Finish setting up card of what the
+browser knows (`setup-steps.ts`); `test-web-client.ts` holds the grouping, the hung Fins (`hung-fins.ts`), the marks
+sent and read once, and the card's steps. `test-rail-calm.ts` (the top rows, a row's mark and
+tip, ⌘1–9, Status, Mark as unread and Done folding, Finish setting up, an Apex's hung Fins), `test-thread-marks.ts` and
+`test-chat-projects.ts` hold it.
+
+## Notifications
+
+Five kinds, the same on every surface (desktop, web app, Web Push), declared
+once in `@mako/protocol/attention` (re-exported by
+`@mako/host/contracts/notifications`): `needs-you`, `question`, `approval`,
+`failed`, `finished`, with one rule (`attentionFact`), one key, one test of
+whether a fact still stands (`factStands`) and one wording table
+(`ATTENTION_WORDS`). A Session's owner says what it waits on in its row
+(`waitingFor`); never read the kind back out of `waitingOn`'s words. Starting,
+tool calls, and attach/detach never notify. The attention
+centre (`src/state/notifications.ts`, React-free; `docs/notifications.md`
+has the full design and the remote-channel plan) decides per outcome from
+four facts: kind, thread on screen, window in front, replay. Watching the
+thread means seen with one cue; another thread in front means an in-app card
+(`src/components/notifications/notification-toast.tsx`, one attention row as
+a `toast.custom`, clickable anywhere, gone after `ACTION_TOAST_MS`; the rail's
+mark and the badge keep the fact); window not in front means a desktop
+banner. Toasts sit top-right below the 38px titlebar drag region, receipts
+leave in three seconds, and no toast is ever permanent
+(`scripts/check-actionable-toasts.mjs`). Outcomes are transitions
+keyed by a marker (permission id, turn), never states; hydration and
+reconnect replays are recorded for the badge but never announced; a thread
+that starts working again retires its unseen items; four or more banners in
+600 ms become one summary. The app icon's badge counts distinct threads,
+never events, and it is the only standing count: the titlebar carried a pill
+reading "3 threads need you" over a list, which mirrored into the chrome what
+the rail's own marks and the Inbox already say. The list is the Inbox
+(`src/state/inbox.ts`, opened from the rail's top rows or Cmd+Shift+U, which
+pressed again opens the first item), the announcement is the toast, and the
+Inbox row's caution count is the rail's one count. Banners and the badge are
+answered by the client that owns the window (`electron/client-main.ts` or
+`src/dev/web-notifications.ts`), never by the shared host; one banner per thread is retained until it reports, and a click sends
+`notification-activated`. Preview windows record but never announce.
+External `needs-input` activity asks the same way; working-then-open is a
+finished turn; a vanished process is not an answer.
+
+Verified on macOS 26: the checkout's ad-hoc `Electron.app` cannot notify
+(`failed`, `UNErrorDomain error 1`, no prompt), so the notifier answers
+`unsigned` before touching the platform and only the packaged app banners.
+Electron has no authorization API; the packaged app carries
+`mako-notification-status` (Swift, `native/notification-status-macos`,
+built by `scripts/build-notification-status.mjs` with the bundle id embedded
+as `__info_plist`) beside its executable in `Contents/MacOS`, which is the
+only place `UNUserNotificationCenter` answers from; it is listed for signing.
+`notify` resolves on `show`, `failed`, or a 1.5 s grace, never before.
+`npm run test:notifications` (`scripts/test-notifications.ts`, in CI) covers the policy, bursts, retirement,
+replays, live and external transitions, the readout, and the platform side.
