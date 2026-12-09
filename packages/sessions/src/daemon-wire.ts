@@ -381,6 +381,23 @@ const REQUEST_ARGUMENTS = new Map<DaemonRequestFrame["op"], z.ZodType>([
   ["copy-page", CopyPageRequest],
 ])
 
+/**
+ * Every schema this wire reads a frame with, both ways, and the ops it knows: what `protocol-fingerprint.json` hashes
+ * against `PROTOCOL_VERSION`. The ops read field by field (`page`, `follow`) aren't in it; their fields are typed above.
+ */
+export function daemonWireSurface() {
+  return {
+    ops: Object.keys(DAEMON_OPS).sort(),
+    requests: Object.fromEntries(REQUEST_ARGUMENTS),
+    answers: {
+      ThreadRefSchema, EntrySchema, EntryOriginalSchema, ChildTranscriptsSchema, KeptRestoreSchema, SentRecordsList, ReceivedRecordsList,
+      StagedRecordsList, CopyPageSchema, CatalogSyncStatusSchema, HeldVerdictList, ColdOutcomeList, UnreadRecordList, InstalledReadingSchema,
+    },
+    events: { LinkFormSchema },
+    limits: { SYNC_SCOPE_MOST, HELD_QUERY_MOST },
+  }
+}
+
 export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
   const record = parseJsonRecord(raw)
   if (!record) return null

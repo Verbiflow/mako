@@ -80,8 +80,9 @@ const jsonValueSchema = z.json()
 export type TerminalWireValue = z.infer<typeof jsonValueSchema>
 
 const integer = z.number().int().finite()
+// A byte bound is a refinement, which JSON Schema can't say: `maxBytes` says it, so the wire's fingerprint sees it.
 const boundedText = (max: number) =>
-  z.string().refine((value) => Buffer.byteLength(value) <= max)
+  z.string().refine((value) => Buffer.byteLength(value) <= max).meta({ maxBytes: max })
 const sessionIdSchema = boundedText(128).min(1)
 const terminalSessionSchema = z.lazy(() => z.object({
   id: sessionIdSchema,
@@ -207,6 +208,11 @@ const daemonEventSchema = z.lazy(() => z.discriminatedUnion("type", [
     sessionId: sessionIdSchema,
   }),
 ]))
+
+/** Every frame schema both ways: what `protocol-fingerprint.json` hashes against `TERMINAL_PROTOCOL_VERSION`. */
+export function terminalWireSurface() {
+  return { requests: requestFrameSchema, responses: responseSchema, events: daemonEventSchema }
+}
 
 export function clampTerminalSize(cols: number, rows: number) {
   return {
