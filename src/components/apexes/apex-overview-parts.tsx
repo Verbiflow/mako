@@ -19,7 +19,7 @@ import { wordDiff, wordChange } from "@/lib/word-diff"
 import { checkPlan, forgetMemory, loadBetween, markSeen, readPlan, readRules, savePlan, saveRule, updateApex, useApexDigest, useApexElsewhere, useApexes, useBetween, useSeenSince, type ApexElsewhere } from "@/state/apexes"
 import { acp } from "@/state/acp"
 import { useAcpConversation } from "@/state/acp-state"
-import { toggleOverviewFold, toggleOverviewOpened, useOverviewFolds, foldKey } from "@/state/apex-overview"
+import { planEmptyLine, shownPlan, toggleOverviewFold, toggleOverviewOpened, useOverviewFolds, foldKey } from "@/state/apex-overview"
 
 /** Escape puts back what's saved; ⌘↩ saves. */
 function editKeys(save: () => void, cancel: () => void) {
@@ -301,8 +301,7 @@ export function PlanSection({ apex }: { apex: NotesKeeper }) {
   const key = foldKey(apex.thread, "plan")
   const folded = useOverviewFolds((state) => Boolean(state.folded[key]))
   const parsed = useMemo(() => (plan ? parsePlan(plan) : undefined), [plan])
-  const sections = parsed?.sections.filter((section) => !isWaiting(section.name) && (section.items.length || section.text)) ?? []
-  const empty = !sections.length && !(parsed?.sections.some((section) => isWaiting(section.name) && section.items.length))
+  const { sections, empty } = shownPlan(parsed)
   const save = async () => {
     if (editing === null) return
     if (await savePlan(apex.thread, editing)) setEditing(null)
@@ -335,7 +334,7 @@ export function PlanSection({ apex }: { apex: NotesKeeper }) {
           </div>
         </div>
       ) : empty ? (
-        <p data-plan-empty className="px-2 pb-2 text-label text-faint">{apex.name} writes its plan as it works: what's on now, what waits on you, what's decided.</p>
+        <p data-plan-empty className="px-2 pb-2 text-label text-faint">{planEmptyLine(apex.name)}</p>
       ) : (
         sections.map((section) => <PlanSectionRows key={section.name} thread={apex.thread} section={section} checks={!elsewhere?.quietSince} />)
       )}

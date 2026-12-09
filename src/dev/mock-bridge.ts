@@ -39,9 +39,7 @@ import { worktreeSlug, type ThreadWorktree, type WorktreeStart, type WorktreeRev
 import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORKTREES, railInventory, railRef, railSuiteRemoval } from "./mock-rail-worktrees"
 import { mockStorage } from "./mock-storage"
 import { mockProjects } from "./mock-projects"
-import type { BetweenRow } from "@mako/host/contracts/apexes"
-import { addMockBetween, mockApexes, mockBelonging, mockGathers, mockReleases, mockRoutingRecords, mockSentBack } from "./mock-apexes"
-import type { RoutingRecord } from "@mako/host/contracts/routing"
+import { mockApexes, mockBelonging, mockGathers, mockReleases } from "./mock-apexes"
 import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
 import type { ThreadMarkChange, ThreadMarkEntry } from "@mako/host/contracts/thread-marks"
@@ -129,7 +127,7 @@ import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, moc
 import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
-import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, placedSnapshot, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
+import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** What the mock host suggests after the cloud Thread's turn (`?app=cloud-thread&prompt-suggestion`). */
 const MOCK_PROMPT_SUGGESTION = "Run the full suite and open a pull request"
@@ -469,16 +467,11 @@ function crowdedClock(): number {
 const MOCK_NOTIFICATIONS = new URLSearchParams(globalThis.location?.search).get("notifications")
 const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied" : MOCK_NOTIFICATIONS === "granted" ? "granted" : "unsupported"
 
-/** The MCP servers' values the mock was given, by name (`provideMcpSecret`), never a value. */
-const mcpSecretsGiven: string[] = []
-
 /** Each start on another device the mock was asked for, on `window.__mockDeviceStarts` for a check to read. */
 const mockDeviceStarts: Array<{ device: string; harness: string; cwd: string; worktree: boolean; cloud: boolean; tuning?: unknown; account?: string }> = []
 Object.assign(globalThis, { __mockDeviceStarts: mockDeviceStarts })
 
 export function installMockBridge() {
-  // The UI checks read which names were given (`test-agent-ask-ui.mjs`).
-  Object.assign(globalThis, { mockMcpSecrets: mcpSecretsGiven })
   const pickStarted = new Map<string, number>()
   const listeners = new Set<(event: HostEvent) => void>()
   const terminalListeners = new Set<(event: TerminalEvent) => void>()
@@ -561,18 +554,10 @@ export function installMockBridge() {
 
   const nativeRequests: NativeRequest[] = []
   const liveSnapshots = new Map<string, LiveSnapshot>()
-  const directCalls: Array<AgentsDirectInput & { conversation: string }> = []
   let mockPaused: { at: number } | null = null
   /** The person's "Do this first" presses, as the host heard them. */
   const firstCalls: { conversation: string; nativeId: string }[] = []
-  /** `?app=apex&resting=1`: the Apex's session rests, as a hibernated one does, until the composer's first keys wake it. */
-  let apexResting = false
-  let apexPrewarms = 0
-  let wakeApex: (() => void) | undefined
   const respondCalls: Array<AgentsRespondInput & { conversation: string }> = []
-  const agentAskAnswers: Array<{ conversationId: string; ask: string; allow: boolean }> = []
-  const returnCalls: string[] = []
-  let refuseNextAgentAnswer = false
   const continueCalls: string[] = []
   const shiverContinueCalls: { conversation: string; request: string; choice: LimitNoticeChoice }[] = []
   const waitUntilCalls: { conversation: string; request: string; until: LimitWaitUntil; choice: LimitWaitChoice }[] = []
@@ -740,15 +725,11 @@ export function installMockBridge() {
    * `churn` moves one Fin a tick. `&apexes=50` adds that many more Apexes of twenty Fins each, for the rail's bench.
    */
   if (scene === "apex") {
-    apexResting = new URLSearchParams(window.location.search).get("resting") === "1"
     for (const snapshot of [...apexSnapshots(), ...benchScene.snapshots]) {
       liveSnapshots.set(snapshot.session.id, snapshot)
       acpSessions.set(snapshot.session.id, snapshot.session)
     }
     boot.live.push(...apexSummaries(), ...benchScene.summaries)
-    // The placed Fin's conversation, as Loft would answer it when opened from here.
-    const placed = placedSnapshot()
-    if (placed) liveSnapshots.set(placed.session.id, placed)
     const setChildren = (agents: NativeAgent[]) => {
       const snapshot = liveSnapshots.get(APEX_CONVERSATION)
       if (!snapshot) return
@@ -757,19 +738,6 @@ export function installMockBridge() {
       liveSnapshots.set(APEX_CONVERSATION, next)
       // Through JSON, as the host's batch crosses to the window: every entry a new object, unchanged ones equal.
       emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: APEX_CONVERSATION, revision: next.revision, updates: [], nativeAgents })) })
-    }
-    const setApexSession = (patch: Partial<Pick<LiveSessionState, "status" | "connection" | "error" | "harness">>) => {
-      const snapshot = liveSnapshots.get(APEX_CONVERSATION)
-      if (!snapshot) return
-      const session: LiveSessionState = { ...(acpSessions.get(APEX_CONVERSATION) ?? snapshot.session), ...patch }
-      acpSessions.set(APEX_CONVERSATION, session)
-      const next = { ...snapshot, session, revision: snapshot.revision + 1 }
-      liveSnapshots.set(APEX_CONVERSATION, next)
-      emit({ type: "live-batch", batch: { id: APEX_CONVERSATION, revision: next.revision, updates: [], session } })
-    }
-    wakeApex = () => {
-      setApexSession({ connection: "starting", status: "starting" })
-      setTimeout(() => setApexSession({ connection: "connected", status: "ready" }), 1_200)
     }
     Reflect.set(window, "apexScene", {
       setChildren,
@@ -788,26 +756,9 @@ export function installMockBridge() {
         return () => clearInterval(timer)
       },
       children: () => liveSnapshots.get(APEX_CONVERSATION)?.nativeAgents?.agents ?? [],
-      /** What the person asked the Apex itself, each a turn of its own; a message straight to a Fin is none. */
-      asked: () => liveSnapshots.get(APEX_CONVERSATION)?.requests.length ?? 0,
-      directs: () => [...directCalls],
       firsts: () => [...firstCalls],
       /** The person's answers to Fins' asks, as the Apex's host heard them. */
       responds: () => [...respondCalls],
-      agentAsks: () => [...agentAskAnswers],
-      /** The moves back this window asked of its host. */
-      returns: () => [...returnCalls],
-      /** The host refuses the next answer to an agent's ask, as one whose allowed action failed. */
-      refuseNextAgentAnswer: () => void (refuseNextAgentAnswer = true),
-      /** The Apex's own agent asks now, as the host's control-only batch says it. */
-      raiseAgentAsk: () => {
-        const snapshot = liveSnapshots.get(APEX_CONVERSATION)
-        if (!snapshot?.control) return
-        const control = { ...snapshot.control, asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a7", at: Date.now(), want: { kind: "move" as const, move: "1ead1ead-7000-4000-8000-0000000000a8", handsOff: true } }] }
-        const next = { ...snapshot, revision: snapshot.revision + 1, control }
-        liveSnapshots.set(APEX_CONVERSATION, next)
-        emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: APEX_CONVERSATION, revision: next.revision, updates: [], control })) })
-      },
       continues: () => [...continueCalls],
       /** What the line before sending reads: an account out until `until`, and one with room. */
       accountRoom(room: AccountRoom | null) {
@@ -842,35 +793,9 @@ export function installMockBridge() {
         pushLive(conversation, [{ kind: "user", requestId, text, at: Date.now() }, { kind: "text", id: crypto.randomUUID(), text: "On it." }], true)
         return true
       },
-      /**
-       * The Apex's turn sends another Apex a message (`agents_send` to `apex:<to>`), its answer naming `request`, the key
-       * its Between Apexes row goes by: the person's words, the Apex's, its call and its last words, and the turn ends.
-       */
-      sent(conversation: string, call: { to: string; kind: string; text: string; task?: string; request: string; asked?: string }) {
-        const id = crypto.randomUUID()
-        pushLive(conversation, [
-          { kind: "user", requestId: id, text: call.asked ?? "The widget shows 100× prices on /v2/orders.", at: Date.now() },
-          { kind: "text", id: crypto.randomUUID(), text: "That's the API's, by Backend's description: I'll hand it over." },
-          { kind: "tool", id: `send-${id}`, name: "mcp__mako__agents_send", title: "mako: agents send", toolKind: "other", status: "completed", input: JSON.stringify({ to: `apex:${call.to}`, kind: call.kind, text: call.text, ...(call.task && { task: call.task }), clientKey: id }), output: JSON.stringify({ child: "1ead1ead-0000-4000-8000-00000000beef", name: `apex:${call.to}`, request: call.request, delivery: "queued", hears: "Kept." }) },
-          { kind: "text", id: crypto.randomUUID(), text: "Handed to Backend; I'll pick the widget side up once it answers." },
-        ], true)
-        return true
-      },
-      /** Rows the host's Between Apexes list holds for the scene's Apex (`mako:apex-between`), first. */
-      between(rows: BetweenRow[]) {
-        addMockBetween(rows)
-        return true
-      },
-      /** The handoffs the person sent back from this window. */
-      sentBacks: () => [...mockSentBack()],
       /** Move into Apex and Remove from Apex, as this window asked its host. */
       gathers: () => [...mockGathers()],
       releases: () => [...mockReleases()],
-      /** The host's routing record of a task in a conversation, as `mako:routing-of` would read it. */
-      routed(record: RoutingRecord) {
-        mockRoutingRecords.push(record)
-        return true
-      },
       /** A line of Mako's in a transcript, as `recordNote` writes one: a move for a limit, say. */
       note(conversation: string, label: string, detail: string) {
         pushLive(conversation, [{ kind: "event", label, detail }])
@@ -887,10 +812,6 @@ export function installMockBridge() {
        * dispatching request (the digest it was reading), so the Shiver card draws in its place, the Fins in the
        * roster untouched.
        */
-      /** The Apex's session goes through a transition as its host would say it: starting, reconnecting, hibernated, failed. */
-      setSession: setApexSession,
-      /** How many times writing in the composer woke the Apex (`livePrewarm`). */
-      prewarms: () => apexPrewarms,
       setRunning(running: boolean) {
         const snapshot = liveSnapshots.get(APEX_CONVERSATION)
         if (!snapshot) return
@@ -1585,11 +1506,6 @@ export function installMockBridge() {
     putBackMovedFiles: async () => { throw new Error("Worktrees are unavailable in the mock bridge") },
     workspaceMoveOutcome: async () => null,
     answerAgentAsk: async (conversationId: string, ask: string, allow: boolean) => {
-      if (refuseNextAgentAnswer) {
-        refuseNextAgentAnswer = false
-        throw new Error("The host refused that answer.")
-      }
-      agentAskAnswers.push({ conversationId, ask, allow })
       const snapshot = liveSnapshots.get(conversationId)
       const pending = snapshot?.control?.asks?.find((each) => each.id === ask)
       if (!snapshot?.control || !pending) return { outcome: "missing", ask } as const
@@ -3615,8 +3531,6 @@ export function installMockBridge() {
         status: "ready",
         currentMode: approved ? (MOCK_PLAN_APPROVALS.get(snapshot.session.harness)?.after ?? null) : snapshot.session.currentMode,
       }
-      // What each approval was answered with, for a check to read (`window.mockPermissionAnswers`).
-      mockPermissionAnswers.push({ conversation: id, request: requestId, response })
       const updates: LiveUpdate[] = asked.implementsPlan
         ? [{ kind: "text", text: approved ? "Plan approved. Implementing it now — Finished." : "Still planning. Tell me what to change." }]
         : response.kind === "answers"
@@ -3797,14 +3711,7 @@ export function installMockBridge() {
         }
       }
     },
-    livePrewarm: async (id: string) => {
-      // The Apex rests until written to: the first keys wake it as its host would, starting, then ready.
-      if (id !== APEX_CONVERSATION || !wakeApex || !apexResting) return "unchanged" as const
-      apexResting = false
-      apexPrewarms += 1
-      wakeApex()
-      return "waking" as const
-    },
+    livePrewarm: async () => "unchanged" as const,
     launchPrewarm: async () => {},
     cloudPrepare: async () => "none" as const,
     cloudOfferProjects: async () => "none" as const,
@@ -3930,7 +3837,6 @@ export function installMockBridge() {
     },
     /** A fixture's way back: its steps a moment apart, as a real one takes them. */
     threadReturn: async (conversationId: string, move: string, options?: ThreadReturnOptions) => {
-      returnCalls.push(conversationId)
       const step = (next: ThreadReturnStep) => emit({ type: "thread-return-step", conversationId, move, step: next })
       if (mockReturnOutdated.value === "project-gone") {
         // Refused before the cloud is asked anything, until the person chooses where the project is now.
@@ -4022,9 +3928,9 @@ export function installMockBridge() {
     // Deciding a proposal settles the ask that carried it, wherever it waits, as the host's `decide` does.
     configProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string) => mockConfigProposals().read(of, proposal),
     // A server's value is kept by the host alone: the mock keeps only which names were given, for its checks.
-    provideMcpSecret: async (server: string, secret: string) => void mcpSecretsGiven.push(`${server}/${secret}`),
+    provideMcpSecret: async () => {},
     // The person's browser signs them in at once on the mock desk; only the server's name is kept.
-    signInMcpServer: async (server: string) => (mcpSecretsGiven.push(`${server}/sign-in`), { signedIn: true }),
+    signInMcpServer: async () => ({ signedIn: true }),
     signOutMcpServer: async () => {},
     decideConfigProposal: async (of: Exclude<ProposalKind, "automation">, proposal: string, approve: boolean) => {
       const decided = mockConfigProposals().decide(of, proposal, approve)
@@ -4267,7 +4173,6 @@ export function installMockBridge() {
     agentsRedirect: async (_conversation: string, input: { to: string }) => ({ to: input.to, withdrawn: true, delivery: "turn" as const }),
     // As the host draws it: an event in the Apex's conversation, and no turn of the Apex's.
     agentsDirect: async (conversation: string, input: AgentsDirectInput): Promise<AgentsDirected | AgentRefused> => {
-      directCalls.push({ conversation, ...input })
       const snapshot = liveSnapshots.get(conversation)
       const agent = snapshot?.nativeAgents?.agents.find((each) => each.child?.thread === input.to)
       if (!snapshot || !agent?.child?.name) return { refused: "unknown-child", why: "That isn't one of this Thread's Fins." }
@@ -4687,9 +4592,6 @@ const MOCK_PLAN_APPROVALS = new Map<string, MockPlanApproval>([
 ])
 
 let mockPlans = 0
-
-const mockPermissionAnswers: { conversation: string; request: string; response: LivePermissionResponse }[] = []
-Object.assign(globalThis, { mockPermissionAnswers })
 
 /** "Ask me some questions": a question form of four, one of each shape the card steps through. */
 function mockQuestions(session: LiveSessionState, request: LiveRequest): LivePermissionRequest {

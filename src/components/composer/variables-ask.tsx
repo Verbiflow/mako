@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { KeyRoundIcon } from "lucide-react"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
-import { VARIABLE_VALUE_MAX, variableValueProblem } from "@mako/host/contracts/project-variables"
+import { VARIABLE_VALUE_MAX } from "@mako/host/contracts/project-variables"
 import { serverSecretsDetail, serverSignInDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
 import { AskChoice, AskSend } from "@/components/composer/ask-stepper"
 import { Field } from "@/components/ui/kit"
-import { provideVariables, readProjectVariables, signInServer, useProjectVariables } from "@/state/project-variables"
+import { answerSignIn, answerVariables, readProjectVariables, useProjectVariables, variablesReady } from "@/state/project-variables"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
@@ -25,14 +25,14 @@ export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { pr
     if (local) void readProjectVariables(provide.cwd)
   }, [provide.cwd, local])
   if (provide.signIn && provide.server) return <SignInAsk provide={provide} keep={keep} onAnswer={onAnswer} said={said} />
-  const ready = provide.names.every((name) => values[name] && variableValueProblem(values[name]) === undefined)
+  const ready = variablesReady(provide.names, values)
   const answer = async (allowed: boolean) => {
     if (sending.current) return
     sending.current = true
     setBusy(true)
     const typed = values
     setValues({})
-    const landed = allowed ? (await provideVariables(provide, typed)) && (await onAnswer(true)) : await onAnswer(false)
+    const landed = await answerVariables(provide, typed, allowed, onAnswer)
     if (!landed) {
       sending.current = false
       setBusy(false)
@@ -89,7 +89,7 @@ function SignInAsk({ provide, keep, onAnswer, said }: { provide: VariablesProvid
   const [busy, setBusy] = useState(false)
   const answer = async (signIn: boolean) => {
     setBusy(true)
-    const landed = signIn ? (await signInServer(provide)) && (await onAnswer(true)) : await onAnswer(false)
+    const landed = await answerSignIn(provide, signIn, onAnswer)
     if (!landed) setBusy(false)
   }
   return (

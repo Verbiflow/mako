@@ -4,14 +4,13 @@ import { childEntry, type ChildJournal, type ChildState, type ChildThread, type 
 import { movedLine, type FallbackStep } from "@mako/host/contracts/fin-fallback"
 import { harnessLabel } from "@/lib/harness-label"
 import type { FinTuningWords } from "@mako/host/contracts/fin-tuning"
-import { BRIEF_CLOSE, briefIntro, fromAgent, FROM_AGENTS, membershipLine, PASSED_ON_NOTE, passedOn, rollup, rosterChildren, YOUR_LEAD } from "@mako/host/contracts/children"
+import { BRIEF_CLOSE, briefIntro, fromAgent, FROM_AGENTS, PASSED_ON_NOTE, passedOn, rollup, rosterChildren, YOUR_LEAD } from "@mako/host/contracts/children"
 import { appendFinReports } from "@mako/host/contracts/fin-reports"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import type { ThreadSpend } from "@mako/host/contracts/agent-tools"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { ThreadRef } from "@/lib/types"
 import type { ThreadWorktree, WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
-import { WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 
 /*
  * An Apex and its Fins for the desk's and the phone's fixtures (`?mock&app=apex`): "Mobile polish", a Claude Thread
@@ -34,6 +33,10 @@ export const QUIET_APEX = new URLSearchParams(globalThis.location?.search).get("
 const AGO = QUIET_APEX ? 10 * 24 * 60 * 60_000 : 0
 const STARTED = Date.now() - AGO - 52 * 60_000
 
+/** Loft, another device of the person's that the phone's and the laptop browser's fixtures list beside the Apex's. */
+export const PLACED_DEVICE = "00000000-0000-4000-8000-00000000106f"
+export const PLACED_WHERE = "Loft"
+
 interface ChildFixture {
   name: string
   title: string
@@ -44,53 +47,7 @@ interface ChildFixture {
   toolUses?: number
   objective: string
   said?: string
-  /** It runs on another device (`&placed=`): its Apex's device has its edge and its reports, and no conversation of it. */
-  placed?: true
 }
-
-/**
- * `&placed=<scene>`: a thirteenth Fin, Docs sweep, placed on another device of the person's, Loft, where its OpenCode
- * asks to run a command. Its Apex's device reads it as waiting on the person and holds no conversation of it; what
- * opens for it is the row Loft writes to the account's list, which this window holds as a conversation listed from
- * elsewhere (`placedSummary`). `studio` and `loft`: Loft is heard, and the row says what it asks. `quiet`: Loft hasn't
- * been heard from for 25 minutes. `unlisted`: no row of it at all, so nothing opens. `off`, for the web's fixtures:
- * the Apex's device is the quiet one, and the Fin's row still says what it asks.
- */
-export const PLACED_SCENE = new URLSearchParams(globalThis.location?.search).get("placed")
-export const PLACED_DEVICE = "00000000-0000-4000-8000-00000000106f"
-export const PLACED_WHERE = "Loft"
-export const PLACED_THREAD = "1ead1ead-3000-4000-8000-000000000013"
-export const PLACED_SESSION = "1ead1ead-4000-4000-8000-000000000013"
-export const PLACED_CONVERSATION = "1ead1ead-5000-4000-8000-000000000013"
-export const PLACED_TITLE = "Docs sweep"
-export const PLACED_ASKS = "Approve: npm run docs:check"
-const PLACED_FIXTURE: ChildFixture = { name: "docs-sweep", title: PLACED_TITLE, harness: "opencode", model: "kimi-k3", state: { kind: "blocked", on: "person", question: PLACED_ASKS, ask: { kind: "report", id: "report:docs-sweep:to-person" } }, minutes: 3, objective: "Sweep docs/ for stale links and fix them.", placed: true }
-
-/**
- * `&fins=decisions`: two of the done Fins finished with a decision their work leaves, one the person's (Thread list
- * swipe: merge its PR?) and one its Apex's (Pull to refresh), so the scene shows done · needs you beside the rest.
- */
-const DECIDED = new Map<string, ChildState>([
-  ["swipe", { kind: "ended", outcome: "done", decision: { question: "Merge #371 into main?", on: "person", ask: { kind: "report", id: "report:swipe:merge", options: [{ label: "Merge", detail: "Squash it into main; every check is green." }, { label: "Leave open", detail: "Keep it for a review first." }], recommended: 0, action: "Decide whether the swipe fix lands now." } } }],
-  ["pull-refresh", { kind: "ended", outcome: "done", decision: { question: "Ship the cached list or the fresh read on pull?", on: "lead", ask: { kind: "report", id: "report:pull-refresh:read", options: [{ label: "Fresh read" }, { label: "Cached list" }], recommended: 0 } } }],
-])
-/**
- * `&fins=escalated`: the same, but its Apex left Pull to refresh's decision past `APEX_ANSWER_MS`, so it went to the
- * person (`escalateDecision`): the roster says `on: "person"` while its report in the wake still says `decides: "lead"`.
- */
-const ESCALATED_SCENE = new URLSearchParams(globalThis.location?.search).get("fins") === "escalated"
-const DECISIONS_SCENE = ESCALATED_SCENE || new URLSearchParams(globalThis.location?.search).get("fins") === "decisions"
-if (ESCALATED_SCENE) {
-  const pull = DECIDED.get("pull-refresh")
-  if (pull?.kind === "ended" && pull.decision) DECIDED.set("pull-refresh", { ...pull, decision: { ...pull.decision, on: "person" } })
-}
-
-/**
- * `&fins=quiet`: "Offline outbox retry" reads as working and nothing has come of it for 18 minutes, its last step a
- * command still running (`ChildState`'s `quiet`, from `QuietWatch`).
- */
-const QUIET_SCENE = new URLSearchParams(globalThis.location?.search).get("fins") === "quiet"
-const QUIET_STATE: ChildState = { kind: "working", step: "Shell npm run test:outbox", quiet: { since: Date.now() - 18 * 60_000, step: "Shell npm run test:outbox", running: true } }
 
 /**
  * `&fins=overview`: the twelve with every section of the Overview filled. Thread list swipe finished with the
@@ -99,7 +56,7 @@ const QUIET_STATE: ChildState = { kind: "working", step: "Shell npm run test:out
  */
 const OVERVIEW_SCENE = new URLSearchParams(globalThis.location?.search).get("fins") === "overview"
 const OVERVIEW_STATES = new Map<string, ChildState>(OVERVIEW_SCENE ? [
-  ["swipe", DECIDED.get("swipe")!],
+  ["swipe", { kind: "ended", outcome: "done", decision: { question: "Merge #371 into main?", on: "person", ask: { kind: "report", id: "report:swipe:merge", options: [{ label: "Merge", detail: "Squash it into main; every check is green." }, { label: "Leave open", detail: "Keep it for a review first." }], recommended: 0, action: "Decide whether the swipe fix lands now." } } }],
   ["deep-links", { kind: "idle", waitingOn: [{ kind: "pull-request", ref: "you/mako#368", repository: "you/mako", number: 368, until: "checks" }], since: Date.now() - 12 * 60_000 }],
   ["pull-refresh", { kind: "ended", outcome: "failed", reason: "npm run test:phone failed: two cases time out on the simulator." }],
 ] : [])
@@ -107,58 +64,20 @@ const OVERVIEW_STATES = new Map<string, ChildState>(OVERVIEW_SCENE ? [
 const FIN_COUNT = Number(new URLSearchParams(globalThis.location?.search).get("fincount") ?? 0)
 
 /** The twelve, as the prototype has them: 2 need you, 5 working (one asking its Apex), 2 queued, 3 done. */
-/**
- * `&ask=fin`: "Dictation fallback"'s agent asked to move its Thread, as its Apex's host builds its row (`askWaiting`,
- * `LiveAsks.pending` through `waitingOf`): blocked on an approval in the ask's own words, left to the person.
- */
-const FIN_ASKS = new URLSearchParams(globalThis.location?.search).get("ask") === "fin"
-const FIN_MOVE_ASK: ChildState = {
-  kind: "blocked",
-  on: "approval",
-  question: "Wants to move this Thread to the cloud (yours to answer: the Thread that started it isn't on full access)",
-  ask: { kind: "approval", id: "1ead1ead-7000-4000-8000-0000000000b5", options: [{ label: "Move to the cloud" }, { label: "Keep here" }], named: true },
-}
-/**
- * `&ask=variables`: the Apex's own agent asks for two variables of its project; `&ask=fin-variables`: its Fin "Dictation
- * fallback" asks for one, which is the person's alone (`VariablesAsk`, `test-agent-ask-ui.mjs`).
- */
-const VARIABLES_WANT = { kind: "variables" as const, names: ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"], why: "The checkout tests charge a test card and check the webhook's signature.", scope: "project" as const, cwd: APEX_CWD, repository: "https://github.com/acme/mako" }
-/** `&ask=server-values`: the Apex's own agent added the MCP server linear, whose value it asks for on the same card. */
-const SERVER_WANT = { kind: "variables" as const, names: ["Authorization"], why: "For the MCP server linear.", scope: "project" as const, cwd: APEX_CWD, server: "linear" }
-/** `&ask=server-sign-in`: the same agent's server signs in with OAuth; the card's one button opens the person's browser. */
-const SIGN_IN_WANT = { kind: "variables" as const, names: ["linear"], why: "To sign in to the MCP server linear.", scope: "project" as const, cwd: APEX_CWD, server: "linear", signIn: true as const }
-/** `&ask=fin-cause`: two Fins ask for the same value, which the Inbox answers once (`askCause`). */
-const FIN_CAUSE = new URLSearchParams(globalThis.location?.search).get("ask") === "fin-cause"
-/** `&ask=server-cause`: two Fins wait on the value of one MCP server on Mako's list, which the Inbox takes once (`secrets:linear`). */
-const SERVER_CAUSE = new URLSearchParams(globalThis.location?.search).get("ask") === "server-cause"
-const FIN_VARIABLES = FIN_CAUSE || SERVER_CAUSE || new URLSearchParams(globalThis.location?.search).get("ask") === "fin-variables"
-const finVariablesAsk = (id: string): ChildState => SERVER_CAUSE ? {
-  kind: "blocked",
-  on: "approval",
-  question: "Wants Authorization for the MCP server linear (yours to answer)",
-  ask: { kind: "approval", id, options: [{ label: "Provide" }, { label: "Not now" }], named: true, provide: { names: ["Authorization"], scope: "project", cwd: APEX_CWD, server: "linear" } },
-} : {
-  kind: "blocked",
-  on: "approval",
-  question: "Wants SPEECH_API_KEY for this project (yours to answer)",
-  ask: { kind: "approval", id, options: [{ label: "Provide" }, { label: "Not now" }], named: true, provide: { names: ["SPEECH_API_KEY"], scope: "project", cwd: APEX_CWD, repository: "https://github.com/acme/mako" } },
-}
-const FIN_VARIABLES_ASK = finVariablesAsk("1ead1ead-7000-4000-8000-0000000000c5")
-
 const CHILDREN: ChildFixture[] = ([
   { name: "push-wording", title: "Quiet-hours push wording", harness: "codex", model: "gpt-5.6-sol", state: { kind: "blocked", on: "person", question: "Which tone for the quiet-hours notice? Plain or friendly?", ask: { kind: "report", id: "report:push-wording:tone", options: [{ label: "Plain", detail: "Pushes are held until 7:00." }, { label: "Friendly", detail: "Quiet hours: we'll tell you at 7:00." }], recommended: 0, action: "Pick the tone the phone ships with." } }, minutes: 14, toolUses: 22, objective: "Write the quiet-hours notice the phone shows when pushes are held, in both tones, and ask which one ships." },
   { name: "sheet-motion", title: "Sheet motion on iPad", harness: "cursor", model: "composer-2.5", state: { kind: "blocked", on: "approval", question: "Approve: npm ci", ask: { kind: "approval", id: "a7c0ffee-0000-4000-8000-00000000a11c", options: [{ label: "Allow once" }, { label: "Always allow" }, { label: "Reject" }] } }, minutes: 22, toolUses: 41, objective: "Make the sheet's open and close motion match the iPad's split view, on the composer branch. Done when the sheet case passes on an iPad in both themes. Report with what you changed and the shots.", said: "The sheet animates from its own height, so in split view it starts off screen. I'll measure the container instead, then run the iPad case." },
   { name: "composer-chips", title: "Composer chips on iPad", harness: "claude", model: "claude-opus-5-5", state: { kind: "working", phase: "Running the iPad cases", step: "Shell npm run test:phone" }, minutes: 18, toolUses: 64, objective: "Make the composer's chips wrap on an iPad the way they do on a Mac." },
-  { name: "dictation", title: "Dictation fallback", harness: "codex", model: "gpt-5.6-sol", state: FIN_ASKS ? FIN_MOVE_ASK : FIN_VARIABLES ? FIN_VARIABLES_ASK : { kind: "working", step: "Edit src/web-client/dictation.ts" }, minutes: 11, toolUses: 30, objective: "When the recognizer is unavailable, fall back to the keyboard's dictation without an error." },
+  { name: "dictation", title: "Dictation fallback", harness: "codex", model: "gpt-5.6-sol", state: { kind: "working", step: "Edit src/web-client/dictation.ts" }, minutes: 11, toolUses: 30, objective: "When the recognizer is unavailable, fall back to the keyboard's dictation without an error." },
   { name: "token-refresh", title: "Push token refresh", harness: "grok", model: "grok-4.7", state: { kind: "blocked", on: "lead", question: "Should an expired token be dropped or retried once?" }, minutes: 9, toolUses: 12, objective: "Refresh a phone's push token when the platform rotates it, without a second registration." },
-  { name: "outbox", title: "Offline outbox retry", harness: "opencode", model: "kimi-k3", state: FIN_CAUSE || SERVER_CAUSE ? finVariablesAsk("1ead1ead-7000-4000-8000-0000000000c6") : { kind: "working", step: "Read src/web-client/outbox.ts" }, minutes: 6, toolUses: 8, objective: "Retry the outbox once the page is back online, oldest first." },
+  { name: "outbox", title: "Offline outbox retry", harness: "opencode", model: "kimi-k3", state: { kind: "working", step: "Read src/web-client/outbox.ts" }, minutes: 6, toolUses: 8, objective: "Retry the outbox once the page is back online, oldest first." },
   { name: "hunks", title: "Review screen hunks", harness: "devin", model: "swe-2", state: { kind: "starting", step: "launching" }, minutes: 0.4, objective: "Read the review screen's hunks from the record instead of the file." },
   { name: "haptics", title: "Haptics audit", harness: "claude", model: "claude-sonnet-5-5", state: { kind: "queued", reason: "tree-running", ahead: 0 }, minutes: 0, objective: "List every haptic the phone plays and where." },
   { name: "share-sheet", title: "Share sheet copy", harness: "cursor", model: "composer-2.5", state: { kind: "queued", reason: "tree-running", ahead: 1 }, minutes: 0, objective: "Word the share sheet's actions in the app's copy style." },
   { name: "swipe", title: "Thread list swipe", harness: "codex", model: "gpt-5.6-sol", state: { kind: "ended", outcome: "done", reason: "Swipe to archive now springs back below the threshold; PR on your branch." }, minutes: 31, toolUses: 52, objective: "Make the list's swipe to archive spring back below its threshold." },
   { name: "deep-links", title: "Settings deep links", harness: "claude", model: "claude-opus-5-5", state: { kind: "idle" }, minutes: 27, toolUses: 19, objective: "Open each settings page from a link." },
   { name: "pull-refresh", title: "Pull to refresh", harness: "grok", model: "grok-4.7", state: { kind: "ended", outcome: "done", reason: "Pull to refresh reads the account list again and keeps its place." }, minutes: 40, toolUses: 33, objective: "Pull to refresh reads the account list again." },
-] satisfies ChildFixture[]).map((fixture): ChildFixture => (QUIET_APEX ? { ...fixture, state: { kind: "ended", outcome: "done", reason: "Finished, with its PR on your branch." } } : DECISIONS_SCENE && DECIDED.has(fixture.name) ? { ...fixture, state: DECIDED.get(fixture.name)! } : QUIET_SCENE && fixture.name === "outbox" ? { ...fixture, state: QUIET_STATE } : OVERVIEW_STATES.has(fixture.name) ? { ...fixture, state: OVERVIEW_STATES.get(fixture.name)! } : fixture)).concat(PLACED_SCENE ? [PLACED_FIXTURE] : [])
+] satisfies ChildFixture[]).map((fixture): ChildFixture => (QUIET_APEX ? { ...fixture, state: { kind: "ended", outcome: "done", reason: "Finished, with its PR on your branch." } } : OVERVIEW_STATES.has(fixture.name) ? { ...fixture, state: OVERVIEW_STATES.get(fixture.name)! } : fixture))
 
 /**
  * `&fins=limit`: the tree on 2026-11-05 once the person had clicked: Cursor ran out, they continued three of its Fins on
@@ -167,15 +86,8 @@ const CHILDREN: ChildFixture[] = ([
  * `&runout=wait` (or ask): the same tree with the person's wait. Two Fins wait for Cursor's reset, and the first carries
  * the tree's one notice, with the reset and the next place.
  */
-/**
- * `&ask=move` or `&ask=back`: the Apex's own agent asks, below full access, to move its Thread or bring it back;
- * `&ask=fin`: its Fin "Dictation fallback" does, which goes to the Apex first (`test-agent-ask-ui.mjs`).
- */
-const ASK_SCENE = new URLSearchParams(globalThis.location?.search).get("ask")
 const LIMIT_SCENE = new URLSearchParams(globalThis.location?.search).get("fins") === "limit"
 const LIMIT_WAITS = LIMIT_SCENE && ["wait", "ask"].includes(new URLSearchParams(globalThis.location?.search).get("runout") ?? "")
-/** `&shiver=moves`: the Shiver changed outside the Apex's turns, said as lines in its transcript (`membershipLine`). */
-const MOVES_SCENE = new URLSearchParams(globalThis.location?.search).get("shiver") === "moves"
 const LIMIT_UNTIL = "Sun 12:00 AM PST"
 const LIMIT_MOVED = `Continued on Claude Code: you chose it when Cursor ran out, until ${LIMIT_UNTIL}`
 const LIMIT_OUT = `Out of accounts until ${LIMIT_UNTIL}: Cursor and Claude Code (work)`
@@ -203,7 +115,7 @@ const APEX_MOVES = [
 ]
 
 function childThread(index: number): string {
-  return CHILDREN[index]?.placed ? PLACED_THREAD : `1ead1ead-3000-4000-8000-${String(index + 1).padStart(12, "0")}`
+  return `1ead1ead-3000-4000-8000-${String(index + 1).padStart(12, "0")}`
 }
 function childSession(index: number): string {
   return `1ead1ead-4000-4000-8000-${String(index + 1).padStart(12, "0")}`
@@ -212,9 +124,9 @@ function childConversation(index: number): string {
   return `1ead1ead-5000-4000-8000-${String(index + 1).padStart(12, "0")}`
 }
 
-/** Whether the Fin has started here: a queued one has no conversation yet, and one placed elsewhere none on this device. */
+/** Whether the Fin has started here: a queued one has no conversation yet. */
 function started(fixture: ChildFixture): boolean {
-  return fixture.state.kind !== "queued" && !fixture.placed
+  return fixture.state.kind !== "queued"
 }
 
 /** What a Fin's Thread shows and its journal holds, for `childState` to read a state back from. */
@@ -223,7 +135,7 @@ interface ChildShowing {
   journal: ChildJournal
 }
 
-function shown(state: ChildState, child: string, at: number, placed = false): ChildShowing {
+function shown(state: ChildState, child: string, at: number): ChildShowing {
   switch (state.kind) {
     case "queued":
       return { thread: { queued: { reason: state.reason, ahead: state.ahead } }, journal: {} }
@@ -235,8 +147,6 @@ function shown(state: ChildState, child: string, at: number, placed = false): Ch
         journal: state.phase ? { latest: { id: `report:${child}:phase`, child: ThreadIdSchema.parse(child), status: "progress", summary: state.phase, ownerGeneration: 1, at } } : {},
       }
     case "blocked":
-      // A placed Fin's ask reaches its Apex's device as its report of it, the person's to answer where it runs.
-      if (placed && state.ask) return { thread: {}, journal: { latest: { id: state.ask.id, child: ThreadIdSchema.parse(child), status: "blocked", summary: `It waits: ${state.question}`, question: state.question, for: "person", told: true, implicit: true, ownerGeneration: 1, at } } }
       return { thread: { waiting: { question: state.question, on: state.on, ...(state.ask && { ask: state.ask }) } }, journal: {} }
     case "idle":
       return { thread: {}, journal: {} }
@@ -305,18 +215,17 @@ export function apexFin(index: number, state: ChildState = CHILDREN[index]!.stat
     name: fixture.name,
     role: "worker",
     origin: "started",
-    asked: { brief: { objective: fixture.objective }, harness: fixture.harness, model: fixture.model, ...(fixture.placed && { place: `device:${PLACED_WHERE}`, placedBecause: `on ${PLACED_WHERE}: here is full (9 of 9), and ${PLACED_WHERE} had room for 3 more` }) },
+    asked: { brief: { objective: fixture.objective }, harness: fixture.harness, model: fixture.model },
     op: `start:${APEX_SESSION}:${fixture.name}`,
-    ...(fixture.placed && { placed: { target: { kind: "device" as const, device: PLACED_DEVICE, name: PLACED_WHERE }, session: PLACED_SESSION, working: false, epoch: 1 } }),
     startedBy: { kind: "agent", session: apex },
     createdAt,
     tuned: { source: PASSED_OVER.has(fixture.name) ? "used" : "apex", ...(PASSED_OVER.has(fixture.name) && { note: PASSED_OVER.get(fixture.name) }), ...(RULES.has(fixture.name) && { rule: RULES.get(fixture.name) }), ...(MOVED.has(fixture.name) && { rerouted: MOVED.get(fixture.name) }) },
   }
-  const { thread, journal } = shown(state, child, now - 60_000, fixture.placed)
+  const { thread, journal } = shown(state, child, now - 60_000)
   const entry = childEntry(
     edge,
     {
-      source: fixture.placed ? "placed" : "live",
+      source: "live",
       title: fixture.title,
       harness: fixture.harness,
       model: fixture.model,
@@ -492,17 +401,6 @@ const DIRECT_AT = Date.now() - AGO - 2 * 60_000
 const DICTATION = 3
 const WAKE_AT = QUIET_APEX ? Date.now() - AGO + 2 * 24 * 60 * 60_000 : Date.now() - 90_000
 /** A wake as the host writes one (`digest`): the Apex's words, then the same reports as data, which the person reads as each Fin's message. */
-/**
- * `&wake=shiver`: the wake carries four more reports, finished or left to the Apex, so the person reads one Shiver update:
- * what needs them open, the rest folded into a line (`FinReports`).
- */
-const SHIVER_WAKE = new URLSearchParams(globalThis.location?.search).get("wake") === "shiver"
-const SHIVER_WAKE_REPORTS = [
-  { report: "report:haptics:done", fin: childThread(7), name: "Haptics audit", harness: "claude", status: "done" as const, line: "Listed 31 haptics; two fire twice on long-press." },
-  { report: "report:share-sheet:done", fin: childThread(8), name: "Share sheet copy", harness: "cursor", status: "done" as const, line: "Worded the share sheet's actions in the app's voice.", artifacts: [{ kind: "pull-request" as const, ref: "https://github.com/acme/phone/pull/215" }] },
-  { report: "report:deep-links:done", fin: childThread(10), name: "Settings deep links", harness: "claude", status: "done" as const, line: "Every settings page opens from a link now." },
-  { report: "report:pull-refresh:read", fin: childThread(11), name: "Pull to refresh", harness: "grok", status: "done" as const, line: "Ship the cached list or the fresh read on pull?", decides: "lead" as const, options: [{ label: "Fresh read" }, { label: "Cached" }], recommended: 0 },
-]
 const WAKE_TEXT = appendFinReports(
   [
     FROM_AGENTS,
@@ -517,52 +415,8 @@ const WAKE_TEXT = appendFinReports(
   [
     { report: "report:push-wording:tone", fin: childThread(0), name: "Quiet-hours push wording", harness: "codex", status: "needs-input", line: "Which tone for the quiet-hours notice? Plain or friendly?", options: [{ label: "Plain", detail: "Pushes are held until 7:00." }, { label: "Friendly", detail: "Quiet hours: we'll tell you at 7:00." }], recommended: 0, forPerson: true },
     { report: "report:swipe:done", fin: childThread(9), name: "Thread list swipe", harness: "codex", status: "done", line: "Swipe to archive now springs back below the threshold; PR on your branch.", artifacts: [{ kind: "pull-request", ref: "https://github.com/acme/phone/pull/214" }] },
-    ...(SHIVER_WAKE ? SHIVER_WAKE_REPORTS : []),
   ]
 )
-
-/**
- * `&wake=afternoon`: six wakes between two of the person's messages, as a dozen Fins report through an afternoon.
- * The first the Apex answers at length, so it stands as a turn; the five after it are a remark each, one on a
- * failure, one with a message it sent, the last the wake every scene has. They read as one row (`foldReportRuns`).
- * With `&last=wake` nothing follows that last wake, which then stands as the newest turn under a row of four.
- */
-const AFTERNOON_WAKE = new URLSearchParams(globalThis.location?.search).get("wake") === "afternoon"
-const AFTERNOON: { minutes: number; reports: Parameters<typeof appendFinReports>[1]; said: string; sent?: string }[] = [
-  {
-    minutes: 44,
-    reports: [{ report: "report:dictation:done", fin: childThread(3), name: "Dictation fallback", harness: "claude", status: "done", line: "The keyboard's own mic takes over when ours can't start, with nothing said." }],
-    said: [
-      "Dictation fallback is in, and it changes what three of the others should do, so here is where the list stands.",
-      "The sheet and the composer chips both measured the keyboard's inset on their own; Dictation's change moves that into one place, so I've told Sheet motion and Composer chips to read it from there and drop their own. Push token refresh is unaffected. Offline outbox retry was waiting on the same module and can start its tests now.",
-      "Nothing here needs you yet.",
-    ].join("\n\n"),
-  },
-  {
-    minutes: 38,
-    reports: [
-      { report: "report:haptics:done", fin: childThread(7), name: "Haptics audit", harness: "claude", status: "done", line: "Listed 31 haptics; two fire twice on long-press." },
-      { report: "report:share-sheet:done", fin: childThread(8), name: "Share sheet copy", harness: "cursor", status: "done", line: "Worded the share sheet's actions in the app's voice.", artifacts: [{ kind: "pull-request", ref: "https://github.com/acme/phone/pull/215" }] },
-    ],
-    said: "Haptics and the share sheet are in. The two that fire twice go back to Haptics audit.",
-    sent: "haptics",
-  },
-  {
-    minutes: 29,
-    reports: [{ report: "report:deep-links:done", fin: childThread(10), name: "Settings deep links", harness: "claude", status: "done", line: "Every settings page opens from a link now." }],
-    said: "Settings deep links finished; nothing follows from it.",
-  },
-  {
-    minutes: 21,
-    reports: [{ report: "report:outbox:failed", fin: childThread(4), name: "Offline outbox retry", harness: "grok", status: "failed", line: "The retry test hangs on CI: npm test exits 1 in outbox.spec.ts after 120s." }],
-    said: "Offline outbox retry failed on its own test. I've sent it back with the log.",
-  },
-  {
-    minutes: 12,
-    reports: [{ report: "report:pull-refresh:done", fin: childThread(11), name: "Pull to refresh", harness: "grok", status: "done", line: "Pull to refresh reads fresh and keeps the cached list on screen until it lands." }],
-    said: "Pull to refresh is done.",
-  },
-]
 
 /** What stands in the Apex's conversation ahead of its own turns: the requests and the blocks that drew them. */
 interface EarlierTurns {
@@ -626,8 +480,8 @@ export function apexSnapshot(): LiveSnapshot {
   const earlier = search.has("journal") ? journalTurns(search.get("journal")!) : earlierTurns(Number(search.get("turns") ?? 0))
   // Where a bench's cold open starts: the scene is built, the window not yet drawn.
   performance.mark("mock-apex-scene")
-  // `last=wake`: the person hasn't written since the wake, so the transcript ends on what its Fins reported.
-  const endsOnWake = search.get("last") === "wake" || QUIET_APEX
+  // `&apex=quiet`: the person hasn't written since the wake, so the transcript ends on what its Fins reported.
+  const endsOnWake = QUIET_APEX
   // `idle=1`: its turn over, as between the person's messages.
   const idle = search.get("idle") === "1" || endsOnWake
   const first = { id: "1ead1ead-7000-4000-8000-000000000001", createdAt: STARTED, text: "Split the phone polish list into Threads and see them through. Ask me only for what you can't decide.", attachments: [], status: "completed" as const }
@@ -635,18 +489,6 @@ export function apexSnapshot(): LiveSnapshot {
   // `&apex=quiet`: the wake is Mako's, never the person's, so it doesn't make the Apex worked in.
   const wake = { id: "1ead1ead-7000-4000-8000-000000000004", createdAt: WAKE_AT, text: WAKE_TEXT, attachments: [], status: "completed" as const, ...(QUIET_APEX && { actor: { kind: "service" as const, name: "apex" as const } }) }
   const request = { id: "1ead1ead-7000-4000-8000-000000000003", createdAt: Date.now() - 60_000, text: "How are the queued ones doing?", attachments: [], status: idle ? ("completed" as const) : ("dispatching" as const) }
-  const afternoon = (AFTERNOON_WAKE ? AFTERNOON : []).map((wake, index) => {
-    const id = `1ead1ead-7000-4000-8000-0000000000${String(index + 10)}`
-    const text = appendFinReports([FROM_AGENTS, `${wake.reports.length} reported:`, ...wake.reports.map((report) => `  • "${report.name}": ${report.line}`)].join("\n"), wake.reports)
-    return {
-      request: { id, createdAt: Date.now() - wake.minutes * 60_000, text, attachments: [], status: "completed" as const },
-      blocks: [
-        { type: "user" as const, text, requestId: id },
-        ...(wake.sent ? [{ type: "tool" as const, id: `apex-afternoon-${index}`, name: "mcp__mako__agents_send", toolKind: "other" as const, title: "mako: agents send", input: JSON.stringify({ to: wake.sent, text: "Two fire twice on long-press: fix those." }), output: JSON.stringify({ child: childThread(7), name: wake.sent, request: id, delivery: "turn" }, null, 2), status: "completed" as const }] : []),
-        { type: "text" as const, text: wake.said },
-      ],
-    }
-  })
   const sent = { to: "sheet-motion", forward: true, clientKey: "sheet-keyboard" }
   const landed = { child: childThread(SHEET_MOTION), name: "sheet-motion", request: ROUTED_REQUEST, delivery: "steer" }
   return {
@@ -671,9 +513,8 @@ export function apexSnapshot(): LiveSnapshot {
     threadId: APEX_THREAD,
     sessionId: APEX_SESSION,
     base: null,
-    // `&ask=questions`: the Apex's own agent asks three questions, as an agent words them (`mock-questions.ts`).
-    permissions: ASK_SCENE === "questions" ? [{ id: "1ead1ead-7000-4000-8000-0000000000d7", sessionId: APEX_CONVERSATION, title: WAKE_QUESTIONS_TITLE, kind: "other", options: [], questions: WAKE_QUESTIONS }] : [],
-    requests: [...earlier.requests, first, routed, ...afternoon.map((wake) => wake.request), wake, ...(endsOnWake ? [] : [request])],
+    permissions: [],
+    requests: [...earlier.requests, first, routed, wake, ...(endsOnWake ? [] : [request])],
     blocks: [
       ...earlier.blocks,
       { type: "user", text: first.text, requestId: first.id },
@@ -683,16 +524,9 @@ export function apexSnapshot(): LiveSnapshot {
       { type: "tool", id: "apex-send", name: "mcp__mako__agents_send", toolKind: "other", title: "mako: agents send", input: JSON.stringify(sent), output: JSON.stringify(landed, null, 2), status: "completed" },
       { type: "text", text: "That's Sheet motion's: it's measuring the container in split view now, so it takes this at its next step." },
       { type: "event", label: `You wrote to ${CHILDREN[DICTATION]!.name} directly`, body: DIRECT_WORDS, direct: { to: CHILDREN[DICTATION]!.name, fin: childThread(DICTATION), request: DIRECT_REQUEST, received: DIRECT_RECEIVED, delivery: "steer", at: DIRECT_AT } },
-      ...afternoon.flatMap((wake) => wake.blocks),
       { type: "user", text: wake.text, requestId: wake.id },
       { type: "text", text: "Push wording's tone is yours to pick; Thread list swipe finished with its PR." },
       ...(LIMIT_SCENE ? [{ type: "event" as const, label: LIMIT_RAN, detail: LIMIT_DID }, ...(LIMIT_WAITS ? [] : APEX_MOVES)] : []),
-      ...(MOVES_SCENE
-        ? [
-            { type: "event" as const, ...membershipLine({ kind: "moved", fin: "Composer chips on iPad", to: "Continued on work@example.com", why: "you chose it when personal@example.com hit its 5-hour limit" }) },
-            { type: "event" as const, ...membershipLine({ kind: "stopped", fin: "Haptics audit" }) },
-          ]
-        : []),
       ...(endsOnWake ? [] : [{ type: "user" as const, text: request.text, requestId: request.id }, { type: "text" as const, text: "Reading the digest." }]),
     ],
     control: {
@@ -701,12 +535,6 @@ export function apexSnapshot(): LiveSnapshot {
       merges: [],
       transfers: [],
       actions: [],
-      ...((ASK_SCENE === "move" || ASK_SCENE === "back") && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a5", at: STARTED, want: ASK_SCENE === "back" ? { kind: "back" as const } : { kind: "move" as const, move: "1ead1ead-7000-4000-8000-0000000000a6", handsOff: true } }] }),
-      // An agent asking to move its Thread to another of the person's devices (`thread_move` with `to: device`).
-      ...(ASK_SCENE === "move-device" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000ac", at: STARTED, want: { kind: "move" as const, move: "1ead1ead-7000-4000-8000-0000000000ad", handsOff: true, to: { device: "5c0ffee0-0000-4000-8000-00000000b0b0", name: "build-box" } } }] }),
-      ...(ASK_SCENE === "variables" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000a9", at: STARTED, want: VARIABLES_WANT }] }),
-      ...(ASK_SCENE === "server-values" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000aa", at: STARTED, want: SERVER_WANT }] }),
-      ...(ASK_SCENE === "server-sign-in" && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000ab", at: STARTED, want: SIGN_IN_WANT }] }),
     },
     nativeAgents: { agents: apexFins(), limited: false },
   }
@@ -788,7 +616,6 @@ export function finSnapshot(index: number): LiveSnapshot {
       merges: [],
       transfers: [],
       actions: [],
-      ...(ASK_SCENE === "fin" && index === 3 && { asks: [{ id: "1ead1ead-7000-4000-8000-0000000000b5", at: STARTED, want: { kind: "move" as const, move: "1ead1ead-7000-4000-8000-0000000000b6", handsOff: true } }] }),
     },
   }
 }
@@ -798,59 +625,12 @@ export function apexSnapshots(): LiveSnapshot[] {
   return [...CHILDREN.flatMap((fixture, index) => (started(fixture) ? [finSnapshot(index)] : [])), apexSnapshot()]
 }
 
-/** As the desktop's host lists them at boot: each Fin with its edge, as `placement` gives it; the placed one as Loft's row lists it. */
+/** As the desktop's host lists them at boot: each Fin with its edge, as `placement` gives it. */
 export function apexSummaries(): LiveSummary[] {
-  const placed = placedSummary()
-  return [
-    ...apexSnapshots().map(({ session, revision, createdAt, threadPath, threadId, sessionId, parent, nativeAgents }) => {
-      const children = rollup(rosterChildren(nativeAgents))
-      return { session, revision, createdAt, threadPath, threadId, sessionId, ...(parent && { parent }), ...(children.total && { children }) }
-    }),
-    ...(placed ? [placed] : []),
-  ]
-}
-
-/**
- * The placed Fin's conversation as this window lists it from the account: Loft's own row of it, under its Apex
- * (`listedApexOf`), waiting on an approval there. Undefined when Loft never listed it (`&placed=unlisted`), or the
- * scene has no placed Fin.
- */
-export function placedSummary(): LiveSummary | undefined {
-  if (!PLACED_SCENE || PLACED_SCENE === "unlisted") return undefined
-  const createdAt = Date.now() - PLACED_FIXTURE.minutes * 60_000
-  const quiet = PLACED_SCENE === "quiet"
-  return {
-    session: { id: PLACED_CONVERSATION, harness: PLACED_FIXTURE.harness, cwd: "/home/you/.mako/projects/mako/.mako/worktrees/docs-sweep", title: PLACED_TITLE, connection: "hibernated", status: quiet ? "ready" : "running", modes: [], currentMode: null, configOptions: [] },
-    revision: 0,
-    createdAt,
-    elsewhere: PLACED_WHERE,
-    threadId: PLACED_THREAD,
-    sessionId: PLACED_SESSION,
-    movedAt: Date.now() - 60_000,
-    parent: { thread: APEX_THREAD, session: APEX_SESSION },
-    ...(!quiet && { waitingOn: PLACED_ASKS, waitingFor: "approval" as const }),
-    ...(quiet && { quietSince: Date.now() - 25 * 60_000 }),
-  }
-}
-
-/** What Loft answers when the placed Fin is opened from here: its brief, its first step, and the approval it waits on. */
-export function placedSnapshot(): LiveSnapshot | undefined {
-  const summary = placedSummary()
-  if (!summary) return undefined
-  const request = { id: "1ead1ead-8000-4000-8000-000000000013", createdAt: summary.createdAt, text: brief(PLACED_FIXTURE), attachments: [], status: "dispatching" as const }
-  return {
-    ...summary,
-    base: null,
-    permissions: summary.waitingOn
-      ? [{ id: "placed-approval", sessionId: PLACED_CONVERSATION, title: "npm run docs:check", kind: "execute", options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "always", name: "Always allow npm *", kind: "allow_always" }, { optionId: "deny", name: "Reject", kind: "reject_once" }] }]
-      : [],
-    requests: [request],
-    blocks: [
-      { type: "user", text: request.text, requestId: request.id },
-      { type: "text", text: "Checking every link under docs/ first, then fixing what's stale." },
-    ],
-    control: { activeBindingId: PLACED_CONVERSATION, bindings: [], merges: [], transfers: [], actions: [] },
-  }
+  return apexSnapshots().map(({ session, revision, createdAt, threadPath, threadId, sessionId, parent, nativeAgents }) => {
+    const children = rollup(rosterChildren(nativeAgents))
+    return { session, revision, createdAt, threadPath, threadId, sessionId, ...(parent && { parent }), ...(children.total && { children }) }
+  })
 }
 
 /** The catalog's rows: the Apex's, and each started Fin's under it (`parent`), which the rail never lists. */

@@ -1,7 +1,5 @@
-import { groupWords, rollupChip } from "@mako/host/contracts/children"
-import { isActiveNativeAgent } from "@mako/host/contracts/native-agents"
 import { activeLiveAcp, useAcp } from "@/state/acp"
-import { rosterOnScreen } from "@/state/agents-offered"
+import { agentsRowReading, agentsRowWords } from "@/state/agents-offered"
 import { useControlPreview } from "@/state/control-preview"
 import { useSession } from "@/state/session"
 import { shallowEqual } from "@/state/store"
@@ -27,16 +25,7 @@ export function ChangesReading() {
 
 /** Who needs the person, in the attention hue, or how the Fins stand; a Session without any counts what still runs. */
 export function AgentsReading({ conversation }: { conversation?: string }) {
-  const reading = useAcp((state) => {
-    const { live, counts } = rosterOnScreen(state, conversation)
-    return {
-      needs: counts.needs,
-      chip: counts.total ? rollupChip(counts) : "",
-      running: (live?.nativeAgents?.agents ?? []).filter((agent) => isActiveNativeAgent(agent) && !agent.ambient && !agent.child).length,
-    }
-  }, shallowEqual)
-  // Who needs the person is a count in the attention hue; otherwise a count of what runs. The words are the tab's name.
-  if (reading.needs) return <TabReading words={`${reading.needs} ${groupWords("needs", reading.needs)}`} count={String(reading.needs)} attention />
-  const words = reading.chip || (reading.running ? `${reading.running} running` : "")
-  return words ? <TabReading words={words} count={reading.running ? String(reading.running) : undefined} /> : null
+  const reading = useAcp((state) => agentsRowReading(state, conversation), shallowEqual)
+  const shown = agentsRowWords(reading)
+  return shown ? <TabReading words={shown.words} count={shown.count} attention={shown.attention} /> : null
 }

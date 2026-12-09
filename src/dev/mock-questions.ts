@@ -1,8 +1,7 @@
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
 
 /*
- * Question forms the fixtures ask (`mock-bridge.ts` over the desk's composer, `mock-apex-thread.ts`'s `&ask=questions` on
- * the phone), for `test-question-card-ui.mjs`.
+ * Question forms the fixtures ask (`mock-bridge.ts` over the desk's composer), and for `test-question-steps.tsx`.
  */
 
 /**

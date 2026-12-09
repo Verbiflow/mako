@@ -36,6 +36,7 @@ import {
   sameFins,
   toggleOverviewFold,
   toggleOverviewOpened,
+  notesKeeper,
   treeFins,
   useOverviewChildren,
   useOverviewFolds,
@@ -84,7 +85,7 @@ export function ApexOverview({
   const counts = useRailAcp((state) => rollup(overviewChildren(state, thread, conversation)), sameRollup)
   const stoppable = useRailAcp((state) => overviewChildren(state, thread, conversation).filter((agent) => agent.stoppable).length)
   // Whoever keeps a plan: an Apex, or this Thread once it leads Fins.
-  const keeper = deliberate ?? (thread && counts.total ? { thread, name: apexTitle } : undefined)
+  const keeper = notesKeeper(deliberate, thread, counts.total, apexTitle)
   const planNeedsCount = usePlanNeedsCount(keeper)
   const stopAll = () => {
     if (!conversation) return
@@ -127,8 +128,8 @@ export function ApexOverview({
       {!deliberate && conversation && counts.total > 0 && promotable ? <PromoteLine conversation={conversation} title={apexTitle} /> : null}
       {deliberate ? <BetweenSection apex={deliberate} /> : null}
       {/* A Thread that leads Fins keeps a plan and rules too, from its first Fin (`Apexes.keeperOf`). */}
-      {deliberate ? <PlanSection apex={deliberate} /> : thread && counts.total ? <PlanSection apex={{ thread, name: apexTitle }} /> : null}
-      {deliberate ? <RulesSection apex={deliberate} /> : thread && counts.total ? <RulesSection apex={{ thread, name: apexTitle }} /> : null}
+      {keeper ? <PlanSection apex={keeper} /> : null}
+      {keeper ? <RulesSection apex={keeper} /> : null}
     </section>
   )
 }

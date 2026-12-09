@@ -6,7 +6,8 @@ import { useQuestionSteps } from "@/components/composer/use-question-steps"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { useExit } from "@/components/ui/exit-motion"
 import { useHarnessLabels } from "@/lib/harness-label"
-import { genericQuestionTitle, optionWords } from "@/lib/question-options"
+import { optionWords } from "@/lib/question-options"
+import { askedWords } from "@/lib/question-steps"
 import type { LivePermissionRequest } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
@@ -178,13 +179,6 @@ export function QuestionStep({
       </div>
     </fieldset>
   )
-}
-
-/** The card's head: the harness's mark, and who asks how much, or the agent's own title when it says more than that. */
-function askedWords(title: string, harness: string | undefined, count: number): string {
-  if (!genericQuestionTitle(title)) return title
-  const who = harness ?? "The agent"
-  return count > 1 ? `${who} asks ${count} questions` : `${who} asks`
 }
 
 /**

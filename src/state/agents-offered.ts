@@ -1,6 +1,7 @@
-import { rollup, rosterChildren } from "@mako/host/contracts/children"
+import { groupWords, rollup, rollupChip, rollupLabel, rosterChildren } from "@mako/host/contracts/children"
+import { isActiveNativeAgent } from "@mako/host/contracts/native-agents"
 import { activeLiveAcp } from "@/state/acp"
-import { useRailAcp, type AcpState } from "@/state/acp-state"
+import { conversationWork, useRailAcp, type AcpState } from "@/state/acp-state"
 import { apexViewStore, threadRollup } from "@/state/apex-fins"
 import { isMadeApex } from "@/state/apexes"
 
@@ -44,3 +45,49 @@ export function useAgentsOffered(conversation?: string): boolean {
     return counts.total > 0 || Boolean(live?.nativeAgents?.agents.some((agent) => !agent.child)) || isMadeApex(thread)
   })
 }
+
+/**
+ * What the right rail's Agents row reads at its end (`AgentsReading`), of the roster `rosterOnScreen` reads: who needs
+ * the person, how its Fins stand, and what of the Session's own still runs.
+ */
+export function agentsRowReading(state: AcpState, conversation?: string) {
+  const { live, counts } = rosterOnScreen(state, conversation)
+  return {
+    needs: counts.needs,
+    chip: counts.total ? rollupChip(counts) : "",
+    running: (live?.nativeAgents?.agents ?? []).filter((agent) => isActiveNativeAgent(agent) && !agent.ambient && !agent.child).length,
+  }
+}
+
+/** Its words, which are the tab's name: who needs the person (in the attention hue), else how the Fins stand, else what runs. */
+export function agentsRowWords(reading: { needs: number; chip: string; running: number }): { words: string; count?: string; attention?: true } | undefined {
+  if (reading.needs) return { words: `${reading.needs} ${groupWords("needs", reading.needs)}`, count: String(reading.needs), attention: true }
+  const words = reading.chip || (reading.running ? `${reading.running} running` : "")
+  return words ? { words, ...(reading.running && { count: String(reading.running) }) } : undefined
+}
+
+/**
+ * What the composer's Agents chip reads (`AgentsToggle`) of the conversation on screen: its provider's own work, and
+ * its Fins as its Thread's one rollup says them (`threadRollup`), whichever of the Thread's Sessions is on screen, as
+ * the Shiver card, the pips and the phone read them.
+ */
+export function agentsChipReading(state: AcpState) {
+  const live = activeLiveAcp(state)
+  const work = (live?.nativeAgents?.agents ?? []).filter((agent) => !agent.child)
+  const children = live?.threadId ? threadRollup(state, live.threadId) : rollup(rosterChildren(live?.nativeAgents))
+  const running = work.filter((agent) => isActiveNativeAgent(agent) && !agent.ambient)
+  return {
+    total: work.length + children.total,
+    fins: children.total ? rollupChip(children) : "",
+    finsLabel: children.total ? rollupLabel(children) : "",
+    finsTotal: children.total,
+    needs: children.needs,
+    running: running.length,
+    // The harnesses at work, as one string so a step elsewhere in the roster re-renders nothing.
+    harnesses: [...new Set(running.filter((agent) => (agent.work ?? "agent") === "agent").map((agent) => agent.provider))].slice(0, SHOWN_MARKS).join(" "),
+    waiting: Boolean(live && conversationWork(state, live)),
+  }
+}
+
+/** Harness marks the chip shows at most, overlapped. */
+export const SHOWN_MARKS = 3

@@ -932,14 +932,14 @@ question is open even in the same millisecond. A delivery that reached the
 Fin but couldn't be stamped stays pending, and the next start finds it under
 its request and stamps it. The answer is the Fin's next message, and
 until its next report its row says who answered (`working.answered`). `test:fin-decisions` holds the matrix,
-`test:fin-decision-ui` the surfaces (`?mock&app=apex&fins=decisions`).
+`scripts/test-fin-asks-view.tsx` the surfaces' words and answers.
 "Needs you" is never the whole of it: a Fin's rail row says what it waits on
 under its name (`askWords`, else `childLine`), its tab's tip says it, and the
 Fin opened from that row draws its ask with its answers above its own composer
 (`FinAsks`, read from its Apex's roster and answered through the Apex), or a
 line saying on what when nothing there can answer it; an approval its own
-conversation holds keeps that conversation's one card. `test:needs-you-ui`
-holds it at a 1352 × 847 desk window.
+conversation holds keeps that conversation's one card. `scripts/test-fin-asks-view.tsx`
+holds it.
 New explicit report questions carry `retainsQuestion`: later narration,
 notice delivery, and reads do not resolve them. `ThreadStore.openReportAsks`
 derives pending questions from report IDs, exact answer claims and explicit
@@ -1511,9 +1511,8 @@ ceiling (`PLACED_CEILING`, `auto`: the person's decision of 2026-11-06,
 "Auto edits, Full by choice", kept in one place until the per-device
 ceiling's Settings replace it), which is below full access.
 `scripts/test-placed-rows.ts` holds the fold, the Apex-off case and what
-opens; `test:placed-fin-ui` draws the row on the device running it, under
-its Apex on the desk, the laptop browser and the phone, waiting on an
-approval, on a quiet device and with the Apex's device off. Not
+opens; `scripts/test-apex-row-fins.ts` holds the phone hanging a placed
+Fin once under its Apex, never again as an ask row. Not
 yet: `place: cloud`, a Thread attached as context, the person's direct
 message or answer from the Apex's Thread, and a start from the Apex's
 uncommitted work. `npm run test:fins-placed` runs two hosts through the
@@ -1872,8 +1871,8 @@ Proposed suggests, never acts (`Apexes.suggestions`, `mako:apex-suggestions`, re
 its card carrying the description the utility model drafts for it (the same one Make this an Apex fills in), else its
 newest Fins; and "An Apex for <project>?" when an Apex's Fins of the last two weeks worked in two or more projects,
 three or more in each, with New Apex for the second. × quiets either for good (`RoutingRecords.quiet`, kept with the
-clusters' mutes), and making the Apex does too. `test-apex-suggestions.ts` (in `test:apexes`) holds both, and `node scripts/test-apex-suggestions-ui.mjs <out>` draws the
-cards on the mock desk (`?mock&app=apex&suggest`), light and dark.
+clusters' mutes), and making the Apex does too. `test-apex-suggestions.ts` (in `test:apexes`) holds both, and `test-apex-suggestion-words.ts` the
+cards' words.
 
 Which Apex a new Thread's draft belongs to is judged by the person's utility model, never by waking an Apex
 (`contracts/routing.ts`, `conversations/routing.ts`, `mako:apex-route`): one short call on the connection Settings ›
@@ -2190,7 +2189,7 @@ machine's agent asks the same way (`MachineVariableAsks`): its ask is the
 project's (`machine`), the card writes to the account, which places the value on
 the machine where every new shell exports it, and the allow waits up to 20 s
 until it's there before the agent hears so (`test-project-variables.ts`,
-`test-fresh-environment.ts`, `test:agent-ask-ui`).
+`test-fresh-environment.ts`, `test-agent-ask-cards.tsx`).
 
 What the host writes beside its records masks the values it holds as they're
 written, each as long as it was (`maskWritten`, `base/written-mask.ts`): each
@@ -2209,7 +2208,7 @@ whose one answer goes to each Thread's ask in turn, its own way (`answerCause`:
 the card's call, or a Fin's through its Apex); values are typed and written
 once. A Fin's person-only ask whose cause a sibling Fin of the same Apex already
 told it is kept delivered (`causeTold`), so twelve Fins blocked on one key wake
-their Apex once (`test:orch-answer`, `test:inbox-count`, `test:agent-ask-ui`).
+their Apex once (`test:orch-answer`, `test:inbox-count`, `test-agent-ask-cards.tsx`).
 A server's values (a `variables` ask naming its `server`, below) join as
 `secrets:<server>` when the server is on Mako's list; a Thread's own server's are
 its alone. Kinds that join name their cause there: `device:<device>`.
@@ -4021,8 +4020,8 @@ frame to frame, and a list with no run is the list given. A question for the per
 in the transcript (`ReportLine`), never a card with buttons: the Shiver card under the transcript answers it, the
 line says "Answer below" while the roster holds it open, then that it was asked, with the answer while the roster
 says it (`WakeReport.answered`). The Overview is the side rail's own surface and keeps its buttons.
-`scripts/test-report-runs.ts` holds the rule and the words, and `test:shiver-card-ui` the row, the one place to
-answer and the phone (`?mock&app=apex&wake=afternoon`, with `&last=wake` for a transcript that ends on a wake).
+`scripts/test-report-runs.ts` holds the rule and the words, and `scripts/test-shiver-card.tsx` the update's lines,
+the one place to answer and the Shiver card's rows.
 
 ## Never lose a paragraph
 
@@ -4386,7 +4385,7 @@ variables card (`VariablesWant.server`, `serverSecretsDetail`), whose Provide
 writes each through `mako:mcp-secret-provide` into `Secrets` for that server
 alone; the agent hears "Provided Authorization for linear" in Mako's note and
 its harness gets the server from its next start. No value is in an answer, a
-note, a proposal or a transcript (`test-mcp-tool.ts`, `test:agent-ask-ui`,
+note, a proposal or a transcript (`test-mcp-tool.ts`, `test-agent-ask-cards.tsx`,
 `scripts/prove-config-proposals-live.ts`).
 
 Mako's list follows the person's account (`McpListAccount`,
@@ -4431,7 +4430,7 @@ sets `Authorization` itself, refreshing within a minute of expiry, one refresh
 at a time, and once on a 401; a refused refresh ends the sign-in and raises the
 card again. Sign out and removal delete the record before they revoke. Nothing
 of it goes to the account or a cloud machine (`test-mcp-oauth.ts`,
-`test:agent-ask-ui`, `scripts/prove-mcp-oauth-live.ts`).
+`test-agent-ask-cards.tsx`, `scripts/prove-mcp-oauth-live.ts`).
 
 Each harness's own hooks, commands and MCP servers are read and edited where
 the harness reads them, from its definition's `hooks`, `commands` and
@@ -5660,7 +5659,8 @@ a millisecond, and under one a minute at rest reached GitHub.
   outlive them: `openFinInApex` is the one way in, routed by `windowRoutes.fin` where a Thread's page holds the Fin; the
   browser's `DeskFin` keeps its Apex inside the Fin, Agents keeps only that it's open and reads whose roster from what's
   on screen, and `watchApexView` ends the desk's view once anything else shows. `npm run test:side-rail-ui` holds the
-  rail, and `test:fin-transitions-ui` each way in through closing, another Thread, a reload and the rail on every form.
+  rail, and `scripts/test-fin-roster-view.ts` the Fin's view through closing and another Thread, and what Agents and the
+  rail read on each.
 - **One count and one vocabulary for an Apex's Fins.** Every surface (the
   composer's chip, the Shiver card, the rail Apex's tip, the Overview, the stop
   card, the phone's row) counts from the Thread's one roster
@@ -5672,15 +5672,16 @@ a millisecond, and under one a minute at rest reached GitHub.
   never background work. A Fin's step reads as a phrase (`readableStep`:
   "Running gh pr checks 340", "Reading desk.tsx"), never the raw command or a
   home path. "Waiting on 4 agents" beside "3 Fins working" is what happens
-  without this; `npm run test:fin-counts-ui` draws every surface from one
-  roster and requires the same numbers, and `test:fin-words` holds the words.
+  without this; `scripts/test-apex-row-fins.ts` and `scripts/test-fin-roster-view.ts`
+  read the rail row, the phone's row, Agents and a Session's chip from one roster
+  and require the same numbers, and `test:fin-words` holds the words.
 - **A Fin's row says how long it has stood as it does, never how old it is.** `childSince` is the one rule, carried
   as the entry's `since`: a working Fin's current turn, from when its request was dispatched (`dispatchedAt`), since a
   message can wait long after it's admitted; one waiting on its own Fins from when its turn ended; each other state
   from when it got there. A working Fin with no known turn says no time. Its line always says something (`At work`
   with nothing else known), and "answered" only for an answer to this turn, in plain words: a plain message from its
   Apex may close a question (rule 13), and it's still the next job and not an answer. `npm run test:fin-row-time` holds the rule, and
-  `test:orch-deliver` and `test:shiver-card-ui` the real turn and every form.
+  `test:orch-deliver` the real turn and `scripts/test-shiver-card.tsx` every row's form.
 - **The notice above the composer speaks for what the person did.** A steer Mako sent by itself (a Fin's digest, an
   Apex's message) raises nothing, whatever became of it, and hides nothing of theirs: what the harness didn't take goes
   as the next turn, which is Mako's to handle. `actionNotice` picks the person's newest, and `sentByMako` tells them
@@ -6252,7 +6253,7 @@ account; its chain keeps root and hop less the Apex it returns to, so that Apex
 can't hand it straight on again, and its header says "sent back by the person"
 with no reply owed (`mailHeader`'s `back`, `sentBackMail` on both ends). The task
 leaves the first Apex's queue if it hadn't started, or that Apex is told once.
-`test-apex-handoff-ui.mjs` holds the lines. On the
+`test-apex-mail-line.ts` and `test-routed-transcript.ts` hold the lines. On the
 phone the Apexes come first, Needs you, Running and Done today, each group shown
 only when it has rows (`ApexGlance`), and its + opens New Apex: Name, What it
 handles and Folder, made on the Mac through `mako:apex-create`, with no device
@@ -6261,7 +6262,7 @@ them. A description an Apex proposed (`ApexProfile.proposed`) is a card under it
 "Proposed by Mobile", the words it adds and drops (`wordDiff`), why, then Use this, Edit (its words in the field) and
 ×, and a row in the Inbox's Proposed with Use this (`DescriptionProposalRow`). A Fin Mako placed on another device
 names it on its row, and its tip says why (`ChildSpec.placedBecause`, kept from the start's answer; a caller's own is
-dropped). `test-apex-proposal-ui.mjs` holds them. An Apex's rail row counts what it holds, owes and queues
+dropped). `test-apexes.ts` (Use this and ×) and `test-apex-description.ts` (the word diff) hold them. An Apex's rail row counts what it holds, owes and queues
 (`ApexEntry.health`, `Apexes.healthOf`: messages from other Apexes queued for its next turn ↘, asks and handoffs it
 took and hasn't answered ↗, its Fins waiting for room), only what isn't 0, faint, its tip in words (`healthWords`);
 the host lists the Apexes again when a count moves (`Apexes.healthMoved`, at each turn's end and each message kept).
@@ -6337,7 +6338,7 @@ header to go in, onto the Apexes title to come out, and under Manual between row
 the rail the drag is the row's own `pressTab`). Folders stand above the Apexes in none; under Manual a new Apex goes
 to the top. All of it is `rail.apexes` (`contracts/apex-places.ts`), kept in prefs and following the account like the
 theme (`account-preferences.ts`); a folded folder is remembered there, and deleting one puts its Apexes back at the
-top level. `test-apex-folders-ui.mjs` and `test-apex-places.ts` hold it. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
+top level. `test-apex-places.ts` holds it. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
 with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.
 
 A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as unread are the Thread store's
@@ -6434,7 +6435,7 @@ routed message's transcript line says why (`AutomationTaskLine`, `RoutedHereLine
 run follows its new message (`Automations.follow`, `own`). An Apex's proposed automation is its own (`to:
 apex:<handle>`, `AutomationToolDeps.apexOf`), Automations shows each one's owner and filters by it, and an Apex's turn
 note names its paused ones (`Automations.pausedFor`). `test-automation-routes.ts` and
-`test-automation-routing-ui.mjs` hold it.
+`test-routing-lines.ts` hold it.
 
 ## Notifications
 
@@ -7679,7 +7680,7 @@ device named brings a cloud Thread back; a cloud Thread named to another device
 is relayed to that device's `mako:thread-return` (`HostMoves.bringTo`), and a
 cloud machine's agent asks the person with the device's name (`back`'s `to`,
 pressed as `ThreadReturnOptions.to`) (`test-thread-move-tool.ts`,
-`test:agent-ask-ui`'s `ask=move-device`).
+`test-back-ask.ts`, `test-agent-ask-cards.tsx`).
 A cloud Thread goes to a device that didn't move it there by that device's
 `mako:thread-return`: `CloudReturns` takes it (`#planTake`, `#takeHere`) from the
 account's rows of it and the gateway's `ThreadTaking` read (`GET

@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from "react"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
-import { VARIABLE_VALUE_MAX, variableValueProblem } from "@mako/host/contracts/project-variables"
-import { provideVariables } from "@/state/project-variables"
+import { VARIABLE_VALUE_MAX } from "@mako/host/contracts/project-variables"
+import { answerVariables, variablesReady } from "@/state/project-variables"
 
 /**
  * The values an agent asked for (`variables` ask), typed on the phone or in a browser: a secure field each, then
@@ -13,14 +13,14 @@ export function WebVariablesFields({ provide, allow, keep, onAnswer }: { provide
   const [values, setValues] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const sending = useRef(false)
-  const ready = provide.names.every((name) => values[name] && variableValueProblem(values[name]) === undefined)
+  const ready = variablesReady(provide.names, values)
   const answer = async (allowed: boolean) => {
     if (sending.current) return
     sending.current = true
     setBusy(true)
     const typed = values
     setValues({})
-    const landed = allowed ? (await provideVariables(provide, typed)) && (await onAnswer(true)) : await onAnswer(false)
+    const landed = await answerVariables(provide, typed, allowed, onAnswer)
     if (!landed) {
       sending.current = false
       setBusy(false)
