@@ -165,7 +165,7 @@ async function checkWindow() {
     await evaluate(`import('/src/state/prefs.ts').then(({ setRailNav }) => { setRailNav('setup', true); return true })`)
     await until(`Boolean(document.querySelector('[data-rail-top-row="setup"]'))`, "Setup shown")
     await click('[data-rail-top-row="setup"]')
-    // Setup is a part of the project's page in Settings › Projects: opened on the project in view, or the list to pick one.
+    // Setup is a part of the project's page in Settings › Projects & Git: opened on the project in view, or the list to pick one.
     const SETUP_PART = `document.querySelector('[data-project-part="Setup"]')`
     await until(`Boolean(${SETUP_PART} || document.querySelector('[data-project-row]'))`, "Setup from the left rail")
     if (await evaluate(`!${SETUP_PART}`))

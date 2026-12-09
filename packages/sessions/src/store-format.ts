@@ -44,7 +44,7 @@ export interface StoreFormat {
 /** What this build may do with a store: write it, only read it, or leave it as it is. */
 export type StoreAccess = "write" | "read" | "refused"
 
-/** Where a store stands for this build, as Settings › Diagnostics lists it. */
+/** Where a store stands for this build, as Settings › Maintenance lists it. */
 export interface StoreStanding {
   access: StoreAccess
   /** This build's format of the store. */

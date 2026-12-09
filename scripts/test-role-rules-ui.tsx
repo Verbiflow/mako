@@ -8,7 +8,7 @@ import { loadFinDefaults, saveRoleRules } from "../src/state/fin-defaults"
 import { RoleRulesGroups } from "../src/web-client/fins"
 
 /**
- * Settings › Fins' three fields for the person's standing rules (every Fin, every Thread that starts Fins, every Apex), on the desk (`role-rules.tsx`) and the phone
+ * Settings › Models' three fields for the person's standing rules (every Fin, every Thread that starts Fins, every Apex), on the desk (`role-rules.tsx`) and the phone
  * (`web-client/fins.tsx`), rendered from a fixture reading without a window: each titled, with one line under the
  * title, the kit's raised field and an example placeholder, and a toggle named for what an agent reads; what it shows
  * is only what the rules add, built by the host's own functions; and a save sends one role's words alone.

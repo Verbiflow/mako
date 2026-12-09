@@ -23,7 +23,7 @@ interface Deps {
   /** Where Thread worktrees live; nothing outside it is ever taken. */
   root: string
   worktrees(): ThreadWorktree[]
-  /** The hot days: a Thread worked in within them stays whole here (Settings › Storage). */
+  /** The hot days: a Thread worked in within them stays whole here (Settings › Maintenance). */
   hotDays(): Promise<number>
   /** When the Thread was last worked in, settled; undefined while it's at work or its state is unknown. */
   quietAt(thread: ThreadId): number | undefined
@@ -64,7 +64,7 @@ export class ColdWorktrees {
 
   #now(): number { return (this.#deps.now ?? Date.now)() }
 
-  /** Settings › Storage's rows: each checkout of a Thread past the hot days, `now` when the account can take it. */
+  /** Settings › Maintenance's rows: each checkout of a Thread past the hot days, `now` when the account can take it. */
   async items(): Promise<ReclaimItem[]> {
     const account = this.#deps.account()
     // Without the cloud plan there's no cold tier at all, rather than a row of things it can't do.
@@ -76,7 +76,7 @@ export class ColdWorktrees {
       if (!first) continue
       const verdict = await this.#verdict(path, members, days).catch((error) => (error instanceof Kept ? error.message : "Its state couldn't be read; it stays."))
       const quietAt = this.#deps.quietAt(first.thread)
-      // Hot ones aren't the cold tier's to list: their worktrees are what Settings › Storage counts as kept.
+      // Hot ones aren't the cold tier's to list: their worktrees are what Settings › Maintenance counts as kept.
       if (verdict === HOT) continue
       items.push({
         id: `cold:${path}`, store: "cold", path, thread: first.thread, label: this.#deps.title(first.thread) ?? `Thread ${first.thread.slice(0, 8)}`,

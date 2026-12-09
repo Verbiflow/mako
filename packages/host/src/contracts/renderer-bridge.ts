@@ -266,7 +266,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     wantWorktree: (cwd: string) => invokeTrustedHost<void>("mako:worktree-want", cwd),
     worktreeStartPoint: (cwd: string, fetch: boolean) => invokeTrustedHost<WorktreeStartPoint | null>("mako:worktree-start-point", cwd, fetch),
     worktreeBranches: (cwd: string) => invokeTrustedHost<WorktreeBranch[]>("mako:worktree-branches", cwd),
-    /** Settings › Projects: what the person set for one project, and what it reads from Git. */
+    /** Settings › Projects & Git: what the person set for one project, and what it reads from Git. */
     projectSettings: (folder: string) => invokeTrustedHost<ProjectSettingsView>("mako:project-settings", folder),
     saveProjectSettings: (folder: string, change: ProjectSettingsChange) => invokeTrustedHost<ProjectSettingsView>("mako:project-settings-save", folder, change),
     worktreePulls: (cwd: string) => invokeTrustedHost<WorktreePull[] | null>("mako:worktree-pulls", cwd),
@@ -388,15 +388,15 @@ export function createMakoBridge(transport: BridgeTransport) {
     saveRuleLayer: (layer: RuleLayer, text: string, at: { thread?: string; folder?: string }) => invokeTrustedHost<{ chars: number } | ApexRefused>("mako:apex-rule-save", layer, text, at),
     ruleLayers: (folder?: string) => invokeTrustedHost<{ you: string; youFolder: string; folder: string; memories: Memory[] }>("mako:rule-layers", folder),
     forgetMemory: (id: string) => invokeTrustedHost<boolean>("mako:memory-forget", id),
-    /** Everything agents are told to remember on this device: Settings › Memory. */
+    /** Everything agents are told to remember on this device: Settings › Rules & skills. */
     remembered: () => invokeTrustedHost<Remembered>("mako:remembered"),
-    /** Settings › History: what Mako's writes replaced, newest first. */
+    /** Settings › Rules & skills: what Mako's writes replaced, newest first. */
     backups: () => invokeTrustedHost<BackupEntry[]>("mako:backups"),
     /** Writes a kept copy back over what's there now, which is kept in turn. */
     restoreBackup: (id: string) => invokeTrustedHost<BackupRestore>("mako:backup-restore", id),
     /** A lesson the person edited, or put back after Forget, kept by its id. */
     putMemory: (memory: Memory) => invokeTrustedHost<boolean>("mako:memory-put", memory),
-    /** Settings › Fins by harness, and the model the person last used on each (`contracts/fin-tuning.ts`). */
+    /** Settings › Models by harness, and the model the person last used on each (`contracts/fin-tuning.ts`). */
     finDefaults: () => invokeTrustedHost<FinChoicesReading>("mako:fin-defaults"),
     /** Fins on `harness` run on `settings`, or with null, on what the person uses there. */
     chooseFinDefault: (harness: string, settings: SessionSettings | null) => invokeTrustedHost<FinChoicesReading>("mako:fin-default-choose", harness, settings),
@@ -499,7 +499,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** How the person set conversations to behave: whether Mako continues the turns its own restart cut short. */
     conversationSettings: () => invokeTrustedHost<ConversationSettings>("mako:conversation-settings"),
     setConversationSettings: (settings: ConversationSettings) => invokeTrustedHost<ConversationSettings>("mako:conversation-settings-set", settings),
-    /** Whether agents' commits and pull requests credit Mako (Settings › Git). */
+    /** Whether agents' commits and pull requests credit Mako (Settings › Projects & Git). */
     commitAttribution: () => invokeTrustedHost<{ on: boolean }>("mako:commit-attribution"),
     setCommitAttribution: (change: { on: boolean }) => invokeTrustedHost<{ on: boolean }>("mako:commit-attribution-set", change),
     liveStart: (harness: string, cwd: string, options: LiveStartOptions) =>
@@ -818,7 +818,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     signOutMcpServer: (server: string, thread?: string) => invokeTrustedHost<void>("mako:mcp-list-sign-out", server, thread),
     projectVariablesRemove: (folder: string, remove: ProjectVariableRemove) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-remove", folder, remove),
     projectVariablesHere: (folder: string, on: boolean) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-here", folder, on),
-    /** Settings › Projects › Environment: the project's setup, refresh and cloud snapshot builds. */
+    /** Settings › Projects & Git › Environment: the project's setup, refresh and cloud snapshot builds. */
     environmentSetup: (folder: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup", folder),
     environmentSetupLog: (folder: string, build: string) => invokeTrustedHost<string>("mako:environment-setup-log", folder, build),
     environmentSetupRollback: (folder: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup-rollback", folder),

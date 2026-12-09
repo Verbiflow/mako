@@ -174,7 +174,7 @@ export const AutomationStartSchema = z.lazy(() => z.object({
   /** A model the harness lists, by id or name; absent: what the person uses there. */
   model: z.string().min(1).max(200).optional(),
   reasoning: z.string().min(1).max(40).optional(),
-  /** The number of the person's rule for Fins it follows (Settings › Fins). */
+  /** The number of the person's rule for Fins it follows (Settings › Models). */
   rule: z.number().int().positive().max(64).optional(),
   access: z.enum(ACCESS_TIER_NAMES).default("edits"),
   /** `here` (this Mac), `cloud`, or `device:<name>`. `cloud` always runs in the cloud. */

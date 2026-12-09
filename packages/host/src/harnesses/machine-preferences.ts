@@ -8,7 +8,7 @@ type MachineLink = { gatewayUrl: string; machine: string; credential: string }
 /**
  * What a cloud machine reads of its person's account through its own gateway link, read-only: it has no account token,
  * only its machine credential, which the gateway scopes to the machine's own account. The preferences carry the
- * person's rules for every Fin and every Apex (Settings › Fins, `fins.forFins` and `fins.forApexes`), which a machine's
+ * person's rules for every Fin and every Apex (Settings › Models, `fins.forFins` and `fins.forApexes`), which a machine's
  * Fins and Apexes read as a Mac's do.
  */
 

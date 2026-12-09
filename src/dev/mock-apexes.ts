@@ -16,7 +16,7 @@ const SEARCH = new URLSearchParams(globalThis.location?.search)
 const SCENE = SEARCH.get("app") === "apex" && SEARCH.get("apexes") !== "none"
 const NEW = SEARCH.get("apex") === "new"
 const BENCH = Number(SEARCH.get("apexes")) || 0
-/** `&memory`: Settings › Memory's scene: more lessons, a second folder's rules, and what the Apex learned. */
+/** `&memory`: Settings › Rules & skills's scene: more lessons, a second folder's rules, and what the Apex learned. */
 const MEMORY = SEARCH.has("memory")
 /** The second project folder `&memory` keeps rules and lessons for. */
 const MEMORY_FOLDER = "/Users/you/api"

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 
 /**
- * The Room, in Settings › Projects, rendered from the rail scene: a row per app with its memory and what it's doing; each
+ * The Room, in Settings › Projects & Git, rendered from the rail scene: a row per app with its memory and what it's doing; each
  * project's fit and the memory line as the header's tip, never lines of their own; a crash older than a day dropped;
  * stopping asks first only for apps that aren't the one in view.
  */

@@ -1,7 +1,7 @@
 import type { BorrowAnswer } from "./borrow.js"
 
 /**
- * Borrowing's operations and waits in the person's words, the same on every surface that says them: Settings › Fins on
+ * Borrowing's operations and waits in the person's words, the same on every surface that says them: Settings › Models on
  * the device that lends one, Setup's Needs you, and the agent's own tool answers.
  */
 const OPERATIONS = {

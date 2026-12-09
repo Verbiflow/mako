@@ -364,7 +364,7 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
     assert.deepEqual(await tool.call(agent("s-mine"), { action: "set", setting, value, clientKey: "k" }), { outcome: "set", setting, value })
     assert.ok(calls.some((call) => call.channel === channel && JSON.stringify(call.args) === JSON.stringify(args)), channel)
   }
-  // Settings › Storage: the days Threads stay whole here, and Free up, which takes only what may go by itself.
+  // Settings › Maintenance: the days Threads stay whole here, and Free up, which takes only what may go by itself.
   const nothingKept: string[] = []
   let retention = { mode: "preview", days: 7, kept: nothingKept }
   handlers.set("mako:worktree-retention", () => ({ settings: retention }))

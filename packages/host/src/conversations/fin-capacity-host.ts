@@ -14,7 +14,7 @@ export interface FinCapacityDeps {
   /** This machine's load and pressure (`MacCapacity`). */
   read(): Promise<MacReading>
   costs: FinCostModel
-  /** The person's own number for this device (Settings › Fins); undefined: its capacity. */
+  /** The person's own number for this device (Settings › Models); undefined: its capacity. */
   own(): number | undefined
   /** `MAKO_FIN_SLOTS`: a test's host sets the number whatever the machine. */
   fixed?: number

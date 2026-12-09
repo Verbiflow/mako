@@ -41,7 +41,7 @@ const row: UnreadRow = { harness: "codex", version: "0.163.0", source: "record",
   assert.deepEqual(restoreNoticeView("OpenCode", { ...outdated, offer: { kind: "manual", command: "npm i -g opencode-ai" } }, { updating: false, problem: undefined }).action, { kind: "copy", label: "Copy command", command: "npm i -g opencode-ai" }, "an install Mako can't place: the command")
 }
 
-// Settings › Diagnostics lists unread records under each harness in the host's order; a row's Original opens the
+// Settings › Maintenance lists unread records under each harness in the host's order; a row's Original opens the
 // newest one's bytes, a saved one from its session's record, a live one from its stream line alone.
 {
   // SAFETY: a byte range is a start and an end.

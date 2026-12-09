@@ -1,5 +1,5 @@
 /**
- * A project's icon. The person's own choice wins (Settings › Projects, `rail.projectIcons`, which follows the account);
+ * A project's icon. The person's own choice wins (Settings › Projects & Git, `rail.projectIcons`, which follows the account);
  * then the repository's own picture (a logo or icon file in it, read by the host); then its GitHub owner's avatar, when
  * no other project here shares that owner; then one of Mako's generated icons, picked by a hash of the project's name,
  * so the same repository wears the same icon on every device whatever folder it was cloned into.

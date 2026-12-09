@@ -152,7 +152,7 @@ export function projectRows(input: ProjectRowsInput): ProjectRow[] {
   }
 
   if (mode === "clone" && parsed.kind !== "repository") {
-    list.push({ id: "clone:hint", section: "Clone", icon: "download", title: name ? "That isn't a GitHub repository. Try owner/name, or paste its address." : `Clones go in ${into ? tilde(into) : "your home folder"}`, detail: name ? undefined : "Settings › Projects › Clone into" })
+    list.push({ id: "clone:hint", section: "Clone", icon: "download", title: name ? "That isn't a GitHub repository. Try owner/name, or paste its address." : `Clones go in ${into ? tilde(into) : "your home folder"}`, detail: name ? undefined : "Settings › Projects & Git › Clone into" })
     return list
   }
 

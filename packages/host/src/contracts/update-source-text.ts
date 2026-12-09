@@ -1,7 +1,7 @@
 import type { BuildIdentity, MissingDependencies, UncommittedFile, UpdateBuildFrom, UpdateSource } from "./app-lifecycle.js"
 
 /**
- * How a source checkout's reading is said, in Settings › Updates and by
+ * How a source checkout's reading is said, in Settings › Maintenance and by
  * `npm run update:local` alike, so the window and the terminal never
  * disagree about what a build will take.
  */

@@ -3,7 +3,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
 /**
- * Each project's setup as Settings › Projects › Environment shows it (`mako:environment-setup`): the recipe's setup and
+ * Each project's setup as Settings › Projects & Git › Environment shows it (`mako:environment-setup`): the recipe's setup and
  * refresh, this Mac's last refresh, and the cloud snapshot's builds with their logs. The host keeps the truth; this
  * mirrors its answers, and while a build runs reads them again every few seconds until it ends.
  */

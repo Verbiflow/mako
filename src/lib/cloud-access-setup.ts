@@ -1,7 +1,7 @@
 import { CLOUD_TOKEN_MINUTES, type CloudKind, type CloudScope } from "@mako/host/contracts/cloud-access"
 
 /**
- * What Settings › Cloud access hands the person to paste into their cloud: the trust each cloud needs for the
+ * What Settings › Integrations hands the person to paste into their cloud: the trust each cloud needs for the
  * account's Threads (or the projects a connection is narrowed to), as AWS CLI commands, a CloudFormation template,
  * gcloud, az and vault commands, or the bare facts for any other OIDC service. Pure text from the account's issuer
  * and subjects; nothing here reaches a cloud. Values the person hasn't typed yet stand as `<PLACEHOLDERS>` the

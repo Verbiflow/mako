@@ -13,7 +13,7 @@ import { prepareDependencies } from "./update-local.mjs"
 
 /**
  * An upstream whose package-lock.json moved, or a pull with no install
- * after it, leaves node_modules behind the lockfile. Settings › Updates
+ * after it, leaves node_modules behind the lockfile. Settings › Maintenance
  * installs what the lockfile lists into its own copy before it builds, never
  * into the person's checkout; `npm run update:local`, which builds in place,
  * installs into the checkout. Against real repositories, a local bare remote
@@ -115,7 +115,7 @@ try {
   await write(join(writer, "packages/web-client/index.js"), "module.exports = 'web'\n")
   const second = land(writer, "Second (#2)")
 
-  // Settings › Updates: fetch, check the upstream out in Mako's own copy, install what its lockfile lists there, build.
+  // Settings › Maintenance: fetch, check the upstream out in Mako's own copy, install what its lockfile lists there, build.
   const sourceLock = { text: readFileSync(join(source, "package-lock.json"), "utf8"), mtime: statSync(join(source, "package-lock.json")).mtimeMs }
   const forward = await settingsBuild(source, first)
   const copy = join(forward.root, "upstream.noindex")

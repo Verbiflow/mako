@@ -99,7 +99,7 @@ const work = new UtilityWork({
 })
 
 assert.equal((await work.resolve("commit")).kind, "unavailable", "no key drafts nothing")
-assert.match((await work.settings()).commit.reason ?? "", /Connect an API key in Settings › Git/)
+assert.match((await work.settings()).commit.reason ?? "", /Connect an API key in Settings › Projects & Git/)
 assert.deepEqual((await work.settings()).commit.options, [], "no harness is ever offered")
 
 connections = [google, openai]

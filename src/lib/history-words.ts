@@ -2,7 +2,7 @@ import type { BackupEntry } from "@mako/host/contracts/backup-history"
 import { copyAge } from "@/lib/format"
 
 /**
- * What Settings › History says of a kept copy under its name: what it is, where it goes back to, and when Mako kept
+ * What Settings › Rules & skills says of a kept copy under its name: what it is, where it goes back to, and when Mako kept
  * it ("Skill · ~/.agents/skills/triage · 2 days ago"). Apart from the section, so `test-history-words.ts` checks it.
  */
 const KIND_WORDS = { skill: "Skill", config: "Settings file" } as const

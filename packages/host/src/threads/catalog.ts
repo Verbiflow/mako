@@ -285,7 +285,7 @@ export interface ThreadCatalog {
   needActivityWhile(demand: JobDemand): void
   /** For the settings surface: is the daemon doing the work, and since when. */
   daemonStatus(): Promise<DaemonStats | null>
-  /** For Settings › Diagnostics: each time the reader serving this host was adopted or lost, and why. */
+  /** For Settings › Maintenance: each time the reader serving this host was adopted or lost, and why. */
   readerHistory(): SessionReaderHistory
   list(filter?: { cwd?: string; harness?: string }): ThreadRef[]
   /**
@@ -608,7 +608,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   let discoveredSource: SessionCatalog | DaemonClient | null = null
   /** Who serves `daemon`: the user's detached daemon or this host's own worker thread. */
   let daemonKind: "process" | "shared" | "worker" | null = null
-  /** Each reader this host adopted and lost, and why (Settings › Diagnostics). */
+  /** Each reader this host adopted and lost, and why (Settings › Maintenance). */
   const readers = new ReaderHistory()
   /** Why this host closed a reader it served from, when it did: the loss is recorded with that, not `closed here`. */
   const closingFor = new WeakMap<DaemonClient, string>()

@@ -1007,7 +1007,7 @@ export class CloudAccounts {
   }
 
   /**
-   * The held reading for what decides with it (a Fin's placement, Settings › Fins), read again behind it once it's due:
+   * The held reading for what decides with it (a Fin's placement, Settings › Models), read again behind it once it's due:
    * the job that reads ahead runs only while a client watches, and Fins are placed while none does, past midnight UTC
    * too, when the day's spend starts over. A reading still fresh, or one on its way, asks nothing more.
    */

@@ -12,7 +12,7 @@ const STAYS = {
 } as const satisfies Record<GlobalInstructionStays, string>
 
 /**
- * Settings › Memory: whether the person's own instruction files (each agent's for every project, `~/.claude/CLAUDE.md`
+ * Settings › Rules & skills: whether the person's own instruction files (each agent's for every project, `~/.claude/CLAUDE.md`
  * and the like) go to cloud machines. Off until they turn it on; the row names what would go and what stays.
  */
 export function GlobalInstructionsRow() {

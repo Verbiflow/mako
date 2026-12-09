@@ -22,10 +22,10 @@ import { SEA_MARK } from "@/lib/sea-mark"
 
 
 /**
- * Settings › Fins on the phone and the web: what each harness's Fins start on when their Apex names no model, the
+ * Settings › Models on the phone and the web: what each harness's Fins start on when their Apex names no model, the
  * person's rules and their Fins across every place. Those follow the account (`contracts/preferences.ts`), so they're
  * read from it and changed there, every Mac asleep or not; a Mac that's on adds what's its own (its number of Fins at
- * once, what it can run) and its catalogs, to pick a model from. The desk's Settings › Fins, in the touch layout.
+ * once, what it can run) and its catalogs, to pick a model from. The desk's Settings › Models, in the touch layout.
  */
 export function Fins() {
   const client = useWebClient()

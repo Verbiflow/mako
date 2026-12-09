@@ -701,7 +701,7 @@ export class Automations {
       const judged = this.#deps.runWhen
         ? await this.#deps.runWhen.judge({ condition, event: eventWords(definition, base.cause, gate) }).catch((error: Error) => ({ unavailable: error.message }))
         : { unavailable: localWords("This Mac has no model to check it with.") }
-      if ("unavailable" in judged) return this.#record({ ...base, status: "skipped", ...(gate && { gate }), why: `Its condition couldn't be checked, so it didn't run: ${judged.unavailable} Connect an API key in Settings › Git for a model to check it.` })
+      if ("unavailable" in judged) return this.#record({ ...base, status: "skipped", ...(gate && { gate }), why: `Its condition couldn't be checked, so it didn't run: ${judged.unavailable} Connect an API key in Settings › Projects & Git for a model to check it.` })
       const runWhen = { verdict: judged.run ? "run" as const : "skip" as const, reason: judged.why.slice(0, 400), ...(judged.model && { model: judged.model.slice(0, 80) }) }
       if (!judged.run) return this.#record({ ...base, status: "skipped", ...(gate && { gate }), runWhen, why: runWhen.reason })
       return this.#claimThenLaunch(project, definition, { ...base, ...(gate && { gate }), runWhen }, offer)

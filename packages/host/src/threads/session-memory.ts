@@ -408,7 +408,7 @@ export class SessionMemory {
     return this.format && storeAccess(this.format, this.build.writableBy) !== "write" ? this.format : undefined
   }
 
-  /** The ledger's format for this build, as Settings › Diagnostics shows it. */
+  /** The ledger's format for this build, as Settings › Maintenance shows it. */
   standing(): StoreStanding {
     const format = this.newer ?? this.format
     const standing: StoreStanding = { access: storeAccess(format, this.build.writableBy), build: this.build.writableBy }

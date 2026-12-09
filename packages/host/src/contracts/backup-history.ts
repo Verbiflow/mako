@@ -1,5 +1,5 @@
 /**
- * Settings › History: what Mako replaced or removed, from its backups (`<dataRoot>/backups`), newest first. A skill
+ * Settings › Rules & skills: what Mako replaced or removed, from its backups (`<dataRoot>/backups`), newest first. A skill
  * folder a sync, an agent's `skill` change or a remove took away (`backups/skills`), and a harness's own configuration
  * file as it was before Mako wrote it (`backups/native-config`). Restore writes one back over what's there now, which
  * is kept in turn, so a restore is a change of its own.

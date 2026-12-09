@@ -113,13 +113,13 @@ async function shoot() {
     assert.match(draft, /The Thread .Run the API too. \(codex\) saved draft version 4 below full access/, "it says who saved which draft")
     await capture(`recipe-approval-draft-${theme}.png`)
 
-    guard.at(`Settings › Projects, ${theme}`)
+    guard.at(`Settings › Projects & Git, ${theme}`)
     await navigate(page, `${base}?mock&app=approval&theme=${theme}`)
     await until("document.querySelector('[data-recipe-approval]') !== null", "the card before Settings")
     await setTheme(theme)
     await evaluate("import('/src/state/project-settings.ts').then(({ openProjectSettings }) => (openProjectSettings('/Users/you/mako', 'app'), true))")
     const inSettings = "document.querySelector('[data-project-part=\"App\"] [data-recipe-approval]')"
-    await until(`${inSettings} !== null`, "the waiting recipe in Settings › Projects")
+    await until(`${inSettings} !== null`, "the waiting recipe in Settings › Projects & Git")
     const settings = await text('[data-project-part="App"]')
     assert.match(settings, /This project's recipe wants to run commands/, "waiting, not \"not set up\"")
     assert.doesNotMatch(settings, /isn.t set up to run yet|Set up in a new Thread/)
@@ -130,7 +130,7 @@ async function shoot() {
     await until(`${inSettings} === null && /web/.test(document.querySelector('[data-project-part="App"]')?.innerText ?? '')`, "approved, Settings shows the recipe")
   }
   guard.done()
-  console.log("PASS: one card with every command and Approve, no setup offered meanwhile, gone once approved; an edit says it changed; an agent's draft says who saved it; Settings › Projects shows it waiting with the same Approve")
+  console.log("PASS: one card with every command and Approve, no setup offered meanwhile, gone once approved; an edit says it changed; an agent's draft says who saved it; Settings › Projects & Git shows it waiting with the same Approve")
   const { app: done } = await import("electron")
   done.exit(0)
 }

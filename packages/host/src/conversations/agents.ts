@@ -511,7 +511,7 @@ export interface AgentsDeps {
   price?: Price
   /** The harnesses in the person's order (Settings › Models), most preferred first: where a Fin goes when its Apex's harness is at its limit. */
   harnessOrder?(): Promise<readonly string[]>
-  /** The person's rules for which work goes to which harness and model (Settings › Fins). */
+  /** The person's rules for which work goes to which harness and model (Settings › Models). */
   finPolicy?(): FinPolicy | undefined
   /**
    * A harness's accounts in the person's order as a Fin's fallback order reads them (`HarnessAccounts.standing`):
@@ -533,7 +533,7 @@ export interface AgentsDeps {
   lent?(): number
   /** Reads the machine for its capacity, with the Fins at work here and their harnesses, as what waits is looked at. */
   observeCapacity?(working: number, mix: Readonly<Record<string, number>>, fins?: readonly { conversation: string; harness: string }[]): Promise<void>
-  /** The person's Fins at once across every place (Settings › Fins): a safety net over the places' own. */
+  /** The person's Fins at once across every place (Settings › Models): a safety net over the places' own. */
   finCeiling?(): number
   /** The places a start may name (`here`, `device:<name>`, `cloud`); only `here` until placement lands. */
   places?(): readonly string[]
@@ -662,7 +662,7 @@ export interface FinChoices {
   models: readonly SessionModel[]
   /** Mako's pick for the harness (`HarnessDefaults.work`). */
   recommended?: SessionSettings
-  /** The person's Settings › Fins choice for it. */
+  /** The person's Settings › Models choice for it. */
   chosen?: SessionSettings
   /** The model the person last started or sent with on it. */
   used?: SessionSettings

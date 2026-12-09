@@ -1,5 +1,5 @@
 /**
- * A project's environment variables in Settings › Projects (`VariablesPart`, `state/project-variables.ts`), in Node
+ * A project's environment variables in Settings › Projects & Git (`VariablesPart`, `state/project-variables.ts`), in Node
  * against a stand-in host: the table lists each by name, scope and when it was written, the person's own that the
  * project's overrides marked, never a value; Add writes a name as a shell names it; a write sends its value once and
  * nothing keeps it, and the quiet word says when the running Threads have it; Delete asks once, saying who loses it,

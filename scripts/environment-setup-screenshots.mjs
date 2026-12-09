@@ -7,7 +7,7 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
-// Settings › Projects › Environment's Setup part from `scripts/environment-setup-check.html`
+// Settings › Projects & Git › Environment's Setup part from `scripts/environment-setup-check.html`
 // (src/dev/environment-setup-check.tsx), light and dark: the setup and refresh steps, what Threads launch, the cloud
 // snapshot with the version that built it, its builds with a failed test's log open, a snapshot behind the published
 // version, and one being built. The fixture is built once and opened from disk by a headless Chromium, which checks what

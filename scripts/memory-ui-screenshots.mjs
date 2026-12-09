@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { capturedPage } from "./lib/test-window.mjs"
 
-// Settings › Memory on the mock bridge's Apex scene with `&memory` (`?mock&app=apex&memory`): the account's rules, the
+// Settings › Rules & skills on the mock bridge's Apex scene with `&memory` (`?mock&app=apex&memory`): the account's rules, the
 // person's everywhere and in two folders, the lessons agents saved, and the Apex's notes with what it learned. It checks
 // what each group lists and says, edits a lesson, forgets one and puts it back, and writes light and dark screenshots
 // into <out>. Run it under a scratch HOME: the mock reads nothing of the person's.
@@ -79,7 +79,7 @@ async function shoot() {
     await window.loadURL(`${base}?mock&app=apex&memory&idle=1&theme=${theme}`)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk")
     await evaluate("window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'memory' })); true")
-    await until("document.querySelector('[data-settings-section=memory]')?.getAttribute('aria-current') === 'page'", "Settings › Memory")
+    await until("document.querySelector('[data-settings-section=rules]')?.getAttribute('aria-current') === 'page'", "Settings › Rules & skills")
     await until("document.querySelectorAll('[data-memory-entry]').length > 0", "what agents remember")
     await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => { prefsStore.set({ theme: '${theme}' }); return true })`)
     await until(`document.documentElement.classList.contains('light') === ${theme === "light"}`, `the ${theme} theme`)
@@ -89,7 +89,7 @@ async function shoot() {
     await open(theme)
     const groups = await evaluate("[...document.querySelectorAll('[data-memory-group] h3')].map((node) => node.innerText.trim())")
     assert.deepEqual(groups, ["Your account", "You, everywhere", "api", "mako", "Mobile polish"], "most general first: the account, everywhere, each folder, each Apex")
-    assert.match(await text("[data-memory-entry='role:forApexes']"), /Every Apex Keep the plan short.*Follows your account to every device · also in Settings › Fins · changed 8 days ago/, "the account's rules, where they came from and when")
+    assert.match(await text("[data-memory-entry='role:forApexes']"), /Every Apex Keep the plan short.*Follows your account to every device · also in Settings › Models · changed 8 days ago/, "the account's rules, where they came from and when")
     assert.match(await text("[data-memory-entry='memory:m3']"), /commit messages Write the why.* “say why in the body, the subject is just what changed” You said it, saved by the agent in “Tidy the release checklist” · for you everywhere · saved 9 days ago/, "a lesson names the Thread whose agent saved it, and keeps the person's words when they said it")
     assert.match(await text("[data-memory-entry='memory:m7']"), /pull requests One change per pull request.*Decision · Saved by the agent in “Tidy the release checklist” · for you everywhere · replaces “pull request titles” · decided 4 days ago/, "a decision, and the lesson it replaced")
     assert.equal(await evaluate("Boolean(document.querySelector('[data-memory-entry=\"memory:m6\"]'))"), false, "a replaced lesson is said only under the one that replaced it")

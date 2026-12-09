@@ -9,7 +9,7 @@ signed in.
 
 ## From your Mac, over SSH
 
-The quickest way: on a Mac signed in to Mako, open Settings › Account ›
+The quickest way: on a Mac signed in to Mako, open Settings › Devices & sync ›
 Devices › Add a machine, keep **Over SSH**, type how you'd ssh there
 (`user@host`, `host`, `user@host:port` or a name from `~/.ssh/config`) and
 press Set up. Or ask an agent in a Thread on that Mac ("set up my VM at

@@ -18,7 +18,7 @@ Code: `packages/protocol/src/wake.ts` (the packet, the plan, the words when it f
 - **Sending** a magic packet takes no root either: any process can send a UDP broadcast. Mako sends 102 bytes (six
   `0xff`, then the MAC 16 times) to the subnet's broadcast address, on ports 9 and 7, three times each.
 - **Turning waking on** (`pmset -a womp 1`) needs an administrator. Mako asks through macOS's own password prompt
-  (`osascript … with administrator privileges`), once, from Settings › Account › Devices on that Mac. It never
+  (`osascript … with administrator privileges`), once, from Settings › Devices & sync › Devices on that Mac. It never
   turns it on silently.
 - **What wakes.** A Mac on Ethernet with `womp` on, on power, wakes directly. A Mac asleep on Wi-Fi has its radio
   off. Only a Bonjour Sleep Proxy on its network (an Apple TV, a HomePod, an AirPort base station) answers for it and
@@ -77,7 +77,7 @@ The Wake action is one action with shared state (`useWake`) and one component (`
 
 - the quiet-device line on the phone (`QuietDeviceLine`);
 - the desk's notice over the composer (`useCopyNotice`) and its off panel;
-- each device's row in Settings › Account › Devices;
+- each device's row in Settings › Devices & sync › Devices;
 - every place picker's rows, through the slot they read (`provideDeviceWake`): Wake Studio, "Waking Studio…",
   Wake again.
 
@@ -90,7 +90,7 @@ What it shows depends on the plan:
   the fix is a key press there.
 - **No peer on its network:** no Wake. The fix is what to do on the device itself, and Continue in the cloud stays
   where the Thread may move.
-- **This Mac**, in Settings › Account › Devices: with waking off, "Let them wake it" turns it on with macOS's
+- **This Mac**, in Settings › Devices & sync › Devices: with waking off, "Let them wake it" turns it on with macOS's
   password prompt. On Wi-Fi it suggests keeping another device, a Sleep Proxy or Ethernet on the network.
 
 ## Keeping it awake instead

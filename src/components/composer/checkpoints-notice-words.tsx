@@ -29,7 +29,7 @@ export function firstNotice(keep: () => void, off: () => void): ComposerNotice {
     icon: <CloudIcon />,
     title: "Mako keeps a sealed cloud copy of unpushed work",
     description: "secrets, ignored and large files stay here",
-    detail: <p>{localWords("So a Thread can continue if this Mac is off, Mako keeps a sealed copy of each Thread's unpushed work in your account. Ignored files, secrets, dependency and build folders, and files over 8 MB stay here. Settings › Account › Handing off lists what's kept.")}</p>,
+    detail: <p>{localWords("So a Thread can continue if this Mac is off, Mako keeps a sealed copy of each Thread's unpushed work in your account. Ignored files, secrets, dependency and build folders, and files over 8 MB stay here. Settings › Devices & sync › Handing off lists what's kept.")}</p>,
     actions: [
       { label: "Keep on", primary: true, onClick: keep },
       { label: "Turn off", onClick: off },

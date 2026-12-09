@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "plugins",
   title: "UI extensions",
-  group: "Tools",
+  group: "Work",
   icon: PuzzleIcon,
   keywords: [
     "plugin",

@@ -15,7 +15,7 @@ const LEFTOVER_AGE_MS = 60 * 60_000
  * What Mako's writers leave when a process dies between writing a file's
  * next copy and renaming it over the file: `<file>.….<pid>.tmp` at the top
  * of Mako's roots. One is removed once no process has its pid and it's an
- * hour old. Each is small, so Settings › Storage counts them under the rest.
+ * hour old. Each is small, so Settings › Maintenance counts them under the rest.
  */
 export class LeftoverFiles implements HarnessStorage {
   readonly provider = "mako"

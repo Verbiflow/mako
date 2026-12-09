@@ -1535,13 +1535,15 @@ async function checkWindow() {
 
   // 7. Settings: handing off as this Mac sleeps, and what quitting does while agents work.
   await evaluate(`window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" })), true`)
-  await until(`document.querySelector('[data-handoff-settings]') !== null && document.querySelector('[data-handoff-settings] [role="switch"]')?.getAttribute('aria-checked') === 'true'`, "the handoff settings, on by default")
+  // Sleeping and quitting are one choice: Hand off hands off on both, Keep here keeps the work, Ask asks as Mako quits.
+  const choice = '[data-handoff-settings] [data-setting-row="when-this-mac-sleeps-or-quits"]'
+  await until(`document.querySelector(${JSON.stringify(`${choice} [aria-pressed="true"]`)}) !== null`, "the handoff settings, one choice for sleeping and quitting")
   await evaluate(`document.querySelector('[data-handoff-settings]').scrollIntoView({ block: 'center' }), true`)
   await both("handoff-settings", ['[data-handoff-settings]'])
-  await click('[data-handoff-settings] [role="switch"]')
-  await until(`document.querySelector('[data-handoff-settings] [role="switch"]').getAttribute('aria-checked') === 'false'`, "handing off on sleep turned off")
-  await clickText('[data-handoff-settings]', "Hand off")
-  await until(`document.querySelector('[data-handoff-settings] [aria-pressed="true"]')?.innerText.includes('Hand off')`, "quitting hands off")
+  await clickText(choice, "Keep here")
+  await until(`document.querySelector(${JSON.stringify(`${choice} [aria-pressed="true"]`)})?.innerText.includes('Keep here')`, "the work kept on this Mac")
+  await clickText(choice, "Hand off")
+  await until(`document.querySelector(${JSON.stringify(`${choice} [aria-pressed="true"]`)})?.innerText.includes('Hand off')`, "sleeping or quitting hands off")
   await both("handoff-settings-changed", ['[data-handoff-settings]'])
   console.log("Thread move UI: offered from a worktree Thread's Local chip, three steps above the composer, Cloud once moved; brought back from its Cloud chip in two steps, Local once back; a confirmed refusal retained after its toast, explicitly retried under a new operation; an early returned private-repository refusal retained and dismissed; a lost reply kept unconfirmed and checked under the same operation; a failed handoff retried with its intent intact; a Thread at work handed off with its turn paused, and one with only background work; an outdated way back updated and brought back in one choice; a way back whose project isn't here refused before the cloud is asked and brought into the folder the project moved to; an unsettled way back saying who it waits on and settled by asking again; a Thread in the project folder moved in one step onto its own branch first, saying what came and what stayed, its worktree changed here stopping the follow, and its way back merged, saying what conflicts, what couldn't be written back, and opening the cloud's copy of what the person changed outside it; harnesses here older than the cloud's said before the move with the update that settles them, its progress and its failure, a Session the cloud can't resume refused before anything moves, and a way back waiting on Devin.app ready once it's updated; and the handoff settings")
   clearTimeout(watchdog)

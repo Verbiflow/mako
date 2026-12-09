@@ -682,7 +682,7 @@ async function check() {
     )
     await capture("generated-commit.png")
     // The card holds Generate and Commit only; which key drafts and how
-    // hard it reads are one saved choice in Settings › Git.
+    // hard it reads are one saved choice in Settings › Projects & Git.
     assert.equal(
       await evaluate(`[...document.querySelectorAll('[data-commit-box] button')].map(button => button.getAttribute('aria-label') ?? button.textContent.trim()).filter(name => /model|analysis|deep|fast/i.test(name)).join()`),
       "",

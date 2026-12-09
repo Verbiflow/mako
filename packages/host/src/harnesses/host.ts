@@ -54,7 +54,7 @@ export interface ProviderHost {
   updateSources: ProviderRegistry<ProviderUpdateSource>
   /** Each harness's own spend records, read for Settings › Usage. */
   usageHistories: ProviderRegistry<ProviderUsageHistory>
-  /** Each harness's collector of what it leaves under Mako's user root, run and shown by Settings › Storage. */
+  /** Each harness's collector of what it leaves under Mako's user root, run and shown by Settings › Maintenance. */
   storage: ProviderRegistry<HarnessStorage>
   /** The CLIs run to discover settings, accounts and versions, bounded together. */
   discovery: DiscoveryProcesses

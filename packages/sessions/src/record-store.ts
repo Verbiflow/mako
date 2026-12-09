@@ -495,7 +495,7 @@ export function recordWritersAt(folder: string, path: string): { harness: string
  * or a row's newest version. Null where the store doesn't hold the session
  * or nothing stated or observed a version: never a guess.
  */
-/** Where the record store in `folder` stands for this build, read without writing: for Settings › Diagnostics. */
+/** Where the record store in `folder` stands for this build, read without writing: for Settings › Maintenance. */
 export function recordStoreStanding(folder: string): StoreStanding {
   const format = inspectStoreFormat(join(folder, "records.sqlite"), "meta")
   return format ? { access: storeAccess(format, SCHEMA_VERSION), build: SCHEMA_VERSION, format } : { access: "write", build: SCHEMA_VERSION }

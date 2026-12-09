@@ -159,7 +159,7 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
 }
 
 /**
- * The working tree, in the layout Settings › Git picks: Review, every file's
+ * The working tree, in the layout Settings › Projects & Git picks: Review, every file's
  * diff in one scroll, or Files, a folded tree with staging on the row and one
  * file's diff. Both read the same status and end in the same commit box.
  */

@@ -28,7 +28,7 @@ export interface EnvironmentSetupDeps {
   lastRefresh(checkout: string): Promise<SetupRun | undefined>
 }
 
-/** Settings › Projects › Environment's Setup part: the recipe's setup, this Mac's refresh, and the cloud snapshot's builds. */
+/** Settings › Projects & Git › Environment's Setup part: the recipe's setup, this Mac's refresh, and the cloud snapshot's builds. */
 export class EnvironmentSetups {
   readonly #deps: EnvironmentSetupDeps
 

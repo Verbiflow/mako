@@ -56,7 +56,7 @@ function quietPlaceFix(place: DevicePlace, why: "sleep" | "quit" | "sign-out" | 
 export function updateThere(place: Pick<DevicePlace, "name" | "family">): string {
   return place.family === "machine"
     ? `Update it from a Mac: Settings › Devices › Add a machine, over SSH to ${place.name}, sets it up again from that Mac's Mako. In a container, start it from the newer image.`
-    : `Update Mako on ${place.name}: Settings › Updates there.`
+    : `Update Mako on ${place.name}: Settings › Maintenance there.`
 }
 
 /** An update asked from here, as it stands: the device's own answer, or a setup of it this Mac runs. */

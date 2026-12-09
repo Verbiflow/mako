@@ -263,7 +263,7 @@ async function startsOnAnotherDevice(): Promise<void> {
 }
 
 /**
- * A placed Fin reads its rules where it runs: the person's rules for every Fin (Settings › Fins) and its Apex's
+ * A placed Fin reads its rules where it runs: the person's rules for every Fin (Settings › Models) and its Apex's
  * FIN-RULES.md, sent with its start, so a place that keeps neither (a cloud machine) still says them; a place with its
  * own Fin rules says its own.
  */

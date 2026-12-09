@@ -75,7 +75,7 @@ export function keptOutputsIn(root: string): string {
  */
 const SCHEMA = 1
 
-/** Where the copies at `path` stand for this build, read without writing: for Settings › Diagnostics. */
+/** Where the copies at `path` stand for this build, read without writing: for Settings › Maintenance. */
 export function keptOutputsStanding(path: string): StoreStanding {
   const format = inspectStoreFormat(path, "meta")
   return format ? { access: storeAccess(format, SCHEMA), build: SCHEMA, format } : { access: "write", build: SCHEMA }

@@ -17,7 +17,7 @@ const ProjectSchema = z.lazy(() => z.object({ baseBranch: z.string().min(1).max(
 type Raw = { projects: JsonObject; rest: JsonObject; access: ReturnType<typeof jsonStoreAccess> }
 
 /**
- * What the person set for each project in Settings › Projects, by repository (its top folder, real path): one JSON
+ * What the person set for each project in Settings › Projects & Git, by repository (its top folder, real path): one JSON
  * file in the user root, so the installed app, `dev` and every profile start a project's Threads the same way. It keeps
  * `version`; a build that can't write the format leaves it alone, and a rewrite keeps the projects and fields it
  * doesn't name. Read again only when the file's time moves, since `WorktreeStarts.point` asks on every summaries pass.
@@ -92,7 +92,7 @@ export interface ProjectSettingsDeps {
   resolves(repoRoot: string, ref: string): Promise<boolean>
 }
 
-/** One project's settings as Settings › Projects shows them. */
+/** One project's settings as Settings › Projects & Git shows them. */
 export async function projectSettingsView(deps: ProjectSettingsDeps, folder: string): Promise<ProjectSettingsView> {
   const repository = await repositoryOf(deps.git, folder)
   const remote = await deps.git.output(repository || folder, ["remote", "get-url", "origin"]).catch(() => "")
@@ -118,7 +118,7 @@ export async function saveProjectSettings(deps: ProjectSettingsDeps, folder: str
   return projectSettingsView(deps, folder)
 }
 
-/** Settings › Projects: one project's settings, read and saved. */
+/** Settings › Projects & Git: one project's settings, read and saved. */
 export function declareProjectSettingsMethods(methods: MethodTable, deps: ProjectSettingsDeps | null): void {
   const unavailable = () => new Error("This Mako keeps no project settings.")
   methods.handle("mako:project-settings", (folder: string): Promise<ProjectSettingsView> => {

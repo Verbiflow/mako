@@ -9,11 +9,11 @@ import type { AuthoringDiffLine } from "../contracts/native-authoring.js"
  * An agent's change to a rule layer (`memory_save` with `rule`, `docs/agent-abilities.md` §4): a line added to, or put
  * in place of another in, the project's rules for its folder (`folder`) or the person's (`you-folder`, `you`). The
  * person approves it on an Inbox card that shows the layer's words before and after, unless their "Agents may change
- * rules" (`agents.editRules`) lets it apply at once. Taking a rule out is the person's, in Settings › Memory. Lessons
+ * rules" (`agents.editRules`) lets it apply at once. Taking a rule out is the person's, in Settings › Rules & skills. Lessons
  * (`memory_save` without `rule`) stay the agent's to keep, as before.
  */
 export interface RuleProposalsDeps {
-  /** A layer's words now, and writing them, as the Overview and Settings › Memory do (`Apexes.personLayers`, `saveRule`). */
+  /** A layer's words now, and writing them, as the Overview and Settings › Rules & skills do (`Apexes.personLayers`, `saveRule`). */
   read(layer: ProposedLayer, folder: string | undefined): string
   write(layer: ProposedLayer, text: string, folder: string | undefined): { chars: number } | ApexRefused
   /** Whether the person lets agents change rules without asking (`agents.editRules`). */

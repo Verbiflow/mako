@@ -17,7 +17,7 @@ import {
 } from "@/state/environment-setup"
 
 /**
- * A project's setup, in Settings › Projects › Environment: what the recipe runs once (setup, which the cloud snapshot
+ * A project's setup, in Settings › Projects & Git › Environment: what the recipe runs once (setup, which the cloud snapshot
  * is built with) and at every start (refresh), what Threads can launch, and the snapshot itself: which version built
  * it, each build with its log, a rollback to the version before, and a test build from a branch or a commit.
  */

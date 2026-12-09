@@ -125,7 +125,7 @@ try {
   // One AWS profile and one GitHub host, as the Mac's own CLIs give them.
   const aws = Summary.parse(await onMac({ action: "credential", aws: "work" }))
   assert.equal(aws.env?.AWS_PROFILE, "work")
-  assert.equal(aws.note, "No AWS role is set up for this Thread, so this is a copy of the device's profile. Connect AWS in Settings › Cloud access to use 15-minute credentials instead.")
+  assert.equal(aws.note, "No AWS role is set up for this Thread, so this is a copy of the device's profile. Connect AWS in Settings › Integrations to use 15-minute credentials instead.")
   assert.match(readFileSync(aws.env!.AWS_SHARED_CREDENTIALS_FILE!, "utf8"), new RegExp(`^\\[work\\]\\naws_access_key_id = ${FAKE.awsKey}\\naws_secret_access_key = ${FAKE.awsSecret}\\naws_session_token = ${FAKE.awsSession}\\n$`))
   assert.equal(readFileSync(aws.env!.AWS_CONFIG_FILE!, "utf8"), "[profile work]\nregion = us-west-2\n")
   const gh = Summary.parse(await onMac({ action: "credential", gh: "github.com" }))

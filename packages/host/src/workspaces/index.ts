@@ -145,13 +145,13 @@ export interface Workspaces {
   processes: ThreadProcesses | null
   /** Beside the Thread store, so every profile sharing the store shares its worktrees. */
   worktrees: ThreadWorktreeService | null
-  /** What the person set for each project in Settings › Projects (the branch its new Threads start from). */
+  /** What the person set for each project in Settings › Projects & Git (the branch its new Threads start from). */
   projectSettings: ProjectSettingsDeps | null
   /** Automatic retirement is off until the person enables it in Settings, but for the worktrees of Fins closed as finished. */
   retention: WorktreeRetention | null
   scratch: ThreadScratch | null
   threadData: ThreadScratch | null
-  /** What agents left in `thread-data/<app key>` before scratch had a root of its own; Settings › Storage removes it. */
+  /** What agents left in `thread-data/<app key>` before scratch had a root of its own; Settings › Maintenance removes it. */
   appData: AppDataRetention | null
   /** Cold Threads' worktrees, taken to the account on the cloud plan. */
   cold: ColdWorktrees | null
@@ -303,7 +303,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   }
   const borrowing = shared ? CheckoutBorrowing.open(git, deps.readOnly ? undefined : join(shared, "borrowing")) : undefined
   if (borrowing && !deps.readOnly) deps.jobs.every("keep what worktrees borrowed", 60 * 60_000, () => borrowing.keep())
-  // What the person set for each project in Settings › Projects, beside the Thread store so every profile reads the same.
+  // What the person set for each project in Settings › Projects & Git, beside the Thread store so every profile reads the same.
   const projectSettings = shared ? new ProjectSettingsStore(join(shared, "project-settings.json")) : null
   const worktrees = store && shared
     ? new ThreadWorktreeService(git, join(shared, "worktrees"), store, deps.inUse, deps.working, processes && environments ? {

@@ -23,7 +23,7 @@ export interface ColdSession {
 export interface ColdRecordsDeps {
   /** Why the account can't take records now (signed out, no cloud plan); undefined when it can. */
   unavailable(): Promise<string | undefined>
-  /** The hot days: a Thread worked in within them keeps everything here (Settings › Storage). */
+  /** The hot days: a Thread worked in within them keeps everything here (Settings › Maintenance). */
   hotDays(): Promise<number>
   /** Every catalogued Session, placed in its Thread. */
   sessions(): readonly ColdSession[]
@@ -47,7 +47,7 @@ export interface ColdRecordsDeps {
  * Fins, gives back Mako's own copy of its Sessions' records once the account holds each whole, verified by hash just
  * before (`SessionCatalog.evictCold`). Its harness keeps its own files, which the catalog reads as ever, so nothing the
  * person sees changes; the harness pruning them brings the records back from the account. A Session kept only by its
- * records never goes. Hourly, a few Threads at a time, and from Settings › Storage.
+ * records never goes. Hourly, a few Threads at a time, and from Settings › Maintenance.
  */
 export class ColdRecords {
   readonly store = "cold"
@@ -84,7 +84,7 @@ export class ColdRecords {
     return cold
   }
 
-  /** Settings › Storage's rows: each cold Thread with Sessions whose records may go now, by the bytes they take here. */
+  /** Settings › Maintenance's rows: each cold Thread with Sessions whose records may go now, by the bytes they take here. */
   async items(): Promise<ReclaimItem[]> {
     // Without the cloud plan there's no cold tier at all, rather than a row of things it can't do.
     if (await this.#deps.unavailable()) return []

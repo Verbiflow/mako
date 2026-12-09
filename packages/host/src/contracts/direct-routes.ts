@@ -15,7 +15,7 @@ export async function askDirectRoutes(gateway: ClientSession, runtimeId: string,
   return DirectRoutesSchema.safeParse(decodeRuntimeValue(value)).data
 }
 
-/** What Settings › Diagnostics says of this device's direct routes (`mako:direct-routes-reading`). */
+/** What Settings › Maintenance says of this device's direct routes (`mako:direct-routes-reading`). */
 export type DirectRoutesReading = {
   on: boolean
   /** The local-network addresses it listens on. */

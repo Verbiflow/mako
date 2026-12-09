@@ -10,7 +10,7 @@ import { localWords } from "@mako/protocol/computer-words"
 const inputClass = cn(FIELD, "flex-1 font-mono placeholder:font-sans")
 
 /**
- * Settings › Git › Commits and pull requests in the cloud. First who they're authored as, `As you` by default or `As
+ * Settings › Projects & Git › Commits and pull requests in the cloud. First who they're authored as, `As you` by default or `As
  * Mako`, the account's choice; under `As you` with no token saved, a line that the App opens pull requests until one
  * is. Then "Open pull requests as me", off by default. Turning it on asks for the person's own GitHub token, which the
  * cloud checks with GitHub (and against `repository`, the one in view) before it keeps it; then the row says whose it

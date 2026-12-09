@@ -133,7 +133,7 @@ export type ApexStart = z.input<typeof ApexStartSchema>
 /**
  * The layers of standing rules, most general first. Each is said whole once to a process and again only when it
  * changes, as Mako's standing lines are (`standingLines`), so nothing is repeated turn to turn; the person's rules for
- * every Apex and every Fin (Settings › Fins, `roleRuleLines`) stay their own lines between them. Repo rule files
+ * every Apex and every Fin (Settings › Models, `roleRuleLines`) stay their own lines between them. Repo rule files
  * (AGENTS.md, CLAUDE.md) load as each harness loads them, outside these, and Mako hands over the ones it doesn't
  * (`instructionReach`).
  */
@@ -340,7 +340,7 @@ function learnedSplit(rules: string): { above: string; items: string[] } | undef
 
 const LEARNED_DATE = /^\**(\d{4}-\d{2}-\d{2})\**\s*(?:[:—–-]\s*)?/
 
-/** The lessons an Apex wrote under "## Learned" in its RULES.md, in order: Settings › Memory lists each on its own. */
+/** The lessons an Apex wrote under "## Learned" in its RULES.md, in order: Settings › Rules & skills lists each on its own. */
 export function learnedItems(rules: string): LearnedItem[] {
   return (learnedSplit(rules)?.items ?? []).map((item, index) => {
     const date = LEARNED_DATE.exec(item)?.[1]
@@ -348,13 +348,13 @@ export function learnedItems(rules: string): LearnedItem[] {
   })
 }
 
-/** The rules above RULES.md's Learned heading: what Settings › Memory shows as the Apex's own rules. */
+/** The rules above RULES.md's Learned heading: what Settings › Rules & skills shows as the Apex's own rules. */
 export function rulesAboveLearned(rules: string): string {
   return learnedSplit(rules)?.above ?? rules.trim()
 }
 
 /**
- * RULES.md with its rules above the Learned heading replaced by `above`, its lessons as they were: Settings › Memory
+ * RULES.md with its rules above the Learned heading replaced by `above`, its lessons as they were: Settings › Rules & skills
  * edits the two apart.
  */
 export function withRulesAbove(rules: string, above: string): string {
@@ -383,7 +383,7 @@ export function withLearned(rules: string, index: number, text?: string): string
   return [split.above, items.length ? `${LEARNED_HEADING}\n${learnedList(items)}` : ""].filter(Boolean).join("\n\n")
 }
 
-/** One of the person's own layers as `rule-layers.json` keeps it, for Settings › Memory: its words, and when they changed. */
+/** One of the person's own layers as `rule-layers.json` keeps it, for Settings › Rules & skills: its words, and when they changed. */
 export interface KeptLayer {
   layer: MemoryScope
   /** The project folder, for `you-folder` and `folder`. */
@@ -407,7 +407,7 @@ export interface KeptNotes {
 }
 
 /**
- * Everything Mako keeps for agents to remember on this device, as Settings › Memory lists it: the person's layers in
+ * Everything Mako keeps for agents to remember on this device, as Settings › Rules & skills lists it: the person's layers in
  * every folder, every lesson in every scope, and each notes keeper's rule files. Read off the files the agents' notes
  * are made of (`rule-layers.json`, `apexes/<thread>/`), never a copy.
  */
@@ -946,7 +946,7 @@ export interface ApexRulesReading {
   folder?: string
   folderName?: string
   memories: Memory[]
-  /** The person's rules for each role this reader is (Settings › Fins, `ROLE_RULES`), each its own line. */
+  /** The person's rules for each role this reader is (Settings › Models, `ROLE_RULES`), each its own line. */
   roles?: { role: RoleRules; text: string }[]
 }
 

@@ -26,7 +26,7 @@ import {
 } from "@/lib/cloud-access-setup"
 import { scopeWords } from "@/state/cloud-access"
 
-// What Settings › Cloud access hands the person to paste into each cloud (`src/lib/cloud-access-setup.ts`), from a
+// What Settings › Integrations hands the person to paste into each cloud (`src/lib/cloud-access-setup.ts`), from a
 // fake issuer and account: each trust names Mako's issuer, the audience that cloud's tokens carry, and the account's
 // subjects (every Thread's by default, as a pattern; Azure's exactly), or the projects a connection is narrowed to,
 // and what's untyped stays a placeholder.

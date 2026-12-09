@@ -246,7 +246,7 @@ export function useAccountLimitNotice(): ComposerNotice | null {
     const held = harness ? state.limitOffers[harness] : undefined
     return held?.because === "near-limit" && !stillNear(held, Date.now())
   })
-  // Settings › Fins' switch, read here since nothing else loads it before Settings opens: unread, the notice says neither.
+  // Settings › Models' switch, read here since nothing else loads it before Settings opens: unread, the notice says neither.
   const onward = useFinDefaults((state) => state.reading?.onRunOut)
   const unread = Boolean(offer) && onward === undefined
   useEffect(() => { if (unread) void loadFinDefaults() }, [unread])

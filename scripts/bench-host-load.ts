@@ -142,7 +142,7 @@ const { values } = parseArgs({
     // `NAME=value` for the host's environment, which otherwise takes none of this process's `MAKO_` settings: a
     // switch to measure with and without (`MAKO_JOURNAL_WRITER=0`).
     "host-env": { type: "string", multiple: true },
-    // Settings › Storage opened every this many milliseconds of the measured seconds (`mako:storage-plan`): each store's
+    // Settings › Maintenance opened every this many milliseconds of the measured seconds (`mako:storage-plan`): each store's
     // preview, which asks every scratch-owning, worktree-holding and cold Thread whether it has settled.
     "storage-every": { type: "string", default: "0" },
     // `--rest <seconds>`: after everything else, nothing asks the host for this long, then what it holds at rest is
@@ -693,7 +693,7 @@ if (model) {
       await delay(500)
     }
   })()
-  // Settings › Storage, opened again and again: its preview runs behind the answer, read until it's no longer planning.
+  // Settings › Maintenance, opened again and again: its preview runs behind the answer, read until it's no longer planning.
   const StoragePlanning = z.object({ planning: z.boolean() }).loose()
   const storagePlans: [number, number | null][] = []
   const planning = (async () => {

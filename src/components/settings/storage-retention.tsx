@@ -49,39 +49,26 @@ export function StorageRetention({ budget, lowBytes, onBudget }: { budget: Stora
         >
           <Toggle label="Free space when the disk runs low" on={budget.autoFree} onChange={() => onBudget({ autoFree: !budget.autoFree })} />
         </SettingRow>
+        {/* Thread scratch and Fins' data were two rows: one choice says what goes, and after how many quiet days. */}
         {scratch ? (
           <SettingRow
-            title="Thread scratch"
-            description="Clones, builds and benchmarks agents make. A Fin's goes once it finishes, an archived Thread's at once, any other Thread's after these quiet days."
+            title="Thread scratch and Fins' data"
+            anchor="thread-scratch"
+            description="Clones, builds and benchmarks agents make, and the proofs and reports a Fin keeps. Scratch goes once a Fin finishes, an archived Thread's at once, any other Thread's after these quiet days; a Fin's data once it finished and every Thread above it is closed or archived."
           >
             <div className="flex items-center gap-2">
-              <Select aria-label="Thread scratch" value={scratch.mode} onChange={(event) => {
-                const mode = event.target.value
-                if (mode === "preview" || mode === "remove") saveScratch({ ...scratch, mode })
+              <Select aria-label="Thread scratch and Fins' data" value={scratchChoice(scratch)} onChange={(event) => {
+                const choice = SCRATCH_CHOICES.find((each) => each.value === event.target.value)
+                if (choice) saveScratch({ ...scratch, mode: choice.mode, dataMode: choice.dataMode })
               }}>
-                <option value="remove">Remove</option>
-                <option value="preview">Keep</option>
+                {SCRATCH_CHOICES.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
               </Select>
-              <Field aria-label="Quiet days before scratch goes" className="w-14" type="number" min={1} max={3650} value={scratch.idleDays} onChange={(event) => {
+              <Field aria-label="Quiet days before scratch goes" className="w-14" type="number" min={1} max={3650} disabled={scratch.mode !== "remove"} value={scratch.idleDays} onChange={(event) => {
                 const idleDays = event.target.valueAsNumber
                 if (whole(idleDays, 1, 3650)) saveScratch({ ...scratch, idleDays })
               }} />
               <span className="text-label text-faint">days</span>
             </div>
-          </SettingRow>
-        ) : null}
-        {scratch ? (
-          <SettingRow
-            title="Fins' data"
-            description="Proofs and reports a Fin keeps. Removed, it goes once the Fin finished and every Thread above it is closed or archived; an archived Thread's always can."
-          >
-            <Select aria-label="Fins' data" value={scratch.dataMode ?? "preview"} onChange={(event) => {
-              const dataMode = event.target.value
-              if (dataMode === "preview" || dataMode === "remove") saveScratch({ ...scratch, dataMode })
-            }}>
-              <option value="preview">Keep</option>
-              <option value="remove">Remove</option>
-            </Select>
           </SettingRow>
         ) : null}
         {worktrees ? <WorktreeRetention report={worktrees} onSave={saveWorktrees} /> : null}
@@ -112,11 +99,33 @@ export function StorageRetention({ budget, lowBytes, onBudget }: { budget: Stora
   )
 }
 
-const WORKTREE_MODES = {
-  preview: "Nothing is removed by itself; What can go lists what could be.",
-  packages: "A finished Thread's installed packages go once nothing has its folder open. They come back on the next app start or check.",
-  checkout: "A finished Thread's checkout goes once it's clean, its commits are pushed and it's been quiet these days. Its branch keeps every commit.",
-} satisfies Record<WorktreeRetentionSettings["mode"], string>
+/** Scratch and a Fin's data together: both go, scratch only, or both kept. Data removed while scratch is kept reads as "Remove both". */
+const SCRATCH_CHOICES = [
+  { value: "remove", label: "Remove both", mode: "remove", dataMode: "remove" },
+  { value: "scratch", label: "Remove scratch", mode: "remove", dataMode: "preview" },
+  { value: "keep", label: "Keep both", mode: "preview", dataMode: "preview" },
+] as const satisfies ReadonlyArray<{ value: string; label: string; mode: ThreadScratchSettings["mode"]; dataMode: NonNullable<ThreadScratchSettings["dataMode"]> }>
+
+function scratchChoice(scratch: ThreadScratchSettings): (typeof SCRATCH_CHOICES)[number]["value"] {
+  if (scratch.mode === "preview" && (scratch.dataMode ?? "preview") === "preview") return "keep"
+  return (scratch.dataMode ?? "preview") === "remove" ? "remove" : "scratch"
+}
+
+/**
+ * Every worktree that's done with, said as one choice: finished Fins' and archived Threads' are retired once clean,
+ * pushed and quiet (on unless the person keeps them), and a finished Thread's packages or checkout can go too.
+ */
+const WORKTREE_CHOICES = [
+  { value: "keep", label: "Keep all", mode: "preview", finishedFins: false, description: "Nothing is removed by itself; What can go lists what could be." },
+  { value: "retire", label: "Retire Fins' and archived", mode: "preview", finishedFins: true, description: "Finished Fins' and archived Threads' go once clean, pushed and quiet these days; a message to the Thread makes the worktree again on its branch." },
+  { value: "packages", label: "Also remove packages", mode: "packages", finishedFins: true, description: "As well, a finished Thread's installed packages go once nothing has its folder open. They come back on the next app start or check." },
+  { value: "checkout", label: "Also remove checkouts", mode: "checkout", finishedFins: true, description: "As well, a finished Thread's checkout goes once it's clean, its commits are pushed and it's been quiet these days. Its branch keeps every commit." },
+] as const satisfies ReadonlyArray<{ value: string; label: string; mode: WorktreeRetentionSettings["mode"]; finishedFins: boolean; description: string }>
+
+function worktreeChoice(settings: WorktreeRetentionSettings): (typeof WORKTREE_CHOICES)[number]["value"] {
+  if (settings.mode === "packages" || settings.mode === "checkout") return settings.mode
+  return settings.finishedFins === false ? "keep" : "retire"
+}
 
 /**
  * What Mako does with the worktrees of finished Threads, and with finished Fins' and archived Threads' (on unless the
@@ -127,15 +136,14 @@ function WorktreeRetention({ report, onSave }: { report: WorktreeRetentionReport
   const keeping = (path: string) => settings.kept.includes(path)
   return (
     <>
-      <SettingRow title="Worktrees of finished Threads" description={WORKTREE_MODES[settings.mode]}>
+      {/* The worktrees of finished Threads, and of finished Fins and archived Threads, were two rows: one choice. */}
+      <SettingRow title="Worktrees when work is done" anchor="worktrees-when-done" description={WORKTREE_CHOICES.find((choice) => choice.value === worktreeChoice(settings))?.description}>
         <div className="flex items-center gap-2">
-          <Select aria-label="Worktrees of finished Threads" value={settings.mode} onChange={(event) => {
-            const mode = event.target.value
-            if (mode === "preview" || mode === "packages" || mode === "checkout") onSave({ ...settings, mode })
+          <Select aria-label="Worktrees when work is done" value={worktreeChoice(settings)} onChange={(event) => {
+            const choice = WORKTREE_CHOICES.find((each) => each.value === event.target.value)
+            if (choice) onSave({ ...settings, mode: choice.mode, finishedFins: choice.finishedFins })
           }}>
-            <option value="preview">Keep</option>
-            <option value="packages">Remove packages</option>
-            <option value="checkout">Remove the checkout</option>
+            {WORKTREE_CHOICES.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
           </Select>
           <Field aria-label="Quiet days before a checkout goes" className="w-14" type="number" min={0} max={3650} value={settings.days} onChange={(event) => {
             const days = event.target.valueAsNumber
@@ -143,12 +151,6 @@ function WorktreeRetention({ report, onSave }: { report: WorktreeRetentionReport
           }} />
           <span className="text-label text-faint">days</span>
         </div>
-      </SettingRow>
-      <SettingRow
-        title="Worktrees of finished Fins and archived Threads"
-        description={`Retired once clean, pushed and quiet for ${settings.days} days, whatever is chosen above. A message to the Thread makes the worktree again on its branch. Off keeps them.`}
-      >
-        <Toggle label="Retire the worktrees of finished Fins and archived Threads" on={settings.finishedFins !== false} onChange={() => onSave({ ...settings, finishedFins: settings.finishedFins === false })} />
       </SettingRow>
       {settings.mode === "preview" ? null : report.checkouts.map((row) => (
         <SettingRow key={row.path} title={`Keep ${row.branch}`} description={row.skip ?? row.checkoutSkip ?? row.packageSkip ?? "Goes at the next pass unless kept."}>

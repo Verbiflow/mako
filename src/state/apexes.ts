@@ -200,7 +200,7 @@ export async function forgetMemory(id: string): Promise<void> {
   applyApexRules()
 }
 
-/** Everything agents are told to remember on this device (Settings › Memory); undefined when the host didn't answer. */
+/** Everything agents are told to remember on this device (Settings › Rules & skills); undefined when the host didn't answer. */
 export async function readRemembered(): Promise<Remembered | undefined> {
   return getMako().remembered().catch(() => undefined)
 }

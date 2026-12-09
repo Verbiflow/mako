@@ -2,7 +2,7 @@ import type { UnreadReport, UnreadRow } from "@mako/host/contracts/unread-record
 import type { MessageOrigin } from "@/lib/types"
 
 /**
- * The words Settings › Diagnostics uses for records Mako couldn't read.
+ * The words Settings › Maintenance uses for records Mako couldn't read.
  * Kept React-free so they can be checked without a renderer. Every number
  * carries its noun.
  */

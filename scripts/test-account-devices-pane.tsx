@@ -25,7 +25,7 @@ import { deviceAccessStore } from "@/state/device-access"
 import { deviceTrustStore } from "@/state/device-trust"
 
 /**
- * Settings › Account › Devices, drawn without a window: the one `Devices` component a Mac's window and the web app
+ * Settings › Devices & sync › Devices, drawn without a window: the one `Devices` component a Mac's window and the web app
  * both draw, in each form, from an account's list held here. Every device, this one first, with its kind, system,
  * Mako, health, what runs there and how it joined; the words Remove and Add a machine say, the lines a machine runs
  * and when Add a machine turns into the machine that joined; Wake on a quiet device and what it says as it goes;

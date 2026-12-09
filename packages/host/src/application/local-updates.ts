@@ -573,7 +573,7 @@ export class LocalUpdates {
     // is already installed.
     const reading = await this.check({ fetch: true, force: true })
     if (!reading || reading.kind === "unreadable")
-      throw new StepError("copying", reading?.reason ?? "The source checkout couldn't be read.", { blame: "checkout", next: "Choose a Git checkout of Mako in Settings › Updates." })
+      throw new StepError("copying", reading?.reason ?? "The source checkout couldn't be read.", { blame: "checkout", next: "Choose a Git checkout of Mako in Settings › Maintenance." })
     const { plan, upstream } = reading
     const from = requested ?? plan.recommended
     if (!from || (from === "upstream" ? plan.upstream?.installed : plan.checkout.installed)) {

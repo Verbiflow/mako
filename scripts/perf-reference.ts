@@ -90,7 +90,7 @@ export function checkout(): Checkout {
 const SourceSchema = z.string().min(1)
 
 /**
- * The Git repository holding `root`'s history. A copy Settings › Updates
+ * The Git repository holding `root`'s history. A copy Settings › Maintenance
  * builds has no `.git`: its source is `MAKO_BUILD_SOURCE` when the updater
  * passes it, else the checkout `source.json` names in the folder above the
  * copy, which every build's updater writes, so an installed app from before

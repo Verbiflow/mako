@@ -10,7 +10,7 @@ import { buildRepository, concluded, recordingCommit, CONFIRM_ROUNDS, judge, MAX
 
 /**
  * Where a performance reference's history is read. A checkout reads its own;
- * Settings › Updates builds a copy with no `.git` in `<updates>/checkout`,
+ * Settings › Maintenance builds a copy with no `.git` in `<updates>/checkout`,
  * whose source the updater passes as `MAKO_BUILD_SOURCE`, or, from an
  * installed app that predates it, names in `<updates>/source.json`.
  */

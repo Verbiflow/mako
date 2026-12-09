@@ -3,7 +3,7 @@ import { RecordRefSchema } from "@mako/sessions/entries"
 
 /**
  * Records Mako couldn't read, counted by harness, harness version, kind and
- * reason, without their content: what Settings › Diagnostics shows when a
+ * reason, without their content: what Settings › Maintenance shows when a
  * harness ships a release. Saved records come from the sessions decoded
  * (`@mako/sessions/unread-index`), each under the version that wrote it;
  * live ones from what this host's drivers received and no decoder read

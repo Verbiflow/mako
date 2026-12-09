@@ -1,7 +1,7 @@
 import { z } from "zod"
 
 /**
- * What the person sets for one project in Settings › Projects, kept by the host per repository
+ * What the person sets for one project in Settings › Projects & Git, kept by the host per repository
  * (`<user root>/project-settings.json`), so every window, profile and start on this Mac reads the same.
  *
  * `baseBranch` is where a new Thread's worktree branch starts: a branch or remote branch of the repository
@@ -13,7 +13,7 @@ export const ProjectSettingsChangeSchema = z.lazy(() => z.object({
 }).strict())
 export type ProjectSettingsChange = z.infer<typeof ProjectSettingsChangeSchema>
 
-/** One project's settings as Settings › Projects shows them. */
+/** One project's settings as Settings › Projects & Git shows them. */
 export interface ProjectSettingsView {
   /** The folder asked about. */
   folder: string

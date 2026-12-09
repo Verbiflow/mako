@@ -3,14 +3,13 @@ import type { LucideIcon } from "lucide-react"
 import { settingAnchor } from "@/lib/setting-anchor"
 
 /**
- * The five nav groups, in the order the rail lists them: the agents and what they run on, how the app behaves, each
- * project, the tools agents are handed, and Mako itself.
+ * The four nav groups, in the order the rail lists them: the agents and what they run on, how the app behaves and
+ * looks, the work (projects, Git and what agents are handed), and Mako itself.
  */
 export const SETTINGS_GROUPS = [
   "Agents",
   "App",
-  "Projects",
-  "Tools",
+  "Work",
   "Mako",
 ] as const
 
@@ -63,6 +62,18 @@ export function rowLink(section: Pick<SettingsSection, "id">, row: SettingsRow):
 /** Whether a row answers a search: its name or one of its words holds the lowercase `term`. */
 export function rowMatches(row: SettingsRow, term: string): boolean {
   return row.title.toLowerCase().includes(term) || (row.keywords?.some((keyword) => keyword.toLowerCase().includes(term)) ?? false)
+}
+
+/**
+ * The section a link (`section#anchor`) lands on: the one its id or an alias names. A link to a setting whose page it
+ * moved off (`appearance#open-files-with` once Editor joined General) lands where that setting is now drawn, so every
+ * link written before the pages were merged still reaches its setting.
+ */
+export function sectionForLink<Section extends Pick<SettingsSection, "id" | "aliases" | "rows">>(sections: readonly Section[], link: string): Section | undefined {
+  const [id = "", anchor] = link.split("#")
+  const named = sections.find((entry) => entry.id === id || entry.aliases?.includes(id))
+  if (!anchor || named?.rows?.some((row) => rowAnchor(row) === anchor)) return named
+  return sections.find((entry) => entry.rows?.some((row) => rowAnchor(row) === anchor)) ?? named
 }
 
 /** The rows of a section a search finds, named ones first, in the order drawn. */

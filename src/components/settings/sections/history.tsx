@@ -5,7 +5,7 @@ import type { SettingsSection } from "./manifest"
 export const section = {
   id: "history",
   title: "History",
-  group: "Tools",
+  group: "Work",
   icon: HistoryIcon,
   keywords: ["history", "restore", "undo", "backup", "backups", "skill", "skills", "replaced", "removed", "settings file", "config"],
   Component: HistorySection,

@@ -5,7 +5,7 @@ import { quietly } from "@/lib/quiet-retry"
 import { createHook, createStore } from "./store"
 
 /**
- * Settings › Fins as the host keeps it (`mako:fin-defaults`): the person's
+ * Settings › Models as the host keeps it (`mako:fin-defaults`): the person's
  * model for each harness's Fins, the model they last used on each, and how
  * many Fins run at once. The
  * host decides what a Fin runs on from it; a window only shows and changes it.

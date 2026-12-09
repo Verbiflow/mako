@@ -27,7 +27,7 @@ import { useSyncedText } from "@/lib/synced-text"
 import { NewerWords } from "./newer-words"
 
 /*
- * Settings › Memory: everything agents are told to remember, in one place, by who reads it. The person's rules that
+ * Settings › Rules & skills: everything agents are told to remember, in one place, by who reads it. The person's rules that
  * follow their account (every Apex, every Fin), their own layers on this Mac (everywhere, and in each folder), the
  * lessons agents saved with `memory_save`, and each Apex's notes (its rules, what it learned, its Fins' rules). Each
  * says where it came from and when, and edits or forgets in place, into the one file or preference it's kept in:
@@ -347,7 +347,7 @@ function notesGroup(notes: KeptNotes): Group {
 }
 
 /**
- * What Settings › Memory lists, by who reads it, most general first: the account's, everywhere on this Mac, each
+ * What Settings › Rules & skills lists, by who reads it, most general first: the account's, everywhere on this Mac, each
  * folder, each Apex. "Your rules" is always offered, so there's a first thing to write before anything is kept.
  */
 function rememberedGroups(kept: Remembered, policy: Partial<Record<RoleRules, string>>, roleAt: Partial<Record<RoleRules, number>>): Group[] {

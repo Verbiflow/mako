@@ -163,14 +163,14 @@ diff as today, a text diff for skills and rules, the definition for a server.
   History with Restore.
 - **History and restore.** Every applied proposal, and every change Settings makes, keeps what it replaced in Mako's
   backups: native config already does (`<dataRoot>/backups/native-config`, `keepBackup`); skill-sync's backups move
-  there too (`<dataRoot>/backups/skills`, not `.mako-skill-backups` beside a harness's root). Settings › History lists
+  there too (`<dataRoot>/backups/skills`, not `.mako-skill-backups` beside a harness's root). Settings › Rules & skills lists
   them by kind and target, newest first, and Restore writes one back through the kind's `apply`, as its own change
   with a fresh fingerprint. `newestBackup` and `readBackup`, test-only today, become the reader.
 - **Mass deletions are held.** An agent's third removal within ten minutes, of any kind, is a proposal whatever the
   switch says, and the card lists all three.
 - **Which tools.** `skill` and `mcp` write through it from the start. A rule is `memory_save {scope, lesson, rule:
   true}`: the lesson becomes a line of its scope's layer (`folder` the project's, `you-folder` and `you` the
-  person's), or replaces the line `replaces` names; taking one out stays the person's, in Settings › Memory. Hooks: the
+  person's), or replaces the line `replaces` names; taking one out stays the person's, in Settings › Rules & skills. Hooks: the
   `hook` tool lists, adds, edits and removes a harness's hooks through `native-authoring`'s preview, so the proposal
   carries the previewed diff and its `base` is the file's revision. A server on Mako's list is a project's by its
   repository's key (`project`), else everyone's. Recipes: `recipe_publish` publishes a proven recipe at once today; it becomes a proposal only

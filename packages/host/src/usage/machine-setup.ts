@@ -358,7 +358,7 @@ export class MachineSetups {
       const cloud = this.#deps.cloud()
       if (!cloud) return fail("no-cloud", localWords("Sign in to Mako on this Mac first: the machine joins the account it's signed in to."))
       const root = this.#deps.buildRoot()
-      if (!root) return fail("no-build", localWords("This Mac has no build of Mako's host to send. Install an update in Settings › Updates, then try again."))
+      if (!root) return fail("no-build", localWords("This Mac has no build of Mako's host to send. Install an update in Settings › Maintenance, then try again."))
 
       const probed = await this.#script(target, ["probe"], { signal })
       if (signal.aborted) return fail("stopped", "Stopped.")

@@ -1256,7 +1256,7 @@ export class ThreadStore {
     return !this.reader && !this.newer
   }
 
-  /** The store's format for this build, as Settings › Diagnostics shows it. */
+  /** The store's format for this build, as Settings › Maintenance shows it. */
   standing(): StoreStanding {
     const standing: StoreStanding = { access: storeAccess(this.format, this.build.writableBy), build: this.build.writableBy }
     if (this.format) standing.format = this.format

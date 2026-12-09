@@ -6,7 +6,7 @@ import { Action, ListCard, ListCardRow, Select } from "@/components/ui/kit"
 import { formatBytes } from "@/lib/format"
 import { localWords } from "@mako/protocol/computer-words"
 
-/** The hot days Settings › Storage offers; the agents' `settings` tool takes the same (`HOT_DAYS`). */
+/** The hot days Settings › Maintenance offers; the agents' `settings` tool takes the same (`HOT_DAYS`). */
 const DAYS = [3, 7, 14, 30] as const
 /** How many of what goes the confirmation lists by name; the rest are counted. */
 const LISTED = 8
@@ -26,7 +26,7 @@ function historyLine(history: History | undefined): string | null {
 }
 
 /**
- * Settings › Storage at a glance: what Mako keeps, split into what stays (Threads worked in within the hot days, and
+ * Settings › Maintenance at a glance: what Mako keeps, split into what stays (Threads worked in within the hot days, and
  * anything in use or holding work), what Mako can make again and removes by itself, and what goes with the person's OK;
  * the hot days; and one Free up that says exactly what goes before it goes.
  */

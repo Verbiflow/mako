@@ -5,7 +5,7 @@ import type { StorageBudgetSettings, StorageReport } from "../contracts/storage.
 import type { MakoStorage } from "./storage.js"
 
 /**
- * Settings › Storage: what Mako keeps, measured again when asked, freeing what its collectors can, and each store's
+ * Settings › Maintenance: what Mako keeps, measured again when asked, freeing what its collectors can, and each store's
  * folders by how expendable they are. A preview and a removal run behind the answer; the section reads the report until
  * `planning` and `reclaiming` are off.
  */

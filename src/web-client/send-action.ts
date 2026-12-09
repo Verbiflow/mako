@@ -4,7 +4,7 @@ import type { LiveSteering } from "@/lib/types"
 /**
  * What the phone's one send button does now, decided by the desk's own rules (`composer-action.ts`): Send while the
  * agent is idle; Stop while it works and the field is empty; with words while it works, Queue (after the turn) or Steer
- * (into it), as the person's Settings › Conversation choice says (`steerOnEnter`, the one the desk's Enter follows) and
+ * (into it), as the person's Settings › General choice says (`steerOnEnter`, the one the desk's Enter follows) and
  * only where the harness can take a message mid-turn; ✓ while a queued message is being edited in the field.
  */
 export type SendKind = "send" | "queue" | "steer" | "stop" | "update"

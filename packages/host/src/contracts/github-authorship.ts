@@ -2,7 +2,7 @@ import { z } from "zod"
 
 /**
  * Who a cloud Thread's commits and pull requests are authored as: the person who started it (`you`, the default) or
- * Mako's bot (`mako`), never anyone else. One setting for the account, in Settings › Git beside "Open pull requests as
+ * Mako's bot (`mako`), never anyone else. One setting for the account, in Settings › Projects & Git beside "Open pull requests as
  * me" (`github-person.ts`). Under `you` the machine's commits name the person; its pull requests go with their own
  * GitHub token when one is saved, and as Mako's App until then (`mako-fallback`), so GitHub credits the bot when one is
  * squashed. Under `mako` commits name Mako's bot with the person as co-author, and pull requests open as the App; a
@@ -41,4 +41,4 @@ export type GitHubAuthorship = z.infer<typeof GitHubAuthorshipSchema>
  * saved: the machine's `gh pr create` says the same, once per machine.
  */
 export const PULL_REQUESTS_FALLBACK_SENTENCE =
-  `Opened by Mako's bot: the person hasn't connected GitHub (Settings › Git, "Open pull requests as me"), so GitHub credits the bot when this is squashed.`
+  `Opened by Mako's bot: the person hasn't connected GitHub (Settings › Projects & Git, "Open pull requests as me"), so GitHub credits the bot when this is squashed.`

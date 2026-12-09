@@ -376,7 +376,7 @@ function mockUtilityWork(): UtilityWorkSettings {
   const state = (task: UtilityTask): UtilityTaskState => {
     const choice = utilityChoices[task]
     const resolved = choice === "auto" ? options[0] : options.find((option) => option.id === choice)
-    return { choice, options, resolved, reason: resolved ? undefined : "Connect an API key in Settings › Git to generate commit messages." }
+    return { choice, options, resolved, reason: resolved ? undefined : "Connect an API key in Settings › Projects & Git to generate commit messages." }
   }
   return { commit: state("commit"), titles: utilityChoices.titles === true, suggestions: utilityChoices.suggestions !== false }
 }
@@ -840,7 +840,7 @@ export function installMockBridge() {
   const making = "location" in window ? new URLSearchParams(window.location.search).get("making") : null
   const madeWorktrees: ThreadWorktree[] = []
   const worktreeSkips = new Map<string, () => void>()
-  /** Settings › Projects: the branch each project's new Threads start from, as chosen here. */
+  /** Settings › Projects & Git: the branch each project's new Threads start from, as chosen here. */
   const projectBases = new Map<string, string>()
   const projectSettingsOf = (folder: string): ProjectSettingsView => {
     const baseBranch = projectBases.get(folder) ?? null
@@ -1183,7 +1183,7 @@ export function installMockBridge() {
   let planBuilds: PlanBuilds = {}
   let accessChoices: AccessChoices = {}
   let preferenceValues: PreferenceValues = {}
-  // Codex's Fins chosen in Settings › Fins; the rest as the person uses each harness.
+  // Codex's Fins chosen in Settings › Models; the rest as the person uses each harness.
   let finChoices: FinChoicesReading = {
     chosen: { codex: { model: "gpt-6.1-sol", options: { effort: "high", fast: true } } },
     used: { claude: { model: "claude-opus-5-5", options: { effort: "high" } }, cursor: { model: "composer-2.5", options: { fast: true } }, devin: { model: "swe-2", options: { effort: "max" } } },
@@ -1195,7 +1195,7 @@ export function installMockBridge() {
         { id: "rule-quick", when: "Quick lookups, renames and one-line fixes", target: { harness: "cursor", settings: { model: "composer-2.5", options: { fast: true } } } },
       ],
       otherwise: { harness: "claude" },
-      // Settings › Memory's scene (`&memory`): the person's rules for each role, as their account keeps them.
+      // Settings › Rules & skills's scene (`&memory`): the person's rules for each role, as their account keeps them.
       ...(new URLSearchParams(globalThis.location?.search).has("memory") && {
         forApexes: "Keep the plan short. Say what needs me in one line, first.",
         forLeads: "Ask me before starting more than four Fins.",

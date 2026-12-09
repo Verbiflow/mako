@@ -10,7 +10,7 @@ import { localWords } from "@mako/protocol/computer-words"
 
 /**
  * The answers to an agent's `variables` ask, wherever it's drawn (over the composer, in the Inbox, a Fin's ask under its
- * Apex): one secure field per name, then Provide, which writes each value as Settings › Projects › Environment does and
+ * Apex): one secure field per name, then Provide, which writes each value as Settings › Projects & Git › Environment does and
  * only then answers the ask, or Not now. A value lives in this card until Provide sends it, and is cleared as it goes.
  */
 export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { provide: VariablesProvide; allow: string; keep: string; onAnswer: (allow: boolean) => Promise<boolean>; said?: readonly (string | undefined)[] }) {
@@ -70,7 +70,7 @@ export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { pr
           />
         </label>
       ))}
-      {here === false ? <p className="max-w-prose text-label text-muted-foreground">{localWords("This Mac's Threads of the project get its variables from then on, as its switch in Settings › Projects › Environment does.")}</p> : null}
+      {here === false ? <p className="max-w-prose text-label text-muted-foreground">{localWords("This Mac's Threads of the project get its variables from then on, as its switch in Settings › Projects & Git › Environment does.")}</p> : null}
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         <AskSend label={allow} ready={ready} busy={busy} onSend={submit} />
         <AskChoice n={2} data-agent-answer="keep" disabled={busy} onClick={() => void answer(false)}>

@@ -1613,7 +1613,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     refresh: workspaces.refresh,
   })
   declareCheckoutRefreshMethods(methods, fixtureDesk ? undefined : checkoutRefreshes)
-  // Settings › Projects › Environment: the recipe's setup and refresh, and the project's cloud snapshot builds.
+  // Settings › Projects & Git › Environment: the recipe's setup and refresh, and the project's cloud snapshot builds.
   declareEnvironmentSetupMethods(methods, fixtureDesk || config.machineAgentFd !== undefined ? undefined : new EnvironmentSetups({
     app: async (folder) => {
       const desk = late.movers?.appTools?.desk

@@ -1,7 +1,6 @@
 import { useEffect, type ReactNode } from "react"
 import { ListCard, SettingRow, Toggle } from "@/components/ui/kit"
 import { providers, useProviders } from "@/state/providers"
-import { AppearanceSection } from "./appearance-section"
 import { EditorSection } from "./editor-section"
 import { PrivacySection } from "./privacy-section"
 
@@ -14,13 +13,10 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-/** Settings › General: how Mako looks, which editor opens files, and what this install tells Mako. */
+/** Settings › General's own rows: which editor opens files, what this install tells Mako, and syncing while closed. */
 export function GeneralSection() {
   return (
     <div className="flex flex-col gap-8">
-      <Part title="Appearance">
-        <AppearanceSection />
-      </Part>
       <Part title="Editor">
         <EditorSection />
       </Part>

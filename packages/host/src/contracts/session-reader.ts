@@ -20,7 +20,7 @@ export interface SessionReaderEvent {
   pid?: number
 }
 
-/** What Settings › Diagnostics shows of the session reader. */
+/** What Settings › Maintenance shows of the session reader. */
 export interface SessionReaderHistory {
   /** When this host started counting (ISO): it keeps no history across restarts. */
   since: string

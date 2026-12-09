@@ -343,7 +343,7 @@ function ForegroundCommand({ call }: { call: ToolCall }) {
   // A shell a code-mode script ran (Codex's `exec`) reports through the
   // script's own header; the command's output is what follows it.
   const result = parseToolExecutionOutput(call.result)?.output ?? call.result
-  // A command's output is what Compact tool calls (Settings › Conversation) is for: the most common call there is.
+  // A command's output is what Compact tool calls (Settings › General) is for: the most common call there is.
   const dense = usePrefs((prefs) => prefs.denseTools)
   return (
     <div className="space-y-1.5">

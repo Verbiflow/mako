@@ -8,7 +8,7 @@ import { useWebClient } from "./client"
 import { useForm } from "./route"
 
 /**
- * Settings › Cloud access in a browser: the desktop's own page over the gateway, with the account's projects (the
+ * Settings › Integrations in a browser: the desktop's own page over the gateway, with the account's projects (the
  * repositories its Macs offered and its cloud Threads ran in) to narrow a connection to. A laptop's browser draws it
  * in the desktop's panes; a phone or an iPad in its own Settings, under its own heading, with rows a finger takes.
  */

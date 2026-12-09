@@ -1,5 +1,5 @@
 /*
- * Where one setting is drawn, so a search, the palette or a line elsewhere ("Settings › Git › Depth") lands on that
+ * Where one setting is drawn, so a search, the palette or a line elsewhere ("Settings › Projects & Git › Depth") lands on that
  * row and not only on its section. A deep link names it after its section, `git#depth`, as it named a group before.
  */
 

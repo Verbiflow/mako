@@ -71,7 +71,7 @@ export function resolveCommitModel(settings: UtilityModelSettings | null): Resol
 export const useResolvedCommitModel = () =>
   useSnapshot((state) => resolveCommitModel(state.settings))
 
-/** The host's drafting settings and why they couldn't be read, for Settings › Git. */
+/** The host's drafting settings and why they couldn't be read, for Settings › Projects & Git. */
 export const useCommitModelSettings = () => useSnapshot((state) => state)
 
 /** Choose what drafts commit messages, for every window; the snapshot follows. */

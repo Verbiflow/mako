@@ -1,7 +1,7 @@
 import { ROLE_READERS, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { formatTokens } from "./format"
 
-/** Each role's field on every device's Settings › Fins (`ROLE_RULES`): who reads it, the line under it, an example rule. */
+/** Each role's field on every device's Settings › Models (`ROLE_RULES`): who reads it, the line under it, an example rule. */
 export const ROLE_FIELDS: readonly { role: RoleRules; description: string; placeholder: string }[] = [
   { role: "forFins", description: "Your own words, which every Fin reads before it starts.", placeholder: "Run the tests you touch before you report" },
   { role: "forLeads", description: "Your own words, which any Thread reads before it starts a Fin, Apexes included.", placeholder: "Ask me before starting more than four Fins" },

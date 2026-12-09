@@ -1,6 +1,6 @@
 /**
  * The `hook` tool (`docs/agent-abilities.md` §4): an agent lists a harness's hooks and adds, changes or removes one in
- * the project's files or the person's settings, through the same preview and write as Settings › Skills and hooks
+ * the project's files or the person's settings, through the same preview and write as Settings › Rules & skills
  * (`native-authoring`). Hooks live in a harness's files, so there's no Thread's own: each change is a config proposal
  * the person approves, unless they let agents change hooks (`agents.editHooks`).
  */

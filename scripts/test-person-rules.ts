@@ -12,7 +12,7 @@ import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /**
- * The person's standing rules for every Fin, every Thread that starts Fins and every Apex (Settings › Fins),
+ * The person's standing rules for every Fin, every Thread that starts Fins and every Apex (Settings › Models),
  * `npm run test:person-rules`: each saved
  * alone into the Fin policy, which keeps everything else in the file as it was; each a standing line of Mako's note
  * (`standingLines`), so a process hears it whole once and then as it changes, whoever's message starts the turn; a

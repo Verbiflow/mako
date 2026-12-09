@@ -8,7 +8,7 @@ export const section = {
   // Apps merged in: each project's app and setup are parts of its page, and the old deep link lands here.
   aliases: [APPS_SECTION, "setup"],
   title: "Projects",
-  group: "Projects",
+  group: "Work",
   icon: FolderGit2Icon,
   keywords: [
     "project",

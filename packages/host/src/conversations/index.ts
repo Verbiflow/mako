@@ -176,7 +176,7 @@ export { HarnessTool, declareHarnessToolMethods } from "./harness-tool.js"
 export { AutomationTool, declareAutomationToolMethods } from "./automation-tool.js"
 export { ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, threadToolText, type ThreadToolDoor } from "./thread-move-tool.js"
 
-/** The rewind budget's first pass after the host starts, with Settings › Storage's first collection. */
+/** The rewind budget's first pass after the host starts, with Settings › Maintenance's first collection. */
 const REWIND_BUDGET_FIRST_MS = 10 * 60_000
 
 /** Live turns and their journals, headless native runs, and who owns each conversation. */
@@ -322,7 +322,7 @@ export interface ConversationsDeps {
   jobs: HostJobs
   /** Calls this host's own methods, as a client would: a child starts through `mako:live-start`. */
   invoke: HostMethods["invoke"]
-  /** The person's model choices for Fins (Settings › Fins) and what they use on each harness. */
+  /** The person's model choices for Fins (Settings › Models) and what they use on each harness. */
   finDefaults?: Pick<FinDefaultsStore, "reading">
   /** The person's own prices for models no list names (the `usage.prices` preference), as each figure is worked out. */
   prices?(): OwnPrices | undefined

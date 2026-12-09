@@ -7,7 +7,7 @@ export interface Recorded { path?: string; live?: string; entry: OriginEntry }
 export function recorded(origins: readonly (MessageOrigin | undefined)[], live: string | undefined): Recorded[] {
   return origins.flatMap((origin) => origin?.entries.flatMap((entry): Recorded[] => {
     const inLive = live !== undefined && entry.at !== undefined && Boolean(entry.record || entry.stream)
-    // A record known only by the stream line it came in (a live record no decoder read, in Settings › Diagnostics) is read from the stream.
+    // A record known only by the stream line it came in (a live record no decoder read, in Settings › Maintenance) is read from the stream.
     const streamOnly = !inLive && !origin.path && entry.at === undefined && entry.stream !== undefined
     if (!inLive && !streamOnly && !(origin.path && entry.id && entry.record)) return []
     return [{ ...origin.path && { path: origin.path }, ...inLive && { live }, entry }]

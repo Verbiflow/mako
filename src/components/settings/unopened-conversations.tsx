@@ -32,7 +32,7 @@ export function UnopenedRailLine({ className }: { className?: string }) {
   )
 }
 
-/** Settings › Diagnostics: each saved conversation this host couldn't open, what it met, and its kept journal. */
+/** Settings › Maintenance: each saved conversation this host couldn't open, what it met, and its kept journal. */
 export function UnopenedConversations() {
   const conversations = useUnopened((state) => state.conversations)
   if (!conversations.length) return null

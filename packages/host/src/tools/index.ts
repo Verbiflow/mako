@@ -50,7 +50,7 @@ export interface Tools {
   skillSnapshots: SkillSnapshots
   skillSync: SkillSync
   authoring: NativeAuthoring
-  /** What Mako's writes replaced, for Settings › History and Restore (`BackupHistory`). */
+  /** What Mako's writes replaced, for Settings › Rules & skills and Restore (`BackupHistory`). */
   history: BackupHistory
 }
 

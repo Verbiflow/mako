@@ -572,7 +572,7 @@ function vacuumAside(file: string): Promise<void> {
 
 /**
  * Where the archive under `root` stands for this build, read without
- * writing: for Settings › Diagnostics. Its format is `user_version`, and a
+ * writing: for Settings › Maintenance. Its format is `user_version`, and a
  * newer one is read while it keeps what this build reads.
  */
 export function archiveStanding(root: string): StoreStanding {

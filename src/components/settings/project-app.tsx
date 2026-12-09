@@ -36,7 +36,7 @@ async function newThreadWith(root: string, text: string) {
 }
 
 /**
- * A project's app, on its page in Settings › Projects: the recipe its Threads install, start and check their own copy
+ * A project's app, on its page in Settings › Projects & Git: the recipe its Threads install, start and check their own copy
  * by, or the one step that gets it there (set up, fix), and its files in Mako Cloud. A recipe changes only through an
  * agent, which Mako proves before every Thread gets it.
  */

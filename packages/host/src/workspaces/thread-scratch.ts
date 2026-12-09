@@ -21,7 +21,7 @@ const RecordSchema = z.lazy(() => z.object({
 type Record = z.infer<typeof RecordSchema>
 const OwnerReceiptSchema = z.lazy(() => z.object({ pid: z.number().int().positive().max(2_147_483_647) }))
 class ScratchRefused extends Error {}
-/** A guard the person may waive (Settings › Storage, "Needs your OK"): a waiting period, or an ancestor still open. */
+/** A guard the person may waive (Settings › Maintenance, "Needs your OK"): a waiting period, or an ancestor still open. */
 class ScratchWaits extends ScratchRefused {}
 /**
  * Scratch goes by default: agents are told it is disposable, and before it did, a Mac filled with 35 GB in one
@@ -301,7 +301,7 @@ export class ThreadScratch {
     return report
   }
 
-  /** Settings › Storage's rows: each registered root with how expendable it is. Sizes are the caller's to measure. */
+  /** Settings › Maintenance's rows: each registered root with how expendable it is. Sizes are the caller's to measure. */
   async items(): Promise<ReclaimItem[]> {
     const store = this.kind === "data" ? "thread-data" : "scratch"
     return (await this.preview()).entries.map((entry) => ({

@@ -4,7 +4,7 @@ import { createHook, createStore } from "@/state/store"
 
 /**
  * The person's own instruction files on cloud machines (`mako:cloud-global-instructions`): which would go, which stay
- * and why, and their word. The host keeps the truth; this mirrors its answers for Settings › Memory.
+ * and why, and their word. The host keeps the truth; this mirrors its answers for Settings › Rules & skills.
  */
 interface GlobalInstructionsState {
   view?: GlobalInstructionsView

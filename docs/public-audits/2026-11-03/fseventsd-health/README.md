@@ -24,7 +24,7 @@ A degraded fseventsd, from the mock bridge's `?app=fseventsd` scene, with the nu
 
 ![The whole desk with the notice above the panes](fseventsd-desk-degraded.png)
 
-![Settings › Diagnostics: degraded for 47 minutes, the numbers, Restart it, and the last day's samples with turns running and history reads](fseventsd-diagnostics-degraded.png)
+![Settings › Maintenance: degraded for 47 minutes, the numbers, Restart it, and the last day's samples with turns running and history reads](fseventsd-diagnostics-degraded.png)
 
 Restart it, through the macOS password dialog. The evidence is captured in the same privileged step, then delivery is measured again:
 

@@ -1,3 +1,4 @@
+import { CheckIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Action, Eyebrow, ListCard, SettingRow, Toggle } from "@/components/ui/kit"
 import { playFeedback } from "@/state/feedback"
@@ -123,58 +124,48 @@ export function NotificationsSection() {
         </ListCard>
       </div>
 
-      <div className="flex flex-col gap-2">
-        <Eyebrow>Tell me when</Eyebrow>
-        <ListCard>
-          <SettingRow
-            title="An answer is ready"
-            description="A turn finished in a thread you were not watching"
-          >
-            <Toggle label="An answer is ready" on={ready} onChange={() => togglePref("notifyReady")} />
-          </SettingRow>
-          <SettingRow
-            title="An agent needs me"
-            description="An approval or a question is waiting"
-          >
-            <Toggle label="An agent needs me" on={ask} onChange={() => togglePref("notifyAsk")} />
-          </SettingRow>
-          <SettingRow title="A run fails" description="Only as a banner; the error itself shows in the thread">
-            <Toggle label="A run fails" on={failed} onChange={() => togglePref("notifyFailed")} />
-          </SettingRow>
-        </ListCard>
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <Eyebrow>Sound</Eyebrow>
-        <ListCard>
-          <SettingRow
-            title="Interface sounds"
-            description="A quiet cue when a reply lands in front of you. Off, desktop banners arrive silently too"
-          >
-            <Toggle
-              label="Interface sounds"
-              on={sound}
-              onChange={() => setPref("soundEnabled", !sound)}
-            />
-          </SettingRow>
-          <SettingRow title="Volume" description="Preview the completion sound">
+      <ListCard>
+        {/* What reaches you was three switches; it's one row of three, each pressed on or off. */}
+        <SettingRow title="Tell me when" anchor="tell-me-when" description="A turn finished in a Thread you weren't watching, an approval or a question waiting, a run that failed (only as a banner; its error shows in the Thread)">
+          <div role="group" aria-label="Tell me when" className="flex shrink-0 items-center gap-1">
+            {([
+              ["notifyReady", "An answer is ready", ready],
+              ["notifyAsk", "An agent needs me", ask],
+              ["notifyFailed", "A run fails", failed],
+            ] as const).map(([key, label, on]) => (
+              <Action key={key} size="xs" tone="ghost" aria-pressed={on} data-on={on} onClick={() => togglePref(key)} className={on ? undefined : "text-faint"}>
+                {on ? <CheckIcon aria-hidden /> : null}
+                {label}
+              </Action>
+            ))}
+          </div>
+        </SettingRow>
+        {/* Interface sounds and their volume were two rows; at nothing, the sounds are off. */}
+        <SettingRow
+          title="Interface sounds"
+          description="A quiet cue when a reply lands in front of you. At nothing, they're off, and desktop banners arrive silently too"
+        >
+          <div className="flex shrink-0 items-center gap-2">
             <input
               aria-label="Sound volume"
               type="range"
               min="0"
               max="1"
               step="0.05"
-              value={volume}
-              disabled={!sound}
-              className="w-24 accent-foreground"
-              onChange={(event) => setPref("soundVolume", Number(event.target.value))}
+              value={sound ? volume : 0}
+              className="w-28 accent-foreground"
+              onChange={(event) => {
+                const next = Number(event.target.value)
+                setPref("soundEnabled", next > 0)
+                if (next > 0) setPref("soundVolume", next)
+              }}
             />
             <Action disabled={!sound} onClick={() => playFeedback("complete")}>
               Preview
             </Action>
-          </SettingRow>
-        </ListCard>
-      </div>
+          </div>
+        </SettingRow>
+      </ListCard>
     </div>
   )
 }

@@ -1,5 +1,5 @@
 /**
- * Settings › Projects in Node against a stand-in host: a project's page (its folder, where new Threads start, its app,
+ * Settings › Projects & Git in Node against a stand-in host: a project's page (its folder, where new Threads start, its app,
  * its cloud repository) and its app as the recipe says (processes, checks, what's copied, linked or holds credentials,
  * values, versions kept by the account with each place's proof, the account out of reach, a recipe committed with the
  * project, one not set up), each project's app in a word on the list; hiding a project and showing it again; a base
@@ -241,7 +241,7 @@ console.log("PASS: a base branch saved, Change with an agent attaches the recipe
   events.length = 0
   mako!.run("")
   assert.equal(projectSettingsStore.get().chosen, MAKO, "it opens mako's page")
-  assert.deepEqual(events.map((event) => [event.type, event.detail]), [["mako:settings", "projects"]], "in Settings › Projects")
+  assert.deepEqual(events.map((event) => [event.type, event.detail]), [["mako:settings", "projects"]], "in Settings › Projects & Git")
   const file = search("open settings file")[0]?.item
   assert.equal(file?.title, "Open settings file")
   file!.run("")

@@ -70,7 +70,7 @@ const opened: ScreenRoute[] = []
 const settings = DeskSettings({ route: { kind: "settings" }, open: (next) => opened.push(next) })
 assert.equal(settings.type.name, "DeskSettingsPanes", "the pane holds the desktop's Settings panes")
 const setupSection = webSettingsSections((project) => opened.push({ kind: "setup", project })).find((entry) => entry.id === "projects")
-assert.equal(setupSection?.group, "Projects", "and Settings offers each project's Setup in its Projects group")
+assert.equal(setupSection?.group, "Work", "and Settings offers each project's Setup in its Work group, on Projects & Git")
 assert.ok(setupSection?.aliases?.includes("setup"), "where the old Setup section's deep link lands")
 const pane = DeskSettings({ route: { kind: "setup", project: "shop" }, open: (next) => opened.push(next) })
 assert.equal(pane.type, SetupScreen, "the pane draws the project's Setup")

@@ -3,7 +3,7 @@ import type { CarriedFilesView } from "@mako/host/contracts/cloud-carried-files"
 import { ago, carriedFilesToAsk, carriedFileState, carriedOffWords, carriedQuestionWords, listed } from "../src/lib/carried-files-words.ts"
 
 /**
- * A project's carried files in Mako Cloud, as Settings › Projects and a Thread's first move say them
+ * A project's carried files in Mako Cloud, as Settings › Projects & Git and a Thread's first move say them
  * (`carried-files-words.ts`): before the person's word, what would go and what copying means; once copied, where each
  * file stands; and the move's question, asked once per project, naming the files, either answer moving the Thread.
  */
@@ -48,7 +48,7 @@ for (const expected of ["Git leaves out .env.local and config/dev.local.json", "
 assert.deepEqual([question.decline, question.accept], ["Move without them", "Copy and move"], "either answer moves it")
 assert.deepEqual(carriedQuestionWords([".env"]), {
   title: "Copy this file to the cloud too?",
-  detail: "Git leaves out .env, so it doesn’t go with the worktree. Mako can keep an encrypted copy in your account and give it to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Projects.",
+  detail: "Git leaves out .env, so it doesn’t go with the worktree. Mako can keep an encrypted copy in your account and give it to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Projects & Git.",
   decline: "Move without it",
   accept: "Copy and move",
 })

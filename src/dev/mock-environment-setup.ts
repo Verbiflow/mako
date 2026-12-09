@@ -2,7 +2,7 @@ import type { EnvironmentSetupView } from "@mako/host/contracts/environment-setu
 import type { SetupBuild, SetupStatus } from "@mako/protocol/setup-builds"
 
 /**
- * A project's setup in Settings › Projects › Environment, for `?mock`: a recipe with two setup steps and a refresh, its
+ * A project's setup in Settings › Projects & Git › Environment, for `?mock`: a recipe with two setup steps and a refresh, its
  * snapshot built with version 4, an earlier failed test and a passing one. `setup=building` shows a build under way,
  * `setup=behind` a snapshot built with an older version than the one published, `setup=failed` a last build that failed,
  * `setup=none` a project with no recipe, `setup=off` an account without the cloud.

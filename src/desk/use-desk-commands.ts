@@ -652,7 +652,7 @@ const DESK_COMMANDS: DeskCommand[] = [
     run: () => togglePref("showThinking"),
   },
   {
-    // For reading what a harness wrote behind an answer; it was a switch in Settings › Diagnostics.
+    // For reading what a harness wrote behind an answer; it was a switch in Settings › Maintenance.
     id: "view.toggle-originals",
     title: "Toggle originals",
     section: "View",

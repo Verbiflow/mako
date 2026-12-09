@@ -195,7 +195,7 @@ export function createDesktopNotifier(
 }
 
 /**
- * Where the platform's own notification settings open: on macOS, System Settings › Notifications at this app's entry
+ * Where the platform's own notification settings open: on macOS, System Settings › General at this app's entry
  * when its bundle id is known (macOS 13 and later read `id`), else the Notifications pane; Windows' Notifications page;
  * nothing elsewhere.
  */

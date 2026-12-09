@@ -2,7 +2,7 @@ import type { SetupStatus } from "@mako/protocol/setup-builds"
 import type { ProjectAppSetup } from "./project-app.js"
 
 /**
- * A project's setup as Settings › Projects › Environment shows it: the recipe's setup, refresh and launchable entries
+ * A project's setup as Settings › Projects & Git › Environment shows it: the recipe's setup, refresh and launchable entries
  * (`app`, the same view the App part reads), where this Mac's last refresh of the project stands, and the project's
  * cloud snapshot: which setup version built it, its builds and their logs, a rollback and a test build. Nothing in it
  * is a value.

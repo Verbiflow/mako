@@ -3,7 +3,7 @@ import { z } from "zod"
 /**
  * What `memory_save` keeps for the person (`conversations/apexes.ts`, `rule-layers.json`): one lesson, by scope and
  * topic, with where it came from. Its own module, apart from `apexes.ts`, so what reads the rail and the composer at a
- * window's first paint doesn't carry its schema: only the host, Settings › Memory and the account's follow parse one.
+ * window's first paint doesn't carry its schema: only the host, Settings › Rules & skills and the account's follow parse one.
  */
 /** The person's own scopes, which `memory_save` also saves lessons to. */
 export const MEMORY_SCOPES = ["you", "you-folder", "folder"] as const

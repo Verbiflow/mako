@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { heard, keptOver, newerThan, openText, settled, typed, writing } from "@/lib/synced-text"
 
-// A field over words kept elsewhere (`useSyncedText`): Settings › Fins' rule fields, Settings › Memory's editor, the
+// A field over words kept elsewhere (`useSyncedText`): Settings › Models' rule fields, Settings › Rules & skills's editor, the
 // phone's rule fields. Each step is what the field holds once the kept words read `saved`.
 const at = (field: ReturnType<typeof openText>, saved: string) => {
   const next = heard(field, saved)

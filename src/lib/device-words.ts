@@ -3,7 +3,7 @@ import { deviceFamily, JOIN_WAIT_MS, type DeviceRecord, type DeviceRuns, type Jo
 import { finsWord } from "@mako/host/contracts/agents"
 
 /*
- * What Settings › Account › Devices says of a device and of a machine being added, apart from the component
+ * What Settings › Devices & sync › Devices says of a device and of a machine being added, apart from the component
  * (`devices.tsx`), so `test-account-devices-pane.tsx` checks the words and rules without a window.
  */
 

@@ -64,7 +64,7 @@ import { rowDetail } from "../src/web-client/rows"
 import { foldThreads } from "../src/web-client/threads"
 
 /**
- * The account's devices as Settings › Account › Devices reads them, on a Mac and in a browser by the same rules: what kind a
+ * The account's devices as Settings › Devices & sync › Devices reads them, on a Mac and in a browser by the same rules: what kind a
  * device is, how it stands, whether its Mako is behind, the lines that add a machine, and the mark a Thread on a
  * machine of the person's own wears from the account's list to a rail row and a phone's.
  */
@@ -227,7 +227,7 @@ test("each row that can't take a Thread offers what brings its device back: an a
   assert.deepEqual(row("old"), { line: "Updating… it installs once Old Mac's turns end, then Mako restarts there", fix: undefined, action: undefined })
   assert.deepEqual(row("nas"), { line: "Installing Mako's host on nas", fix: undefined, action: undefined })
   updating = new Map<string, PlaceUpdating>([["old", { kind: "self", update: { kind: "unsupported", why: "Mako there doesn't update itself." } }], ["nas", { kind: "setup", line: "nas didn't accept this Mac's SSH key.", step: "failed", run: "ssh-copy-id ada@nas" }]])
-  assert.deepEqual(row("old"), { line: "Needs Mako's update", fix: "Update Mako on Old Mac: Settings › Updates there.", action: undefined })
+  assert.deepEqual(row("old"), { line: "Needs Mako's update", fix: "Update Mako on Old Mac: Settings › Maintenance there.", action: undefined })
   assert.deepEqual(row("nas"), { line: "nas didn't accept this Mac's SSH key.", fix: localWords("Run ssh-copy-id ada@nas in this Mac's Terminal, then try again."), action: "Try again" })
   assert.deepEqual(placeFix(list.find((place) => place.kind === "cloud")!, { setUp: false, asksUpdates: true }), undefined)
 })
@@ -451,7 +451,7 @@ function browserList(storage: Map<string, string>) {
     },
     /** A Session the machine runs now, as its report lists it. */
     working: () => ({ ...row(7, { kind: "device", deviceId: BOX }), state: "working", createdAt: new Date().toISOString(), activityAt: new Date().toISOString(), listedAt: new Date().toISOString() }),
-    /** The machine's health as Settings › Account › Devices reads it, from the list as it stands: the list's word, then its record. */
+    /** The machine's health as Settings › Devices & sync › Devices reads it, from the list as it stands: the list's word, then its record. */
     health(now = Date.now()) {
       const state = accountListStore.get()
       const readings = deviceReadings(state, now)
@@ -587,7 +587,7 @@ test("a live list that has gone silent stops speaking for its devices, and speak
     await later(60 * 60_000, async () => {
       assert.equal(accountListStore.get().phase, "live")
       assert.deepEqual(browser.health(), { state: "never" }, "an hour of silence isn't evidence")
-      // Settings › Account › Devices reads the devices again as it shows: the list is current once more, and so is its word.
+      // Settings › Devices & sync › Devices reads the devices again as it shows: the list is current once more, and so is its word.
       await browser.list.refreshDevices()
       assert.deepEqual(browser.health(), { state: "online" }, "followed and read again: the machine's live Session counts")
     })

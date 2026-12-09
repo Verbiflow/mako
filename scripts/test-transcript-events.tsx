@@ -641,7 +641,7 @@ console.log("Mako's lines, stops, errors and system lines: one line where a prom
   const host = globalThis as { window?: unknown }
   host.window = { mako: {} }
   try {
-    assert.doesNotMatch(draw(toExchanges(messages)), /data-show-original/, "a debugging aid: nothing offers Original until Settings › Diagnostics turns it on")
+    assert.doesNotMatch(draw(toExchanges(messages)), /data-show-original/, "a debugging aid: nothing offers Original until Settings › Maintenance turns it on")
     setPref("showOriginals", true)
     // The record is a step of a settled turn, so it is drawn inside the turn's fold: opened, as a reader would.
     setTurnFoldOpen(turnFoldKey(LIVE, "native-user-u1", 0), true)

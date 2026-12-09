@@ -803,7 +803,7 @@ async function serveWindows() {
         crashes.record(kind, error, `renderer=${event.sender.id} ${payload.source ?? ""}`)
         return
       }
-      // Read with fs/promises, never on this thread: a folder of up to 40 reports, when Settings › Diagnostics opens.
+      // Read with fs/promises, never on this thread: a folder of up to 40 reports, when Settings › Maintenance opens.
       if (channel === "mako:crashes") return encodeRuntimeValue(await crashes.list())
       if (channel === "mako:crashes-dir") return encodeRuntimeValue(crashes.directory)
       if (channel === "mako:clear-crashes") return encodeRuntimeValue(await crashes.clear())

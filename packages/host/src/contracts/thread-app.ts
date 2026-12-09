@@ -76,7 +76,7 @@ export interface SetupProgress {
 
 /**
  * A recipe the person hasn't approved as it's written now, so nothing of it runs: one committed with the project, or a
- * draft an agent below full access saved in Mako. The card above a Thread's composer and Settings › Projects show it
+ * draft an agent below full access saved in Mako. The card above a Thread's composer and Settings › Projects & Git show it
  * with Approve (`mako:recipe-approve`), its one answer.
  */
 export interface RecipeApprovalView {

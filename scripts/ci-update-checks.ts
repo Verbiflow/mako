@@ -1,6 +1,6 @@
 /**
  * The local updater's checks, at review: `runUpdateChecks` from
- * `local-updates.ts`, the function Settings › Updates runs, on this tree, in
+ * `local-updates.ts`, the function Settings › Maintenance runs, on this tree, in
  * the environment it builds (`updateEnvironment`, `performanceEnvironment`
  * and only the variables `updaterInherited` lets through). An update once
  * failed three times on a test that broke only under the updater's verdict

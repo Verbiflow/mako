@@ -18,7 +18,7 @@ import { ThreadScratch } from "@mako/host/workspaces/thread-scratch"
 import { WorktreeRetention } from "@mako/host/workspaces/worktree-retention"
 
 /**
- * Retention per store and the disk budget (Settings › Storage): scratch goes by default once its Thread is archived, is
+ * Retention per store and the disk budget (Settings › Maintenance): scratch goes by default once its Thread is archived, is
  * a Fin that finished, or finished and stayed quiet; old `thread-data/<app key>` folders go once their Thread is
  * archived; an archived Thread's worktree is retired like a finished Fin's. Whatever a running turn, a process or an
  * open file uses, whatever holds uncommitted or unpushed work, and whatever is kept stays, whoever asks. Under the low
@@ -280,7 +280,7 @@ test("the disk budget frees what is expendable now, oldest first, until the disk
   assert.deepEqual(notice.action, { label: "See what went", does: "open-storage" })
   const report = storage.report()
   assert.equal(report.reclaims[0]?.trigger, "low disk")
-  assert.equal(report.reclaims[0]?.removed.length, 3, "Settings › Storage lists the pass as one")
+  assert.equal(report.reclaims[0]?.removed.length, 3, "Settings › Maintenance lists the pass as one")
 
   // Nothing expendable left that frees enough: what needs the OK and what's kept stay, and the person is warned.
   disk.free = low + 5 * GB
@@ -288,7 +288,7 @@ test("the disk budget frees what is expendable now, oldest first, until the disk
   disk.free = low - 30 * GB
   await storage.watch()
   assert.ok(!worktrees.asked.includes("worktrees:/personal") && !worktrees.asked.includes("worktrees:/dirty"), "never what needs the OK or is kept")
-  assert.ok(events.some((event) => event.type === "notice" && event.level === "error"), "still under the line: warned, with Settings › Storage to choose the rest")
+  assert.ok(events.some((event) => event.type === "notice" && event.level === "error"), "still under the line: warned, with Settings › Maintenance to choose the rest")
 })
 
 test("the disk budget never takes what a fresh look finds in use, and stays off when the person turns it off", async () => {

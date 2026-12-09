@@ -2,7 +2,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
 /**
- * Whether agents' commits and pull requests credit Mako (Settings › Git). The host keeps the choice
+ * Whether agents' commits and pull requests credit Mako (Settings › Projects & Git). The host keeps the choice
  * (`CommitAttribution`); agents change it through the settings tool too. Null until read.
  */
 export const commitAttributionStore = createStore<{ on: boolean | null }>({ on: null })

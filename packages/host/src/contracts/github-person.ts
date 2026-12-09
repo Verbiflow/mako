@@ -18,7 +18,7 @@ import { z } from "zod"
 /** Mako's GitHub App as GitHub names it on what it opens. */
 export const MAKO_GITHUB_APP = "Mako by Verbiflow"
 
-/** Settings' place for it (Settings › Git), as `mako:settings` opens it. */
+/** Settings' place for it (Settings › Projects & Git), as `mako:settings` opens it. */
 export const GITHUB_PERSON_SETTINGS = "git#pull-requests"
 
 /** What the account keeps, as any device sees it: never the token. */
@@ -87,14 +87,14 @@ export function personTokenWords(problem: PersonTokenProblem): PersonTokenWords 
   const where = problem.repository ?? "this repository"
   switch (problem.reason) {
     case "expired":
-      return { title: `Not opened: ${whose} expired`, detail: `It lapsed${problem.expiredAt ? ` on ${dayOf(problem.expiredAt)}` : ""}. Make a new one on GitHub and save it in Settings › Git.` }
+      return { title: `Not opened: ${whose} expired`, detail: `It lapsed${problem.expiredAt ? ` on ${dayOf(problem.expiredAt)}` : ""}. Make a new one on GitHub and save it in Settings › Projects & Git.` }
     case "refused":
-      return { title: `Not opened: GitHub refused ${whose}`, detail: "It may have been revoked or deleted. Make a new one on GitHub and save it in Settings › Git." }
+      return { title: `Not opened: GitHub refused ${whose}`, detail: "It may have been revoked or deleted. Make a new one on GitHub and save it in Settings › Projects & Git." }
     case "no-access":
-      return { title: `Not opened: ${whose} can't push to ${where}`, detail: `Give it access to ${where} with Contents and Pull requests set to Read and write, or save another in Settings › Git.` }
+      return { title: `Not opened: ${whose} can't push to ${where}`, detail: `Give it access to ${where} with Contents and Pull requests set to Read and write, or save another in Settings › Projects & Git.` }
     case "unusable":
     case "unknown":
-      return { title: "Not opened: your GitHub token couldn't be used here", detail: `${problem.said ?? "Mako Cloud didn't give this machine your token."} Save it again in Settings › Git, or try again in a minute.` }
+      return { title: "Not opened: your GitHub token couldn't be used here", detail: `${problem.said ?? "Mako Cloud didn't give this machine your token."} Save it again in Settings › Projects & Git, or try again in a minute.` }
   }
 }
 
@@ -123,7 +123,7 @@ export function personTokenRefusal(problem: PersonTokenProblem): string {
   ].join("")
   return [
     `${title}. ${detail}`,
-    `The person opens pull requests as themselves (Settings › Git, "Open pull requests as me"), so Mako didn't open it as ${MAKO_GITHUB_APP} instead. Tell them what happened and offer both: update the token in Settings › Git, or open it as ${MAKO_GITHUB_APP} this once. Call pull_request_open again with as: "app" only if they choose that.`,
+    `The person opens pull requests as themselves (Settings › Projects & Git, "Open pull requests as me"), so Mako didn't open it as ${MAKO_GITHUB_APP} instead. Tell them what happened and offer both: update the token in Settings › Projects & Git, or open it as ${MAKO_GITHUB_APP} this once. Call pull_request_open again with as: "app" only if they choose that.`,
     `<mako_pull_request_author reason="${problem.reason}"${attributes} />`,
   ].join("\n\n")
 }

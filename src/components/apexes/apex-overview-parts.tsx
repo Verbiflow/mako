@@ -440,12 +440,12 @@ function memoryLayer(memory: Memory): RuleLayer {
   return memory.scope
 }
 
-/** Settings › Fins' rules for one role this reader is: their own line, shown here read-only. */
+/** Settings › Models' rules for one role this reader is: their own line, shown here read-only. */
 function RoleLine({ role, text }: { role: RoleRules; text: string }) {
   return (
     <div className="flex flex-col px-2 py-1.5">
       <span className="text-ui text-foreground">{capitalized(ROLE_READERS[role])}</span>
-      <span className="text-label text-faint">From Settings › Fins</span>
+      <span className="text-label text-faint">From Settings › Models</span>
       <span className="mt-1 line-clamp-3 text-label whitespace-pre-wrap text-muted-foreground">{text}</span>
     </div>
   )

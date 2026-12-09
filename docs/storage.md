@@ -1,7 +1,7 @@
 # Storage
 
 What Mako keeps on a Mac, what it removes, and what lives in the account instead.
-Settings › Storage shows it, and agents read and run it through the `settings` tool.
+Settings › Maintenance shows it, and agents read and run it through the `settings` tool.
 
 ## Three kinds of bytes
 
@@ -57,7 +57,7 @@ Measured on staging (2026-12-01; a test account with the cloud, a device joined 
 
 Conversation journals stay on the Mac for now; opening a cold Thread reads them as before.
 
-**Whole history to the account.** On the cloud plan every captured session goes to the device's originals, not just the 7-day window's. The window goes first. The rest follows at 2 MiB/s and 20 sessions a minute, one push at a time. It waits on battery, in Low Power Mode, while other work keeps the cores busy, and for as long as the account's Retry-After asks. It resumes after a restart. Settings › Storage shows its progress while it runs.
+**Whole history to the account.** On the cloud plan every captured session goes to the device's originals, not just the 7-day window's. The window goes first. The rest follows at 2 MiB/s and 20 sessions a minute, one push at a time. It waits on battery, in Low Power Mode, while other work keeps the cores busy, and for as long as the account's Retry-After asks. It resumes after a restart. Settings › Maintenance shows its progress while it runs.
 
 **Cursor SDK, on every plan.** Each agent keeps only its newest saved conversation (`cursor-sdk-collect.ts`). The space that frees stays in the agent's file for its next steps; once the agent has been idle a day, the file is compacted. An ended Thread's agent goes once Mako's records hold it, read back identically, and comes back with the next message (`restoreKept`).
 
@@ -106,7 +106,7 @@ Without the cloud plan nothing is cold: Mako never deletes the only copy of hist
 - Nothing in use, uncommitted, or kept on purpose goes.
 - Nothing unpushed goes, unless a ref of Mako's keeps it (with the person's OK) or the account holds a checkpoint of it.
 - Every store looks at an item again just before removing it. Removal moves the folder aside first, then deletes it.
-- Every removal is logged, and the last ones are listed in Settings › Storage.
+- Every removal is logged, and the last ones are listed in Settings › Maintenance.
 - A cold eviction is reversible from the account.
 - `npx tsx scripts/storage-dry-run.ts` reads a Mac's real stores and prints what each kind holds and what would go. It writes nothing. It judges a Thread's last work by its journals, as the host does, not by when its records were last captured.
 
@@ -116,5 +116,5 @@ Without the cloud plan nothing is cold: Mako never deletes the only copy of hist
 - `workspaces/thread-scratch.ts`, `app-data-retention.ts`: scratch and Thread data.
 - `workspaces/snapshot-budget.ts`: rewind checkpoints.
 - `application/local-updates.ts` (`pruneIdleCopies`): update builds.
-- `usage/storage.ts`: Settings › Storage, the low-disk pass, and the collectors.
+- `usage/storage.ts`: Settings › Maintenance, the low-disk pass, and the collectors.
 - `usage/cold-records.ts`, `SessionCatalog.evictCold`: cold Threads' records.

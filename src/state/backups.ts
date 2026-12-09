@@ -1,7 +1,7 @@
 import type { BackupEntry, BackupRestore } from "@mako/host/contracts/backup-history"
 import { getMako } from "@/lib/bridge"
 
-/** Settings › History: what Mako's writes replaced, newest first; undefined when the host couldn't read them. */
+/** Settings › Rules & skills: what Mako's writes replaced, newest first; undefined when the host couldn't read them. */
 export async function readBackups(): Promise<BackupEntry[] | undefined> {
   return getMako().backups().catch(() => undefined)
 }

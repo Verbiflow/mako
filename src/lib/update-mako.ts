@@ -9,7 +9,7 @@ export interface UpdateMakoStep {
 
 /**
  * Mako's own update as one button (`useUpdateMakoAction`): install one that's ready (a download, or a local build the
- * Mac measured), check for one on a signed build, and otherwise open Settings › Updates, where a local or development
+ * Mac measured), check for one on a signed build, and otherwise open Settings › Maintenance, where a local or development
  * build says how it updates. Busy while it checks or downloads.
  */
 export function updateMakoStep(

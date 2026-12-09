@@ -7,7 +7,7 @@ import { capturedPage } from "./lib/test-window.mjs"
 
 // macOS's file-change service on the desk, from the mock bridge's scenes:
 // the notice a degraded fseventsd raises with its numbers,
-// Settings › Diagnostics' readout of it and the day's samples, "Restart it"
+// Settings › Maintenance' readout of it and the day's samples, "Restart it"
 // walking its steps to the outcome with before and after, and a healthy
 // Mac, where no notice shows and Diagnostics reads tens of milliseconds.
 // Checks each and writes the screenshots into <out>.

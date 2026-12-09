@@ -55,7 +55,7 @@ function OpeningOriginal({ onRetry }: { onRetry: () => void }) {
 }
 
 /**
- * "Original", when Settings › Diagnostics turns it on: the records a prompt, an answer or a marker was read from, as
+ * "Original", when Settings › Maintenance turns it on: the records a prompt, an answer or a marker was read from, as
  * the harness wrote them, and in a live conversation the lines of its
  * transport Mako recorded it from as it streamed. Only entries that name
  * their bytes offer it: what Mako read from its own older copy has no
@@ -78,7 +78,7 @@ export function ShowOriginal({ origins, className, always = false }: {
   }
   const { liveId } = useTranscriptSource()
   const entries = useMemo(() => recorded(origins, liveId), [origins, liveId])
-  // A debugging aid, so it's offered only to someone who turned it on (Settings › Diagnostics).
+  // A debugging aid, so it's offered only to someone who turned it on (Settings › Maintenance).
   const shown = usePrefs((prefs) => prefs.showOriginals)
   if ((!shown && !always) || !canReadOriginals() || !entries.length) return null
   return (
