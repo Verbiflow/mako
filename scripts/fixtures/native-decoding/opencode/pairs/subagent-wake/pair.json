@@ -7,19 +7,8 @@
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_da9171befffesL1ZN6ohR0x2M0",
-      "known": [
-        {
-          "side": "+",
-          "line": "note: Subagent \"Reply with a marker\" completed",
-          "reason": ""
-        },
-        {
-          "side": "+",
-          "line": "text: The subagent replied marker-7.",
-          "reason": ""
-        }
-      ]
+      "path": ".local/share/opencode/opencode.db#v2:ses_da6a33a3dffe4ZL6RYtYSyKQv7",
+      "known": []
     }
   ]
 }

@@ -739,7 +739,19 @@ const opencode: Recorder = {
   async record(sandbox, scenario, build) {
     const installation = await resolveOpenCodeInstallation(build ? { ...process.env, OPENCODE_BIN_PATH: build } : process.env)
     const steps = script(scenario, OPENCODE_TOOLS, sandbox.project)
-    const model = await scriptedModel({ reply: steps.reply })
+    /** The root's executions whose start the stream has brought, and how many it owes before the root's work is done. */
+    let rootStarts = 0
+    let owedStarts = 0
+    const model = await scriptedModel({
+      reply: (heard) => {
+        const reply = steps.reply(heard)
+        // The root's own model request can reach the scripted model before its execution's start reaches the event
+        // stream (a turn OpenCode starts on a subagent's report): its start and end are still to come, so the wait
+        // for its own work below doesn't end on the step alone.
+        if (!steps.taken.at(-1)?.startsWith("subagent") && !rootRunning) owedStarts = rootStarts + 1
+        return reply
+      },
+    })
     const launchAccess = openCodeLaunchAccess(OPENCODE_DEFAULT_MODE)
     const env: NodeJS.ProcessEnv = {
       ...sandbox.env, ...scenario.env,
@@ -798,6 +810,7 @@ const opencode: Recorder = {
             if (!prompting && !rootRunning) prompts.push({ at: messages.length, turn: noticeCause ?? UNNAMED_TURN })
             noticeCause = undefined
             rootRunning = true
+            rootStarts += 1
           }
           if (ending === root) rootRunning = false
           ownMoved()
@@ -895,7 +908,7 @@ const opencode: Recorder = {
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error(`OpenCode's subagents didn't finish within ${TURN_MS / 1000}s (every step asked for: ${steps.done()}, a turn of its own running: ${rootRunning}, ended: ${[...subagents.values()].filter(Boolean).length} of ${subagents.size})`)), TURN_MS)
         ownMoved = () => {
-          if (!steps.done() || rootRunning || [...subagents.values()].some((ended) => !ended)) return
+          if (!steps.done() || rootRunning || rootStarts < owedStarts || [...subagents.values()].some((ended) => !ended)) return
           clearTimeout(timer)
           resolve()
         }
