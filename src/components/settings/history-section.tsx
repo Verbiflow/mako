@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import type { BackupEntry } from "@mako/host/contracts/backup-history"
 import { Action } from "@/components/ui/kit"
 import { Skeleton } from "@/components/ui/skeleton"
-import { copyAge } from "@/lib/format"
+import { backupEntryWords } from "@/lib/history-words"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { readBackups, restoreBackup } from "@/state/backups"
 
@@ -12,14 +12,6 @@ import { readBackups, restoreBackup } from "@/state/backups"
  * away, and a harness's own settings file as it was before Mako wrote it. Restore puts one back; what was there is
  * kept in turn, so it's listed here too.
  */
-
-const KIND_WORDS = { skill: "Skill", config: "Settings file" } as const
-
-/** A path as a person reads it: the home folder as `~`. */
-function shown(path: string): string {
-  const home = /^\/(?:Users|home)\/[^/]+/.exec(path)?.[0]
-  return home ? `~${path.slice(home.length)}` : path
-}
 
 export function HistorySection() {
   const [kept, setKept] = useState<BackupEntry[] | undefined>()
@@ -69,7 +61,7 @@ export function HistorySection() {
             <div key={entry.id} data-history-entry={entry.id} className="group/history flex items-baseline gap-3 px-2 py-2 transition-colors duration-100 hover:bg-fill-hover focus-within:bg-fill-hover">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-ui text-foreground">{entry.name}</p>
-                <p className="mt-0.5 truncate text-label text-faint">{KIND_WORDS[entry.kind]} · {shown(entry.target)} · {copyAge(entry.at)}</p>
+                <p className="mt-0.5 truncate text-label text-faint">{backupEntryWords(entry)}</p>
               </div>
               <span className="shrink-0 opacity-0 transition-opacity duration-100 group-hover/history:opacity-100 group-focus-within/history:opacity-100">
                 <Action size="xs" tone="quiet" data-history-restore onClick={() => void restore(entry)}>Restore</Action>

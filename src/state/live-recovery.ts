@@ -12,6 +12,7 @@ import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, session
 import { laterPrompt, personPromptedAt, promptedAfter } from "@mako/host/contracts/worked-at"
 import { projectAcp, projectLive, shownBlocks } from "@/state/live-projection"
 import { windowShown } from "@/lib/window-shown"
+import { reloadSelection } from "@/lib/reload-selection"
 import { toast } from "sonner"
 import { settleMessage } from "@/state/message-outbox"
 import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
@@ -927,12 +928,11 @@ export function hydrateLiveSummaries(
   if (active && summaries.some((summary) => summary.session.id === active))
     void hydrateLive(active)
   if (reconnect) return
-  const requested = globalThis.sessionStorage?.getItem(
-    "mako:reload-conversation"
-  )
-  if (requested && requested !== "new" && !summaries.some((summary) => summary.session.id === requested) && !acpStore.get().activeKey) {
+  const selection = reloadSelection(summaries, globalThis.sessionStorage?.getItem("mako:reload-conversation"), acpStore.get().activeKey)
+  if (selection?.kind === "elsewhere") {
     // The selected conversation may belong to another host and therefore be
     // absent from this host's boot list. Its persisted route can restore it.
+    const requested = selection.key
     acpStore.set({ activeKey: requested })
     void hydrateLive(requested).then(() => {
       if (acpStore.get().activeKey !== requested) return
@@ -942,10 +942,8 @@ export function hydrateLiveSummaries(
     })
     return
   }
-  const selected =
-    summaries.find((summary) => summary.session.id === requested) ??
-    summaries.toSorted((a, b) => b.createdAt - a.createdAt)[0]
-  if (selected && requested !== "new" && !acpStore.get().activeKey) {
+  if (selection?.kind === "listed") {
+    const selected = selection.summary
     acpStore.set({ activeKey: selected.session.id })
     threadsStore.set({ composerHarness: selected.session.harness })
     void hydrateLive(selected.session.id)

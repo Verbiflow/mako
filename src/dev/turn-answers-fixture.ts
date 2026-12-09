@@ -2,8 +2,8 @@ import type { LiveRequest, LiveSnapshot } from "@/lib/types"
 import type { JsonValue } from "@mako/host/contracts/json"
 
 /**
- * Six settled turns whose answer the old fold hid, one per case `stretchAnswer` keeps in view, for the tool rows
- * fixture (`?rows=answers`): the answer before housekeeping and a sign-off, the reply before an answered question,
+ * Six settled turns whose answer the old fold hid, one per case `stretchAnswer` keeps in view, for
+ * `test-turn-answer.ts`: the answer before housekeeping and a sign-off, the reply before an answered question,
  * the reply a steer answered, an empty last reply, a progress note and its final answer, and a call run after the answer.
  */
 export function answerTurns(requestId: (index: number) => string, first: number) {

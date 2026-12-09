@@ -106,6 +106,8 @@ export function useFileReference(source: FileReferenceSource, spelling: string |
       if (entry) return entry.answer
       return source.asOf === undefined ? undefined : kept.get(streamedKey(source, spelling))?.answer
     },
+    // A render without a window (a static check of the transcript) asks the host nothing: the reference is still unanswered.
+    () => undefined,
   )
 }
 

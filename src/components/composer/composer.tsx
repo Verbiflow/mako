@@ -1,4 +1,5 @@
 import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
+import { enterWaitsQuietly, openingHeldNotice, sendWaitingWords, sendWaitsForFreshRead } from "@/lib/opening-send"
 import { addressApex, apexAddresseeStore, apexesStore, pickedApex, unaddressApex, useApexAddressee, useApexes } from "@/state/apexes"
 import { ApexAddresseeNote, ApexRouteNote } from "@/components/apexes/apex-addressee"
 import { sendTo, type QueueTarget } from "@/state/acp-queue"
@@ -222,14 +223,15 @@ const FRESH_ROUTE_PATIENCE_MS = 4_000
 
 /** Says why the conversation being opened can't take a send yet, in the viewer's words, with its Retry. */
 function sayOpeningHolds(held: NonNullable<ReturnType<typeof openingHoldsSend>>) {
-  if (held.kind === "failed")
-    toast.error("Could not load this conversation", {
+  const notice = openingHeldNotice(held)
+  if (notice.retry)
+    toast.error(notice.title, {
       id: SEND_HELD_TOAST,
-      description: `${held.error.replace(/\.?$/, ".")} Your draft is saved.`,
+      description: notice.description,
       duration: ACTION_TOAST_MS,
-      action: { label: "Retry loading", onClick: () => void threads.view(held.ref) },
+      action: { label: notice.retry, onClick: () => void threads.view(held.ref) },
     })
-  else toast("Wait for this conversation to load before sending. Your draft is saved.", { id: SEND_HELD_TOAST })
+  else toast(notice.title, { id: SEND_HELD_TOAST })
 }
 
 /**
@@ -242,8 +244,8 @@ function sayOpeningHolds(held: NonNullable<ReturnType<typeof openingHoldsSend>>)
  * another conversation took the viewer, or nothing of it is left on screen.
  */
 async function settleViewedRoute(waiting: (on: boolean) => void): Promise<boolean> {
-  const { viewing, opening } = threadsStore.get()
-  if (!viewing || opening?.kind !== "loading" || opening.ref.path !== viewing.ref.path || !(viewing.ref.copyOnly || viewing.ref.resumeUnavailable)) return true
+  const { viewing } = threadsStore.get()
+  if (!viewing || !sendWaitsForFreshRead(threadsStore.get())) return true
   waiting(true)
   try {
     await freshViewedRef(viewing.ref.path, FRESH_ROUTE_PATIENCE_MS)
@@ -1346,7 +1348,7 @@ export function Composer() {
       promptHistory.current = null
       event.preventDefault()
       // The send button turns while the conversation loads; Enter adds no notice of its own.
-      if (held?.kind === "loading") return
+      if (enterWaitsQuietly(held)) return
       const modified = event.metaKey || event.ctrlKey
       void submit(modified !== steerOnEnter ? "steer" : undefined)
     }
@@ -1798,7 +1800,7 @@ export function Composer() {
                 resumeLabel={resume?.resume.label}
                 onResume={() => void resume?.run()}
                 ready={hasContent && !held && hostConnected}
-                waiting={confirmingRoute ? "Sending once this conversation has loaded…" : held?.kind === "loading" ? "Loading this conversation…" : undefined}
+                waiting={sendWaitingWords(held, confirmingRoute)}
                 stopping={liveOwnsComposer && stopping}
                 steerTitle={steerTitle}
                 onSend={() => void submit(primaryAction === "steer" ? "steer" : undefined)}

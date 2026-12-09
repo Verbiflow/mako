@@ -204,7 +204,9 @@ await withStore("a cancel racing the fire never delivers", async (path) => {
   // Before the claim: the cancel wins, nothing fires.
   const one = host(store, clock)
   const early = armed(one.waits.arm({ conversation: CONVERSATION, thread: THREAD, clientKey: "early", description: "Waiting for docs", items: [DOCS] }))
+  assert.ok(turnWaitLine(store.turnWait(early.id)!), "an armed wait has the person's waiting line")
   one.waits.cancel(early.id, "person")
+  assert.equal(turnWaitLine(store.turnWait(early.id)!), undefined, "Stop waiting ends it, and its line clears by itself")
   one.waits.met(early.id, DOCS, "reported done")
   await one.waits.settled()
   assert.equal(one.sent.length, 0)

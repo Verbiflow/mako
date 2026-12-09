@@ -2913,7 +2913,7 @@ transcript draws as "Continued from Codex · 12 turns" above the prompt it
 went with. `npm run check:transcripts` reads real sessions back from their
 transcripts losslessly, `npm run bench:transcript` and `npm run
 bench:history-tool` measure them, and `test-conversation-transfers.ts`,
-`test-thread-history.ts` and `test-carried-history-ui.mjs` cover the route,
+`test-thread-history.ts` and `test-transcript-events.tsx` cover the route,
 the tool and the line. On the real CLIs, `npm run test:session-flows` runs
 each harness as the destination of the next selected one
 (`scripts/session-flows-continuations.mjs`: `switch`, `switch-back`,
@@ -3013,9 +3013,9 @@ is inline words in it: a flex or block element there breaks the line in two,
 and the second line draws over the row below (`FileTarget` once did, on every
 file row). `scripts/test-tool-row-words.tsx` (in
 `test:transcript-events`) renders every harness sample's row, settled and
-running, and refuses a box among its words; `npm run test:tool-rows-ui` streams
-a Cursor turn's edits on the desk and in the phone's steps sheet, short and
-windowed, and holds every drawn row apart on every frame.
+running, and refuses a box among its words, and renders the fixture turn of
+every tool of Mako's own server and the row facts (`src/dev/tool-words-fixture.ts`),
+each row saying what the call did.
 
 Mako's own `mako` server speaks in its own words, from one table
 (`packages/sessions/src/mako-tools.ts`, `makoToolWords`): each tool's name
@@ -3025,7 +3025,7 @@ settled ones, read from its arguments and, once it answers, its answer
 a Fin's last step all read it; its rows carry no server tag and their glyph
 says what the tool is about. A new tool of the server needs a line there, and
 `scripts/test-tool-words.ts` fails until it has one and a row on the fixture
-page (`src/dev/tool-words-fixture.ts`, `tool-rows.html?rows=words`). A row's
+page (`src/dev/tool-words-fixture.ts`, which `scripts/test-tool-row-words.tsx` draws). A row's
 facts sit in its label face: a failed command's exit code (its command
 effect's, else the text its shell declares as `exitText`), a read's range
 (":120–180") and an edit's lines ("+12 −3"), read by `toolFacts` only for a
@@ -3070,9 +3070,9 @@ keeps, so settling adds the work to a row that is already there. Reports that
 arrive inside another message (a steer, a joined prompt) take the same two
 forms (`FinReports`), their open state kept in the same store. A stretch of
 Mako's own tools alone is worded from what they did (`FoldRow.did`:
-"Messaged Sheet motion on iPad"), never counted as other tools. `scripts/test-turn-rows.ts` holds the rules,
-`npm run test:turn-fold-ui` that a settled fold renders nothing again while a
-later turn streams.
+"Messaged Sheet motion on iPad"), never counted as other tools. `scripts/test-turn-rows.ts` holds the rules;
+`scripts/test-incremental-projection.ts` that a settled turn stays the same object while a later one streams, so
+its memoized `Exchange` and fold render nothing again.
 
 An Apex's transcript ends, once its turn has, on what it waits on by name
 (`WaitingLine`: "Waiting on Docs pass, Token sweep, and 4 other Fins", the
@@ -3742,7 +3742,8 @@ row-check's warnings are. It reads the layout only when a box it measures
 changes size or a pane or a box around a composer comes or goes (a
 `ResizeObserver` and a non-subtree `MutationObserver`, which no streamed word
 reaches), and once more 3 s after finding it off; a settled stage wakes it for
-nothing. `test:stage-panes-ui` holds both.
+nothing. `scripts/test-session-panes.tsx` (`test:stage`) holds both: which panes close, and when a layout
+that stays off is said (`layoutOffWhy`, `layoutOffSaying`).
 
 The stage's surfaces — Changes, Files, Terminal, Control, Agents —
 are all registered through `registerSurface` on exactly the same footing as
@@ -3916,8 +3917,7 @@ drops `_meta` keeps the name from the call's arguments and the transcript
 counts its place among the name's shows. Each named card says its name and
 version, and an earlier one "v3 is newer", which jumps to the turn that
 showed it (`shownVersions`, `ShownVersion`, read only by a named card, each
-turn once). `test-turn-media.ts` and `test-show-versions-ui.mjs` (scene
-`versions` of the media shelf fixture) hold it.
+turn once). `test-turn-media.ts` and `test-shown-versions.tsx` hold it.
 
 Every word Mako gives an agent belongs to one layer of OIR, its instruction
 layering (`docs/oir.md`, `packages/host/src/contracts/oir.ts`): read that map
@@ -5294,8 +5294,8 @@ and letters strewn far from the best are dropped. Text inside files (`mako:files
 `git grep` over what each repository tracks without `--untracked` (which walks every folder before its first match:
 5.4 s against 76 ms on 100,000 files), reads the untracked files the index already knows itself, and stops at its
 limit; a newer search in the same folder stops the last. A host older than these calls is answered in the window by
-the same core over `listFiles`. Highlighting runs in Pierre's worker pool (`lib/highlight-pool.tsx`) with one theme,
-`lib/syntax-theme.ts`, onto the `--syntax-*` tokens; each file wears its kind's mark (`lib/file-kinds.ts`,
+the same core over `listFiles`. Highlighting runs in Pierre's worker pool (`lib/highlight-pool.tsx`; its workers end 30 s after the last view
+lets go, `lib/idle-pool.ts`, which `scripts/test-idle-pool.ts` holds to that) with one theme, `lib/syntax-theme.ts`, onto the `--syntax-*` tokens; each file wears its kind's mark (`lib/file-kinds.ts`,
 `components/ui/file-icon.tsx`), drawn in one stroke on one grid and told apart by shape, never hue.
 `scripts/test-file-index.ts` holds it to that, and `scripts/bench-file-search.ts` (CI's `file-search`) times it against
 the old way in turns in the same run on this checkout and 100,000 generated files. `node scripts/files-ui.mjs` serves the real
@@ -5355,7 +5355,7 @@ Changes › Turn reviews any turn of the open conversation, live or reopened (`c
 
 Line comments on a diff go both ways and are the host's (`git/diff-comments.ts`, `contracts/diff-comments.ts`): one file per owner under `<data root>/diff-comments`, a conversation's (`c-<id>.json`) on the host running it, so a cloud Thread's are on its machine and reached through the conversation's routing (`diffCommentConversation`), and a folder's (`f-<hash>.json`), the person's notes on a diff with no conversation on screen, which stay on that device and are refused to a gateway caller. Each keeps the line's anchor as the Changes pane always did (the repository root, the path in it, the line and side, its code and base) with who wrote it (`by`: the person, or an agent by its harness), `resolved` and replies. They're read when a window or an agent asks, never on a turn's way; a window's change (`mako:diff-comment-write`) is settled by the ids it names, and one that changed something is written whole through a temporary file and said as `diff-comments-changed`. A window reads the comments of the Session a review names, else the conversation on screen when it works in that checkout, beside the folder's, and again as that conversation's turn settles or the host says they changed (`useCommentOwner`, `loadComments`, which follows `diff-comments-changed` from its first read, so nothing of it loads before the first paint); the notes earlier builds kept in the window's storage are adopted into their folder's list once, under their ids (`adoptKept`). An agent reads and answers them with `diff_comments` on the `mako` server: `list` (open first), `add {path, line, side, body}` on a line of a file this checkout changed, its code read from the checkout or HEAD, and `resolve {id, reply?}`. The Changes and Review panes draw an agent's comment with its harness's mark, a resolved one quieter with its replies; Add to message and the review bar still take only the person's open notes, as before. `scripts/test-diff-comments.ts` (in `test:thread-worktrees`) holds the store, the routing, the adoption and the tool, and `test-review-notes.ts` that the review bar takes only the person's open notes (`noteToSend`).
 
-Changes steps through a conversation turn by turn. The turns are those that changed files in the open repository, numbered oldest first among themselves, so the scope menu, the turn's bar ("Turn 3 of 7" between Earlier and Later) and the phone's review (`web-client/review.tsx`) number a turn alike. `[` and `]` in the Review stream step, and the stream keeps the keys across the step; ⌥[ and ⌥] (`changes.earlier-turn`, `changes.later-turn`, Settings › Shortcuts) step from anywhere in the window but a field, where Option-[ types a quotation mark. From another scope, Earlier opens the last turn. The stream offers its steps through `offerTurnSteps` in `src/state/review-scope.ts` while it shows; the commands do nothing without one. The view menu's Test files folds test files (`src/lib/test-files.ts`, `isTestFile`: a test's name in its language's convention, or a folder kept for tests) out of the Files list and the Review stream alike, remembered as the `foldTestFiles` preference; one quiet line where they were counts them ("2 test files folded") with Show, and the headers still count every file. `scripts/test-test-files.ts` holds the rule; `npm run test:changes-steps-ui` drives both on `scripts/changes-steps.html` and, with `--shots <dir>`, draws them light and dark.
+Changes steps through a conversation turn by turn. The turns are those that changed files in the open repository, numbered oldest first among themselves, so the scope menu, the turn's bar ("Turn 3 of 7" between Earlier and Later) and the phone's review (`web-client/review.tsx`) number a turn alike. `[` and `]` in the Review stream step, and the stream keeps the keys across the step; ⌥[ and ⌥] (`changes.earlier-turn`, `changes.later-turn`, Settings › Shortcuts) step from anywhere in the window but a field, where Option-[ types a quotation mark. From another scope, Earlier opens the last turn. The stream offers its steps through `offerTurnSteps` in `src/state/review-scope.ts` while it shows; the commands do nothing without one. The view menu's Test files folds test files (`src/lib/test-files.ts`, `isTestFile`: a test's name in its language's convention, or a folder kept for tests) out of the Files list and the Review stream alike, remembered as the `foldTestFiles` preference; one quiet line where they were counts them ("2 test files folded") with Show, and the headers still count every file. `scripts/test-test-files.ts` holds the rule; `scripts/test-review-turns.ts` holds the numbering, the steps stopping at either end and the folding over a seven-turn conversation (`src/state/review-turns.ts`, which the stream numbers and steps with).
 
 In a laptop's browser the web app is the desktop app, drawn by the desktop's own pieces (`src/web-client/desk.tsx`): the title strip (`TitleStrip`, without the traffic lights), the rail (`AgentThreads`), the Session tabs (`SessionTabList` in `WorkbenchStrip`), the transcript, the composer and the palette. The rail lists the account's Sessions as a Mac's window lists another device's (`listedSummary`, `desk-listing.ts`), so a Thread's Sessions fold into one row and file under their project; what it and the tabs open goes to the Session's address (`state/window-routes.ts`), and a window that routes offers its own Thread menu and nothing that needs a host of its own. What a Mac's rail shows of a row besides its state travels on the account's list from link version 12 (`ListedRail`: the project it's filed under and what that project has checked out, its Thread worktree's branch, the agents it ran in before, the background work its ended turn waits on), read by the Mac from what it holds (`ownedSessions`, `CheckoutHeadService.known`), and a window draws it with the same components as its own rows: the branch beside the project, the earlier agent's mark, the hourglass. Projects are in the same order on both: by when the person last sent a message there, from any device, as each Session's owner says it (`promptedAt`, link version 14). `?mock&app=busy` and `scripts/web-desk.html` draw the same busy Thread on both for side-by-side checks; `node scripts/test-web-desk-ui.mjs` holds the desk to the window's width and the rail to the desktop's.
 
@@ -5951,7 +5951,7 @@ restore is a change of its own: a skill's folder moves into the backups and
 the copy is copied back (and stays listed), a file goes through the one
 writer every edit of Mako's goes through, checked against what it holds now.
 Only an id the list named is restored. `scripts/test-backup-history.ts` and
-`test:history-ui` (the mock desk, light and dark) cover it.
+`scripts/test-history-words.ts` (each row's kind, place under `~` and time) cover it.
 
 Context reaches an agent in one format, `src/lib/context/`. A chip in a
 draft is either typed text a catalog resolves (`@path`, `@thread:…`,
@@ -7088,7 +7088,7 @@ conversation" with its reason and Retry loading, one notice however often
 it is pressed. A reconnect reads either again.
 Before this, every Enter on a cached conversation stacked "Wait for this
 conversation to load" while a slow host read it. `test-thread-opening.ts`
-and `test-opening-send-ui.mjs` cover it.
+and `test-opening-send.tsx` cover it.
 
 What a session ran under is remembered per user, not per host.
 `packages/host/src/threads/session-memory.ts` keeps `~/.mako/session-memory.sqlite`, keyed by

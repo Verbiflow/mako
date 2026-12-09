@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
-import type { CarriedFilesView, CarriedFileView } from "@mako/host/contracts/cloud-carried-files"
+import type { CarriedFilesView } from "@mako/host/contracts/cloud-carried-files"
 import type { ProjectAppSetup, RecipeProofSummary, RecipeVersionView, RecipeView } from "@mako/host/contracts/project-app"
 import { environmentRepairPrompt } from "@mako/host/contracts/thread-environments"
 import { Action, Blank, Chip, Eyebrow, ListCard, ListCardRow, MendLine } from "@/components/ui/kit"
@@ -8,6 +8,7 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { Skeleton } from "@/components/ui/skeleton"
 import { changeWithAgent } from "@/state/recipe-change"
 import { cn } from "@/lib/utils"
+import { ago, carriedFileState, carriedOffWords, listed } from "@/lib/carried-files-words"
 import { decideCarriedFiles, keepCarriedFile, readCarriedFiles, useCarriedFiles } from "@/state/carried-files"
 import { useCloudAccount } from "@/state/cloud-account"
 import { PROJECT_APP_PART } from "@/state/project-settings"
@@ -243,8 +244,8 @@ function Recipe({ state, root }: { state: ReadyRecipe; root: string }) {
           {recipe.prepare.map((step) => (
             <Line key={step.command} name={<Command className="text-foreground">{step.command}</Command>}>
               {step.link
-                ? `A new Thread’s ${list(step.outputs.map(atAnyDepth))} link to the main folder’s, so it starts without running this while ${list(step.inputs)} ${step.inputs.length === 1 ? "is" : "are"} the same there. Before anything installs in a Thread, it gets its own copy.`
-                : <>Runs once in each Thread’s checkout, and again after a change to {list(step.inputs, "or")}.{step.outputs.length ? ` A new Thread starts with ${list(step.outputs.map(atAnyDepth))} cloned from the main folder while ${list(step.inputs)} ${step.inputs.length === 1 ? "is" : "are"} the same there.` : ""}</>}
+                ? `A new Thread’s ${listed(step.outputs.map(atAnyDepth))} link to the main folder’s, so it starts without running this while ${listed(step.inputs)} ${step.inputs.length === 1 ? "is" : "are"} the same there. Before anything installs in a Thread, it gets its own copy.`
+                : <>Runs once in each Thread’s checkout, and again after a change to {listed(step.inputs, "or")}.{step.outputs.length ? ` A new Thread starts with ${listed(step.outputs.map(atAnyDepth))} cloned from the main folder while ${listed(step.inputs)} ${step.inputs.length === 1 ? "is" : "are"} the same there.` : ""}</>}
             </Line>
           ))}
         </Part>
@@ -343,7 +344,7 @@ function Carried({ carry }: { carry: RecipeView["carry"] }) {
       ) : null}
       {credentials.length ? (
         <Line name="Credentials" muted>
-          {list(credentials)} {credentials.length === 1 ? "holds" : "hold"} credentials. Mako brings {credentials.length === 1 ? "it" : "them"} into each Thread as {credentials.length === 1 ? "it is" : "they are"}, and agents are told never to open {credentials.length === 1 ? "it" : "them"}.
+          {listed(credentials)} {credentials.length === 1 ? "holds" : "hold"} credentials. Mako brings {credentials.length === 1 ? "it" : "them"} into each Thread as {credentials.length === 1 ? "it is" : "they are"}, and agents are told never to open {credentials.length === 1 ? "it" : "them"}.
         </Line>
       ) : null}
     </Part>
@@ -387,19 +388,15 @@ function InTheCloud({ root }: { root: string }) {
 }
 
 function CloudOff({ view, busy }: { view: CarriedFilesView; busy: string | undefined }) {
-  const paths = view.files.map((file) => file.path)
+  const words = carriedOffWords(view)
   return (
     <ListCardRow>
       <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
-          <p className="text-ui font-medium text-foreground">{view.decision === "declined" ? localWords("Kept on this Mac") : "Not copied yet"}</p>
-          <p className="mt-1 text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-            {paths.length
-              ? <>Git leaves out {list(paths)}, so a Thread moved to the cloud starts without {paths.length === 1 ? "it" : "them"}. Mako can keep an encrypted copy in your account and give {paths.length === 1 ? "it" : "them"} to each cloud Thread of this project as it starts. Agents never see the values.</>
-              : "The main folder has none of the files the recipe carries yet."}
-          </p>
+          <p className="text-ui font-medium text-foreground">{words.title}</p>
+          <p className="mt-1 text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{words.detail}</p>
         </div>
-        {paths.length ? (
+        {view.files.length ? (
           <Action tone="tonal" data-carried-files-action="copy" disabled={busy !== undefined} onClick={() => void decideCarriedFiles(view.project, true)}>
             {busy === "copying" ? "Copying…" : "Copy to Mako Cloud"}
           </Action>
@@ -418,7 +415,7 @@ function CloudOn({ view, busy }: { view: CarriedFilesView; busy: string | undefi
           <ListCardRow key={file.path} className="py-2.5 first:pt-3 last:pb-3">
             <div className="flex items-center gap-3" data-carried-file={file.path}>
               <span className="min-w-0 flex-1"><FileName>{file.path}</FileName></span>
-              <span className="shrink-0 text-label text-faint tabular-nums">{cloudState(file)}</span>
+              <span className="shrink-0 text-label text-faint tabular-nums">{carriedFileState(file)}</span>
               <Action size="xs" className="shrink-0 text-muted-foreground" data-carried-file-action={file.kept ? "copy" : "remove"} disabled={busy !== undefined} onClick={() => void keepCarriedFile(view.project, file.path, !file.kept)}>
                 {keeping ? "…" : file.kept ? "Copy again" : "Remove"}
               </Action>
@@ -438,13 +435,6 @@ function CloudOn({ view, busy }: { view: CarriedFilesView; busy: string | undefi
       </ListCardRow>
     </>
   )
-}
-
-function cloudState(file: CarriedFileView): string {
-  if (file.kept) return localWords("Kept on this Mac")
-  if (!file.cloud) return "Goes with the next move"
-  if (!file.cloud.current) return "Changed here · goes with the next move"
-  return `In the cloud · ${ago(Date.parse(file.cloud.savedAt))}`
 }
 
 function Files({ entries }: { entries: RecipeView["carry"] }) {
@@ -533,16 +523,3 @@ function atAnyDepth(pattern: string): string {
   return pattern.replace(/^\*\*\//, "")
 }
 
-function list(entries: string[], joiner = "and"): string {
-  if (entries.length <= 1) return entries.join("")
-  return `${entries.slice(0, -1).join(", ")} ${joiner} ${entries.at(-1)}`
-}
-
-function ago(at: number): string {
-  const minutes = Math.round((Date.now() - at) / 60_000)
-  if (minutes < 1) return "just now"
-  if (minutes < 60) return `${minutes} min ago`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${plural(hours, "hour")} ago`
-  return `${plural(Math.round(hours / 24), "day")} ago`
-}

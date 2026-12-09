@@ -3,17 +3,19 @@
 // flex or block element) breaks the line in two, and in a row of fixed
 // height the second line draws over the row below. Static render through
 // the production row and the desk's own views, for every harness's sample
-// calls, settled and running; `scripts/test-tool-rows-ui.mjs` holds the
-// drawn rows apart in a window.
+// calls, settled and running. Then the fixture turn of every tool of Mako's
+// own server and the row facts (`tool-words-fixture.ts`), row by row.
 import assert from "node:assert/strict"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Entry } from "@mako/sessions/entries"
 import { installBuiltins } from "../src/desk/builtins"
 import { ToolRow } from "../src/components/transcript/tool-row"
-import { TranscriptSourceContext, TurnRunningContext } from "../src/components/transcript/source-context"
+import { HarnessContext, TranscriptSourceContext, TurnRunningContext } from "../src/components/transcript/source-context"
 import { entriesToMessages } from "../src/lib/entry-messages"
-import { pairTools } from "../src/lib/tools"
+import { pairTools, summarizeToolWork } from "../src/lib/tools"
 import { HARNESS_TOOL_SAMPLES } from "../src/dev/harness-tool-samples"
+import { wordsBlocks } from "../src/dev/tool-words-fixture"
+import { workHeadline } from "../src/lib/work-headline"
 
 // The desk preloads its lazy panels when idle; a static render has no idle time.
 Reflect.set(globalThis, "window", { requestIdleCallback: () => 0, cancelIdleCallback: () => undefined })
@@ -79,3 +81,36 @@ for (const [index, sample] of HARNESS_TOOL_SAMPLES.entries()) {
 }
 assert.ok(checked > 100, `only ${checked} rows were checked`)
 console.log(`Tool row words: ${checked} rows, settled and running, each one line of inline words`)
+
+// The fixture's turn of every tool of Mako's own server and the row facts (`tool-words-fixture.ts`), as its rows draw
+// it: each says what the call did, in Mako's words, with a failed command's exit, a read's range and an edit's size,
+// none naming the `mako` server; the call still running says what it's doing; and the turn's summary counts the
+// command that stayed failed (npm test) and the step (the api's start), not the lint a retry fixed.
+{
+  const turn = wordsBlocks("words-turn")
+  const messages = entriesToMessages(turn, { kind: "live", running: true, provider: "cursor" }).messages
+  const calls = messages.flatMap((message) => pairTools(message.blocks))
+  assert.equal(calls.length, turn.filter((block) => block.type === "tool").length, "every call of the turn is a row")
+  // The row's whole line, as a reader reads it: its words, then what is still true at its end (a failure, its exit).
+  const said = calls.map((call) =>
+    (
+      renderToStaticMarkup(
+        <TranscriptSourceContext value={{ threadPath: "/fixture/thread" }}>
+          <HarnessContext value="cursor">
+            <TurnRunningContext value>
+              <ToolRow call={call} />
+            </TurnRunningContext>
+          </HarnessContext>
+        </TranscriptSourceContext>
+      )
+    ).replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim()
+  )
+  for (const expected of ["Started fin:own-words on Codex", "Answered fin:own-words: Squash it", "Messaged apex:Release notes", "Opened PR #374", "Start the app (api) failed", "Showed rows-after.png", "npm test failed · exit 2", "tool-row.tsx …/src/components/transcript :120–180", "+3 −2", "Edit 3 files +4 −2", "Starting fin:verify on"])
+    assert.ok(said.some((row) => row.includes(expected)), `no row says "${expected}": ${JSON.stringify(said)}`)
+  assert.deepEqual(said.filter((row) => /\bmako$/.test(row)), [], "no Mako tool's row names its server")
+  // Failed and still failed: npm test and the app's api start. The lint a retry fixed isn't among them.
+  const work = summarizeToolWork(calls, "cursor")
+  assert.deepEqual([work.failed, work.failedCommands], [2, 1], "the command that stayed failed and the failed step count; the lint a retry fixed doesn't")
+  assert.equal(workHeadline(work).failed, "a command and another step failed", "and the summary's line says so first")
+}
+console.log("Tool row words: the fixture's Mako tools and row facts each say what happened, none names the mako server, and the summary counts what stayed failed")

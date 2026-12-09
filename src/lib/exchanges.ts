@@ -198,6 +198,15 @@ export function isInterruptedNote(message: ChatMessage): boolean {
 }
 
 /**
+ * Whether the provider's own marker says the turn stopped, where nothing went on after it: the footer then says Stopped,
+ * and the marker isn't drawn again (`notesBesideStop`).
+ */
+export function exchangeInterrupted(exchange: Pick<Exchange, "response" | "system">): boolean {
+  const from = continuedFrom(exchange)
+  return exchange.system.some((note) => note.after >= from && isInterruptedNote(note.message))
+}
+
+/**
  * The notes a turn shows once its footer says it stopped. The provider's own
  * marker at either edge of the answer repeats the footer; one between parts
  * of the answer marks where it was cut (a steer) and stays.

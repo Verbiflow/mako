@@ -188,4 +188,68 @@ lands(third)
 assert.deepEqual(JSON.parse(windowStorage.getItem("mako:chat-panes") ?? "null"), { focused: { thread, tab: third } }, "and goes on being saved")
 assert.equal(viewerStore.get().panes.length, 1, "the pane it named never opens")
 waiting()
-console.log("session panes: drag out, focus, caret, catch-up, rail click, swap, close, lone session, sidebar drag, reload, a pane that never comes back")
+
+// No pane is ever left blank. A split whose second pane holds a document that's gone, or nothing, closes that pane,
+// however it was written (a restore, a race): the chat fills the workbench.
+const { renderToStaticMarkup } = await import("react-dom/server")
+const { PaneNotice } = await import("../src/components/stage/pane-notice")
+const { TranscriptPaneContext } = await import("../src/state/conversation-scope")
+const { layoutOffSaying, layoutOffWhy } = await import("../src/components/stage/stage-layout-watch")
+const watched = watchSessionPanes()
+const blank: { what: string; pane: { id: string; tabIds: string[]; activeId?: string } }[] = [
+  { what: "a gone document", pane: { id: "pane-stale", tabIds: ["viewer-gone"], activeId: "viewer-gone" } },
+  { what: "nothing", pane: { id: "pane-empty", tabIds: [] } },
+]
+for (const { what, pane } of blank) {
+  viewerStore.set({ panes: [...viewerStore.get().panes, pane], split: "down" })
+  assert.equal(viewerStore.get().panes.length, 1, `a second pane holding ${what} closes`)
+}
+
+// A chat pane beside the focused one whose Session is gone from its listed Thread (closed, archived or moved) closes.
+assert.notEqual(viewer.openAgentPane("down", { thread, tab: randomUUID() }), null)
+assert.equal(viewerStore.get().panes.length, 1, "a chat pane whose Session left its Thread closes")
+
+// One whose Thread this window doesn't list (a Fin's, or one not read yet) proves nothing: it stays, says so with
+// Close, and Close closes it.
+const unlisted = viewer.openAgentPane("down", { thread: "unlisted-thread", tab: "unlisted-tab" })
+assert.ok(unlisted)
+assert.equal(viewerStore.get().panes.length, 2, "a pane whose Thread isn't listed stays")
+const notice = renderToStaticMarkup(<TranscriptPaneContext value={unlisted}><PaneNotice scope={{ kind: "missing" }} /></TranscriptPaneContext>)
+assert.match(notice, /data-pane-notice="missing"/)
+assert.match(notice, /This session isn&#x27;t in its thread any more\./, "it says so")
+assert.match(notice, /<button[^>]*>Close pane<\/button>/, "and offers Close")
+closeWorkbenchPane(unlisted)
+assert.equal(viewerStore.get().panes.length, 1, "Close closes it")
+watched()
+
+// A reload whose saved second pane names a Session gone from its listed Thread comes back as one pane, at once.
+windowStorage.setItem("mako:chat-panes", JSON.stringify({ resting: { split: "down", first: false, session: { thread, tab: randomUUID() } } }))
+const reloaded = watchSessionPanes()
+lands(second)
+assert.equal(viewerStore.get().panes.length, 1, "a reload naming a gone Session comes back as one pane")
+assert.deepEqual(JSON.parse(windowStorage.getItem("mako:chat-panes") ?? "null"), { focused: { thread, tab: second } }, "known gone, it isn't waited for")
+reloaded()
+
+// The desk says when its stage stays laid out wrong (`stage-layout-watch.ts`): why, from what it measured; once it has
+// stayed off for its wait; and not again while nothing changes. A right layout is never said.
+assert.deepEqual(layoutOffWhy({ reach: 800, span: 800 }, [{ composerGap: 0, empty: false }]), [], "a chat filling its stage, its composer at the bottom")
+assert.deepEqual(layoutOffWhy({ reach: 800, span: 800 }, [{ composerGap: 48, empty: false }]), [], "within the composer's slack")
+assert.deepEqual(layoutOffWhy({ reach: 800, span: 800 }, [{ composerGap: 500, empty: false }]), ["a composer sits 500px above its pane's bottom"], "a squeezed chat: its composer above its pane's bottom")
+assert.deepEqual(layoutOffWhy({ reach: 776, span: 800 }, [{ empty: false }]), [], "within the fill's slack")
+assert.deepEqual(layoutOffWhy({ reach: 400, span: 800 }, [{ empty: false }, { empty: true }]), ["panes don't fill the workbench", "a pane shows nothing"])
+assert.deepEqual(layoutOffWhy(undefined, []), [], "no pane, nothing to fill")
+const paneReading = (height: number, composerGap: number) => ({ id: "primary", width: 900, height, tabs: 1, shows: "chat" as const, transcript: true, composer: true, composerGap, empty: false })
+const reading = (height: number, composerGap: number, width = 1352) => {
+  const panes = [paneReading(height, composerGap)]
+  return { window: { width, height: 847 }, panes, why: layoutOffWhy({ reach: height, span: 800 }, panes) }
+}
+const saying = layoutOffSaying(3_000)
+assert.deepEqual(saying(reading(800, 0), 0), { say: false }, "right: nothing was off, and nothing is said")
+assert.deepEqual(saying(reading(800, 500), 1_000), { say: false, againIn: 3_000 }, "off: read again once it has stayed off for the wait")
+assert.deepEqual(saying(reading(800, 500), 4_000), { say: true }, "still off: said")
+assert.deepEqual(saying(reading(800, 500), 9_000), { say: false }, "and not again while nothing changes")
+assert.deepEqual(saying(reading(800, 500, 1200), 9_500), { say: true }, "the window resized and still off: said again")
+assert.deepEqual(saying(reading(800, 0), 10_000), { say: false }, "right again")
+assert.deepEqual(saying(reading(800, 500), 10_500), { say: false, againIn: 3_000 }, "off again: the wait starts over")
+assert.deepEqual(saying(undefined, 11_000), { say: false }, "no workbench: nothing to say")
+console.log("session panes: drag out, focus, caret, catch-up, rail click, swap, close, lone session, sidebar drag, reload, a pane that never comes back, no pane left blank, an unlisted Session's notice, a layout off said once")

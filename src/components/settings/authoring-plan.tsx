@@ -1,6 +1,6 @@
 import { Action, Chip } from "@/components/ui/kit"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { AUTHORING_SCOPES } from "@/lib/authoring-scopes"
+import { AUTHORING_SCOPES, trustLabel } from "@/lib/authoring-scopes"
 import { homeRelative } from "@/lib/skill-matrix"
 import { cn } from "@/lib/utils"
 import type { AuthoringDiffLine, AuthoringPlan } from "@/lib/types"
@@ -51,8 +51,7 @@ export function DiffLines({ lines, same }: { lines: readonly AuthoringDiffLine[]
 }
 
 export function TrustChip({ state, detail }: { state: string; detail: string }) {
-  const label = { trusted: "Trusted", untrusted: "Not trusted", modified: "Changed since trusted", managed: "Managed", unasked: "Runs without asking" }[state] ?? state
-  return <Hint label={label} detail={detail} tone={state === "untrusted" || state === "modified" ? "caution" : "neutral"} />
+  return <Hint label={trustLabel(state)} detail={detail} tone={state === "untrusted" || state === "modified" ? "caution" : "neutral"} />
 }
 
 export function Hint({ label, detail, tone = "neutral" }: { label: string; detail: string; tone?: "neutral" | "caution" }) {

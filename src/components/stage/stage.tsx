@@ -1,11 +1,11 @@
-import { memo, useCallback, useContext, useEffect, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useRef, useState } from "react"
 import { Composer } from "@/components/composer/composer"
 import { Transcript } from "@/components/transcript/transcript"
 import { ThreadViewer } from "@/components/viewer/thread-viewer"
 import { AcpPanel } from "@/components/viewer/acp-panel"
 import { FileViewer, type AgentSurfaceProps } from "@/components/viewer/file-viewer"
-import { ConversationScopeContext, TranscriptPaneContext, useConversationScope, type ConversationScope } from "@/state/conversation-scope"
-import { closeWorkbenchPane, usePaneScope } from "@/state/session-panes"
+import { ConversationScopeContext, TranscriptPaneContext, useConversationScope } from "@/state/conversation-scope"
+import { usePaneScope } from "@/state/session-panes"
 import { PaneComposer } from "@/components/composer/pane-composer"
 import { SearchView } from "@/components/search/search-view"
 import { InboxView } from "@/components/inbox/inbox-view"
@@ -44,6 +44,7 @@ import { confirmContinue } from "@/components/composer/continue-notice"
 import { useCloudContinues } from "@/state/cloud-continues"
 import { useSession } from "@/state/session"
 import { Action, Blank } from "@/components/ui/kit"
+import { PaneNotice } from "@/components/stage/pane-notice"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { ChildBreadcrumb } from "@/components/stage/child-view"
 import { SideRail } from "@/components/stage/side-rail"
@@ -338,25 +339,6 @@ const AgentSurface = memo(function AgentSurface({ session, composer, paneId }: A
     </main>
   )
 })
-
-/** A chat without focus whose Session has no transcript to stream. */
-function PaneNotice({ scope }: { scope: Extract<ConversationScope, { kind: "draft" | "missing" }> }) {
-  const paneId = useContext(TranscriptPaneContext)
-  return (
-    <div data-pane-notice={scope.kind} className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-ui text-faint">
-      <p>
-        {scope.kind === "draft"
-          ? `New session${scope.title ? ` in “${scope.title}”` : ""}, not sent yet. Click to write it here.`
-          : "This session isn't in its thread any more. Close the pane or open another tab."}
-      </p>
-      {scope.kind === "missing" && paneId ? (
-        <Action tone="tonal" size="md" onClick={() => closeWorkbenchPane(paneId)}>
-          Close pane
-        </Action>
-      ) : null}
-    </div>
-  )
-}
 
 const CompanionBody = memo(function CompanionBody({
   render: Render,
