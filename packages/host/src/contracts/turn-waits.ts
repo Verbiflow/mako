@@ -13,6 +13,8 @@ import { SHIVER_WORD } from "./agents.js"
 export const WAIT_HORIZON_MAX_S = 7 * 24 * 60 * 60
 /** The most things one wait names. */
 export const WAIT_ITEMS_MAX = 16
+/** The most characters of a wait's description the person reads; a longer one is cut to it (`TurnWaits.arm`). */
+export const WAIT_DESCRIPTION_MAX = 120
 /** How late a wait's time may fire and still read as on time; past it the note says the host was asleep or off. */
 export const WAIT_LATE_MS = 60_000
 /**
@@ -86,7 +88,7 @@ export const TurnWaitSchema = z.lazy(() => z.object({
   thread: z.string().min(1).max(200),
   conversation: z.string().min(1).max(200),
   /** A few words the person reads while it waits: "Waiting for CI on #412". */
-  description: z.string().min(1).max(120),
+  description: z.string().min(1).max(WAIT_DESCRIPTION_MAX),
   items: z.array(TurnWaitItemSchema).max(WAIT_ITEMS_MAX),
   returnWhen: z.enum(["any", "all"]),
   /** When its time is up, epoch ms: the wait's whole point when it names nothing, its longest otherwise. */

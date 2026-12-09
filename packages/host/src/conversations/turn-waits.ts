@@ -5,6 +5,7 @@ import {
   turnWaitMet,
   turnWaitNote,
   WAIT_HORIZON_MAX_S,
+  WAIT_DESCRIPTION_MAX,
   WAIT_ITEMS_MAX,
   WAIT_LATE_MS,
   type TurnWait,
@@ -93,7 +94,10 @@ export class TurnWaits {
     if (!store) return { refused: "invalid", why: "Mako's Thread store isn't open, so nothing can wait." }
     const now = this.deps.now()
     const items = [...(input.items ?? [])]
-    const description = input.description.trim()
+    // Words the person reads while it waits: a long one is cut to fit, not refused. Refused, an agent's raw schema error
+    // came back and the wait was asked again (2026-12-07).
+    const said = input.description.trim()
+    const description = said.length > WAIT_DESCRIPTION_MAX ? `${said.slice(0, WAIT_DESCRIPTION_MAX - 1).trimEnd()}…` : said
     if (!description) return { refused: "invalid", why: "Say in a few words what the wait is for, such as \"Waiting for CI on #412\"." }
     if (items.length > WAIT_ITEMS_MAX) return { refused: "invalid", why: `A wait names at most ${WAIT_ITEMS_MAX} things.` }
     if (input.seconds !== undefined && input.at !== undefined) return { refused: "invalid", why: "Pass seconds or at, not both." }

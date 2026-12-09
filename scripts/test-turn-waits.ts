@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ThreadStore } from "../packages/host/src/threads/store.ts"
 import { TurnWaits, type TurnWaitsDeps } from "../packages/host/src/conversations/turn-waits.ts"
-import { turnWaitLine, WAIT_HORIZON_MAX_S, type TurnWait, type TurnWaitItem } from "../packages/host/src/contracts/turn-waits.ts"
+import { turnWaitLine, WAIT_DESCRIPTION_MAX, WAIT_HORIZON_MAX_S, type TurnWait, type TurnWaitItem } from "../packages/host/src/contracts/turn-waits.ts"
 
 /*
  * A turn's wait (`conversations/turn-waits.ts`) on a real Thread store and a fake clock: armed, met item by item,
@@ -114,6 +114,10 @@ await withStore("arming refuses what can never end, and past seven days", async 
   assert.ok("alreadyDone" in done, "met as it arms: nothing armed")
   assert.equal(store.armedTurnWaits().length, 0)
   assert.ok("wait" in waits.arm({ ...base, seconds: WAIT_HORIZON_MAX_S }), "exactly seven days is allowed")
+  // Words past what the person reads are cut to fit, not refused: refused, an agent got the schema's raw error.
+  const long = armed(waits.arm({ ...base, clientKey: "long", seconds: 60, description: `Wait for ${"the four fixes and the audit, ".repeat(6)}to finish` }))
+  assert.equal(long.description.length, WAIT_DESCRIPTION_MAX)
+  assert.ok(long.description.startsWith("Wait for the four fixes") && long.description.endsWith("…"), long.description)
   store.close()
 })
 
