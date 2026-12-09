@@ -41,6 +41,8 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  *   session-picker-ui, orch-ui, image-markup-ui), stay on the Mac.
  * - `MAIN`: on main alone, on a Mac. In the four weeks to 2026-12-04 it failed no pull request, or one, while it took
  *   20 s or more; main still runs it after every merge.
+ * - `MOVES`: on a Mac for a pull request that moves a Thread or names its place (`ci-changes.mjs`'s `moves`), in a job of
+ *   its own (`--moves`), and on main.
  * - `NIGHTLY` (below): once a night on main's newest commit (`nightly-suites.yml`), on a Mac, and on no push.
  * - `QUARANTINED`: on main alone, failing there more than on pull requests: a flake to fix, named with its record,
  *   never skipped silently. Each is tracked until it's fixed and moved back.
@@ -52,16 +54,19 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * A suite chained of several scripts (`a && b`) is taken apart, its parts sharing its seconds until measured, so one
  * long chain spreads over shards and fails part by part.
  *
- *   node scripts/ci-suites.mjs [--linux] [--pr | --nightly] <shard> <shards>    what CI runs, shards counted from 1
- *   node scripts/ci-suites.mjs [--linux] [--pr | --nightly] --plan <shards> [--commands]   each shard's parts and estimated seconds
+ *   node scripts/ci-suites.mjs [--linux] [--pr [--moves] | --nightly] <shard> <shards>    what CI runs, shards counted from 1
+ *   node scripts/ci-suites.mjs [--linux] [--pr [--moves] | --nightly] --plan <shards> [--commands]   each shard's parts and estimated seconds
  *   node scripts/ci-suites.mjs [--linux] --learn < logs    CI jobs' logs in, the times file out with each part's median
  *       on that runner (Mac's, or Linux's with --linux), from every "passed|FAILED: <part> in <n> s" line read
  */
 const MAC = "mac"
 const LINUX = "linux"
 const MAIN = "main"
+const MOVES = "moves"
 const QUARANTINED = "quarantined"
 const SUITES = [
+  // Main alone until 2026-12-08, where it caught two changes that broke a move: now on the pull requests that reach one.
+  [150, "test:moves-ui", MOVES],
   // Caught a change on two or more pull requests that the gate passed.
   [211, "test:limit-notice-ui", MAC],
   [195, "test:follow-ui", MAC],
@@ -182,7 +187,6 @@ const SUITES = [
   // Settings › Fins' cloud spend a day (2026-12-07): a short check, by its time on this Mac.
   [15, "test:cloud-spend-ui", LINUX],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
-  [150, "test:moves-ui", MAIN],
   [41, "test:placed-fin-ui", MAIN],
   [40, "test:tool-rows-ui", MAIN],
   [39, "test:settings-rows-ui", MAIN],
@@ -227,6 +231,7 @@ const args = process.argv.slice(2)
 const linux = args.includes("--linux")
 const pr = args.includes("--pr")
 const nightly = args.includes("--nightly")
+const moves = args.includes("--moves")
 const [mode] = args.filter((arg) => !arg.startsWith("--") || arg === "--plan" || arg === "--learn")
 const numbers = args.filter((arg) => /^\d+$/.test(arg)).map(Number)
 
@@ -234,7 +239,13 @@ const numbers = args.filter((arg) => /^\d+$/.test(arg)).map(Number)
  * What this job runs: on a pull request the Mac's or Linux's share, after a merge every suite but the nightly ones on
  * the Mac, and at night those alone.
  */
-const where = ([, suite, place]) => (nightly ? NIGHTLY.has(suite) && !linux : NIGHTLY.has(suite) ? false : pr ? place === (linux ? LINUX : MAC) : !linux)
+const where = ([, suite, place]) => {
+  if (linux && !pr) return false
+  if (nightly) return NIGHTLY.has(suite)
+  if (moves) return place === MOVES
+  if (NIGHTLY.has(suite)) return false
+  return pr ? place === (linux ? LINUX : MAC) : true
+}
 const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts
 
 /** Each part of a chained suite as a Mac measured it (#1792's run), where it isn't its suite's share. */
@@ -328,7 +339,7 @@ if (mode === "--plan") {
 }
 const [shard, count] = numbers
 if (!Number.isInteger(shard) || !Number.isInteger(count) || shard < 1 || shard > count) {
-  console.error("Use: node scripts/ci-suites.mjs [--linux] [--pr | --nightly] <shard> <shards>, [--linux] [--pr | --nightly] --plan <shards>, or [--linux] --learn < logs")
+  console.error("Use: node scripts/ci-suites.mjs [--linux] [--pr [--moves] | --nightly] <shard> <shards>, [--linux] [--pr [--moves] | --nightly] --plan <shards>, or [--linux] --learn < logs")
   process.exit(2)
 }
 

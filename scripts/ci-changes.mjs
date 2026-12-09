@@ -23,6 +23,9 @@ export const UI_PACKAGES = ["client", "control", "control-runtime", "lazy", "pro
 export const JOBS = {
   // The window's suites on a Mac: whatever the renderer, the desk, the web app or the host's wire to them draws.
   ui: [/^src\//, /^electron\//, new RegExp(`^packages/(${UI_PACKAGES.join("|")})/`), /^public\//, /^mako-icons\//, /^tsconfig[\w.-]*\.json$/, /^packages\/host\/src\/(contracts|transport)\//, /^scripts\/test-[\w-]*-ui[\w-]*\./, /^scripts\/ci-suites(\.mjs|-times\.json)$/, /^scripts\/(ui-vite-server|ci-ui-warm)\.mjs$/, /^scripts\/lib\/ui-vite\.mjs$/, /^scripts\/lib\/test-/, /^index\.html$/, /^vite\./, /^tailwind/],
+  // `test:moves-ui` on a Mac: a Thread moved to the cloud and brought back, whatever moves a Thread or names its place.
+  // It caught two changes that broke a move in the audit's three weeks (2026-11-17 to 12-08), which no other check did.
+  moves: [/^(src|packages\/[\w-]+\/src)\/(?:[\w-]+\/)*(?:[\w]+-)*(?:moves?|moved|places?)(?:-[\w]+)*\.(?:ts|tsx|mjs)$/, /^scripts\/test-thread-move-ui\.mjs$/],
   // The gate's steps that pass only on a Mac (`ci-gate.mjs`'s `MAC_STEPS`): the host, its packages and their tests.
   macHost: [/^packages\//, /^electron\//, /^scripts\/(test-|lib\/|diagnose-|check-)/, /^scripts\/ci-gate\.mjs$/],
 }
