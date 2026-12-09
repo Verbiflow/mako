@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.5"
+    "version": "1.5.6"
   },
   "about": "What do the notes in notes.md say? Reasoning, text, a file read, then the answer.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-879392f0cbd8366350f7005d5a47cd557aebab681fb1c60af79cca7382902b1b/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-89d8e870b707358e68ac0bb3ad3899c51f1c51121415ef17fc9653501c2daed1/store.db",
       "known": []
     }
   ]

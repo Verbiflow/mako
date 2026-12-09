@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.5"
+    "version": "1.5.6"
   },
   "about": "Read log.md with your file read tool, once and without an offset or limit, then tell me the last line you were shown. Don't run commands. One read of a file longer than a harness shows at once, then the answer.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-d08f78484b3a2774e5751a4ade73974cc02436d6abb5c46c7316d7e16ea9a8ec/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-cdc1b241ddc62e52699dbc40c1b598fa315e20cb4d674cd9245d213ec9f509b7/store.db",
       "known": []
     }
   ]

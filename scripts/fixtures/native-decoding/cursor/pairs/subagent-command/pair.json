@@ -1,17 +1,17 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.5"
+    "version": "1.5.6"
   },
   "about": "Start one subagent to run `echo marker-9` in the shell and report what it printed. Don't run it yourself; answer with what it reports. A subagent that runs a command and reports back: a harness that asks the person for its subagents' calls forwards them on the parent's session.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-48bd833be2b23dfb6a2f73242f23d6cc7b06d003156e07a7c42417e8ba65ff07/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-adb52aba1b8b00241265db532ef1e2f29f61612f1de9a9d973d37f51d943bd8f/store.db",
       "known": [],
       "children": [
         {
-          "nativeId": "f261f102-c543-4e7b-ae06-9cb7ed7a748c",
+          "nativeId": "609ae463-436c-4fd9-b44c-e260609dc7ba",
           "state": "missing",
           "reason": "The SDK keeps no store for a subagent; its only record is the plain transcript Cursor writes under ~/.cursor/projects, which the recorder doesn't keep with the pair."
         }
