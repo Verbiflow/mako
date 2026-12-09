@@ -74,6 +74,26 @@ export const STEPS = [
   // Run on a transcript's shell blocks: which blocks get it, and the shell of the Thread's folder that takes the command.
   [2, "npm run test:shell-run"],
   [12, "npm run test:stage"],
+  // The highlight pool's workers: an abandoned render's end after the idle wait, a held view's stay, the last view's leaving ends them.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-idle-pool.ts"],
+  // Changes turn by turn: "Turn 3 of 7" among the turns that changed files here, steps stopping at either end, tests folded.
+  [2, "tsx --tsconfig tsconfig.app.json scripts/test-review-turns.ts"],
+  // A project's carried files in Settings and a Thread's first move: what goes, where each stands, the question asked once.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-carried-files-words.ts"],
+  // Every event case on the transcript fixture page, drawn without a window: no boilerplate, a continued turn reads as
+  // one, a time wherever a prompt would stand, and each line with more to read opens onto it without the provider's sentence.
+  [2, "esbuild scripts/test-event-cases.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --splitting --outdir=node_modules/.tmp/event-cases --out-extension:.js=.mjs --log-level=warning && node --max-old-space-size=256 node_modules/.tmp/event-cases/test-event-cases.mjs"],
+  // Sending while a conversation opens: the send button's words, Enter quiet while it loads, one failed-read notice with
+  // Retry, a failed refresh keeping its send, a window-routed send waiting for the read.
+  [2, "esbuild scripts/test-opening-send.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --log-level=warning --outfile=node_modules/.tmp/test-opening-send.mjs && node node_modules/.tmp/test-opening-send.mjs"],
+  // A reload, a raw one included, comes back on the conversation the window showed; New stays New.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-reload-selection.ts"],
+  // Settings › History's rows: what each is, where it goes back to under ~, and when.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-history-words.ts"],
+  // What `show` showed under one name: each card's version, and the earlier ones' link to the newest.
+  [2, "esbuild scripts/test-shown-versions.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --splitting --outdir=node_modules/.tmp/shown-versions --out-extension:.js=.mjs --log-level=warning && node --max-old-space-size=256 node_modules/.tmp/shown-versions/test-shown-versions.mjs"],
+  // A sent text file and picture draw once each in the person's bubble: the file as its chip, the picture as chip and picture.
+  [2, "esbuild scripts/test-sent-attachments.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --splitting --outdir=node_modules/.tmp/sent-attachments --out-extension:.js=.mjs --log-level=warning && node --max-old-space-size=256 node_modules/.tmp/sent-attachments/test-sent-attachments.mjs"],
   [0, "npm run test:fin-words"],
   // An Apex under a 30-Fin storm and a Fin's backlog, each held to its targets; timed, so it runs alone (`ALONE`).
   [65, "npm run test:comms-storm"],

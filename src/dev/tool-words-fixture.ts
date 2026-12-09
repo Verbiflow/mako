@@ -1,4 +1,4 @@
-// Explicit isolated fixture data for `tool-rows-check.tsx?rows=words`; never imported by the application entry point.
+// Explicit isolated fixture data for `test-tool-row-words.tsx` and `test-tool-words.ts`; never imported by the application entry point.
 import type { ToolArguments } from "@mako/sessions/tool-identity"
 import type { LiveSnapshot } from "@/lib/types"
 

@@ -65,7 +65,7 @@ import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
 import { z } from "zod"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
-import { mcpServerFailedEvent, turnFailedEvent } from "@mako/sessions/events"
+import { turnFailedEvent } from "@mako/sessions/events"
 import type { RecordRef } from "@mako/sessions/entries"
 import { restoreGate } from "@mako/sessions/record-writers"
 import type { RestorePlan } from "@mako/host/contracts/restore-plan"
@@ -1177,6 +1177,8 @@ export function installMockBridge() {
     acpSessions.set(id, session)
     emit({ type: "live-batch", batch: { id, revision: next.revision, updates, session, requests } })
   }
+  /** `?app=rewind`: a changed turn's rewind shows whose each file is; `&checkpoint=refused`, why there is none. */
+  const rewindScene = scene !== "rewind" ? undefined : "location" in window && new URLSearchParams(window.location.search).get("checkpoint") === "refused" ? "refused" : "shared"
   /**
    * `?app=streams`: each streamed update names the stream line it came
    * from, and a turn's record lands when the next prompt is sent, merged
@@ -1184,20 +1186,7 @@ export function installMockBridge() {
    * frames, then the live turn. The fixture's native lines are the values
    * themselves, as `threadOriginal`'s are.
    */
-  /**
-   * `?app=fork-opening`: the streams scene, where each session's harness
-   * reports MCP servers that failed as the session opens, before its first
-   * prompt, and a fork goes on from its parent's record as the host's does:
-   * the parent's turns are its history, and its own session's opening is
-   * drawn under its first prompt.
-   */
-  const forkOpeningScene = scene === "fork-opening"
-  /** `?app=rewind`: a changed turn's rewind shows whose each file is; `&checkpoint=refused`, why there is none. */
-  const rewindScene = scene !== "rewind" ? undefined : "location" in window && new URLSearchParams(window.location.search).get("checkpoint") === "refused" ? "refused" : "shared"
-  const streamsScene = scene === "streams" || forkOpeningScene
-  const openingNotices = (snapshot: LiveSnapshot): LiveUpdate[] =>
-    !forkOpeningScene || snapshot.requests.length ? [] : (snapshot.control?.ancestry?.kind === "fork" ? ["paper", "wisprflow"] : ["paper"])
-      .map((server): LiveUpdate => ({ kind: "event", ...mcpServerFailedEvent(server, "could not connect") }))
+  const streamsScene = scene === "streams"
   /** The views snapshots were presented with, by token: each fixed as it was read, as the host's are. */
   const views = new Map<string, LiveSnapshot>()
   /** A snapshot as the host presents it, with the view its entries are read from. */
@@ -3121,7 +3110,6 @@ export function installMockBridge() {
       if (!parent) throw new Error("Missing mock source")
       const fork: LiveSnapshot = {
         ...parent,
-        ...forkOpeningScene && { blocks: [], base: landRecord(id, parent).base, baseCoveredBlocks: undefined, baseLiveStart: undefined },
         session: {
           ...parent.session,
           id: input.id,
@@ -3577,7 +3565,7 @@ export function installMockBridge() {
       const reply = mockReply({ ...snapshot.session, settings }, request, settings)
       if (reply.changed) request.snapshots = mockTurnSnapshots(GIT.root ?? snapshot.session.cwd, rewindScene)
       const { permission } = reply
-      const updates = framed(id, snapshot.session.harness, [...openingNotices(snapshot), ...reply.updates])
+      const updates = framed(id, snapshot.session.harness, reply.updates)
       if (streamsScene && snapshot.blocks.length) {
         // The record lands in a batch of its own, and the window reads a new view for it, before the reply streams.
         const landed = { ...snapshot, ...landRecord(id, snapshot), revision: snapshot.revision + 1 }

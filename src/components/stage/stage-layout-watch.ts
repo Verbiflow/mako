@@ -11,7 +11,7 @@ const FILL_SLACK = 24
 /** A pane this tall with nothing in it is a blank stretch of the window. */
 const EMPTY_TALL = 120
 
-interface PaneReading {
+export interface PaneReading {
   id: string | undefined
   width: number
   height: number
@@ -24,7 +24,7 @@ interface PaneReading {
   empty: boolean
 }
 
-interface LayoutReading {
+export interface LayoutReading {
   window: { width: number; height: number }
   workbench: { width: number; height: number }
   split: "right" | "down"
@@ -69,12 +69,7 @@ export function readStageLayout(stage: HTMLElement): LayoutReading | undefined {
   })
   const reach = split === "down" ? Math.max(...rects.map((rect) => rect.bottom)) - box.top : Math.max(...rects.map((rect) => rect.right)) - box.left
   const span = split === "down" ? box.height : box.width
-  const why: string[] = []
-  if (rects.length && reach < span - FILL_SLACK) why.push("panes don't fill the workbench")
-  for (const pane of readings) {
-    if (pane.composerGap !== undefined && pane.composerGap > COMPOSER_SLACK) why.push(`a composer sits ${pane.composerGap}px above its pane's bottom`)
-    if (pane.empty) why.push("a pane shows nothing")
-  }
+  const why = layoutOffWhy(rects.length ? { reach, span } : undefined, readings)
   const dock = stage.querySelector<HTMLElement>(".terminal-panel")
   return {
     window: { width: innerWidth, height: innerHeight },
@@ -83,6 +78,41 @@ export function readStageLayout(stage: HTMLElement): LayoutReading | undefined {
     dock: Math.round(dock?.getBoundingClientRect().height ?? 0),
     panes: readings,
     why,
+  }
+}
+
+/**
+ * Why a measured stage is off, in words for the log: its panes reach short of the workbench along their split (`fill`,
+ * absent with no pane), a composer sits above the bottom of its pane, or a pane shows nothing. Empty when it's right.
+ */
+export function layoutOffWhy(fill: { reach: number; span: number } | undefined, panes: readonly Pick<PaneReading, "composerGap" | "empty">[]): string[] {
+  const why: string[] = []
+  if (fill && fill.reach < fill.span - FILL_SLACK) why.push("panes don't fill the workbench")
+  for (const pane of panes) {
+    if (pane.composerGap !== undefined && pane.composerGap > COMPOSER_SLACK) why.push(`a composer sits ${pane.composerGap}px above its pane's bottom`)
+    if (pane.empty) why.push("a pane shows nothing")
+  }
+  return why
+}
+
+/**
+ * When a reading is said: once the layout has stayed off for `offForMs` (before then, when to read it again), and again
+ * only once what's off, the window's size or a pane changes. A right reading says nothing and starts the wait over.
+ */
+export function layoutOffSaying(offForMs = OFF_FOR_MS): (reading: Pick<LayoutReading, "why" | "window" | "panes"> | undefined, now: number) => { say: boolean; againIn?: number } {
+  let since: number | undefined
+  let said = ""
+  return (reading, now) => {
+    if (!reading?.why.length) {
+      since = undefined
+      return { say: false }
+    }
+    since ??= now
+    if (now - since < offForMs) return { say: false, againIn: offForMs - (now - since) }
+    const key = JSON.stringify([reading.why, reading.window, reading.panes.map((pane) => [pane.shows, pane.height, pane.width])])
+    if (key === said) return { say: false }
+    said = key
+    return { say: true }
   }
 }
 
@@ -133,8 +163,7 @@ function layoutBoxes(stage: HTMLElement): LayoutBoxes {
  * wakes for nothing. It read every two seconds while the window showed.
  */
 export function watchStageLayout(node: HTMLElement): () => void {
-  let since: number | undefined
-  let said = ""
+  const saying = layoutOffSaying()
   let timer: ReturnType<typeof setTimeout> | undefined
   let sized = new Set<Element>()
   const resized = new ResizeObserver(() => soon())
@@ -153,20 +182,9 @@ export function watchStageLayout(node: HTMLElement): () => void {
     if (!windowShown()) return
     watch()
     const reading = readStageLayout(node)
-    if (!reading?.why.length) {
-      since = undefined
-      return
-    }
-    const now = performance.now()
-    since ??= now
-    if (now - since < OFF_FOR_MS) {
-      timer = setTimeout(check, OFF_FOR_MS - (now - since))
-      return
-    }
-    const key = JSON.stringify([reading.why, reading.window, reading.panes.map((pane) => [pane.shows, pane.height, pane.width])])
-    if (key === said) return
-    said = key
-    console.warn(`Stage layout off ${JSON.stringify(reading)}`)
+    const verdict = saying(reading, performance.now())
+    if (verdict.againIn !== undefined) timer = setTimeout(check, verdict.againIn)
+    if (verdict.say) console.warn(`Stage layout off ${JSON.stringify(reading)}`)
   }
   /** A change, read once what moved with it has settled: a burst of them (a window being resized) is one reading. */
   const soon = () => {

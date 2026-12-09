@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { cloudAccount, cloudAccountStore, useCloudAccount } from "@/state/cloud-account"
 import { decideCarriedFiles, readCarriedFiles, useCarriedFiles } from "@/state/carried-files"
+import { carriedFilesToAsk, carriedQuestionWords } from "@/lib/carried-files-words"
 import { bringBack, checkHarnesses, CLOUD_WHERE, moveToCloud, treeKept, updateThen, useCloudMoves, type MoveTo } from "@/state/cloud-moves"
 import { PlaceMark } from "@/components/ui/place-mark"
 import { runPlace } from "@mako/host/contracts/account-devices"
@@ -298,7 +299,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
     else void moveToCloud(live.key, handOff)
   }
   // The project's files Git leaves out go too once the person says so, asked here the first time, once per project.
-  const unasked = carried && carried.decision === "unasked" && carried.repository !== null && carried.files.length > 0 ? carried : undefined
+  const unasked = carriedFilesToAsk(carried)
   const start = (update: boolean) => {
     if (unasked) setAsking(update ? "update" : "move")
     else move(update)
@@ -412,21 +413,17 @@ function OfferRow({ data, icon, title, detail, disabled, onClick }: { data: Reco
  * which Git leaves out, go too. Either answer moves the Thread; the answer is kept, and Settings › Projects changes it.
  */
 function CarriedFilesQuestion({ view, busy, onAnswer }: { view: CarriedFilesView; busy: string | undefined; onAnswer: (allowed: boolean) => Promise<void> }) {
-  const paths = view.files.map((file) => file.path)
-  const named = paths.length > 3 ? `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more` : paths.length > 1 ? `${paths.slice(0, -1).join(", ")} and ${paths.at(-1)}` : paths[0]
-  const one = paths.length === 1
+  const words = carriedQuestionWords(view.files.map((file) => file.path))
   return (
     <div className="flex flex-col gap-2 px-2 pt-1.5 pb-2" data-carried-files-question>
-      <p className="text-ui font-medium text-foreground">Copy {one ? "this file" : "these files"} to the cloud too?</p>
-      <p className="text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-        Git leaves out {named}, so {one ? "it doesn’t" : "they don’t"} go with the worktree. Mako can keep an encrypted copy in your account and give {one ? "it" : "them"} to this project’s cloud Threads. Agents never see the values. Asked once; change it in Settings › Projects.
-      </p>
+      <p className="text-ui font-medium text-foreground">{words.title}</p>
+      <p className="text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{words.detail}</p>
       <div className="mt-1 flex justify-end gap-2">
         <Action tone="ghost" data-carried-files-answer="no" disabled={busy !== undefined} onClick={() => void onAnswer(false)}>
-          Move without {one ? "it" : "them"}
+          {words.decline}
         </Action>
         <Action tone="solid" data-carried-files-answer="yes" disabled={busy !== undefined} onClick={() => void onAnswer(true)}>
-          {busy === "copying" ? "Copying…" : "Copy and move"}
+          {busy === "copying" ? "Copying…" : words.accept}
         </Action>
       </div>
     </div>

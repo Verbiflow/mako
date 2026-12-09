@@ -1,8 +1,8 @@
 // Every event the transcript draws between messages: the words each kind
 // reads as, its one treatment (quiet, attention, or a turn's cause where a
 // prompt stands), and that the provider's own words stay available. Static
-// render through the production components and projections; the screenshots
-// of the same cases come from `scripts/test-transcript-events-ui.mjs`.
+// render through the production components and projections; every case of the
+// fixture page's "Every event" tab is drawn by `scripts/test-event-cases.tsx`.
 import assert from "node:assert/strict"
 import { providerTextEvidence } from "@mako/host/contracts/provider-failure"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -19,14 +19,19 @@ import { MoveDividersContext } from "../src/components/transcript/transcript-not
 import { entriesToMessages } from "../src/lib/entry-messages"
 import { createExchangeBuilder } from "../src/components/viewer/exchange-builder"
 import type { ViewedThread } from "../src/state/thread-state"
-import { exchangeRequests, promptLabel, toExchanges, turnExchange, turnRequest, type Exchange as ExchangeData } from "../src/lib/exchanges"
+import { exchangeInterrupted, exchangeRequests, promptLabel, toExchanges, turnExchange, turnRequest, type Exchange as ExchangeData } from "../src/lib/exchanges"
 import { causeWords, eventLabel, eventWords, setupWords, standingNotes } from "../src/lib/transcript-events"
 import { waitedWords } from "@mako/host/contracts/fin-fallback"
 import { textOf } from "../src/lib/format"
 import { acpStore, type LiveAcpConversation } from "../src/state/acp"
 import { threadsStore } from "../src/state/threads"
 import { fixtureHarnesses } from "../src/dev/harness-fixtures"
-import { continueTurnPrompt, type MakoPrompt, type TurnStop } from "../src/state/prompt-delivery"
+import { carriedHistories, continueTurnPrompt, type MakoPrompt, type TurnStop } from "../src/state/prompt-delivery"
+import { projectLive } from "../src/state/live-projection"
+import { recorded, recordFile } from "../src/lib/recorded-origins"
+import { OriginalBody } from "../src/components/transcript/show-original-dialog"
+import type { OriginalReading } from "../src/state/thread-viewing"
+import { homeRelative } from "../src/lib/skill-matrix"
 import { savedContinuation } from "@mako/host/contracts/turn-continuation"
 import { goalContinuePrompt, goalStartPrompt } from "@mako/host/contracts/live-goals"
 import { setPref } from "@/state/prefs"
@@ -672,6 +677,148 @@ console.log("Mako's lines, stops, errors and system lines: one line where a prom
     delete host.window
   }
   console.log("Live originals: live blocks and merged entries name their stream frames by their address in the view, and offer them")
+}
+
+
+// A stopped turn says so once: native history can place the provider's own "Interrupted" marker above the reply, and
+// the turn's footer already says Stopped, so the marker isn't drawn again.
+{
+  const path = "/Users/me/.codex/sessions/stopped.jsonl"
+  const entries: Entry[] = [
+    { type: "user", id: "u1", text: "Run sleep 120 in the foreground and tell me the output." },
+    { type: "event", id: "e1", label: "Interrupted" },
+    { type: "text", id: "a1", text: "I will run the command in the foreground and report its output when it finishes." },
+    { type: "tool", id: "t1", name: "exec", input: '{"command":"sleep 120"}', status: "canceled" },
+  ]
+  const [turn, ...rest] = toExchanges(entriesToMessages(entries, { kind: "saved", provider: "codex", path }).messages)
+  assert.equal(rest.length, 0, "one turn")
+  assert.equal(exchangeInterrupted(turn!), true, "the provider's marker says the turn stopped")
+  const html = renderToStaticMarkup(
+    <TranscriptSourceContext value={{ threadPath: path }}>
+      <Exchange exchange={turn!} interrupted={exchangeInterrupted(turn!)} />
+    </TranscriptSourceContext>
+  )
+  assert.equal(text(/<span data-turn-stopped="stopped"[^>]*>(.*?)<\/span><\/span>/.exec(html)?.[1] ?? "").trim(), "Stopped", "the footer says the turn stopped")
+  assert.equal(text(html).match(/\bInterrupted\b/g)?.length ?? 0, 0, "the provider marker does not repeat the footer")
+  const goneOn = toExchanges(entriesToMessages([...entries, { type: "user", id: "u2", text: "Go on" }, { type: "text", id: "a2", text: "Done." }], { kind: "saved", provider: "codex", path }).messages)
+  assert.equal(exchangeInterrupted(goneOn.at(-1)!), false, "a turn after it isn't stopped")
+  console.log("Stopped turn: the footer says Stopped and the provider's marker isn't drawn twice")
+}
+
+// A switch to another harness: the person's words keep their own bubble, and one quiet line above them says where the
+// conversation came from and how much of it went. No message of Mako's stands in the transcript; the line's action
+// opens the transcript the agent was given.
+{
+  const first = "Find out why the session rail re-renders on every token"
+  const asked = "Now review what you found"
+  const requests: LiveRequest[] = [
+    { id: "r1", text: first, attachments: [], status: "completed" },
+    {
+      id: "r2", text: asked, attachments: [], status: "completed",
+      context: [{ file: "/mock/transcripts/switched/transcript.md", digest: "fixture", sourceRevision: 3, fromBlock: 0, toBlock: 2, includesBase: true, losses: [], turns: 1, from: ["claude"] }],
+    },
+  ]
+  const carried = carriedHistories(requests)
+  assert.deepEqual([...carried.keys()], ["r2"], "only the switched prompt carried history: no line before a switch")
+  const { exchanges } = projectLive({
+    session: { status: "ready", harness: "codex" },
+    requests,
+    base: null,
+    blocks: [
+      { type: "user", requestId: "r1", text: first },
+      { type: "text", text: "The rail selected the entire store object, so every token re-rendered it." },
+      { type: "user", requestId: "r2", text: asked },
+      { type: "text", text: "Reviewed: the selector is the fix." },
+    ],
+  })
+  const html = renderToStaticMarkup(
+    <TranscriptSourceContext value={{ liveId: LIVE }}>
+      {exchanges.map((exchange) => <Exchange key={exchange.id} exchange={exchange} carried={carried.get(exchange.prompt?.requestId ?? "")} />)}
+    </TranscriptSourceContext>
+  )
+  const said = text(html)
+  assert.equal(html.match(/data-carried-history=""/g)?.length, 1, "once")
+  assert.match(said, /Continued from Claude Code 1 turn\b/, "it names where the conversation came from, and how much of it went")
+  assert.ok(said.indexOf(first) < said.indexOf("Continued from") && said.indexOf("Continued from") < said.lastIndexOf(asked), "between the first turn and the person's words")
+  const last = renderToStaticMarkup(<TranscriptSourceContext value={{ liveId: LIVE }}><Exchange exchange={exchanges.at(-1)!} carried={carried.get("r2")} /></TranscriptSourceContext>)
+  assert.ok(text(last).includes(asked), "the person's words are their own")
+  assert.doesNotMatch(said, /Read the conversation|transcript\.md/, "no handoff text stands in the transcript")
+  assert.match(html, /data-open-transcript=""[^>]*title="The transcript the agent was given"/, "the line's action opens the transcript the agent was given")
+  console.log("Carried history: one quiet line above the switched prompt names where the conversation came from and how much, and opens the transcript the agent got")
+}
+
+// A fork's view: the parent's turns are its history, its own first prompt and answer under them, and what its own
+// session said as it opened (MCP servers that failed) draws no line: those are the rail's and Settings › Integrations'.
+{
+  const first = "The rail selected the entire store object"
+  const asked = "And what about the status bar?"
+  const forked = "Finished: And what about the status bar?"
+  const { exchanges } = projectLive({
+    session: { status: "ready", harness: "claude" },
+    requests: [{ id: "f1", text: asked, attachments: [], status: "completed" }],
+    base: {
+      ref: { harness: "claude", nativeId: "parent", path: "/Users/me/.claude/projects/flage/parent.jsonl" }, start: 0, total: 2, hasEarlier: false,
+      entries: [{ type: "user", id: "p1", text: "Find out why the session rail re-renders on every token" }, { type: "text", id: "p2", text: `${first}, so every token re-rendered it.` }],
+    },
+    blocks: [
+      ...["paper", "wisprflow"].map((server): Entry => ({ type: "event", ...mcpServerFailedEvent(server, "could not connect") })),
+      { type: "user", requestId: "f1", text: asked },
+      { type: "text", text: forked },
+    ],
+  })
+  const html = renderToStaticMarkup(
+    <TranscriptSourceContext value={{ liveId: LIVE }}>
+      {exchanges.map((exchange) => <Exchange key={exchange.id} exchange={exchange} />)}
+    </TranscriptSourceContext>
+  )
+  const said = text(html)
+  const [history, prompt, reply] = [said.indexOf(first), said.indexOf(asked), said.indexOf(forked)]
+  assert.ok(history >= 0 && history < prompt, `the fork shows its parent's turns above its own: ${JSON.stringify({ history, prompt, reply })}`)
+  assert.ok(prompt < reply, "its answer under its prompt")
+  assert.ok(!said.includes("MCP server"), "no MCP line in the conversation")
+  assert.doesNotMatch(html, /data-event-line/, "and nothing else draws a note")
+  console.log("Fork opening: the parent's turns above the fork's first prompt, and none of its session's MCP setup notices")
+}
+
+// "Original" on a live conversation: an answer still streaming shows the stream lines it came from and says the record
+// hasn't written it yet; an answer whose record has landed shows the record's bytes and the stream lines beside them.
+{
+  /** A reading `use` takes as read already, as the dialog's is once the host has answered. */
+  const read = (reading: OriginalReading): Promise<OriginalReading> => Object.assign(Promise.resolve(reading), { status: "fulfilled", value: reading })
+  const first = "The rail selected the entire store object"
+  const second = "Finished: Then look at the status bar"
+  const record = "/Users/me/.codex/sessions/mock-rollout.jsonl"
+  const streams = "/Users/me/.mako/records/streams/codex/mock-rollout.jsonl"
+  const frames = (from: number, to: number): RecordRef => ({ file: "mako-streams:codex/mock-rollout.jsonl", ranges: [[from, to]] })
+  const line = (words: string) => JSON.stringify({ method: "item/agentMessage/delta", params: { delta: words } })
+  const range = (file: string, from: number, words: string) => ({ kind: "range" as const, file, from, to: from + line(words).length, text: line(words) })
+  const base = entriesToMessages([{ type: "text", id: "m1", text: first, record: { ranges: [[0, 180]] }, stream: frames(0, 120) }], { kind: "saved", provider: "codex", path: record, token: "view" }).messages
+  const live = entriesToMessages([{ type: "text", text: second, stream: frames(120, 260) }], { kind: "live", running: true, provider: "codex", cursor: { start: 0, turn: 0, plan: [], offset: 4, token: "view" } }).messages
+  const body = (entry: (typeof recordedLive)[number], reading: OriginalReading) => renderToStaticMarkup(<OriginalBody reading={read(reading)} recorded={entry} />)
+  const side = (html: string, name: string) => text(new RegExp(`<section data-original-side="${name}"[^]*?</section>`).exec(html)?.[0] ?? "")
+
+  const recordedLive = recorded(live.map((message) => message.origin), LIVE)
+  assert.equal(recordedLive.length, 1, "the live answer offers its original")
+  assert.deepEqual(recordedLive[0], { live: LIVE, entry: { type: "text", stream: frames(120, 260), at: { kind: "live", index: 4 } } })
+  const streaming = body(recordedLive[0]!, { state: "read", original: { kept: false, parts: [], stream: [range(streams, 120, second)] } })
+  assert.match(side(streaming, "record"), /In the session's record Not in the record yet: the harness hasn't written this turn\./)
+  const streamed = side(streaming, "stream")
+  assert.match(streamed, /As it streamed/)
+  assert.match(streamed, /~\/\.mako\/records\/streams\/\w+\/ mock-/, "the stream side names its file")
+  assert.ok(streamed.includes(second), "the stream side holds the line the answer came from")
+
+  const recordedBase = recorded(base.map((message) => message.origin), LIVE)
+  assert.equal(recordedBase.length, 1, "the landed answer offers its original")
+  const landed = body(recordedBase[0]!, { state: "read", original: { kept: false, parts: [{ ...range(record, 0, first), to: 180 }], stream: [range(streams, 0, first)] } })
+  const recordSide = side(landed, "record")
+  assert.match(recordSide, /In the session's record/)
+  assert.match(recordSide, /bytes 0–180/, "the record side shows the record's bytes")
+  assert.ok(recordSide.includes(first), "the record side holds the record's line")
+  assert.doesNotMatch(recordSide, /Not in the record yet/)
+  assert.ok(side(landed, "stream").includes(first), "the stream side still holds what streamed")
+  assert.equal(homeRelative(recordFile(recordedBase[0]!)!), "~/.codex/sessions/mock-rollout.jsonl", "the header names the record file")
+  assert.equal(recordFile(recordedLive[0]!), undefined, "a live answer has no record file to name yet")
+  console.log("Stream originals: a streaming answer shows its stream lines and no record yet; a landed one shows both")
 }
 
 

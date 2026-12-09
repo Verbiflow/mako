@@ -1,6 +1,7 @@
 import { Suspense, use, useEffect, useMemo, useState } from "react"
 import { FileCode2Icon } from "lucide-react"
-import type { MessageOrigin, OriginEntry } from "@/lib/types"
+import type { MessageOrigin } from "@/lib/types"
+import { recorded, type Recorded } from "@/lib/recorded-origins"
 import { cn } from "@/lib/utils"
 import { usePrefs } from "@/state/prefs"
 import { canReadOriginals } from "@/state/thread-viewing"
@@ -28,18 +29,6 @@ function OriginalDialogLoader(props: { entries: readonly Recorded[]; onClose: ()
   return <OriginalDialog {...props} />
 }
 
-/** An entry with the bytes it names: the session whose record files those are, and the live conversation that holds it. */
-export interface Recorded { path?: string; live?: string; entry: OriginEntry }
-
-function recorded(origins: readonly (MessageOrigin | undefined)[], live: string | undefined): Recorded[] {
-  return origins.flatMap((origin) => origin?.entries.flatMap((entry): Recorded[] => {
-    const inLive = live !== undefined && entry.at !== undefined && Boolean(entry.record || entry.stream)
-    // A record known only by the stream line it came in (a live record no decoder read, in Settings › Diagnostics) is read from the stream.
-    const streamOnly = !inLive && !origin.path && entry.at === undefined && entry.stream !== undefined
-    if (!inLive && !streamOnly && !(origin.path && entry.id && entry.record)) return []
-    return [{ ...origin.path && { path: origin.path }, ...inLive && { live }, entry }]
-  }) ?? [])
-}
 
 /**
  * "Opening the original…" while the viewer's code is on its way; past its patience "Still opening…" with Retry and

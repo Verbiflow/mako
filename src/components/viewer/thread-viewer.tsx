@@ -7,6 +7,7 @@ import { ConversationTimeline } from "@/components/transcript/conversation-timel
 import { WorktreeOpening } from "@/components/viewer/worktree-opening"
 import { KeptOpening } from "@/components/viewer/kept-opening"
 import { keptSessionText } from "@/lib/kept-session"
+import { failedReadShows } from "@/lib/opening-send"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useStartedWorktree } from "@/state/worktrees"
 import { harnessLabel } from "@/components/rail/harness-meta"
@@ -87,7 +88,8 @@ export function ThreadViewer() {
   }, [globalOpening, scope, thread])
 
   // A failed read takes the column only when there is nothing of the conversation to show.
-  const unread = opening?.kind === "failed" && thread?.ref.path !== opening.ref.path
+  const failed = failedReadShows(thread, opening)
+  const unread = failed === "unread"
   if (opening && (!shown || unread))
     return (
       <ThreadLoadingShell
@@ -105,7 +107,7 @@ export function ThreadViewer() {
       className="flex min-h-0 flex-1 flex-col bg-surface"
     >
       <NativeRequestNotice path={shown.ref.path} />
-      {opening?.kind === "failed" && !held ? <RefreshFailedLine opening={opening.ref} error={opening.error} /> : null}
+      {opening?.kind === "failed" && failed === "refresh" && !held ? <RefreshFailedLine opening={opening.ref} error={opening.error} /> : null}
       <Conversation key={shown.ref.path} thread={shown} held={held} />
       <NativeRunDropped path={shown.ref.path} />
     </div>

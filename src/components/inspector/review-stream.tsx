@@ -28,7 +28,6 @@ import { formatTime } from "@/lib/format"
 import { noteKey, writerNotes, type WriterNote } from "@/lib/turn-writers"
 import { cn } from "@/lib/utils"
 import type { GitCommitEntry, GitDiff, GitFile } from "@/lib/types"
-import { turnWords } from "@/state/prompt-delivery"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { git as gitActions } from "@/state/git"
@@ -37,6 +36,7 @@ import { useGitHub } from "@/state/github"
 import { setPref, usePrefs } from "@/state/prefs"
 import { review, useReview } from "@/state/review"
 import { offerTurnSteps, releaseReviewTurn, requestedTurn, useReviewScope, type TurnScope } from "@/state/review-scope"
+import { changedTurnRows, steppedTurn, turnChoices, turnStepping, type TurnChoice } from "@/state/review-turns"
 import { actions, useSession } from "@/state/session"
 import { createHook, createStore } from "@/state/store"
 import { viewer } from "@/state/viewer"
@@ -284,7 +284,7 @@ export function ReviewStream({ files, workspace, staged, onReviewInCenter }: { f
   const turns = useTurns(workspace)
   const at = scope.kind === "turn" ? turns.findIndex((turn) => turn.scope.requestId === scope.requestId) : -1
   // Newest first: the earlier turn is the next one down the list. From another scope, Earlier is the last turn.
-  const turnBy = useCallback((by: 1 | -1) => (at === -1 ? (by === -1 ? turns[0] : undefined) : turns[at - by]), [at, turns])
+  const turnBy = useCallback((by: 1 | -1) => steppedTurn(turns, at, by), [at, turns])
   const stepTurn = useCallback((by: 1 | -1): boolean => {
     const next = turnBy(by)
     if (next) choose(next.scope)
@@ -321,13 +321,14 @@ export function ReviewStream({ files, workspace, staged, onReviewInCenter }: { f
  * ⌥[ and ⌥] anywhere in the window, step the same way.
  */
 function TurnSteps({ number, count, prompt, onStep }: { number: number; count: number; prompt: string; onStep: (by: 1 | -1) => void }) {
+  const stepping = turnStepping(number, count)
   return (
     <div role="group" aria-label="Turns" data-turn-steps={`${number}/${count}`} className="flex shrink-0 items-center">
-      <IconAction label="Earlier turn" keys={["["]} size="xs" disabled={number <= 1} data-turn-step="earlier" onClick={() => onStep(-1)}>
+      <IconAction label="Earlier turn" keys={["["]} size="xs" disabled={!stepping.earlier} data-turn-step="earlier" onClick={() => onStep(-1)}>
         <ChevronLeftIcon />
       </IconAction>
-      <span role="status" title={prompt || undefined} className="tabular px-0.5 text-muted-foreground">{`Turn ${number} of ${count}`}</span>
-      <IconAction label="Later turn" keys={["]"]} size="xs" disabled={number >= count} data-turn-step="later" onClick={() => onStep(1)}>
+      <span role="status" title={prompt || undefined} className="tabular px-0.5 text-muted-foreground">{stepping.words}</span>
+      <IconAction label="Later turn" keys={["]"]} size="xs" disabled={!stepping.later} data-turn-step="later" onClick={() => onStep(1)}>
         <ChevronRightIcon />
       </IconAction>
     </div>
@@ -499,28 +500,10 @@ function ScopeMessage({ picker, bar, text }: { picker: ReactNode; bar?: ReactNod
   )
 }
 
-/** A turn the scope menu offers: its scope, its place among the turns that changed files here, and what it changed. */
-interface TurnChoice {
-  scope: TurnScope
-  /** Its place among the turns that changed files here, oldest first: "Turn 3 of 7". */
-  number: number
-  /** Files, and net lines, the turn's record counts as its own in this repository; null for a turn read from its checkpoints. */
-  files: number | null
-  added: number
-  removed: number
-  /** Files not sure whose, counted apart. */
-  unsure: Unsure
-}
-
 /** Each conversation's turns, by its requests and the repository: worked out once per change of its requests, not per streamed token. */
 const turnRows = new WeakMap<readonly LiveRequest[], Map<string, string>>()
 
-/**
- * Every finished turn of the open conversation that changed files in this
- * repository, newest first: those whose record names a file here, and those
- * from before the record whose checkpoints either side saved it. Kept as one
- * string so the selector is stable.
- */
+/** Every finished turn of the open conversation that changed files in this repository, newest first (`changedTurnRows`). */
 function useTurns(workspace: string): TurnChoice[] {
   const found = useAcp((state) => {
     const live = activeLiveAcp(state)
@@ -530,28 +513,11 @@ function useTurns(workspace: string): TurnChoice[] {
     turnRows.set(requests, byWorkspace)
     const held = byWorkspace.get(workspace)
     if (held !== undefined) return held
-    const rows: string[] = []
-    requests.forEach((request) => {
-      const counted = countedChanges(request.changes)
-      const before = request.snapshots?.before
-      const words = turnWords(requests, request)
-      if (counted) {
-        if (!counted.files.some((file) => fileRoot(file) === workspace)) return
-        // The turn's own, as its line and its header count them; files not sure whose apart.
-        const here = recordedTurnChanges(request.changes, workspace)!
-        rows.push([live.key, request.id, rows.length + 1, here.files, here.insertions ?? 0, here.deletions ?? 0, here.unsure.lines, here.unsure.files, words].join("\t"))
-      } else if (before?.kind === "ready" && request.snapshots?.after?.kind === "ready" && before.snapshot.scope === workspace) {
-        rows.push([live.key, request.id, rows.length + 1, -1, 0, 0, 0, 0, words].join("\t"))
-      }
-    })
-    const joined = rows.reverse().join("\n")
+    const joined = changedTurnRows(live.key, requests, workspace)
     byWorkspace.set(workspace, joined)
     return joined
   })
-  return useMemo(() => (found ? found.split("\n") : []).map((row): TurnChoice => {
-    const [conversation = "", requestId = "", number = "0", files = "-1", added = "0", removed = "0", unsureLines = "0", unsureFiles = "0", ...prompt] = row.split("\t")
-    return { scope: { kind: "turn", conversation, requestId, prompt: prompt.join("\t") }, number: Number(number), files: Number(files) < 0 ? null : Number(files), added: Number(added), removed: Number(removed), unsure: { lines: Number(unsureLines), files: Number(unsureFiles) } }
-  }), [found])
+  return useMemo(() => turnChoices(found), [found])
 }
 
 /**

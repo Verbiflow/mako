@@ -322,9 +322,8 @@ jobs:
   # Every npm test script that draws a window (`ci-suites.mjs`, which says where each runs and why): each suite runs
   # however the last went, so one run names all that fail, and none gets a second try. On a pull request that reaches
   # the UI the Mac takes what passes only on a Mac and Linux the rest (`suites-linux`), each shard sized by the
-  # suites' measured seconds; on main the Mac runs every one, those kept off pull requests too. Among them: a long
-  # Apex Thread opens at its end with no blank room (`test:transcript-send-ui`), and a limit's one notice reads the
-  # same in the Inbox, on the phone and in the laptop's browser (`test:limit-notice-ui`).
+  # suites' measured seconds; on main the Mac runs every one, those kept off pull requests too. Among them: a limit's
+  # one notice reads the same in the Inbox, on the phone and in the laptop's browser (`test:limit-notice-ui`).
   suites:
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
@@ -370,7 +369,6 @@ jobs:
       - run: node scripts/ci-suites.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && 13 || 8 }}
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-          MAKO_SEND_SHOTS: ${{ runner.temp }}/test-evidence/transcript-send
       # The job's Vite servers end with it, whatever the checks did.
       - if: always()
         run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
@@ -432,7 +430,6 @@ jobs:
       - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-suites.mjs --linux --pr ${{ matrix.shard }} 8
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-          MAKO_SEND_SHOTS: ${{ runner.temp }}/test-evidence/transcript-send
       - if: always()
         run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
       - if: failure()

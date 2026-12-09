@@ -1,4 +1,5 @@
-import { useId, useState, type ComponentType, type ReactNode } from "react"
+import { useContext, useId, useState, type ComponentType, type ReactNode } from "react"
+import { EventLinesOpen } from "./event-lines-open"
 import {
   ArrowLeftRightIcon,
   ArrowRightLeftIcon,
@@ -123,7 +124,7 @@ export function EventLine({
   children?: ReactNode
   className?: string
 } & Record<`data-${string}`, string | boolean | undefined>) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(useContext(EventLinesOpen))
   const body = useId()
   if (variant === "divider")
     return (

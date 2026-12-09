@@ -11,7 +11,7 @@ import { homeRelative } from "@/lib/skill-matrix"
 import { cn } from "@/lib/utils"
 import { readEntryOriginal, readStreamLines, type OriginalReading } from "@/state/thread-viewing"
 import { readLiveOriginal } from "@/state/live-history"
-import type { Recorded } from "./show-original"
+import { recordFile, type Recorded } from "@/lib/recorded-origins"
 
 /**
  * Past this many characters a part shows its head and offers the rest, so a
@@ -151,7 +151,8 @@ function FilePath({ file }: { file: string }) {
   )
 }
 
-function OriginalBody({ reading, recorded }: { reading: Promise<OriginalReading>; recorded: Recorded }) {
+/** What an entry was read from: the record's side, and the stream's beside it for a live one (checked in test-transcript-events.tsx). */
+export function OriginalBody({ reading, recorded }: { reading: Promise<OriginalReading>; recorded: Recorded }) {
   const read = use(reading)
   if (read.state === "failed") return <p className="text-label text-negative">Couldn't read it: {read.message}</p>
   const original = read.original
@@ -300,15 +301,6 @@ function extent(record: RecordRef | undefined): string {
   if (ranges.length) return formatBytes(ranges.reduce((sum, [from, to]) => sum + to - from, 0))
   const rows = record?.rows?.length ?? 0
   return rows > 1 ? `${rows} rows` : ""
-}
-
-/** The file an entry's record names, as `recordFilePath` resolves it: its session's own (the path before `#`), or one beside it. */
-function recordFile({ path, entry }: Recorded): string | undefined {
-  if (!path || !entry.record) return undefined
-  const own = path.split("#")[0]!
-  const file = entry.record.file
-  if (!file) return own
-  return file.startsWith("/") ? file : `${own.slice(0, own.lastIndexOf("/") + 1)}${file}`
 }
 
 function keyWords(key: Readonly<Record<string, string | number>>): string {

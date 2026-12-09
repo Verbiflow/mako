@@ -7,6 +7,7 @@ import { responseSections, toExchanges } from "../src/lib/exchanges"
 import { turnRows, type FoldRow, type TurnEntry, type TurnRow } from "../src/lib/turn-rows"
 import { isHousekeeping, isProgressNote, SUBSTANTIVE } from "../src/lib/turn-answer"
 import { pairTools } from "../src/lib/tools"
+import { answerTurns } from "../src/dev/turn-answers-fixture"
 
 /**
  * What a settled turn leaves in view (`stretchAnswer`): the real answer, never hidden behind housekeeping, a call or
@@ -145,6 +146,31 @@ function shown(rows: readonly TurnRow[]): string[] {
   const { rows } = rowsOf([tool("read", "Read", { file_path: "/p/a.ts" }), text("answer", ANSWER), tool("todo", "TodoWrite", { todos: [] }), text("sign-off", "Done.")])
   const [fold] = folds(rows)
   assert.deepEqual(fold!.members.map((entry) => (entry.kind === "section" ? entry.section.kind : entry.kind)), ["work", "prose", "work"])
+}
+
+// The six settled Cursor turns of the transcript fixture (`turn-answers-fixture.ts`), one per case above as the
+// harness writes it: with every fold closed, each answer is in view, and the progress notes and the empty reply aren't.
+{
+  const { blocks } = answerTurns((index) => `request-${index}`, 1)
+  const turns = toExchanges(entriesToMessages(blocks, { kind: "live", running: false, provider: "cursor" }).messages)
+  assert.equal(turns.length, 6)
+  const read = turns.map((exchange) => {
+    const sections = responseSections(exchange.response, exchange.system)
+    const rows = turnRows({ sections, began: exchange.prompt?.timestamp })
+    assert.ok(rows.some((row) => row.kind === "fold"), `${exchange.prompt?.blocks.map((block) => (block.type === "text" ? block.text : "")).join("")}: its work folds`)
+    return shown(rows).join(" ")
+  }).join(" ")
+  for (const words of [
+    "I scoped the cookie to the apex domain", "Watching #38.",
+    "There are two ways to fix it", "Scoped the cookie to the apex domain; sign-in passes.",
+    "The helpers repeat the cookie options", "Leave session.ts alone",
+    "Yes: all 42 sign-in checks pass.",
+    "It passed twice in a row.",
+    "Everything is committed",
+  ])
+    assert.ok(read.includes(words), `"${words}" isn't in view: ${read}`)
+  for (const words of ["I'm rerunning the sign-in check twice.", "Waiting on the second run's report."])
+    assert.ok(!read.includes(words), `the progress note "${words}" is in view`)
 }
 
 console.log("PASS: a settled turn keeps its real answer in view")

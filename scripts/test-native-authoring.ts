@@ -12,6 +12,7 @@ import { unwatchedWork } from "@mako/host/base/event-loop"
 import { declareAuthoringMethods } from "@mako/host/tools/index"
 import { codexHookHash } from "@mako/host/harnesses/codex/authoring"
 import { authoringWorld, type AuthoringWorld } from "./native-authoring-world.ts"
+import { trustLabel } from "../src/lib/authoring-scopes.ts"
 
 /**
  * Every harness's hooks, commands and MCP servers read from its recorded
@@ -113,6 +114,7 @@ async function claude(): Promise<void> {
     assert.deepEqual(hooks.entries.find((entry) => entry.hook?.run.includes("claude-post-tool"))?.hook?.other, ["statusMessage"])
     const project = hooks.sources.find((source) => source.scope === "project")!
     assert.equal(project.trust?.state, "unasked")
+    assert.equal(trustLabel(project.trust?.state ?? ""), "Runs without asking", "a project file Claude reads without trust says so")
     const target = { provider: "claude", family: "hooks" as const, cwd: world.project }
     await assert.rejects(world.authoring.preview(world.project, target, { kind: "enable", entryId: hooks.entries[0]!.id, enabled: false }), /disableAllHooks/)
     // Create, edit and remove a hook in the user settings: everything else stays as it was.
@@ -188,12 +190,17 @@ async function codex(): Promise<void> {
     assert.deepEqual(hooks.entries.map((entry) => entry.name).sort(), ["PreToolUse · Bash", "SessionStart", "Stop"])
     assert.equal(named(hooks, "Stop").enabled, false, "[hooks.state] enabled = false turns one hook off")
     assert.equal(named(hooks, "SessionStart").trust?.state, "untrusted")
+    assert.equal(trustLabel(named(hooks, "SessionStart").trust?.state ?? ""), "Not trusted")
     const project = hooks.sources.find((source) => source.scope === "project" && source.path.endsWith("hooks.json"))!
     assert.equal(project.trust?.state, "trusted")
     const target = { provider: "codex", family: "hooks" as const, cwd: world.project }
     const config = join("home", ".codex", "config.toml")
     const original = await world.read(config)
-    await apply(world, target, { kind: "trust", entryId: named(hooks, "SessionStart").id })
+    const trust = await apply(world, target, { kind: "trust", entryId: named(hooks, "SessionStart").id })
+    // The preview says what changes, and names the file it writes: the user's config, not the hook's own file.
+    assert.match(trust.summary, /^Trust a SessionStart hook from .+, as Codex's \/hooks review does$/)
+    assert.equal(trust.path, join(world.home, ".codex", "config.toml"))
+    assert.equal(trust.backup, true, "the file as it was is kept in Mako's backups")
     const trusted = named(await view(world, "codex", "hooks"), "SessionStart")
     assert.equal(trusted.trust?.state, "trusted")
     assert.match(await world.read(config), /trusted_hash = "sha256:[0-9a-f]{64}"/)
@@ -328,6 +335,8 @@ async function grok(): Promise<void> {
     assert.deepEqual(hooks.entries.map((entry) => `${entry.name}${entry.enabled ? "" : " (off)"}`).sort(), ["PreToolUse · Bash", "SessionStart", "Stop (off)"])
     const project = hooks.sources.find((source) => source.scope === "project")!
     assert.equal(project.trust?.state, "trusted", "a trusted Git repository's own hooks load")
+    const offs = hooks.sources.filter((source) => source.off)
+    assert.ok(offs.length > 0 && offs.every((source) => source.off?.key === "compat.cursor.hooks" && source.label.includes("Cursor")), `an import Grok's config turns off says so: ${JSON.stringify(offs.map((source) => [source.label, source.off]))}`)
     const target = { provider: "grok", family: "hooks" as const, cwd: world.project }
     const list = join("home", ".grok", "disabled-hooks")
     const original = await world.read(list)

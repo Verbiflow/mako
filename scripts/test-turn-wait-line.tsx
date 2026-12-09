@@ -2,7 +2,8 @@
 // it's met, and Stop waiting its only action. Drawn through the production component.
 import assert from "node:assert/strict"
 import { renderToStaticMarkup } from "react-dom/server"
-import { WaitLine } from "../src/components/viewer/turn-wait-line"
+import { TurnWaitLineView, WaitLine } from "../src/components/viewer/turn-wait-line"
+import { acpStore, type LiveAcpConversation } from "../src/state/acp"
 import { waitLineWords, waitUntilWords } from "../src/state/turn-wait-line"
 import type { TurnWaitLine } from "@mako/host/contracts/turn-waits"
 
@@ -32,4 +33,17 @@ assert.match(drawn, /data-turn-wait-stop[^>]*>Stop waiting</, "Stop waiting")
 const timeOnly = renderToStaticMarkup(<WaitLine conversation="c1" line={{ wait: "w2", description: "Waiting overnight", items: [], returnWhen: "any", endsBy: now + 3600_000 }} />)
 assert.doesNotMatch(timeOnly, /data-turn-wait-item/, "a wait on a time alone lists nothing")
 assert.match(timeOnly, /Waiting overnight · until /)
-process.stdout.write("turn wait line: words and its time, items ticked off as met, Stop waiting its one action\n")
+// The transcript's end draws the line while the live conversation's agent waits, and none once the host's next
+// snapshot says the wait ended (fired, moved, or the person's Stop waiting).
+const LIVE = "31111111-1111-4111-8111-111111111111"
+const live: LiveAcpConversation = {
+  key: LIVE, draftKey: LIVE, kind: "live", harness: "claude", cwd: "/disposable", blocks: [], queued: [], hiddenUserPrompt: null,
+  createdAt: 1, updatedAt: 1, permission: null, sending: false, canceling: false,
+  control: { activeBindingId: LIVE, bindings: [], merges: [], transfers: [], actions: [] },
+  session: { id: LIVE, harness: "claude", cwd: "/disposable", connection: "connected", status: "ready", modes: [], currentMode: null, configOptions: [] },
+}
+acpStore.set({ activeKey: LIVE, conversations: { [LIVE]: { ...live, turnWait: line } } })
+assert.match(renderToStaticMarkup(<TurnWaitLineView />), /data-turn-wait-line[^]*Waiting for CI on #412/, "an armed wait draws its line")
+acpStore.set({ activeKey: LIVE, conversations: { [LIVE]: live } })
+assert.equal(renderToStaticMarkup(<TurnWaitLineView />), "", "no wait, no line: it clears by itself")
+process.stdout.write("turn wait line: words and its time, items ticked off as met, Stop waiting its one action, gone with the wait\n")

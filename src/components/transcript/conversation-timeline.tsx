@@ -36,10 +36,9 @@ import {
   exchangeRequests,
   LEAD_EXCHANGE_ID,
   arrivedSince,
-  continuedFrom,
   endOf,
+  exchangeInterrupted,
   type LeftAt,
-  isInterruptedNote,
   renamedExchanges,
   drawnProse,
   turnRequest,
@@ -2631,7 +2630,3 @@ function sameWoke(left: WokeAfterRest, right: WokeAfterRest): boolean {
   return left.restedMs === right.restedMs && left.lastAt === right.lastAt && left.harness === right.harness
 }
 
-function exchangeInterrupted(exchange: ExchangeData): boolean {
-  const from = continuedFrom(exchange)
-  return exchange.system.some((note) => note.after >= from && isInterruptedNote(note.message))
-}
