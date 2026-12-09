@@ -74,7 +74,7 @@ export interface DeviceSetup {
 }
 
 /** OpenCode's settings pointing the Anthropic provider at the scripted model, as a person's own `opencode.json` would. */
-const openCodeSettings = (baseURL: string) => JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL, apiKey: "device-proof" } } } }, null, 2)
+export const openCodeSettings = (baseURL: string) => JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL, apiKey: "device-proof" } } } }, null, 2)
 /** Codex's settings and key pointing it at the scripted model, as `scripted-harness-env.ts` writes them. */
 const codexConfig = (url: string) => `openai_base_url = "${url}/v1"\nchatgpt_base_url = "${url}/backend-api"\n\n[features]\nplugins = false\n`
 const CODEX_AUTH = JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "device-proof" })
@@ -84,7 +84,7 @@ const CODEX_AUTH = JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "device
  * second run downloads nothing) and cloned into a device's home, where its host looks first: the device image installs
  * the same pinned builds, so both devices run one version of each.
  */
-async function pinnedInto(home: string, harnesses: readonly string[]): Promise<void> {
+export async function pinnedInto(home: string, harnesses: readonly string[]): Promise<void> {
   const cache = join(homedir(), "Library", "Caches", "mako-proof-harness-builds")
   await mkdir(cache, { recursive: true })
   const builds = new PinnedBuilds({ root: cache, progress: () => {} })

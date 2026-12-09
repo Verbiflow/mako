@@ -56,6 +56,7 @@ export const STEPS = [
   [1, "npx tsx scripts/test-owned-files.ts"],
   [13, "npx tsx scripts/test-cloud-returns.ts"],
   [1, "npm run test:keep-awake"],
+  [1, "npm run test:device-follow"],
   [1, "npm run test:device-wake"],
   [4, "npm run test:flush-costs"],
   [4, "npx tsx --tsconfig tsconfig.scripts.json scripts/test-host-boundaries.ts"],

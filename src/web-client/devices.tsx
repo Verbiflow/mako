@@ -2,12 +2,15 @@ import { pageRefetch } from "@/state/view-refetch"
 import { useEffect, useMemo, useState } from "react"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { Devices, type MachineSheetProps } from "@/components/settings/devices"
-import { useAccountList } from "./account-list"
+import { accountListStore, useAccountList } from "./account-list"
 import { useWebClient } from "./client"
 import { deviceReadings } from "./device-readings"
 import { useForm } from "./route"
 import { Sheet, SheetScroll } from "./sheet"
 import { macCall } from "./start"
+import { PlaceVersionSchema, type PlaceVersion } from "@mako/host/contracts/place-update"
+import { versionRow } from "@/lib/device-follow-words"
+import { heardVersion, useDeviceFollow } from "@/state/device-follow"
 
 /** How often the devices' records are read again while Settings › Devices & sync › Devices shows. */
 const DEVICES_EVERY_MS = 60_000
@@ -57,11 +60,27 @@ export function WebDevices() {
       read: async (current) => {
         await client.list.refreshDevices(current)
         if (current()) setNow(Date.now())
+        // Each device's Mako as it says it now, and how its own update goes: the account keeps only the version it
+        // joined with. A host older than the call says nothing, and its row reads by its record.
+        const awake = [...accountListStore.get().devices.values()].filter((device) => device.id !== client.deviceId && (device.kind === "desktop" || device.kind === "runtime") && device.link?.up)
+        await Promise.all(
+          awake.map((device) =>
+            macCall<PlaceVersion>(client.gateway, client.deviceId, device.id, "mako:place-version", [])
+              .then((answer) => PlaceVersionSchema.safeParse(answer).data, () => undefined)
+              .then((version) => current() && heardVersion(device.id, version))
+          )
+        )
       },
     })
     return () => lease.release()
   }, [client])
-  const list = useMemo(() => [...devices.values()], [devices])
+  const versions = useDeviceFollow((state) => state.versions)
+  // A device's Mako as it said it, in place of the one it joined with; and Updating… or Up to date by its own word.
+  const list = useMemo(() => [...devices.values()].map((device) => (versions[device.id] ? { ...device, appVersion: versions[device.id]!.version } : device)), [devices, versions])
+  const followed = useMemo(() => new Map(list.flatMap((device) => {
+    const row = versionRow(versions[device.id], device.name)
+    return row ? [[device.id, row] as const] : []
+  })), [list, versions])
   // "Run cloud Threads here", said to that machine's host through the account, then the list read again.
   const [threadsBusy, setThreadsBusy] = useState<string>()
   const setThreads = async (id: string, on: boolean): Promise<void> => {
@@ -126,6 +145,7 @@ export function WebDevices() {
       joined={joined}
       openUrl={(url) => void window.open(url, "_blank", "noopener")}
       Sheet={MachineSheet}
+      followed={followed}
     />
   )
 }

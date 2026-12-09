@@ -231,6 +231,46 @@ host's environment doesn't count, since no launch passes it on (docs/multiple-ac
 | The project has no remote the device can clone | "This project has no remote build-box can clone" | **Push it** once its remote is set, through the Git panel's publish |
 | The device runs an older Mako | "Needs Mako's update" | **Update build-box**: a machine this Mac set up over SSH is set up again from this build (`mako:machine-setup-again`); a Mac, a machine joined by hand and the device container are asked over the account (`mako:place-update`), which checks for its update and installs it once its turns end (a Linux machine from the rolling host-linux release, docs/linux-device.md); a host no launcher runs, or one reached from a browser, says what updates it there |
 
+**Built:** bringing devices along by themselves (`DeviceFollow`, `application/device-follow.ts`). Nobody has to press
+Update: each person's Mac (and any host that isn't a cloud machine) looks at the account's other devices as it starts
+(so as it starts on a new build, which is how a new release's pinned harness builds arrive too), as the account says a
+device is back online (`device-quiet` with no `since`), when its link to the account opens again, and every half hour
+as a backstop. One rule for every device kind:
+
+- a machine this Mac set up over SSH (`machines.json`) whose host build (`packedBuild`'s ID, read over SSH by the
+  setup's own `probe`) isn't the one this Mac would send is set up again from here (`MachineSetups.again`, marked
+  `auto`, so an approval page is never opened unasked); only the Mac that set it up does this. A machine whose host
+  lays the build out beside the running one and moves to it once no turn runs (docs/linux-device.md) says so in the
+  same probe (`staged`): it stays Updating… until it runs that build, and the build isn't sent again meanwhile;
+- any other device is asked over the account (`mako:place-update`), which checks for its update and installs it once
+  its turns end. Before asking, the device's own word on what it runs is read (`mako:place-version`, gateway-allowed:
+  its version, its build ID, and its updater's state, read without starting anything), since the account keeps only
+  the version a device joined with. A device on the same build, or on a release at least as new, is left alone. A
+  checkout's 0.0.1 can't be ordered against a release, so such a device is asked once per build of this Mac and its
+  own updater decides (a build that doesn't update itself answers `unsupported`, and is left alone).
+
+Nothing storms: one device at a time; each device is brought to, or asked for, each build of this Mac once (`target`,
+kept in `device-follow.json` so a restart on the same build asks nothing again); one that says its update is under way
+is looked at each minute and not asked again (after two hours with nothing changing it's asked once more); a failed
+try is tried again by itself after 5 minutes, 15, an hour, then every six hours; a device asleep or off is left until
+it's back. Two Macs ask each other once per build each, and a device only ever installs what its own updater has, so
+neither loops. Every try lands in the host log under `device-follow`.
+
+Settings › Devices on a Mac reads this host's follower (`mako:device-follow`), and lists each device's Mako as the
+device said it (`mako:cloud-devices` puts it in place of the account's record): **Updating…** while a setup runs or
+the device downloads or waits for its turns, with the step or the device's word under it; **Up to date** once it runs
+this build or says it has nothing newer; and where a try didn't land, "Needs Mako's update" with when it's tried again
+(`followedRow`). The web app asks each awake device `mako:place-version` as it reads the list, and says Updating… and Up
+to date by the device's own word (`versionRow`). A place picker's "Needs Mako's update" row reads Updating… while the
+follower brings that device along, the same line as an Update pressed there (`followedUpdating`, `usePlaceFixes`).
+
+This Mac's own update isn't changed by any of this: a signed Mac downloads its update by itself and installs only when
+the person asks (Settings › Maintenance's Install once agents finish), or another device asks it.
+
+`npm run test:device-follow` holds these rules; `scripts/prove-device-follow.ts` proves them live against a cloud: a
+Mac on an older release, its turn held at work, brought along by one on a newer release, installing only once the turn
+ends; and with `--ssh`, a Linux container this Mac set up, set up again by itself once this Mac's host build changes.
+
 Asleep and off are the account's word: a device's runtime link says why it goes quiet (`going-quiet` with `sleep`,
 `quit` or `sign-out`), the account keeps it, and `device-quiet` and `/v1/devices` carry it. Quiet without a word (a
 crash, a pulled cable, a lost network) reads as off.
@@ -298,7 +338,8 @@ as a sheet (`PlaceSheet`):
   "This Mac" for the device the window is on.
 - **The list** is this Mac first (on a Mac), then the account's other devices, online ones first, most recently used
   first, then the cloud. Each row says its state under its name: "Online", "Asleep since 2:14 PM", "Off since
-  Tuesday", "Needs Mako's update", and its one action where it has one (section 4).
+  Tuesday", "Needs Mako's update" (or "Updating…" while it's brought along by itself), and its one action where it
+  has one (section 4).
 - **For a new Thread**, choosing a place is where it starts. **For a Thread**, the place it runs is checked; choosing
   another moves it there, with the cloud's words for a handoff ("Its turn pauses here and goes on on build-box"). A
   Thread that can't move says why in place of the rows, as the chip does today (its tree, its harness).

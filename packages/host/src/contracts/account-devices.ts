@@ -147,6 +147,24 @@ export function needsMakoUpdate(appVersion: string | null | undefined, needed: s
   return false
 }
 
+/**
+ * Two of Mako's release versions compared: below zero when `a` is older, zero when they're the same release, above when
+ * newer. Undefined where either isn't a release this can order (a checkout's 0.0.1, a development build, words): two
+ * builds of a checkout are told apart by their build, never by a version they share.
+ */
+export function compareMakoVersions(a: string | null | undefined, b: string | null | undefined): number | undefined {
+  if (!a || !b || DEVELOPMENT_VERSION.test(a) || DEVELOPMENT_VERSION.test(b)) return undefined
+  const parts = (version: string) => version.split(/[-+]/, 1)[0]!.split(".").map((part) => (/^\d+$/.test(part) ? Number(part) : Number.NaN))
+  const left = parts(a)
+  const right = parts(b)
+  if (left.some(Number.isNaN) || right.some(Number.isNaN)) return undefined
+  for (let index = 0; index < Math.max(left.length, right.length); index++) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0)
+    if (difference !== 0) return difference
+  }
+  return 0
+}
+
 /** What runs on a device, as far as a list knows: its Threads, and the Fins placed there (none where the list can't say). */
 export interface DeviceRuns {
   threads: number

@@ -5,6 +5,7 @@ import type { Place } from "@mako/host/contracts/run-places"
 import { placeRowFix, type PlaceRowFix } from "@/lib/place-fixes"
 import { askDeviceUpdate, useDeviceUpdates } from "@/state/device-updates"
 import { useDeviceWaker } from "@/state/device-wake"
+import { deviceFollowStore } from "@/state/device-follow"
 import { accountListStore } from "./account-list"
 import { useWebClient } from "./client"
 import { macCall } from "./start"
@@ -28,7 +29,8 @@ export function useWebPlaceFixes(): (place: Place, now: number) => PlaceRowFix {
         run: (device) => {
           const current = () => {
             const listed = accountListStore.get().devices.get(device.deviceId)
-            return listed !== undefined && !needsMakoUpdate(listed.appVersion)
+            // The device's own word on its Mako where it said it lately: the account's is the one it joined with.
+            return listed !== undefined && !needsMakoUpdate(deviceFollowStore.get().versions[device.deviceId]?.version ?? listed.appVersion)
           }
           void askDeviceUpdate(device.deviceId, () => macCall<PlaceUpdate>(client.gateway, client.deviceId, device.deviceId, "mako:place-update", []), { refresh: () => void client.list.refreshDevices().catch(() => undefined), current })
         },

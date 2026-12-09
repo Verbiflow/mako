@@ -17,6 +17,9 @@ import type { CloudAccountState, CloudDevice } from "@/lib/types"
 import { localWords } from "@mako/protocol/computer-words"
 import type { WakeFacts } from "@mako/protocol/wake"
 import { ownWake } from "@/state/wake-desk"
+import { useDeviceFollow, watchDeviceFollow } from "@/state/device-follow"
+import { followedRow, type FollowedRow } from "@/lib/device-follow-words"
+import { machineSetupLine } from "@mako/host/contracts/machine-setups"
 
 type SignedIn = Extract<CloudAccountState, { status: "signed-in" }>
 
@@ -86,7 +89,24 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
   const refused = useMachineSetups((store) => store.refused)
   useEffect(() => machineSetups.load(), [])
   const counts = usePlaceCounts()
-  const list = useMemo<CloudDevice[]>(() => devices?.list ?? [current], [devices, current])
+  // How this Mac's host brings each other device along by itself: its row says Updating…, then Up to date.
+  useEffect(() => watchDeviceFollow(), [])
+  const followedState = useDeviceFollow((store) => store.followed)
+  const followed = useMemo(() => {
+    const rows = new Map<string, FollowedRow>()
+    for (const [device, each] of Object.entries(followedState)) {
+      const name = devices?.list.find((listed) => listed.id === device)?.name ?? "it"
+      const setup = each.setup ? setups.find((one) => one.id === each.setup) : undefined
+      const row = followedRow(each, name, setup ? machineSetupLine(setup) : undefined)
+      if (row) rows.set(device, row)
+    }
+    return rows
+  }, [followedState, devices, setups])
+  // The account keeps the version each device joined with; the one it says it runs now, where heard, is newer.
+  const list = useMemo<CloudDevice[]>(() => (devices?.list ?? [current]).map((device) => {
+    const version = followedState[device.id]?.version
+    return version && version !== device.appVersion ? { ...device, appVersion: version } : device
+  }), [devices, current, followedState])
   // The account's word on each device counts only while this Mac's link to the account is up (`deviceEvidence`).
   const { runs, quiet, why, heard } = useMemo(() => deviceEvidence(counts, list, current.id, connection === "connected"), [counts, list, current.id, connection])
   return (
@@ -117,6 +137,7 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       threadsBusy={busy?.startsWith("threads:") ? busy.slice("threads:".length) : undefined}
       onApiRuns={(deviceId, accept) => void cloudAccount.setDeviceApiRuns(deviceId, accept)}
       apiRunsBusy={busy?.startsWith("api-runs:") ? busy.slice("api-runs:".length) : undefined}
+      followed={followed}
       ssh={{ setups, refused, start: (input) => machineSetups.start(input), stop: (id) => machineSetups.stop(id) }}
       ownWake={ownWake}
     />

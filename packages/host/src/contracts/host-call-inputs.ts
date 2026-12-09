@@ -2602,6 +2602,7 @@ const inputs = {
   "mako:device-access": () => z.tuple([]),
   "mako:device-access-set": () => z.tuple([z.boolean()]),
   "mako:device-api-runs-set": () => z.tuple([z.string(), z.boolean()]),
+  "mako:device-follow": () => z.tuple([]),
   "mako:device-harness-install": () => z.tuple([z.string(), z.string()]),
   "mako:device-harnesses": () => z.tuple([z.string()]),
   "mako:device-sign-in": () => z.tuple([z.string(), sharedInput4()]),
@@ -4474,6 +4475,7 @@ const inputs = {
   "mako:place-sign-in-wait": () =>
     z.tuple([z.object({ id: z.string(), waitMs: z.number().optional() })]),
   "mako:place-update": () => z.tuple([]),
+  "mako:place-version": () => z.tuple([]),
   "mako:plan-build-claim": () =>
     z.tuple([
       z.string(),
@@ -5675,6 +5677,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:device-access", "control"],
   ["mako:device-access-set", "control"],
   ["mako:device-api-runs-set", "usage"],
+  ["mako:device-follow", "application"],
   ["mako:device-harness-install", "harnesses"],
   ["mako:device-harnesses", "harnesses"],
   ["mako:device-sign-in", "harnesses"],
@@ -5920,6 +5923,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:place-sign-in", "harnesses"],
   ["mako:place-sign-in-wait", "harnesses"],
   ["mako:place-update", "application"],
+  ["mako:place-version", "application"],
   ["mako:plan-build-claim", "workspaces"],
   ["mako:plan-build-record", "workspaces"],
   ["mako:plan-build-release", "workspaces"],
