@@ -25,7 +25,8 @@ import { FinTab } from "@/components/stage/child-tabs"
 import { SessionTabList } from "@/components/stage/session-tabs"
 import { RoutedOpenContext } from "@/components/transcript/routed-open"
 import { Welcome } from "@/components/transcript/transcript"
-import { OceanScene } from "@/components/ui/ocean-scene"
+import { OceanScene, WindowBackdrop } from "@/components/ui/ocean-scene"
+import { useBackdropBehindWindow } from "@/state/appearance"
 import { WorkbenchStrip } from "@/components/stage/stage-strip"
 import { Avatar } from "@/components/ui/avatar"
 import { IconAction, Keys } from "@/components/ui/kit"
@@ -185,12 +186,13 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
   return (
     <AskBringBack value={askBringBack}>
     <TooltipProvider delayDuration={350}>
-    <div className="web-desk flex min-h-0 min-w-0 flex-1 flex-col bg-shell">
+    <div data-window-shell className="web-desk relative isolate flex min-h-0 min-w-0 flex-1 flex-col bg-shell">
+      <WindowBackdrop />
       <DeskTitleBar starting={starting} onNew={() => newThread()} />
       <div className="relative flex min-h-0 min-w-0 flex-1">
         {railSlide.present ? (
           <div ref={railGroup} className={cn("flex min-h-0 shrink-0", railSlide.leaving && "pointer-events-none absolute inset-y-0 left-0 z-20")}>
-            <nav ref={rail} aria-label="Threads" style={{ width: prefsStore.get().railWidth }} className="flex min-h-0 shrink-0 flex-col overflow-hidden">
+            <nav ref={rail} data-rail aria-label="Threads" style={{ width: prefsStore.get().railWidth }} className="flex min-h-0 shrink-0 flex-col overflow-hidden">
               <AgentThreads />
               <DeskIdentity settings={!starting && (under.kind === "settings" || under.kind === "setup")} onSettings={() => open({ kind: "settings" })} />
             </nav>
@@ -595,6 +597,7 @@ function DeskThread({ threadId, sessionId, addSessionRef, onArchived, onSession 
 
 /** New, as the desk's new thread: a tab of its own, the opening screen, and the composer tiled across the foot of the pane. */
 function DeskStart({ startIn, onDismiss, onStarted }: { startIn: StartIn | undefined; onDismiss: () => void; onStarted: (started: Started, where: string) => void }) {
+  const behindWindow = useBackdropBehindWindow()
   // Escape leaves, unless a choice of the start's is open over it: that one closes first.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -621,7 +624,7 @@ function DeskStart({ startIn, onDismiss, onStarted }: { startIn: StartIn | undef
       {/* The desktop's opening screen, its pane's own: the engraving under the headline and the composer, whose chips
           say where it runs and in what. */}
       <div data-slide-anchor="center" className="agent-surface relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
-        <OceanScene />
+        {behindWindow ? null : <OceanScene />}
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Welcome />
         </div>

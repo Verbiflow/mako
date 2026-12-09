@@ -1,8 +1,8 @@
 import { useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react"
 import { ChevronRightIcon } from "lucide-react"
-import { appearanceBackground, appearanceName, appearanceSidebar, BACKGROUNDS, builtInTheme, LOOKS, MAKO_THEME, SAVED_THEMES_MAX, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
+import { appearanceBackground, appearanceName, appearanceSidebar, appearanceTheme, BACKGROUNDS, builtInTheme, LOOKS, MAKO_THEME, SAVED_THEMES_MAX, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
 import { Action, Segmented } from "@/components/ui/kit"
-import { chosenLook, chosenPart, endPreview, previewAppearance, THEME_PAINTED } from "@/state/appearance"
+import { chosenLook, chosenPart, endPreview, glassAllowed, previewAppearance, THEME_PAINTED } from "@/state/appearance"
 import { cn } from "@/lib/utils"
 
 /**
@@ -21,6 +21,8 @@ export interface LookProps {
   onChoose: (next: Appearance) => void
   onSave: (next: Theme[]) => void
   onUndo: () => void
+  /** Offer the sidebar's look: a phone has no rail, so its Customize is the background alone. */
+  sidebarShown?: boolean
 }
 
 interface Card {
@@ -32,7 +34,7 @@ interface Card {
   unsaved?: true
 }
 
-export function LookPicker({ appearance, saved, onChoose, onSave, onUndo }: LookProps) {
+export function LookPicker({ appearance, saved, onChoose, onSave, onUndo, sidebarShown = true }: LookProps) {
   const light = useLight()
   const [open, setOpen] = useState(false)
   const current = appearanceName(appearance ?? undefined)
@@ -102,18 +104,22 @@ export function LookPicker({ appearance, saved, onChoose, onSave, onUndo }: Look
               <div className="text-label text-muted-foreground">Background, behind an empty Thread</div>
               <BackgroundPicker appearance={appearance} onChoose={onChoose} />
             </div>
-            <div className="flex items-center justify-between gap-4">
-              <div className="text-label text-muted-foreground">Sidebar</div>
-              <Segmented<SidebarLook>
-                label="Sidebar"
-                value={sidebar}
-                options={[
-                  { value: "solid", label: "Solid" },
-                  { value: "tinted", label: "Tinted" },
-                ]}
-                onChange={(next) => onChoose(chosenPart(appearance, { sidebar: next }))}
-              />
-            </div>
+            {sidebarShown ? (
+              <div className="flex items-center justify-between gap-4">
+                <div className="text-label text-muted-foreground">Sidebar</div>
+                <Segmented<SidebarLook>
+                  label="Sidebar"
+                  value={sidebar}
+                  options={[
+                    { value: "solid", label: "Solid" },
+                    { value: "tinted", label: "Tinted" },
+                    // Glass where it holds here: not under Reduce transparency, nor for a palette whose text wouldn't read on it.
+                    ...(glassAllowed(appearanceTheme(appearance ?? undefined)) ? [{ value: "glass" as const, label: "Glass" }] : []),
+                  ]}
+                  onChange={(next) => onChoose(chosenPart(appearance, { sidebar: next }))}
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -247,7 +253,7 @@ function Tile({ name, title, selected, first, onPreview, onChoose, onForget, wid
  * the accent), and a pane with its background, a line of text and the accent's mark.
  */
 function Miniature({ mode, background, sidebar }: { mode: Theme["dark"]; background: BackgroundId; sidebar: SidebarLook }) {
-  const chrome = sidebar === "tinted" ? `color-mix(in oklab, ${mode.background} 88%, ${mode.accent})` : mode.background
+  const chrome = sidebar === "tinted" ? `color-mix(in oklab, ${mode.background} 88%, ${mode.accent})` : sidebar === "glass" ? `color-mix(in oklab, ${mode.background} 55%, transparent)` : mode.background
   return (
     <span aria-hidden className="flex size-full" style={{ background: mode.background }} data-look-miniature={sidebar}>
       <span className="flex w-5 shrink-0 flex-col gap-1 p-1" style={{ background: chrome }}>

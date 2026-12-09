@@ -394,6 +394,13 @@ for (const deadline = Date.now() + 5 * 60_000; !(account.state.status === "signe
   await new Promise((resolve) => setTimeout(resolve, 500))
   account = AccountSchema.parse(await call("mako:cloud-account", []))
 }
+// A committed recipe runs once the person approves it as written (`RecipeApprovals`): approved here as the card's
+// Approve does, so the app starts, now or at `app-start`.
+const Approval = z.object({ approval: z.object({ project: z.string(), fingerprint: z.string() }).optional() }).loose()
+if (values.app || values.recipe) {
+  const waiting = Approval.parse(await call("mako:thread-app", [api])).approval
+  if (waiting) await call("mako:recipe-approve", [waiting.project, waiting.fingerprint])
+}
 if (values.app) await call("mako:thread-app-start", [api])
 console.log(`READY ${JSON.stringify({ dataRoot, sessions: SESSIONS.length + 1 })}`)
 

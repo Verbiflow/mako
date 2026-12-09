@@ -113,7 +113,7 @@ export interface AppearanceSetInput {
   custom?: JsonValue
   /** What lies behind an empty Thread, by id (`BACKGROUNDS`). */
   background?: string
-  /** How the window's chrome sits on it: solid or tinted (`SIDEBARS`). */
+  /** How the window's chrome sits on it: solid, tinted or glass (`SIDEBARS`). */
   sidebar?: string
   /** A whole look by name (`LOOKS`): its palette, background and sidebar together. */
   look?: string
@@ -319,7 +319,7 @@ export const APPEARANCE_SET_TOOL: ThreadToolDefinition = {
       theme: "A palette's name from appearance_get.",
       custom: "Your own, checked for WCAG AA: {name, seeds: {neutralHue, neutralChroma ≤0.04, neutralChromaLight ≤0.02, accentHue, accentChroma ≤0.16}}, or {name, dark, light}, each {background, surface, text, accent} and optionally raised, popover, muted, faint, border; colours #rrggbb or oklch(L C H); a mode left out stays.",
       background: "Behind an empty Thread, as appearance_get lists them.",
-      sidebar: "solid or tinted.",
+      sidebar: "solid, tinted or glass.",
       look: "A whole look by name: palette, background and sidebar together.",
       save: "custom: true keeps it by name.",
       clientKey: "Your own key: a repeat is the same change.",

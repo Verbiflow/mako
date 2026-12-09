@@ -193,11 +193,18 @@ Appearance is one row of looks (`LOOKS`, `theme-picker.tsx`): each card a
 palette with the background and the sidebar that suit it, set in one click, and
 Mako's own first, today's look and the default; hover or focus previews it on the
 whole window. A folded Customize changes the background or the sidebar on its
-own: solid (today's) or tinted (the shell washed with 6% of the accent). There
-are no sliders and no tokens for the person; an agent's own palette shows as a
-card. Glass (a translucent shell over macOS's vibrancy) was weighed and left
-out: the backgrounds are an empty Thread's, never behind the rail, so it would
-show only the desktop, where its text's contrast can't be held.
+own: solid (today's), tinted (the shell washed with 6% of the accent) or glass.
+Glass moves the background from behind an empty Thread to behind the whole
+window (`WindowBackdrop`, in the window's own stacking context): the rail is a
+frosted pane over it (the shell at 70% with the background blurred through,
+`[data-rail]`) and the workbench mostly opaque (80%, `[data-workbench]`), so
+behind the transcript it stays calm and dimmed; over an empty Thread the workbench
+is clear, and the background shows as it did behind that pane alone. Glass is worn tinted where it can't hold
+(`sidebarWorn`): under Reduce transparency, where the window can't blur, or for a
+palette whose text wouldn't read on the rail or the workbench at the
+background's brightest (`glassHolds`; every built-in does). The phone has no rail: its background stays
+an empty Thread's. There are no sliders and no tokens for the person; an agent's
+own palette shows as a card.
 
 An agent reads and changes it with the in-Thread `mako` server's
 `appearance_get` and `appearance_set` (`AppearanceTool`), offered to Threads and

@@ -434,6 +434,7 @@ export function Appearance() {
   const client = useWebClient()
   const [theme, setTheme] = useTheme(client.preferences)
   const palette = usePalette(client.preferences)
+  const form = useForm()
   return (
     <>
       <Group title="Appearance">
@@ -454,7 +455,7 @@ export function Appearance() {
       </Group>
       <Group title="Look">
         <div className="p-3">
-          <LookPicker appearance={palette.appearance} saved={palette.saved} onChoose={palette.choose} onSave={palette.save} onUndo={palette.undo} />
+          <LookPicker appearance={palette.appearance} saved={palette.saved} onChoose={palette.choose} onSave={palette.save} onUndo={palette.undo} sidebarShown={form !== "phone"} />
         </div>
       </Group>
     </>

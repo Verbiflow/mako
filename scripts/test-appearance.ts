@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { z } from "zod"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
-import { appearanceBackground, appearanceSidebar, appearanceTheme, BACKGROUNDS, LOOKS, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
+import { appearanceBackground, appearanceSidebar, appearanceTheme, BACKGROUNDS, glassHolds, LOOKS, sidebarWorn, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
 import { isPreferenceName, PREFERENCE_SCHEMAS, readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { PREFERENCE_VALUE_BYTES } from "@mako/protocol/preferences"
@@ -191,7 +191,7 @@ test("an agent's appearance_set is the person's appearance preference, heard by 
 
   // A whole look by name: its palette, background and sidebar together.
   assert.equal((await call("mako:appearance-set", { look: "dusk", clientKey: "k8" })).outcome, "set")
-  assert.deepEqual([store.value("appearance")?.theme, store.value("appearance")?.background, store.value("appearance")?.sidebar], ["Dusk", "aurora", "tinted"])
+  assert.deepEqual([store.value("appearance")?.theme, store.value("appearance")?.background, store.value("appearance")?.sidebar], ["Dusk", "aurora", "glass"])
   assert.equal((await call("mako:appearance-set", { sidebar: "frosted", clientKey: "k9" })).refused, "invalid")
 
   // The person's own choice in Settings: an ordinary later edit, naming no Thread, which the agent's next change replaces as its "before".
@@ -222,7 +222,16 @@ test("a look sets palette, background and sidebar together, and Mako's own, soli
   assert.equal(themeCss(undefined, "solid"), "", "today's look writes nothing")
   assert.match(themeCss(undefined, "tinted"), /^:root:not\(\.light\)\{--shell:color-mix\(in oklab, oklch\(0\.175 0\.009 50\) 94%, oklch\(0\.74 0\.08 245\)\)\}:root\.light\{--shell:/, "tinted Mako sets the shell alone")
   assert.match(themeCss(abyss, "tinted"), /--accent:var\(--raised\);--shell:color-mix\(in oklab, oklch\(0\.175 0\.018 250\) 94%, oklch\(0\.74 0\.085 222\)\)\}/, "a palette's tinted shell follows its tokens")
-  assert.equal(appearanceSidebar({ sidebar: "glass" }), "solid", "a sidebar this build doesn't know reads as solid")
+  assert.equal(appearanceSidebar({ sidebar: "frosted" }), "solid", "a sidebar this build doesn't know reads as solid")
+  const glass = themeCss(abyss, "glass")
+  assert.match(glass, /\[data-rail\]\{background-color:color-mix\(in oklab, var\(--shell\) 70%, transparent\);-webkit-backdrop-filter:blur\(24px\) saturate\(1\.2\);backdrop-filter:blur\(24px\) saturate\(1\.2\)\}/, "a glass rail is frosted over the window's background")
+  assert.match(glass, /\[data-workbench\]\{background-color:color-mix\(in oklab, var\(--surface\) 80%, transparent\)\}/, "and the workbench keeps it calm behind the transcript")
+  assert.match(glass, /\[data-workbench\]:has\(\[data-empty-transcript\]\)\{background-color:transparent\}$/, "and clear over an empty Thread")
+  assert.equal(sidebarWorn("glass", false), "tinted", "glass that can't hold is worn tinted")
+  assert.equal(sidebarWorn("glass", true), "glass")
+  for (const theme of BUILT_IN_THEMES) assert.ok(glassHolds(theme), `${theme.name}'s text reads on a glass rail at its worst`)
+  const faint: Theme = { ...abyss, dark: { ...abyss.dark, muted: "oklch(0.6 0.01 250)" } }
+  assert.equal(glassHolds(faint), false, "a palette whose muted text wouldn't read on glass is worn tinted")
   assert.equal(appearanceSidebar(undefined), "solid")
 })
 
