@@ -63,7 +63,7 @@ try {
   assert.equal(own.env.CODEX_HOME, undefined)
   assert.deepEqual((await isolated.accounts.list()).map((account) => [account.harness, account.name]), [["codex", "default"], ["claude", "default"]])
   // Codex lists its models whatever its login: its own login read without credentials is what says it can't run, unless
-  // a key in the environment or another provider in its config stands in for one.
+  // another provider in its config stands in for one. A key in the host's environment doesn't: no launch passes it on.
   const keys = { OPENAI_API_KEY: process.env.OPENAI_API_KEY, CODEX_API_KEY: process.env.CODEX_API_KEY }
   delete process.env.OPENAI_API_KEY
   delete process.env.CODEX_API_KEY
@@ -71,7 +71,7 @@ try {
   try {
     assert.equal((await codexDefault())?.signedOut, true, "Codex's own login, with no credentials, is read signed out")
     process.env.OPENAI_API_KEY = "fixture-key"
-    assert.equal((await codexDefault())?.signedOut, undefined, "a key in the environment signs it in")
+    assert.equal((await codexDefault())?.signedOut, true, "a key in the environment signs no session in, so the row reads signed out")
     delete process.env.OPENAI_API_KEY
     await writeFile(join(home, ".codex", "config.toml"), 'model_provider = "ollama"\n')
     assert.equal((await codexDefault())?.signedOut, undefined, "another provider needs no OpenAI login")
