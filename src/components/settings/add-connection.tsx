@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon, KeyRoundIcon, LaptopMinimalIcon, SearchIcon, ServerIcon, XIcon } from "lucide-react"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
+import { pressedAnchor } from "@/lib/pressed-anchor"
 import { FIELD, Action, Check, Eyebrow, IconAction } from "@/components/ui/kit"
 import { HarnessIcon, ProviderIcon } from "@/components/ui/provider-icon"
 import { Spinner } from "@/components/ui/spinner"
@@ -61,6 +62,8 @@ export function AddConnection({ onClose }: { onClose: () => void }) {
   const [picked, setPicked] = useState<ModelConnectionProvider | null>(null)
   const search = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
+  // Mounted by the press on Add a connection: it opens there.
+  const [anchor] = useState(pressedAnchor)
   useEffect(() => {
     accounts.load()
     void modelConnections.detectLocal()
@@ -78,63 +81,65 @@ export function AddConnection({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
-      <DialogContent
-        className="flex max-h-[min(40rem,88vh)] max-w-lg flex-col overflow-hidden p-0"
-        onOpenAutoFocus={(event) => {
-          event.preventDefault()
-          search.current?.focus()
-        }}
+    <AnchoredPopover
+      open
+      onOpenChange={(open) => { if (!open && !busy) onClose() }}
+      anchor={anchor}
+      align="end"
+      className="max-h-[min(40rem,88vh)] w-[min(32rem,calc(100vw-24px))]"
+      onOpenAutoFocus={(event) => {
+        event.preventDefault()
+        search.current?.focus()
+      }}
       >
-        {picked ? (
-          picked.kind === "subscription" ? (
-            <SubscriptionDetail provider={picked} onBack={() => setPicked(null)} onClose={onClose} />
-          ) : (
-            <ConnectionForm provider={picked} onBusy={setBusy} onBack={() => setPicked(null)} onClose={onClose} />
-          )
+      {picked ? (
+        picked.kind === "subscription" ? (
+          <SubscriptionDetail provider={picked} onBack={() => setPicked(null)} onClose={onClose} />
         ) : (
-          <>
-            <header className="flex items-center gap-3 px-5 pt-5 pb-3">
-              <DialogTitle className="flex-1">Add a connection</DialogTitle>
-              <IconAction label="Close" onClick={onClose}>
-                <XIcon />
-              </IconAction>
-            </header>
-            <div className="px-5 pb-3">
-              <label className="flex h-8 items-center gap-2 bg-surface px-2.5 focus-within:ring-border">
-                <SearchIcon className="size-3.5 shrink-0 text-faint" />
-                <input
-                  ref={search}
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search providers, gateways and servers"
-                  aria-label="Search connections"
-                  className="min-w-0 flex-1 bg-transparent text-ui text-foreground placeholder:text-faint focus:outline-none"
-                />
-              </label>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-              {groups.map(({ rows, ...group }) => {
-                return (
-                  <section key={group.kind} aria-label={group.title} className="pt-2 pb-1">
-                    <Eyebrow className="px-2 pb-0.5">{group.title}</Eyebrow>
-                    <p className="px-2 pb-1.5 text-label text-faint">{group.note}</p>
-                    {rows.map((provider) => (
-                      <ProviderRow key={provider.id} provider={provider} onPick={pick} />
-                    ))}
-                  </section>
-                )
-              })}
-              {!groups.length ? (
-                <p className="px-2 py-8 text-center text-ui text-faint">
-                  Nothing matches. A custom endpoint takes any OpenAI-compatible URL.
-                </p>
-              ) : null}
-            </div>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+          <ConnectionForm provider={picked} onBusy={setBusy} onBack={() => setPicked(null)} onClose={onClose} />
+        )
+      ) : (
+        <>
+          <header className="flex items-center gap-3 px-5 pt-5 pb-3">
+            <AnchoredTitle className="flex-1">Add a connection</AnchoredTitle>
+            <IconAction label="Close" onClick={onClose}>
+              <XIcon />
+            </IconAction>
+          </header>
+          <div className="px-5 pb-3">
+            <label className="flex h-8 items-center gap-2 bg-surface px-2.5 focus-within:ring-border">
+              <SearchIcon className="size-3.5 shrink-0 text-faint" />
+              <input
+                ref={search}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search providers, gateways and servers"
+                aria-label="Search connections"
+                className="min-w-0 flex-1 bg-transparent text-ui text-foreground placeholder:text-faint focus:outline-none"
+              />
+            </label>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+            {groups.map(({ rows, ...group }) => {
+              return (
+                <section key={group.kind} aria-label={group.title} className="pt-2 pb-1">
+                  <Eyebrow className="px-2 pb-0.5">{group.title}</Eyebrow>
+                  <p className="px-2 pb-1.5 text-label text-faint">{group.note}</p>
+                  {rows.map((provider) => (
+                    <ProviderRow key={provider.id} provider={provider} onPick={pick} />
+                  ))}
+                </section>
+              )
+            })}
+            {!groups.length ? (
+              <p className="px-2 py-8 text-center text-ui text-faint">
+                Nothing matches. A custom endpoint takes any OpenAI-compatible URL.
+              </p>
+            ) : null}
+          </div>
+        </>
+      )}
+    </AnchoredPopover>
   )
 }
 
@@ -178,7 +183,7 @@ function PaneHeader({ provider, title, onBack, onClose, disabled }: { provider: 
         <ArrowLeftIcon />
       </IconAction>
       <MarkTile><ConnectionMark provider={provider} /></MarkTile>
-      <DialogTitle className="flex-1 truncate">{title}</DialogTitle>
+      <AnchoredTitle className="flex-1 truncate">{title}</AnchoredTitle>
       <IconAction label="Close" disabled={disabled} onClick={onClose}>
         <XIcon />
       </IconAction>

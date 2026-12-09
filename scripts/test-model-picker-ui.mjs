@@ -155,7 +155,7 @@ async function checkWindow() {
     await navigate(window, `${base}?mock&plugins=none`)
     await until(`document.querySelector('.composer-box') !== null`, "the mock desk draws its composer", 30_000)
     await evaluate(`import('/src/state/apexes.ts').then(({ openNewApex }) => { openNewApex(); return true })`)
-    await until(`document.querySelector('[data-apex-dialog]') !== null && document.querySelector('${TRIGGER}') !== null`, "the New Apex dialog opens")
+    await until(`document.querySelector('[data-apex-dialog]') !== null && document.querySelector('${TRIGGER}') !== null`, "the New Apex form opens")
     // The mock's catalogs are short; a signed-in account's can list dozens, which is when the search shows and the
     // list outgrows a short window. Every harness gets such a catalog.
     await evaluate(`import('/src/state/providers.ts').then(({ providerStore }) => {
@@ -199,7 +199,7 @@ async function checkWindow() {
     await press("Escape")
     await until(GONE, "Escape closes the picker", 3_000).catch(() => undefined)
     await expect("Escape closes the picker", GONE)
-    await expect("Escape leaves the dialog open", `document.querySelector('[data-apex-dialog]') !== null`)
+    await expect("Escape leaves the form open", `document.querySelector('[data-apex-dialog]') !== null`)
     await expect("focus goes back to the button", `document.activeElement === document.querySelector('${TRIGGER}')`)
 
     guard.at("choosing a model far down the list")
@@ -229,11 +229,16 @@ async function checkWindow() {
     await expect("made 480 px tall while open, the picker still lies inside the window", FITS)
 
     guard.at("clicking outside")
-    // The dialog's title, which the panel never covers; at this height it can cover the fields.
-    await click(`[data-apex-dialog] h2`)
+    // The form's own top-left corner, which the panel never covers: it opens at its button, on the form's right, and at
+    // this height it can cover the fields and the title.
+    const corner = await evaluate(`(() => { const r = document.querySelector('[data-apex-dialog]').getBoundingClientRect(); return { x: Math.round(r.left + 6), y: Math.round(r.top + 6) } })()`)
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...corner })
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...corner })
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...corner })
+    await frames()
     await until(GONE, "a click outside closes the picker", 3_000).catch(() => undefined)
     await expect("a click outside closes the picker", GONE)
-    await expect("a click outside leaves the dialog open", `document.querySelector('[data-apex-dialog]') !== null`)
+    await expect("a click outside the picker, on the form, leaves the form open", `document.querySelector('[data-apex-dialog]') !== null`)
 
     guard.at("opening by keyboard")
     await resize(900)

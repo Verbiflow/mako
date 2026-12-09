@@ -155,7 +155,7 @@ async function shoot() {
     assert.match(dialog, /Cost by type/)
     assert.equal(await evaluate("document.querySelectorAll('[data-usage-chart=model] [role=group] > div > div').length"), 30, "a bar for each of its days")
     assert.equal(await evaluate("Boolean(document.activeElement?.closest('[data-usage-model-dialog]'))"), true, "focus moves into the dialog")
-    await capture(`usage-model-dialog-${theme}.png`, "[data-slot=dialog-content]")
+    await capture(`usage-model-dialog-${theme}.png`, "[data-slot=anchored-popover]")
     await page.sendInputEvent({ type: "keyDown", keyCode: "Escape" })
     await until("!document.querySelector('[data-usage-model-dialog]')", "the dialog closed")
     assert.equal(await evaluate("document.activeElement?.hasAttribute('data-usage-model-open')"), true, "focus is back on the row")

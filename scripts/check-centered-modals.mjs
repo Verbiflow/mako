@@ -42,14 +42,6 @@ export const ALLOWED = {
   "src/web-client/preview.tsx": "a Thread's running app, a viewer the size of the window",
   // Still to move to a popover or into the page, as of 2026-12-09 (the inventory in docs/design-rules.md). Take one
   // off once it opens at its control; never add one.
-  "src/components/apexes/apex-dialog.tsx": "to convert",
-  "src/components/automations/automation-review.tsx": "to convert",
-  "src/components/inspector/turn-undo.tsx": "to convert",
-  "src/components/transcript/rewind-button.tsx": "to convert",
-  "src/components/settings/add-connection.tsx": "to convert",
-  "src/components/settings/connect-model.tsx": "to convert",
-  "src/components/settings/devices-section.tsx": "to convert",
-  "src/components/settings/usage-model-dialog.tsx": "to convert",
   "src/web-client/agents.tsx": "to convert",
   "src/web-client/app.tsx": "to convert",
   "src/web-client/devices.tsx": "to convert",

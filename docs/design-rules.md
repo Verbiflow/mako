@@ -140,9 +140,9 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   sharing? [Stop] [Cancel]" sits at Stop sharing. The person, on 2026-12-09, of a centered "Share this Thread" dialog:
   "Instead of occupying the whole center of the screen and dimming everything in the back." What it does:
   - It opens at its anchor: a ref's element, or `pressedAnchor()` (`src/lib/pressed-anchor.ts`), the control last
-    pressed by pointer, Return or Space, for one asked for from state (`confirmAction`, Wait › At a time…). A menu's
-    row gone with its menu leaves the place it was pressed at; with nothing pressed (a shortcut on the window) it opens
-    near the top, centered, as the palette.
+    pressed by pointer, Return or Space, or by a key of its own on a focused row (T on an automation), for one asked
+    for from state (`confirmAction`, Wait › At a time…). A menu's row gone with its menu leaves the place it was
+    pressed at; with nothing pressed (a chord on the window) it opens near the top, centered, as the palette.
   - Once drawn it never moves: the side that fit and its offset along it are kept, so a list that loads or a line that
     answers grows it in place, and a press aimed at a row lands on that row (#2097). A list that arrives later keeps
     its room while it reads (Restore a version keeps three rows).
@@ -152,8 +152,7 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
 
   What takes the whole window is few, and listed with why in `scripts/check-centered-modals.mjs`, which `npm run lint`
   runs: a lightbox, drawing on an image, the palettes, Settings' page, quitting Mako, What is where. The rest of the
-  inventory of 2026-12-09 (New Apex, an automation's review, Undo and Rewind, Settings' connection and machine forms,
-  a model's usage, and the web app's sheets that are dialogs on a wide screen) is listed there "to convert"
+  inventory of 2026-12-09 (the web app's sheets that are dialogs on a wide screen) is listed there "to convert"
   until it moves to a popover or into its page; the list only shrinks. `npm run test:anchored-popover-ui` holds the
   primitive: at its control, nothing dimmed, the keys, held while its list arrives, a sheet on a phone.
 - **Three UI type sizes only** — `text-label` (12), `text-ui` (14),

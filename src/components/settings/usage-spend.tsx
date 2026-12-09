@@ -308,7 +308,7 @@ function Breakdowns({ window, metric }: { window: UsageWindow; metric: UsageMetr
   const [by, setBy] = useState<Breakdown>("model")
   // The model opened, kept once closed so the dialog leaves showing what it showed.
   const [opened, setOpened] = useState<{ key: string; open: boolean } | null>(null)
-  // The row that opened it: the dialog has no trigger of its own, so the keyboard goes back here when it closes.
+  // The row that opened it: the model's popover opens there, and the keyboard goes back here when it closes.
   const opener = useRef<HTMLElement | null>(null)
   const chosen = opened ? window.models.find((model) => modelKey(model) === opened.key) : undefined
   const harnessOf = new Map(window.sources.map((source) => [source.source, source.harness]))
@@ -396,6 +396,7 @@ function Breakdowns({ window, metric }: { window: UsageWindow; metric: UsageMetr
             metric={metric}
             open={Boolean(opened?.open)}
             onOpenChange={(open) => setOpened((previous) => (previous ? { ...previous, open } : null))}
+            anchor={opener}
             onCloseAutoFocus={(event) => {
               event.preventDefault()
               if (opener.current?.isConnected) opener.current.focus()

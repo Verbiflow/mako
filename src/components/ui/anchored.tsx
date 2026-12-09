@@ -36,6 +36,7 @@ const EDGE_PX = 12
 const STEPS = new Map([["ArrowDown", 1], ["ArrowRight", 1], ["ArrowUp", -1], ["ArrowLeft", -1]])
 const TABBABLE = "input:not([disabled]):not([type=hidden]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])"
 const STEPPED = "button:not([disabled]), [role=option], [role=menuitem], a[href]"
+const FIELDS = "input:not([disabled]):not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea:not([disabled]), select:not([disabled])"
 
 function stepFocus(event: React.KeyboardEvent<HTMLElement>) {
   const step = STEPS.get(event.key)
@@ -59,7 +60,7 @@ function stepFocus(event: React.KeyboardEvent<HTMLElement>) {
  *   time it draws (a menu's row, the menu closed) leaves its last place; none at all opens near the top, centered.
  * - Once drawn it holds its place: a side that fit stays, whatever its content does after (a list that loads, a line
  *   that answers), so a press aimed at a row lands on that row (#2097). It still follows its anchor when that moves.
- * - Focus goes in (its first control, or what `onOpenAutoFocus` picks) and back to the anchor when it closes. Arrows
+ * - Focus goes in (its first field, else its first button but a corner's ✕, or what `onOpenAutoFocus` picks) and back to the anchor when it closes. Arrows
  *   step between its buttons; Return presses the focused one.
  * - At a phone's width it is a sheet along the bottom, its full width, with nothing dimmed behind it.
  */
@@ -170,6 +171,13 @@ export function AnchoredPopover({
           onOpenAutoFocus={(event) => {
             opener.current = document.activeElement
             onOpenAutoFocus?.(event)
+            if (event.defaultPrevented) return
+            // Its first field, or its first button but a corner's ✕, whose tooltip would stand over the title.
+            const node = content.current
+            const first = node?.querySelector<HTMLElement>(FIELDS) ?? [...(node?.querySelectorAll<HTMLElement>(TABBABLE) ?? [])].find((each) => each.getAttribute("aria-label") !== "Close")
+            if (!first) return
+            event.preventDefault()
+            first.focus({ preventScroll: true })
           }}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event)

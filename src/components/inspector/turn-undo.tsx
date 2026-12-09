@@ -3,10 +3,12 @@ import { CheckIcon, CopyIcon, TriangleAlertIcon } from "lucide-react"
 import type { KeptLines, TurnUndoFile, TurnUndoKept, TurnUndoLeft, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "@mako/host/contracts/turn-review"
 import { LineCounts } from "@/components/inspector/change-marks"
 import { FileIcon } from "@/components/ui/file-icon"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
 import { Action, IconAction } from "@/components/ui/kit"
 import { UNSURE } from "@/lib/turn-changes"
 import { lineWords } from "@/lib/turn-writers"
+import { pressedAnchor } from "@/lib/pressed-anchor"
+import { cn } from "@/lib/utils"
 import { acp } from "@/state/acp"
 
 type State =
@@ -21,7 +23,7 @@ type State =
  * lines. The preview groups the files three ways: what the undo takes back
  * (the scope's own lines, out; lines it removed, back), what it keeps
  * (yours, other threads', and those not sure whose), and stretches it can't split, left as
- * they are and named. Rewind stays the way to put the whole workspace back.
+ * they are and named. Rewind stays the way to put the whole workspace back. It opens at the Undo that asked.
  */
 export function TurnUndoDialog({ conversation, scope, prompt, open, onOpenChange, onUndone }: {
   conversation: string
@@ -33,6 +35,8 @@ export function TurnUndoDialog({ conversation, scope, prompt, open, onOpenChange
   onUndone?: (result: TurnUndoResult) => void
 }) {
   const [state, setState] = useState<State>({ kind: "loading" })
+  // Mounted by the press that asked for it: that control is where it opens.
+  const [anchor] = useState(pressedAnchor)
   const turn = scope.kind === "turn"
   const scopeKey = turn ? scope.requestId : "thread"
 
@@ -64,38 +68,37 @@ export function TurnUndoDialog({ conversation, scope, prompt, open, onOpenChange
   const busy = state.kind === "undoing"
   const whose = turn ? "this turn's" : "this thread's"
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next) }}>
-      <DialogContent className="flex max-h-[min(640px,85vh)] max-w-[560px] flex-col overflow-hidden p-0">
-        <div className="shrink-0 px-5 pt-5 pb-3">
-          <DialogTitle>{turn ? "Undo this turn" : "Undo this thread's changes"}</DialogTitle>
-          <p className="mt-1 truncate text-ui text-muted-foreground" title={prompt}>
-            {state.kind === "done" ? doneWords(state.result, whose) : prompt ? `“${prompt}”` : `Takes ${whose} lines out of the files as they are now.`}
-          </p>
-        </div>
-        <div data-turn-undo={state.kind} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-4">
-          {state.kind === "loading" ? <p className="text-ui text-faint">Reading whose each line is…</p> : null}
-          {state.kind === "error" ? <Notice tone="error">{state.message}</Notice> : null}
-          {preview?.refused && state.kind !== "done" ? <Notice tone="caution">{preview.refused}</Notice> : null}
-          {preview ? <Groups preview={preview} whose={whose} done={state.kind === "done"} /> : null}
-          {state.kind === "done" && state.result.backup ? <Backup name={state.result.backup} /> : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-3 px-5 py-3">
-          <p className="min-w-0 flex-1 text-label text-faint">
-            {state.kind === "done" ? "Nothing else in the checkout changed." : "The checkout is kept first, as a Git ref, for 14 days. Rewind puts the whole workspace back instead."}
-          </p>
-          {state.kind === "done" ? (
-            <Action tone="solid" onClick={() => onOpenChange(false)}>Done</Action>
-          ) : (
-            <>
-              <Action tone="ghost" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Action>
-              <Action tone="solid" data-turn-undo-confirm="" disabled={state.kind !== "ready" || !state.preview.undo.length || Boolean(state.preview.refused)} onClick={() => void undo()}>
-                {busy ? "Undoing…" : undoWords(preview?.undo.length ?? 0)}
-              </Action>
-            </>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
+    <AnchoredPopover open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next) }} anchor={anchor} align="end" className="max-h-[min(640px,85vh)] w-[min(560px,calc(100vw-24px))]" data-turn-undo-popover="">
+      <div className="shrink-0 px-4 pt-3.5 pb-3">
+        <AnchoredTitle>{turn ? "Undo this turn" : "Undo this thread's changes"}</AnchoredTitle>
+        <p className="mt-1 truncate text-ui text-muted-foreground" title={prompt}>
+          {state.kind === "done" ? doneWords(state.result, whose) : prompt ? `“${prompt}”` : `Takes ${whose} lines out of the files as they are now.`}
+        </p>
+      </div>
+      {/* Room for the preview while it reads: placed once, the popover grows into it rather than past the window. */}
+      <div data-turn-undo={state.kind} className={cn("min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4", state.kind === "loading" && "min-h-40")}>
+        {state.kind === "loading" ? <p className="text-ui text-faint">Reading whose each line is…</p> : null}
+        {state.kind === "error" ? <Notice tone="error">{state.message}</Notice> : null}
+        {preview?.refused && state.kind !== "done" ? <Notice tone="caution">{preview.refused}</Notice> : null}
+        {preview ? <Groups preview={preview} whose={whose} done={state.kind === "done"} /> : null}
+        {state.kind === "done" && state.result.backup ? <Backup name={state.result.backup} /> : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-3 px-4 py-3">
+        <p className="min-w-0 flex-1 text-label text-faint">
+          {state.kind === "done" ? "Nothing else in the checkout changed." : "The checkout is kept first, as a Git ref, for 14 days. Rewind puts the whole workspace back instead."}
+        </p>
+        {state.kind === "done" ? (
+          <Action tone="solid" onClick={() => onOpenChange(false)}>Done</Action>
+        ) : (
+          <>
+            <Action tone="ghost" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Action>
+            <Action tone="solid" data-turn-undo-confirm="" disabled={state.kind !== "ready" || !state.preview.undo.length || Boolean(state.preview.refused)} onClick={() => void undo()}>
+              {busy ? "Undoing…" : undoWords(preview?.undo.length ?? 0)}
+            </Action>
+          </>
+        )}
+      </div>
+    </AnchoredPopover>
   )
 }
 

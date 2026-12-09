@@ -1,9 +1,9 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { toast } from "sonner"
 import { Undo2Icon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { RewindWriter } from "@mako/host/contracts/workspace-snapshots"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
 import { acp, useAcp } from "@/state/acp"
 import { requestOf } from "@/state/acp-state"
 import { scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
@@ -38,6 +38,7 @@ export function RewindButton({
   const [open, setOpen] = useState(false)
   const [state, setState] = useState<PreviewState>({ kind: "loading" })
   const [busy, setBusy] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
   if (!snapshots || viewOnly) return null
   const boundary = snapshots[position]
   const pointLabel =
@@ -95,6 +96,7 @@ export function RewindButton({
   return (
     <>
       <button
+        ref={button}
         type="button"
         data-transcript-action="rewind"
         disabled={!boundary}
@@ -119,125 +121,127 @@ export function RewindButton({
         <Undo2Icon className={iconOnly ? "size-3.5" : "size-3"} />
         {iconOnly ? null : " Rewind"}
       </button>
-      <Dialog
+      <AnchoredPopover
         open={open}
         onOpenChange={(next) => {
           if (!busy) setOpen(next)
         }}
+        anchor={button}
+        className="w-[min(32rem,calc(100vw-24px))] space-y-4 overflow-y-auto p-4"
+        data-rewind=""
       >
-        <DialogContent className="space-y-4 p-5">
-          <DialogTitle>
-            {refused ? "No rewind for this answer" : `Rewind ${pointLabel}`}
-          </DialogTitle>
-          {refused !== undefined && (
-            <div className="space-y-3 text-ui">
-              <p>{refused}</p>
-              <p className="text-muted-foreground">
-                Rewind needs the workspace saved {pointLabel}. Mako still
-                records who changed each line, so Changes and file links work
-                as usual.
-              </p>
-            </div>
-          )}
-          {!refused && state.kind === "loading" && (
-            <p className="text-ui text-muted-foreground">
-              Checking the current workspace…
+        <AnchoredTitle>
+          {refused ? "No rewind for this answer" : `Rewind ${pointLabel}`}
+        </AnchoredTitle>
+        {refused !== undefined && (
+          <div className="space-y-3 text-ui">
+            <p>{refused}</p>
+            <p className="text-muted-foreground">
+              Rewind needs the workspace saved {pointLabel}. Mako still
+              records who changed each line, so Changes and file links work
+              as usual.
             </p>
-          )}
-          {!refused && state.kind === "error" && (
-            <div className="space-y-3 text-ui">
-              <p role="alert" className="text-destructive">
-                {state.message}
-              </p>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  disabled={busy}
-                  className="pressable hover:underline"
-                  onClick={() => void load()}
-                >
-                  Refresh preview
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className="pressable hover:underline"
-                  onClick={() => void recover()}
-                >
-                  Recover unfinished rewind
-                </button>
-              </div>
-            </div>
-          )}
-          {!refused && state.kind === "ready" && (
-            <div className="space-y-3 text-ui">
-              <p>
-                Restore {state.preview.changedFileCount}{" "}
-                {state.preview.changedFileCount === 1 ? "file" : "files"} across
-                this workspace to the state saved {pointLabel}.{" "}
-                {state.preview.stagingChanged
-                  ? "Staged changes will also be restored."
-                  : "Staged changes already match."}
-              </p>
-              <p className="text-code font-mono break-all text-muted-foreground">
-                {state.preview.target.scope}
-              </p>
-              <OthersWarning preview={state.preview} thread={thread} />
-              <KeptAsIs files={state.preview.keptAsIs} />
-              {!!state.preview.changedFiles.length && (
-                <ul className="text-code max-h-48 overflow-auto bg-raised p-3 font-mono">
-                  {state.preview.changedFiles.map((path) => (
-                    <li key={path} className="flex items-baseline gap-3">
-                      <span className="min-w-0 flex-1 break-all">{path}</span>
-                      <WritersLabel
-                        writers={state.preview.writers?.[path]}
-                        thread={thread}
-                      />
-                    </li>
-                  ))}
-                  {state.preview.changedFileCount >
-                    state.preview.changedFiles.length && (
-                    <li className="mt-2 text-muted-foreground">
-                      {state.preview.changedFileCount -
-                        state.preview.changedFiles.length}{" "}
-                      more files
-                    </li>
-                  )}
-                </ul>
-              )}
-              <p className="text-muted-foreground">
-                {state.preview.writers
-                  ? "Every change made since this checkpoint will be replaced."
-                  : "Changes made after this checkpoint, including your edits and other agents' edits, will be replaced."}{" "}
-                A new idle conversation will open {pointLabel}. The original
-                conversation stays available.
-              </p>
-              <p className="text-muted-foreground">
-                Ignored files stay in place. Git commits and your branch stay
-                where they are.
-              </p>
-            </div>
-          )}
-          <div className="flex justify-end gap-2 text-ui">
-            <button
-              type="button"
-              disabled={busy}
-              className="pressable px-3 py-1.5 hover:bg-foreground/5"
-              onClick={() => setOpen(false)}
-            >
-              {refused ? "Close" : "Cancel"}
-            </button>
-            {!refused && <button
-              type="button"
-              disabled={state.kind !== "ready" || busy}
-              className="pressable bg-foreground px-3 py-1.5 text-background disabled:opacity-40"
-              onClick={() => void restore()}
-            >
-              {busy ? "Restoring…" : "Restore files and rewind"}
-            </button>}
           </div>
-        </DialogContent>
-      </Dialog>
+        )}
+        {!refused && state.kind === "loading" && (
+          // Room for the preview while it's read: placed once, the popover grows into it, not past the window.
+          <p className="min-h-48 text-ui text-muted-foreground">
+            Checking the current workspace…
+          </p>
+        )}
+        {!refused && state.kind === "error" && (
+          <div className="space-y-3 text-ui">
+            <p role="alert" className="text-destructive">
+              {state.message}
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                className="pressable hover:underline"
+                onClick={() => void load()}
+              >
+                Refresh preview
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                className="pressable hover:underline"
+                onClick={() => void recover()}
+              >
+                Recover unfinished rewind
+              </button>
+            </div>
+          </div>
+        )}
+        {!refused && state.kind === "ready" && (
+          <div className="space-y-3 text-ui">
+            <p>
+              Restore {state.preview.changedFileCount}{" "}
+              {state.preview.changedFileCount === 1 ? "file" : "files"} across
+              this workspace to the state saved {pointLabel}.{" "}
+              {state.preview.stagingChanged
+                ? "Staged changes will also be restored."
+                : "Staged changes already match."}
+            </p>
+            <p className="text-code font-mono break-all text-muted-foreground">
+              {state.preview.target.scope}
+            </p>
+            <OthersWarning preview={state.preview} thread={thread} />
+            <KeptAsIs files={state.preview.keptAsIs} />
+            {!!state.preview.changedFiles.length && (
+              <ul className="text-code max-h-48 overflow-auto bg-raised p-3 font-mono">
+                {state.preview.changedFiles.map((path) => (
+                  <li key={path} className="flex items-baseline gap-3">
+                    <span className="min-w-0 flex-1 break-all">{path}</span>
+                    <WritersLabel
+                      writers={state.preview.writers?.[path]}
+                      thread={thread}
+                    />
+                  </li>
+                ))}
+                {state.preview.changedFileCount >
+                  state.preview.changedFiles.length && (
+                  <li className="mt-2 text-muted-foreground">
+                    {state.preview.changedFileCount -
+                      state.preview.changedFiles.length}{" "}
+                    more files
+                  </li>
+                )}
+              </ul>
+            )}
+            <p className="text-muted-foreground">
+              {state.preview.writers
+                ? "Every change made since this checkpoint will be replaced."
+                : "Changes made after this checkpoint, including your edits and other agents' edits, will be replaced."}{" "}
+              A new idle conversation will open {pointLabel}. The original
+              conversation stays available.
+            </p>
+            <p className="text-muted-foreground">
+              Ignored files stay in place. Git commits and your branch stay
+              where they are.
+            </p>
+          </div>
+        )}
+        <div className="flex justify-end gap-2 text-ui">
+          <button
+            type="button"
+            disabled={busy}
+            className="pressable px-3 py-1.5 hover:bg-foreground/5"
+            onClick={() => setOpen(false)}
+          >
+            {refused ? "Close" : "Cancel"}
+          </button>
+          {!refused && <button
+            type="button"
+            disabled={state.kind !== "ready" || busy}
+            className="pressable bg-foreground px-3 py-1.5 text-background disabled:opacity-40"
+            onClick={() => void restore()}
+          >
+            {busy ? "Restoring…" : "Restore files and rewind"}
+          </button>}
+        </div>
+      </AnchoredPopover>
     </>
   )
 }
