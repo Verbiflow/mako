@@ -1278,7 +1278,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const preferences = new PreferenceStore({
     file: join(environment.userRoot, "preferences.json"),
     account: async () => {
-      // A cloud machine reads its person's (the rules for every Fin and Apex among them) through its gateway link, never writing.
+      // A cloud machine reads its person's (the rules for every Fin and Apex among them) through its gateway link, and
+      // writes only their look (`MACHINE_PREFERENCES`), as an agent in one of its Threads changes it.
       if (config.machineAgentFd !== undefined) return machinePreferences(() => machineLink)
       const cloud = late.cloud
       if (!cloud?.preferences || !cloud.writePreferences) return undefined
@@ -2474,7 +2475,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     titleOf: (id) => live.listedOne(id)?.threadTitle,
     invoke: async (channel, args) => HostAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))),
-    readOnly: config.machineAgentFd !== undefined,
   })
   late.harnessTool = new HarnessTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),

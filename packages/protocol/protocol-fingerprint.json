@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 39
     },
-    "sha256": "560280371633388a9bdbba2dfbd3379d34b13d6c6ec223b51ce976b8e961b261",
+    "sha256": "57b376953647099cb5c0997659baf1989fa5dcafa011acf3f4d6f689d61d855f",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -625,6 +625,8 @@
       "ports:PortHeadSchema": "394c761dfea0bf83",
       "ports:PortRequestSchema": "0a32f9240a032662",
       "ports:PortTargetSchema": "be7fb67fa162c90e",
+      "preferences:MACHINE_PREFERENCES[0]": "0b028224d70ec1e7",
+      "preferences:MACHINE_PREFERENCES[1]": "02cbe7cd190d74fa",
       "preferences:PREFERENCES_MAX": "a68b412c4282555f",
       "preferences:PREFERENCES_PATH": "c2573bb1a8fcf0c7",
       "preferences:PREFERENCE_VALUE_BYTES": "ca902d4a8acbdea1",
