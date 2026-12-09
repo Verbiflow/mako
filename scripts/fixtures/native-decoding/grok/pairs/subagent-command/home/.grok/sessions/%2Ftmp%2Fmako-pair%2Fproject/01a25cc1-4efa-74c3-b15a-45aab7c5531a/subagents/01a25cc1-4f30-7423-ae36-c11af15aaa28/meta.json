@@ -1,0 +1,18 @@
+{
+  "subagent_id": "01a25cc1-4f30-7423-ae36-c11af15aaa28",
+  "attempt_id": "at1.c8b8a8d935e246e29b390e928600c629",
+  "parent_session_id": "01a25cc1-4efa-74c3-b15a-45aab7c5531a",
+  "child_session_id": "01a25cc1-4f30-7423-ae36-c11af15aaa28",
+  "subagent_type": "general-purpose",
+  "description": "Run the marker command",
+  "prompt": "Run `echo marker-9` in the shell and report what it printed.",
+  "status": "completed",
+  "started_at": "2026-12-09T21:41:42.323757797Z",
+  "completed_at": "2026-12-09T21:41:42.372020426Z",
+  "duration_ms": 49,
+  "tool_calls": 1,
+  "turns": 1,
+  "effective_context_source": "new",
+  "child_cwd": "/tmp/mako-pair/project",
+  "effective_model_id": "grok-4.6"
+}
