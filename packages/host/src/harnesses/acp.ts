@@ -261,15 +261,15 @@ type SessionMeta = NonNullable<NewSessionRequest["_meta"]>
 function mergeMeta(a: SessionMeta, b: SessionMeta): SessionMeta {
   const merged: SessionMeta = { ...a }
   for (const [key, value] of Object.entries(b)) {
-    const before = merged[key]
-    merged[key] = isPlainObject(before) && isPlainObject(value) ? mergeMeta(before, value) : value
+    const before = MetaObject.safeParse(merged[key]).data
+    const after = MetaObject.safeParse(value).data
+    merged[key] = before && after ? mergeMeta(before, after) : value
   }
   return merged
 }
 
-function isPlainObject(value: unknown): value is SessionMeta {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
+/** A `_meta` value that is an object of its own (an agent's namespace), not a list or a scalar. */
+const MetaObject = z.lazy(() => z.record(z.string(), z.unknown()))
 
 function newSessionRequest(
   cwd: string,
