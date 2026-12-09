@@ -1,6 +1,6 @@
-import { CheckIcon, CopyIcon, LinkIcon } from "lucide-react"
-import { useState } from "react"
-import { ShareAudienceSchema, type ShareAudience } from "@mako/protocol/shares"
+import { CheckIcon, CopyIcon, LinkIcon, XIcon } from "lucide-react"
+import { useEffect, useState, type KeyboardEvent } from "react"
+import { ShareAudienceSchema, type ShareAudience, type ShareListing } from "@mako/protocol/shares"
 import { Action, FIELD, Segmented } from "@/components/ui/kit"
 import { Spinner } from "@/components/ui/spinner"
 import { formatRelative } from "@/lib/format"
@@ -10,18 +10,29 @@ import { AUDIENCE_WORDS, SHARE_LINE, audienceLine } from "./share-words"
 
 type Who = "link" | "emails"
 
-/** The addresses a field names: split at commas, spaces and new lines, each read as its lower case, once. */
-function addressesOf(text: string): string[] {
-  return [...new Set(text.split(/[\s,;]+/).map((each) => each.trim().toLowerCase()).filter(Boolean))]
+/** Text that splits into addresses: at commas, semicolons, spaces and new lines. */
+const SEPARATOR = /[\s,;]+/
+const ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/** Whether `text` reads as an email address. */
+function isAddress(text: string): boolean {
+  return ADDRESS.test(text)
+}
+
+/** The addresses held as chips and the one being typed, each read as its lower case, once. */
+function addressesOf(chips: readonly string[], draft: string): string[] {
+  return [...new Set([...chips, draft.trim()].map((each) => each.toLowerCase()).filter(Boolean))]
 }
 
 /** The audience the panel's choice says, or why it says none yet. */
-function audienceOf(who: Who, text: string): { audience: ShareAudience } | { problem: string } {
+function audienceOf(who: Who, chips: readonly string[], draft: string): { audience: ShareAudience } | { problem: string } {
   if (who === "link") return { audience: { kind: "link" } }
-  const emails = addressesOf(text)
+  const emails = addressesOf(chips, draft)
   if (!emails.length) return { problem: "Add the email address of each person who may watch it." }
+  const wrong = emails.filter((email) => !isAddress(email))
+  if (wrong.length) return { problem: `${wrong.join(", ")} ${wrong.length === 1 ? "isn't an email address" : "aren't email addresses"}.` }
   const parsed = ShareAudienceSchema.safeParse({ kind: "emails", emails })
-  return parsed.success ? { audience: parsed.data } : { problem: `Check the addresses: ${emails.filter((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)).join(", ") || "up to 50"}.` }
+  return parsed.success ? { audience: parsed.data } : { problem: "A share names at most 50 people." }
 }
 
 function sameAudience(left: ShareAudience, right: ShareAudience): boolean {
@@ -33,9 +44,10 @@ function sameAudience(left: ShareAudience, right: ShareAudience): boolean {
 /**
  * Sharing one conversation, the same on every device: what's shared in one line, who may watch (anyone with the link,
  * or only the people named, who sign in as their address), then Create link, or the live link with Copy link, its
- * audience changed in place, and Stop sharing. `touch`: the phone's sheet, its controls a thumb's height.
+ * audience changed in place, and Stop sharing. `touch`: the phone's sheet, its controls a thumb's height. `compact`: the
+ * desk's popover, its words a size down.
  */
-export function SharePanel({ conversation, touch = false }: { conversation: string; touch?: boolean }) {
+export function SharePanel({ conversation, touch = false, compact = false }: { conversation: string; touch?: boolean; compact?: boolean }) {
   const share = useShares((state) => liveShareOf(state, conversation))
   const busy = useShares((state) => state.busy === conversation)
   const listed = useShares((state) => state.shares !== undefined)
@@ -43,25 +55,34 @@ export function SharePanel({ conversation, touch = false }: { conversation: stri
   const [stopping, setStopping] = useState(false)
   const held = share?.audience
   const [who, setWho] = useState<Who>(held?.kind === "emails" ? "emails" : "link")
-  const [text, setText] = useState(held?.kind === "emails" ? held.emails.join(", ") : "")
+  const [chips, setChips] = useState<string[]>(held?.kind === "emails" ? held.emails : [])
+  const [draft, setDraft] = useState("")
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1_500)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const copy = async (url: Pick<ShareListing, "url">) => setCopied(await copyShareLink(url))
   // The account's word on who may watch, read after the panel opened or changed elsewhere: the choice follows it.
   const [seen, setSeen] = useState(held)
   if (held !== seen) {
     setSeen(held)
     setWho(held?.kind === "emails" ? "emails" : "link")
-    setText(held?.kind === "emails" ? held.emails.join(", ") : "")
+    setChips(held?.kind === "emails" ? held.emails : [])
+    setDraft("")
   }
-  const chosen = audienceOf(who, text)
+  const chosen = audienceOf(who, chips, draft)
   const changed = share && "audience" in chosen && !sameAudience(chosen.audience, share.audience)
   const create = async () => {
     if (!("audience" in chosen)) return
     const made = await threadShares.share(conversation, chosen.audience)
-    if (made) await copyShareLink(made)
+    if (made) await copy(made)
   }
   const size = touch ? "md" : "sm"
   return (
     <div data-share-panel={share ? "live" : "off"} className="flex flex-col gap-3">
-      <p className="text-ui leading-relaxed text-pretty text-muted-foreground">{SHARE_LINE}</p>
+      <p className={cn("leading-relaxed text-pretty text-muted-foreground", compact ? "text-label" : "text-ui")}>{SHARE_LINE}</p>
       <div className="flex flex-col gap-2" data-share-audience={who}>
         <Segmented<Who>
           label="Who can watch it"
@@ -73,18 +94,11 @@ export function SharePanel({ conversation, touch = false }: { conversation: stri
         />
         {who === "emails" ? (
           <>
-            <textarea
-              aria-label="Email addresses"
-              placeholder="ada@example.com, grace@example.com"
-              value={text}
-              rows={2}
-              onChange={(event) => setText(event.target.value)}
-              className={cn(touch ? "web-field min-h-16" : cn(FIELD, "h-auto min-h-14 py-1.5"), "resize-none")}
-            />
+            <EmailChips chips={chips} draft={draft} touch={touch} onChips={setChips} onDraft={setDraft} />
             <p className="text-label text-faint">They sign in to Mako as that address to watch it.</p>
           </>
         ) : null}
-        {"problem" in chosen && text.trim() ? <p className="text-label text-caution">{chosen.problem}</p> : null}
+        {"problem" in chosen && (draft.trim() || chips.length) ? <p className="text-label text-caution">{chosen.problem}</p> : null}
       </div>
       {share ? (
         <>
@@ -97,12 +111,12 @@ export function SharePanel({ conversation, touch = false }: { conversation: stri
               className={cn(touch ? "web-field min-w-0 flex-1" : cn(FIELD, "flex-1 font-mono text-label"))}
             />
             {changed ? (
-              <Action tone="solid" size="md" data-share-action="save" disabled={busy} onClick={() => "audience" in chosen && void threadShares.change(share, chosen.audience)}>
+              <Action tone="solid" size={compact ? "sm" : "md"} data-share-action="save" disabled={busy} onClick={() => "audience" in chosen && void threadShares.change(share, chosen.audience)}>
                 {busy ? <Spinner /> : null}Save
               </Action>
             ) : (
-              <Action tone="solid" size="md" data-share-action="copy" onClick={() => void copyShareLink(share)}>
-                <CopyIcon />Copy link
+              <Action tone="solid" size={compact ? "sm" : "md"} data-share-action="copy" onClick={() => void copy(share)}>
+                {copied ? <CheckIcon /> : <CopyIcon />}{copied ? "Copied" : "Copy link"}
               </Action>
             )}
           </div>
@@ -128,12 +142,59 @@ export function SharePanel({ conversation, touch = false }: { conversation: stri
         </>
       ) : (
         <div className={cn("flex", touch ? "flex-col" : "justify-end")}>
-          <Action tone="solid" size="md" data-share-action="create" className={touch ? "h-11" : undefined} disabled={busy || !listed || !("audience" in chosen)} onClick={() => void create()}>
+          <Action tone="solid" size={compact ? "sm" : "md"} data-share-action="create" className={touch ? "h-11" : undefined} disabled={busy || !listed || !("audience" in chosen)} onClick={() => void create()}>
             {busy || !listed ? <Spinner /> : <LinkIcon />}Create link
           </Action>
         </div>
       )}
       {failure ? <p role="alert" className="text-label text-negative">{failure}</p> : null}
+    </div>
+  )
+}
+
+/**
+ * The people a share names, as chips: an address becomes a chip at a comma, a space, Enter or Tab, and a pasted list
+ * becomes chips at once. One that isn't an address is marked as it's typed; × or Backspace takes one off.
+ */
+function EmailChips({ chips, draft, touch, onChips, onDraft }: { chips: readonly string[]; draft: string; touch: boolean; onChips: (chips: string[]) => void; onDraft: (draft: string) => void }) {
+  const add = (more: readonly string[]) => onChips([...new Set([...chips, ...more.map((each) => each.trim().toLowerCase()).filter(Boolean)])])
+  const typed = (text: string) => {
+    const parts = text.split(SEPARATOR)
+    if (parts.length === 1) return onDraft(text)
+    add(parts.slice(0, -1))
+    onDraft(parts.at(-1) ?? "")
+  }
+  const key = (event: KeyboardEvent<HTMLInputElement>) => {
+    if ((event.key === "Enter" || event.key === "Tab") && draft.trim()) {
+      event.preventDefault()
+      add([draft])
+      onDraft("")
+    } else if (event.key === "Backspace" && !draft && chips.length) onChips(chips.slice(0, -1))
+  }
+  const wrongDraft = draft.includes("@") && !isAddress(draft.trim()) && draft.trim().length > 3
+  return (
+    <div data-share-emails className={cn("flex min-h-9 flex-wrap items-center gap-1 bg-raised px-1.5 py-1 focus-within:ring-1 focus-within:ring-border", touch && "min-h-11", wrongDraft && "ring-1 ring-caution/60")}>
+      {chips.map((email) => (
+        <span key={email} data-share-email={isAddress(email) ? "ok" : "wrong"} className={cn("flex h-6 items-center gap-1 pl-2 pr-0.5 text-label", isAddress(email) ? "bg-fill-hover text-foreground" : "bg-caution/15 text-caution")}>
+          {email}
+          <button type="button" aria-label={`Remove ${email}`} onClick={() => onChips(chips.filter((each) => each !== email))} className="pressable flex size-5 items-center justify-center text-faint hover:text-foreground">
+            <XIcon className="size-3" />
+          </button>
+        </span>
+      ))}
+      <input
+        aria-label="Email addresses"
+        placeholder={chips.length ? "" : "ada@example.com, grace@example.com"}
+        value={draft}
+        onChange={(event) => typed(event.target.value)}
+        onKeyDown={key}
+        onBlur={() => {
+          if (!draft.trim()) return
+          add([draft])
+          onDraft("")
+        }}
+        className="h-6 min-w-32 flex-1 bg-transparent px-1 text-ui text-foreground placeholder:text-faint focus:outline-none"
+      />
     </div>
   )
 }

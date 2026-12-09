@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { CopyIcon, Share2Icon } from "lucide-react"
+import { CheckIcon, CopyIcon, Share2Icon } from "lucide-react"
 import type { ShareListing } from "@mako/protocol/shares"
 import { Action, Eyebrow, ListCard, ListCardRow } from "@/components/ui/kit"
 import { Spinner } from "@/components/ui/spinner"
@@ -12,7 +12,8 @@ import { audienceLine } from "./share-words"
  * The account's shared Threads, in Settings beside its browsers and devices: each live link with Copy and Stop, then
  * those stopped in the last week, so a person sees at a glance what anyone with a link can watch. Read as it's shown.
  */
-export function SharedLinks({ touch = false }: { touch?: boolean }) {
+/** `onOpen`: opens the shared Thread, from its row: the desk's and the web's own way there. */
+export function SharedLinks({ touch = false, onOpen }: { touch?: boolean; onOpen?: (share: ShareListing) => void }) {
   const shares = useShares((state) => state.shares)
   const failure = useShares((state) => state.listFailure)
   useEffect(() => void threadShares.load(), [])
@@ -29,7 +30,7 @@ export function SharedLinks({ touch = false }: { touch?: boolean }) {
             <p className="text-ui text-muted-foreground">Nothing is shared. Share a Thread from its menu, and whoever you share it with can watch it live.</p>
           </ListCardRow>
         ) : (
-          [...live, ...stopped].map((share) => <SharedLinkRow key={share.token} share={share} touch={touch} />)
+          [...live, ...stopped].map((share) => <SharedLinkRow key={share.token} share={share} touch={touch} {...(onOpen && { onOpen })} />)
         )}
       </ListCard>
       {failure ? (
@@ -44,10 +45,16 @@ export function SharedLinks({ touch = false }: { touch?: boolean }) {
   )
 }
 
-function SharedLinkRow({ share, touch }: { share: ShareListing; touch: boolean }) {
+function SharedLinkRow({ share, touch, onOpen }: { share: ShareListing; touch: boolean; onOpen?: (share: ShareListing) => void }) {
   const busy = useShares((state) => state.busy === share.conversation)
   const failure = useShares((state) => (state.failure?.conversation === share.conversation ? state.failure.message : undefined))
   const [confirming, setConfirming] = useState(false)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1_500)
+    return () => clearTimeout(timer)
+  }, [copied])
   const stopped = Boolean(share.stoppedAt)
   return (
     <ListCardRow data-shared-link={stopped ? "stopped" : "live"} className={cn("flex items-center gap-3", touch && "min-h-14 px-4")}>
@@ -55,7 +62,13 @@ function SharedLinkRow({ share, touch }: { share: ShareListing; touch: boolean }
         <Share2Icon />
       </div>
       <div className="min-w-0 flex-1">
-        <span className={cn("block truncate text-ui font-medium", stopped && "text-muted-foreground")}>{share.title || "A Thread"}</span>
+        {onOpen ? (
+          <button type="button" data-shared-link-open onClick={() => onOpen(share)} className={cn("block max-w-full truncate text-left text-ui font-medium hover:underline", stopped && "text-muted-foreground")}>
+            {share.title || "A Thread"}
+          </button>
+        ) : (
+          <span className={cn("block truncate text-ui font-medium", stopped && "text-muted-foreground")}>{share.title || "A Thread"}</span>
+        )}
         <p className={cn("mt-0.5 truncate text-label", failure ? "text-negative" : confirming ? "text-caution" : "text-faint")}>
           {failure ?? (confirming ? "Everyone with the link loses it at once." : stopped ? `Stopped ${formatRelative(share.stoppedAt)}` : `${audienceLine(share.audience)} · shared ${formatRelative(share.createdAt)}`)}
         </p>
@@ -69,8 +82,8 @@ function SharedLinkRow({ share, touch }: { share: ShareListing; touch: boolean }
         </div>
       ) : (
         <div className="flex shrink-0 items-center gap-1">
-          <Action size="xs" aria-label={`Copy the link to ${share.title}`} onClick={() => void copyShareLink(share)}>
-            <CopyIcon />Copy
+          <Action size="xs" aria-label={`Copy the link to ${share.title}`} onClick={() => void copyShareLink(share).then(setCopied)}>
+            {copied ? <CheckIcon /> : <CopyIcon />}{copied ? "Copied" : "Copy"}
           </Action>
           <Action size="xs" tone="danger" data-share-action="stop" onClick={() => setConfirming(true)}>Stop</Action>
         </div>

@@ -18,7 +18,34 @@ interface SharesState {
   failure: { conversation: string; message: string } | null
   /** Why the account's list couldn't be read last, until it's read. */
   listFailure: string | null
-  dialog: { conversation: string; title: string } | null
+  /** `at`: where on the screen it was asked for (the menu row, the button), which the panel opens beside. */
+  dialog: { conversation: string; title: string; at: ShareAnchor } | null
+}
+
+/** A place on the screen, as a click's target measured it: what the Share panel is anchored to. */
+export type ShareAnchor = { x: number; y: number; width: number; height: number; side?: "right" | "bottom" }
+
+/** Where a click asked for the Share panel: its target's box, or the window's middle for none. */
+export function anchorOf(target: EventTarget | null): ShareAnchor {
+  if (target instanceof Element) return boxOf(target, "bottom")
+  return { x: innerWidth / 2, y: innerHeight / 3, width: 0, height: 0 }
+}
+
+function boxOf(element: Element, side: "right" | "bottom"): ShareAnchor {
+  const { x, y, width, height } = element.getBoundingClientRect()
+  return { x, y, width, height, side }
+}
+
+/**
+ * Where the Share panel opens for a conversation whose menu asked for it, the menu closing as it does: beside its row in
+ * the rail, where one is on screen; else under the open Thread's Share button; else where the menu's row was.
+ */
+export function anchorFor(conversation: string, target: EventTarget | null): ShareAnchor {
+  const row = [...document.querySelectorAll("[data-thread-row][data-conversation-id]")].find((each) => each.getAttribute("data-conversation-id") === conversation && each.getClientRects().length > 0)
+  if (row) return boxOf(row, "right")
+  const header = document.querySelector("[data-thread-action=share-header]")
+  if (header && header.getClientRects().length > 0) return boxOf(header, "bottom")
+  return anchorOf(target)
 }
 
 export const sharesStore = createStore<SharesState>({ shares: undefined, busy: null, failure: null, listFailure: null, dialog: null })
@@ -36,13 +63,14 @@ function kept(share: ShareListing): void {
   sharesStore.set({ shares: all })
 }
 
-/** Copies a share's link, saying so. */
-export async function copyShareLink(share: Pick<ShareListing, "url" | "title">): Promise<void> {
+/** Copies a share's link: whether it went, which the button that asked says in place. One that didn't names the link. */
+export async function copyShareLink(share: Pick<ShareListing, "url">): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(share.url)
-    toast.success("Link copied", { description: share.title || undefined })
+    return true
   } catch {
     toast.error("The link wasn't copied", { description: share.url })
+    return false
   }
 }
 
@@ -59,8 +87,8 @@ export const threadShares = {
     }
   },
 
-  openDialog(conversation: string, title: string): void {
-    sharesStore.set({ dialog: { conversation, title }, failure: null })
+  openDialog(conversation: string, title: string, at: ShareAnchor): void {
+    sharesStore.set({ dialog: { conversation, title, at: { x: at.x, y: at.y, width: at.width, height: at.height, ...(at.side && { side: at.side }) } }, failure: null })
     void threadShares.load()
   },
 
