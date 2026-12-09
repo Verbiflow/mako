@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.26"
+    "version": "1.5.27"
   },
   "about": "What do the attached files say? Don't run commands. A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/3ba21df7-a607-4193-b691-8244d1ec0f79.db",
+      "path": ".gemini/mako-antigravity-key/conversations/9af6600c-c928-479e-bcd7-25c018d8bb7c.db",
       "known": [
         {
           "side": "-",
