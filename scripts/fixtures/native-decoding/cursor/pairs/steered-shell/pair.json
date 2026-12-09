@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.5"
+    "version": "1.5.6"
   },
   "about": "Run `sleep 3` in the shell, then tell me how it went. A message steered in while a shell command runs, which the harness reads at its next step, then the answer it asked for.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-ea0b50609ab7c97f7004735311168bc4b0e5c3857d7252e682903f8f9880b126/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-8260c543ad26b0fee3d54b0f3ac0bfa75a4f3f1e1a69d82fd18af4cba2e84dbc/store.db",
       "known": []
     }
   ]
