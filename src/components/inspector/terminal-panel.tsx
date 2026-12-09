@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { TerminalSquareIcon } from "lucide-react"
 import { dockButton } from "./terminal/dock-tab-style"
 import { Blank } from "@/components/ui/kit"
-import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { terminalGroupFor } from "@/lib/terminal-layout"
 import { TerminalGroup } from "./terminal/terminal-group"
 import { TerminalToolbar } from "./terminal/terminal-toolbar"
@@ -27,7 +27,6 @@ export function TerminalPanel() {
   const sessions = useTerminal((state) => state.sessions)
   const groups = useTerminal((state) => state.groups)
   const closingId = useTerminal((state) => state.closingId)
-  const closingAnchor = useTerminal((state) => state.closingAnchor)
   const closeFault = useTerminal((state) =>
     state.closingId ? state.faults[state.closingId] : undefined
   )
@@ -165,45 +164,45 @@ export function TerminalPanel() {
           )}
         </div>
       </div>
-      <AnchoredPopover
+      <Dialog
         open={Boolean(closing)}
         onOpenChange={(open) => {
           if (!open) terminalActions.cancelClose()
         }}
-        anchor={closingAnchor}
-        className="w-[min(22rem,calc(100vw-24px))] px-4 pt-3.5 pb-3"
-        data-terminal-close=""
       >
-        <AnchoredTitle>
-          Close {closing ? (titles[closing.id] ?? closing.title) : "terminal"}?
-        </AnchoredTitle>
-        <p className="mt-0.5 text-ui leading-relaxed text-muted-foreground">
-          This stops the shell and its running processes and removes its
-          scrollback. Hide the terminal to keep them running.
-        </p>
-        {closeFault ? (
-          <p role="alert" className="mt-2 text-label text-negative">
-            {closeFault}
+        <DialogContent className="max-w-sm p-5">
+          <DialogTitle>
+            Close {closing ? (titles[closing.id] ?? closing.title) : "terminal"}
+            ?
+          </DialogTitle>
+          <p className="mt-2 text-ui text-muted-foreground">
+            This stops the shell and its running processes and removes its
+            scrollback. Hide the terminal to keep them running.
           </p>
-        ) : null}
-        <div className="mt-3 flex justify-end gap-2">
-          <button
-            type="button"
-            autoFocus
-            onClick={() => terminalActions.cancelClose()}
-            className="pressable h-7 px-3 text-ui bg-fill-hover hover:bg-fill-selected"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => closing && void terminalActions.kill(closing.id)}
-            className="pressable h-7 bg-negative/12 px-3 text-ui text-negative hover:bg-negative/20"
-          >
-            Close terminal
-          </button>
-        </div>
-      </AnchoredPopover>
+          {closeFault ? (
+            <p role="alert" className="mt-2 text-label text-negative">
+              {closeFault}
+            </p>
+          ) : null}
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => terminalActions.cancelClose()}
+              className="pressable px-3 py-1.5 text-ui hover:bg-fill-hover"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => closing && void terminalActions.kill(closing.id)}
+              className="pressable bg-negative/15 px-3 py-1.5 text-ui text-negative hover:bg-negative/25"
+            >
+              Close terminal
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {phase === "connecting" && shown ? (
         <div
           role="status"

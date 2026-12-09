@@ -83,9 +83,7 @@ Use these; don't redraw them.
 | A small fact | `Chip` |
 | A switch | `Toggle` |
 | Something to read or act on above the composer | `Notice` (`ui/notice.tsx`), on the composer box's own edges: whatever stands over it (notices, the queue, a goal, a plan) is its width, on every form |
-| A menu, a popover | `ui/menu.tsx`, `ui/popover.tsx` |
-| A short choice, form or confirmation opened from a control | `AnchoredPopover` (`ui/anchored.tsx`) at that control, never a dialog in the middle; `confirmAction` opens one at whatever was pressed |
-| What really takes the whole window (a lightbox, the palette) | `ui/dialog.tsx`, and only from the list in `scripts/check-centered-modals.mjs`, each with why |
+| A menu, a popover, a dialog | `ui/menu.tsx`, `ui/popover.tsx`, `ui/dialog.tsx` |
 | A tooltip | `ui/tooltip.tsx`, or `title` naming the action ("Send", "Copy") |
 | Loading | `Skeleton` for a shape to come, `Shimmer` for words at work, `Spinner` only inside a control that waits |
 | A list of an Apex's Fins | the Shiver card (`viewer/shiver-card.tsx`): needs you, working, queued, failed; done and idle folded. A row's time is how long the Fin has stood as it does (`since`): a working one's current turn, never its age |

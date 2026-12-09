@@ -860,16 +860,6 @@ diffs-container {
   }
 
   /*
-   * An anchored popover at a phone's width (`AnchoredPopover`): a sheet along the bottom, its full width, whatever its
-   * anchor. The placement library positions its wrapper inline; this puts it at the bottom instead. Nothing is dimmed.
-   */
-  [data-radix-popper-content-wrapper]:has(> [data-anchored-form="sheet"]) {
-    inset: auto 0 0 0 !important;
-    transform: none !important;
-    min-width: 0 !important;
-  }
-
-  /*
    * Glass. A preview floating over the transcript is a pane of frosted
    * glass rather than a framed card: the scene behind shows through
    * blurred, one specular rim catches light along the top edge, and the

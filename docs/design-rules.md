@@ -87,7 +87,7 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   Fin's own fin beside each report it sent its Apex (`FinReport`), where the
   person's face stands, or at the block's start for one that needs someone
   (`ReportBlock`). Every avatar is square, the rail footer's too. Real shadows exist only on
-  floating surfaces (`.overlay-panel`: menus, popovers, the palette).
+  floating surfaces (`.overlay-panel`: menus, palette, dialogs).
 - **The ramp is warm neutrals — red-shifted near-blacks, warm off-white
   text — and stays that quiet.** The one accent is the brand's sea
   (`--sea`): the steel blue of the fin's lit face in the icon kit
@@ -134,28 +134,6 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   holds 500 moving marks, and the desk at 500 more Apexes watched in one load
   with its marks stopped and then moving, to no React commit, no layout and
   no style pass per frame; `scripts/live-marks.html` draws every state.
-- **A popover at its control, not a dialog in the middle.** A short choice, a small form or a confirmation opens where
-  it was asked for, as a menu does: at the button or the menu's row that was pressed, with nothing dimmed and the desk
-  still there, closed by Escape or a press outside (`AnchoredPopover`, `src/components/ui/anchored.tsx`). "Stop
-  sharing? [Stop] [Cancel]" sits at Stop sharing. The person, on 2026-12-09, of a centered "Share this Thread" dialog:
-  "Instead of occupying the whole center of the screen and dimming everything in the back." What it does:
-  - It opens at its anchor: a ref's element, or `pressedAnchor()` (`src/lib/pressed-anchor.ts`), the control last
-    pressed by pointer, Return or Space, for one asked for from state (`confirmAction`, Wait › At a time…). A menu's
-    row gone with its menu leaves the place it was pressed at; with nothing pressed (a shortcut on the window) it opens
-    near the top, centered, as the palette.
-  - Once drawn it never moves: the side that fit and its offset along it are kept, so a list that loads or a line that
-    answers grows it in place, and a press aimed at a row lands on that row (#2097). A list that arrives later keeps
-    its room while it reads (Restore a version keeps three rows).
-  - Focus goes in, and back to the anchor when it closes; arrows step between its buttons and Return presses one. A
-    menu that closes as it opens hands focus to its own button a moment later; the popover takes it back.
-  - At a phone's width it is a sheet along the bottom, its full width, with nothing dimmed over the app.
-
-  What takes the whole window is few, and listed with why in `scripts/check-centered-modals.mjs`, which `npm run lint`
-  runs: a lightbox, drawing on an image, the palettes, Settings' page, quitting Mako, What is where. The rest of the
-  inventory of 2026-12-09 (New Apex, an automation's review, Undo and Rewind, Settings' connection and machine forms,
-  a model's usage, and the web app's sheets that are dialogs on a wide screen) is listed there "to convert"
-  until it moves to a popover or into its page; the list only shrinks. `npm run test:anchored-popover-ui` holds the
-  primitive: at its control, nothing dimmed, the keys, held while its list arrives, a sheet on a phone.
 - **Three UI type sizes only** — `text-label` (12), `text-ui` (14),
   `text-title` (16) — plus prose (16) and code (12). Weights come off
   Geist's variable axis as 440/530/640 through the standard `font-normal`/

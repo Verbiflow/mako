@@ -1,7 +1,6 @@
 import { toast } from "sonner"
 import { ElementDetailSchema, type ContextInput, type ElementDetail } from "@/lib/context-detail"
 import { getMako, hasBridge } from "@/lib/bridge"
-import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
 import { addContext } from "@/state/composer-context"
 import { createHook, createStore } from "@/state/store"
 import {
@@ -43,8 +42,6 @@ interface ElementPicksState {
   targets: Targets
   /** The palette's chooser is open. */
   choosing: boolean
-  /** The control that opened the chooser: it opens there (`pressedAnchor`). */
-  anchor?: Element | PressedPlace | null
   active?: ActivePick
 }
 
@@ -178,7 +175,7 @@ export const elementPicks = {
 
   /** Open or close the palette's chooser. */
   choose(open: boolean): void {
-    elementPicksStore.set(open ? { choosing: true, anchor: pressedAnchor() } : { choosing: false })
+    elementPicksStore.set({ choosing: open })
     if (open) void elementPicks.loadTargets()
   },
 
