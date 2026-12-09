@@ -22,8 +22,7 @@ import { parseArgs, promisify } from "node:util"
  * as Settings installs them (proof/install-harnesses.mjs).
  *
  * No source, test, environment file or .git enters it. `manifest.json`
- * records every file with its hash and the commit it was built from, and
- * app/package.json carries the build's stamp (`makoBuild`).
+ * records every file with its hash and the commit it was built from.
  *
  *   node scripts/linux-host/prepare.mjs --output <new directory>
  */
@@ -67,15 +66,5 @@ for (const file of ["device-seccomp.json", "device.apparmor"]) await copy(join("
 
 const commit = (await run("git", ["rev-parse", "HEAD"])).stdout.trim()
 const dirty = (await run("git", ["status", "--porcelain", "--untracked-files=no"])).stdout.trim() !== ""
-// The build's stamp, as a packaged Mac app's (`makoBuild`): what a Linux machine's updater compares, and the version
-// it reads (packages/host/src/base/linux-host-layout.ts). Its id is every other file's hash; builtAt is now, or
-// MAKO_BUILT_AT's (a release that names its own).
-const stamped = join("app", "package.json")
-const id = createHash("sha256").update(JSON.stringify(files.filter((file) => file.path !== stamped).sort((a, b) => a.path.localeCompare(b.path)))).digest("hex").slice(0, 16)
-const manifestOfApp = JSON.parse(await readFile(join(output, stamped), "utf8"))
-manifestOfApp.makoBuild = { id, builtAt: process.env.MAKO_BUILT_AT ?? new Date().toISOString(), revision: commit, dirty }
-const stampedText = `${JSON.stringify(manifestOfApp, null, 2)}\n`
-await writeFile(join(output, stamped), stampedText)
-Object.assign(files.find((file) => file.path === stamped), { bytes: Buffer.byteLength(stampedText), sha256: createHash("sha256").update(stampedText).digest("hex") })
 await writeFile(join(output, "manifest.json"), `${JSON.stringify({ commit, dirty, files }, null, 2)}\n`)
-console.log(JSON.stringify({ output, commit, dirty, build: manifestOfApp.makoBuild, files: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0) }))
+console.log(JSON.stringify({ output, commit, dirty, files: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0) }))

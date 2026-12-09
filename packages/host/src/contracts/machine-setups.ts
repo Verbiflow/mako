@@ -29,9 +29,6 @@ export type MachineSetupProblem =
  */
 export type MachineSetupFix = { kind: "retry" } | { kind: "run"; line: string; why: string }
 
-/** How a setup's build reached the machine's running host (`MachineSetupState`'s `ready`). */
-export type MachineSetupUpdate = "restarted" | "once-idle" | "current"
-
 export type MachineSetupState =
   | { step: "reach" | "send" | "install" | "start" }
   | { step: "approve"; code: string; page: string; expiresAt: string }
@@ -45,12 +42,6 @@ export type MachineSetupState =
       /** The host starts again by itself when the machine restarts, and runs while nobody is logged in there. */
       linger: boolean
       agents: { harness: string; outcome: string }[]
-      /**
-       * What became of this Mac's build there: `restarted`, its host started on it (none was running); `once-idle`, laid
-       * out beside the running host, which moves to it once no turn runs there; `current`, it was already running it.
-       * Absent from a machine whose script said nothing of it.
-       */
-      update?: MachineSetupUpdate
     }
   | { step: "failed"; at: MachineSetupStep; problem: MachineSetupProblem; message: string; fix: MachineSetupFix }
 

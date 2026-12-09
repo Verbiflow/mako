@@ -19,9 +19,7 @@ const USAGE = `Usage:
   mako-host status     this machine's device, account and links
   mako-host leave      sign this machine out and remove it from the account
   mako-host harness    install a harness through the running host (mako-host harness --help)
-  mako-host machine    set up a Linux machine of yours over SSH as a device of your account (mako-host machine --help)
-  mako-host launch     run the host from a Linux machine's layout (MAKO_HOST_ROOT), starting it again as it updates
-  mako-host update     ask the running host for its update, which it installs once no turn runs (mako-host update --help)`
+  mako-host machine    set up a Linux machine of yours over SSH as a device of your account (mako-host machine --help)`
 
 const [command, ...args] = process.argv.slice(2)
 if (command === "inspect") {
@@ -33,12 +31,6 @@ if (command === "inspect") {
 } else if (command === "join" || command === "status" || command === "leave" || command === "harness") {
   const { loadDeviceCommands } = await import("./usage/index.js")
   process.exitCode = await (await loadDeviceCommands()).deviceCommand(command, args)
-} else if (command === "launch") {
-  const { launchHost } = await import("./linux-launch.js")
-  process.exitCode = await launchHost()
-} else if (command === "update") {
-  const { updateCommand } = await import("./update-cli.js")
-  process.exitCode = await updateCommand(args)
 } else if (command === "machine") {
   const { loadMachineSetupCommand } = await import("./usage/index.js")
   process.exitCode = await (await loadMachineSetupCommand()).machineCommand(args)

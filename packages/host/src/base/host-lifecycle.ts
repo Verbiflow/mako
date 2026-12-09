@@ -2,7 +2,6 @@ import { spawn } from "node:child_process"
 import { close as closeInspector } from "node:inspector"
 import { acquireHostLock, type HostLockOptions, type HostLock } from "./host-lock.js"
 import type { HostLogFields } from "./host-log.js"
-import { HOST_LAUNCHER_ENV, HOST_RELAUNCH_CODE } from "./linux-host-layout.js"
 
 /**
  * How the host stops: one path for every reason.
@@ -117,12 +116,6 @@ const KILL_MS = 5_000
  */
 export function nodeHostExit(): HostLifecycleOptions["exit"] {
   return (code, restart) => {
-    // A Linux machine's launcher starts the host again itself (`linux-launch.ts`): a successor of its own would be
-    // ended with the service it was started in.
-    if (restart && process.env[HOST_LAUNCHER_ENV]) {
-      closeInspector()
-      process.exit(HOST_RELAUNCH_CODE)
-    }
     if (restart) {
       const successor = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
         // Electron's Helper runs as Node again; the host took the flag out of its own environment.

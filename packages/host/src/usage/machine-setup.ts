@@ -32,9 +32,7 @@ export type { MachineSetup, MachineSetupFix, MachineSetupInput, MachineSetupProb
  * - the host as a systemd user service (or a process where there's no user systemd), and the harnesses asked for,
  *   installed through that host as Settings › Harnesses installs them.
  *
- * Running it again on the same machine updates its host to this Mac's build and keeps its device: the build is laid out
- * beside the running host, which moves to it once no turn runs there (`MachineSetupUpdate`), never in the middle of one.
- * Such a machine follows this Mac, never the published Linux release (`follows` in its layout, docs/linux-device.md).
+ * Running it again on the same machine updates its host to this Mac's build and keeps its device.
  */
 
 /**
@@ -107,8 +105,8 @@ export interface MachineSetupStopped {
  */
 /** What the machine's sandbox step says: bubblewrap had, installed or missing, whether this user could act as root, and whether it runs. */
 const SandboxSaidSchema = z.lazy(() => z.object({ bubblewrap: z.enum(["had", "installed", "missing"]), root: z.boolean(), works: z.boolean() }))
-const ProbeSchema = z.lazy(() => z.object({ os: z.string(), arch: z.string(), glibc: z.string(), systemd: z.boolean(), build: z.string(), staged: z.string().optional(), node: z.string(), host: z.string(), user: z.string() }))
-const StartedSchema = z.lazy(() => z.object({ service: z.enum(["systemd", "process"]), linger: z.boolean(), update: z.enum(["restarted", "once-idle", "current"]).optional() }))
+const ProbeSchema = z.lazy(() => z.object({ os: z.string(), arch: z.string(), glibc: z.string(), systemd: z.boolean(), build: z.string(), node: z.string(), host: z.string(), user: z.string() }))
+const StartedSchema = z.lazy(() => z.object({ service: z.enum(["systemd", "process"]), linger: z.boolean() }))
 const LeftSchema = z.lazy(() => z.object({ left: z.boolean() }))
 /** `mako-host join --json`: each code, then the device it joined as, or why it didn't. */
 const JoinSaidSchema = z.lazy(() => z.union([
@@ -385,8 +383,7 @@ export class MachineSetups {
         if (signal.aborted) return fail("stopped", "Stopped.")
         if (sent.code !== 0) return this.#sshFailed(sent, target.destination, fail)
       }
-      // A build already there, running or waiting to, isn't sent again.
-      if (machine.build !== build && machine.staged !== build) {
+      if (machine.build !== build) {
         const tar = hostSpawn("tar", ["-czf", "-", ...(onMac() ? ["--no-mac-metadata"] : []), "--exclude", "*.map", "--exclude", "*.d.ts", "--exclude", "*.tsbuildinfo", "-C", root, ...paths], {
           env: { ...process.env, COPYFILE_DISABLE: "1" },
           stdio: ["ignore", "pipe", "pipe"],
@@ -442,7 +439,7 @@ export class MachineSetups {
         agents.push({ harness, outcome: answer?.harness === harness ? answer.outcome : "failed" })
       }
       await this.#remember(joined.id, setup.ssh).catch(() => {})
-      this.#set(setup, { step: "ready", device: { id: joined.id, name: joined.name }, already: joined.already, service: how.service, linger: how.linger, agents, ...how.update && { update: how.update } })
+      this.#set(setup, { step: "ready", device: { id: joined.id, name: joined.name }, already: joined.already, service: how.service, linger: how.linger, agents })
     } catch (error) {
       fail(at === "send" ? "no-build" : "install", errorMessage({ error }))
     }

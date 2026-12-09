@@ -210,7 +210,6 @@
     "harness:catalogs": "tsx scripts/record-model-catalogs.ts",
     "test:cloud-account": "tsx scripts/test-cloud-account.ts && tsx scripts/test-cloud-pushed-reads.ts",
     "test:device-join": "tsx scripts/test-device-join.ts",
-    "test:linux-host-updates": "tsx scripts/test-linux-host-updates.ts",
     "test:notifications": "tsx --tsconfig tsconfig.app.json scripts/test-notifications.ts && tsx --tsconfig tsconfig.app.json scripts/test-ask-notices.ts && tsx --tsconfig tsconfig.app.json scripts/test-live-door.ts",
     "test:cloud-start-ui": "node scripts/test-cloud-start-ui.mjs",
     "test:cloud-turn-on": "tsx scripts/test-cloud-turn-on.ts",

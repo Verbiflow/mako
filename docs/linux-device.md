@@ -32,16 +32,13 @@ and nothing runs as root but the one package below. Mako then:
    page, and the machine joins once you approve the code there, signed in.
    Neither Mako nor an agent can approve it for you;
 5. runs the host as a systemd user service that starts again when the machine
-   restarts (with no user systemd, a process that cron starts at boot),
-   through its launcher (`mako-host launch`), which starts it again on a new
-   build once no turn runs;
+   restarts (with no user systemd, a process that cron starts at boot);
 6. installs the agents your Mac has, as Settings › Harnesses does.
 
 A setup that stops says the one thing that fixes it: for a key the machine
 refuses, the `ssh-copy-id` line to run on the Mac, else Try again, which goes
 on from where it stopped. Running it again on a machine that's set up updates
-its host to the Mac's build, without stopping anything running there (see
-[How it stays current](#how-it-stays-current)). Remove beside it in Settings › Devices, on the
+its host to the Mac's build. Remove beside it in Settings › Devices, on the
 Mac that set it up, `mako-host machine remove user@host`, or an agent's
 `machine` with `remove`, signs the machine out, removes it from the account
 and takes Mako off it (its service and `~/.mako-host`); its data in `~/.mako`
@@ -57,17 +54,6 @@ sign-in runs here, its page opens where you are, and a code it shows is pasted
 there and sent here.
 
 ## Join with a code
-
-On a machine without Mako yet, install the host from the rolling host-linux
-release first, as the user it will run as (not root). It lays the host out in
-`~/.mako-host`, checks each download by its sha256, and puts `mako-host` in
-`~/.local/bin`:
-
-```sh
-curl -fsSL https://github.com/Verbiflow/mako/releases/download/host-linux/install.sh | sh
-```
-
-Then join:
 
 ```sh
 mako-host join --cloud https://api.runmako.co
@@ -252,64 +238,8 @@ systemctl --user enable --now mako-host
 loginctl enable-linger "$USER"
 ```
 
-The unit expects `mako-host` on its `PATH`: `install.sh` puts it in
-`~/.local/bin`, and the host then updates itself. From a built checkout,
-`ln -s "$PWD/packages/host/dist/mako-host.js" ~/.local/bin/mako-host` runs
-that checkout's build, which nothing updates.
-
-## How it stays current
-
-Mako's host and the harness builds it pins move forward on every Linux machine
-with nobody pressing anything, and never in the middle of a turn. Which build
-a machine moves to depends on how it was set up, and the machine keeps that in
-`~/.mako-host/follows`, so the two never fight:
-
-| Machine | Follows (`follows`) | Gets a new build |
-|---|---|---|
-| Set up from a Mac over SSH | `mac`: the Mac that set it up | When that Mac sets it up again (Settings › Devices' Update, or the Mac doing so by itself as it updates). It never reads the release. |
-| Joined by hand, installed with `install.sh` | `release`: the rolling host-linux release | It looks every four hours or so (each machine a little apart), and when another of your devices asks it to update. |
-| The device container | `release` (the image sets `MAKO_HOST_FOLLOWS`) | The same; the new build goes into the `/data` volume. |
-
-**The release.** Each push to Mako's main that changes the host builds it for
-x64 and arm64 and replaces the assets of one prerelease, `host-linux`
-([its manifest](https://github.com/Verbiflow/mako/releases/download/host-linux/manifest.json)):
-the commit it was built from, when, the sha256 of each machine's build, the
-Node it runs on, and the harness builds it pins. It's a prerelease, never
-`latest`, so the Mac app's updater never reads it.
-
-**Laid out beside, swapped once idle.** A machine downloads the build for its
-architecture, checks it against the manifest's sha256 (a mismatch is
-discarded, never unpacked), and unpacks it under `~/.mako-host/builds` beside
-the one running, with the Node it names. A Mac setting a machine up lays its
-own build out the same way. Then the host waits until no turn runs on it, as a
-Mac's **Install once agents finish** does: a turn under way, or one queued to
-start, finishes first, and new ones go on starting meanwhile. Once none runs,
-it fetches the new build's pinned harness builds beside the old ones (Mako's
-own copies, never your own installs), points `current` at the new build and
-leaves; its launcher starts the new build at once. Nothing is restarted while
-a turn runs, and a machine that's off just updates when it's next idle.
-
-**Going back.** The build that ran stays as `previous`. A new build that ends
-before it has started, or that the launcher has started twice without it
-coming up, is swapped back for the previous one, which runs again. Older
-builds go once nothing names them.
-
-**In the container**, the image's own host (`/opt/mako`) is read-only. The
-launcher runs whichever is newer, the image's build or the one in the volume:
-a newer image takes over from an older download, and a newer download from an
-older image.
-
-**Choosing otherwise.** `MAKO_HOST_UPDATES` in the host's environment (an
-`Environment=` line in a drop-in for the service, or `-e` for the container):
-
-- `ask`: the host only updates when another of your devices asks it to.
-- `off`: it never updates itself; run `install.sh` again, or pull a newer image.
-
-`MAKO_HOST_RELEASE_URL` names another manifest (a test's). `mako-host update`
-asks the running host for its update now and says how it stands.
-
-A host from a checkout run by hand has no launcher, so it doesn't update itself
-and says so.
+The unit expects `mako-host` on its `PATH`: from a built checkout,
+`ln -s "$PWD/packages/host/dist/mako-host.js" ~/.local/bin/mako-host`.
 
 ## When memory runs out
 

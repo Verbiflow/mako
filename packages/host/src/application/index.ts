@@ -19,7 +19,6 @@ import type { HostJobs, JobDemand } from "../base/host-jobs.js"
 export { Updates, type DesktopUpdater } from "./updates.js"
 export { packagedDistribution } from "./distribution.js"
 export { declarePlaceUpdateMethods } from "./place-update.js"
-export { openLinuxHostUpdates, type LinuxHostUpdates } from "./linux-host-updates.js"
 export { MAKO_BUNDLE_ID, type MAKO_GRANT_SERVICES, desktopLaunchEnvironment, hostReplacementPending } from "./local-update-installer.js"
 
 /** The live conversations, as a quit, restart or install waits for and stops them. */

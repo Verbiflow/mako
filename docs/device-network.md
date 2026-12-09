@@ -229,7 +229,7 @@ host's environment doesn't count, since no launch passes it on (docs/multiple-ac
 | The harness can't resume in another folder | "Devin can't go on in another folder" | The same switch |
 | The repository isn't cloned there | nothing: the device clones it from the remote as the move begins | none needed |
 | The project has no remote the device can clone | "This project has no remote build-box can clone" | **Push it** once its remote is set, through the Git panel's publish |
-| The device runs an older Mako | "Needs Mako's update" | **Update build-box**: a machine this Mac set up over SSH is set up again from this build (`mako:machine-setup-again`); a Mac, a machine joined by hand and the device container are asked over the account (`mako:place-update`), which checks for its update and installs it once its turns end (a Linux machine from the rolling host-linux release, docs/linux-device.md); a host no launcher runs, or one reached from a browser, says what updates it there |
+| The device runs an older Mako | "Needs Mako's update" | **Update build-box**: a machine this Mac set up over SSH is set up again from this build (`mako:machine-setup-again`); a Mac is asked over the account (`mako:place-update`), which checks for its update and installs it once its turns end; a machine joined by hand, or reached from a browser, says what updates it there |
 
 Asleep and off are the account's word: a device's runtime link says why it goes quiet (`going-quiet` with `sleep`,
 `quit` or `sign-out`), the account keeps it, and `device-quiet` and `/v1/devices` carry it. Quiet without a word (a

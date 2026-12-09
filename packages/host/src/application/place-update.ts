@@ -23,16 +23,12 @@ export async function placeUpdate({ updates, lifecycle }: PlaceUpdateDeps): Prom
   if (state.status === "unsupported") return { kind: "unsupported", why: "Mako there doesn't update itself." }
   if (state.status === "idle" || state.status === "current" || state.status === "error") state = await updates.check()
   switch (state.status) {
-    case "ready": {
-      // Read again: the look may have asked for the install itself (a Linux machine's updater does).
-      const now = lifecycle.snapshot().operation
-      if (now.kind !== "idle" && now.kind !== "error" && now.action === "install") return { kind: "installing", ...said(state.available) }
+    case "ready":
       // A quit or a restart under way first: the install waits for it, then goes as asked again.
-      if (now.kind !== "idle" && now.kind !== "error") return { kind: "downloading", ...said(state.available), progress: 100 }
+      if (operation.kind !== "idle" && operation.kind !== "error") return { kind: "downloading", ...said(state.available), progress: 100 }
       await lifecycle.command({ kind: "wait", action: "install" })
       hostLog("updates", "another device asked for this one's update: it installs once its turns end", { version: state.available ?? "" })
       return { kind: "installing", ...said(state.available) }
-    }
     case "downloading":
       return { kind: "downloading", ...said(state.available), ...state.progress !== undefined && { progress: state.progress } }
     case "checking":

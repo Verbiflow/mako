@@ -391,10 +391,6 @@ export const STEPS = [
   [2, "tsx scripts/test-daemon-claim.ts"],
   [1, "node scripts/test-daemon-login.mjs"],
   [3, "tsx scripts/test-device-cli.ts"],
-  // A Linux machine's host keeps itself current: its launcher starts it again on a new build and takes one that doesn't
-  // start back; its updater checks the release's build by its sha256 and stages it; setup over SSH never restarts a host
-  // mid-turn, laying the Mac's build beside it for the host to move to once idle.
-  [3, "npm run -s test:linux-host-updates"],
   [1, "tsx scripts/test-devin-agents.ts"],
   [1, "tsx scripts/test-element-pick-state.ts"],
   [28, "tsx scripts/test-element-pick.ts"],

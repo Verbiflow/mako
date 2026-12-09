@@ -17,7 +17,6 @@ const hostApproved = [
   ["terminals/client.ts", "#spawnDaemon", "spawn", "terminal daemon keeps the person's terminals through host restarts"],
   ["transport/service.ts", "ensureRuntime", "spawn", "launches the independent host this client is connecting to"],
   ["base/host-lifecycle.ts", "nodeHostExit", "spawn", "successor starts after cleanup and must survive this host's exit"],
-  ["linux-launch.ts", "launchHost", "spawn", "the launcher isn't a host: it starts one, waits for it to end and passes on its signals"],
   ["application/local-update-install.ts", "prepareLocalInstall", "fork", "installer is handed off to replace the app after this host exits"],
   ["application/local-update-installer.ts", "execute", "execFile", "self-contained installer program runs after the host has quit"],
   ["workspaces/thread-processes.ts", "spawn", "spawn", "persisted app/check run is owned by its Thread and survives host restart"],
