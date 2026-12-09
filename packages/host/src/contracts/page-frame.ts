@@ -105,3 +105,37 @@ export function followPage(following: PageFollowing, height: number, now: number
   following.taken = [{ height: following.floor, at: now }]
   return following.floor
 }
+
+/**
+ * The person's theme as a page they're shown can wear it: each name a page reads (`var(--mako-bg)`) and the token of
+ * the window's own it stands for. Set on the page's root by `PAGE_THEME_SCRIPT` before the page's own styles, so any
+ * rule of the page's overrides them, and set again whenever the look changes (`PAGE_THEME_MESSAGE`). A page that names
+ * none is drawn as it was.
+ */
+export const PAGE_THEME_TOKENS = {
+  "--mako-bg": "--background",
+  "--mako-surface": "--surface",
+  "--mako-raised": "--raised",
+  "--mako-text": "--foreground",
+  "--mako-muted": "--muted-foreground",
+  "--mako-faint": "--faint",
+  "--mako-border": "--border",
+  "--mako-accent": "--sea",
+  "--mako-positive": "--positive",
+  "--mako-negative": "--negative",
+  "--mako-caution": "--caution",
+  "--mako-font": "--font-sans",
+  "--mako-mono": "--font-mono",
+} as const
+
+/** What the frame says to its page: `{ type, tokens }`, each of `PAGE_THEME_TOKENS`' names with its value now. */
+export const PAGE_THEME_MESSAGE = "mako:page-theme"
+/** What a page says to its frame once its theme script runs: send the tokens. */
+export const PAGE_THEME_ASK = "mako:page-theme-ask"
+
+/**
+ * Puts the person's theme on the page's root, from what its frame sends: the tokens as custom properties in a sheet of
+ * their own, first in the head, each name one of `PAGE_THEME_TOKENS` and each value stripped of what could end the
+ * rule. It asks once as it runs and takes each change after.
+ */
+export const PAGE_THEME_SCRIPT = `<script>(()=>{if(window.parent===window)return;const sheet=document.createElement("style");document.currentScript.after(sheet);const names=new Set(${JSON.stringify(Object.keys(PAGE_THEME_TOKENS))});addEventListener("message",(event)=>{const data=event.data;if(event.source!==parent||!data||data.type!=="${PAGE_THEME_MESSAGE}"||!data.tokens||typeof data.tokens!=="object")return;let css=":root{";for(const name of Object.keys(data.tokens))if(names.has(name))css+=name+":"+String(data.tokens[name]).replace(/[;{}<>]/g,"")+";";sheet.textContent=css+"}"});parent.postMessage({type:"${PAGE_THEME_ASK}"},"*")})()</script>`

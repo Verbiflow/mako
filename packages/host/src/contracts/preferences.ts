@@ -7,6 +7,7 @@ import { ModelOrderSchema } from "./model-order.js"
 import { ApexPlacesSchema } from "./apex-places.js"
 import { McpListServerSchema } from "./config-kinds.js"
 import { OwnPricesSchema } from "./own-prices.js"
+import { AppearanceSchema, SavedThemesSchema } from "./appearance.js"
 
 /** An MCP server as it follows the account: its definition with the names of what it reads, never a value. */
 const AccountMcpServerSchema = z.lazy(() => z.object({
@@ -44,6 +45,13 @@ export type AccountMcpList = Record<string, { server: McpListServer | null; at: 
 export const PREFERENCE_SCHEMAS = {
   /** The look on every surface: the system's, or one of Mako's two. */
   theme: z.enum(["system", "light", "dark"]),
+  /**
+   * The palette that mode wears (`contracts/appearance.ts`): a built-in one by name, or one the person or an agent
+   * made, with its tokens; an agent's change says which Thread made it and what it replaced, for Undo. None: Mako's own.
+   */
+  appearance: AppearanceSchema,
+  /** The palettes the person keeps by name, newest first, at most `SAVED_THEMES_MAX`. */
+  "appearance.saved": SavedThemesSchema,
   /** Settings › Models, by harness: what Fins on each run on. */
   "fins.chosen": FinDefaultsSchema,
   /** The person's rules for which work goes where, in their order, and where the rest go. */

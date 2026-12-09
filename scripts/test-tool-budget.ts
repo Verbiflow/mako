@@ -51,7 +51,8 @@ for (const role of AGENT_TOOL_ROLES) {
   const hidden = new Set(ROLE_HIDES[role].map((verb) => `agents_${verb}`))
   // Every role is listed apex: a Fin's role is read once, and a Fin that starts Fins later keeps notes it writes with it.
   // A Fin links no issue: the Thread its work is for does (`registerIssueTools`).
-  const theirs = role === "fin" || role === "fin-lead" ? others : [...others, "issue_link"]
+  // Nor is a Fin listed the person's look (`notForFins`): the Thread the person talks to changes it.
+  const theirs = role === "fin" || role === "fin-lead" ? others : [...others, "issue_link", "appearance_get", "appearance_set"]
   assert.deepEqual(Object.keys(measured[role].tools).sort(), [...theirs, ...everyAgentTool.filter((name) => !hidden.has(name))].sort(), `${role}'s tools`)
 }
 assert.deepEqual(ROLE_HIDES.thread, ["report"], "a top-level Thread has nobody above it to report to")

@@ -8,6 +8,13 @@ import { applyModelOrder } from "@/state/model-order"
 import { applyUsagePrices } from "@/state/usage-prices"
 import { applyCloudSpend } from "@/state/cloud-spend"
 import { NO_APEX_PLACES } from "@mako/host/contracts/apex-places"
+import { noteAgentAppearance, undoneAppearance } from "@/state/appearance"
+
+/** Undo of an agent's change of palette: what was in effect before it, as the person's own choice. */
+export function undoAppearance(): void {
+  const appearance = prefsStore.get().appearance
+  if (appearance?.by) setPref("appearance", undoneAppearance(appearance))
+}
 
 /**
  * The preferences that follow the person's account (`contracts/preferences.ts`) as this window shows them. The host
@@ -18,7 +25,7 @@ import { NO_APEX_PLACES } from "@mako/host/contracts/apex-places"
 
 /** One preference this window keeps in its own prefs and the account keeps for every device. */
 type Followed = {
-  name: "theme" | "keybindings" | "models.defaults" | "rail.apexes" | AgentSwitch
+  name: "theme" | "appearance" | "appearance.saved" | "keybindings" | "models.defaults" | "rail.apexes" | AgentSwitch
   read: () => JsonValue
   apply: (values: PreferenceValues) => void
   /** Whether this window's value is the person's to offer the account: an empty one is Mako's defaults. */
@@ -43,6 +50,25 @@ const FOLLOWED: Followed[] = [
     read: () => prefsStore.get().theme,
     apply: (values) => values.theme !== undefined && setIfChanged("theme", values.theme),
     chosen: () => true,
+  },
+  {
+    // The palette: an agent's change is said once with Undo (`noteAgentAppearance`), where this window is in sight.
+    name: "appearance",
+    read: () => prefsStore.get().appearance,
+    apply: (values) => {
+      const before = prefsStore.get().appearance
+      const after = values.appearance
+      if (after === undefined) return
+      setIfChanged("appearance", after)
+      noteAgentAppearance(before, after, () => undoAppearance())
+    },
+    chosen: () => prefsStore.get().appearance !== null,
+  },
+  {
+    name: "appearance.saved",
+    read: () => prefsStore.get().savedThemes,
+    apply: (values) => values["appearance.saved"] !== undefined && setIfChanged("savedThemes", values["appearance.saved"]),
+    chosen: () => prefsStore.get().savedThemes.length > 0,
   },
   {
     name: "keybindings",

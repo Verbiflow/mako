@@ -99,6 +99,31 @@ export type SettingsResult =
   | { outcome: "asked"; ask: string; next: string }
   | { refused: "unavailable" | "no-thread" | "bad-value" | "failed"; why: string }
 
+/** `appearance_get`: the look in effect, with its palette's tokens, and the palettes to choose from by name. */
+export interface AppearanceGetInput {
+  /** True: every palette's tokens, not only the one in effect's. */
+  tokens?: boolean
+}
+
+/** `appearance_set`: a palette by name, or one made of tokens; saved by its name when asked. */
+export interface AppearanceSetInput {
+  /** A built-in or saved palette, by name. */
+  theme?: string
+  /** A palette of its own: `name`, and `dark` and `light` tokens; a mode left out is the palette in effect's. */
+  custom?: JsonValue
+  /** What lies behind an empty Thread, by id (`BACKGROUNDS`). */
+  background?: string
+  /** custom: keep it by name too, so the person and agents can choose it again. */
+  save?: boolean
+  /** The caller's own key for this. */
+  clientKey: string
+}
+
+export type AppearanceResult =
+  | { outcome: "read"; mode: string; theme: string; background: string; backgrounds: string[]; setBy?: string; tokens?: JsonValue; themes: { name: string; saved?: true; tokens?: JsonValue }[] }
+  | { outcome: "set"; theme: string; background: string; saved?: true; next: string }
+  | { refused: "unavailable" | "no-thread" | "unknown-theme" | "invalid" | "contrast" | "failed"; why: string }
+
 /** Reads each harness's versions, or installs or updates one. */
 export interface HarnessActInput {
   action: "read" | "install" | "update"
@@ -190,10 +215,15 @@ export type TurnWaitResult =
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
-  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act" | "mako:hook-act" | "mako:mcp-act"
+  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:appearance-get" | "mako:appearance-set" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act" | "mako:hook-act" | "mako:mcp-act"
   replay: HostCallReplay
   /** Inputs the MCP door leaves out: an agent moves its own Thread. */
   filled: readonly "conversation"[]
+  /**
+   * Listed to the Threads the person talks to (a Thread, an Apex) and not to Fins, whose work is a lead's brief: the
+   * person's own look is changed where they ask for it, and a Fin's listing is the fullest one a tool budget holds.
+   */
+  notForFins?: true
   mcp: {
     name: string
     description: string
@@ -256,6 +286,39 @@ export const SETTINGS_TOOL: ThreadToolDefinition = {
       value: "set: true or false; for models, the list top to bottom, each a harness (its default model) or harness:model (an added model), harnesses left out keeping their place after; wait or ask; a model; system, light or dark; 3, 7, 14 or 30 for hot-days; now for free-space.",
       clientKey: "Your own key for this: a repeat with it is the same change.",
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+}
+
+export const APPEARANCE_GET_TOOL: ThreadToolDefinition = {
+  channel: "mako:appearance-get",
+  replay: "read",
+  filled: [],
+  notForFins: true,
+  mcp: {
+    name: "appearance_get",
+    description: "The person's look: light or dark, the palette and its tokens, the background, and what to choose from.",
+    fields: { tokens: "true: every palette's tokens." },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+}
+
+export const APPEARANCE_SET_TOOL: ThreadToolDefinition = {
+  channel: "mako:appearance-set",
+  replay: "replay",
+  filled: [],
+  notForFins: true,
+  mcp: {
+    name: "appearance_set",
+    description: "Change the person's palette or background when they ask, live everywhere at once; they Undo it in one click.",
+    fields: {
+      theme: "A palette's name from appearance_get.",
+      custom: "Your own, checked for WCAG AA: {name, seeds: {neutralHue, neutralChroma ≤0.04, neutralChromaLight ≤0.02, accentHue, accentChroma ≤0.16}}, or {name, dark, light}, each {background, surface, text, accent} and optionally raised, popover, muted, faint, border; colours #rrggbb or oklch(L C H); a mode left out stays.",
+      background: "Behind an empty Thread, as appearance_get lists them.",
+      save: "custom: true keeps it by name.",
+      clientKey: "Your own key: a repeat is the same change.",
+    },
+    objects: ["custom"],
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 }
@@ -468,7 +531,7 @@ export const MCP_TOOL: ThreadToolDefinition = {
 }
 
 /** Every tool on a `mako` server that acts for the person through one host call. */
-export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL, HOOK_TOOL, MCP_TOOL]
+export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, APPEARANCE_GET_TOOL, APPEARANCE_SET_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL, HOOK_TOOL, MCP_TOOL]
 
 /** What a wait's answer tells an agent to do next. */
 export const AFTER_WAIT = {

@@ -7073,6 +7073,45 @@ its file: its number of Fins at once and the model it last used on each
 harness. `scripts/test-account-preferences.ts` covers the store, the merge and
 the mirror.
 
+### Appearance
+
+Mako's look is three account preferences: `theme` (system, light or dark),
+`appearance` (the palette that mode wears, and the background behind an empty
+Thread) and `appearance.saved` (palettes kept by name), all in
+`contracts/preferences.ts`, so a change made in one window, on the web or by an
+agent is worn by every window and device at once through the path above. A
+palette is data (`contracts/appearance.ts`): five seeds (`seededTheme`: the
+neutrals' hue and chroma in each mode, the accent's hue and chroma) from which
+every plane and ink is an oklch() at the lightness `index.css` gives it, or, for
+one an agent writes, each mode's tokens. Colours are hex or oklch() alone and
+each palette is checked for WCAG AA (`themeProblems`), so no theme carries other
+CSS into the page or text that doesn't read. The status hues, syntax, ANSI and
+diff colours are never a palette's. Mako's own palette is no override: the page
+wears `index.css` exactly, and nothing about it is computed at start.
+
+Another palette is one stylesheet (`themeCss`, `#mako-theme`) setting a dozen
+tokens on the root, written in one go (`paintAppearance`), with every control's
+colour transition held for that frame (`withoutTransitions`): one restyle, no
+layout and no React render (`npm run audit:desk -- --phases appearance`). The
+mode and the stylesheet are also kept in `mako.theme-early`, which `index.html`
+puts on the root before the first paint. Whatever draws colours of its own (the
+terminals) hears `mako:theme-painted` and recolours in place. Settings ›
+Appearance's pickers (`theme-picker.tsx`) preview on hover or focus and choose
+on a click, Enter or Space.
+
+An agent reads and changes it with the in-Thread `mako` server's
+`appearance_get` and `appearance_set` (`AppearanceTool`), offered to Threads and
+Apexes but not Fins, and not on `mako-external`. Its change is an ordinary
+edit: the person's next choice replaces it, and it names the Thread and what it
+replaced, which Settings and a toast offer to Undo in one click. A cloud
+machine's agent can read the look but not change it (a machine never writes the
+person's preferences). The backgrounds (`BACKGROUNDS`, `OceanScene`) move only
+on the compositor, in steps, and rest while the window is hidden, covered or
+left alone, the composer has focus, anything scrolls, motion is reduced or the
+battery is low and draining (`npm run audit:desk -- --phases backgrounds`).
+`scripts/test-appearance.ts` covers the schema, contrast and the tool;
+`test:appearance-ui` two windows wearing one change.
+
 ### Plan mode
 
 Plan is one composer control (Shift+Tab, the palette's "Toggle plan mode",

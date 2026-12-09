@@ -8,8 +8,9 @@ import type { TurnMedia } from "./turn-media.js"
 const MAX_SHOWN = 12
 
 const DESCRIPTION = [
-  "Put images, videos, audio, HTML pages or PDFs you made in front of the person, in your reply where you call it, each with a caption. Use it for screenshots, recordings and pages they asked for, or ones that show your work.",
-  "Paths are absolute, or relative to your working folder. Mako keeps a copy of each, so the person still sees what you showed after the file changes. Other file types are refused.",
+  "Put images, videos, audio, HTML pages or PDFs you made in front of the person, in your reply where you call it, each captioned: screenshots, recordings, pages they asked for or that show your work.",
+  "Paths are absolute or relative to your working folder; Mako keeps a copy of each. Other types are refused.",
+  "A page can wear their theme, live: var(--mako-bg|surface|text|muted|border|accent|font|mono).",
 ].join("\n")
 
 const Input = z.object({

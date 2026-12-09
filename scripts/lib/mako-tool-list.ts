@@ -30,7 +30,7 @@ export function makoRegistrars(role: AgentToolRole, options: { fullAccess?: bool
     (server, conversationId) => registerShowTool(server, stub, conversationId),
     (server, conversationId) => registerVariableTools(server, stub, conversationId),
     (server) => registerAgentTools(server, stub, role),
-    (server) => registerThreadTools(server, stub),
+    (server) => registerThreadTools(server, stub, role),
   ]
 }
 

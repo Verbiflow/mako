@@ -91,6 +91,8 @@ export const HOST_CHANNELS = [
   "mako:apexes",
   "mako:api-run-continue",
   "mako:api-run-start",
+  "mako:appearance-get",
+  "mako:appearance-set",
   "mako:appshot-capture",
   "mako:appshot-feedback",
   "mako:appshot-front",

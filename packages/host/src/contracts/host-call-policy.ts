@@ -173,6 +173,8 @@ const reads = [
   "mako:harness-descriptors",
   "mako:access-choices",
   "mako:preferences",
+  /** `AppearanceTool.get`: the palette in effect and those to choose from. */
+  "mako:appearance-get",
   "mako:thread-continuation-plan",
   "mako:thread-restore-plan",
   /** Weighs a Thread's harnesses against what the cloud says it runs; changes nothing. */
@@ -505,6 +507,8 @@ const replays = [
   "mako:threads-act",
   /** `SettingsTool.call`: a read, or a setting set to a value; asked twice, the same end state. */
   "mako:settings-act",
+  /** `AppearanceTool.set`: a palette set to the one named; asked twice, the same end state. */
+  "mako:appearance-set",
   /** `HarnessTool.act`: a repeat under its key gets the first outcome (`OnceByKey`), and after a restart an install under way refuses a second and one done is the same end state. */
   "mako:harnesses-act",
   /** An add while its machine's setup runs answers that setup; a later one goes on from what's installed. */

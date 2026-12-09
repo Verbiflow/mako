@@ -30,6 +30,7 @@ import {
 } from "@/state/terminal"
 import type { TerminalSession } from "@/lib/types"
 import { terminalTheme } from "@/lib/terminal-theme"
+import { THEME_PAINTED } from "@/state/appearance"
 const useTerminal = createHook(terminalStore)
 
 export function useTerminalRenderer(
@@ -58,7 +59,6 @@ export function useTerminalRenderer(
   )
   const fontSize = usePrefs((prefs) => prefs.terminalFontSize)
   const fontFamily = usePrefs((prefs) => prefs.terminalFontFamily)
-  const theme = usePrefs((prefs) => prefs.theme)
   const optionAsMeta = usePrefs((prefs) => prefs.terminalOptionAsMeta)
 
   const fit = useCallback(() => {
@@ -233,17 +233,14 @@ export function useTerminalRenderer(
     const host = hostRef.current
     const terminal = terminalRef.current
     if (!host || !terminal) return
+    // Recoloured in place whenever the page's look changes (light or dark, Auto's flip included, or a palette).
     const update = () => {
       terminal.options.theme = terminalTheme(getComputedStyle(host))
     }
     update()
-    const observer = new MutationObserver(update)
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
-    })
-    return () => observer.disconnect()
-  }, [theme, rendererAttempt])
+    document.addEventListener(THEME_PAINTED, update)
+    return () => document.removeEventListener(THEME_PAINTED, update)
+  }, [rendererAttempt])
 
   useEffect(() => {
     const terminal = terminalRef.current

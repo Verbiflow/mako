@@ -7,6 +7,24 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-180.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mako</title>
+    <!-- The look as this window last wore it (`bindTheme` keeps it): on the root before the first paint, so a light
+         window never shows a dark frame, and no module has to load first. -->
+    <script>
+      try {
+        const early = JSON.parse(localStorage.getItem("mako.theme-early") || "null")
+        if (early) {
+          const light = early.mode === "light" || (early.mode === "system" && matchMedia("(prefers-color-scheme: light)").matches)
+          document.documentElement.classList.toggle("light", light)
+          document.documentElement.style.colorScheme = light ? "light" : "dark"
+          if (early.css) {
+            const sheet = document.createElement("style")
+            sheet.id = "mako-theme"
+            sheet.textContent = early.css
+            document.head.append(sheet)
+          }
+        }
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -26,7 +26,8 @@ import { useWebClient } from "./client"
 import type { PushStanding, QuietHours } from "./push"
 import { install, onIos, useInstallWay } from "./install"
 import { IosInstallSheet } from "./install-card"
-import { useTheme, type WebTheme } from "./theme"
+import { usePalette, useTheme, type WebTheme } from "./theme"
+import { BackgroundPicker, ThemePicker } from "@/components/settings/theme-picker"
 import { setPref, usePrefs } from "@/state/prefs"
 import { Group, Row, Switch } from "./settings-rows"
 import { Fins } from "./fins"
@@ -432,23 +433,36 @@ const THEMES: Array<{ value: WebTheme; label: string }> = [
 export function Appearance() {
   const client = useWebClient()
   const [theme, setTheme] = useTheme(client.preferences)
+  const palette = usePalette(client.preferences)
   return (
-    <Group title="Appearance">
-      <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-1 p-1.5">
-        {THEMES.map((each) => (
-          <button
-            key={each.value}
-            type="button"
-            role="radio"
-            aria-checked={theme === each.value}
-            onClick={() => setTheme(each.value)}
-            className={cn("pressable h-9 text-ui", theme === each.value ? "bg-fill-selected font-medium text-foreground" : "text-muted-foreground")}
-          >
-            {each.label}
-          </button>
-        ))}
-      </div>
-    </Group>
+    <>
+      <Group title="Appearance">
+        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-1 p-1.5">
+          {THEMES.map((each) => (
+            <button
+              key={each.value}
+              type="button"
+              role="radio"
+              aria-checked={theme === each.value}
+              onClick={() => setTheme(each.value)}
+              className={cn("pressable h-9 text-ui", theme === each.value ? "bg-fill-selected font-medium text-foreground" : "text-muted-foreground")}
+            >
+              {each.label}
+            </button>
+          ))}
+        </div>
+      </Group>
+      <Group title="Palette">
+        <div className="p-3">
+          <ThemePicker appearance={palette.appearance} saved={palette.saved} onChoose={palette.choose} onSave={palette.save} onUndo={palette.undo} />
+        </div>
+      </Group>
+      <Group title="Background">
+        <div className="p-3">
+          <BackgroundPicker appearance={palette.appearance} onChoose={palette.choose} />
+        </div>
+      </Group>
+    </>
   )
 }
 

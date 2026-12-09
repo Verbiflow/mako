@@ -5,6 +5,7 @@ import { machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AccessTier } from "../contracts/access.js"
 import type { AgentCaller } from "../contracts/agents.js"
+import type { AgentToolRole } from "../contracts/agent-tools.js"
 import type { MoveTarget, ThreadContinueOutcome, ThreadHandOff, ThreadMoveOutcome, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { toolMeta } from "../contracts/mcp-reach.js"
@@ -302,8 +303,9 @@ export function threadToolText(answer: ThreadMoveAnswer): string {
  * (`Apexes.keeperOf`), which it writes with `apex`. Until then its notes calls are refused, saying why, as making an
  * Apex always is for a Fin.
  */
-export function registerThreadTools(server: McpServer, door: ThreadToolDoor): void {
+export function registerThreadTools(server: McpServer, door: ThreadToolDoor, role?: AgentToolRole): void {
   for (const tool of THREAD_TOOLS) {
+    if (tool.notForFins && (role === "fin" || role === "fin-lead")) continue
     const { mcp } = tool
     server.registerTool(mcp.name, { description: mcp.description, inputSchema: threadToolSchema(tool), annotations: mcp.annotations, ...toolMeta(mcp.name) }, async (input) => {
       try {

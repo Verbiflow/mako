@@ -121,13 +121,14 @@ const threadViewingSource = readFileSync(
   new URL("../src/state/thread-viewing.ts", import.meta.url),
   "utf8"
 )
-// Decorative motion is allowed only on the ocean layers, paused until the
-// visible scene opts in. Transcript and workspace chrome must never loop.
+// Decorative motion is allowed only on the empty Thread's background layers (the engraving's and Aurora's), paused
+// until the visible scene opts in. Transcript and workspace chrome must never loop.
 const motionLayers = new Set([
   ".ocean-light",
   ".ocean-light .ocean-engraving",
   ".ocean-grain",
   ".ocean-fin-glint",
+  ".aurora-band",
 ])
 // Loops that exist only while work is in flight. Each names what stops it
 // under reduced motion: a rule of its own, or the global one-iteration rule.

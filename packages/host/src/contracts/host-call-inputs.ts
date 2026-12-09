@@ -2038,6 +2038,28 @@ const inputs = {
   "mako:apexes": () => z.tuple([]),
   "mako:api-run-continue": () => z.tuple([z.json()]),
   "mako:api-run-start": () => z.tuple([z.json()]),
+  "mako:appearance-get": () =>
+    z.tuple([sharedInput1(), z.object({ tokens: z.boolean().optional() })]),
+  "mako:appearance-set": () =>
+    z.tuple([
+      sharedInput1(),
+      z.object({
+        theme: z.string().optional(),
+        custom: z
+          .union([
+            z.boolean(),
+            z.null(),
+            z.string(),
+            z.number(),
+            z.record(z.string(), z.json()),
+            z.array(z.json()),
+          ])
+          .optional(),
+        background: z.string().optional(),
+        save: z.boolean().optional(),
+        clientKey: z.string(),
+      }),
+    ]),
   "mako:appshot-capture": () =>
     z.tuple([z.object({ pid: z.number(), windowId: z.number() })]),
   "mako:appshot-feedback": () =>
@@ -5476,6 +5498,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apexes", "conversations"],
   ["mako:api-run-continue", "conversations"],
   ["mako:api-run-start", "conversations"],
+  ["mako:appearance-get", "conversations"],
+  ["mako:appearance-set", "conversations"],
   ["mako:appshot-capture", "control"],
   ["mako:appshot-front", "control"],
   ["mako:appshot-windows", "control"],

@@ -32,6 +32,12 @@ import { parseArgs } from "node:util"
  *   screen for about three minutes, then unattended, covered by another app's window, hidden and minimized.
  * - motion (not run unless named): a working Apex's animations, what they cost the GPU process and the renderer in a
  *   window shown on screen without focus, then with every animation paused; and what else woke the page meanwhile.
+ * - appearance (not run unless named): a change of palette on the working Apex's long transcript, as Settings or an
+ *   agent makes one: React's commits, the style recalculations and layouts it took and their time, and the click to the
+ *   first task after the frame that paints it; each palette in turn and back to Mako's, light and dark.
+ * - backgrounds (not run unless named): each background behind an empty Thread, on a quiet desk in a focused window on
+ *   screen, a minute in view (pointed at every 20 s, so the moving ones move) and a minute covered by another app's
+ *   window: CPU of the GPU process and the renderer, as `gpu` reads them, and whether it moved.
  * - memory: every rail Thread opened in turn, five rounds, with a streamed answer each round: the JS heap after a
  *   collection, DOM nodes, listeners, live object URLs and detached nodes after each round.
  *
@@ -353,7 +359,7 @@ async function audit() {
  * and painting as if it were (no background throttling), unless `shown`: then it is a desk window as the app makes one,
  * throttled when hidden, and the caller shows it.
  */
-async function open(query = "", { ready = true, shown = false, profile = "", walk = false } = {}) {
+async function open(query = "", { ready = true, shown = false, profile = "", walk = false, url = settings.url } = {}) {
   const window = new BrowserWindowClass({ width: 1440, height: 900, show: false, ...(!shown && { webPreferences: { backgroundThrottling: false } }) })
   const page = window.webContents
   // Commands to a window that has loaded nothing yet wait for it: load a blank page first.
@@ -388,7 +394,7 @@ async function open(query = "", { ready = true, shown = false, profile = "", wal
     await send("Profiler.setSamplingInterval", { interval: 100 })
     await send("Profiler.start")
   }
-  await page.loadURL(`${settings.url}${query}`).catch((error) => {
+  await page.loadURL(`${url}${query}`).catch((error) => {
     if (!/ERR_ABORTED|ERR_FAILED/.test(String(error))) throw error
   })
   if (ready) {
@@ -810,6 +816,110 @@ const PHASES = {
 
   async idle() {
     return idleOf(await open())
+  },
+
+  async appearance() {
+    const desk = await openLong(300)
+    const names = ["Abyss", "Kelp", "Driftwood", "Ink", "Dusk", "Mako"]
+    const runs = []
+    for (const mode of ["dark", "light"]) {
+      await desk.evaluate(`window.__deskPerf().then(({ prefsStore }) => (prefsStore.set({ theme: ${JSON.stringify(mode)} }), true))`)
+      await wait(600)
+      for (const name of names) {
+        const before = await desk.metrics()
+        const read = await desk.evaluate(`window.__deskPerf().then(({ prefsStore }) => new Promise((done) => {
+          const commits = window.__perf.commits
+          const shell = getComputedStyle(document.documentElement).getPropertyValue('--shell')
+          const start = performance.now()
+          prefsStore.set({ appearance: { theme: ${JSON.stringify(name)} } })
+          requestAnimationFrame(() => {
+            const channel = new MessageChannel()
+            channel.port1.onmessage = () => done({ ms: performance.now() - start, commits: window.__perf.commits - commits, changed: getComputedStyle(document.documentElement).getPropertyValue('--shell') !== shell || ${JSON.stringify(name)} === 'Mako' })
+            channel.port2.postMessage(0)
+          })
+        }))`)
+        // The frame that paints it, and then the half second of the controls' own colour transitions that follow it.
+        const painted = await desk.metrics()
+        await wait(500)
+        const after = await desk.metrics()
+        assert.ok(read.changed, `${name} changed the root's tokens`)
+        runs.push({
+          ms: read.ms, commits: read.commits,
+          layouts: painted.LayoutCount - before.LayoutCount, layoutMs: (painted.LayoutDuration - before.LayoutDuration) * 1000,
+          styleRecalcs: painted.RecalcStyleCount - before.RecalcStyleCount, styleMs: (painted.RecalcStyleDuration - before.RecalcStyleDuration) * 1000,
+          afterStyleRecalcs: after.RecalcStyleCount - painted.RecalcStyleCount, afterStyleMs: (after.RecalcStyleDuration - painted.RecalcStyleDuration) * 1000, afterLayouts: after.LayoutCount - painted.LayoutCount,
+        })
+      }
+    }
+    const elements = await desk.evaluate("document.querySelectorAll('*').length")
+    // The same half second with no switch: what the desk restyles on its own meanwhile.
+    const quiet = []
+    for (let round = 0; round < 6; round += 1) {
+      const start = await desk.metrics()
+      await wait(500)
+      const end = await desk.metrics()
+      quiet.push({ quietStyleRecalcs: end.RecalcStyleCount - start.RecalcStyleCount, quietStyleMs: (end.RecalcStyleDuration - start.RecalcStyleDuration) * 1000, quietLayouts: end.LayoutCount - start.LayoutCount })
+    }
+    desk.close()
+    return { elements, switches: runs.length, ...medians(quiet), ...medians(runs), maxMs: Math.max(...runs.map((run) => run.ms)), maxCommits: Math.max(...runs.map((run) => run.commits)), maxLayouts: Math.max(...runs.map((run) => run.layouts)) }
+  },
+
+  async backgrounds() {
+    const { app } = await import("electron")
+    const { spawn } = await import("node:child_process")
+    const readings = {}
+    const sample = async (desk, ms) => {
+      await wait(2_000)
+      const renderer = desk.page.getOSProcessId()
+      const pick = (metrics) => ({ gpu: metrics.find((each) => each.type === "GPU")?.cpu, renderer: metrics.find((each) => each.pid === renderer)?.cpu })
+      const before = pick(app.getAppMetrics())
+      const moved = new Set()
+      const started = Date.now()
+      while (Date.now() - started < ms) {
+        // Pointed at now and then, as a person in front of it would: a scene left alone rests after 30 seconds.
+        desk.page.sendInputEvent({ type: "mouseMove", x: 700 + (moved.size % 2), y: 400 })
+        await wait(Math.min(20_000, ms - (Date.now() - started)))
+        moved.add(await desk.evaluate("Boolean(document.querySelector('.ocean-scene[data-water-moving]'))"))
+      }
+      const after = pick(app.getAppMetrics())
+      const core = (key) => (after[key] && before[key] ? round(((after[key].cumulativeCPUUsage - before[key].cumulativeCPUUsage) * 100_000) / ms) : null)
+      return { gpuCore: core("gpu"), rendererCore: core("renderer"), moved: moved.has(true) }
+    }
+    const quiet = settings.url.replace("plugins=working", "plugins=none")
+    // `MAKO_DESK_AUDIT_BACKGROUNDS=aurora,moonlit` measures those alone.
+    for (const id of process.env.MAKO_DESK_AUDIT_BACKGROUNDS?.split(",") ?? ["still", "engraving", "moonlit", "tide", "aurora", "swell"]) {
+      const desk = await open("&events", { shown: true, ready: false, url: quiet })
+      await desk.until("Boolean(document.querySelector('[data-rail-threads-heading], [data-exchange]'))", "the desk")
+      await desk.evaluate(`window.__deskPerf().then(({ prefsStore }) => (prefsStore.set({ theme: 'dark', appearance: { theme: 'Mako', background: ${JSON.stringify(id)} } }), true))`)
+      const params = { key: "n", code: "KeyN", windowsVirtualKeyCode: 78, modifiers: 4 }
+      desk.window.setAlwaysOnTop(true, "floating")
+      desk.window.show()
+      app.focus({ steal: true })
+      desk.window.focus()
+      await desk.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params })
+      await desk.send("Input.dispatchKeyEvent", { type: "keyUp", ...params })
+      await desk.until(`document.querySelector('.ocean-scene')?.dataset.background === ${JSON.stringify(id)}`, `an empty Thread wearing ${id}`)
+      // Out of the composer, as a person looking at the empty Thread would be: typing rests the scene. A window the audit
+      // shows from a terminal never has the system's focus, which the scene needs to move: the page is told it has.
+      await desk.evaluate("Object.defineProperty(document, 'hasFocus', { value: () => true }), dispatchEvent(new Event('focus')), document.activeElement?.blur(), true")
+      // With `MAKO_DESK_AUDIT_SHOTS=<folder>`, the empty Thread wearing it, as `<id>.png`.
+      if (process.env.MAKO_DESK_AUDIT_SHOTS) {
+        await wait(1_200)
+        await writeFile(join(process.env.MAKO_DESK_AUDIT_SHOTS, `${id}.png`), (await desk.page.capturePage()).toPNG())
+      }
+      const shown = await sample(desk, 60_000)
+      const bounds = desk.window.getBounds()
+      const env = { ...process.env, MAKO_DESK_AUDIT_COVER: [bounds.x, bounds.y, bounds.width, bounds.height].join(",") }
+      const other = spawn(process.execPath, [settings.root], { env, stdio: "ignore" })
+      // The desktop app's cover watch says so where it's built; here the page hears what it would say.
+      await wait(1_500)
+      await desk.evaluate("window.makoMockHost.emit({ type: 'window-covered', covered: true }), true")
+      const covered = await sample(desk, 60_000)
+      other.kill()
+      readings[id] = { shown, covered }
+      desk.close()
+    }
+    return readings
   },
 
   /**

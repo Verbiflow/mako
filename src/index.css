@@ -2609,8 +2609,112 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   mask-image: linear-gradient(to bottom, transparent 20%, black 60%, black 89%, transparent);
 }
 
-.ocean-scene[data-ocean-tone="moon"] {
+.ocean-scene[data-background="moonlit"],
+.ocean-scene[data-background="tide"] {
   --ocean-filter: grayscale(1);
+}
+
+/*
+ * The backgrounds an empty Thread can wear (`OceanScene`, `BACKGROUNDS`). Tide is the engraving in the palette's
+ * accent: a flat layer of it blended as colour over the grey lines, painted once. Still is a glow of the accent alone.
+ * Aurora and Swell are their own: soft bands of the accent, a layer drawn once and slid by the compositor while the
+ * scene moves (`data-water-moving`), never repainted; and still lines of the text.
+ */
+.ocean-tint {
+  position: absolute;
+  inset: 0;
+  background: var(--sea);
+  mix-blend-mode: color;
+}
+
+.ocean-glow {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 70% at 50% 100%, color-mix(in oklab, var(--sea) 55%, transparent), transparent 70%);
+}
+
+.aurora-band {
+  position: absolute;
+  /* Only as much larger than the scene as its drift needs: the compositor fills every pixel of it each frame. */
+  inset: -10% -12%;
+  background:
+    radial-gradient(40% 30% at 30% 70%, color-mix(in oklab, var(--sea) 70%, transparent), transparent 70%),
+    radial-gradient(35% 25% at 65% 55%, color-mix(in oklab, var(--fin-glint) 45%, transparent), transparent 70%);
+  animation: aurora-drift 28s ease-in-out infinite alternate;
+  animation-play-state: paused;
+}
+
+.aurora-band[data-second] {
+  opacity: 0.6;
+  animation-duration: 36s;
+  animation-direction: alternate-reverse;
+}
+
+@keyframes aurora-drift {
+  from { transform: translate3d(-8%, 3%, 0); }
+  to { transform: translate3d(8%, -4%, 0); }
+}
+
+.swell-lines {
+  position: absolute;
+  inset: 30% 0 0 0;
+  background: var(--foreground);
+  opacity: 0.55;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='240'%3E%3Cg fill='none' stroke='black' stroke-width='1'%3E%3Cpath d='M0 40 Q120 10 240 40 T480 40'/%3E%3Cpath d='M0 90 Q120 60 240 90 T480 90'/%3E%3Cpath d='M0 140 Q120 110 240 140 T480 140'/%3E%3Cpath d='M0 190 Q120 160 240 190 T480 190'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 480px 240px repeat;
+}
+
+.swell-lines[data-second] {
+  inset-block-start: 38%;
+  opacity: 0.3;
+  mask-position: 120px 0;
+}
+
+/* The pickers' tiles: each background small and still, from the same art and tokens. */
+.background-tile {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--surface);
+}
+.background-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.6;
+}
+.background-tile:is([data-background="engraving"], [data-background="moonlit"], [data-background="tide"])::after {
+  background: url("/artwork/mako-ocean-engraving.webp") center bottom / cover no-repeat;
+  filter: invert(1) sepia(0.3);
+  mix-blend-mode: screen;
+}
+.background-tile[data-background="moonlit"]::after,
+.background-tile[data-background="tide"]::after {
+  filter: invert(1) grayscale(1);
+}
+.background-tile[data-background="tide"] {
+  background-color: color-mix(in oklab, var(--sea) 30%, var(--surface));
+}
+.background-tile[data-background="still"]::after {
+  background: radial-gradient(120% 80% at 50% 100%, color-mix(in oklab, var(--sea) 50%, transparent), transparent 70%);
+}
+.background-tile[data-background="aurora"]::after {
+  background:
+    radial-gradient(60% 40% at 30% 70%, color-mix(in oklab, var(--sea) 70%, transparent), transparent 70%),
+    radial-gradient(50% 35% at 70% 45%, color-mix(in oklab, var(--fin-glint) 45%, transparent), transparent 70%);
+}
+.background-tile[data-background="swell"]::after {
+  background: var(--foreground);
+  opacity: 0.35;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='24'%3E%3Cpath d='M0 12 Q12 4 24 12 T48 12' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0 / 48px 12px repeat;
+}
+.light .background-tile:is([data-background="engraving"], [data-background="moonlit"], [data-background="tide"])::after {
+  filter: sepia(0.3);
+  mix-blend-mode: multiply;
+}
+.light .background-tile:is([data-background="moonlit"], [data-background="tide"])::after {
+  filter: grayscale(1);
 }
 
 /* The scene belongs to the whole agent pane and fades out where the
@@ -2702,8 +2806,14 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .ocean-scene[data-water-moving] .ocean-light,
 .ocean-scene[data-water-moving] .ocean-light .ocean-engraving,
 .ocean-scene[data-water-moving] .ocean-grain,
-.ocean-scene[data-water-moving] .ocean-fin-glint {
+.ocean-scene[data-water-moving] .ocean-fin-glint,
+.ocean-scene[data-water-moving] .aurora-band {
   animation-play-state: running;
+}
+
+/* Promoted only while they move, so a resting scene keeps no layers of its own. */
+.ocean-scene[data-water-moving] .aurora-band {
+  will-change: transform;
 }
 
 .ocean-scene:not([data-water-moving]) .ocean-light {
@@ -2714,6 +2824,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .agent-surface:has(.composer-input:focus) .ocean-light .ocean-engraving,
 .agent-surface:has(.composer-input:focus) .ocean-grain,
 .agent-surface:has(.composer-input:focus) .ocean-fin-glint,
+.agent-surface:has(.composer-input:focus) .aurora-band,
 .ocean-preview:has(textarea:focus) .ocean-light,
 .ocean-preview:has(textarea:focus) .ocean-light .ocean-engraving,
 .ocean-preview:has(textarea:focus) .ocean-grain,
@@ -2760,7 +2871,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ocean-light, .ocean-light .ocean-engraving, .ocean-grain, .ocean-fin-glint { animation: none; }
+  .ocean-light, .ocean-light .ocean-engraving, .ocean-grain, .ocean-fin-glint, .aurora-band { animation: none; }
 }
 
 .ocean-preview {
@@ -2997,6 +3108,12 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   width: 14px;
   height: 14px;
   flex-shrink: 0;
+}
+:root[data-look-changing] *,
+:root[data-look-changing] *::before,
+:root[data-look-changing] *::after {
+  /* A change of look lands at once (`withoutTransitions`): no control eases from the old colours to the new. */
+  transition: none !important;
 }
 :root[data-tab-dragging],
 :root[data-tab-dragging] *,

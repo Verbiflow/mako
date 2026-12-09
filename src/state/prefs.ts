@@ -7,6 +7,8 @@ import type { AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
 import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/usage-windows"
 import type { UnitPrices } from "@mako/host/contracts/usage-ledger"
 import { NO_APEX_PLACES, readApexPlaces, type ApexPlaces } from "@mako/host/contracts/apex-places"
+import { AppearanceSchema, SavedThemesSchema, type Appearance, type Theme as Palette } from "@mako/host/contracts/appearance"
+import { paintAppearance, paintedCss, themePainted, withoutTransitions } from "@/state/appearance"
 
 /**
  * Durable UI preferences. Written through a microtask-batched save so that
@@ -125,6 +127,13 @@ export interface Prefs {
   agentsAddServers: boolean
   agentsEditRules: boolean
   agentsEditHooks: boolean
+  /**
+   * The palette the theme wears (`appearance`, which follows the account; `contracts/appearance.ts`): none for Mako's
+   * own. Kept here too, so a window paints it before the host answers.
+   */
+  appearance: Appearance | null
+  /** The palettes the person keeps by name (`appearance.saved`). */
+  savedThemes: Palette[]
   /** Which of the rail's top rows show (Customize sidebar); New thread always does. */
   railNav: RailNav
   /** Finish setting up: open or folded above the footer, or put away (then it's in the palette and the account menu). */
@@ -187,6 +196,8 @@ const UnitPriceSchema = z.number().nonnegative().finite().optional().catch(undef
 const UnitPricesSchema = z.object({ credits: UnitPriceSchema, ACUs: UnitPriceSchema }).catch({})
 
 const KEY = "mako.prefs.v1"
+/** The look as a window last wore it, mode and palette stylesheet, which `index.html` reads before the first paint. */
+const EARLY_THEME_KEY = "mako.theme-early"
 const LEGACY_KEY = "pi.prefs.v1"
 
 /**
@@ -247,6 +258,8 @@ const defaults: Prefs = {
   agentsAddServers: false,
   agentsEditRules: false,
   agentsEditHooks: false,
+  appearance: null,
+  savedThemes: [],
   railNav: { search: true, inbox: true, pulls: true, automations: true, setup: false },
   setupChecklist: { open: true, putAway: false },
   automationsSeenAt: Date.now(),
@@ -514,6 +527,9 @@ function parsePrefs(value: JsonValue): Prefs | null {
     agentsAddServers: readBoolean(value.agentsAddServers, defaults.agentsAddServers),
     agentsEditRules: readBoolean(value.agentsEditRules, defaults.agentsEditRules),
     agentsEditHooks: readBoolean(value.agentsEditHooks, defaults.agentsEditHooks),
+    // Parsed only when one is kept: Mako's own palette, the default, reads nothing at start.
+    appearance: value.appearance === undefined || value.appearance === null ? null : (AppearanceSchema.safeParse(value.appearance).data ?? null),
+    savedThemes: value.savedThemes === undefined ? [] : (SavedThemesSchema.safeParse(value.savedThemes).data ?? []),
     railNav: RailNavSchema.parse(value.railNav),
     setupChecklist: SetupChecklistSchema.parse(value.setupChecklist),
     // A desk from before this counts only what fails from now on, not every run that ever failed.
@@ -729,14 +745,36 @@ export function noteModelUse(key: string) {
   prefsStore.set({ recentModels: [key, ...current].slice(0, 8) })
 }
 
-/** Apply the resolved theme class to <html>. Returns a disposer. */
+/** Apply the resolved theme class, and the palette it wears, to <html>. Returns a disposer. */
 export function bindTheme(): () => void {
   const media = window.matchMedia("(prefers-color-scheme: light)")
+  // Every change of prefs comes here: the palette is painted only when it's a different one.
+  let appearance: Prefs["appearance"] | undefined
+  let shown: string | undefined
   const paint = () => {
-    const { theme } = prefsStore.get()
-    const light = theme === "light" || (theme === "system" && media.matches)
-    document.documentElement.classList.toggle("light", light)
-    document.documentElement.style.colorScheme = light ? "light" : "dark"
+    const prefs = prefsStore.get()
+    const light = prefs.theme === "light" || (prefs.theme === "system" && media.matches)
+    const root = document.documentElement
+    if (root.classList.contains("light") !== light) {
+      withoutTransitions(() => {
+        root.classList.toggle("light", light)
+        root.style.colorScheme = light ? "light" : "dark"
+      })
+      themePainted()
+    } else root.style.colorScheme = light ? "light" : "dark"
+    if (prefs.appearance !== appearance) {
+      appearance = prefs.appearance
+      paintAppearance(appearance)
+    }
+    // What `index.html` puts on before the next window's first paint, written only when it changed.
+    const early = JSON.stringify({ mode: prefs.theme, css: paintedCss() })
+    if (early === shown) return
+    shown = early
+    try {
+      localStorage.setItem(EARLY_THEME_KEY, early)
+    } catch {
+      // A full store keeps the last look it held; the window still paints the right one once its script runs.
+    }
   }
   paint()
   const off = prefsStore.subscribe(paint)
