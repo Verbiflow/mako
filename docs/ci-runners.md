@@ -54,9 +54,14 @@ its setup however little it runs, so the count that keeps the shards inside the 
 four: about 190 s of suites each, ending about 285 s after the push. Three would end about 350 s, after the smoke job.
 Linux's three end before the Macs do.
 
-| Five runs of one pull request (#2117) | Mac shards | Linux shards | Push to last check, median | Mac minutes, UI suites | All Mac minutes |
-|---|---|---|---|---|---|
-| before | 13 | 8 | 312 s (214 to 351) | 29.8 (27.4 to 30.6) | 33.8 |
+| Five runs each of one pull request (#2117) | Mac shards | Linux shards | Push to last check, median | Mac shards end, median | Smoke Mac ends, median | Mac minutes, UI suites | Mac minutes, every Mac job | Linux minutes, UI suites |
+|---|---|---|---|---|---|---|---|---|
+| before | 13 | 8 | 312 s (214 to 351) | 201 s | 312 s | 29.8 | 33.8 | 14.0 |
+| after | 4 | 3 | 350 s (318 to 427) | 313 s | 343 s | 17.1 | 27.2 | 11.6 |
+
+The Mac shards ended before the smoke job in four of the five runs after, and with it in the fifth; the smoke job itself
+ran slower in those runs, which is most of the later median. "Every Mac job" counts the UI shards, the smoke job and the
+gate's `mac-host`, not `suites-moves`, which ran only in the runs after. Their times feed `ci-suites-times.json`.
 
 ## The EC2 benchmark (2026-12-08)
 
