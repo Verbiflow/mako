@@ -40,6 +40,8 @@ import { unpublished } from "./lib/pinned-builds.ts"
  *                                                            ran in (`measure-shared-home.ts`), install
  *                                                            it through Mako's install plan, rerun its
  *                                                            drift tools and tests (CI, on a fresh runner)
+ *   npx tsx scripts/bump-harness-versions.ts grok --write --again   the same at the version it's at (the workflow's proof
+ *                                                            run, which lands nothing on main): every step but the move
  *   npx tsx scripts/bump-harness-versions.ts codex --verify  install tested through Mako's plan and
  *                                                            run the sealed flows (the macOS leg)
  *   npx tsx scripts/bump-harness-versions.ts codex --install install tested through Mako's plan only
@@ -62,6 +64,7 @@ const { values: options, positionals } = parseArgs({
     verify: { type: "boolean", default: false },
     install: { type: "boolean", default: false },
     keep: { type: "boolean", default: false },
+    again: { type: "boolean", default: false },
     summary: { type: "string" },
   },
 })
@@ -382,6 +385,9 @@ function driftTools(provider: string, steps: Step[]): void {
   // docs/harness-concepts.md names each harness's self-report and recorded tools, generated from them.
   run("harness:concepts", "npm", ["run", "harness:concepts"], steps)
   run("session flows against the scripted model", "npm", ["run", "harness:decode-pairs", "--", provider, "--write", "--sealed"], steps)
+  // The run events each recorded pair projects to (scripts/fixtures/run-events/<harness>/) follow the pairs just recorded:
+  // left behind, test:run-events failed every bump, one at the same version too, on new session ids alone.
+  run("run events from the recorded pairs", "npx", ["tsx", "--tsconfig", "tsconfig.app.json", "scripts/test-run-events.ts", "--update"], steps)
 }
 
 function checks(steps: Step[]): void {
@@ -391,10 +397,11 @@ function checks(steps: Step[]): void {
 
 function summary(reading: Reading, steps: Step[]): string {
   const lines = [
+    ...options.again ? [`A proof run of the bump at ${reading.provider}'s current version: it changes no version, and its pull request's base is a scratch branch, never main.`, ""] : [],
     `Moves ${reading.provider}'s tested version from ${reading.versions.tested} to the vendor's newest release, ${reading.newest} (${feedName(reading.versions.feed)}).`,
     ...reading.withdrawn ? ["", `${reading.versions.tested} is no longer published (${reading.withdrawn}), so every install of it fails until this lands.`] : [],
     "",
-    "Opened by the daily harness bump (`scripts/bump-harness-versions.ts`). The drift tools and session flows ran against a scripted model, so no account or usage was involved. A green bump can merge; a red one stays out of Mako's Update until what broke is fixed, and people who update outside Mako already run it, because a newer version always runs.",
+    "Opened by the daily harness bump (`scripts/bump-harness-versions.ts`). The drift tools and session flows ran against a scripted model, so no account or usage was involved. A green bump lands by itself (`.github/workflows/harness-bump-land.yml`); a red one stays open, labelled `bump-red`, and out of Mako's Update until what broke is fixed, and people who update outside Mako already run it, because a newer version always runs.",
     "",
     "| Step | Result |",
     "| --- | --- |",
@@ -420,8 +427,10 @@ if (options.keep) {
   const provider = only[0]!
   const steps: Step[] = []
   if (options.write) {
-    const [reading] = await readings(only)
-    if (!reading) throw new Error(`${provider} declares no versions`)
+    const [read] = await readings(only)
+    if (!read) throw new Error(`${provider} declares no versions`)
+    // A proof of the workflow's path to landing: the bump's every step, at the version the harness is already at.
+    const reading = options.again ? { ...read, newest: read.current, bump: true } : read
     if (!reading.bump || !reading.newest) {
       console.log(describe(reading))
       console.log("Nothing to bump.")
