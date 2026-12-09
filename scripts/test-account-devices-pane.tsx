@@ -18,6 +18,7 @@ import { devicesNote, joinedLine, joinedWhileAdding, joinWaitLapsed, orderDevice
 import { quietFix, quietTitle } from "@/lib/quiet-device"
 import { setWakeDriver, startWake, unableWords, wakeState, type WakeResult } from "@/lib/wake-device"
 import { wakingWords } from "@/lib/wake-state"
+import { dropTags, unescapeMarkup } from "./lib/markup-text"
 import type { CloudBrowserSession } from "@/lib/types"
 import { cloudAccountStore, heardAccountEvent } from "@/state/cloud-account"
 import { deviceAccessStore } from "@/state/device-access"
@@ -39,13 +40,7 @@ process.env.MAKO_COMPUTER_WORDS = "mac"
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 /** Markup as a person reads it: tags gone, entities read, spaces as one. */
 const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&#x27;|&#39;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
+  unescapeMarkup(dropTags(html, " "))
     .replace(/\s+/g, " ")
     .trim()
 /** Each device's row, by its name, as it reads. */
@@ -167,7 +162,7 @@ const draw = (props: Partial<DevicesProps> = {}) => renderToStaticMarkup(<Toolti
   // A machine that said why it went: its line names the stage, and under it the one thing that brings it back.
   for (const [why, words, fix] of [["sleep", "Asleep", "Wake gpu-rig: press a key or open its lid. Mako reconnects by itself."], ["quit", "Mako closed", "Open Mako on gpu-rig."], ["sign-out", "Signed out", "Sign in to Mako on gpu-rig with this account."]] as const) {
     const said = rowsOf(draw({ form: "touch", quiet: new Map([[QUIET, minutesAgo(60 * 3)]]), quietWhy: new Map([[QUIET, why]]) })).get("gpu-rig")!.text
-    assert.match(said, new RegExp(` ${words} since [^·]+? ${fix.replace(/[.]/g, "\\.")} `), `${why}: ${said}`)
+    assert.match(said, new RegExp(` ${words} since [^·]+? ${fix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} `), `${why}: ${said}`)
   }
   // This browser alone, or no device at all: the line says what a machine is for, and empty its own words.
   const purpose = "Add a machine of your own, and Threads can run there while you watch and steer them from here."
@@ -222,7 +217,7 @@ assert.equal(removalWords({ name: "Studio", kind: "desktop" }, { threads: 1, fin
 {
   const steps = (way: "host" | "container", cloud: string | undefined) => renderToStaticMarkup(<MachineSteps form="touch" way={way} cloud={cloud} onCopied={() => {}} openUrl={() => {}} />)
   /** Each line to run, whole as it's set, breaks and all. */
-  const raw = (way: "host" | "container", cloud: string | undefined) => [...steps(way, cloud).matchAll(/<pre[^>]*>([\s\S]*?)<\/pre>/g)].map((match) => match[1]!.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">"))
+  const raw = (way: "host" | "container", cloud: string | undefined) => [...steps(way, cloud).matchAll(/<pre[^>]*>([\s\S]*?)<\/pre>/g)].map((match) => unescapeMarkup(match[1]!))
   assert.deepEqual(raw("host", "https://cloud.example.com"), ["mako-host join --cloud https://cloud.example.com", HOST_COMMAND])
   assert.deepEqual(raw("container", "https://cloud.example.com"), [CONTAINER_APPARMOR_COMMAND, containerCommand("https://cloud.example.com"), CONTAINER_LOGS_COMMAND])
   assert.equal(raw("container", "https://cloud.example.com")[1], "docker run --rm --entrypoint cat mako-device /usr/local/share/mako/device-seccomp.json | \\\n  docker run -d --init --name mako-device -v mako-device:/data \\\n  --security-opt seccomp=/dev/stdin --security-opt apparmor=mako-device \\\n  -e MAKO_CLOUD_URL=https://cloud.example.com mako-device")

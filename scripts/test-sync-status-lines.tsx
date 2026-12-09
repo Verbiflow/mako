@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { syncStatus, syncStatusStore } from "@/state/sync-status"
 import { threadsStore } from "@/state/thread-store"
 import { fixtureHarnesses } from "../src/dev/harness-fixtures"
+import { dropTags, unescapeMarkup } from "./lib/markup-text"
 
 /**
  * Settings › Account's Sync and the rail's line (`sync-section.tsx`), rendered from the status the host reads: what of
@@ -14,7 +15,7 @@ import { fixtureHarnesses } from "../src/dev/harness-fixtures"
  * IDs kept for each line's menu; a Session this Mac couldn't read offers Read again, which reads it and the status.
  */
 threadsStore.set({ descriptors: fixtureHarnesses })
-const text = (html: string) => html.replace(/<\/(p|div|span|button)>/g, "\n").replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/[ \t]+/g, " ").replace(/\n[ \n]*/g, "\n").trim()
+const text = (html: string) => unescapeMarkup(dropTags(html.replace(/<\/(p|div|span|button)>/g, "\n"))).replace(/[ \t]+/g, " ").replace(/\n[ \n]*/g, "\n").trim()
 const draw = (status: SyncStatus | undefined, node: "section" | "rail" = "section") => {
   syncStatusStore.set({ status })
   return renderToStaticMarkup(<TooltipProvider>{node === "section" ? <SyncSection /> : <SyncRailLine />}</TooltipProvider>)

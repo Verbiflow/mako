@@ -10,6 +10,7 @@ import { runPlaceStore } from "@/state/run-place"
 import { actions } from "@/state/session"
 import { threadsStore } from "@/state/thread-store"
 import { fixtureHarnesses } from "../src/dev/harness-fixtures"
+import { dropTags, unescapeMarkup } from "./lib/markup-text"
 
 /**
  * Mako Cloud in Settings › Account and the sidebar (`cloud-turn-on.tsx`), rendered from the turn-on the host follows:
@@ -99,7 +100,7 @@ const SCENES = {
   },
 } satisfies Record<string, CloudTurnOn>
 
-const text = (html: string) => html.replace(/<\/(p|h3|button|dt|dd|span)>/g, "\n").replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/[ \t]+/g, " ").replace(/\n[ \n]*/g, "\n").trim()
+const text = (html: string) => unescapeMarkup(dropTags(html.replace(/<\/(p|h3|button|dt|dd|span)>/g, "\n"))).replace(/[ \t]+/g, " ").replace(/\n[ \n]*/g, "\n").trim()
 const draw = (turnOn: CloudTurnOn | undefined, node: "card" | "rail" | "details" = "card") => {
   cloudTurnOnStore.set({ turnOn })
   return renderToStaticMarkup(<TooltipProvider>{node === "card" ? <TurnOnCard /> : node === "rail" ? <TurnOnRailLine /> : <TurnOnDetails turnOn={turnOn!} />}</TooltipProvider>)
