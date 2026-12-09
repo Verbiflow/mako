@@ -1,4 +1,5 @@
 import { loadMediaTypes } from "@/lib/media-types"
+import { gitOnFocus } from "@/lib/focus-refresh"
 import { HostConnectionNotice } from "./host-connection-notice"
 import { ApexDialogSlot } from "@/components/apexes/apex-dialog-slot"
 import { readDeskPieces } from "@/desk/pieces"
@@ -111,13 +112,7 @@ export function AppShell() {
   // by push and reloads on reconnect, never on focus.
   useEffect(() => {
     const refresh = () => {
-      if (store.get().phase !== "ready") return
-      // No host to ask while reconnecting, and none worth asking while it is
-      // stopping agents to restart, install or quit.
-      if (hostConnectionStore.get().kind !== "connected") return
-      const operation = applicationStore.get().lifecycle?.operation.kind
-      if (operation === "stopping" || operation === "waiting" || operation === "applying") return
-      void actions.refreshGit()
+      if (gitOnFocus(store.get().phase, hostConnectionStore.get().kind, applicationStore.get().lifecycle?.operation.kind)) void actions.refreshGit()
     }
     window.addEventListener("focus", refresh)
     return () => window.removeEventListener("focus", refresh)

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import type { ThreadRef } from "@mako/sessions"
 import { THREAD_LIST_CAP, threadList, unlistedThreadSessions } from "@mako/host/contracts/thread-list"
 import { applyThreadRef, applyThreads, threadsStore } from "../src/state/threads.ts"
+import { gitOnFocus } from "../src/lib/focus-refresh.ts"
 
 // A catalog larger than the rail's cap (the user's has 1,500 sessions). The
 // catalog re-announcing old sessions must not grow the rail past what the
@@ -43,7 +44,13 @@ assert.deepEqual(paths(), listed, "and pushes keep it, as a reload would")
 assert.ok(!threadList(grouped.filter((ref) => ref.path !== "/sessions/rail-newest.jsonl")).some((ref) => ref.path === "/sessions/rail-0.jsonl"), "a Thread with no row within the cap isn't pulled in")
 const hostListed = threadList(grouped.map((ref) => (ref.path === "/sessions/rail-0.jsonl" ? { ...ref, threadId: undefined } : ref)))
 assert.deepEqual([...unlistedThreadSessions(hostListed, [{ id: thread, sessions: [{ id: "old-session" }, { id: "new-session" }] }, { id: "other", sessions: [{ id: "elsewhere" }] }])], ["old-session"], "the host finds a listed Thread's Session that the cap cut before placement")
-console.log("Rail list: pushes past the cap, a displacing new session and a focus reload agree on rows and folder counts; a listed Thread keeps its older Sessions, and the host finds them")
+// Coming back to the window reads Git's status once a focus, never the catalog (it arrives by push and reloads on
+// reconnect), and nothing while there's no host to ask or it's stopping agents to restart, install or quit.
+assert.deepEqual([1, 2, 3].map(() => gitOnFocus("ready", "connected", undefined)), [true, true, true], "each focus refreshes Git once")
+assert.equal(gitOnFocus("booting", "connected", undefined), false, "not before the window is ready")
+assert.equal(gitOnFocus("ready", "disconnected", undefined), false, "no host to ask while reconnecting")
+for (const operation of ["stopping", "waiting", "applying"]) assert.equal(gitOnFocus("ready", "connected", operation), false, `none worth asking while ${operation}`)
+console.log("Rail list: pushes past the cap, a displacing new session and a focus reload agree on rows and folder counts; focus reads Git, not the catalog; a listed Thread keeps its older Sessions, and the host finds them")
 // The window's stores keep timers alive. Run with --no-maglev: Node's exit joins V8's workers, and exiting this soon
 // after loading, one could be compiling and waiting on a collection only this thread can run, and neither ever ends.
 process.exit(0)

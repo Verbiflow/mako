@@ -1,4 +1,5 @@
 import type { UnreadReport, UnreadRow } from "@mako/host/contracts/unread-records"
+import type { MessageOrigin } from "@/lib/types"
 
 /**
  * The words Settings › Diagnostics uses for records Mako couldn't read.
@@ -50,4 +51,22 @@ export function unreadRowWords(row: UnreadRow): UnreadRowWords {
     ? `${why} · ${plural(row.count, "record")} in ${plural(row.sessions ?? 0, "session")}`
     : `${why} · ${plural(row.count, "live record")}`
   return { version, versionDetail, counts }
+}
+
+/** The rows under each harness, in the order the host listed them: a harness's first row places it. */
+export function unreadByHarness(rows: readonly UnreadRow[]): [string, UnreadRow[]][] {
+  const byHarness = new Map<string, UnreadRow[]>()
+  for (const row of rows) byHarness.set(row.harness, [...(byHarness.get(row.harness) ?? []), row])
+  return [...byHarness]
+}
+
+/**
+ * What a row's Original opens, as Show original does in a transcript: a saved record from its session's file and
+ * record, a live one from the stream line it came in (no record side), nothing for a row with no example.
+ */
+export function unreadOrigins(row: UnreadRow): MessageOrigin[] {
+  const example = row.example
+  if (example.kind === "entry") return [{ path: example.path, entries: [{ id: example.id, type: "unread", label: row.kind, ...example.record && { record: example.record } }] }]
+  if (example.kind === "stream") return [{ entries: [{ type: "unread", label: row.kind, stream: example.frame }] }]
+  return []
 }

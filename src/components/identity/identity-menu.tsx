@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils"
 import type { CloudAccountState } from "@/lib/types"
 import { localWords } from "@mako/protocol/computer-words"
 import { openSettings } from "@/lib/open-settings"
+import { pauseAllLabel } from "@/lib/pause-all-words"
 
 /**
  * Who the desk is working as: the person on top — their Mako account, or
@@ -88,7 +89,7 @@ function PauseAllRow() {
       className="pressable flex w-full items-center gap-2 px-2 py-1.5 text-left text-ui text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground"
     >
       {paused ? <PlayIcon className="size-3.5" /> : <PauseIcon className="size-3.5" />}
-      <span className="flex-1">{paused ? "Resume all work" : "Pause all work"}</span>
+      <span className="flex-1">{pauseAllLabel(Boolean(paused))}</span>
       {paused ? <span className="tabular text-label text-faint">paused {formatRelative(new Date(paused.at).toISOString())}</span> : null}
     </button>
   )

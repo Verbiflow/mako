@@ -1,13 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { comingBackWords, MOVE_WORDS, moveAway, stillOnWords } from "@/lib/move-words"
+import { MOVE_WORDS } from "@/lib/move-words"
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, CloudIcon, LaptopIcon, MoonIcon, RotateCwIcon, ServerIcon } from "lucide-react"
-import type { DeviceMoveCheck } from "@mako/host/contracts/device-move-check"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
-import type { PlaceHarnessBlock } from "@mako/host/contracts/place-harnesses"
 import { setComposerHarness } from "@/state/thread-tuning"
-import { choosable, placeLine } from "@mako/host/contracts/run-places"
+import { choosable } from "@mako/host/contracts/run-places"
 import { harnessLabel } from "@/lib/harness-label"
-import { continuedWords, continueLostDetail, continueStepDetail, continueStepWords, continueTitle } from "@mako/host/contracts/cloud-continues"
+import { continuedWords, continueLostDetail, continueStepDetail, continueStepWords } from "@mako/host/contracts/cloud-continues"
 import { cn } from "@/lib/utils"
 import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
@@ -16,6 +14,7 @@ import { barFrom, forward, percentWords, sentWords, stepFraction, stepWords, typ
 import { dismissMove, listedMove, settledEnd, useMoves, type WebMove } from "./moves"
 import { askAgain, checkDeviceMove, installOnDevice, startMove, type MoveMac } from "./move-actions"
 import { CLOUD_PLACE, places, type DevicePlace } from "./places"
+import { movePlaceRow, moveStripTitle, type DeviceCheck } from "./move-rows"
 import { useWebPlaceFixes } from "./place-fixes"
 import { DeviceSignIn } from "./device-sign-in"
 import { startContinue } from "./continue-actions"
@@ -187,14 +186,7 @@ export function MoveStrip({ thread, move, onRetry }: { thread: string; move: Sho
   const up = move.way === "cloud"
   const there = move.to?.name
   const Arrow = up ? ArrowUpIcon : ArrowDownIcon
-  const title = move.continued
-    ? continueTitle(end?.kind === "failed" ? "failed" : done ? "continued" : undefined)
-    : end?.kind === "failed"
-    ? up ? stillOnWords(moveAway(move.mac.name)) : "It stayed in the cloud"
-    : end?.kind === "unsettled" ? MOVE_WORDS.cloudAnswer
-    : unconfirmed ? MOVE_WORDS.unconfirmed
-    : done ? (up ? (there ? `Moved to ${there}` : "Moved to the cloud") : `Back on ${move.mac.name}`)
-    : up ? (there ? `${move.handOff ? "Handing off" : "Moving"} to ${there}` : move.handOff ? MOVE_WORDS.handingOff : MOVE_WORDS.moving) : comingBackWords(moveAway(move.mac.name))
+  const title = moveStripTitle(move)
   const words = unconfirmed
     ? `Not confirmed · asking ${move.continued ? "your account" : move.mac.name} again`
     : done ? (move.continued ? continuedWords(move.mac.name) : up ? (there ? `It goes on on ${there}, in a folder of its own there.` : "It goes on in a cloud machine, at the same folder.") : `It goes on on ${move.mac.name}.`)
@@ -248,14 +240,6 @@ export function MoveStrip({ thread, move, onRetry }: { thread: string; move: Sho
     </section>
   )
 }
-
-/** A device's harness block on its row: what stops the move, and for a switch the harness ready there. */
-function harnessLine(block: PlaceHarnessBlock): string {
-  return block.kind === "switch" ? `${block.line}. ${harnessLabel(block.instead)} is ready there.` : `${block.line}.`
-}
-
-/** What the sheet knows of a move to one device: asked of the Thread's device, its answer, or no answer to weigh. */
-type DeviceCheck = { kind: "installing"; harness: string } | { kind: "said"; check: DeviceMoveCheck } | { kind: "unasked" }
 
 /** How often a device installing a harness for the move is asked again, and for how long at most. */
 const INSTALL_CHECK_MS = 4_000
@@ -355,10 +339,7 @@ export function MoveSheet({ open, way, working, from, kept, conversation, cloud 
     void checkDeviceMove(client, from, conversation, target).then((check) => setChecks((held) => new Map(held).set(target.deviceId, check ? { kind: "said", check } : { kind: "unasked" })))
   }
   const offered = up && others.length > 0
-  const ready = (place: DevicePlace) => {
-    const check = checks.get(place.deviceId)
-    return choosable(place) && (check?.kind === "unasked" || (check?.kind === "said" && check.check.kind === "ready"))
-  }
+  const ready = (place: DevicePlace) => movePlaceRow(place, checks.get(place.deviceId), now, fixes).ready
   const pickedDevice = offered ? others.find((place) => place.deviceId === chosen && ready(place)) : undefined
   const toCloud = up && cloud && !pickedDevice && (chosen === undefined || chosen === CLOUD_PLACE)
   const picked = macs.find((mac) => mac.id === chosen) ?? macs.find((mac) => !quiet.has(mac.id))
@@ -395,26 +376,15 @@ export function MoveSheet({ open, way, working, from, kept, conversation, cloud 
               </button>
             ) : null}
             {others.map((place) => {
-              const check = checks.get(place.deviceId)
-              const block = check?.kind === "said" && check.check.kind === "harness" ? check.check.block : undefined
-              const fix = block?.kind === "install" ? block.harness : undefined
-              const signIn = block?.kind === "sign-in" ? block.harness : undefined
-              // Ready there on another harness: the Thread's next message goes on on it here, then it moves.
-              const instead = block?.kind === "switch" ? block.instead : undefined
-              // A device that can't take a Thread now, or whose Mako takes no such move: the picker's own fix for it
-              // (`placeRowFix`): Update, Wake, or what to do on the device.
-              const stopped = !choosable(place) ? fixes(place, now) : check?.kind === "said" && check.check.kind === "update" ? fixes({ ...place, stop: { kind: "update" } }, now) : undefined
-              const line = !choosable(place) ? (stopped?.line ?? placeLine(place, now))
-                : check === undefined ? "Checking…"
-                : check?.kind === "installing" ? `Installing ${harnessLabel(check.harness)} there…`
-                : check?.kind === "said" && check.check.kind !== "ready" ? (check.check.kind === "harness" ? harnessLine(check.check.block) : check.check.reason)
-                : "Online"
+              // Its line and its one fix (`movePlaceRow`): a device that can't take a Thread now, or whose Mako takes no
+              // such move, has the picker's own (`placeRowFix`): Update, Wake, or what to do on the device.
+              const { line, ready: pickable, check, stopped, install: fix, signIn, instead } = movePlaceRow(place, checks.get(place.deviceId), now, fixes)
               const on = pickedDevice?.deviceId === place.deviceId
               const Glyph = place.family === "machine" ? ServerIcon : LaptopIcon
               return (
                 <div key={place.deviceId} className="flex flex-col">
                 <div className="flex items-center gap-1">
-                  <button type="button" role="radio" aria-checked={on} disabled={!ready(place)} data-move-place={place.deviceId} data-move-check={!choosable(place) ? undefined : check === undefined ? "checking" : check.kind === "said" ? check.check.kind : check.kind} onClick={() => setChosen(place.deviceId)} className={cn("web-move-mac pressable min-w-0 flex-1", on && "web-move-mac-on")}>
+                  <button type="button" role="radio" aria-checked={on} disabled={!pickable} data-move-place={place.deviceId} data-move-check={check} onClick={() => setChosen(place.deviceId)} className={cn("web-move-mac pressable min-w-0 flex-1", on && "web-move-mac-on")}>
                     {place.stop?.kind === "quiet" || place.stop?.kind === "never" ? <MoonIcon className="size-4 shrink-0 text-faint" /> : <Glyph className={cn("size-4 shrink-0", choosable(place) ? "text-muted-foreground" : "text-faint")} />}
                     <span className="flex min-w-0 flex-1 flex-col text-left">
                       <span className="truncate">{place.name}</span>

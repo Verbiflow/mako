@@ -37,13 +37,15 @@ export const OVERVIEW_LABEL = "Overview"
 export const AGENTS_LABEL = "Agents"
 
 /** Agents has its row while there is anyone to show: a quiet Session has no use for it, and the composer's chip says the same. */
+export function agentsOffered(state: AcpState, conversation?: string): boolean {
+  const { live, counts, thread } = rosterOnScreen(state, conversation)
+  // Its provider's own work, or its Thread's Fins, whichever of its Sessions is on screen (`conversationRoster`).
+  return counts.total > 0 || Boolean(live?.nativeAgents?.agents.some((agent) => !agent.child)) || isMadeApex(thread)
+}
+
 export function useAgentsOffered(conversation?: string): boolean {
   // The rail's store: a roster, a status and the conversation on screen are facts it says, and no token moves one.
-  return useRailAcp((state) => {
-    const { live, counts, thread } = rosterOnScreen(state, conversation)
-    // Its provider's own work, or its Thread's Fins, whichever of its Sessions is on screen (`conversationRoster`).
-    return counts.total > 0 || Boolean(live?.nativeAgents?.agents.some((agent) => !agent.child)) || isMadeApex(thread)
-  })
+  return useRailAcp((state) => agentsOffered(state, conversation))
 }
 
 /**

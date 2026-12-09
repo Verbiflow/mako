@@ -32,6 +32,7 @@ import { useApexProject } from "@/components/rail/apex-project"
 import { pressApex } from "@/components/rail/apex-drag"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
+import { finNeedsYou } from "@/lib/rail-marks"
 import { threadStatus, useThreads, type ThreadStatus } from "@/state/threads"
 import { threadFolderKey } from "@/lib/thread-folders"
 import { acpForThread } from "@/state/acp"
@@ -181,7 +182,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const ask = useShownApexAsk(thread, withFins, status.kind === "working")
   const asked = Boolean(ask && !twoLines)
   // One working mark: the Apex's own turn and its Fins at work share its dot's ring, and its words say which.
-  const mark = apexMark(!otherSession && presence.status === "starting" ? "starting" : unreadMark ? "unread" : asked ? "needs" : threadMarkState(status), asked && ask ? `A Fin needs you: ${ask.text}` : markLabel, fins.counts, waitingCount(status))
+  const mark = apexMark(!otherSession && presence.status === "starting" ? "starting" : unreadMark ? "unread" : asked ? "needs" : threadMarkState(status), asked && ask ? finNeedsYou(ask.text) : markLabel, fins.counts, waitingCount(status))
   const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
 
   const end = (

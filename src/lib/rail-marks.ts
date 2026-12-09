@@ -1,7 +1,8 @@
 import type { ThreadPurposeKind } from "@mako/host/contracts/thread-purposes"
 import { workspaceName } from "@/lib/format"
 import type { AppMark } from "@/state/thread-app"
-import type { WorkStatus } from "@mako/host/contracts/thread-marks"
+import { WORK_STATUS_WORDS, type WorkStatus } from "@mako/host/contracts/thread-marks"
+import type { RailGrouping } from "@/state/prefs"
 import type { ThreadStatus } from "@/state/threads"
 
 /** An app's state in words, for its mark's tip and a row's. */
@@ -27,4 +28,86 @@ export function titleTone(lit: boolean, status: ThreadStatus, marks: { work?: Wo
 /** What Mako started a Thread for, in its row's tip: the host's record names the project. */
 export function purposeWords(kind: ThreadPurposeKind, project: string | undefined): string {
   return { setup: project ? `Mako started this Thread to set up ${workspaceName(project)}` : "Mako started this Thread to set this project up" }[kind]
+}
+
+/** What each way of organising the rail is called, in its view menu and on its header. */
+export const RAIL_GROUPING_WORDS = {
+  apexes: "Apexes & Threads",
+  "apex-fins": "Show Fins",
+  project: "By project",
+  recent: "Recent",
+  archived: "Archived",
+} satisfies Record<RailGrouping, string>
+
+/** The line under the projects: how many wait behind it, or, opened, the way to fold them again. */
+export function moreFoldersWords(hidden: number, showAll: boolean): string {
+  return showAll ? "Fewer folders" : `${hidden} more folders`
+}
+
+/**
+ * "N to resolve": the footer's lines, the MCP one counted once for each server it names (it names the first and counts
+ * the rest), or nothing while no line stands.
+ */
+export function railIssueCount(lines: number, servers: number): number {
+  return lines ? lines + Math.max(0, servers - 1) : 0
+}
+
+/** What a Thread row's tip says, top to bottom: each line the row has, those it hasn't left out. */
+export interface ThreadRowTip {
+  title: string
+  /** The row's mark: an Apex's ring says its words; otherwise a quiet row says only a Mark as unread. */
+  mark: { fins?: "dot" | "beside"; label: string }
+  quiet: boolean
+  markedUnread: boolean
+  statusLabel: string
+  project?: string
+  work?: WorkStatus | null
+  fins?: string
+  health?: readonly string[]
+  sessions?: string
+  purpose?: string
+  kept?: string
+  archivedIn?: string
+  lineage: string
+  cwd?: string
+  handle?: string
+  branch?: string
+  pinned: boolean
+  app?: string
+  worktree?: readonly string[]
+}
+
+/**
+ * A row's full text for the rail's own tip (`rail-tip.tsx`), never a native `title`: on macOS those arrive late or not at
+ * all. What the row no longer draws (its status, project, Sessions, setup, handle, branch, app) is here, the handle on
+ * a line of its own.
+ */
+export function threadRowTip(tip: ThreadRowTip): string {
+  return [
+    tip.title,
+    tip.mark.fins === "dot" ? tip.mark.label : tip.quiet ? (tip.markedUnread ? "Marked unread" : undefined) : tip.statusLabel,
+    tip.project,
+    tip.work ? WORK_STATUS_WORDS[tip.work] : undefined,
+    tip.fins,
+    ...(tip.health ?? []),
+    tip.sessions,
+    tip.purpose,
+    tip.kept,
+    tip.archivedIn,
+    tip.lineage,
+    tip.cwd,
+    tip.handle,
+    tip.branch ? `Worktree on ${tip.branch}` : undefined,
+    tip.pinned ? "Pinned" : undefined,
+    tip.app,
+    "Double-click the title to rename",
+    tip.worktree ? `\n${tip.worktree.join("\n")}` : undefined,
+  ]
+    .filter(Boolean)
+    .join("\n")
+}
+
+/** The words an Apex's own dot says while one of its Fins asks the person. */
+export function finNeedsYou(ask: string): string {
+  return `A Fin needs you: ${ask}`
 }

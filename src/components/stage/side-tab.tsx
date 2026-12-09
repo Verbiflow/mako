@@ -2,6 +2,7 @@ import { useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentP
 import { TabBarFitContext, TabWordsContext, useTabBarFit, useTabFit, useTabWords } from "@/components/stage/side-tab-fit"
 import { Keys } from "@/components/ui/kit"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { tabAfter, tabName } from "@/lib/side-tab-words"
 import { cn } from "@/lib/utils"
 
 /**
@@ -35,7 +36,7 @@ export function SideTab({ label, active, icon: Icon, keys, reading, touch = fals
   }, [changed, opened, label, words, active])
   // A tab going away moves the ones after it.
   useLayoutEffect(() => () => changed(), [changed])
-  const named = words ? `${label}, ${words}` : label
+  const named = tabName(label, words)
   const iconic = Boolean(Icon) && !touch
   // Only the open tab's name, and only while the bar has room for it.
   const showsName = iconic && active && fit === "named"
@@ -153,7 +154,7 @@ function moveInTabs(event: KeyboardEvent<HTMLElement>): void {
   const index = tabs.findIndex((tab) => tab === event.target)
   if (index < 0) return
   event.preventDefault()
-  const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs.at(-1) : tabs[(index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length]
+  const next = tabs[tabAfter(event.key, index, tabs.length) ?? -1]
   if (!next) return
   next.click()
   next.focus()

@@ -69,6 +69,11 @@ export const STEPS = [
   [1, "npm run -s test:image-marks"],
   // The composer's own undo and redo: typing in word steps, a paste or a chip one step, a composition one step, bounded.
   [1, "npm run -s test:draft-history"],
+  // Open project: what's typed, paths, clones and the host's side; the rows each query lists and what choosing one
+  // does, a clone opening or cancelled, a draft moving with its project, a dropped folder, the empty rail's first run.
+  [3, "npm run -s test:open-project"],
+  // Search from the keyboard: the first match selected, ↑/↓ past headers, Enter and ⌘Enter, Escape, keys left alone.
+  [1, "npm run -s test:search-keys"],
   [8, "npm run test:transcript"],
   [3, "npm run test:transcript-events"],
   // Run on a transcript's shell blocks: which blocks get it, and the shell of the Thread's folder that takes the command.
@@ -494,6 +499,12 @@ export const STEPS = [
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-render-caches.ts"],
   [1, "tsx scripts/test-repeated-calls.ts"],
   [3, "tsx scripts/test-replay-setup-notices.ts"],
+  // A kept session in the window: the version offer above the composer and its one action, a deleted session's lines
+  // and where a reply goes, Diagnostics' unread records by harness and what each row's Original opens.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-kept-session-words.ts"],
+  // An Apex's rail row counts and tip, Do this first only on a Fin waiting or at work, Pause all and Resume all, each
+  // with the call it sends the host.
+  [1, "esbuild scripts/test-rail-health.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-rail-health.mjs --log-level=warning && node node_modules/.tmp/test-rail-health.mjs"],
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-reveal-pace.ts"],
   [1, "tsx scripts/test-review-notes.ts"],
   // What the Apex router's answer does to a new Thread's draft: when it asks, when the "To" chip goes on and comes off.
@@ -511,11 +522,15 @@ export const STEPS = [
   [1, "tsx scripts/test-session-usage.ts"],
   [1, "tsx scripts/test-shared-continuation-upgrade.ts"],
   [7, "tsx scripts/test-shared-conversations.ts"],
+  // The right rail's tabs: their order, which are offered, the readings' words and counts, the open tab named, the arrows.
+  [1, "esbuild scripts/test-side-rail.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-side-rail.mjs --log-level=warning && node node_modules/.tmp/test-side-rail.mjs"],
   [24, "tsx scripts/test-stop-outside-work.ts"],
   [49, "node scripts/test-stop-provider-checks.mjs"],
   [2, "tsx scripts/test-storage.ts"],
   [4, "tsx scripts/test-store-formats-hosts.ts"],
   [1, "tsx scripts/test-store-formats.ts"],
+  // Each shared store a newer Mako changed as the window says it, the rail's line from the host's event, and Update's steps.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-store-format-words.ts"],
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-streaming-markdown.ts"],
   // A rule field over words kept elsewhere takes newer ones untouched, keeps the person's while edited (`useSyncedText`).
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-synced-text.ts"],

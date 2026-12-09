@@ -15,6 +15,8 @@ import { usePrefs } from "@/state/prefs"
 import { archivePicked, clearPicked, markPickedRead, useRailSelection } from "@/state/rail-selection"
 import { putSetupChecklistAway, toggleSetupChecklist, useChecklistShown, useSetupSteps } from "@/state/setup-checklist"
 import { useStoreFormats } from "@/state/store-formats"
+import { threadStoreChanged } from "@/lib/store-formats"
+import { railIssueCount } from "@/lib/rail-marks"
 
 /**
  * The session rail is the conversations, then one footer: whose desk this is and, only while something wants a look,
@@ -43,7 +45,7 @@ export function SessionRail() {
 
 /** While a newer Mako's Thread store is only read here: the rail still lists every Thread. */
 function ThreadStoreLine() {
-  const row = useStoreFormats((state) => state.stores.find((store) => store.store === "threads" && store.access !== "write"))
+  const row = useStoreFormats((state) => threadStoreChanged(state.stores))
   return row ? <StoreFormatLine row={row} className="border-t border-hairline px-3 py-2" /> : null
 }
 
@@ -88,7 +90,7 @@ function RailIssues() {
   const signIns = useMcpSignIns((state) => state.servers.filter((server) => server.way !== "settings").length)
   const lines = open ? shownLines : hiddenLines
   // The MCP line names its first server and counts the rest: each is a problem of its own.
-  const count = lines ? lines + Math.max(0, servers - 1) : 0
+  const count = railIssueCount(lines, servers)
   const needsYou = signIns > 0
   return (
     <>

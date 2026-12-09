@@ -62,3 +62,8 @@ export function storeLine(row: StoreStandingRow): string | null {
 export function changedStores(stores: readonly StoreStandingRow[]): StoreStandingRow[] {
   return stores.filter((row) => row.access !== "write")
 }
+
+/** The Thread store's row while a newer Mako's format is only read or can't be read here: the rail's one line for it. */
+export function threadStoreChanged(stores: readonly StoreStandingRow[]): StoreStandingRow | undefined {
+  return stores.find((row) => row.store === "threads" && row.access !== "write")
+}

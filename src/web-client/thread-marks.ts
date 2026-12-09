@@ -85,13 +85,17 @@ export async function markOnOwner(client: WebClient, thread: WebThread, change: 
 export function useReadOnOwnerWhenOpened(client: WebClient, thread: WebThread | undefined): void {
   const marked = useAskedMarks((state) => (thread ? shownMarks(thread, state).markedUnread : false))
   useEffect(() => {
-    if (!thread) return
-    // Its rows no longer say it: a later mark, from anywhere, is read as it opens again.
-    if (!thread.markedUnread) triedRead.delete(thread.id)
-    if (!marked || !canMark(thread) || triedRead.has(thread.id)) return
-    triedRead.add(thread.id)
-    markOnOwner(client, thread, { unread: false }).catch((error: Error) => console.warn("[mako] the Thread's Mark as unread wasn't cleared on its owner", error.message))
+    if (thread) readOnOwnerWhenOpened(client, thread, marked)
   }, [client, thread, marked])
+}
+
+/** The Thread on screen, `marked` to read again as the list shows it: its owner is asked to read it, once while its rows say the mark. */
+export function readOnOwnerWhenOpened(client: WebClient, thread: WebThread, marked: boolean): void {
+  // Its rows no longer say it: a later mark, from anywhere, is read as it opens again.
+  if (!thread.markedUnread) triedRead.delete(thread.id)
+  if (!marked || !canMark(thread) || triedRead.has(thread.id)) return
+  triedRead.add(thread.id)
+  markOnOwner(client, thread, { unread: false }).catch((error: Error) => console.warn("[mako] the Thread's Mark as unread wasn't cleared on its owner", error.message))
 }
 
 /** The Threads whose owner was asked to read them while their rows still say the mark: asked once each. */

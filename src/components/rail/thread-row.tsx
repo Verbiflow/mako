@@ -5,10 +5,11 @@ import { useApexes, useIsMadeApex } from "@/state/apexes"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
 import { railThreadRowKeys } from "@/components/rail/rail-keys"
 import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { healthWords, type ApexHealth } from "@mako/host/contracts/apexes"
-import { ChevronRightIcon, HourglassIcon, XIcon } from "lucide-react"
+import { healthWords } from "@mako/host/contracts/apexes"
+import { HealthMarks } from "@/components/rail/health-marks"
+import { ChevronRightIcon, XIcon } from "lucide-react"
 import { harnessLabel } from "@/components/rail/harness-meta"
-import { appMarkLabel, purposeWords, titleTone } from "@/lib/rail-marks"
+import { appMarkLabel, purposeWords, threadRowTip, titleTone } from "@/lib/rail-marks"
 import { StatusDot } from "@/components/rail/status-dot"
 import { ApexesOpen } from "@/components/rail/apexes-open"
 import { ApexAvatar, ApexProjectLabel, type ApexProject } from "@/components/rail/apex-avatar"
@@ -16,7 +17,7 @@ import { useApexProject } from "@/components/rail/apex-project"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { JumpCap, WorkGlyph } from "@/components/rail/work-status"
-import { WORK_STATUS_WORDS, type WorkStatus } from "@mako/host/contracts/thread-marks"
+import type { WorkStatus } from "@mako/host/contracts/thread-marks"
 import { useThreadMarks } from "@/state/thread-marks"
 import { archivedThread, nativeThreadTarget, useThreadArchives, type ThreadTarget } from "@/state/thread-lifecycle"
 import { useApexFins, useLeadsFins, useShownApexAsk, type ApexAsk } from "@/state/fin-pips"
@@ -30,6 +31,7 @@ import {
   type FoldRow,
 } from "@/lib/thread-fold"
 import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
+import { finNeedsYou } from "@/lib/rail-marks"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
 import { renameThreadTitle, useThreadTitles } from "@/state/thread-titles"
@@ -122,21 +124,6 @@ export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: 
         <span data-status-end="failed" className="text-label text-faint">Failed</span>
       ) : (children ?? (updatedAt ? <span className="tabular text-label text-faint">{formatRelative(updatedAt)}</span> : null))}
       <JumpCap />
-    </span>
-  )
-}
-
-/**
- * An Apex's load at rest, before its time, only what isn't 0 (design §33.4): ↘ messages from other Apexes waiting for
- * its next turn, ↗ answers it owes, and its Fins waiting for room. Faint and tabular, never colour alone; the row's
- * tip says each in words.
- */
-export function HealthMarks({ health }: { health: ApexHealth }) {
-  return (
-    <span data-apex-health className="flex shrink-0 items-center gap-1.5 text-label tabular text-faint" aria-label={healthWords(health).join(", ")}>
-      {health.waiting ? <span data-apex-waiting={health.waiting}>↘{health.waiting}</span> : null}
-      {health.owes ? <span data-apex-owes={health.owes}>↗{health.owes}</span> : null}
-      {health.queued ? <span data-apex-queued={health.queued} className="flex items-center gap-0.5"><HourglassIcon aria-hidden className="size-3" />{health.queued}</span> : null}
     </span>
   )
 }
@@ -368,7 +355,7 @@ export const ThreadRow = memo(function ThreadRow({
   const twoLines = Boolean(withFins && thread && (detailed || showFolder) && density === "detailed")
   const ask = useShownApexAsk(thread, withFins, working)
   // One working mark: the Apex's own turn and its Fins at work share its dot's ring, and its words say which.
-  const mark = apexMark(unreadMark ? "unread" : ask && !twoLines ? "needs" : threadMarkState(status), ask && !twoLines ? `A Fin needs you: ${ask.text}` : statusLabel, fins.counts, waitingCount(status))
+  const mark = apexMark(unreadMark ? "unread" : ask && !twoLines ? "needs" : threadMarkState(status), ask && !twoLines ? finNeedsYou(ask.text) : statusLabel, fins.counts, waitingCount(status))
   const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
   const projectMark = showFolder && ref.cwd && projectName ? <ProjectAvatar name={projectName} folder={project ?? ref.cwd} className="size-3.5" /> : null
   const lead = withFins && thread ? (
@@ -426,36 +413,36 @@ export const ThreadRow = memo(function ThreadRow({
         }}
         // The row's full text, shown by the rail's own tip (`rail-tip.tsx`), never a native `title`: on macOS those
         // arrive late or not at all. What the row no longer draws (the branch, its Sessions, an app, setup) is here.
-        data-tip={[
+        data-tip={threadRowTip({
           title,
-          mark.fins === "dot" ? mark.label : quiet ? (unreadMark ? "Marked unread" : undefined) : statusLabel,
-          showFolder ? projectName : undefined,
-          work ? WORK_STATUS_WORDS[work] : undefined,
-          fins.label,
-          ...(health ? healthWords(health) : []),
-          foldState
+          mark,
+          quiet,
+          markedUnread: unreadMark,
+          statusLabel,
+          project: showFolder ? projectName : undefined,
+          work,
+          fins: fins.label,
+          health: health ? healthWords(health) : undefined,
+          sessions: foldState
             ? [
                 `${foldState.sessions.length} sessions`,
                 ...foldState.sessions.map((session) => `${harnessLabel(session.harness)} · ${sessionStateText(session.status)}`),
               ].join("\n")
             : undefined,
-          purpose ? purposeWords(purpose.kind, purpose.project) : undefined,
-          keptSessionText(ref)?.line,
-          ref.nativeArchived && !ref.archived ? `Archived in ${harnessLabel(ref.harness)}` : undefined,
-          [
+          purpose: purpose ? purposeWords(purpose.kind, purpose.project) : undefined,
+          kept: keptSessionText(ref)?.line,
+          archivedIn: ref.nativeArchived && !ref.archived ? `Archived in ${harnessLabel(ref.harness)}` : undefined,
+          lineage: [
             [...(ref.lineage ?? []).map((origin) => harnessLabel(origin.harness)), harnessLabel(ref.harness)].join(" → "),
             ref.model,
           ].filter(Boolean).join(" · "),
-          ref.cwd,
+          cwd: ref.cwd,
           handle,
-          !made && branch ? `Worktree on ${branch}` : undefined,
-          isPinned ? "Pinned" : undefined,
-          appState ? appMarkLabel(appState, appPort) : undefined,
-          "Double-click the title to rename",
-          made ? `\n${worktreeTip(made, summary).join("\n")}` : undefined,
-        ]
-          .filter(Boolean)
-          .join("\n")}
+          branch: made ? undefined : branch,
+          pinned: isPinned,
+          app: appState ? appMarkLabel(appState, appPort) : undefined,
+          worktree: made ? worktreeTip(made, summary) : undefined,
+        })}
         data-active={lit || undefined}
         data-picked={picked || undefined}
         aria-selected={picked || undefined}

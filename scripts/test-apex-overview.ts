@@ -8,7 +8,8 @@ import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { ThreadWorktree, WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
 import { acpStore, railAcpStore } from "../src/state/acp-state"
-import { apexOnScreen } from "../src/state/agents-offered"
+import { agentsOffered, apexOnScreen, rosterOnScreen } from "../src/state/agents-offered"
+import { apexViewStore } from "../src/state/apex-fins"
 import { OVERVIEW_SECTIONS, notesKeeper, overviewChildren, overviewPulls, overviewSection, planEmptyLine, sameFins, shownPlan, treeFins, type OverviewSection } from "../src/state/apex-overview"
 import { applyLiveBatch, listLive } from "../src/state/live-recovery"
 import { APEX_COMPANION, shownCompanion } from "../src/state/stage"
@@ -200,4 +201,39 @@ test("a Thread that leads Fins keeps a plan and rules in its Overview as an Apex
   const waiting = shownPlan(parsePlan("## Waiting on you\n- [ ] Pick the icon\n"))
   assert.deepEqual([waiting.sections, waiting.empty], [[], false], "what waits on the person is under Needs you, and the plan isn't empty")
   assert.deepEqual(shownPlan(parsePlan("## Now\n- [ ] Ship the sheet\n## Waiting on you\n- [ ] Pick the icon\n")).sections.map((section) => section.name), ["Now"])
+})
+
+// The right rail's Agents row (`useAgentsOffered`, `useAgentsLabel`): offered while there's anyone to show, named
+// Overview on a Thread that leads Fins; a Fin opened in place reads its Apex's roster; a Fin gets no tab by spawning.
+test("Agents is offered with someone to show, and a Fin opened in place keeps its Apex's roster", () => {
+  const agents = boot()
+  acpStore.set({ activeKey: APEX })
+  assert.equal(agentsOffered(railAcpStore.get()), true, "a Thread with Fins offers Agents, named Overview")
+  acpStore.set({ activeKey: OTHER })
+  assert.equal(agentsOffered(railAcpStore.get()), false, "a quiet Thread with nobody to show has no Agents row")
+  const helper: NativeAgent = { ...agents[0]!, nativeId: "own-helper", child: undefined }
+  const quiet = acpStore.get()
+  const other = quiet.conversations[OTHER]
+  assert.equal(other?.kind, "live")
+  // SAFETY: the conversation on screen as `live` above says it is, its roster holding the provider's own helper.
+  const helping = { ...quiet, conversations: { ...quiet.conversations, [OTHER]: { ...other, nativeAgents: { agents: [helper], limited: false } } as typeof other } }
+  assert.equal(agentsOffered(helping), true, "its provider's own helper at work is someone to show")
+  assert.equal(apexOnScreen(helping), undefined, "though it leads no Fins: Agents, not Overview")
+
+  // A Fin spawning opens nothing: a Fin's tab is the one opened in place (`OpenFinTab`), and none is.
+  applyLiveBatch(batch(APEX, 3, { nativeAgents: { agents: [...agents, fin("spawned", { kind: "working", step: "Read a.ts" }, 0)], limited: false } }))
+  assert.equal(apexViewStore.get().open, null, "a Fin spawning opens no tab")
+  // Opened in place, its own conversation on screen: the rail still reads the Apex's roster and names it Overview.
+  const opened = agents.find((agent) => agent.child?.name === "asks")!.child!.thread
+  listLive([summary("fin", { threadId: opened })])
+  acpStore.set({ activeKey: "fin" })
+  assert.equal(apexOnScreen(railAcpStore.get()), undefined, "on its own, the Fin's conversation is no Apex")
+  apexViewStore.set({ open: { apex: apexThread, apexTitle: "Apex", child: opened, shown: true } })
+  try {
+    assert.equal(apexOnScreen(railAcpStore.get()), apexThread, "opened in place, its Apex's Overview")
+    assert.equal(rosterOnScreen(railAcpStore.get()).counts.total, agents.length + 1, "with every one of the Apex's Fins")
+    assert.equal(agentsOffered(railAcpStore.get()), true)
+  } finally {
+    apexViewStore.set({ open: null })
+  }
 })

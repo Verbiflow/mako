@@ -2,11 +2,11 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { ASLEEP_AFTER_MS, byLastWorked, lastWorked, sessionStanding, staleTarget, type SessionFacts } from "@mako/host/contracts/session-choice"
-import { foldThreads, newerThan, openingSession, sessionsByLastWorked, threadTitleOf } from "../src/web-client/threads"
+import { foldThreads, newerThan, openingSession, sessionListRows, sessionsByLastWorked, threadTitleOf } from "../src/web-client/threads"
 import { ownedSessions, withThreadNames, type ReportSources } from "@mako/host/conversations/session-report"
 import type { LiveSummary } from "@mako/host/contracts/live-conversations"
 import { threadName } from "@mako/host/contracts/thread-names"
-import { forkedFrom, sendsToWords, sessionBrief, sessionCalled, sessionDetail, sessionName, staleSendWords, wokeWords } from "../src/lib/session-words"
+import { asleepFoldWords, forkedFrom, sendsToLine, sendsToWords, sessionBrief, sessionCalled, sessionDetail, sessionName, staleSendWords, wokeWords } from "../src/lib/session-words"
 import { wokeAfterRest } from "../src/lib/woke-after-rest"
 import type { Exchange } from "../src/lib/exchanges"
 import type { ChatMessage } from "../src/lib/types"
@@ -89,6 +89,34 @@ test("a send to the old fork the screen opened on asks first and offers the newe
   const words = staleSendWords(fork!.facts, newest!.facts, label, NOW)
   assert.equal(words.title, "Send to Cursor fork, idle 20 days?")
   assert.equal(words.newest, "Newest: Cursor · Ship the session picker, last message 4 hours ago")
+})
+
+test("a phone's list of a Thread's Sessions folds the asleep ones behind one line, never the newest or the one sent to", () => {
+  const thread = incidentThread()
+  const [fork, , , newest] = thread.sessions
+  const shown = (current: typeof newest, unfolded: boolean) => {
+    const list = sessionListRows(thread, current!, NOW, unfolded)
+    return { rows: list.shown.map((session) => session.row.conversation), folded: list.folded }
+  }
+  assert.deepEqual(shown(newest, false), { rows: ["c14"], folded: 3 }, "one row, three folded")
+  assert.equal(asleepFoldWords(3), "3 more, asleep")
+  assert.equal(asleepFoldWords(1), "1 more, asleep")
+  assert.deepEqual(shown(fork, false), { rows: ["c14", "c9"], folded: 2 }, "the old fork being sent to stays listed")
+  assert.deepEqual(shown(newest, true), { rows: ["c14", "c12", "c11", "c9"], folded: 0 }, "unfolded: every Session, newest first, the fork last")
+  const facts = thread.sessions.map((session) => session.facts)
+  assert.equal(sessionDetail(fork!.facts, NOW, "Cursor", forkedFrom(fork!.facts, facts, label)), "Fork · Asleep · last message 20 days ago", "its parent listed nowhere")
+})
+
+test("the desk's line over the field: where the words go, how that Session stands, and the one it was forked from", () => {
+  const parent = "I'll read the MetaHarness track plan and the phone composer"
+  const fork = facts("fork", { fork: true, forkOf: "parent", title: "I'll read the MetaHarness track plan for the review screen", promptedAt: NOW - 20 * day })
+  const line = sendsToLine(fork, "Claude Code", parent, NOW)
+  assert.equal(line.words, "To Claude Code fork · I'll read the MetaHarness track plan for the review screen")
+  assert.match(line.standing, /^Asleep · /)
+  assert.equal(line.forked, `fork of ${parent}`)
+  assert.equal(sendsToLine({ ...fork, title: parent }, "Claude Code", parent, NOW).forked, undefined, "a fork keeping its parent's name says no more")
+  assert.equal(sendsToLine(fork, "Claude Code", undefined, NOW).forked, undefined, "its parent archived: nothing to name")
+  assert.equal(sendsToLine(facts("newest", { harness: "cursor", title: "Ship the session picker", promptedAt: NOW - 4 * 60 * 60_000 }), "Cursor", undefined, NOW).words, "To Cursor · Ship the session picker")
 })
 
 test("what asks first: opened by the screen, resting a day, and someone worked in another Session since", () => {
@@ -216,4 +244,25 @@ test("an Apex quiet past the sync window stays on every device's list, as it sta
   assert.deepEqual(ownedSessions(sources).map((row) => row.conversation), ["apex"], "the Apex, ten days quiet; the plain Thread is past the window")
   // A Thread that only started Fins, all ended ten days ago, ages out as any Thread: they don't keep it listed for good.
   assert.deepEqual(ownedSessions({ ...sources, apex: () => undefined }).map((row) => row.conversation), [], "its Fins ended ten days ago")
+})
+
+test("a desk tab says when the person last worked in its Session: their last message, never a journal opened since", async () => {
+  // The renderer's stores read the browser's storage as they load.
+  const saved = new Map<string, string>()
+  Object.assign(globalThis, { localStorage: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value), removeItem: (key: string) => saved.delete(key) } })
+  const { sessionTabFacts } = await import("../src/state/thread-sessions")
+  const opened = new Date(NOW - 60 * 60_000).toISOString()
+  // SAFETY: a catalog row reduced to what a tab's facts read of it.
+  const ref = (fields: { title?: string; createdAt: number }) => ({ harness: "claude", updatedAt: opened, ...fields }) as never
+  // SAFETY: a group reduced to the one Session's origin and its parent, as `sessionTabFacts` reads it.
+  const group = (origin: string, forkOf?: string) => ({ id: "t", sessions: [{ id: "fork", origin, started: true, ...(forkOf && { forkOf }) }] }) as never
+  const started = NOW - 22 * day
+  const fork = sessionTabFacts({ kind: "session", id: "fork", ref: ref({ title: "Wire the review screen", createdAt: started }) }, group("fork", "parent"), NOW - 20 * day)
+  assert.equal(lastWorked(fork), NOW - 20 * day, "its last message, though its journal was read an hour ago")
+  assert.deepEqual([fork.fork, fork.forkOf], [true, "parent"])
+  assert.equal(sessionDetail(fork, NOW, "Claude Code", "Ship the session picker"), "Fork of Ship the session picker · Asleep · last message 20 days ago", "its tooltip names its parent")
+  const unsent = sessionTabFacts({ kind: "session", id: "fork", ref: ref({ createdAt: started }) }, group("started"), undefined)
+  assert.equal(lastWorked(unsent), started, "a Session Mako started and nobody wrote to since: its start, not the journal's write")
+  const terminal = sessionTabFacts({ kind: "session", id: "fork", ref: ref({ createdAt: started }) }, group("imported"), undefined)
+  assert.equal(lastWorked(terminal), Date.parse(opened), "a terminal's session Mako never ran: its harness's own last write")
 })

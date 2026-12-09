@@ -9,6 +9,7 @@ import { StatusDot } from "@/components/rail/status-dot"
 import { ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
 import { JumpCap } from "@/components/rail/work-status"
 import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
+import { finNeedsYou } from "@/lib/rail-marks"
 import { foldedThreadState, sameFoldedThreadState, type FoldedThread, type FoldRow } from "@/lib/thread-fold"
 import { handleOfThread } from "@/lib/thread-handle"
 import type { ThreadRef } from "@/lib/types"
@@ -73,7 +74,7 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
   const statusLabel = threadStatusLabel(status, ref.harness)
   // The row's states: its Fins asking while it rests, an answer marked to read again, its own; its Fins at work turn
   // its dot as they do its row's (`apexMark`), the one ring, and the corner keeps a still dot to itself.
-  const mark = apexMark(ask ? "needs" : markedUnread && quiet ? "unread" : threadMarkState(status), ask ? `A Fin needs you: ${ask.text}` : statusLabel, fins.counts, waitingCount(status))
+  const mark = apexMark(ask ? "needs" : markedUnread && quiet ? "unread" : threadMarkState(status), ask ? finNeedsYou(ask.text) : statusLabel, fins.counts, waitingCount(status))
   const menu: ThreadMenuProps = {
     target: nativeThreadTarget(ref),
     title,
@@ -101,7 +102,7 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
           event.preventDefault()
           open()
         }}
-        data-tip={[title, mark.fins === "dot" ? mark.label : ask ? `A Fin needs you: ${ask.text}` : quiet ? undefined : statusLabel, project?.name, fins.label, "Pinned"].filter(Boolean).join("\n")}
+        data-tip={[title, mark.fins === "dot" ? mark.label : ask ? finNeedsYou(ask.text) : quiet ? undefined : statusLabel, project?.name, fins.label, "Pinned"].filter(Boolean).join("\n")}
         data-thread-row
         data-apex-tile={thread}
         data-thread-id={thread}

@@ -74,8 +74,6 @@ const NEW_PLAN = `# ${APEX_TITLE}
 ## Revisit
 `
 
-/** `&health`: the Apexes hold, owe and queue some work, as their rail rows count it. */
-const HEALTH = SEARCH.has("health")
 
 /** Move into Apex and Remove from Apex as this window asked its host, for a click-through to read. */
 const gatherCalls: Array<{ apex: string; threads: string[]; confirm: boolean }> = []
@@ -105,7 +103,6 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
         conversation: APEX_CONVERSATION,
         folder: APEX_CWD,
         harness: "claude",
-        ...(HEALTH && { health: { waiting: 1, owes: 1, queued: 2 } }),
       }, ...Array.from({ length: BENCH }, (_, index): ApexEntry => {
         const bench = benchApex(index)
         return { thread: bench.thread, name: bench.title, handle: `bench-${index + 1}`, createdAt: now - (index + 4) * 86_400_000, from: "new", by: "person", conversation: bench.conversation, folder: bench.cwd, harness: "claude" }

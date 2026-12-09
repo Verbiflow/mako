@@ -325,6 +325,35 @@ assert.equal(accounts.usage.spent("not-a-provider"), false)
   } finally {
     mock.timers.reset()
   }
+  // A throttle's timer that fires a millisecond before `Date.now()` says the throttle ended (#1339, which Node's real
+  // timers do about 1 time in 100): the turn inside it is still read, once, when the last millisecond has passed. The
+  // clock is the test's and the timers are caught here, so the early fire happens every run.
+  {
+    const start = Date.parse("2030-01-01T00:00:00Z")
+    const timers: { run: () => void, ms: number }[] = []
+    const realSetTimeout = globalThis.setTimeout
+    // SAFETY: a stand-in that keeps what the throttle asks to run; the code under test only reads `unref` off it.
+    globalThis.setTimeout = ((run: () => void, ms: number) => { timers.push({ run, ms }); return { unref() {} } }) as never
+    mock.timers.enable({ apis: ["Date"], now: start })
+    try {
+      let early = 0
+      assert.equal(accounts.usage.spent("cursor", 40, () => { early += 1 }), true)
+      mock.timers.setTime(start + 10)
+      assert.equal(accounts.usage.spent("cursor", 40, () => { early += 1 }), false, "a turn inside the throttle waits")
+      assert.deepEqual(timers.map((timer) => timer.ms), [30], "for the rest of the throttle")
+      mock.timers.setTime(start + 39)
+      timers.shift()!.run()
+      assert.equal(early, 0, "a timer that fires a millisecond early reads nothing yet")
+      assert.deepEqual(timers.map((timer) => timer.ms), [1], "and waits out the millisecond left")
+      mock.timers.setTime(start + 40)
+      timers.shift()!.run()
+      assert.equal(early, 1, "then the turn is read, once")
+      assert.equal(timers.length, 0, "with nothing more to wait for")
+    } finally {
+      mock.timers.reset()
+      globalThis.setTimeout = realSetTimeout
+    }
+  }
   // On real timers, which can fire a millisecond before `Date.now()` says the throttle ended (#1339): every use inside
   // the throttle is still read, once, however early its timer fires.
   let read = 0

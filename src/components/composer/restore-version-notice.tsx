@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
-import { restoreNotice, updateResolves } from "@/lib/restore-plan"
+import { restoreNoticeView, updateResolves } from "@/lib/restore-plan"
 import { activeAcp, useAcp } from "@/state/acp"
 import { providers, useProviders } from "@/state/providers"
 import { loadRestorePlan, useRestorePlans } from "@/state/restore-plan"
@@ -40,11 +40,11 @@ export function useRestoreVersionNotice(): ComposerNotice | null {
   const outdated = plan.outdated
   const label = harnessLabel(outdated.harness)
   // An update that can't settle it (nothing names or bounds the writer, or it's another program's records) isn't offered.
-  const offer = updateResolves(outdated) ? outdated.offer : { kind: "manual" as const }
-  const runtime = offer.kind === "update" ? updates?.[offer.runtimeId] : undefined
+  const offered = updateResolves(outdated) ? outdated.offer : undefined
+  const runtime = offered?.kind === "update" ? updates?.[offered.runtimeId] : undefined
   const updating = pending || runtime?.phase === "updating"
   const problem = failure ?? (runtime?.result?.outcome === "failed" ? runtime.result.message : undefined)
-  const words = restoreNotice(label, outdated)
+  const { offer, words, line, action: step } = restoreNoticeView(label, outdated, { updating, problem })
   const update = async () => {
     if (offer.kind !== "update") return
     setPending(true)
@@ -59,15 +59,13 @@ export function useRestoreVersionNotice(): ComposerNotice | null {
       void loadRestorePlan(path)
     }
   }
-  const line = updating ? `Updating ${label}…` : problem ? `${label} wasn't updated` : words.line
-  const settings = (detail: string) => () => openSettings(detail)
   const action =
-    offer.kind === "update"
-      ? { label: problem ? "Try again" : `Update ${label}`, primary: true, disabled: updating, onClick: () => void update() }
-      : offer.kind === "owner" && offer.owner === "Mako"
-        ? { label: "Updates", onClick: settings("updates") }
-        : offer.kind === "manual" && offer.command
-          ? { label: "Copy command", onClick: () => void navigator.clipboard.writeText(offer.command ?? "") }
+    step?.kind === "update"
+      ? { label: step.label, primary: true, disabled: updating, onClick: () => void update() }
+      : step?.kind === "updates"
+        ? { label: step.label, onClick: () => openSettings("updates") }
+        : step?.kind === "copy"
+          ? { label: step.label, onClick: () => void navigator.clipboard.writeText(step.command) }
           : undefined
   return {
     id: "restore-version",

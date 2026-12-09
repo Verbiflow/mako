@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils"
 import { acp } from "@/state/acp"
 import { address, addresseeOf } from "@/state/apex-fins"
 import { doThisFirst } from "@/state/pause-all"
+import { offersDoFirst } from "@/lib/pause-all-words"
 
 /**
  * What the person can do with one Fin, from any row that lists it (the Shiver card, the side rail): write to it, which
@@ -23,7 +24,7 @@ export function FinRowActions({ agent, conversation, always = false, className }
   const canMessage = Boolean(conversation && addressee)
   const canStop = Boolean(conversation && agent.stoppable)
   // "Do this first": the person's alone, for a Fin that waits for room or works now (design §21).
-  const canFirst = Boolean(conversation && agent.child && (state.kind === "queued" || state.kind === "working"))
+  const canFirst = offersDoFirst(agent, conversation)
   if (!canMessage && !canStop && !canFirst) return null
   const hint = message === "Message" ? `Write to ${agent.title} from this composer` : `Write to ${agent.title}: your message ${message === "Retry" ? "tries again from where it failed" : message === "Continue" ? "sends it on from where it ended" : "resumes it"}`
   return (

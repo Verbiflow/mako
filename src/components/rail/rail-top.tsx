@@ -18,6 +18,7 @@ import { activeDocument, useViewer } from "@/state/viewer"
 import { RAIL_NAV, setRailNav, usePrefs, type RailNavId } from "@/state/prefs"
 import { openProjectSetup } from "@/state/project-setup"
 import { useWindowRoutes } from "@/state/window-routes"
+import { railTopRows } from "@/lib/rail-top-rows"
 
 /**
  * The rail's fixed top: New thread, then Search, Inbox, Pull requests,
@@ -39,20 +40,18 @@ export const RailTop = memo(function RailTop() {
   // New Apex wherever its form is: the desk's, and the laptop browser's, which mounts the same dialog.
   const apexNew = useCommandOffered("apex.new")
   const nav = usePrefs((prefs) => prefs.railNav)
-  // A window whose Threads live on another computer shows only what it can reach: Search, the Inbox and Pull requests,
-  // which it asks of the computers that run its projects.
-  const shows = (id: RailNavId) => nav[id] && (!routed || id === "search" || id === "inbox" || id === "pulls")
+  const rows = railTopRows(nav, { routed, apexNew })
   return (
     <ContextMenu modal={false}>
       <ContextMenuTrigger asChild>
         <nav aria-label="Go to" data-rail-top className="flex shrink-0 flex-col gap-px px-2 pt-1 pb-1">
           <CommandRow command="session.new" icon={<SquarePenIcon />} label="New thread" />
-          {apexNew ? <CommandRow command="apex.new" icon={<ApexMark />} label="New Apex" /> : null}
-          {shows("search") ? <CommandRow command="view.command-palette" icon={<SearchIcon />} label="Search" /> : null}
-          {shows("inbox") ? <InboxRow /> : null}
-          {shows("pulls") ? <PullsRow /> : null}
-          {shows("automations") ? <AutomationsRow /> : null}
-          {shows("setup") ? (
+          {rows.includes("apex.new") ? <CommandRow command="apex.new" icon={<ApexMark />} label="New Apex" /> : null}
+          {rows.includes("view.command-palette") ? <CommandRow command="view.command-palette" icon={<SearchIcon />} label="Search" /> : null}
+          {rows.includes("inbox") ? <InboxRow /> : null}
+          {rows.includes("pulls") ? <PullsRow /> : null}
+          {rows.includes("automations") ? <AutomationsRow /> : null}
+          {rows.includes("setup") ? (
             <RailRow
               data-rail-top-row="setup"
               icon={<PackageIcon />}

@@ -9,7 +9,6 @@ import { commands, formatChord, keysFor, matchesChord, type DeskCommand } from "
 import { formatRelative } from "@/lib/format"
 import { litRuns } from "@/lib/palette-rank"
 import { rank as rankFiles } from "@/lib/fuzzy"
-import { asksForProject } from "@/lib/project-query"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { githubRepository } from "@mako/host/contracts/projects"
 import type { FileFindResults } from "@mako/host/contracts/file-index"
@@ -51,10 +50,7 @@ import {
 } from "@/components/palette/palette-sources"
 import type { SettingsEntry } from "@/components/palette/settings-items"
 import { holdPaletteKeys } from "@/components/palette/palette-keys"
-
-const PALETTE_COMMAND = "view.command-palette"
-const QUICK_OPEN_COMMAND = "view.quick-open"
-const MODEL_COMMAND = "model.pick"
+import { nextCategory, paletteKeyStep, paletteShowStep, stopsDefault, withPaletteExtras, type PaletteRequest } from "@/lib/palette-steps"
 
 /** The desk command a chord runs, if any; what the keyboard layer would run for it. */
 function commandFor(event: KeyboardEvent): DeskCommand | undefined {
@@ -64,12 +60,6 @@ function commandFor(event: KeyboardEvent): DeskCommand | undefined {
     const keys = keysFor(command, overrides)
     return keys !== undefined && matchesChord(event, keys) && command.when?.() !== false
   })
-}
-
-/** What `mako:palette` asked for: a tab, or straight into Switch model. */
-interface PaletteRequest {
-  category?: PaletteCategory
-  scope?: PaletteScope
 }
 
 function requestOf(event: Event): PaletteRequest {
@@ -122,15 +112,13 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
   })
   useEffect(() => {
     const show = (event: Event, fallback: PaletteCategory) => {
-      const request = requestOf(event)
-      const next = request.category ?? fallback
-      const held = openRef.current
       // The chord that opened it closes it; another tab's chord switches to it, keeping what's typed.
-      if (held.open && held.category === next && !request.scope) {
+      const step = paletteShowStep(openRef.current, requestOf(event), fallback)
+      if (step.kind === "close") {
         close()
         return
       }
-      if (!held.open) {
+      if (step.fresh) {
         setQuery("")
         setCursor(0)
         ranRef.current = false
@@ -138,9 +126,9 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
         setNow(Date.now())
         returnRef.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null
       }
-      if (request.scope) setQuery("")
-      setScope(request.scope)
-      setCategory(next)
+      if (step.clearQuery) setQuery("")
+      setScope(step.scope)
+      setCategory(step.category)
       setOpen(true)
       inputRef.current?.focus()
     }
@@ -182,18 +170,9 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
   const sections = useMemo((): PaletteSection[] => {
     if (now === 0) return []
     const found = searchPalette({ items, query: searched, category, scope, now, boost: memoryBoost })
-    const raw = searched.trim()
-    // A path or a GitHub address is a project to open: Open project takes it from here, as typed.
-    if (canChooseFolder && !scope && category === "all" && asksForProject(raw))
-      found.unshift({ group: "projects", label: "Open project", more: 0, rows: [{ item: typedProject(raw) }] })
-    // What a title doesn't say, a conversation might: the host's full-text search over every message, last, where
-    // the window has it (its Search everything command).
-    if (raw.length >= 2 && !prefix && !scope && category === "all" && commands.get("view.search"))
-      found.push({ group: "actions", label: "In conversations", more: 0, rows: [{ item: searchConversations(raw) }] })
-    // Nothing matched: the words become a new Thread.
-    if (!found.some((section) => section.label !== "In conversations") && raw && !prefix && category !== "files" && category !== "pulls" && scope?.kind !== "models")
-      found.push({ group: "actions", label: "No matches", more: 0, rows: [{ item: newThreadWith(raw, scope) }] })
-    return found
+    // A path or a GitHub address is Open project's, as typed; what a title doesn't say, a conversation might (the
+    // host's full-text search, where the window has its Search everything command); nothing matched, a new Thread.
+    return withPaletteExtras(found, { raw: searched.trim(), prefix, category, scope, canChooseFolder, canSearchConversations: commands.get("view.search") !== undefined }, { openProject: typedProject, searchConversations, newThread: newThreadWith })
   }, [now, items, searched, category, scope, canChooseFolder, prefix])
   const rows = useMemo(() => flatRows(sections), [sections])
 
@@ -220,11 +199,6 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
     setScope(undefined)
     setQuery("")
   }
-  const switchCategory = (delta: number) => {
-    const index = CATEGORIES.findIndex((entry) => entry.id === category)
-    const next = CATEGORIES[(index + delta + CATEGORIES.length) % CATEGORIES.length]
-    if (next) setCategory(next.id)
-  }
 
   const runRow = (row: PaletteRow, alternate: boolean) => {
     const { item } = row
@@ -241,48 +215,30 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
 
   const onKey = (event: KeyboardEvent) => {
     if (event.isComposing) return
-    const command = commandFor(event)
-    if (command) {
-      // ⌘K closes it, ⌘P switches to Files and ⌘⇧M to models, through their commands; any other closes it and runs.
-      if (command.id !== PALETTE_COMMAND && command.id !== QUICK_OPEN_COMMAND && command.id !== MODEL_COMMAND) close(true)
+    const input = inputRef.current
+    const projectScope = active?.item.scope?.kind === "project" ? active.item.scope : undefined
+    const step = paletteKeyStep(event, {
+      empty: query === "",
+      caretAtEnd: !input || (input.selectionStart === input.value.length && input.selectionEnd === input.value.length),
+      scoped: scope !== undefined,
+      rowScopes: projectScope !== undefined,
+      active: active !== undefined,
+    }, commandFor(event)?.id)
+    // ⌘K closes it, ⌘P switches to Files and ⌘⇧M to models, through their commands; any other closes it and runs.
+    if (step === "chord") return
+    if (step === "close-for-chord") {
+      close(true)
       return
     }
     // Immediate: the composer's @ list listens on the window's capture phase too, after this.
     event.stopImmediatePropagation()
-    const input = inputRef.current
-    const empty = query === ""
-    const caretAtEnd = !input || (input.selectionStart === input.value.length && input.selectionEnd === input.value.length)
-    const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
-    if (event.key === "Escape") {
-      event.preventDefault()
-      if (scope) leaveScope()
-      else close()
-    } else if (event.key === "ArrowDown" || (event.ctrlKey && event.key === "n")) {
-      event.preventDefault()
-      move(1)
-    } else if (event.key === "ArrowUp" || (event.ctrlKey && event.key === "p")) {
-      event.preventDefault()
-      move(-1)
-    } else if (event.key === "Enter") {
-      event.preventDefault()
-      if (active) runRow(active, event.metaKey || event.ctrlKey)
-    } else if (event.key === "Tab" && plain) {
-      event.preventDefault()
-      if (active?.item.scope?.kind === "project") enterScope(active.item.scope)
-    } else if (event.key === "ArrowRight" && plain && caretAtEnd && active?.item.scope?.kind === "project") {
-      event.preventDefault()
-      enterScope(active.item.scope)
-    } else if (event.key === "ArrowRight" && plain && empty && !scope) {
-      event.preventDefault()
-      switchCategory(1)
-    } else if (event.key === "ArrowLeft" && plain && empty) {
-      event.preventDefault()
-      if (scope) leaveScope()
-      else switchCategory(-1)
-    } else if (event.key === "Backspace" && empty && scope) {
-      event.preventDefault()
-      leaveScope()
-    }
+    if (stopsDefault(step)) event.preventDefault()
+    if (step.kind === "close") close()
+    else if (step.kind === "leave-scope") leaveScope()
+    else if (step.kind === "move") move(step.by)
+    else if (step.kind === "run" && active) runRow(active, step.alternate)
+    else if (step.kind === "enter-scope" && projectScope) enterScope(projectScope)
+    else if (step.kind === "tab") setCategory(nextCategory(category, step.by))
   }
   const onKeyRef = useRef(onKey)
   useLayoutEffect(() => {

@@ -55,7 +55,7 @@ import { macConnection } from "./mac-connection"
 import { macPlace, useReach } from "./reach"
 import { DiagnosisCard } from "./trouble"
 import { useWebFinAsks, webInboxCount } from "./inbox"
-import { hungFins, type HungAsk, type HungFins } from "./hung-fins"
+import { hungFins, listSections, type HungAsk, type HungFins } from "./hung-fins"
 import { checkList, useListDiagnosis, useTryAgain } from "./trouble-state"
 import { CHATS_KEY, railGroups, type RailGroup } from "./rail-groups"
 import { SetupCard } from "./setup-card"
@@ -869,8 +869,7 @@ function FlatList({ view, threads, apexes, rowProps, placedByApex, onOpen, onNew
   rests: (thread: WebThread) => boolean
 }) {
   const [doneShown, setDoneShown] = useState(false)
-  const leading = view === "apexes" ? threads.filter((thread) => apexes.has(thread.id)) : []
-  const rest = view === "apexes" ? threads.filter((thread) => !apexes.has(thread.id)) : threads
+  const { leading, rest } = listSections(view, threads, apexes)
   const open = rest.filter((thread) => !rests(thread))
   const done = rest.filter(rests)
   const rows = (list: readonly WebThread[], flat: boolean) =>

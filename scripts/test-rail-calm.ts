@@ -3,17 +3,29 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { repoAvatar } from "@mako/host/git/github"
-import { titleTone } from "@/lib/rail-marks"
+import { finNeedsYou, moreFoldersWords, purposeWords, RAIL_GROUPING_WORDS, railIssueCount, threadRowTip, titleTone, type ThreadRowTip } from "@/lib/rail-marks"
 import { githubOwner } from "@/state/repo-avatars"
 import { orderByHand, placeProject, placedByHand, projectOrderStore, UNPLACED } from "@/state/project-order"
 import { clearPicked, pickRange, railSelectionStore, togglePicked, type PickedRow } from "@/state/rail-selection"
-import { phoneLinked } from "@/state/setup-checklist"
+import { checklistShown, phoneLinked, putSetupChecklistAway, setupSteps, showSetupChecklist, toggleSetupChecklist } from "@/state/setup-checklist"
 import { failedAutomationRuns } from "@/state/automations"
+import { railTopRows } from "@/lib/rail-top-rows"
+import { prefsStore, setRailNav, toggleApexOpen } from "@/state/prefs"
+import { threadMarkState } from "@/lib/live-mark-state"
+import { WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
+import { HANDLE_ALPHABET, HANDLE_LENGTH, handleCode, threadCode } from "@mako/host/contracts/thread-handles"
+import { codeOfThread, handleOfThread, handleSearchKey } from "@/lib/thread-handle"
+import { fuzzy } from "@/lib/fuzzy"
+import { JUMP_HINT_MS, jumpHintsStart, jumpRow } from "@/components/rail/rail-keys"
+import { applyThreadMarks, foldedAsDone, markedUnread, markThreads, readThreadMark, setWorkStatus, threadMarksStore } from "@/state/thread-marks"
 
 /**
  * The calm rail's rules that hold without a window (project icons are `test-project-icons.ts`'s): a row's title tone, the GitHub owner a
  * project's avatar is asked by (and the host's kept picture, asked of nobody), projects in the person's order with the
- * rest as worked in, rows picked by ⌘ and ⇧, a phone among the account's browsers, and failed automations in the Inbox.
+ * rest as worked in, rows picked by ⌘ and ⇧, a phone among the account's browsers, and failed automations in the Inbox;
+ * the top rows and Customize sidebar, the header's words, a row's mark and tip (its handle, a setup Thread's words),
+ * a handle typed after `@`, ⌘1–9, Status, Mark as unread and Done folding, Finish setting up, an Apex's hung Fins, and
+ * a dragged order sent to the account.
  */
 
 // A title's tone: lit, then what needs the person or waits to be read, then Done faded, then quiet.
@@ -92,4 +104,122 @@ assert.equal(failedAutomationRuns(state, 0), 3)
 assert.equal(failedAutomationRuns(state, 100), 2, "what failed before Automations was opened is read")
 assert.equal(failedAutomationRuns(state, 200), 1, "a run counts from when it ended")
 assert.equal(failedAutomationRuns(state, 300), 0)
-console.log("Calm rail checks clean: avatars, title tones, GitHub owners, project order, picking rows, phones, failed automations")
+
+// The top rows: New thread always, New Apex where its form is, then the person's choices, Setup hidden at first; a
+// window whose Threads live on another computer shows what it can reach. Customize sidebar shows and hides each.
+assert.deepEqual(railTopRows(prefsStore.get().railNav, { routed: false, apexNew: true }), ["session.new", "apex.new", "view.command-palette", "inbox", "pulls", "automations"], "Setup is hidden at first")
+assert.deepEqual(railTopRows(prefsStore.get().railNav, { routed: true, apexNew: false }), ["session.new", "view.command-palette", "inbox", "pulls"], "the web desk shows only what it can reach")
+setRailNav("setup", true)
+setRailNav("pulls", false)
+assert.deepEqual(railTopRows(prefsStore.get().railNav, { routed: false, apexNew: true }), ["session.new", "apex.new", "view.command-palette", "inbox", "automations", "setup"], "Setup shown on request, Pull requests hidden")
+setRailNav("pulls", true)
+assert.ok(railTopRows(prefsStore.get().railNav, { routed: false, apexNew: true }).includes("pulls"), "and shown again")
+setRailNav("setup", false)
+
+// The rail's header names how it's organised.
+assert.deepEqual([RAIL_GROUPING_WORDS.project, RAIL_GROUPING_WORDS.recent, RAIL_GROUPING_WORDS.archived], ["By project", "Recent", "Archived"])
+assert.equal(moreFoldersWords(1, false), "1 more folders", "projects with no row wait behind the line")
+assert.equal(moreFoldersWords(1, true), "Fewer folders", "and opened, it folds them again")
+assert.equal(railIssueCount(0, 3), 0, "no line, nothing to resolve")
+assert.equal(railIssueCount(2, 3), 4, "the MCP line counts each server it names")
+
+// A row's mark says its state, never its place: working, an answer to read, a failure, an ask.
+assert.equal(threadMarkState({ kind: "working", since: 0 }), "working")
+assert.equal(threadMarkState({ kind: "review", at: 0, unread: true }), "unread", "a finished turn wears the unread answer")
+assert.equal(threadMarkState({ kind: "review", at: 0, unread: false }), "idle", "read, it rests")
+assert.equal(threadMarkState({ kind: "failed", at: 0 }), "failed")
+assert.equal(threadMarkState({ kind: "needs-permission", since: 0 }), "needs")
+
+// A row's tip is its full text: the title first, what the row doesn't draw after it, its handle on a line of its own.
+const tipOf = (fields: Partial<ThreadRowTip>) => threadRowTip({ title: "Retry the webhooks", mark: { label: "Working" }, quiet: true, markedUnread: false, statusLabel: "Working", lineage: "Codex", pinned: false, ...fields }).split("\n")
+const handled = tipOf({ handle: "mako-a3k9", cwd: "/Users/ana/mako", branch: "fix/retry", pinned: true })
+assert.equal(handled[0], "Retry the webhooks", "the title leads")
+assert.ok(handled.includes("mako-a3k9"), `its handle on a line of its own: ${JSON.stringify(handled)}`)
+assert.ok(handled.indexOf("mako-a3k9") > handled.indexOf("/Users/ana/mako") && handled.indexOf("mako-a3k9") < handled.indexOf("Worktree on fix/retry"), "after its folder, before its worktree")
+assert.ok(handled.includes("Pinned"))
+assert.ok(!tipOf({}).includes("Working"), "a quiet row says no status")
+assert.ok(tipOf({ markedUnread: true }).includes("Marked unread"), "Mark as unread says so")
+assert.ok(tipOf({ quiet: false, statusLabel: "Failed" }).includes("Failed"), "a row with news says it")
+assert.ok(tipOf({ mark: { fins: "dot", label: "3 Fins working" }, quiet: false }).includes("3 Fins working"), "an Apex's ring says its words")
+assert.ok(tipOf({ work: "in-review" }).includes(WORK_STATUS_WORDS["in-review"]), "its Status")
+// A Thread Mako started to set a project up says so in its tip, naming the project the host recorded.
+assert.equal(purposeWords("setup", "/Users/ana/api"), "Mako started this Thread to set up api")
+assert.equal(purposeWords("setup", undefined), "Mako started this Thread to set this project up")
+assert.ok(tipOf({ purpose: purposeWords("setup", "/Users/ana/mako") }).includes("Mako started this Thread to set up mako"))
+
+// A Thread's handle: a word, a hyphen and the first four characters of its Thread's code, as the host works it out;
+// typed after `@`, it finds that Thread before any other.
+const thread = "0b9c7f1e-4a3d-4c55-9a51-7d2f3e8c1a20"
+const other = "1ead1ead-9000-4000-8000-000000000003"
+const handle = handleOfThread(thread, "/Users/ana/mako")!
+assert.match(handle, new RegExp(`^[a-z0-9]+(?:-[a-z0-9]+)*-[${HANDLE_ALPHABET}]{${HANDLE_LENGTH}}$`), handle)
+assert.equal(handle.slice(-HANDLE_LENGTH), threadCode(thread).slice(0, HANDLE_LENGTH), "the start of its Thread's code")
+assert.equal(handleOfThread(undefined, "/Users/ana/mako"), undefined, "a row with no Thread yet has none")
+assert.ok(codeOfThread(thread).startsWith(handleCode(`@${handle}`)!), "the code typed is its Thread's")
+const keyOf = (id: string) => `Retry the webhooks /Users/ana/mako codex ${handleSearchKey(id, "/Users/ana/mako")}`
+assert.ok((fuzzy(handle, keyOf(thread))?.score ?? -Infinity) > (fuzzy(handle, keyOf(other))?.score ?? -Infinity), "the Thread its handle names leads the @ list")
+
+// ⌘ held alone shows the keys after 200 ms; ⌘1–9 opens that row; other chords are other things'.
+const key = (code: string, mods: Partial<Record<"metaKey" | "ctrlKey" | "shiftKey" | "altKey", boolean>> = {}) => ({ key: code.startsWith("Digit") ? code.slice(5) : code, code, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods })
+assert.equal(JUMP_HINT_MS, 200)
+assert.equal(jumpHintsStart({ ...key("MetaLeft", { metaKey: true }), key: "Meta" }), true)
+assert.equal(jumpHintsStart({ ...key("MetaLeft", { metaKey: true, shiftKey: true }), key: "Meta" }), false, "⌘⇧ is another chord")
+assert.equal(jumpRow(key("Digit2", { metaKey: true })), 1, "⌘2 opens the second row")
+assert.equal(jumpRow(key("Digit9", { ctrlKey: true })), 8)
+assert.equal(jumpRow(key("Digit2", { metaKey: true, shiftKey: true })), undefined, "⌘⇧ digits are the strip's surfaces")
+assert.equal(jumpRow(key("Digit2", { metaKey: true, ctrlKey: true })), undefined, "⌃⌘ digits the models")
+assert.equal(jumpRow(key("Digit0", { metaKey: true })), undefined)
+assert.equal(jumpRow(key("Digit2")), undefined, "a digit alone is typing")
+
+// The Thread menu's Status and Mark as unread, kept in the Thread store and shown at once; opening reads it again;
+// the host's word that work started ends a Done; Done for three days folds into "N done".
+await setWorkStatus("t-status", "in-review")
+assert.equal(threadMarksStore.get().byThread["t-status"]?.status, "in-review", "the row's Status")
+await markThreads(["t-unread"], { unread: true })
+assert.equal(markedUnread("t-unread"), true, "marked unread")
+readThreadMark("t-unread")
+await Promise.resolve()
+assert.equal(markedUnread("t-unread"), false, "opening it reads it")
+const days = (n: number) => n * 24 * 3600_000
+applyThreadMarks([{ thread: "t-done", status: "done", statusAt: Date.now() - days(4), by: "person", unreadAt: null }])
+assert.equal(foldedAsDone(threadMarksStore.get().byThread["t-done"], Date.now()), true, "Done for three days folds")
+applyThreadMarks([{ thread: "t-done", status: null, statusAt: null, by: null, unreadAt: null }])
+assert.equal(threadMarksStore.get().byThread["t-done"], undefined, "work starting in it brings it back, with no Status")
+assert.equal(foldedAsDone(threadMarksStore.get().byThread["t-done"], Date.now()), false)
+
+// Finish setting up: five steps from real facts, the project's done once one is open; put away, the palette brings it
+// back open.
+const steps = setupSteps({ agent: false, project: true, github: false, setUp: false, phone: false })
+assert.deepEqual(steps.map((step) => `${step.id}:${step.done}`), ["agent:false", "project:true", "github:false", "setup:false", "phone:false"])
+assert.deepEqual(steps.map((step) => step.label), ["Sign in to an agent", "Open a project", "Connect GitHub", "Set up this project", "Get Mako on your phone"])
+assert.equal(checklistShown(prefsStore.get().setupChecklist.putAway, 4), true)
+toggleSetupChecklist()
+assert.equal(prefsStore.get().setupChecklist.open, false, "folded")
+putSetupChecklistAway()
+assert.equal(checklistShown(prefsStore.get().setupChecklist.putAway, 4), false, "put away")
+showSetupChecklist()
+assert.deepEqual(prefsStore.get().setupChecklist, { open: true, putAway: false }, "the palette's Finish setting up brings it back open")
+assert.equal(checklistShown(false, 0), false, "every step done, it's gone")
+
+// An Apex folds by default, and its own dot asks with the Fin's question while folded; which Fins hang open is
+// `apexHungFins`, in test-apex-row-fins.ts.
+assert.deepEqual(prefsStore.get().openApexes, [], "folded by default")
+toggleApexOpen("apex-1")
+assert.deepEqual(prefsStore.get().openApexes, ["apex-1"], "→ opens it")
+toggleApexOpen("apex-1")
+assert.deepEqual(prefsStore.get().openApexes, [], "← folds it again")
+assert.equal(finNeedsYou("Which group gets the build?"), "A Fin needs you: Which group gets the build?")
+
+// The order a project is dragged to follows the account.
+const sent: Array<[string, readonly string[]]> = []
+// The desktop bridge reduced to the one call a drop makes, with the order it sends.
+Object.assign(globalThis, { window: { mako: { setPreference: async (name: string, value: readonly string[]) => { sent.push([name, value]) } } } })
+try {
+  projectOrderStore.set({ order: [] })
+  const order = placeProject("b", "a", ["a", "b", "c"])
+  assert.deepEqual(sent, [["rail.projectOrder", order]], "the drop's order goes to the account")
+} finally {
+  Reflect.deleteProperty(globalThis, "window")
+  projectOrderStore.set({ order: [] })
+}
+console.log("Calm rail checks clean: avatars, title tones, GitHub owners, project order, picking rows, phones, failed automations, top rows, tips, handles, ⌘ keys, marks, Finish setting up, Apex Fins")

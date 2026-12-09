@@ -6,7 +6,8 @@ import { orderByHand, placedByHand, useProjectOrder } from "@/state/project-orde
 import { WorkGlyph } from "@/components/rail/work-status"
 import { foldedAsDone, useThreadMarks } from "@/state/thread-marks"
 import { rowStarted, rowThread } from "@/state/thread-groups"
-import { railThreadRows } from "@/components/rail/rail-keys"
+import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows } from "@/components/rail/rail-keys"
+import { moreFoldersWords, RAIL_GROUPING_WORDS } from "@/lib/rail-marks"
 import { archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
 import { markThreads, markedUnread } from "@/state/thread-marks"
 import { everyWhileShown } from "@/lib/window-shown"
@@ -26,16 +27,19 @@ import { ROW_SURFACE, ThreadRow } from "@/components/rail/thread-row"
 import { harnessLabels, harnessLabel } from "@/components/rail/harness-meta"
 import {
   coldBefore,
+  drawnFolderRanks,
+  folderClosed,
   folderIsCold,
+  folderPress,
   groupThreadFolders,
   heldFolderRanks,
   listedThreadFolders,
   orderThreadFolders,
-  settledFolderRanks,
   showsInRecent,
   stableThreadRanks,
   threadBelongsToWorkspace,
   threadFolderKey,
+  unsentFolder,
   visibleThreadFolders,
   workedFolderRanks,
   type FolderRanks,
@@ -167,8 +171,6 @@ const PINNED_ROWS = 8
 const THREAD_PAGE = 40
 const FOLDER_ROWS = 6
 const LIVE_TIME_MS = 60_000
-/** How long ⌘ is held alone before the rows show their keys: a ⌘K or ⌘N pressed at once shows none. */
-const JUMP_HINT_MS = 200
 
 /** A hidden project with a run going or waiting on you stays until that's done, so work never vanishes from view. */
 const staysHidden = (folder: ThreadFolder, hidden: readonly string[]) => folder.cwd !== null && hidden.includes(folder.cwd) && !folder.running && !folder.needsInput
@@ -315,7 +317,7 @@ export function AgentThreads() {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return
-      if ((event.key === "Meta" || event.key === "Control") && !event.shiftKey && !event.altKey) {
+      if (jumpHintsStart(event)) {
         clearTimeout(held)
         held = setTimeout(() => setJumpHints(true), JUMP_HINT_MS)
         return
@@ -323,9 +325,9 @@ export function AgentThreads() {
       const mod = event.metaKey || event.ctrlKey
       if (mod) {
         hide()
-        // ⌘1–9 alone: ⌘⇧ digits are the strip's surfaces, ⌃⌘ digits your first five models.
-        if (event.shiftKey || event.altKey || (event.metaKey && event.ctrlKey) || !/^Digit[1-9]$/.test(event.code)) return
-        const row = railThreadRows()[Number(event.code.slice(5)) - 1]
+        const index = jumpRow(event)
+        if (index === undefined) return
+        const row = railThreadRows()[index]
         if (!row) return
         event.preventDefault()
         row.click()
@@ -539,7 +541,7 @@ export function AgentThreads() {
   const viewingThread = useThreads((state) => Boolean(state.opening ?? state.viewing))
   const liveOpen = useRailAcp((state) => state.activeKey !== null)
   const unsent = useSession((state) => state.messages.length === 0)
-  const unsentIn = reveal && reveal.tab === activeTab && !viewingThread && !liveOpen && unsent ? reveal.key : null
+  const unsentIn = unsentFolder(reveal, { tab: activeTab, viewingThread, liveOpen, unsent })
   const lift = unsentIn && reveal ? reveal.at : undefined
   // What has landed so far, never below where each folder stood earlier in this window or where the last one saved it:
   // the catalog's scan and another device's Sessions arrive after the first paint, and each used to reorder the whole
@@ -547,8 +549,7 @@ export function AgentThreads() {
   const keptRanks = useRailRanks((state) => state.folders)
   const folderRanks = useMemo(() => {
     if (!byProject) return NO_RANKS
-    const settled = settledFolderRanks(workedRanks, keptRanks)
-    return unsentIn && lift !== undefined ? settledFolderRanks(settled, { [unsentIn]: new Date(lift).toISOString() }) : settled
+    return drawnFolderRanks(workedRanks, keptRanks, unsentIn && lift !== undefined ? { key: unsentIn, at: lift } : null)
   }, [byProject, workedRanks, keptRanks, unsentIn, lift])
   useEffect(() => {
     if (loaded) railRanksStore.set({ ranks })
@@ -841,9 +842,7 @@ export function AgentThreads() {
                   onClick={() => setShowAllFolders((current) => !current)}
                   className="mb-1 flex h-7 w-full items-center px-1.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground"
                 >
-                  {showAllFolders
-                    ? "Fewer folders"
-                    : `${hiddenFolders} more folders`}
+                  {moreFoldersWords(hiddenFolders, showAllFolders)}
                 </button>
               ) : null}
               {hiddenList.length > 0 ? (
@@ -979,15 +978,6 @@ function RailHeader({
   )
 }
 
-/** What each way of organising the rail is called, in its view menu and on its header. */
-const GROUPING_WORDS = {
-  apexes: "Apexes & Threads",
-  "apex-fins": "Show Fins",
-  project: "By project",
-  recent: "Recent",
-  archived: "Archived",
-} satisfies Record<RailGrouping, string>
-
 /** Each way's glyph, before its name in the menu and on the header. */
 function GroupingIcon({ grouping, className }: { grouping: RailGrouping; className?: string }) {
   const glyph = cn("size-3.5 shrink-0", className)
@@ -1032,7 +1022,7 @@ function RailView({ grouping }: { grouping: RailGrouping }) {
     return (
       <MenuItem key={value} role="menuitemradio" aria-checked={chosen} data-rail-show={value} onSelect={() => setPref("railGrouping", value)} className={row(chosen)}>
         <GroupingIcon grouping={value} className={chosen ? "text-foreground" : "text-muted-foreground"} />
-        {words(chosen, GROUPING_WORDS[value])}
+        {words(chosen, RAIL_GROUPING_WORDS[value])}
         {key >= 0 ? <span className="tabular pl-3 text-label text-faint">⌥{key + 1}</span> : null}
         {check(chosen)}
       </MenuItem>
@@ -1045,11 +1035,11 @@ function RailView({ grouping }: { grouping: RailGrouping }) {
           type="button"
           data-rail-threads-heading
           data-rail-view={grouping}
-          aria-label={`Sidebar view: ${GROUPING_WORDS[grouping]}`}
+          aria-label={`Sidebar view: ${RAIL_GROUPING_WORDS[grouping]}`}
           className="pressable -ml-1.5 flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-label font-medium text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground"
         >
           <GroupingIcon grouping={grouping} className="size-3" />
-          <span className="truncate">{GROUPING_WORDS[grouping]}</span>
+          <span className="truncate">{RAIL_GROUPING_WORDS[grouping]}</span>
           <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
         </button>
       </MenuTrigger>
@@ -1369,14 +1359,14 @@ const FolderSection = memo(function FolderSection({
   // A cold folder starts closed, a warm one open; the stored flag means
   // "the user flipped this one from its default", so both kinds remember.
   const cold = folderIsCold(folder, coldBefore(now))
-  const chosenClosed = collapsed ? !cold : cold
   // A reveal opens it for this view alone; folding it hands it back to the stored choice, closed.
-  const closed = revealed ? false : chosenClosed
+  const closed = folderClosed(cold, collapsed, revealed)
   const rows = useFoldAway(closed)
   const onToggle = () => {
     rows.fold()
-    if (revealed) releaseRevealedFolder(folder.key)
-    if (!revealed || !chosenClosed) toggleFolder(folder)
+    const press = folderPress(cold, collapsed, revealed)
+    if (press.release) releaseRevealedFolder(folder.key)
+    if (press.toggle) toggleFolder(folder)
   }
   const cwd = folder.cwd
   const onNew = cwd === null ? undefined : () => newThreadIn(cwd)

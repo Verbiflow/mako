@@ -85,6 +85,41 @@ export function updateResolves(outdated: OutdatedRestore): boolean {
   return Boolean((outdated.wrote || outdated.upTo || outdated.lacks?.length) && outdated.line === undefined && outdated.reader === undefined)
 }
 
+/** The notice's one action: run the update, open Settings › Updates for Mako's own, or copy the command to run. */
+export type RestoreAction = { kind: "update"; label: string } | { kind: "updates"; label: "Updates" } | { kind: "copy"; label: "Copy command"; command: string }
+
+/** The notice above the composer, as `restoreNoticeView` works it out. */
+export interface RestoreNoticeView {
+  offer: OutdatedRestore["offer"]
+  words: RestoreNotice
+  line: string
+  action: RestoreAction | undefined
+}
+
+/**
+ * What the notice above the composer says and offers (`useRestoreVersionNotice`): the update it can run only when one
+ * could settle it (`updateResolves`), its line while that runs (`updating`) or after it failed (`problem`), and no
+ * action where nothing here can help.
+ */
+export function restoreNoticeView(
+  label: string,
+  outdated: OutdatedRestore,
+  state: { updating: boolean; problem: string | undefined }
+): RestoreNoticeView {
+  const offer: OutdatedRestore["offer"] = updateResolves(outdated) ? outdated.offer : { kind: "manual" }
+  const words = restoreNotice(label, outdated)
+  const line = state.updating ? `Updating ${label}…` : state.problem ? `${label} wasn't updated` : words.line
+  const action: RestoreAction | undefined =
+    offer.kind === "update"
+      ? { kind: "update", label: state.problem ? "Try again" : `Update ${label}` }
+      : offer.kind === "owner" && offer.owner === "Mako"
+        ? { kind: "updates", label: "Updates" }
+        : offer.kind === "manual" && offer.command
+          ? { kind: "copy", label: "Copy command", command: offer.command }
+          : undefined
+  return { offer, words, line, action }
+}
+
 /** What the line above a reply that went on from the transcript adds: why the harness didn't resume its own session. */
 export function carriedBecause(label: string, outdated: Versions & Partial<Pick<OutdatedRestore, "offer">>): string {
   const program = outdated.line ?? label

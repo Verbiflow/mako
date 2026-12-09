@@ -1,0 +1,272 @@
+import assert from "node:assert/strict"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { projectQuery } from "../src/lib/project-query"
+import { completionRow, FOUND_SHOWN, projectRows, RECENT_SHOWN, type ProjectRowsInput } from "../src/lib/open-project-rows"
+import type { FolderBrowse, FoundCheckout, FoundCheckouts } from "@mako/host/contracts/projects"
+import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import {
+  cancelClone,
+  closeProjectPalette,
+  moveDraft,
+  newFound,
+  openProjectStore,
+  recentProjects,
+  startClone,
+  takeDrop,
+  type CloneView,
+  type RecentProject,
+} from "../src/state/open-project"
+import { actions, store } from "../src/state/session"
+import { draftText, projectDraftKey, rememberDraft } from "../src/state/drafts"
+import { FirstProject } from "../src/components/rail/first-project"
+
+/**
+ * Open project (⌘O) below its window: the rows each query lists and what choosing one does (`projectRows`), the order
+ * of recent projects and found checkouts, a clone's life in the palette and after it closes, a draft moving with its
+ * project, a folder dropped on the rail, and the empty rail's first run. The query, Git's progress, paths and the host's
+ * side are `test-open-project.ts`'s.
+ */
+
+const HOME = "/Users/you"
+// SAFETY: a recent project's latest Thread reduced to what its row and ⌘Enter read.
+const recent: RecentProject[] = [
+  { path: `${HOME}/mako`, name: "mako", at: 3_000, latest: { harness: "claude", nativeId: "m", path: "/t/m.jsonl", cwd: `${HOME}/mako`, title: "Mako work" } as RecentProject["latest"] },
+  { path: `${HOME}/api`, name: "api", at: 2_000 },
+  { path: `${HOME}/site`, name: "site", at: 1_000 },
+]
+const checkout = (name: string, extra: Partial<FoundCheckout> = {}): FoundCheckout => ({ path: `${HOME}/code/${name}`, name, touchedAt: 0, ...extra })
+const found: FoundCheckouts = {
+  home: HOME,
+  state: "ready",
+  checkouts: [checkout("harbor", { remote: "acme/harbor", touchedAt: 5 }), checkout("lantern", { remote: "acme/lantern", touchedAt: 9 }), checkout("notes", { touchedAt: 20 }), { path: `${HOME}/api`, name: "api", remote: "acme/api", touchedAt: 30 }],
+  skipped: [`${HOME}/Desktop`, `${HOME}/Documents`],
+  refused: [],
+}
+const fresh = newFound(found.checkouts, recent)
+const base: ProjectRowsInput = { query: "", parsed: projectQuery(""), mode: "open", recent, fresh, found, home: HOME, into: HOME, listing: undefined, clone: undefined, creating: undefined, adopt: undefined, branch: (path) => (path.endsWith("/mako") ? "main" : undefined), when: () => "2h" }
+const rowsFor = (query: string, extra: Partial<ProjectRowsInput> = {}) => projectRows({ ...base, query, parsed: projectQuery(query), ...extra })
+const ids = (rows: ReturnType<typeof projectRows>) => rows.map((row) => row.id)
+const browse = (folder: string, entries: Array<{ name: string; git?: boolean }>, exact: FolderBrowse["exact"]): FolderBrowse => ({ home: HOME, folder, listed: true, entries: entries.map(({ name, git = false }) => ({ name, path: `${folder}/${name}`, git })), exact })
+
+// Found checkouts: none Mako already has, those with a remote first, the newest first within each.
+assert.deepEqual(fresh.map((each) => each.name), ["lantern", "harbor", "notes"], "a checkout already in Mako isn't offered twice")
+
+// 1. Nothing typed: Recent, On this Mac, the guarded folders as one line, Start something new.
+{
+  const rows = rowsFor("")
+  assert.deepEqual(ids(rows), [
+    `recent:${HOME}/mako`, `recent:${HOME}/api`, `recent:${HOME}/site`,
+    `found:${HOME}/code/lantern`, `found:${HOME}/code/harbor`, `found:${HOME}/code/notes`,
+    "found:skipped",
+    "start:clone", "start:new", "start:finder",
+  ], "recent projects first, newest first: Enter opens the first")
+  assert.equal(rows[0]!.detail, "~/mako · main · 2h", "where, its branch and when")
+  assert.equal(rows[0]!.keysLabel, "Latest Thread", "⌘↩ on a project with a Thread opens its newest")
+  assert.equal(rows[1]!.keysLabel, undefined)
+  assert.deepEqual(rows[0]!.action, { kind: "recent", project: recent[0] })
+  assert.deepEqual(rows.filter((row) => row.id.startsWith("start:")).map((row) => row.title), ["Clone from GitHub…", "New empty project…", "Choose in Finder…"])
+  assert.equal(rows.find((row) => row.id === "found:skipped")?.title, "Also look in Desktop, Documents", "the guarded folders are one line with the action that adds them")
+  assert.deepEqual(rows.find((row) => row.id === "found:skipped")?.action, { kind: "scan-guarded" })
+  const many = Array.from({ length: 12 }, (_, index) => checkout(`c${index}`, { touchedAt: index }))
+  const capped = rowsFor("", { recent: Array.from({ length: 12 }, (_, index) => ({ path: `/p/${index}`, name: `${index}`, at: index })), fresh: many })
+  assert.equal(capped.filter((row) => row.id.startsWith("recent:")).length, RECENT_SHOWN)
+  assert.equal(capped.filter((row) => row.id.startsWith("found:/")).length, FOUND_SHOWN, "at most five found")
+  // macOS keeping the scan out of Documents is one line with the action that fixes it.
+  const refused = rowsFor("", { found: { ...found, refused: [`${HOME}/Documents`] } })
+  const line = refused.find((row) => row.id === "found:refused")
+  assert.match(line?.title ?? "", /^macOS keeps Mako out of Documents$/)
+  assert.equal(line?.keysLabel, "Open settings")
+  assert.deepEqual(line?.action, { kind: "privacy" })
+  assert.ok(!refused.some((row) => row.id === "found:skipped"), "refused, it offers nothing more to scan")
+  const scanning = rowsFor("", { fresh: [], found: { ...found, state: "scanning", checkouts: [] } })
+  assert.ok(scanning.some((row) => row.id === "found:scanning"), "while the first scan runs, a line says so")
+}
+console.log("PASS: nothing typed lists recent projects, then checkouts found here, then ways to start")
+
+// 2. A path: the folder itself first, its folders after with Tab to go in; a missing one offers to be made; a file, its folder.
+{
+  const listing = browse(`${HOME}`, [{ name: "code" }], { path: `${HOME}/co`, kind: "missing", git: false })
+  const typed = rowsFor("~/co", { listing: { ...listing, entries: [{ name: "code", path: `${HOME}/code`, git: false }] } })
+  assert.equal(typed[0]!.id, `dir:${HOME}/code`, "~/co lists ~/code")
+  assert.equal(completionRow(typed, undefined)?.complete, "~/code/", "Tab completes to ~/code/")
+  assert.equal(typed.at(-1)?.title, "Create ~/co and open it")
+  const inside = rowsFor("~/code/", { listing: browse(`${HOME}/code`, [{ name: "harbor", git: true }, { name: "lantern", git: true }], { path: `${HOME}/code`, kind: "folder", git: false }) })
+  assert.deepEqual(ids(inside), [`open:${HOME}/code`, `dir:${HOME}/code/harbor`, `dir:${HOME}/code/lantern`], "the folder itself comes first, then its checkouts")
+  assert.deepEqual(inside[0]!.action, { kind: "open", path: `${HOME}/code` }, "Enter opens it, Git or not")
+  assert.equal(inside[1]!.icon, "folder-git")
+  assert.equal(completionRow(inside, inside[2])?.complete, "~/code/lantern/", "Tab goes into the selected folder")
+  assert.equal(completionRow(inside, inside[0])?.complete, "~/code/harbor/", "or the first folder when the selected row isn't one")
+  const known = rowsFor("~/", { listing: browse(HOME, [{ name: "api", git: true }, { name: "code" }], { path: HOME, kind: "folder", git: false }) })
+  assert.equal(known.find((row) => row.id === `dir:${HOME}/api`)?.badge, "In Mako", "a folder Mako works in says so")
+  const missing = rowsFor("~/code/kelp", { listing: browse(`${HOME}/code`, [], { path: `${HOME}/code/kelp`, kind: "missing", git: false }) })
+  assert.equal(missing.at(-1)?.title, "Create ~/code/kelp and open it", "a missing path offers Create")
+  assert.deepEqual(missing.at(-1)?.action, { kind: "make", path: `${HOME}/code/kelp`, git: false }, "a plain folder, opened")
+  const file = rowsFor("~/code/notes.md", { listing: browse(`${HOME}/code`, [], { path: `${HOME}/code/notes.md`, kind: "file", git: false }) })
+  assert.deepEqual(file.map((row) => [row.title, row.detail]), [["Open ~/code", "the folder notes.md is in"]])
+  assert.deepEqual(ids(rowsFor("~/code/")), ["path:reading"], "until the host answers, a line says it's reading")
+}
+console.log("PASS: a path lists its folders, Tab goes in, a missing one is made, a file opens its folder")
+
+// 3. Words find a project by name.
+{
+  const rows = rowsFor("lant")
+  assert.deepEqual(ids(rows), [`found:${HOME}/code/lantern`, "start:finder"], "lant finds lantern; Choose in Finder stays")
+  assert.ok(ids(rowsFor("clone")).includes("start:clone"), "a way to start is found by its words")
+}
+console.log("PASS: words find a project by name")
+
+// 4. A GitHub address: clone into where recent projects sit; one already here opens; a taken folder asks for another.
+{
+  const clone = rowsFor("https://github.com/acme/tidepool", { listing: browse(HOME, [], { path: `${HOME}/tidepool`, kind: "missing", git: false }) })
+  assert.deepEqual(clone.map((row) => row.title), ["Clone acme/tidepool into ~/tidepool", "Clone into…"])
+  assert.deepEqual(clone[0]!.action, { kind: "clone", repository: "acme/tidepool", into: HOME }, "Enter clones there; ⌥ asks where")
+  assert.deepEqual(clone[1]!.action, { kind: "clone-elsewhere", repository: "acme/tidepool" })
+  const already = rowsFor("github.com/acme/lantern", { listing: browse(HOME, [], { path: `${HOME}/lantern`, kind: "missing", git: false }) })
+  assert.equal(already[0]!.id, "repo:open")
+  assert.equal(`${already[0]!.title} ${already[0]!.detail}`, "Open ~/code/lantern already cloned", "a repository already here opens")
+  const taken = rowsFor("acme/notes", { listing: browse(HOME, [], { path: `${HOME}/notes`, kind: "folder", git: false }) })
+  assert.equal(taken[0]!.title, "~/notes already exists", "another folder by that name is never cloned over")
+  assert.deepEqual(taken[0]!.action, { kind: "clone-elsewhere", repository: "acme/notes" })
+  assert.deepEqual(rowsFor("not a repo", { mode: "clone" }).map((row) => row.title), ["That isn't a GitHub repository. Try owner/name, or paste its address."])
+  assert.deepEqual(rowsFor("", { mode: "clone" }).map((row) => row.title), ["Clones go in ~"])
+}
+console.log("PASS: an address clones, one already cloned opens, a taken folder asks for another")
+
+// A clone this palette started stands alone: its progress while it runs, with Esc to cancel; a refused sign-in names
+// the fix and Enter tries again; another failure offers another folder.
+{
+  const view = (state: CloneView["state"]): CloneView => ({ id: "c1", repository: "acme/reef", path: `${HOME}/reef`, into: HOME, background: false, openWhenReady: false, state })
+  const cloning = rowsFor("acme/reef", { clone: view({ kind: "cloning", phase: "Receiving objects", percent: 45 }) })
+  assert.deepEqual(cloning.map((row) => [row.title, row.detail, row.progress, row.keysLabel]), [["Cloning acme/reef into ~/reef", "Receiving objects", 45, "Cancel"]])
+  assert.equal(cloning[0]!.action, undefined, "Enter does nothing while it runs")
+  const signIn = rowsFor("acme/private-notes", { clone: view({ kind: "failed", message: "GitHub didn't let this Mac clone acme/private-notes. If it's private, run gh auth login in Terminal, then try again.", signIn: true }) })
+  assert.deepEqual(signIn.map((row) => row.keysLabel), ["Try again"])
+  assert.match(signIn[0]!.title, /gh auth login/)
+  assert.deepEqual(signIn[0]!.action, { kind: "retry-clone", id: "c1", repository: "acme/reef", into: HOME, signIn: true })
+  assert.deepEqual(rowsFor("acme/reef", { clone: view({ kind: "failed", message: "No room", signIn: false }) }).map((row) => row.keysLabel), ["Clone into…"])
+  assert.deepEqual(ids(rowsFor("acme/reef", { clone: view({ kind: "cancelled" }), listing: browse(HOME, [], { path: `${HOME}/reef`, kind: "missing", git: false }) })), ["repo:clone", "repo:elsewhere"], "cancelled, the clone row is back")
+}
+console.log("PASS: a clone's row says its progress, and a refused sign-in names gh auth login with Try again")
+
+// 5. New empty project: a name, made where clones go, with git init; Turn into project moves a chat there instead.
+{
+  assert.deepEqual(rowsFor("", { mode: "create" }).map((row) => row.title), ["Type a name; it's made in ~"])
+  const named = rowsFor("driftwood", { mode: "create", listing: browse(HOME, [], { path: `${HOME}/driftwood`, kind: "missing", git: false }) })
+  assert.deepEqual(named.map((row) => [row.id, row.title, row.detail]), [["create:make", "Create ~/driftwood", "with git init"]])
+  assert.deepEqual(named[0]!.action, { kind: "make", path: `${HOME}/driftwood`, git: true, name: "driftwood" }, "Enter makes it; ⌥ asks where")
+  assert.equal(rowsFor("a/b", { mode: "create" })[0]!.id, "create:problem")
+  assert.equal(rowsFor("api", { mode: "create", listing: browse(HOME, [], { path: `${HOME}/api`, kind: "folder", git: true }) })[0]!.title, "Open ~/api", "a name already there opens")
+  const adopted = rowsFor("plan", { mode: "create", adopt: { folder: "/chats/plan", title: "Plan" } })
+  assert.deepEqual([adopted[0]!.section, adopted[0]!.title], ["Turn “Plan” into a project", "Move it to ~/plan"])
+  assert.equal(rowsFor("driftwood", { mode: "create", creating: { path: `${HOME}/driftwood`, error: "No room" } }).at(-1)?.title, "No room", "what stopped it")
+}
+console.log("PASS: New empty project names, makes and opens the folder")
+
+// Recent projects: every folder worked in, newest first, as the rail ranks them; chats and home aren't projects.
+{
+  const listed = recentProjects([], { [`${HOME}/api`]: "2026-12-01T10:00:00Z", [`${HOME}/mako`]: "2026-12-02T10:00:00Z", "~": "2026-12-03T10:00:00Z", [`${HOME}/Mako/Chats/plan`]: "2026-12-04T10:00:00Z" }, `${HOME}/Mako/Chats`)
+  assert.deepEqual(listed.map((each) => [each.name, each.path]), [["mako", `${HOME}/mako`], ["api", `${HOME}/api`]])
+}
+console.log("PASS: recent projects are the folders worked in, newest first")
+
+// The window's side, on a stand-in bridge: what opens a project is recorded rather than run.
+const opened: string[] = []
+actions.newConversationIn = async (folder: string) => {
+  opened.push(folder)
+  // SAFETY: the session's meta reduced to the folder a new Thread starts in.
+  store.set({ ...store.get(), meta: { ...store.get().meta, cwd: folder } as never })
+  return true
+}
+let hostEvents: ((event: HostEvent) => void) | undefined
+const cancelled: string[] = []
+const attached: Event[] = []
+// The bridge reduced to the calls Open project makes.
+Object.assign(globalThis, { window: {
+  mako: {
+    onEvent: (listener: (event: HostEvent) => void) => {
+      hostEvents = listener
+      return () => undefined
+    },
+    cloneProject: async ({ repository, into }: { repository: string; into: string }) => ({ path: `${into}/${repository.split("/").at(-1)}`, already: false }),
+    cancelClone: async (id: string) => {
+      cancelled.push(id)
+    },
+    pathForFile: (file: { name: string }) => (file.name === "folder" ? "/Users/you/dropped" : null),
+  },
+  dispatchEvent: (event: Event) => attached.push(event),
+} })
+// A toast put away waits a frame (sonner's dismiss).
+globalThis.requestAnimationFrame = (run: FrameRequestCallback) => Number(setTimeout(() => run(0), 0))
+// SAFETY: a clone's event as the host sends it, its state the one given.
+const progress = (id: string, state: Extract<HostEvent, { type: "project-clone" }>["clone"]["state"]) => hostEvents?.({ type: "project-clone", clone: { id, repository: "acme/tidepool", path: `${HOME}/tidepool`, state } } as HostEvent)
+
+// A clone finishing while the palette shows it opens, and the palette closes.
+{
+  openProjectStore.set({ open: true })
+  const id = await startClone("acme/tidepool", HOME)
+  assert.deepEqual(openProjectStore.get().clones[id]?.state, { kind: "cloning", phase: "Connecting" })
+  progress(id, { kind: "cloning", phase: "Receiving objects", percent: 45 })
+  assert.deepEqual(openProjectStore.get().clones[id]?.state, { kind: "cloning", phase: "Receiving objects", percent: 45 }, "the row shows Git's progress")
+  progress(id, { kind: "done", path: `${HOME}/tidepool` })
+  assert.deepEqual(opened, [`${HOME}/tidepool`], "the clone opens")
+  assert.equal(openProjectStore.get().open, false, "and the palette closes")
+  assert.equal(openProjectStore.get().clones[id], undefined)
+}
+// Esc cancels: the host is told, and its later word doesn't open it.
+{
+  openProjectStore.set({ open: true })
+  const id = await startClone("acme/reef", HOME)
+  cancelClone(id)
+  assert.deepEqual(cancelled, [id])
+  progress(id, { kind: "done", path: `${HOME}/reef` })
+  assert.deepEqual(openProjectStore.get().clones[id]?.state, { kind: "cancelled" }, "a cancel the window showed stays cancelled")
+  assert.equal(opened.length, 1, "and nothing opened")
+}
+// Closing the palette moves a clone to the background; finished there, it waits to be opened rather than opening.
+{
+  openProjectStore.set({ open: true })
+  const id = await startClone("acme/reef", HOME)
+  closeProjectPalette()
+  assert.equal(openProjectStore.get().clones[id]?.background, true, "a closed palette's clone goes on in a toast")
+  openProjectStore.set({ clones: { ...openProjectStore.get().clones, [id]: { ...openProjectStore.get().clones[id]!, openWhenReady: true } } })
+  progress(id, { kind: "done", path: `${HOME}/reef` })
+  assert.deepEqual(opened.slice(1), [`${HOME}/reef`], "Open when ready opens it once it's done")
+}
+console.log("PASS: a clone opens when done, Esc cancels it, a closed palette's clone opens when ready")
+
+// The chip: switching a new Thread's project moves its unsent words with it, and the project it left keeps none.
+{
+  // SAFETY: the session's meta reduced to the folder a new Thread starts in.
+  store.set({ ...store.get(), meta: { ...store.get().meta, cwd: `${HOME}/mako` } as never })
+  rememberDraft(projectDraftKey(`${HOME}/mako`), "Draft that moves with the project")
+  await moveDraft(() => actions.newConversationIn(`${HOME}/site`))
+  assert.equal(draftText(projectDraftKey(`${HOME}/site`)), "Draft that moves with the project", "the words came along")
+  assert.equal(draftText(projectDraftKey(`${HOME}/mako`)), "", "mako keeps none of it")
+}
+console.log("PASS: a new Thread's project switched, its draft moves with it")
+
+// A folder dropped on the rail opens as a project; files go to the composer.
+{
+  // SAFETY: a dropped item's file, reduced to what `pathForFile` reads.
+  assert.equal(takeDrop([{ file: { name: "folder" } as File, folder: true }]), true)
+  assert.equal(opened.at(-1), "/Users/you/dropped", "the dropped folder opens")
+  // SAFETY: as above.
+  assert.equal(takeDrop([{ file: { name: "notes.md" } as File, folder: false }]), true)
+  assert.equal(attached.length, 1, "a file goes to the composer")
+  assert.equal(takeDrop([]), false)
+}
+console.log("PASS: a folder dropped on the rail opens as a project")
+
+// The empty rail's first run: the words, three found checkouts, Open project… and Clone from GitHub….
+{
+  openProjectStore.set({ found: { ...found, checkouts: [...found.checkouts, checkout("kelp", { touchedAt: 1 })] }, home: HOME })
+  const html = renderToStaticMarkup(createElement(FirstProject))
+  const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
+  assert.match(text, /Open a project to start/)
+  assert.match(text, /Pick a folder you already work in\. Mako finds the ones on this Mac\./)
+  assert.match(text, /Open project…/)
+  assert.match(text, /Clone from GitHub…/)
+  assert.equal(html.match(/data-first-project-found=/g)?.length, 3, "three found checkouts")
+}
+console.log("PASS: the empty rail offers found checkouts, Open project… and Clone from GitHub…")

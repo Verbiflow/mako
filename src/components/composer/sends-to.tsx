@@ -1,6 +1,6 @@
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { harnessLabel } from "@/lib/harness-label"
-import { sendsToWords, sessionName, standingBrief } from "@/lib/session-words"
+import { sendsToLine } from "@/lib/session-words"
 import { useAcp } from "@/state/acp"
 import { useThreadGroups } from "@/state/thread-groups"
 import { sessionPromptedAt, sessionTabFacts, sessionTabTitle, useMinute, useOnScreen, useThreadTabs } from "@/state/thread-sessions"
@@ -23,9 +23,7 @@ export function ComposerSendsTo() {
   const label = harnessLabel(facts.harness)
   const parentTab = tabs.find((each) => each.id === facts.forkOf)
   const parent = parentTab && sessionTabTitle(parentTab)
-  const words = sendsToWords(facts, label)
-  const standing = standingBrief(facts, now)
-  const forked = parent && parent !== sessionName(facts, label) ? `fork of ${parent}` : undefined
+  const { words, standing, forked } = sendsToLine(facts, label, parent, now)
   return (
     <p className="flex min-w-0 items-center gap-1 px-4 pt-3 text-label text-faint" data-sends-to title={[words, standing, forked].filter(Boolean).join("\n")}>
       {facts.harness ? <HarnessIcon harness={facts.harness} className="mr-0.5 size-3.5 shrink-0" /> : null}

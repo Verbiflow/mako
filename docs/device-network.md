@@ -328,7 +328,7 @@ itself (`mako:harnesses-act`) and weighed again until it's there, **Sign in** fo
 the harness's own sign-in run there), and `placeRowFix`'s action for a device that can't
 take one. A device chosen is asked of the Thread's device as `mako:thread-move` with `to`, and the strip says "Moving
 to build-box", then "Moved to build-box" (`WebMove.to`); a cloud Thread comes back to any device that runs Threads.
-`test-web-desk-ui.mjs` drives it in a laptop's browser and at a phone's size, dark and light.
+`test-web-client.ts` holds each row's line and fix (`movePlaceRow`), the calls each sends, and the strip's words.
 PR 10, the harness switch on the phone and in the laptop's browser: a device ready on another harness than the
 Thread's (`PlaceHarnessBlock` kind `switch`) says which on its row with **Use Claude Code**, which makes it the
 composer's harness as the desk's fix does (`setComposerHarness`) and gives way to the composer. The laptop's browser

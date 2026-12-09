@@ -62,6 +62,41 @@ export function composerEnterAction({
 }
 
 /**
+ * The empty composer's promise over a saved session (`routed`, its harness): where a reply goes. Another harness chosen
+ * moves it; one its harness can't resume, or only Mako's copy of (`kept: "copy"`), goes on in a new session; one whose
+ * records Mako kept is restored for its harness to resume, unless a newer version of the harness wrote them
+ * (`outdated`), when it goes on from its transcript until the harness is updated.
+ */
+export function savedSessionPlaceholder({
+  routed,
+  chosen,
+  title,
+  resumeUnavailable,
+  kept,
+  outdated,
+  running,
+  fins,
+}: {
+  routed: string
+  chosen: string
+  title: (harness: string) => string
+  resumeUnavailable: boolean
+  kept: "copy" | "records" | null
+  outdated: boolean
+  running: boolean
+  fins: string | null
+}): string {
+  if (chosen !== routed) return `Reply — moves this conversation to ${title(chosen)}`
+  if (resumeUnavailable) return `Reply — continues in a new ${title(routed)} session`
+  if (kept === "copy") return `Reply — continues from this transcript in a new ${title(routed)} session`
+  if (kept === "records") return outdated
+    ? `Reply — continues from its transcript in a new ${title(routed)} session`
+    : `Reply — Mako restores this session and ${title(routed)} resumes it`
+  if (running) return `Queue for ${title(routed)}`
+  return fins ? `Ask anything, or @ a ${fins}` : "Ask anything"
+}
+
+/**
  * The empty composer's promise while a turn runs. It names the Enter action
  * first and the modifier second, so the words on screen never contradict the
  * key that sends.
