@@ -44,7 +44,8 @@ try {
   assert.equal(offered!.thread, releaseThread)
   assert.equal(offered!.title, "Release prep")
   assert.equal(offered!.days, 2)
-  assert.deepEqual(offered!.fins, ["screens", "changelog", "store-shots"], "its newest Fins first; a lead Fin's own aren't its")
+  // Each Fin by its title where it has one (yesterday's, "Store screenshots"), by its name where it doesn't.
+  assert.deepEqual(offered!.fins, ["screens", "changelog", "Store screenshots"], "its newest Fins first, by title; a lead Fin's own aren't its")
   assert.equal(offered!.key, suggestionKey({ thread: releaseThread }))
   assert.equal(leadWords(offered!), "Started Fins on 2 days in the last 2 weeks")
   quiet.add(offered!.key)
