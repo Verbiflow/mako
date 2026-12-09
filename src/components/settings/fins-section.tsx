@@ -6,7 +6,7 @@ import { FinRules } from "./fin-rules"
 import { RoleRules } from "./role-rules"
 import { AlertCircleIcon, CheckIcon, ChevronDownIcon, MinusIcon, PlusIcon, ZapIcon } from "lucide-react"
 import type { ResolvedSetting, SessionSettings } from "@mako/sessions/settings"
-import { CLOUD_SPEND_DEFAULT_CENTS, CLOUD_SPEND_MAX_CENTS, cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT, FIN_LIMIT_MAX, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningSource } from "@mako/host/contracts/fin-tuning"
+import { CLOUD_SPEND_DEFAULT_CENTS, cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT, FIN_LIMIT_MAX, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningSource } from "@mako/host/contracts/fin-tuning"
 import { ModelList, ModelOptionRows, ModelSummary, type ModelChoice } from "@/components/composer/agent-model-picker"
 import { Field, IconAction, Segmented } from "@/components/ui/kit"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
 import type { HarnessProfile } from "@/lib/types"
 import { harnessDefaults } from "@/state/composer-settings"
 import { chooseFinDefault, loadFinDefaults, setFinCeiling, setFinLimit, useFinDefaults } from "@/state/fin-defaults"
-import { setCloudSpend, useCloudSpend } from "@/state/cloud-spend"
+import { setCloudSpend, spendCents, spendDollars, spendToSave, useCloudSpend } from "@/state/cloud-spend"
 import { useHarnessOrder } from "@/state/harness-order"
 import { providers, useProviders } from "@/state/providers"
 import { localWords } from "@mako/protocol/computer-words"
@@ -68,7 +68,7 @@ export function FinsSection() {
  * or the person's own number; the cloud's, by their plan, with their ceiling on its daily spend; and their ceiling
  * across every place.
  */
-function FinLimit() {
+export function FinLimit() {
   const reading = useFinDefaults((state) => state.reading)
   if (!reading) return null
   const capacity = reading.capacity
@@ -123,17 +123,6 @@ function FinLimit() {
   )
 }
 
-/** A ceiling in cents as the field shows it, in dollars: "20", or "12.50". */
-const dollarsOf = (cents: number) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2))
-
-/** Dollars as typed, in cents, or undefined for what isn't a ceiling. */
-function centsOf(text: string): number | undefined {
-  const trimmed = text.trim().replace(/^\$\s*/, "").replace(/,/g, ".")
-  if (!trimmed) return undefined
-  const cents = Math.round(Number(trimmed) * 100)
-  return Number.isSafeInteger(cents) && cents >= 0 && cents <= CLOUD_SPEND_MAX_CENTS ? cents : undefined
-}
-
 /**
  * The person's ceiling on the cloud's spend each day, in dollars: kept as they leave the field or press Return, and
  * the account holds the next cloud start to it. Mako's $20 until they set one; Escape puts back what's kept.
@@ -141,12 +130,12 @@ function centsOf(text: string): number | undefined {
 function CloudSpend() {
   const cents = useCloudSpend() ?? CLOUD_SPEND_DEFAULT_CENTS
   const [draft, setDraft] = useState<string | null>(null)
-  const wrong = draft !== null && centsOf(draft) === undefined
+  const wrong = draft !== null && spendCents(draft) === undefined
   const commit = () => {
     if (draft === null) return
-    const next = centsOf(draft)
+    const next = spendToSave(draft, cents)
     setDraft(null)
-    if (next === undefined || next === cents) return
+    if (next === undefined) return
     const save = () => setCloudSpend(next)
     void save().catch((error: Error) => notSaved("That ceiling wasn't saved", { error }, { retry: save }))
   }
@@ -158,7 +147,7 @@ function CloudSpend() {
         aria-label="Cloud spend a day, in dollars"
         aria-invalid={wrong || undefined}
         className={cn("w-[4.5rem] text-right tabular-nums", wrong && "ring-1 ring-negative/60")}
-        value={draft ?? dollarsOf(cents)}
+        value={draft ?? spendDollars(cents)}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {

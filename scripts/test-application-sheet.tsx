@@ -1,0 +1,205 @@
+/**
+ * Quitting, installing and building an update (`state/application.ts`, `ApplicationSheet`), in Node against a stand-in
+ * host: what the quit and install sheets say and what each choice asks the host. Install waits for agents, never stops
+ * them, and can be cancelled; Not now asks nothing; Quit keeps agents running and stops none, or with nothing at work
+ * quits without asking; an Apex's Fins are one row saying they continue; Threads that can go to the cloud are marked,
+ * handed off a step at a time and the window quits once all went; a choice remembered quits without the sheet; one
+ * that can't go says why, and one that stayed keeps the sheet open with what's left. Build builds the upstream or the
+ * checkout as chosen, Retry measures again, and Check for updates asks once.
+ */
+import assert from "node:assert/strict"
+import { renderToStaticMarkup } from "react-dom/server"
+import { Dialog as DialogPrimitive } from "radix-ui"
+import type { LifecycleCommand, LifecycleState, LifecycleWork, UpdateBuildFrom } from "@mako/host/contracts/app-lifecycle"
+import type { HandOffCandidate, HandOffResult } from "@mako/host/contracts/cloud-threads"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { ApplicationSheet } from "@/components/settings/application-dialog"
+import { application, applicationStore } from "@/state/application"
+import { threadMoveStepped } from "@/state/cloud-moves"
+import { handOffStore } from "@/state/handoff"
+import { prefsStore, setPref } from "@/state/prefs"
+import { updates, updatesStore } from "@/state/updates"
+import { parseMarkup, queryAll, textOf } from "./lib/static-markup"
+
+const WORK: LifecycleWork[] = [
+  { id: "one", token: "one", title: "Refine the update experience", provider: "devin", cwd: "/Projects/mako", status: "running", stoppable: true },
+  { id: "two", token: "two", title: "Review the deployment changes", provider: "claude", cwd: "/Projects/backend", status: "waiting", stoppable: true },
+  { id: "three", token: "three", title: "Add regression coverage", provider: "codex", cwd: "/Projects/mako", status: "queued", stoppable: true },
+]
+let lifecycle: LifecycleState = { revision: "review-one", operation: { kind: "idle" }, work: WORK }
+let candidates: HandOffCandidate[] = []
+/** Conversations whose handoff stays here, the cloud being full. */
+let fails: string[] = []
+const commands: LifecycleCommand[] = []
+const builtFrom: Array<UpdateBuildFrom | "recommended"> = []
+const calls = { quit: 0, commands, builtFrom, measuredAgain: 0, handedOff: 0, checked: 0 }
+const bridge = {
+  lifecycleState: async () => lifecycle,
+  installationState: async () => ({ distribution: "local" as const, build: null, source: null, local: { kind: "idle" as const }, checkout: null, reading: false, installed: null }),
+  lifecycleCommand: async (command: LifecycleCommand) => {
+    calls.commands.push(command)
+    lifecycle = command.kind === "wait" ? { ...lifecycle, operation: { kind: "waiting", action: command.action } } : command.kind === "cancel" ? { ...lifecycle, operation: { kind: "idle" } } : { ...lifecycle, operation: { kind: "idle" }, work: [] }
+    return lifecycle
+  },
+  quitClient: async () => {
+    calls.quit++
+  },
+  buildUpdate: async (from?: UpdateBuildFrom) => {
+    calls.builtFrom.push(from ?? "recommended")
+  },
+  measureUpdateAgain: async () => {
+    calls.measuredAgain++
+  },
+  checkUpdates: async () => {
+    calls.checked++
+    return { status: "current" as const, version: "0.0.1" }
+  },
+  handOffCandidates: async () => candidates,
+  handOff: async (): Promise<HandOffResult[]> => {
+    calls.handedOff++
+    const results = candidates.filter((candidate) => !candidate.refusal).map((candidate): HandOffResult => fails.includes(candidate.conversationId)
+      ? { conversationId: candidate.conversationId, outcome: { kind: "kept-here", reason: "Its cloud machine didn't get ready: Mako Cloud is full right now." } }
+      : { conversationId: candidate.conversationId, outcome: { kind: "released", cloudThread: `t-${candidate.thread}` } })
+    const released = new Set(results.filter((result) => result.outcome.kind === "released").map((result) => result.conversationId))
+    lifecycle = { ...lifecycle, work: lifecycle.work.filter((item) => !released.has(item.id)) }
+    return results
+  },
+}
+Object.assign(globalThis, { window: Object.assign(new EventTarget(), { mako: bridge }) })
+// The window's storage, where a quit saves the drafts open in it first.
+const stored = new Map<string, string>()
+Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value), removeItem: (key: string) => void stored.delete(key) } })
+
+const sheet = () => {
+  const root = parseMarkup(renderToStaticMarkup(<TooltipProvider><DialogPrimitive.Root open><ApplicationSheet /></DialogPrimitive.Root></TooltipProvider>))
+  return { root, text: textOf(root).replace(/\s+/g, " ") }
+}
+const buttons = () => queryAll(sheet().root, "button").map((button) => textOf(button).trim()).filter(Boolean)
+const scene = (work: LifecycleWork[], handOff: { candidates?: HandOffCandidate[]; fails?: string[] } = {}) => {
+  lifecycle = { ...lifecycle, work, operation: { kind: "idle" } }
+  candidates = handOff.candidates ?? []
+  fails = handOff.fails ?? []
+  applicationStore.set({ lifecycle, busy: false, dialog: null, error: null })
+  handOffStore.set({ running: null, candidates: null })
+}
+/** Every async step the host's answers set off, settled. */
+const settled = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+// Install: asked first while agents work, safe choice first; Not now asks the host nothing.
+scene(WORK)
+await application.request("install")
+assert.equal(applicationStore.get().dialog, "install")
+assert.match(sheet().text, /Install your update\?/)
+assert.deepEqual(buttons().slice(-3), ["Install when agents finish", "Not now", "Stop agents and install"], "waiting for agents is the first choice")
+application.dismiss()
+assert.equal(applicationStore.get().dialog, null)
+assert.equal(calls.commands.length, 0, "Not now asks the host nothing")
+// Install when agents finish: it waits for them and stops none; Cancel update takes the wait back.
+await application.request("install")
+await application.wait("install")
+assert.deepEqual(calls.commands, [{ kind: "wait", action: "install" }], "it waits for agents")
+assert.equal(applicationStore.get().dialog, null)
+await application.cancel()
+assert.deepEqual(calls.commands.at(-1), { kind: "cancel" })
+assert.ok(!calls.commands.some((command) => command.kind === "stop"), "no agent was stopped")
+console.log("PASS: install asks first, Not now asks nothing, Install when agents finish waits and stops none, Cancel takes it back")
+
+// Quit: asked first while agents work, keeping them running first; Cancel quits nothing; Keep running stops none.
+scene(WORK)
+await application.request("quit")
+assert.equal(applicationStore.get().dialog, "quit")
+assert.match(sheet().text, /Quit Mako\?/)
+assert.equal(buttons().find((label) => label.startsWith("Quit")), "Quit and keep agents running")
+application.dismiss()
+assert.equal(calls.quit, 0, "Cancel quits nothing")
+await application.request("quit")
+await application.keepRunning()
+assert.equal(calls.quit, 1, `Quit and keep agents running quits: ${applicationStore.get().error ?? "no error"}`)
+assert.ok(!calls.commands.some((command) => command.kind === "stop"), "keeping agents running stops none")
+assert.equal(applicationStore.get().dialog, null)
+console.log("PASS: quit asks first while agents work, Cancel quits nothing, Quit and keep agents running stops none")
+
+// An Apex's Fins at work: one row under the Apex, saying they continue after the update, and not each its own.
+{
+  const apex = { id: "one", title: WORK[0]!.title }
+  const fins = ["Map the update states", "Write the install copy", "Check the quit sheet"].map((title, index): LifecycleWork => ({ id: `child-${index}`, token: `child-${index}`, title, provider: "claude", cwd: "/Projects/mako", status: "running", stoppable: true, lead: apex }))
+  scene([...WORK, ...fins])
+  applicationStore.set({ dialog: "install" })
+  const { root, text } = sheet()
+  const row = queryAll(root, "li[data-apex-fins]")
+  assert.equal(row.length, 1)
+  assert.equal(row[0]!.attrs["data-apex-fins"], "3")
+  assert.deepEqual(queryAll(row[0]!, "p").map(textOf), ["Refine the update experience: 3 Fins working", "They continue after the update, from the step they were on"])
+  assert.equal(queryAll(root, "li").length, 4, "the Apex's row and the person's three")
+  assert.ok(text.includes("except Fins' turns, which continue"))
+}
+
+// Handing agents to the cloud at quit: each Thread at work that can go is marked; Hand off moves each a step at a
+// time and quits once every one went.
+const all = (refused?: number): HandOffCandidate[] => WORK.map((item, index) => ({ conversationId: item.id, thread: `thread-${item.id}`, harness: item.provider, title: item.title, ...(index === refused && { refusal: "It works in the project folder. Move it to its own branch first." }) }))
+scene(WORK, { candidates: all() })
+await application.request("quit")
+await settled()
+assert.equal(queryAll(sheet().root, 'li[data-handoff="can"]').length, 3, "every Thread at work can go")
+assert.ok(buttons().includes("Hand off to the cloud and quit"))
+handOffStore.set({ running: { id: "h-1" } })
+threadMoveStepped("one", "h-1:thread-one", { kind: "pausing" })
+assert.match(sheet().text, /Pausing its turn/, "each step is shown as it goes")
+handOffStore.set({ running: null })
+{
+  const quits = calls.quit
+  await application.handOffAndQuit()
+  assert.equal(calls.handedOff, 1)
+  assert.equal(calls.quit, quits + 1, "once every one went, it quits")
+  assert.equal(applicationStore.get().dialog, null)
+}
+// Remembered: Keep running, chosen with the toggle, quits without asking next time.
+scene(WORK, { candidates: all() })
+await application.request("quit")
+await application.keepRunning(true)
+assert.equal(prefsStore.get().quitWithAgents, "keep")
+{
+  const quits = calls.quit
+  scene(WORK, { candidates: all() })
+  await application.request("quit")
+  assert.equal(calls.quit, quits + 1, "remembered: it quits")
+  assert.equal(applicationStore.get().dialog, null, "with no sheet")
+}
+setPref("quitWithAgents", "ask")
+// Mixed: one can't go and says why, one stays (the cloud is full); the sheet stays, naming what's left.
+scene(WORK, { candidates: all(2), fails: ["two"] })
+await application.request("quit")
+await settled()
+assert.match(sheet().text, /Stays here: It works in the project folder\./, "one that can't go says why")
+{
+  const quits = calls.quit
+  await application.handOffAndQuit()
+  assert.equal(calls.quit, quits, "with something still at work here, it doesn't quit on its own")
+  const { text } = sheet()
+  assert.ok(buttons().includes("Quit and keep it running here"), `the one that stayed: ${buttons()}`)
+  assert.match(text, /Mako Cloud is full right now/, "and why it stayed")
+}
+// Nothing at work: Quit quits without asking.
+scene([])
+{
+  const quits = calls.quit
+  await application.request("quit")
+  assert.equal(calls.quit, quits + 1)
+  assert.equal(applicationStore.get().dialog, null, "no sheet")
+}
+console.log("PASS: an Apex's Fins one row, handing off marked and stepped and quitting once all went, remembered, mixed, and an idle quit")
+
+// Building: the upstream clean or the checkout as it is, as chosen; Retry measures again; Check for updates asks once.
+scene([])
+await application.build("upstream")
+await application.build("checkout")
+await application.build()
+assert.deepEqual(calls.builtFrom, ["upstream", "checkout", "recommended"])
+await application.measureAgain()
+assert.equal(calls.measuredAgain, 1, "Retry measures again")
+assert.deepEqual(calls.builtFrom.length, 3, "and builds nothing")
+updatesStore.set({ version: "0.0.1", status: "idle" })
+await updates.check()
+assert.equal(calls.checked, 1)
+assert.equal(updatesStore.get().status, "current", "You're up to date")
+console.log("PASS: Build builds the upstream or the checkout as chosen, Retry measures again, Check for updates asks once")

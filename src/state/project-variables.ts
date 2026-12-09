@@ -1,6 +1,6 @@
 import { toast } from "sonner"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
-import { variableValueProblem, type ProjectVariableRemove, type ProjectVariablesView, type ProjectVariableWrite, type VariablePut } from "@mako/host/contracts/project-variables"
+import { variableValueProblem, type ProjectVariableRemove, type ProjectVariablesView, type ProjectVariableWrite, type VariablePut, type VariableScope } from "@mako/host/contracts/project-variables"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acpStore } from "@/state/acp-state"
 import { createHook, createStore } from "@/state/store"
@@ -99,6 +99,17 @@ async function follow(folder: string, write: ProjectVariableWrite, began: number
   if (!reach?.threads) say(folder, write.name, "Saved. Each Thread gets it as it starts.")
   else if (reach.current >= reach.threads) say(folder, write.name, `In ${reach.threads === 1 ? "the running Thread" : reach.threads === 2 ? "both running Threads" : `all ${reach.threads} running Threads`} within ${seconds} s.`)
   else say(folder, write.name, `Saved. ${reach.current} of ${reach.threads} running Threads have it so far; the rest get it as they wake.`)
+}
+
+/** A variable's name as it's typed into Add: written as a shell names it, "sentry dsn" as `SENTRY_DSN`. */
+export function typedVariableName(text: string): string {
+  return text.toUpperCase().replace(/[^A-Z0-9_]/g, "_")
+}
+
+/** What Delete asks, once, before a variable goes: who loses it. */
+export function deleteQuestion(row: { name: string; scope: VariableScope }): string {
+  const who = row.scope === "personal" ? "Every Thread of yours" : row.scope === "project" ? "This project’s Threads" : "Its Thread"
+  return `Delete ${row.name}? ${who} lose${row.scope === "thread" ? "s" : ""} it from the next command.`
 }
 
 /** Writes a variable, new or replacing; its value isn't kept here past this call. */

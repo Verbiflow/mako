@@ -43,6 +43,11 @@ export function missingHarness(
   }
 }
 
+/** What the harness picker's row says of a missing harness: Install, the install under way, or Retry install after a failure. */
+export function pickerInstallWord(missing: Pick<MissingHarness, "installing" | "failure">): "Install" | "Installing…" | "Retry install" {
+  return missing.installing ? "Installing…" : missing.failure ? "Retry install" : "Install"
+}
+
 /** Whether Mako installed the harness a moment ago, so its sign-in is the next thing to offer. */
 export function justInstalled(
   updates: HarnessUpdates | null | undefined,

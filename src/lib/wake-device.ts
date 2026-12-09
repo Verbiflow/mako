@@ -141,13 +141,18 @@ function wakeStateOf(key: string): WakeState {
   return { kind: "unable", name, words: run.words }
 }
 
+/** A device's Wake as every surface shows it now (`useWake` reads the same, a render at a time). */
+export function wakeState(device: WakeTarget | undefined): WakeState {
+  return wakeStateOf(wakeKey(device))
+}
+
 /**
  * A place picker's row for a device asleep (`provideDeviceWake`, read by `placeRowFix` on the desk and in the browser):
  * Wake, "Waking Studio…" while it's sent, and Wake again after one it didn't answer; nothing where nothing can wake it,
  * so the row says what to do on the device. Its why and fix are said on the device's quiet line.
  */
 function rowWake(device: DeviceWakeTarget): DeviceWake | undefined {
-  const state = wakeStateOf(wakeKey({ id: device.deviceId, name: device.name, quiet: true }))
+  const state = wakeState({ id: device.deviceId, name: device.name, quiet: true })
   if (state.kind === "ready") return { label: `Wake ${state.name}`, run: state.wake }
   if (state.kind === "failed") return { label: "Wake again", run: state.wake }
   if (state.kind === "waking") return { label: wakingWords(state), run: () => undefined }

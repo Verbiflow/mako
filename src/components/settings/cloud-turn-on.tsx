@@ -61,7 +61,7 @@ function TurnOnSurface({ turnOn }: { turnOn: CloudTurnOn }) {
         Details
       </button>
       <Collapse open={details}>
-        <Details turnOn={turnOn} />
+        <TurnOnDetails turnOn={turnOn} />
       </Collapse>
     </section>
   )
@@ -326,7 +326,7 @@ function StartThread({ folder, quiet }: { folder: string; quiet: boolean }) {
 /* ------------------------------------------------------------------ */
 
 /** Each step in a line, with how long it took from the moment the cloud came on, and what Mako retries by itself. */
-function Details({ turnOn }: { turnOn: CloudTurnOn }) {
+export function TurnOnDetails({ turnOn }: { turnOn: CloudTurnOn }) {
   const names = useHarnessNames()
   const email = useCloudAccount((state) => (state.account?.state.status === "signed-in" ? state.account.state.account.email : undefined))
   const busy = useCloudTurnOn((state) => state.busy)

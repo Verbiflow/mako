@@ -4,7 +4,7 @@ import { FIELD, Action, ListCard, ListCardRow, Segmented, SettingRow, Toggle } f
 import { cn } from "@/lib/utils"
 import { MAKO_GITHUB_APP, NEW_PERSON_TOKEN_URL, PERSON_TOKEN, PERSON_TOKEN_PERMISSIONS } from "@mako/host/contracts/github-person"
 import { expiryWords, useGitHubToken, type GitHubTokens } from "@/state/github-token"
-import { AUTHORSHIP_UNAVAILABLE, AUTHORSHIP_UNREAD, authorshipChoosable, authorshipWords, FALLBACK_WORDS, TOKEN_KEPT_WORDS, useGitHubAuthorship, type GitHubAuthorships } from "@/state/github-authorship"
+import { authorshipChoosable, authorshipLine, fallbackOffered, FALLBACK_WORDS, pullRequestsAsMeWords, useGitHubAuthorship, type GitHubAuthorships } from "@/state/github-authorship"
 import { localWords } from "@mako/protocol/computer-words"
 
 const inputClass = cn(FIELD, "flex-1 font-mono placeholder:font-sans")
@@ -25,7 +25,6 @@ export function PullRequestsAsMe({ tokens, authorships, repository }: { tokens: 
   const listing = phase.kind === "ready" ? phase.listing : null
   const on = Boolean(listing) || asking
   const expiry = listing ? expiryWords(listing.expiresAt) : undefined
-  const asMako = authorship.phase.kind === "ready" && authorship.phase.authorship.as === "mako"
   const cancel = () => {
     setAsking(false)
     clearError()
@@ -42,11 +41,7 @@ export function PullRequestsAsMe({ tokens, authorships, repository }: { tokens: 
         <CommitAuthorship authorship={authorship} hasToken={phase.kind === "ready" ? Boolean(listing) : undefined} asking={asking} onAddToken={() => setAsking(true)} />
         <SettingRow
           title="Open pull requests as me"
-          description={
-            asMako
-              ? listing ? TOKEN_KEPT_WORDS : "Used once commits and pull requests are as you."
-              : listing ? "Cloud Threads push, open and merge with your GitHub token, so GitHub shows you as the author." : "Use your own GitHub token, so GitHub shows you as the author instead of the app."
-          }
+          description={pullRequestsAsMeWords(authorship.phase.kind === "ready" ? authorship.phase.authorship.as : undefined, Boolean(listing))}
         >
           <Toggle
             label="Open pull requests as me"
@@ -109,8 +104,8 @@ export function PullRequestsAsMe({ tokens, authorships, repository }: { tokens: 
 }
 
 /** `As you` or `As Mako`, and under `As you` without a token, that the App opens pull requests until one is saved. */
-function CommitAuthorship({ authorship, hasToken, asking, onAddToken }: {
-  authorship: ReturnType<typeof useGitHubAuthorship>
+export function CommitAuthorship({ authorship, hasToken, asking, onAddToken }: {
+  authorship: Pick<ReturnType<typeof useGitHubAuthorship>, "phase" | "saving" | "error" | "choose" | "read">
   /** Undefined until the token's state is known. */
   hasToken: boolean | undefined
   asking: boolean
@@ -120,7 +115,7 @@ function CommitAuthorship({ authorship, hasToken, asking, onAddToken }: {
   const as = phase.kind === "ready" ? phase.authorship.as : undefined
   return (
     <>
-      <SettingRow title="Commits and pull requests" description={as ? authorshipWords(as, hasToken) : phase.kind === "unavailable" ? AUTHORSHIP_UNAVAILABLE : phase.kind === "failed" ? AUTHORSHIP_UNREAD : undefined}>
+      <SettingRow title="Commits and pull requests" description={authorshipLine(phase, hasToken)}>
         {phase.kind === "failed" ? <Action size="xs" onClick={read}>Try again</Action> : null}
         {authorshipChoosable(phase) ? (
           <Segmented
@@ -132,7 +127,7 @@ function CommitAuthorship({ authorship, hasToken, asking, onAddToken }: {
           />
         ) : null}
       </SettingRow>
-      {phase.kind === "ready" && as === "you" && hasToken === false && !asking ? (
+      {fallbackOffered(phase, hasToken, asking) ? (
         <ListCardRow className="flex items-center gap-2 text-label">
           <InfoIcon className="size-3.5 shrink-0 text-faint" />
           <span className="min-w-0 flex-1 text-muted-foreground">{FALLBACK_WORDS}</span>

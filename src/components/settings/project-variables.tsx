@@ -7,10 +7,12 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { cn } from "@/lib/utils"
 import { cloudAccount } from "@/state/cloud-account"
 import {
+  deleteQuestion,
   projectThreads,
   readProjectVariables,
   removeProjectVariable,
   setProjectVariablesHere,
+  typedVariableName,
   useProjectVariables,
   writeProjectVariable,
 } from "@/state/project-variables"
@@ -149,9 +151,7 @@ function VariableRow({ root, row, busy }: { root: string; row: ProjectVariableRo
       ) : null}
       {mode === "delete" ? (
         <div className="mt-2 flex items-center gap-3">
-          <p className="min-w-0 flex-1 text-label text-muted-foreground">
-            Delete {row.name}? {row.scope === "personal" ? "Every Thread of yours" : row.scope === "project" ? "This project’s Threads" : "Its Thread"} lose{row.scope === "thread" ? "s" : ""} it from the next command.
-          </p>
+          <p className="min-w-0 flex-1 text-label text-muted-foreground">{deleteQuestion(row)}</p>
           <Action size="xs" className="text-muted-foreground" onClick={() => setMode("view")}>Keep</Action>
           <Action
             size="xs"
@@ -245,7 +245,7 @@ function AddRow({ root, view, onDone }: { root: string; view: ProjectVariablesVi
             placeholder="NAME"
             className="w-52 shrink-0 font-mono"
             value={name}
-            onChange={(event) => setName(event.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))}
+            onChange={(event) => setName(typedVariableName(event.target.value))}
             onKeyDown={(event) => { if (event.key === "Escape") onDone() }}
           />
           <KeyRoundIcon className="size-3.5 shrink-0 text-faint" />

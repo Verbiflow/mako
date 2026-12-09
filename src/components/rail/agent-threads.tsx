@@ -1231,7 +1231,7 @@ const FOLDER_MARK_HIDES =
   "transition-opacity duration-100 group-hover/folder:opacity-0 group-focus-visible/folder:opacity-0 [.rail-folder:has(:focus-visible)_&]:opacity-0"
 
 /** A project's own actions, from right-click on its header or its `…`. */
-function FolderMenuItems({ folder, closed, hidden, movable, onToggle, onNew, onPin, onHide }: {
+export function FolderMenuItems({ folder, closed, hidden, movable, onToggle, onNew, onPin, onHide }: {
   folder: ThreadFolder & { cwd: string }
   closed: boolean
   hidden: boolean

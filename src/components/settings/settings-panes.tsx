@@ -2,20 +2,11 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { SectionTitleContext } from "@/components/settings/section-title"
 import { SearchIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { matchedRows, rowAnchor, SETTINGS_GROUPS, sectionKeywords, type SettingsRow, type SettingsSection } from "@/components/settings/sections/manifest"
+import { enterLanding, matchedRows, rowAnchor, searchLanding, sectionKeywords, sectionMatches, SETTINGS_GROUPS, type SettingsRow, type SettingsSection } from "@/components/settings/sections/manifest"
 import { revealSetting, type SettingTarget } from "@/lib/setting-anchor"
 import type { HarnessDescriptor } from "@/lib/types"
 import { useThreads } from "@/state/thread-store"
 import { Keys } from "@/components/ui/kit"
-
-function matches(entry: SettingsSection, term: string, harnesses: readonly HarnessDescriptor[]): boolean {
-  if (!term) return true
-  return (
-    entry.title.toLowerCase().includes(term) ||
-    sectionKeywords(entry, harnesses).some((keyword) => keyword.toLowerCase().includes(term)) ||
-    matchedRows(entry, term).length > 0
-  )
-}
 
 /** A search's rows of a section shown under it in the nav: enough to choose from, never a second list. */
 const ROWS_SHOWN = 3
@@ -58,7 +49,7 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
 }) {
   const descriptors = useThreads((state) => state.descriptors)
   const term = query.trim().toLowerCase()
-  const shown = sections.filter((entry) => matches(entry, term, descriptors))
+  const shown = sections.filter((entry) => sectionMatches(entry, term, descriptors))
   const main = useRef<HTMLElement>(null)
   // The setting to light, and when it was asked for, so the same one asked again lights again.
   const [lit, setLit] = useState<(SettingTarget & { at: number }) | undefined>(undefined)
@@ -79,14 +70,12 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
   const search = (next: string) => {
     onQuery(next)
     const nextTerm = next.trim().toLowerCase()
-    if (!nextTerm) return
-    const hits = sections.filter((entry) => matches(entry, nextTerm, descriptors))
-    const destination = hits.find((entry) => entry.id === active.id && matchedRows(entry, nextTerm).length) ?? hits.find((entry) => entry.id === active.id) ?? hits[0]
-    if (!destination) return
+    const landing = searchLanding(sections, active.id, nextTerm, descriptors)
+    if (!landing) return
+    const { section: destination, row } = landing
     destination.onSearch?.(nextTerm)
     if (destination.id !== active.id) onSectionChange(destination.id)
     // The setting the words name, lit as they're typed; the same one stays lit rather than flashing at each letter.
-    const row = matchedRows(destination, nextTerm)[0]
     if (row && (lit?.anchor !== rowAnchor(row) || destination.id !== active.id)) light(targetOf(row))
   }
   return (
@@ -106,8 +95,8 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
                 } else if (event.key === "Enter" && term) {
                   // Enter goes to the first setting found, or the first section when no setting is.
                   event.preventDefault()
-                  const first = shown.find((entry) => entry.id === active.id && matchedRows(entry, term).length) ?? shown.find((entry) => matchedRows(entry, term).length) ?? shown[0]
-                  if (first) go(first, matchedRows(first, term)[0])
+                  const first = enterLanding(shown, active.id, term)
+                  if (first) go(first.section, first.row)
                 }
               }}
               placeholder="Search settings"

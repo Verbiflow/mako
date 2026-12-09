@@ -3,6 +3,7 @@ import { providers } from "@/state/providers"
 import { connectionFor, providerConnections, useProviderConnections } from "@/state/provider-connections"
 import type { HarnessUpdateInfo } from "@mako/host/contracts/harness-updates"
 import { openSettings } from "@/lib/open-settings"
+import { setComposerHarness } from "@/state/thread-tuning"
 
 /**
  * Installs a harness from wherever the person asked for it (Settings › Agents & accounts, the harness picker, the line above
@@ -14,6 +15,15 @@ export async function installHarness(harness: string): Promise<HarnessUpdateInfo
   if (next.result?.outcome === "installed")
     await Promise.all([accounts.reload(), providerConnections.reload()]).catch(() => undefined)
   return next
+}
+
+/**
+ * The harness picker's one click on a harness not installed: it's picked, so a new Thread's composer takes it and the
+ * line above follows the install to its sign-in, and it installs.
+ */
+export function installPicked(harness: string): Promise<HarnessUpdateInfo> {
+  setComposerHarness(harness)
+  return installHarness(harness)
 }
 
 /**

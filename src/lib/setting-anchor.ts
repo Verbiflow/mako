@@ -24,7 +24,7 @@ export interface SettingTarget {
  * What a setting's name may be drawn in, for one whose markup carries no anchor of its own: a heading, a label, or a
  * row's name in its weight. Only a whole name equal to the one asked for counts, so a sentence never does.
  */
-const NAMED = "[data-setting-title], h3, h4, legend, label, .font-medium, p.text-ui"
+export const NAMED = "[data-setting-title], h3, h4, legend, label, .font-medium, p.text-ui"
 /** What a name heads, the nearest first: its row, a card's row, a list's item, its section. */
 const HEADS = "[data-setting-row], [data-list-card-row], [role=listitem], section"
 

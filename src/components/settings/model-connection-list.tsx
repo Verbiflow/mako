@@ -12,21 +12,13 @@ import {
 } from "@mako/host/contracts/model-connections"
 import { AddConnection, ConnectionMark, MarkTile } from "./add-connection"
 import { SignInCard } from "./provider-accounts"
+import { connectionLine, connectionTestWords, removeQuestion } from "@/lib/model-connection-rows"
 import { localWords } from "@mako/protocol/computer-words"
 
 const ROWS = "bg-raised"
 
 function providerOf(id: string): ModelConnectionProvider | undefined {
   return MODEL_CONNECTION_PROVIDERS.find((provider) => provider.id === id)
-}
-
-/** An endpoint's host, as a row names it. */
-function endpoint(url: string): string {
-  try {
-    return new URL(url).host
-  } catch {
-    return url
-  }
 }
 
 /**
@@ -84,13 +76,6 @@ export function ModelConnections() {
   )
 }
 
-function serving(connection: ModelConnectionView): string {
-  if (!connection.serves.length) return "Off"
-  return connection.serves
-    .map((serve) => `Serves ${harnessLabel(serve.harness)}: ${serve.models} ${serve.models === 1 ? "model" : "models"}`)
-    .join(" · ")
-}
-
 function ConnectionRow({ connection, issue }: { connection: ModelConnectionView; issue?: string }) {
   const busy = useModelConnections((state) => state.busy)
   const test = useModelConnections((state) => state.tests[connection.id])
@@ -105,7 +90,7 @@ function ConnectionRow({ connection, issue }: { connection: ModelConnectionView;
         <span className="min-w-0 flex-1">
           <span className="block truncate text-ui font-medium">{connection.name}</span>
           <span className="block truncate text-label text-faint" title={connection.baseUrl}>
-            {`${serving(connection)} · ${endpoint(connection.baseUrl)}`}
+            {connectionLine(connection, harnessLabel)}
           </span>
         </span>
         <Action size="xs" disabled={Boolean(busy)} onClick={() => void modelConnections.test(connection.id)} className="font-normal text-faint">
@@ -148,11 +133,7 @@ function ConnectionRow({ connection, issue }: { connection: ModelConnectionView;
       {test ? (
         <div role="status" className="flex items-center gap-2 pr-2.5 pb-2.5 pl-14 text-label">
           <span className={"error" in test ? "flex-1 text-negative" : "flex-1 text-muted-foreground"}>
-            {"error" in test
-              ? test.error
-              : test.result.missing.length
-                ? `Reachable: it lists ${test.result.listed} models. ${test.result.missing.length === 1 ? `${test.result.missing[0]} is` : `${test.result.missing.length} models you kept are`} no longer listed.`
-                : `Reachable: it lists ${test.result.listed} models, every one you kept among them.`}
+            {connectionTestWords(test)}
           </span>
           <Action size="xs" onClick={() => modelConnections.dismissTest(connection.id)}>Dismiss</Action>
         </div>
@@ -160,7 +141,7 @@ function ConnectionRow({ connection, issue }: { connection: ModelConnectionView;
       {removing ? (
         <div className="flex flex-wrap items-center gap-2 pr-2.5 pb-2.5 pl-14 text-label text-muted-foreground">
           <span className="flex-1">
-            {connection.credential ? localWords("Remove this connection and its key from this Mac?") : "Remove this connection?"}
+            {removeQuestion(connection)}
           </span>
           <Action size="xs" autoFocus onClick={() => setRemoving(false)}>Keep</Action>
           <Action

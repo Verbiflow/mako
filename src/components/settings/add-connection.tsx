@@ -12,23 +12,15 @@ import { accounts, useAccounts } from "@/state/accounts"
 import { desktop } from "@/state/desktop"
 import { modelConnections, useModelConnections } from "@/state/model-connections"
 import {
-  MODEL_CONNECTION_PROVIDERS,
   type ConnectionModel,
   type ModelConnectionCheck,
-  type ModelConnectionKind,
   type ModelConnectionProvider,
 } from "@mako/host/contracts/model-connections"
 import { routeAccepted } from "@mako/host/contracts/model-routes"
 import { localWords } from "@mako/protocol/computer-words"
+import { connectionGroups, connectionSubmit, keepAllStep, keptWords, providerRowStatus } from "@/lib/model-connection-rows"
 
 const inputClass = cn(FIELD, "h-9 w-full")
-
-const GROUPS: Array<{ kind: ModelConnectionKind; title: string; note: string }> = [
-  { kind: "subscription", title: "Subscriptions", note: "Sign in with the plan you already pay for." },
-  { kind: "gateway", title: "Gateways", note: "Paste a key; its models appear under every harness that takes them." },
-  { kind: "local", title: "Local", note: localWords("Models running on this Mac, which your agents reach on localhost.") },
-  { kind: "custom", title: "Custom endpoint", note: "A base URL and a key." },
-]
 
 /** A provider's mark: its brand where Mako has one, the harness's for a subscription, else what it is. */
 export function ConnectionMark({ provider, className = "size-3.5" }: { provider: ModelConnectionProvider | undefined; className?: string }) {
@@ -74,9 +66,7 @@ export function AddConnection({ onClose }: { onClose: () => void }) {
     void modelConnections.detectLocal()
   }, [])
 
-  const term = query.trim().toLowerCase()
-  const shown = MODEL_CONNECTION_PROVIDERS.filter((provider) =>
-    !term || `${provider.name} ${provider.description} ${provider.kind}`.toLowerCase().includes(term))
+  const groups = connectionGroups(query)
 
   const pick = (provider: ModelConnectionProvider, addable: boolean) => {
     if (provider.kind === "subscription" && addable && provider.harness) {
@@ -124,9 +114,7 @@ export function AddConnection({ onClose }: { onClose: () => void }) {
               </label>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-              {GROUPS.map((group) => {
-                const rows = shown.filter((provider) => provider.kind === group.kind)
-                if (!rows.length) return null
+              {groups.map(({ rows, ...group }) => {
                 return (
                   <section key={group.kind} aria-label={group.title} className="pt-2 pb-1">
                     <Eyebrow className="px-2 pb-0.5">{group.title}</Eyebrow>
@@ -137,7 +125,7 @@ export function AddConnection({ onClose }: { onClose: () => void }) {
                   </section>
                 )
               })}
-              {!shown.length ? (
+              {!groups.length ? (
                 <p className="px-2 py-8 text-center text-ui text-faint">
                   Nothing matches. A custom endpoint takes any OpenAI-compatible URL.
                 </p>
@@ -150,25 +138,14 @@ export function AddConnection({ onClose }: { onClose: () => void }) {
   )
 }
 
-function ProviderRow({ provider, onPick }: { provider: ModelConnectionProvider; onPick: (provider: ModelConnectionProvider, addable: boolean) => void }) {
+export function ProviderRow({ provider, onPick }: { provider: ModelConnectionProvider; onPick: (provider: ModelConnectionProvider, addable: boolean) => void }) {
   useHarnessIdentity()
   const subscription = useSubscription(provider)
   const connected = useModelConnections((state) => provider.kind === "gateway" && state.snapshot?.connections.some((connection) => connection.provider === provider.id))
   const local = useModelConnections((state) => state.local?.find((server) => server.provider === provider.id))
   const detecting = useModelConnections((state) => provider.kind === "local" && provider.key === "none" && state.local === undefined)
 
-  const status = provider.kind === "subscription"
-    ? subscription.signedIn
-      ? subscription.signedIn === 1 ? "Signed in" : `${subscription.signedIn} accounts`
-      : undefined
-    : connected
-      ? "Connected"
-      : local
-        ? local.running ? `Running · ${local.models.length} ${local.models.length === 1 ? "model" : "models"}` : "Not running"
-        : undefined
-  const action = provider.kind === "subscription"
-    ? subscription.addable ? (subscription.signedIn ? "Add another" : "Sign in") : undefined
-    : undefined
+  const { status, action } = providerRowStatus(provider, { signedIn: subscription.signedIn, addable: subscription.addable, connected: Boolean(connected), local })
 
   return (
     <button
@@ -210,7 +187,7 @@ function PaneHeader({ provider, title, onBack, onClose, disabled }: { provider: 
 }
 
 /** A subscription its harness signs in to outside Mako: the command, and that Mako picks it up. */
-function SubscriptionDetail({ provider, onBack, onClose }: { provider: ModelConnectionProvider; onBack: () => void; onClose: () => void }) {
+export function SubscriptionDetail({ provider, onBack, onClose }: { provider: ModelConnectionProvider; onBack: () => void; onClose: () => void }) {
   useHarnessIdentity()
   const { info, signedIn } = useSubscription(provider)
   const command = info?.loginCommand
@@ -338,6 +315,8 @@ function ConnectionForm({ provider, onBusy, onBack, onClose }: { provider: Model
     }
   }
 
+  const submit = connectionSubmit({ checking, adding, check, kept: kept.size, needsKey, hasKey, editableUrl, baseUrl })
+
   return (
     <>
       <PaneHeader provider={provider} title={`Connect ${provider.name}`} onBack={onBack} onClose={onClose} disabled={working} />
@@ -433,10 +412,10 @@ function ConnectionForm({ provider, onBusy, onBack, onClose }: { provider: Model
             <Action
               type="submit"
               tone="solid"
-              disabled={working || (check ? kept.size === 0 : (needsKey && !hasKey) || (editableUrl && !baseUrl.trim()))}
+              disabled={submit.disabled}
             >
               {working ? <Spinner /> : null}
-              {checking ? "Checking access…" : adding ? "Adding…" : check ? `Add ${kept.size === 1 ? "1 model" : `${kept.size} models`}` : "Check access"}
+              {submit.label}
             </Action>
           </div>
         </footer>
@@ -464,25 +443,20 @@ function ModelChecklist({ check, kept, filter, onFilter, onKept, disabled }: {
     else next.add(model.id)
     onKept(next)
   }
-  const all = shown.every((model) => kept.has(model.id))
+  const words = keptWords(check, kept, shown.map((model) => model.id), Boolean(term))
   return (
     <section aria-label="Models" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <span role="status" className="text-ui font-medium">
-          {check.models.length ? `Keeps ${kept.size} of ${check.models.length} models` : "No models"}
+          {words.count}
         </span>
-        {shown.length ? (
+        {words.toggle ? (
           <Action
             size="xs"
             disabled={disabled}
-            onClick={() => {
-              const next = new Set(kept)
-              for (const model of shown) if (all) next.delete(model.id)
-              else next.add(model.id)
-              onKept(next)
-            }}
+            onClick={() => onKept(keepAllStep(kept, shown.map((model) => model.id)))}
           >
-            {all ? "Keep none" : "Keep all"}{term ? " shown" : ""}
+            {words.toggle}
           </Action>
         ) : null}
       </div>

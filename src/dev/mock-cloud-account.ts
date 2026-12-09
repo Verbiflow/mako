@@ -3,8 +3,6 @@ import type { PlaceUpdate } from "@mako/host/contracts/place-update"
 import type { DeviceAccessView } from "@mako/host/contracts/device-access"
 import type { DeviceTrustAct, DeviceTrustView } from "@mako/host/contracts/device-trust"
 import type { SyncFailureView, SyncStatus, SyncTier } from "@mako/host/contracts/sync-status"
-import { JOIN_WAIT_MS } from "@mako/host/contracts/account-devices"
-import { advanceFixtureClock } from "./fixture-clock"
 import { mockCloudTurnOn } from "./mock-cloud-turn-on"
 import type { CloudAccount, CloudBrowserSession, CloudDevice, CloudKeptSignIn, CloudPerson, CloudSignInRow, CloudSignInsState, HostEvent } from "@/lib/types"
 import { wakeTrouble, type WakeWaited } from "@mako/protocol/wake"
@@ -37,10 +35,7 @@ export const MOCK_GITHUB_USER_ID = "583231"
  * online; `gpu-rig`, one quiet for three hours without a word (off); `nas`, one whose Mako is too old for this build,
  * which this Mac set up over SSH (so its picker row offers Update nas, a setup again); Studio, a Mac seen five hours
  * ago (with `mac-asleep`, its link saying it went to sleep), or with `stale-mac` one that's on and behind on Mako,
- * which updates itself when asked (`deviceUpdate`); and a terminal that joined and never connected; `devices=one` has this Mac alone.
- * `globalThis.makoMockAccount` drives what the account would: `join()` has a machine join as its stream says it
- * (what Add a machine waits for), and lists it; `lapse()` moves the clock past a join code's life with no machine;
- * `failRemovals(true)` has the cloud refuse to remove a device.
+ * which updates itself when asked (`deviceUpdate`); and a terminal that joined and never connected.
  */
 export function mockCloudAccount(emit: (event: HostEvent) => void) {
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -104,8 +99,6 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     refused: [{ key: "thread:t-old", label: "Scrape the dashboard", why: "revoked", until: Date.now() + 3 * DAY }],
     asks: [
       { id: "ask-1", label: "Docs refresh", from: "cloud", place: "the cloud", needs: "run commands", apex: "Release captain", verified: false, at: Date.now() },
-      // `?device-call`: a cloud Thread below full access, one call; the card shows it as it is, with the agent's reason.
-      ...params.has("device-call") ? [{ id: "ask-2", from: "cloud" as const, label: "Checkout flow", place: "the cloud", needs: "run commands", verified: false, at: Date.now(), call: { action: "exec", what: "npm run seed -- --token=***", cwd: "~/work/shop", reason: "Seed the local database so the checkout test has products." } }] : [],
     ],
     pairings: [{ id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c09", role: "trusted", name: "gpu-rig", answered: true, ready: true, tries: 0, expires: Date.now() + 240_000 }],
   }
@@ -113,12 +106,11 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
   const threadsLink: Partial<CloudDevice> = threadsSaid === "on" || threadsSaid === "off" ? { link: { up: true, at: minutesAgo(2), quiet: false, threads: threadsSaid } } : {}
   // `?wake`: the account's Macs say how they're woken, this Mac and Studio on one wired network, so Studio, asleep, offers
   // Wake, sent from this Mac; gpu-rig sleeps on a network none of the others is on. `wake=fail`: Studio never answers.
-  // `wake=off`: this Mac is set not to wake for network access, and Settings offers turning that on.
   const wakeSaid = params.get("wake")
   const home = "a1b2c3d4e5f60718"
-  const wakeOf = (mac: string, lan: string, wakes: "on" | "off" = "on"): Partial<CloudDevice> => (wakeSaid === null ? {} : { wake: { links: [{ mac, medium: "ethernet", lan }], wakes, setup: true, at: Date.now() } })
-  Object.assign(thisMac, wakeOf("02:00:00:00:00:01", home, wakeSaid === "off" ? "off" : "on"))
-  let others: CloudDevice[] = params.get("devices") === "one" ? [] : [
+  const wakeOf = (mac: string, lan: string): Partial<CloudDevice> => (wakeSaid === null ? {} : { wake: { links: [{ mac, medium: "ethernet", lan }], wakes: "on", setup: true, at: Date.now() } })
+  Object.assign(thisMac, wakeOf("02:00:00:00:00:01", home))
+  let others: CloudDevice[] = [
     // `?threads=on|off`: set up by Mako, it runs cloud Threads (or its person turned that off), on a link that's up.
     machine({ id: MOCK_MACHINES.online, name: "build-box", platform: "Linux x64 · Ubuntu 24.04", lastSeenAt: minutesAgo(2), ...threadsLink }),
     machine({ id: MOCK_MACHINES.quiet, name: "gpu-rig", platform: "Linux x64 · Debian 13", createdAt: minutesAgo(60 * 24 * 21), lastSeenAt: minutesAgo(60 * 3), ...wakeOf("02:00:00:00:00:03", "0f0e0d0c0b0a0908") }),
@@ -216,27 +208,10 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     others = [device, ...others]
     emit({ type: "cloud-account-event", seq: ++seq, at: new Date().toISOString(), mine: false, event: { type: "device-joined", device: { id: device.id, kind: "runtime", name, platform: device.platform, enrolledBy: "device-code", from: { city: "Frankfurt", region: "Hesse", country: "DE" } } } })
   }
-  let removalsFail = false
   const updateAsks = new Map<string, number>()
   const setups = new Map<string, MachineSetup>()
-  let approving: (() => void) | undefined
-  Reflect.set(globalThis, "makoMockAccount", {
-    join,
-    approve: () => approving?.(),
-    lapse: () => advanceFixtureClock(JOIN_WAIT_MS + 60_000),
-    failRemovals: (fail: boolean) => {
-      removalsFail = fail
-    },
-  })
   const sync = mockSyncStatus(params.get("sync"))
-  const turnOn = mockCloudTurnOn(
-    emit,
-    () => account.state.status === "signed-in" && person.entitlements.includes("cloud"),
-    () => {
-      person.entitlements = ["cloud"]
-      if (account.state.status === "signed-in") set({ ...account.state, account: { ...person } })
-    }
-  )
+  const turnOn = mockCloudTurnOn(() => account.state.status === "signed-in" && person.entitlements.includes("cloud"))
   return {
     ...turnOn,
     cloudAccount: async () => account,
@@ -324,7 +299,6 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     },
     cloudDeviceRemove: async (id: string) => {
       await new Promise((resolve) => setTimeout(resolve, 400))
-      if (removalsFail) throw new Error("Mako Cloud couldn't be reached. Try again in a moment.")
       if (id === thisMac.id) return signedOut()
       others = others.filter((device) => device.id !== id)
       return account
@@ -342,7 +316,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     },
     cloudSignOut: async () => signedOut(),
     // Add a machine over SSH: a target with "denied" in it stops at the key; any other installs, shows a code, and
-    // joins when the mock's `approve()` is called (or after a few seconds, unless `hold-approval`), as the person approving it would.
+    // joins after a few seconds, as the person approving it would.
     // SAFETY: each call carries the argument its channel takes (`MachineSetupCall`), as the bridge's own member does.
     machineSetup: ((call: string, arg?: MachineSetupInput | string, name?: string) =>
       call === "setups" ? Promise.resolve([...setups.values()])
@@ -402,14 +376,12 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
     step({ step: "send" }, 600)
     step({ step: "install" }, 1_400)
     step({ step: "approve", code: "BCDF-GHJK", page: "http://127.0.0.1:8787/device?code=BCDF-GHJK", expiresAt: new Date(Date.now() + 600_000).toISOString() }, 2_400)
-    approving = () => {
-      approving = undefined
+    setTimeout(() => {
       const name = input.ssh.replace(/^.*@/, "").replace(/:\d+$/, "")
       step({ step: "start" }, 0)
       setTimeout(() => join(name), 700)
       step({ step: "ready", device: { id: crypto.randomUUID(), name }, already: false, service: "systemd", linger: true, agents: [{ harness: "claude", outcome: "installed" }] }, 900)
-    }
-    if (!params.has("hold-approval")) setTimeout(() => approving?.(), 8_400)
+    }, 8_400)
     return setup
   }
 
@@ -423,45 +395,30 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
 }
 
 /**
- * This Mac's sync in each state Settings shows (`sync=`): catching up (the default), a little more each read, as a
- * first upload goes, the Thread at work and today's first; `synced`; `paused` on a low battery; `failing`, with the
- * cloud's words and correlation IDs, and `failing-one`, its first alone; `unread`, a Session this Mac couldn't read into
- * its records, which reading it again (`syncReadAgain`) heals; `starting`.
+ * This Mac's sync for `?mock` (`sync=`): catching up (the default), a little more each read, as a first upload goes,
+ * the Thread at work and today's first; `failing`, two Sessions not synced with the cloud's words and correlation IDs.
+ * The section's other states are rendered from statuses of their own in `scripts/test-sync-status-lines.tsx`.
  */
 function mockSyncStatus(state: string | null) {
-  let healed = false
-  const status = mockSyncStates(state, () => healed)
-  return { status, readAgain: (): boolean => (healed = state === "unread") }
+  return { status: mockSyncStates(state), readAgain: (): boolean => false }
 }
 
-function mockSyncStates(state: string | null, healed: () => boolean): () => SyncStatus {
+function mockSyncStates(state: string | null): () => SyncStatus {
   const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000
   const tier = (name: SyncTier["tier"], threads: number, sessions: number, readable: number, whole: number, held = sessions): SyncTier => {
     const inCloud = Math.min(readable, whole)
     return { tier: name, threads, sessions, readable, held, whole, inCloud, threadsInCloud: inCloud === sessions ? threads : Math.floor((threads * inCloud) / sessions) }
   }
   const whole = [tier("now", 2, 3, 3, 3), tier("day", 9, 14, 14, 14), tier("week", 31, 58, 58, 58)]
-  if (state === "starting") return () => ({ state: "starting", sessions: 75 })
-  if (state === "synced")
-    return () => ({ state: "synced", sessions: 75, tiers: whole, sending: 0, stale: 0, lastSuccessAt: minutesAgo(0.2), failures: [], backfill: { sessions: 5_012, done: 5_012, startedAt: minutesAgo(40), endedAt: minutesAgo(12) } })
-  if (state === "paused")
-    return () => ({ state: "paused", sessions: 75, tiers: [whole[0]!, whole[1]!, tier("week", 31, 58, 41, 12, 50)], sending: 0, stale: 2, lastSuccessAt: minutesAgo(3), failures: [] })
-  if (state === "unread")
-    return () => healed()
-      ? { state: "synced", sessions: 75, tiers: whole, sending: 0, stale: 0, lastSuccessAt: minutesAgo(0), failures: [] }
-      : {
-        state: "failing", sessions: 75, tiers: [whole[0]!, tier("day", 9, 14, 14, 13, 13), whole[2]!], sending: 0, stale: 0, lastSuccessAt: minutesAgo(6),
-        failures: [{ at: minutesAgo(1), since: minutesAgo(60 * 20), harness: "antigravity", nativeId: "5e6f7a8b-1c2d-4e3f-8a9b-0c1d2e3f4a5b", title: "Trace the nightly import job", kind: "unread", message: "Mako couldn't read this Session into its records: The record root name \"mako-antigravity-key.1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d\" isn't a lowercase name" }],
-      }
-  if (state === "failing" || state === "failing-one")
+  if (state === "failing")
     return () => ({
       state: "failing", sessions: 75, tiers: [whole[0]!, whole[1]!, tier("week", 31, 58, 57, 50)], sending: 1, stale: 0, lastSuccessAt: minutesAgo(6),
       // The longest failing first, as the sync daemon orders them; one more retrying, said only in Diagnostics. The
       // first is named as the host lists it, a Session the rail doesn't show; the second has no title anywhere.
-      failures: ([
+      failures: [
         { at: minutesAgo(5), since: minutesAgo(40), harness: "claude", nativeId: "8d0c3a1e-2f4b-4c6d-9e8f-7a6b5c4d3e2f", title: "Fix the login race in the session store", kind: "refused", message: "The account refused one chunk of this Session (8fd50237a1c4, 40,960 bytes) and took the rest: The pack was refused: The chunk 8fd50237a1c4 isn't the chunk its hash names (PUT /chunks answered 400, correlation 0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d)", correlationId: "0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d" },
         { at: minutesAgo(2), since: minutesAgo(12), harness: "codex", nativeId: "019a2b7c-5d1e-7f20-9a3b-4c5d6e7f8091", kind: "unreachable", message: "The archive's storage couldn't be read; try again (POST /sessions/with-chunks answered 503, 4 tries, correlation 6f1c2d3e-8b9a-4c7d-a1e2-f3b4c5d6e7f8)", correlationId: "6f1c2d3e-8b9a-4c7d-a1e2-f3b4c5d6e7f8" },
-      ] satisfies SyncFailureView[]).slice(0, state === "failing-one" ? 1 : 2),
+      ] satisfies SyncFailureView[],
       retrying: 1,
     })
   let reads = 0

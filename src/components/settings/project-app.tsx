@@ -61,6 +61,11 @@ export function AppPart({ root }: { root: string }) {
   }, [read])
   // A Mako that runs no apps (a browser's) has nothing to show or do here.
   if (!runs) return null
+  return <AppView setup={setup} failure={failure} read={read} />
+}
+
+/** The app part as read: the recipe, the one step that gets it there, or the read's failure; `read` reads it again. */
+export function AppView({ setup, failure, read }: { setup: ProjectAppSetup | null; failure: Mend | null; read: () => void }) {
   return (
     <section id={PROJECT_APP_PART} className="flex scroll-mt-9 flex-col gap-4" data-project-part="App">
       <div className="flex items-center gap-3">

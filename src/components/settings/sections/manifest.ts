@@ -82,3 +82,53 @@ export function sectionKeywords(
     ? [...section.keywords, ...harnesses.flatMap((harness) => [harness.displayName, harness.provider])]
     : section.keywords
 }
+
+/** Whether a section answers a search: its name, one of its words, or one of its rows. Every section answers none. */
+export function sectionMatches(
+  section: SettingsSection,
+  term: string,
+  harnesses: readonly { provider: string; displayName: string }[]
+): boolean {
+  if (!term) return true
+  return (
+    section.title.toLowerCase().includes(term) ||
+    sectionKeywords(section, harnesses).some((keyword) => keyword.toLowerCase().includes(term)) ||
+    matchedRows(section, term).length > 0
+  )
+}
+
+/** Where a search goes as it's typed, and the setting it lights. */
+export interface SearchLanding {
+  readonly section: SettingsSection
+  readonly row?: SettingsRow
+}
+
+/**
+ * Where Settings' search lands as `term` is typed: the open section while it has a setting the words name, or while it
+ * answers at all, else the first section that does; with the first setting there the words name.
+ */
+export function searchLanding(
+  sections: readonly SettingsSection[],
+  activeId: string,
+  term: string,
+  harnesses: readonly { provider: string; displayName: string }[]
+): SearchLanding | undefined {
+  if (!term) return undefined
+  const hits = sections.filter((entry) => sectionMatches(entry, term, harnesses))
+  const section = hits.find((entry) => entry.id === activeId && matchedRows(entry, term).length) ?? hits.find((entry) => entry.id === activeId) ?? hits[0]
+  if (!section) return undefined
+  const row = matchedRows(section, term)[0]
+  return row ? { section, row } : { section }
+}
+
+/**
+ * Where Enter in Settings' search goes, among the sections `shown` for `term`: the first setting found (the open
+ * section's first), or the first section when no setting is.
+ */
+export function enterLanding(shown: readonly SettingsSection[], activeId: string, term: string): SearchLanding | undefined {
+  if (!term) return undefined
+  const section = shown.find((entry) => entry.id === activeId && matchedRows(entry, term).length) ?? shown.find((entry) => matchedRows(entry, term).length) ?? shown[0]
+  if (!section) return undefined
+  const row = matchedRows(section, term)[0]
+  return row ? { section, row } : { section }
+}

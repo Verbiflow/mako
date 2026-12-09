@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from "react"
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronRightIcon, PlusIcon, XIcon } from "lucide-react"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
 import { harnessOrder } from "@mako/host/contracts/harness-defaults"
-import { runOutOf, type FinChoicesReading, type RunOut } from "@mako/host/contracts/fin-tuning"
+import type { FinChoicesReading, RunOut } from "@mako/host/contracts/fin-tuning"
 import { modelOrder, movedEntry, sameEntry, savedModelOrder, withPin, type ModelEntry } from "@mako/host/contracts/model-order"
 import { modelByIdentity, type SettingsPreference } from "@mako/sessions/settings"
-import { RUN_OUT_OPTIONS, RUN_OUT_TITLE, runOutWords } from "@/lib/run-out-words"
+import { accountRunOut, RUN_OUT_OPTIONS, RUN_OUT_TITLE, runOutPreferences, runOutWords } from "@/lib/run-out-words"
 import { cn } from "@/lib/utils"
 import { useAccountList } from "./account-list"
 import { useWebPreferences, type WebPreferences } from "./account-preferences"
@@ -67,7 +67,7 @@ export function ModelsGroup({ call, preferences }: { call?: MacCall; preferences
   // With a Mac on, a harness it read as not signed in waits out of sight; one it hasn't answered for yet shows.
   const shown = yours.filter((entry) => !call || !profiles[entry.harness] || profiles[entry.harness]!.available)
   const away = call ? WEB_HARNESSES.filter((harness) => profiles[harness] && !profiles[harness]!.available) : []
-  const runOut: RunOut = held.has("limits.onRunOut") || held.has("fins.moveOnLimit") ? runOutOf(values["limits.onRunOut"], values["fins.moveOnLimit"]).choice : (reading?.onRunOut ?? "ask")
+  const runOut: RunOut = accountRunOut(values, held, reading)
 
   const save = (next: readonly ModelEntry[]) => {
     const kept = savedModelOrder(next, WEB_HARNESSES)
@@ -82,9 +82,7 @@ export function ModelsGroup({ call, preferences }: { call?: MacCall; preferences
     void preferences.set("models.defaults", Object.keys(next).length ? next : null)
   }
   const setRunOut = (choice: RunOut) => {
-    void preferences.set("limits.onRunOut", choice === "wait" ? "wait" : "ask")
-    // Beside it, the switch builds before the choice read (`runOutOf`): off, so they hold work too.
-    void preferences.set("fins.moveOnLimit", false)
+    for (const [name, value] of runOutPreferences(choice)) void preferences.set(name, value)
   }
   const ready = shown.some((entry) => profiles[entry.harness]?.available)
 

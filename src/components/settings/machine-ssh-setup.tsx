@@ -101,168 +101,7 @@ export function SshSetup({
         </p>
       ) : null}
       {setup && state ? (
-        state.step === "ready" ? (
-          <div
-            data-machine-ssh-ready
-            className="animate-enter flex items-start gap-3"
-          >
-            <span className="flex size-6 shrink-0 items-center justify-center bg-positive/12 text-positive">
-              <CheckIcon className="size-3.5" strokeWidth={2.5} />
-            </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <p className="text-ui font-medium">
-                {state.already
-                  ? `${state.device.name} is up to date`
-                  : `${state.device.name} joined your account`}
-              </p>
-              <p className="text-label leading-relaxed text-pretty text-faint">
-                Its host runs as{" "}
-                {state.service === "systemd" ? "a service" : "a process"}
-                {state.linger
-                  ? " and starts again when the machine restarts"
-                  : " until the machine restarts"}
-                .
-                {state.agents.length
-                  ? ` ${state.agents.map((each) => `${each.harness} ${each.outcome === "failed" ? "didn't install" : "is installed"}`).join(", ")}.`
-                  : ""}
-              </p>
-            </div>
-            <Action tone="solid" onClick={onDone}>
-              Done
-            </Action>
-          </div>
-        ) : (
-          <ol data-machine-ssh-steps className="flex flex-col gap-2 text-ui">
-            {MACHINE_SETUP_STEPS.map(({ step, words }) => {
-              const at =
-                state.step === "failed"
-                  ? state.at
-                  : state.step === "agents"
-                    ? "start"
-                    : state.step
-              const place =
-                ORDER.indexOf(step) -
-                ORDER.indexOf(at === "agents" ? "start" : at)
-              const done =
-                place < 0 || (state.step === "agents" && step === "start")
-              const current = place === 0 && !done
-              return (
-                <li
-                  key={step}
-                  data-machine-ssh-step={step}
-                  data-state={
-                    done
-                      ? "done"
-                      : current
-                        ? state.step === "failed"
-                          ? "stopped"
-                          : "working"
-                        : "later"
-                  }
-                  className="flex flex-col gap-1.5"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "flex size-4 shrink-0 items-center justify-center",
-                        done ? "text-positive" : "text-faint"
-                      )}
-                    >
-                      {done ? (
-                        <CheckIcon className="size-3.5" strokeWidth={2.5} />
-                      ) : current &&
-                        state.step !== "failed" &&
-                        state.step !== "approve" ? (
-                        <Spinner />
-                      ) : (
-                        <span className="size-1.5 bg-current" />
-                      )}
-                    </span>
-                    <span
-                      className={cn(
-                        done
-                          ? "text-muted-foreground"
-                          : current
-                            ? "text-foreground"
-                            : "text-faint"
-                      )}
-                    >
-                      {current &&
-                      state.step !== "failed" &&
-                      state.step !== "approve" ? (
-                        <Shimmer text={words} />
-                      ) : (
-                        words
-                      )}
-                    </span>
-                  </div>
-                  {current && state.step === "approve" ? (
-                    <div
-                      data-machine-ssh-approve
-                      className="ml-6.5 flex flex-col gap-2"
-                    >
-                      <p className="text-label leading-relaxed text-pretty text-faint">
-                        Your browser opened your account's page. Approve the
-                        machine there if it shows this code; it joins once you
-                        do.
-                      </p>
-                      <div className="flex items-center gap-3">
-                        <code className="bg-raised px-3 py-1.5 font-mono text-title tracking-wider text-foreground">
-                          {state.code}
-                        </code>
-                        <Action
-                          tone="ghost"
-                          onClick={() => openUrl(state.page)}
-                        >
-                          Open the page
-                          <ArrowUpRightIcon />
-                        </Action>
-                      </div>
-                    </div>
-                  ) : null}
-                  {current && state.step === "failed" ? (
-                    <div
-                      data-machine-ssh-failed={state.problem}
-                      className="ml-6.5 flex flex-col gap-2"
-                    >
-                      <p
-                        role="alert"
-                        className="text-label leading-relaxed text-pretty text-negative"
-                      >
-                        {state.message}
-                      </p>
-                      {state.fix.kind === "run" ? (
-                        <div className="flex flex-col gap-1.5">
-                          <p className="text-label leading-relaxed text-pretty text-faint">
-                            {state.fix.why} Run it in Terminal, then Try again.
-                          </p>
-                          <div className="flex items-center gap-1 bg-raised">
-                            <pre className="min-w-0 flex-1 px-3 py-2 font-mono text-label wrap-anywhere whitespace-pre-wrap text-foreground">
-                              {state.fix.line}
-                            </pre>
-                            <Action
-                              tone="ghost"
-                              size="xs"
-                              className="m-0.5"
-                              onClick={() =>
-                                copy(
-                                  state.fix.kind === "run" ? state.fix.line : ""
-                                )
-                              }
-                            >
-                              Copy
-                            </Action>
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </li>
-              )
-            })}
-          </ol>
-        )
+        <SetupProgress state={state} openUrl={openUrl} copy={copy} onDone={onDone} />
       ) : (
         <p className="text-label leading-relaxed text-pretty text-faint">
           {localWords("How you'd ssh there from this Mac, with your key. Mako installs its host there as that user, with the agents this Mac has, and the machine joins once you approve its code.")}
@@ -270,4 +109,173 @@ export function SshSetup({
       )}
     </div>
   )
+}
+
+/**
+ * A setup under way, as its host says it: each step done, at work, stopped or later, the code to approve while it
+ * waits for the person, what stopped it with the one line that fixes it, or the machine that joined.
+ */
+export function SetupProgress({ state, openUrl, copy, onDone }: { state: MachineSetup["state"]; openUrl(url: string): void; copy(line: string): void; onDone(): void }) {
+  return state.step === "ready" ? (
+      <div
+        data-machine-ssh-ready
+        className="animate-enter flex items-start gap-3"
+      >
+        <span className="flex size-6 shrink-0 items-center justify-center bg-positive/12 text-positive">
+          <CheckIcon className="size-3.5" strokeWidth={2.5} />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <p className="text-ui font-medium">
+            {state.already
+              ? `${state.device.name} is up to date`
+              : `${state.device.name} joined your account`}
+          </p>
+          <p className="text-label leading-relaxed text-pretty text-faint">
+            Its host runs as{" "}
+            {state.service === "systemd" ? "a service" : "a process"}
+            {state.linger
+              ? " and starts again when the machine restarts"
+              : " until the machine restarts"}
+            .
+            {state.agents.length
+              ? ` ${state.agents.map((each) => `${each.harness} ${each.outcome === "failed" ? "didn't install" : "is installed"}`).join(", ")}.`
+              : ""}
+          </p>
+        </div>
+        <Action tone="solid" onClick={onDone}>
+          Done
+        </Action>
+      </div>
+    ) : (
+      <ol data-machine-ssh-steps className="flex flex-col gap-2 text-ui">
+        {MACHINE_SETUP_STEPS.map(({ step, words }) => {
+          const at =
+            state.step === "failed"
+              ? state.at
+              : state.step === "agents"
+                ? "start"
+                : state.step
+          const place =
+            ORDER.indexOf(step) -
+            ORDER.indexOf(at === "agents" ? "start" : at)
+          const done =
+            place < 0 || (state.step === "agents" && step === "start")
+          const current = place === 0 && !done
+          return (
+            <li
+              key={step}
+              data-machine-ssh-step={step}
+              data-state={
+                done
+                  ? "done"
+                  : current
+                    ? state.step === "failed"
+                      ? "stopped"
+                      : "working"
+                    : "later"
+              }
+              className="flex flex-col gap-1.5"
+            >
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden
+                  className={cn(
+                    "flex size-4 shrink-0 items-center justify-center",
+                    done ? "text-positive" : "text-faint"
+                  )}
+                >
+                  {done ? (
+                    <CheckIcon className="size-3.5" strokeWidth={2.5} />
+                  ) : current &&
+                    state.step !== "failed" &&
+                    state.step !== "approve" ? (
+                    <Spinner />
+                  ) : (
+                    <span className="size-1.5 bg-current" />
+                  )}
+                </span>
+                <span
+                  className={cn(
+                    done
+                      ? "text-muted-foreground"
+                      : current
+                        ? "text-foreground"
+                        : "text-faint"
+                  )}
+                >
+                  {current &&
+                  state.step !== "failed" &&
+                  state.step !== "approve" ? (
+                    <Shimmer text={words} />
+                  ) : (
+                    words
+                  )}
+                </span>
+              </div>
+              {current && state.step === "approve" ? (
+                <div
+                  data-machine-ssh-approve
+                  className="ml-6.5 flex flex-col gap-2"
+                >
+                  <p className="text-label leading-relaxed text-pretty text-faint">
+                    Your browser opened your account's page. Approve the
+                    machine there if it shows this code; it joins once you
+                    do.
+                  </p>
+                  <div className="flex items-center gap-3">
+                    <code className="bg-raised px-3 py-1.5 font-mono text-title tracking-wider text-foreground">
+                      {state.code}
+                    </code>
+                    <Action
+                      tone="ghost"
+                      onClick={() => openUrl(state.page)}
+                    >
+                      Open the page
+                      <ArrowUpRightIcon />
+                    </Action>
+                  </div>
+                </div>
+              ) : null}
+              {current && state.step === "failed" ? (
+                <div
+                  data-machine-ssh-failed={state.problem}
+                  className="ml-6.5 flex flex-col gap-2"
+                >
+                  <p
+                    role="alert"
+                    className="text-label leading-relaxed text-pretty text-negative"
+                  >
+                    {state.message}
+                  </p>
+                  {state.fix.kind === "run" ? (
+                    <div className="flex flex-col gap-1.5">
+                      <p className="text-label leading-relaxed text-pretty text-faint">
+                        {state.fix.why} Run it in Terminal, then Try again.
+                      </p>
+                      <div className="flex items-center gap-1 bg-raised">
+                        <pre className="min-w-0 flex-1 px-3 py-2 font-mono text-label wrap-anywhere whitespace-pre-wrap text-foreground">
+                          {state.fix.line}
+                        </pre>
+                        <Action
+                          tone="ghost"
+                          size="xs"
+                          className="m-0.5"
+                          onClick={() =>
+                            copy(
+                              state.fix.kind === "run" ? state.fix.line : ""
+                            )
+                          }
+                        >
+                          Copy
+                        </Action>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </li>
+          )
+        })}
+      </ol>
+    )
 }

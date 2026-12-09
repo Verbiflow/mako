@@ -227,6 +227,26 @@ const ready = draw({ checkout: reading(), local: { kind: "ready", build: { ...bu
 assert.match(ready, /data-testid="update-transition"[^>]*><span[^>]*>9a7a5c0c<\/span>.*079f9b31.*· 21 changes.*Signature verified/)
 assert.match(ready, /Built in 5 min from origin\/main in a clean copy; your checkout wasn't touched\./)
 
+// A Mac too busy to time the update: never "failed"; Retry measures again rather than building again, and it installs
+// anyway on request. Measuring again rebuilds nothing.
+const level = reading({ head: UPSTREAM, behind: 0, plan: plan("upstream", "level") })
+const busyMac = draw({ checkout: level, local: { kind: "ready", build: { ...build, id: "c41e7d2f9a0b3e65", revision: UPSTREAM }, changes: CHANGES, from: "upstream", took: { ms: 312_000, steps: {} }, performance: { rows: ["merge/merge large (same): +43% beside 9a7a5c0c, between −4% and +71%, 15 rounds, 12 busy"], machine: "other work 12.6 of 14 cores, load average 26.7, memory normal", busy: ["other work kept 12.6 of 14 cores busy"], measuredAt: "2026-10-28T09:01:00.000Z" } } })
+assert.match(busyMac, /data-testid="update-performance"/)
+assert.match(decode(busyMac), /other work kept 12\.6 of 14 cores busy/)
+assert.doesNotMatch(busyMac, /role="alert"/, "a Mac too busy to measure isn't a failed update")
+assert.doesNotMatch(busyMac, /failed/)
+assert.ok(buttons(busyMac).includes("Retry") && buttons(busyMac).includes("Install anyway"), `Retry and Install anyway: ${buttons(busyMac)}`)
+assert.ok(!buttons(busyMac).includes("Build again"), "Retry measures again instead")
+const remeasuring = draw({ checkout: level, local: { kind: "building", phase: "checking", remeasuring: true, revision: UPSTREAM } })
+assert.match(remeasuring, /data-testid="update-title"[^>]*>Measuring performance again</)
+assert.doesNotMatch(remeasuring, /aria-label="Build progress"/, "measuring again rebuilds nothing")
+const slowerFailure = { step: "checking" as const, blame: "code" as const, what: "The performance check found a timing clearly slower than the code before it, measured beside it on this Mac: merge/merge large (same): +61% beside 9a7a5c0c, between +48% and +77%, 7 rounds, 0 busy.", next: "That's the code, not the Mac: a Mac too busy to tell reads as unsure, never slower. Build again once a fix lands." }
+assert.match(decode(draw({ checkout: level, local: { kind: "error", message: `${slowerFailure.what} ${slowerFailure.next}`, failure: slowerFailure } })), /<span[^>]*>The code:<\/span> The performance check found a timing clearly slower than the code before it/)
+const installFailure = { step: "installing" as const, blame: "machine" as const, what: "npm install didn't finish within 10 minutes, so Mako stopped it. Run npm install yourself to see the whole error, then build again.", next: "This is the network or the Mac, not the code. Build again when it's back." }
+const installFailed = decode(draw({ checkout: level, local: { kind: "error", message: `${installFailure.what} ${installFailure.next}`, failure: installFailure, command } }))
+assert.match(installFailed, /npm install didn't finish within 10 minutes/)
+assert.ok(installFailed.includes(`data-testid="update-command">${command}</code>`), "with the command to run by hand")
+
 // A build with uncommitted files says so on the way in, and lists the ones it took, read from the build itself.
 const readyDirty = draw({ local: { kind: "ready", build: { ...build, id: "c41e7d2f9a0b3e65", revision: UPSTREAM, dirty: true, uncommitted: SHARED }, changes: CHANGES } })
 assert.match(readyDirty, /data-testid="update-transition"[^>]*>.*079f9b31<\/span><span[^>]*>with 41 uncommitted changes<\/span>/)

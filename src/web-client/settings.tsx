@@ -10,7 +10,7 @@ import { MAKO_GITHUB_APP, NEW_PERSON_TOKEN_URL, PERSON_TOKEN, PERSON_TOKEN_PERMI
 import type { CommitAuthor } from "@mako/host/contracts/github-authorship"
 import { PullRequestsAsMe } from "@/components/settings/pull-requests-as-me"
 import { expiryWords, useGitHubToken, type GitHubTokens } from "@/state/github-token"
-import { AUTHORSHIP_UNAVAILABLE, AUTHORSHIP_UNREAD, authorshipChoosable, authorshipWords, FALLBACK_WORDS, TOKEN_KEPT_WORDS, useGitHubAuthorship, type GitHubAuthorships } from "@/state/github-authorship"
+import { authorshipChoosable, authorshipLine, fallbackOffered, FALLBACK_WORDS, touchPullRequestsWords, useGitHubAuthorship, type GitHubAuthorships } from "@/state/github-authorship"
 import { webGitHubTokens } from "./github-tokens"
 import { webGitHubCloud } from "./github-cloud"
 import { GitHubForCloud } from "@/components/settings/github-for-cloud"
@@ -196,7 +196,7 @@ export function TouchPullRequests({ tokens, authorships }: { tokens: GitHubToken
       <div className="flex flex-col gap-2.5 px-4 py-3">
         <div>
           <p className="text-ui">Commits and pull requests</p>
-          <p className="text-label text-faint">{as ? authorshipWords(as, hasToken) : authorship.phase.kind === "failed" ? AUTHORSHIP_UNREAD : authorship.phase.kind === "unavailable" ? AUTHORSHIP_UNAVAILABLE : "From cloud Threads"}</p>
+          <p className="text-label text-faint">{authorshipLine(authorship.phase, hasToken) ?? "From cloud Threads"}</p>
         </div>
         {authorshipChoosable(authorship.phase) ? (
           <div role="radiogroup" aria-label="Commits and pull requests" className="grid grid-cols-2 gap-1 bg-raised p-1">
@@ -220,7 +220,7 @@ export function TouchPullRequests({ tokens, authorships }: { tokens: GitHubToken
       {authorship.phase.kind === "failed" ? (
         <button type="button" onClick={authorship.read} className="web-row flex h-12 w-full items-center px-4 text-left text-ui">Try again</button>
       ) : null}
-      {authorship.phase.kind === "ready" && as === "you" && hasToken === false && !asking ? (
+      {fallbackOffered(authorship.phase, hasToken, asking) ? (
         <div className="flex min-h-12 items-center gap-3 px-4 py-2.5">
           <p className="min-w-0 flex-1 text-label text-muted-foreground">{FALLBACK_WORDS}</p>
           <button type="button" className="web-quiet-button h-9 shrink-0 px-3" onClick={() => setAsking(true)}>Add token</button>
@@ -228,7 +228,7 @@ export function TouchPullRequests({ tokens, authorships }: { tokens: GitHubToken
       ) : null}
       <Row
         label="Open pull requests as me"
-        detail={listing ? (as === "mako" ? TOKEN_KEPT_WORDS : "GitHub shows you as the author") : "From cloud Threads"}
+        detail={touchPullRequestsWords(as, Boolean(listing))}
         icon={<GitPullRequestIcon className="size-4" />}
         end={
           <Switch
