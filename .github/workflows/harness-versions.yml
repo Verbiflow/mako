@@ -10,11 +10,28 @@ name: Harness versions
 # spends no usage and its diff shows what the release changed. Its checks
 # say whether Mako still works on it; a red one stays out of Mako's Update.
 #
+# The bump posts its own results on the pull request's head as commit statuses,
+# `harness-bump/drift` (the drift tools and checks) and `harness-bump/macos`
+# (pending until the session flows on macOS report), so a green bump is one
+# whose every check and status passed. harness-bump-land.yml lands each green
+# one by itself and labels each red one `bump-red`; it runs at the end of this
+# workflow too, whose summary then lists each open red bump and what failed.
+# A bump already open whose branch is behind main (another bump landed: they
+# all touch docs/adding-a-harness.md and package-lock.json) is regenerated on
+# main and force-pushed to the same branch, unless someone else pushed to it.
+#
 # Locally, `npx tsx scripts/bump-harness-versions.ts --dry-run` prints what
 # this would bump and changes nothing.
 
 on:
   workflow_dispatch:
+    inputs:
+      proof:
+        # The path to landing, proven without touching main: the bump's every step for this harness at the version it's
+        # at, its pull request based on a scratch branch (harness-bump-proof/<run id>) cut from the dispatched commit.
+        description: A harness to rerun the bump for at its current version, into a scratch base, as a proof (none for the daily bump)
+        type: string
+        default: ""
   schedule:
     - cron: "17 6 * * *"
 
@@ -54,10 +71,23 @@ jobs:
       - run: npm run build:control-runtime
       - name: Read every vendor's newest release
         id: read
+        env:
+          PROOF: ${{ inputs.proof }}
+          RUN: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
         run: |
           npx tsx scripts/bump-harness-versions.ts --dry-run
           npx tsx scripts/bump-harness-versions.ts --json > "$RUNNER_TEMP/readings.json"
-          due=$(node -e 'const rows = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(JSON.stringify(rows.filter((row) => row.bump).map((row) => ({ harness: row.provider, version: row.newest }))))' < "$RUNNER_TEMP/readings.json")
+          # Each bump's branch, the base its pull request lands on and the commit it's made on: main for the daily bump,
+          # and for a proof (`proof`) the dispatched commit and a scratch base cut from it.
+          due=$(node -e '
+            const rows = JSON.parse(require("fs").readFileSync(0, "utf8"))
+            const { PROOF, RUN, SHA } = process.env
+            const due = PROOF
+              ? rows.filter((row) => row.provider === PROOF).map((row) => ({ harness: row.provider, version: row.current, branch: `harness-versions/${row.provider}-${row.current}-proof-${RUN}`, base: `harness-bump-proof/${RUN}`, at: SHA, again: true }))
+              : rows.filter((row) => row.bump).map((row) => ({ harness: row.provider, version: row.newest, branch: `harness-versions/${row.provider}-${row.newest}`, base: "main", at: "main", again: false }))
+            if (PROOF && !due.length) throw new Error(`${PROOF} declares no versions`)
+            process.stdout.write(JSON.stringify(due))' < "$RUNNER_TEMP/readings.json")
           echo "due=$due" >> "$GITHUB_OUTPUT"
           # A pinned tested build its vendor withdrew is due for a bump like a newer release; one with nothing newer to
           # move to fails the run below, since every install of it fails and no pull request will say so.
@@ -84,16 +114,19 @@ jobs:
     # at the version the bump declares, as a new machine would.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # Reading only: the bot's own token pushes and opens the pull request.
+    # Reading, and the bump's own statuses: the bot's own token pushes and opens the pull request.
     permissions:
       contents: read
       pull-requests: read
+      statuses: write
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.find.outputs.due) }}
     env:
-      BRANCH: harness-versions/${{ matrix.harness }}-${{ matrix.version }}
+      BRANCH: ${{ matrix.branch }}
+      BASE: ${{ matrix.base }}
+      TITLE: Move ${{ matrix.harness }} to ${{ matrix.version }}${{ matrix.again && ' (proof, lands on a scratch base)' || '' }}
     steps:
       # The pull request is the bot's (Mako by Verbiflow): one the workflow's own token opened would run no checks,
       # and its checks are the news. People open theirs as themselves; only automations use the bot.
@@ -107,87 +140,146 @@ jobs:
           permission-pull-requests: write
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          ref: ${{ matrix.at }}
           token: ${{ steps.bot.outputs.token }}
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Skip a release that already has its pull request
+      # None yet: open one. One closed or merged: that release is done. One open whose branch is behind main (another
+      # bump landed, and they conflict on the files every bump regenerates): regenerate it on main, unless someone
+      # pushed to it, whose work a regenerated branch would throw away.
+      - name: Find the release's pull request
         id: open
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BOT: ${{ steps.bot.outputs.app-slug }}[bot]
         run: |
-          if [ -n "$(gh pr list --head "$BRANCH" --state all --json number --jq '.[0].number')" ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
+          pulls=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$BRANCH&per_page=100")
+          open=$(jq -r '[.[] | select(.state == "open")][0] // empty | .number' <<< "$pulls")
+          if [ "$(jq length <<< "$pulls")" = 0 ]; then
+            echo "act=open" >> "$GITHUB_OUTPUT"
+          elif [ -z "$open" ]; then
+            echo "::notice::$BRANCH's pull request is closed or merged: that release is done"
+            echo "act=skip" >> "$GITHUB_OUTPUT"
+          else
+            head=$(jq -r "[.[] | select(.number == $open)][0].head.sha" <<< "$pulls")
+            compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$head")
+            others=$(jq --arg bot "$BOT" '[.commits[] | select(.author.login != $bot)] | length' <<< "$compare")
+            behind=$(jq .behind_by <<< "$compare")
+            if [ "$others" != 0 ]; then
+              echo "::notice::#$open has commits that aren't the bot's: left as it is"
+              echo "act=skip" >> "$GITHUB_OUTPUT"
+            elif [ "$behind" != 0 ]; then
+              echo "::notice::#$open is $behind commits behind $BASE: regenerating it there"
+              { echo "act=refresh"; echo "number=$open"; echo "head=$head"; } >> "$GITHUB_OUTPUT"
+            else
+              echo "act=skip" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - uses: ./.github/actions/install-dependencies
-        if: steps.open.outputs.exists != 'true'
+        if: steps.open.outputs.act != 'skip'
         with:
           electron: "false"
       - run: npm run build:control-runtime
-        if: steps.open.outputs.exists != 'true'
+        if: steps.open.outputs.act != 'skip'
       # Without it each Codex pair recorded its sandbox failing every shell call, not Codex at work. `checks.yml`'s
       # codex-sandbox job runs the same setup with Codex at tested on every pull request.
       - name: Let Codex's sandbox run as on a Linux workstation
-        if: steps.open.outputs.exists != 'true' && matrix.harness == 'codex'
+        if: steps.open.outputs.act != 'skip' && matrix.harness == 'codex'
         uses: ./.github/actions/codex-sandbox
       - name: Move tested and rerun the drift tools
         id: bump
-        if: steps.open.outputs.exists != 'true'
-        # A failing step is the pull request's news, not the job's end.
+        if: steps.open.outputs.act != 'skip'
+        # A failing step is the pull request's news (its `harness-bump/drift` status), not the job's end.
         continue-on-error: true
-        run: npx tsx scripts/bump-harness-versions.ts "${{ matrix.harness }}" --write --summary "$RUNNER_TEMP/summary.md"
-      - name: Open the pull request
-        if: steps.open.outputs.exists != 'true'
+        run: npx tsx scripts/bump-harness-versions.ts "${{ matrix.harness }}" --write ${{ matrix.again && '--again' || '' }} --summary "$RUNNER_TEMP/summary.md"
+      - name: Push and open the pull request, or update it
+        id: push
+        if: steps.open.outputs.act != 'skip'
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
           OUTCOME: ${{ steps.bump.outcome }}
           BOT: ${{ steps.bot.outputs.app-slug }}
+          ACT: ${{ steps.open.outputs.act }}
+          NUMBER: ${{ steps.open.outputs.number }}
+          HEAD: ${{ steps.open.outputs.head }}
+          AGAIN: ${{ matrix.again }}
         run: |
           git config user.name "$BOT[bot]"
           git config user.email "$(gh api "/users/$BOT%5Bbot%5D" --jq .id)+$BOT[bot]@users.noreply.github.com"
-          git switch -c "$BRANCH"
+          base=$(git rev-parse HEAD)
+          git switch -C "$BRANCH"
           # vendor/harness-builds/sources.json holds a kept harness's pinned archives (Devin's), which move with tested.
           git add -A packages scripts docs/adding-a-harness.md docs/harness-concepts.md package.json package-lock.json vendor/harness-builds/sources.json
-          git commit -m "Move ${{ matrix.harness }} to ${{ matrix.version }}"
-          # The branch is this job's alone. One left by a run that couldn't open its
-          # pull request (none exists, or the step above would have skipped) is replaced.
-          git push --force origin "$BRANCH"
-          title="Move ${{ matrix.harness }} to ${{ matrix.version }}"
+          # A proof moves no version, and on a day the harness was already checked changes nothing at all.
+          git commit ${{ matrix.again && '--allow-empty' || '' }} -m "$TITLE"
+          title="$TITLE"
           if [ "$OUTCOME" != "success" ]; then title="$title (drift found)"; fi
-          gh pr create --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/summary.md"
+          if [ "$ACT" = refresh ]; then
+            # Only over the head read above: a push since then is someone's, and stays.
+            git push --force-with-lease="refs/heads/$BRANCH:$HEAD" origin "HEAD:refs/heads/$BRANCH"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" -f title="$title" -F body=@"$RUNNER_TEMP/summary.md" --jq .html_url
+          else
+            if [ "$AGAIN" = true ]; then gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BASE" -f sha="$base" --jq .ref; fi
+            # The branch is this job's alone. One left by a run that couldn't open its
+            # pull request (none exists, or the step above would have skipped) is replaced.
+            git push --force origin "$BRANCH"
+            gh api "repos/$GITHUB_REPOSITORY/pulls" -f head="$BRANCH" -f base="$BASE" -f title="$title" -F body=@"$RUNNER_TEMP/summary.md" --jq .html_url
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      # The bump's own results, as checks on its head: what harness-bump-land.yml weighs with every other check there.
+      - name: Post the bump's checks
+        if: steps.push.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ steps.push.outputs.sha }}
+          OUTCOME: ${{ steps.bump.outcome }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$OUTCOME" = success ]; then state=success; said="The drift tools and checks passed"; else state=failure; said="The drift tools or checks failed: the pull request's table says which"; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context=harness-bump/drift -f description="$said" -f target_url="$RUN" --jq .state
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=pending -f context=harness-bump/macos -f description="The session flows on macOS run next" -f target_url="$RUN" --jq .state
 
   macos:
     needs: [find, bump]
-    if: needs.find.outputs.due != '[]'
-    # The same release's session flows on macOS, reported on its pull request.
+    # Each leg weighs its own pull request: one harness's bump failing outright mustn't leave the others' pending.
+    if: always() && needs.find.result == 'success' && needs.find.outputs.due != '[]'
+    # The same release's session flows on macOS, reported on its pull request and as its `harness-bump/macos` status.
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
       contents: read
       pull-requests: write
+      statuses: write
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.find.outputs.due) }}
     env:
-      BRANCH: harness-versions/${{ matrix.harness }}-${{ matrix.version }}
+      BRANCH: ${{ matrix.branch }}
     steps:
-      - name: Skip a pull request macOS already reported on
-        id: reported
+      # The head the bump left waiting on macOS (its `harness-bump/macos` pending): a head already reported on, or one
+      # someone pushed, has nothing to run here.
+      - name: Find the head waiting on macOS
+        id: head
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ "$(gh pr view "$BRANCH" --repo "$GITHUB_REPOSITORY" --json comments --jq '[.comments[].body | startswith("Session flows on macOS")] | any' 2>/dev/null)" = true ]; then
-            echo "done=true" >> "$GITHUB_OUTPUT"
+          pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq '.[0] // empty')
+          [ -n "$pull" ] || exit 0
+          sha=$(jq -r .head.sha <<< "$pull")
+          state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/status" --jq '[.statuses[] | select(.context == "harness-bump/macos")][0].state // empty')
+          if [ "$state" = pending ]; then
+            { echo "run=true"; echo "sha=$sha"; echo "number=$(jq -r .number <<< "$pull")"; } >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        if: steps.reported.outputs.done != 'true'
+        if: steps.head.outputs.run == 'true'
         with:
-          ref: ${{ env.BRANCH }}
+          ref: ${{ steps.head.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        if: steps.reported.outputs.done != 'true'
+        if: steps.head.outputs.run == 'true'
         with:
           node-version: 24
           package-manager-cache: false
@@ -195,26 +287,28 @@ jobs:
       # targets the old version, types its protocol changed): that's said on the pull request like a failed flow.
       - name: Install
         id: install
-        if: steps.reported.outputs.done != 'true'
+        if: steps.head.outputs.run == 'true'
         continue-on-error: true
         uses: ./.github/actions/install-dependencies
       - name: Build
         id: build
-        if: steps.reported.outputs.done != 'true' && steps.install.outcome == 'success'
+        if: steps.head.outputs.run == 'true' && steps.install.outcome == 'success'
         continue-on-error: true
         run: npm run build:control-runtime
       - name: Install tested and run the session flows
         id: flows
-        if: steps.reported.outputs.done != 'true' && steps.build.outcome == 'success'
+        if: steps.head.outputs.run == 'true' && steps.build.outcome == 'success'
         continue-on-error: true
         run: npx tsx scripts/bump-harness-versions.ts "${{ matrix.harness }}" --verify --summary "$RUNNER_TEMP/macos.md"
       - name: Report on the pull request
-        if: steps.reported.outputs.done != 'true'
+        if: always() && steps.head.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INSTALL: ${{ steps.install.outcome }}
           BUILD: ${{ steps.build.outcome }}
           OUTCOME: ${{ steps.flows.outcome }}
+          SHA: ${{ steps.head.outputs.sha }}
+          NUMBER: ${{ steps.head.outputs.number }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ "$INSTALL" != "success" ]; then outcome="not run: npm ci failed on this branch"
@@ -222,4 +316,21 @@ jobs:
           else outcome="$OUTCOME"; fi
           # No summary when the flows didn't run: the step runs under `bash -e`, so its absence mustn't end it.
           { echo "Session flows on macOS: $outcome"; echo; cat "$RUNNER_TEMP/macos.md" 2>/dev/null || true; echo; echo "[The run]($RUN)"; } > "$RUNNER_TEMP/comment.md"
-          gh pr comment "$BRANCH" --body-file "$RUNNER_TEMP/comment.md"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" -F body=@"$RUNNER_TEMP/comment.md" --jq .html_url
+          if [ "$outcome" = success ]; then state=success; else state=failure; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context=harness-bump/macos -f description="Session flows on macOS: ${outcome:0:100}" -f target_url="$RUN" --jq .state
+
+  # Lands each green bump and labels each red one (harness-bump-land.yml), its summary on this run's page listing every
+  # open bump and what failed on each red one: the daily word on bumps that need someone.
+  land:
+    needs: [find, bump, macos]
+    if: always() && needs.find.result == 'success'
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      issues: write
+      pull-requests: write
+      actions: write
+    uses: ./.github/workflows/harness-bump-land.yml
+    secrets: inherit

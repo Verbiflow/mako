@@ -1,0 +1,102 @@
+import assert from "node:assert/strict"
+import { decide, isBump, plan, redMarker, RED_LABEL, requiredFor, summaryRow } from "./harness-bump-land.mjs"
+
+/** The lander's decisions on planted pull requests and checks: what lands, what stays red, what waits. */
+
+const BOT = "mako-by-verbiflow[bot]"
+const REQUIRED = ["harness-bump/drift", "harness-bump/macos", "pr-gate"]
+const repo = { full_name: "Verbiflow/mako" }
+const pull = (overrides = {}) => ({
+  number: 7, title: "Move codex to 0.175.0", html_url: "https://github.com/Verbiflow/mako/pull/7", state: "open", draft: false,
+  user: { login: BOT, type: "Bot" }, head: { ref: "harness-versions/codex-0.175.0", sha: "a".repeat(40), repo }, base: { ref: "main", repo },
+  labels: [], ...overrides,
+})
+let id = 0
+const run = (name, conclusion, status = "completed", suite = 1) => ({ id: ++id, name, status, conclusion, check_suite: { id: suite }, details_url: `https://example.com/${name}` })
+const status = (context, state) => ({ context, state, description: `${context} ${state}`, target_url: `https://example.com/${context}` })
+const green = () => ({
+  checkRuns: [run("pr-gate", "success"), run("gate (1)", "success"), run("suites", "skipped"), run("CodeQL", "neutral", "completed", 2)],
+  statuses: [status("harness-bump/drift", "success"), status("harness-bump/macos", "success")],
+  required: REQUIRED, mergeable: true,
+})
+
+// Which pull requests are the bot's bumps.
+assert.ok(isBump(pull(), BOT))
+assert.ok(isBump(pull({ base: { ref: "harness-bump-proof/123", repo } }), BOT), "a proof run's scratch base")
+assert.ok(!isBump(pull({ user: { login: "someone", type: "User" } }), BOT), "a person's pull request on a bump-like branch")
+assert.ok(!isBump(pull({ user: { login: BOT, type: "User" } }), BOT), "a user named like the bot")
+assert.ok(!isBump(pull({ head: { ref: "fix/codex", sha: "b", repo } }), BOT), "the bot's other pull requests")
+assert.ok(!isBump(pull({ base: { ref: "release", repo } }), BOT), "a base other than main or a proof base")
+assert.ok(!isBump(pull({ head: { ref: "harness-versions/codex-1", sha: "c", repo: { full_name: "fork/mako" } } }), BOT), "a fork's branch")
+assert.ok(!isBump(pull({ draft: true }), BOT))
+console.log("PASS: only the bot's own open harness-versions/* pull requests on main (or a proof base) are bumps")
+
+// Green: every check and status passed, skipped or neutral, each required one there, and it merges.
+const merge = decide(green())
+assert.equal(merge.verdict, "merge")
+assert.deepEqual(plan(pull(), merge, { labels: [], comments: [] }), [{ kind: "merge", sha: "a".repeat(40), title: "Move codex to 0.175.0 (#7)" }])
+assert.deepEqual(plan(pull(), merge, { labels: [RED_LABEL], comments: [] }).map((action) => action.kind), ["unlabel", "merge"], "a fixed bump drops its red label and lands")
+console.log("PASS: a green bump squash-merges, pinned to its head and titled as the bump")
+
+// Red: one failure anywhere is enough, whatever else is pending; never merged.
+for (const [what, input] of [
+  ["a failed check run", { ...green(), checkRuns: [...green().checkRuns, run("gate (24)", "failure")] }],
+  ["a failed drift status", { ...green(), statuses: [status("harness-bump/drift", "failure"), status("harness-bump/macos", "pending")] }],
+  ["an errored status", { ...green(), statuses: [status("harness-bump/drift", "success"), status("harness-bump/macos", "error")] }],
+  ["a cancelled check run", { ...green(), checkRuns: [...green().checkRuns, run("mac-host (1)", "cancelled")] }],
+  ["a timed-out check run, with others still running", { ...green(), checkRuns: [run("gate (2)", "timed_out"), run("pr-gate", null, "in_progress")] }],
+  ["a red one that doesn't even merge", { ...green(), mergeable: false, checkRuns: [run("pr-gate", "failure")] }],
+]) {
+  const decision = decide(input)
+  assert.equal(decision.verdict, "red", what)
+  const actions = plan(pull(), decision, { labels: [], comments: [] })
+  assert.deepEqual(actions.map((action) => action.kind), ["label", "comment"], what)
+  assert.ok(actions[1].body.startsWith(redMarker("a".repeat(40))))
+  for (const result of decision.failed) assert.ok(actions[1].body.includes(result.name), `${what}: the comment names ${result.name}`)
+}
+console.log("PASS: any failed, cancelled, timed-out or errored result makes a bump red: labelled and commented, never merged")
+
+// Once per head: a red head already labelled and commented on gets nothing more; a new red head gets its own comment.
+const red = decide({ ...green(), checkRuns: [run("gate (24)", "failure")] })
+const said = plan(pull(), red, { labels: [], comments: [] })[1].body
+assert.deepEqual(plan(pull(), red, { labels: [RED_LABEL], comments: ["Session flows on macOS: success", said] }), [])
+assert.deepEqual(plan(pull({ head: { ref: "harness-versions/codex-0.175.0", sha: "b".repeat(40), repo } }), red, { labels: [RED_LABEL], comments: [said] }).map((action) => action.kind), ["comment"])
+console.log("PASS: a red head is commented on once; a new red head once more")
+
+// Waiting: anything pending, a required result not yet posted, or GitHub not yet sure it merges.
+for (const [what, input] of [
+  ["macOS still running", { ...green(), statuses: [status("harness-bump/drift", "success"), status("harness-bump/macos", "pending")] }],
+  ["a check run queued", { ...green(), checkRuns: [...green().checkRuns, run("gate (3)", null, "queued")] }],
+  ["the bump's own statuses not yet posted (a bump opened before the lander, or a person's pull request)", { ...green(), statuses: [] }],
+  ["no checks at all yet", { checkRuns: [], statuses: [], required: REQUIRED, mergeable: true }],
+  ["mergeability unknown", { ...green(), mergeable: null }],
+]) {
+  const decision = decide(input)
+  assert.equal(decision.verdict, "wait", what)
+  assert.deepEqual(plan(pull(), decision, { labels: [], comments: [] }), [], what)
+}
+assert.deepEqual(decide({ ...green(), statuses: [] }).missing, ["harness-bump/drift", "harness-bump/macos"])
+console.log("PASS: a bump with anything pending, a required result missing or unknown mergeability waits")
+
+// A person's fix pushed to a bump: their head carries no bump statuses, and its own checks decide.
+assert.deepEqual(requiredFor(REQUIRED, BOT, BOT), REQUIRED)
+assert.deepEqual(requiredFor(REQUIRED, "someone", BOT), ["pr-gate"])
+assert.deepEqual(requiredFor(REQUIRED, undefined, BOT), ["pr-gate"])
+assert.equal(decide({ ...green(), statuses: [], required: requiredFor(REQUIRED, "someone", BOT) }).verdict, "merge")
+assert.equal(decide({ ...green(), statuses: [], checkRuns: [run("gate (1)", "success")], required: requiredFor(REQUIRED, "someone", BOT) }).verdict, "wait", "still waits for the gate")
+console.log("PASS: a person's fix on a bump lands once its own checks pass, without the bump's statuses")
+
+// A rerun replaces the failure it reran: only the newest run of a name in its suite counts.
+const rerun = decide({ ...green(), checkRuns: [run("gate (5)", "failure"), run("gate (5)", "success"), ...green().checkRuns] })
+assert.equal(rerun.verdict, "merge")
+console.log("PASS: a check run rerun green counts as green")
+
+// A conflicting green bump isn't merged; it waits for the bump run to regenerate it on main.
+const conflict = decide({ ...green(), mergeable: false })
+assert.equal(conflict.verdict, "conflict")
+assert.deepEqual(plan(pull(), conflict, { labels: [], comments: [] }), [])
+console.log("PASS: a green bump that conflicts with main isn't merged")
+
+assert.match(summaryRow(pull(), red), /\| \[#7\]\(.+\) \| Move codex to 0\.175\.0 \| red \| failed: gate \(24\) \(failure\) \|/)
+assert.match(summaryRow(pull(), decide({ ...green(), statuses: [] })), /not yet reported: harness-bump\/drift, harness-bump\/macos/)
+console.log("PASS: the summary names each red bump's failures and what a waiting one waits on")
