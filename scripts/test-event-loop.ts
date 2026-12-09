@@ -35,13 +35,20 @@ async function timersScheduledBy(run: () => Promise<void>): Promise<number> {
   const done = loop.begin("mako:threads")
   assert.equal(loop.snapshot().watching, true, "Work begun is watched")
   hold(120)
-  await sleep(30)
+  // The watch checks again 10 ms after its late check, while the work is open. Waiting for that check, not a fixed 30
+  // ms: a runner that ran this process 30 ms after the hold fired the late check and the sleep in one pass of the
+  // timers, and the work ended before the watch could check again (gate on Linux, 2026-12-05 to 12-08: four main runs).
+  const again = performance.now() + 5_000
+  while (loop.snapshot().delayMs.checks < 2) {
+    assert.ok(performance.now() < again, `The watch checks again after a hold while work is open (${loop.snapshot().delayMs.checks} checks)`)
+    await sleep(5)
+  }
   done()
   const held = loop.snapshot()
   assert.equal(held.holds.count, 1, "A check that ran 100 ms late is one hold")
   assert.ok(held.holds.longest && held.holds.longest.ms >= 100, `The hold measures how long the loop was held (${held.holds.longest?.ms} ms)`)
   assert.match(held.holds.longest?.during[0] ?? "", /^mako:threads \(\d+ ms\)$/, "It names the work that was running")
-  assert.ok(held.delayMs.max >= 100 && held.delayMs.checks >= 2)
+  assert.ok(held.delayMs.max >= 100, `How late each check ran keeps the hold (${held.delayMs.max} ms)`)
 
   await sleep(40)
   assert.equal(loop.snapshot().watching, false, "With no work open the watch stops at its next check")
