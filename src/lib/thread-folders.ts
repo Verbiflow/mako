@@ -345,6 +345,57 @@ export function settledFolderRanks(ranks: FolderRanks, kept: FolderRanks): Folde
   return next ?? ranks
 }
 
+/** A folder just revealed (`revealFolder`): the folder's key, the tab its new Thread opened in, and when. */
+export interface FolderReveal {
+  key: string
+  tab: string | null
+  at: number
+}
+
+/**
+ * The folder whose new Thread is unsent and on screen: the reveal's, while its tab is the open one, no saved or live
+ * Thread is shown over it, and nothing has been sent. Null once it's sent or the person looks elsewhere.
+ */
+export function unsentFolder(
+  reveal: FolderReveal | null,
+  screen: { tab: string | null; viewingThread: boolean; liveOpen: boolean; unsent: boolean }
+): string | null {
+  return reveal && reveal.tab === screen.tab && !screen.viewingThread && !screen.liveOpen && screen.unsent ? reveal.key : null
+}
+
+/**
+ * The ranks the rail draws: what landed, never below what it kept (`settledFolderRanks`), with the folder of an unsent
+ * Thread (`unsentFolder`) ranked as worked on when it was revealed. Only what landed is ever saved, so a Thread never
+ * sent moves nothing for the next window.
+ */
+export function drawnFolderRanks(worked: FolderRanks, kept: FolderRanks, unsent: { key: string; at: number } | null): FolderRanks {
+  const settled = settledFolderRanks(worked, kept)
+  return unsent ? settledFolderRanks(settled, { [unsent.key]: new Date(unsent.at).toISOString() }) : settled
+}
+
+/**
+ * Whether a folder draws closed. The stored flag means "the person flipped this one from its default" (a cold folder
+ * starts closed, a warm one open); a reveal opens it for this view alone, whatever that choice.
+ */
+export function folderClosed(cold: boolean, collapsed: boolean, revealed: boolean): boolean {
+  return revealed ? false : collapsed ? !cold : cold
+}
+
+/** What a press on a folder's header does, as `folderPress` says it. */
+export interface FolderPress {
+  release: boolean
+  toggle: boolean
+}
+
+/**
+ * What a press on a folder's header does: a revealed folder hands the reveal back (`release`), and the person's stored
+ * choice flips (`toggle`) unless it already says closed, which is what folding a revealed folder leaves it.
+ */
+export function folderPress(cold: boolean, collapsed: boolean, revealed: boolean): FolderPress {
+  const chosenClosed = folderClosed(cold, collapsed, false)
+  return { release: revealed, toggle: !revealed || !chosenClosed }
+}
+
 /**
  * Ranks while the pointer holds the rail: a folder it was showing keeps the place it had when the pointer came in,
  * and one that wasn't there (a folder just added, a Thread just started somewhere new) takes its own, so it lands in

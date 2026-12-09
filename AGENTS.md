@@ -1917,7 +1917,7 @@ handle, a Session tab's tooltip, and the `@` menu, where a typed handle finds it
 mention writes; a row never draws it. An agent reads it beside each title in `scope: apexes`, at as many characters
 as name the Thread alone here, and writes it as `apex:<handle>`, in `context` and as `scope: threads`' query;
 `mako thread … --conversation` takes it too. `test-thread-handles.ts` (in `test:orch-comms`) holds the rule and the
-resolver, and `test-rail-calm-ui.mjs` the tip and the menu.
+resolver, and `test-rail-calm.ts` the window's handle, the tip's line for it and a typed handle finding its Thread.
 
 The person's message in an Apex's conversation goes to the Apex, which
 passes it on (`agents_send`, drawn as a routing line). Nothing goes where
@@ -2425,7 +2425,7 @@ a ready update, checks on a release build and otherwise opens Updates
 (`store-format-line.tsx`). `packages/sessions/test/store-formats.mjs`,
 `scripts/test-store-formats.ts` and `test-store-formats-hosts.ts` (a
 newer build in a process of its own migrating both stores under a running
-host) cover it, `test-store-formats-ui.mjs` the lines, and `npm run
+host) cover it, `test-store-format-words.ts` the lines and Update's steps, and `npm run
 bench:store-formats` measures the check: about 13 µs on an open
 connection, against 300 µs to open the Thread store.
 
@@ -2481,8 +2481,8 @@ asks the same rule (`mako:thread-restore-plan`, `restorePlan` in
 `kept-resume.ts`) and shows the offer above itself
 (`restore-version-notice.tsx`); Update runs the runtime's update and the
 plan turns native once the reading lands. `scripts/test-restore-versions.ts`
-covers the readings, the gate and the words, `test-versions-ui.mjs` the
-offer, and `scripts/prove-restore-versions.ts` installs an older and a
+covers the readings, the gate and the words, `test-kept-session-words.ts` the
+offer above the composer (`restoreNoticeView`), and `scripts/prove-restore-versions.ts` installs an older and a
 newer Codex, OpenCode, Grok and Claude Code into scratch npm prefixes:
 the newer writes a session, the older refuses it and offers the update,
 and after the update the session resumes natively. A proof installs only
@@ -3571,7 +3571,8 @@ Four rules hold this together, and each has a specific failure it prevents:
   room isn't kept past the transcript being shown. Under a finger the end
   waits for it to lift, and a `scrollend` there (the browser sends one for the
   page's own writes too) doesn't end the gesture;
-  `test-phone-scroll-ui.mjs` holds both by touch and by wheel. A Thread
+  `test-follow-ui.mjs` holds the follow on the desk, in a laptop's browser and on a phone, and
+  `npm run mobile-behavior` measures the phone's scrolling in WebKit and the iOS simulator. A Thread
   opened paints its newest turn at the end and nothing moves it after: its
   entrance (`animate-thread`) only fades, since a 4 px rise read as the
   transcript settling late, and a windowed one opened again places its rows
@@ -3789,8 +3790,9 @@ it stacks over Settings, a dialog or a menu as one more layer: the layer
 beneath keeps its state and gets focus back on close. While it's open every
 key is its own: a window capture listener added as its module loads, before
 any component's, stops each key (`stopImmediatePropagation`) so nothing
-underneath hears it; a chord another command owns closes it and runs.
-`npm run test:palette-ui` opens it from every screen.
+underneath hears it; a chord another command owns closes it and runs. What
+each key and chord does is `palette-steps.ts`, which `npm run
+test:palette-rank` holds with the ranking.
 
 The palette is the window's one search, over rows its sources make
 (`palette-sources.ts`): every Thread and Fin in the catalog (one row a
@@ -5355,7 +5357,7 @@ Line comments on a diff go both ways and are the host's (`git/diff-comments.ts`,
 
 Changes steps through a conversation turn by turn. The turns are those that changed files in the open repository, numbered oldest first among themselves, so the scope menu, the turn's bar ("Turn 3 of 7" between Earlier and Later) and the phone's review (`web-client/review.tsx`) number a turn alike. `[` and `]` in the Review stream step, and the stream keeps the keys across the step; ⌥[ and ⌥] (`changes.earlier-turn`, `changes.later-turn`, Settings › Shortcuts) step from anywhere in the window but a field, where Option-[ types a quotation mark. From another scope, Earlier opens the last turn. The stream offers its steps through `offerTurnSteps` in `src/state/review-scope.ts` while it shows; the commands do nothing without one. The view menu's Test files folds test files (`src/lib/test-files.ts`, `isTestFile`: a test's name in its language's convention, or a folder kept for tests) out of the Files list and the Review stream alike, remembered as the `foldTestFiles` preference; one quiet line where they were counts them ("2 test files folded") with Show, and the headers still count every file. `scripts/test-test-files.ts` holds the rule; `scripts/test-review-turns.ts` holds the numbering, the steps stopping at either end and the folding over a seven-turn conversation (`src/state/review-turns.ts`, which the stream numbers and steps with).
 
-In a laptop's browser the web app is the desktop app, drawn by the desktop's own pieces (`src/web-client/desk.tsx`): the title strip (`TitleStrip`, without the traffic lights), the rail (`AgentThreads`), the Session tabs (`SessionTabList` in `WorkbenchStrip`), the transcript, the composer and the palette. The rail lists the account's Sessions as a Mac's window lists another device's (`listedSummary`, `desk-listing.ts`), so a Thread's Sessions fold into one row and file under their project; what it and the tabs open goes to the Session's address (`state/window-routes.ts`), and a window that routes offers its own Thread menu and nothing that needs a host of its own. What a Mac's rail shows of a row besides its state travels on the account's list from link version 12 (`ListedRail`: the project it's filed under and what that project has checked out, its Thread worktree's branch, the agents it ran in before, the background work its ended turn waits on), read by the Mac from what it holds (`ownedSessions`, `CheckoutHeadService.known`), and a window draws it with the same components as its own rows: the branch beside the project, the earlier agent's mark, the hourglass. Projects are in the same order on both: by when the person last sent a message there, from any device, as each Session's owner says it (`promptedAt`, link version 14). `?mock&app=busy` and `scripts/web-desk.html` draw the same busy Thread on both for side-by-side checks; `node scripts/test-web-desk-ui.mjs` holds the desk to the window's width and the rail to the desktop's.
+In a laptop's browser the web app is the desktop app, drawn by the desktop's own pieces (`src/web-client/desk.tsx`): the title strip (`TitleStrip`, without the traffic lights), the rail (`AgentThreads`), the Session tabs (`SessionTabList` in `WorkbenchStrip`), the transcript, the composer and the palette. The rail lists the account's Sessions as a Mac's window lists another device's (`listedSummary`, `desk-listing.ts`), so a Thread's Sessions fold into one row and file under their project; what it and the tabs open goes to the Session's address (`state/window-routes.ts`), and a window that routes offers its own Thread menu and nothing that needs a host of its own. What a Mac's rail shows of a row besides its state travels on the account's list from link version 12 (`ListedRail`: the project it's filed under and what that project has checked out, its Thread worktree's branch, the agents it ran in before, the background work its ended turn waits on), read by the Mac from what it holds (`ownedSessions`, `CheckoutHeadService.known`), and a window draws it with the same components as its own rows: the branch beside the project, the earlier agent's mark, the hourglass. Projects are in the same order on both: by when the person last sent a message there, from any device, as each Session's owner says it (`promptedAt`, link version 14). `?mock&app=busy` and `scripts/web-desk.html` draw the same busy Thread on both for side-by-side checks; `scripts/test-web-client.ts` holds the rail's top rows and its marks to the desktop's.
 
 The web app reviews turns too (`src/web-client/review*.tsx`): Review on a turn's line, and Changes in a Thread's menu, open Changes over the Thread on a phone, over its pane on a tablet, and beside the transcript on a laptop's desk. Its files and every count are the request's record, read from the conversation the page already holds, so they are the line's own. Each file's diff comes from its owner through the gateway as stretches (`mako:live-turn-hunks`, `conversations/turn-hunks.ts`): the changed lines with three around each, from the journal's own line diff, bounded by `TURN_HUNK_LIMITS` (4,000 rows, 256 KB), its writers with it only where someone besides the turn wrote a line, never both versions whole; a host from before it is read with `live-turn-diff` and `live-turn-writers` and drawn the same. It reads the files nearest the screen first, four at once, keeps what it read by the record in memory and in IndexedDB (24 MB), and a file past 400 changed lines or 24,000 characters waits behind "Load diff". A comment on a line or range is the desk's own comment chip (`CommentDetail`): on the desk it goes into the composer, on a phone it waits over the Session's composer (`review-notes.ts`) and goes with the next message in Mako's context format, or with "Finish review", never by itself. Undo there is the desk's: the preview, then the undo with its token, refused by the Session's computer while a turn runs. `scripts/test-web-review.ts` covers it, and the phone's behaviour cases `open-review`, `comment-to-draft` and `finish-review` drive it on a real gateway and Mac.
 
@@ -5657,9 +5659,10 @@ a millisecond, and under one a minute at rest reached GitHub.
   (`WebSideRail`: Changes, Files and Agents, at the desktop's width) and one Fin tab. Open Fins hold no state that can
   outlive them: `openFinInApex` is the one way in, routed by `windowRoutes.fin` where a Thread's page holds the Fin; the
   browser's `DeskFin` keeps its Apex inside the Fin, Agents keeps only that it's open and reads whose roster from what's
-  on screen, and `watchApexView` ends the desk's view once anything else shows. `npm run test:side-rail-ui` holds the
-  rail, and `scripts/test-fin-roster-view.ts` the Fin's view through closing and another Thread, and what Agents and the
-  rail read on each.
+  on screen, and `watchApexView` ends the desk's view once anything else shows. `test-side-rail.tsx` holds the rail's
+  tabs (their order, which are offered, the readings' words, the arrows), `test-apex-overview.ts` its Agents row and a
+  Fin opened in place, and `scripts/test-fin-roster-view.ts` the Fin's view through closing and another Thread, and
+  what Agents and the rail read on each.
 - **One count and one vocabulary for an Apex's Fins.** Every surface (the
   composer's chip, the Shiver card, the rail Apex's tip, the Overview, the stop
   card, the phone's row) counts from the Thread's one roster
@@ -6270,7 +6273,7 @@ phone's Apexes header (every Mac running an Apex): every turn here stops as the 
 message pauses (`stopHolds`), and while it stands what anyone but the person sends waits paused, so the mailboxes keep
 holding; Resume (`mako:pause-all-resume`, all or one Apex's conversations) sends on exactly what it paused. "Do this
 first" on a Fin's row (`Agents.first`, `mako:agents-first`) is the person's alone: that Fin is Now (`priorityOf`'s
-`first`) until its work ends. `test-between-apexes.ts`, `test-leases.ts` and `test-rail-health-ui.mjs` hold them.
+`first`) until its work ends. `test-between-apexes.ts`, `test-leases.ts` and `test-rail-health.tsx` hold them.
 
 ## The calm rail
 
@@ -6365,8 +6368,10 @@ done or put away, and stays in the palette and the account menu. The phone and i
 draws the same anatomy at touch size (52 px rows on a phone, 44 on an iPad, 20 px tiles and fins): projects with their
 tiles (`rail-groups.ts`), an Apex's Fins on the same elbows, status glyphs and "N done", Mark as unread and Status in
 the long-press menu sent to the owner (`thread-marks.ts`), and on the phone a Finish setting up card of what the
-browser knows (`setup-card.tsx`); `test-phone-rail-ui.mjs` holds it. `test-rail-calm-ui.mjs`, `test-rail-calm.ts`,
-`test-thread-marks.ts` and `test-chat-projects.ts` hold it.
+browser knows (`setup-steps.ts`); `test-web-client.ts` holds the grouping, the hung Fins (`hung-fins.ts`), the marks
+sent and read once, and the card's steps. `test-rail-calm.ts` (the top rows, a row's mark and
+tip, ⌘1–9, Status, Mark as unread and Done folding, Finish setting up, an Apex's hung Fins), `test-thread-marks.ts` and
+`test-chat-projects.ts` hold it.
 
 ## Automations
 
@@ -7664,8 +7669,8 @@ the cloud and the account's other devices (`MoveSheet`, `places`), each weighed
 by that check as the sheet opens (`checkDeviceMove`); a row's Install runs on
 that device itself (`installOnDevice`), its Sign in is the harness's own sign-in
 there (`DeviceSignIn`), and a device chosen is asked as
-`mako:thread-move` with `to`, the strip naming it (`WebMove.to`;
-`test-web-desk-ui.mjs`, `?moves` on `web-desk-check.tsx`). A row ready on another
+`mako:thread-move` with `to`, the strip naming it (`WebMove.to`; each row's line
+and fix are `movePlaceRow`, and `test-web-client.ts` holds the rows and the calls). A row ready on another
 harness offers Use <it>, which sets the composer's harness (`setComposerHarness`)
 as the desk's fix does; the phone's chip (`thread-chips.tsx`) lists the
 harnesses where the Thread runs (`usePlaceHarnesses`) and its next message goes
@@ -8236,16 +8241,16 @@ and live key, clears the row's mark and marks its notification subjects
 seen, so the pill and badge stop counting a thread you have put away. Before
 this, a session that failed once wore the red mark and its folder's "1
 failed" chip for as long as it existed, whatever you clicked or archived,
-and the pill kept the count after an archive. `test-stage-layout.ts` and
-`test-rail-ui.mjs` cover both marks. Rows never regroup by state: what needs you is
+and the pill kept the count after an archive. `test-stage-layout.ts` covers
+both marks, and `test-rail-order.ts` that no mark moves a folder. Rows never regroup by state: what needs you is
 the Inbox, one list across Threads and Fins read from the records the marks
 read, answered in place; Archived is reached from the filter glyph. While the pointer is inside the rail the order caught at
 entry holds, so a click cannot land on a row that moved, and rows that do
 move glide there through `use-row-flip.ts` (transform only; nothing on first
 fill, view changes, offscreen, or under reduced motion). Every folder shows
 the same number of lead rows; selecting a project never resizes one.
-`test-stage-layout.ts` covers the ranks and held folders;
-`node scripts/test-rail-ui.mjs` drives the production rail.
+`test-stage-layout.ts` covers the ranks and `test-rail-order.ts` the held
+folders.
 A row's controls (pin, stop, actions, detach) live in a pill that appears over
 the row's meta on hover or focus; an invisible control must never reserve
 width, because at the rail's default width that halves the title. Titles keep
@@ -8259,8 +8264,7 @@ element, a 400 ms wait and instant handoff between rows), never a native
 (electron/electron#49843, open at Electron 43), and the rail's nested rename
 hint changed the text under the pointer so the wait restarted mid-row.
 `data-tip-quiet` on the controls pill keeps the tip away from their labels.
-`test-rail-ui.mjs` checks the wait, the handoff, and that no row carries
-`title`.
+`test-rail-calm.ts` checks what a row's tip says (`threadRowTip`).
 
 Native session ownership is provider plus native session ID, not a catalog path.
 Account roots can expose one Claude session through multiple paths. Capture and

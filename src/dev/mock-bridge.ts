@@ -13,10 +13,9 @@ import type { ToolStep } from "@mako/host/contracts/tool-steps"
 import type { HarnessUpdates } from "@mako/host/contracts/harness-updates"
 import { FileIndexCore, type FileFoldersOptions, type FileGrepResults } from "@mako/host/contracts/file-index"
 import { mockAppshots } from "./mock-appshots"
-import { crowdedRail } from "./mock-crowded-rail"
 import { mockAuthoring } from "./mock-authoring"
 import { encodeControlVideoBatch } from "@mako/control-runtime/contracts"
-import { planContinuation, resumeLedger } from "@mako/host/contracts/thread-continuation"
+import { planContinuation } from "@mako/host/contracts/thread-continuation"
 import { workDefault } from "@mako/host/contracts/harness-defaults"
 import { TREE_BUDGET, type AgentRefused, type AgentsDirected, type AgentsDirectInput, type AgentsRespondInput, type ChildState } from "@mako/host/contracts/agents"
 import type { AgentsAnswered } from "@mako/host/contracts/agent-tools"
@@ -65,7 +64,6 @@ import type { SessionSettings } from "@mako/sessions/settings"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import { turnFailedEvent } from "@mako/sessions/events"
 import type { RecordRef } from "@mako/sessions/entries"
-import { restoreGate } from "@mako/sessions/record-writers"
 import type { RestorePlan } from "@mako/host/contracts/restore-plan"
 import type { HarnessBehind, ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
 import type { UnreadReport } from "@mako/host/contracts/unread-records"
@@ -121,7 +119,7 @@ import {
 } from "./mock-runtime-fixtures"
 import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, mockConfigProposals, RUN_THREADS } from "./mock-automations"
 import { mockCloudMachine } from "./mock-cloud-machine"
-import { agedGroup, busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
+import { busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
 import { cloudOpenRefusal, cloudShellRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
 import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, mockDeleteCloudCheckpoints } from "./mock-cloud-checkpoints"
 import { openAsk } from "@mako/host/contracts/children"
@@ -423,21 +421,6 @@ function mockPick() {
   }
 }
 
-/**
- * The crowded world's clock, kept across reloads: a real host's times stay where they were when the window reloads,
- * and a world stamped afresh on each load would read as new work everywhere.
- */
-/** The crowded world's archive as a reload finds it: keys, or none when what's there doesn't read. */
-const CrowdedArchived = z.array(z.string()).catch([])
-
-function crowdedClock(): number {
-  const kept = Number(localStorage.getItem("mako.mock.crowded.now"))
-  if (kept > 0) return kept
-  const now = Date.now()
-  localStorage.setItem("mako.mock.crowded.now", String(now))
-  return now
-}
-
 const MOCK_NOTIFICATIONS = new URLSearchParams(globalThis.location?.search).get("notifications")
 const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied" : MOCK_NOTIFICATIONS === "granted" ? "granted" : "unsupported"
 
@@ -529,8 +512,6 @@ export function installMockBridge() {
   const nativeRequests: NativeRequest[] = []
   const liveSnapshots = new Map<string, LiveSnapshot>()
   let mockPaused: { at: number } | null = null
-  /** The person's "Do this first" presses, as the host heard them. */
-  const firstCalls: { conversation: string; nativeId: string }[] = []
   const respondCalls: Array<AgentsRespondInput & { conversation: string }> = []
   const continueCalls: string[] = []
   const shiverContinueCalls: { conversation: string; request: string; choice: LimitNoticeChoice }[] = []
@@ -649,10 +630,6 @@ export function installMockBridge() {
    * (`ThreadRef.copyOnly`), as the archive's migration leaves them.
    */
   const keptScene = scene === "kept"
-  /** `?app=crowded`: many projects, an Apex with 60 Fins, a catalog that lands in steps and another device's rows after it (`crowdedRail`). */
-  const crowded = scene === "crowded" ? crowdedRail(crowdedClock()) : undefined
-  let crowdedReads = 0
-  if (crowded) boot.live.push(...crowded.own)
   /** `?app=busy`: a long Thread of four Sessions, its first waiting on three agents and twenty-two commands. */
   const automationMock = mockAutomations(emit)
   /** An agent's ask taken out of its conversation, as the host settles it once answered or decided. */
@@ -730,7 +707,6 @@ export function installMockBridge() {
         return () => clearInterval(timer)
       },
       children: () => liveSnapshots.get(APEX_CONVERSATION)?.nativeAgents?.agents ?? [],
-      firsts: () => [...firstCalls],
       /** The person's answers to Fins' asks, as the Apex's host heard them. */
       responds: () => [...respondCalls],
       continues: () => [...continueCalls],
@@ -800,41 +776,17 @@ export function installMockBridge() {
   }
   /** `?app=slow-start`: a start the host takes 26 s to accept, as a cloud Thread's might, with its steps, to see the wait. */
   const slowStart = scene === "slow-start"
-  /**
-   * `?app=kept&outdated=1`: Codex 0.163.0 wrote the kept session's records,
-   * and this Mac has 0.159.3, so the host's restore plan offers Update; the
-   * update takes the reading to 0.163.0 and the plan turns native.
-   */
-  const outdatedScene = keptScene && "location" in window && new URLSearchParams(window.location.search).get("outdated") === "1"
-  /** `?app=kept&outdated=unknown`: nothing names the version that wrote the kept session (written outside Mako, its harness left no trace), so Mako can't show the install here reads it. */
-  const unknownWriterScene = keptScene && "location" in window && new URLSearchParams(window.location.search).get("outdated") === "unknown"
-  /** `?app=kept&outdated=import`: a `cursor-agent` store last written after the Cursor SDK Mako ships was published, which the SDK would import to continue it. */
-  const importScene = keptScene && "location" in window && new URLSearchParams(window.location.search).get("outdated") === "import"
-  let keptCodexInstalled = "0.159.3"
-  /** `?app=unread`: records Mako couldn't read, saved and live, for Settings › Diagnostics. */
-  const unreadScene = scene === "unread"
-  /**
-   * `?app=newer-stores`: Mako 0.163.0 changed the Thread store and the
-   * session ledger, which this build reads and doesn't change, and Mako
-   * 0.170.0 changed the record store past what it reads. This build is a
-   * release, so Update checks and then installs. `&later=1` opens with
-   * every store this build's own and has 0.163.0 change the Thread store a
-   * moment later, as a development host migrating it would.
-   */
-  const newerStoresScene = scene === "newer-stores"
-  const storesLater = newerStoresScene && "location" in window && new URLSearchParams(window.location.search).get("later") === "1"
-  const newerStores: StoreFormats = {
+  /** Every shared store in this build's own format. */
+  const ownStores: StoreFormats = {
     stores: [
-      { store: "threads", access: "read", build: 1, writableBy: 2, readableBy: 1, writtenBy: "0.163.0", readableFrom: "0.140.0" },
-      { store: "session-memory", access: "read", build: 1, writableBy: 2, readableBy: 1, writtenBy: "0.163.0", readableFrom: "0.150.0" },
-      { store: "records", access: "refused", build: 2, writableBy: 4, readableBy: 3, writtenBy: "0.170.0", readableFrom: "0.170.0" },
+      { store: "threads", access: "write", build: 1, writableBy: 1, readableBy: 1 },
+      { store: "session-memory", access: "write", build: 1, writableBy: 1, readableBy: 1 },
+      { store: "records", access: "write", build: 2, writableBy: 2, readableBy: 2 },
       { store: "unread", access: "write", build: 1, writableBy: 1, readableBy: 1 },
       { store: "outputs", access: "write", build: 1, writableBy: 1, readableBy: 1 },
       { store: "archive", access: "write", build: 1, writableBy: 1, readableBy: 1 },
     ],
   }
-  const ownStores: StoreFormats = { stores: newerStores.stores.map((row) => ({ store: row.store, access: "write", build: row.build, writableBy: row.build, readableBy: row.build })) }
-  if (storesLater) setTimeout(() => emit({ type: "store-formats", formats: { stores: [newerStores.stores[0]!, ...ownStores.stores.slice(1)] } }), 1500)
   /**
    * `?app=fseventsd`: macOS's file-change service degraded as it was seen
    * after a month up, 10.5 GB resident and the canary 2.6 s late; Restart it
@@ -860,40 +812,11 @@ export function installMockBridge() {
     mockFileEvents = next
     emit({ type: "file-events-service", service: next })
   }
-  let mockUpdate: "current" | "ready" = "current"
-  const outdatedCodexReading = () => ({
-    provider: "codex",
-    primary: true,
-    binary: "/Users/you/.nvm/versions/node/v24.19.0/bin/codex",
-    installed: keptCodexInstalled,
-    latest: "0.163.0",
-    channel: "npm" as const,
-    update: { label: "Update with npm", command: "npm", args: ["install", "-g", "--allow-scripts=@openai/codex", "@openai/codex@latest"] },
-    checkedAt: Date.now() - 90_000,
-    latestCheckedAt: Date.now() - 90_000,
-    versions: { oldest: "0.146.0", tested: "0.159.3", standing: keptCodexInstalled === "0.159.3" ? "tested" as const : "newer" as const },
-  })
-  /** The records `?app=unread` counts: two saved kinds a newer Codex and Claude Code wrote, one with no version yet, and a live Grok kind. */
-  const unreadReport = (): UnreadReport => unreadScene ? {
-    rows: [
-      { harness: "codex", version: "0.163.0", source: "record", from: "saved", kind: "response_item web_search_preview_call", reason: "unknown", count: 14, sessions: 3, newestAt: Date.now() - 4 * 60_000, example: { kind: "entry", path: "/mock/unread/codex-rollout.jsonl", id: "@48213", record: { ranges: [[48213, 48391]] } } },
-      { harness: "codex", version: "0.159.3", source: "record", from: "saved", kind: "event_msg collab_waiting_begin", reason: "unreadable", count: 2, sessions: 1, newestAt: Date.now() - 3 * 3_600_000, example: { kind: "entry", path: "/mock/unread/codex-older.jsonl", id: "@9120", record: { ranges: [[9120, 9241]] } } },
-      { harness: "claude", version: "2.1.295", source: "record", from: "saved", kind: "attachment hook_progress", reason: "unknown", count: 6, sessions: 2, newestAt: Date.now() - 26 * 60_000, example: { kind: "entry", path: "/mock/unread/claude-session.jsonl", id: "@3310", record: { ranges: [[3310, 3502]] } } },
-      { harness: "claude", version: null, source: null, from: "saved", kind: "system scheduled_wakeup", reason: "unknown", count: 1, sessions: 1, newestAt: Date.now() - 2 * 86_400_000, example: { kind: "entry", path: "/mock/unread/claude-older.jsonl", id: "@120", record: { ranges: [[120, 260]] } } },
-      { harness: "grok", version: "1.0.62", source: "reported", from: "live", kind: "_x.ai/session/checkpoint", reason: "unknown", count: 3, newestAt: Date.now() - 9 * 60_000, example: { kind: "stream", frame: { file: "mako-streams:grok/7f1e@2026-10-17T09-00-00-000Z-c.jsonl", ranges: [[4100, 4290]] } } },
-    ],
-    sessions: 7,
-    records: 23,
-    unattributed: 1,
-    liveSince: Date.now() - 3 * 3_600_000,
-  } : { rows: [], sessions: 0, records: 0, unattributed: 0, liveSince: Date.now() }
-  const unreadSample = (path: string, from: number): string => `${JSON.stringify(path.includes("claude")
-    ? { type: "attachment", attachment: { type: "hook_progress", hookName: "PostToolUse", status: "running" }, sessionId: "6676d8e9", version: "2.1.295" }
-    : { timestamp: "2026-10-17T09:12:44.120Z", type: "response_item", payload: { type: "web_search_preview_call", id: "ws_0c7", status: "completed", action: { query: "zod 4 discriminated unions" } }, at: from })}\n`
+  /** Every record the mock desk's sessions hold decoded. */
+  const unreadReport = (): UnreadReport => ({ rows: [], sessions: 0, records: 0, unattributed: 0, liveSince: Date.now() })
   const keptThreads = (): ThreadRef[] => keptScene ? [
     { harness: "claude", nativeId: "cl-kept-copy", path: "/mock/claude-kept-copy.jsonl", cwd: "/Users/you/api", title: "Plan the billing ledger migration", model: "claude-opus-5", updatedAt: new Date(Date.now() - 60_000).toISOString(), archived: true, copyOnly: true, locked: false },
     { harness: "codex", nativeId: "cx-kept-records", path: "/mock/codex-kept-records.jsonl", cwd: "/Users/you/api", title: "Audit the webhook signatures", model: "gpt-5.2-codex", updatedAt: new Date(Date.now() - 120_000).toISOString(), archived: true, locked: false },
-    ...importScene ? [{ harness: "cursor", nativeId: "39fc58cb-7793-4e80-b5d1-343da0f42fea", path: "/mock/.cursor/chats/68cb518f/39fc58cb-7793-4e80-b5d1-343da0f42fea/store.db", cwd: "/Users/you/api", title: "Trace the flaky upload retry", updatedAt: new Date(Date.now() - 180_000).toISOString(), locked: false }] : [],
   ] : []
   /** `?start=behind|ahead|diverged|level|alone|detached|offline` picks how the project folder's branch stands. */
   const mockStartPoint = (): WorktreeStartPoint => {
@@ -982,7 +905,7 @@ export function installMockBridge() {
       checkedAt: Date.now() - 90_000,
       versions: { oldest: "1.5.15", tested: "1.5.15", standing: "tested" },
     },
-    codex: outdatedScene || unknownWriterScene ? outdatedCodexReading() : {
+    codex: {
       provider: "codex",
       binary: "/Users/you/.nvm/versions/node/v24.19.0/bin/codex",
       installed: "0.140.0",
@@ -1251,9 +1174,7 @@ export function installMockBridge() {
     )
   }
 
-  /** The crowded world's archive outlives a reload, as a host's does (`?app=crowded`). */
-  const CROWDED_ARCHIVED = "mako.mock.crowded.archived"
-  const archivedThreads = new Set<string>(crowded ? CrowdedArchived.parse(JSON.parse(localStorage.getItem(CROWDED_ARCHIVED) ?? "[]")) : [])
+  const archivedThreads = new Set<string>()
   let archiveRevision = 0
   let workspaceMoves: WorkspaceMoves = { requests: [], alwaysAllowed: [] }
   let planBuilds: PlanBuilds = {}
@@ -1304,7 +1225,7 @@ export function installMockBridge() {
       stop: null,
       external: false,
     }),
-    threadGroups: async () => (scene === "rail" ? RAIL_THREAD_GROUPS : scene === "busy" ? agedGroup() : []),
+    threadGroups: async () => (scene === "rail" ? RAIL_THREAD_GROUPS : []),
     threadPurposes: async () => [...purposes],
     threadTitles: async () => [...titles.values()],
     threadMarks: async () => [...marks.values()],
@@ -1575,7 +1496,6 @@ export function installMockBridge() {
       const key = threadArchiveKey(command.target)
       if (command.archived) archivedThreads.add(key)
       else archivedThreads.delete(key)
-      if (crowded) localStorage.setItem(CROWDED_ARCHIVED, JSON.stringify([...archivedThreads]))
       const snapshot = {
         revision: ++archiveRevision,
         keys: [...archivedThreads],
@@ -2159,13 +2079,6 @@ export function installMockBridge() {
     },
     threads: async () => {
       const fixture = mockThreads()
-      if (crowded) {
-        crowdedReads += 1
-        // The first read finds the host still scanning; the other device's Sessions arrive once the list is whole.
-        if (crowdedReads === 2) setTimeout(() => emit({ type: "live-listed", summaries: crowded.elsewhere }), 1_000)
-        return { ready: crowdedReads > 1, threads: crowdedReads > 1 ? crowded.refs : crowded.early, activity: {} }
-      }
-      if (scene === "first-run") return { ...fixture, threads: [], activity: {} }
       const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...fixture.threads]
       if (scene === "rail" && !railRunsSent) {
         railRunsSent = true
@@ -2260,11 +2173,6 @@ export function installMockBridge() {
     // The fixture has no native files: an entry's original is the entry
     // itself, written as a JSONL line at the place its record names.
     threadOriginal: async (path: string, id: string) => {
-      if (path.startsWith("/mock/unread/")) {
-        const from = Number(id.slice(1))
-        const text = unreadSample(path, from)
-        return { kept: false, parts: [{ kind: "range" as const, file: path, from, to: from + new TextEncoder().encode(text).length, text }] }
-      }
       const thread = await window.mako?.openThread(path)
       const entry = thread?.entries.find((each) => each.id === id)
       if (!entry) return null
@@ -2685,11 +2593,6 @@ export function installMockBridge() {
         mockHarnessesHere.set(provider, cloud)
         return { ...reading, installed: cloud, result: { at: Date.now() - 1_200, outcome: "updated" as const, from, to: cloud }, versions: { tested: cloud, standing: "tested" as const } }
       }
-      if (outdatedScene && provider === "codex") {
-        const from = keptCodexInstalled
-        keptCodexInstalled = "0.163.0"
-        return { ...outdatedCodexReading(), result: { at: Date.now() - 1_200, outcome: "updated" as const, from, to: keptCodexInstalled } }
-      }
       return {
         provider,
         binary: `/Users/you/.nvm/versions/node/v24.19.0/bin/${provider}`,
@@ -2728,16 +2631,10 @@ export function installMockBridge() {
     restorePlan: async (path: string): Promise<RestorePlan> => {
       const ref = keptThreads().find((thread) => thread.path === path)
       if (!ref || ref.copyOnly) return { kind: "none" }
-      if (importScene && ref.harness === "cursor") return { kind: "update", outdated: { harness: "cursor", upTo: "2026.10.15", installed: "2026.09.03", line: "cursor-agent", reader: "Mako's @cursor/sdk 1.0.31, published 2026.09.03", offer: { kind: "owner", owner: "Mako" } } }
-      if (unknownWriterScene && ref.harness === "codex") return { kind: "update", outdated: { harness: "codex", installed: keptCodexInstalled, offer: { kind: "update", runtimeId: "codex", label: "Update with npm" } } }
-      if (!outdatedScene || ref.harness !== "codex") return { kind: "native" }
-      const gate = restoreGate({ record: ["0.163.0"], observed: [] }, keptCodexInstalled)
-      return gate.kind === "older"
-        ? { kind: "update", outdated: { harness: "codex", wrote: gate.wrote, installed: gate.installed, offer: { kind: "update", runtimeId: "codex", label: "Update with npm" } } }
-        : { kind: "native" }
+      return { kind: "native" }
     },
     unreadRecords: async () => unreadReport(),
-    storeFormats: async (): Promise<StoreFormats> => newerStoresScene && !storesLater ? newerStores : ownStores,
+    storeFormats: async (): Promise<StoreFormats> => ownStores,
     streamOriginal: async (frame: RecordRef): Promise<EntryOriginal> => {
       const from = frame.ranges?.[0]?.[0] ?? 0
       const text = `${JSON.stringify({ at: "2026-10-17T09:31:02.481Z", message: { jsonrpc: "2.0", method: "_x.ai/session/checkpoint", params: { sessionId: "7f1e", checkpoint: { turn: 4, files: 2 } } } })}\n`
@@ -2747,9 +2644,6 @@ export function installMockBridge() {
       const thread = await window.mako?.openThread(path)
       if (!thread)
         return { transport: "refused", reason: "Missing mock native thread" }
-      // `?app=newer-stores`: the session ledger is a newer Mako's, so the host's rule plans the transcript (`resumeLedger`).
-      if (newerStoresScene && !storesLater)
-        return resumeLedger(thread.ref, "A newer Mako (0.163.0) updated how Mako keeps track of sessions; this one can show this session but can't resume it.", { available: true, canResume: true })
       return planContinuation(thread.ref, {
         live: { available: true, canResume: true },
         nativeInstalled: true,
@@ -3602,10 +3496,7 @@ export function installMockBridge() {
       return 1
     },
     pauseAllState: async () => mockPaused,
-    agentsFirst: async (conversation: string, nativeId: string) => {
-      firstCalls.push({ conversation, nativeId })
-      return true
-    },
+    agentsFirst: async () => true,
     liveStopAgent: async (id: string, nativeId: string) => {
       const snapshot = liveSnapshots.get(id)
       const agent = snapshot?.nativeAgents?.agents.find((candidate) => candidate.nativeId === nativeId && candidate.stoppable && (candidate.state.kind === "working" || candidate.state.kind === "waiting"))
@@ -3972,7 +3863,7 @@ export function installMockBridge() {
     restartClient: async () => {},
     acknowledgeShutdown: async () => {},
     installationState: async () => ({
-      distribution: newerStoresScene ? "signed" as const : "development" as const,
+      distribution: "development" as const,
       build: null,
       source: null,
       local: { kind: "idle" as const },
@@ -4000,16 +3891,8 @@ export function installMockBridge() {
     }),
     buildUpdate: async () => {},
     measureUpdateAgain: async () => {},
-    updateState: async (): Promise<UpdateState> => {
-      if (!newerStoresScene) return { status: "unsupported", version: "0.0.0-mock" }
-      if (mockUpdate === "ready") return { status: "ready", version: "0.161.2", available: "0.163.0" }
-      return { status: "current", version: "0.161.2" }
-    },
-    checkUpdates: async () => {
-      if (!newerStoresScene) return { status: "unsupported" as const, version: "0.0.0-mock" }
-      mockUpdate = "ready"
-      return { status: "ready" as const, version: "0.161.2", available: "0.163.0" }
-    },
+    updateState: async (): Promise<UpdateState> => ({ status: "unsupported", version: "0.0.0-mock" }),
+    checkUpdates: async () => ({ status: "unsupported" as const, version: "0.0.0-mock" }),
     installUpdate: async () => {},
     relaunch: async () => {},
     openPreviewWindow: async () => {},

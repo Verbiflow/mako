@@ -24,8 +24,8 @@ interface MockFolder {
 
 /**
  * A home folder for Open project in the mock desk: the fixture's projects, a few checkouts Mako hasn't seen, and
- * clones that report progress as Git's does. `?found=refused` has macOS keep the scan out of Documents;
- * `?found=slow` keeps the scan going for two seconds.
+ * clones that report progress as Git's does. `?found=slow` keeps the scan
+ * going for two seconds.
  */
 export function mockProjects(emit: (event: HostEvent) => void) {
   const params = new URLSearchParams(globalThis.location?.search)
@@ -72,7 +72,6 @@ export function mockProjects(emit: (event: HostEvent) => void) {
   }
   const found = (within: string[]): FoundCheckouts => {
     const guarded = ["Desktop", "Documents", "Downloads"].map((name) => `${HOME}/${name}`)
-    const refused = params.get("found") === "refused" ? [`${HOME}/Documents`] : []
     return {
       home: HOME,
       state: "ready",
@@ -80,8 +79,8 @@ export function mockProjects(emit: (event: HostEvent) => void) {
         .filter(([, folder]) => folder.git)
         .map(([path, folder]) => ({ path, name: path.split("/").at(-1) ?? path, remote: folder.remote, branch: folder.branch, touchedAt: folder.touched ?? 0 }))
         .sort((a, b) => b.touchedAt - a.touchedAt),
-      skipped: refused.length ? [] : guarded.filter((path) => !within.includes(path)),
-      refused,
+      skipped: guarded.filter((path) => !within.includes(path)),
+      refused: [],
     }
   }
   let scanned = false

@@ -13,7 +13,9 @@ import { threadsStore } from "@/state/thread-store"
 import { setupStore } from "@/state/setup"
 import { acpStore } from "@/state/acp"
 import type { AcpState, LiveAcpConversation } from "@/state/acp-state"
-import type { LiveRequest } from "@/lib/types"
+import type { LiveRequest, ThreadRef } from "@/lib/types"
+import type { ThreadsState } from "@/state/thread-state"
+import type { DeviceGrantAskView } from "@mako/host/contracts/device-trust"
 import { ConversationControlSchema } from "@mako/host/contracts/conversation-control"
 
 const apex: ApexEntry = { thread: "0b9c7f1e-4a3d-4c55-9a51-7d2f3e8c1a20", name: "Mobile polish", handle: "mobile-polish", createdAt: 0, from: "new", by: "person" }
@@ -125,6 +127,50 @@ assert.equal(planAsksOf([apex], {}).length, 0, "no plan, no lines")
   const asks = inboxModel({ ...acpStore.get(), activeKey: null, conversations: { apex: conversation("apex"), fin: conversation("fin", apex.thread) } }, threadsStore.get(), setupStore.get()).asks
   assert.deepEqual(asks.map((ask) => [ask.kind, ask.key, ask.question]), [["agent-ask", "agent-ask:apex:ask-apex", "Wants to move this Thread to the cloud"]], "the ask is listed once; a Fin's own isn't the person's until its Apex leaves it")
   assert.equal(inboxCount({ asks, toRead: [] }, []), 1, "and counted")
+}
+
+// One ask is one in the count, wherever the window hears it from (the device-approval pull request's mock once counted
+// one Thread's ask twice): a Thread's record waiting on the person, the same ask held by its live conversation too, and
+// a call from elsewhere waiting on this device each count once; a Thread's first-use grant isn't the Inbox's.
+{
+  const ref: ThreadRef = { harness: "codex", nativeId: "victim", path: "/Users/you/.codex/sessions/victim.jsonl", cwd: "/Users/you/shop", title: "Retry the webhooks" }
+  const threads = (attention: ThreadsState["attention"]): ThreadsState => ({ ...threadsStore.get(), threads: [ref], attention, working: {}, externalActivity: {} })
+  const empty: AcpState = { ...acpStore.get(), activeKey: null, conversations: {} }
+  const read = (state: ThreadsState, acp: AcpState = empty, devices: DeviceGrantAskView[] = []) => inboxModel(acp, state, setupStore.get(), devices)
+
+  // A finished turn's answer is to read, and needs nobody.
+  const answered = read(threads({ [ref.path]: { kind: "review", at: 1, unread: true } }))
+  assert.deepEqual(answered.toRead.map((item) => item.key), [`read:${ref.path}`], "the unread answer is To read")
+  assert.equal(inboxCount(answered, []), 0, "an answer to read isn't counted")
+
+  // It asks: one item under Needs you, and the count says one.
+  const asking = threads({ [ref.path]: { kind: "needs-permission", since: 2, detail: "Run npm test?" } })
+  const needs = read(asking)
+  assert.deepEqual(needs.asks.map((ask) => ask.key), [`waiting:${ref.path}`], "the ask leads the Inbox")
+  assert.equal(needs.asks[0]?.question, "Run npm test?")
+  assert.equal(inboxCount(needs, []), 1, "the Inbox row counts the ask once")
+
+  // The same ask held by the Thread's live conversation as its approval is still one.
+  // SAFETY: a live conversation reduced to what the Inbox reads.
+  const live = {
+    kind: "live", key: "c-victim", draftKey: "c-victim", harness: "codex", cwd: ref.cwd, title: ref.title, threadPath: ref.path, blocks: [], queued: [], hiddenUserPrompt: null, createdAt: 0, updatedAt: 2, revision: 1,
+    session: { connection: "connected", id: "c-victim", harness: "codex", cwd: ref.cwd, status: "running", modes: [], currentMode: null, configOptions: [] },
+    permission: { id: "perm-1", sessionId: "c-victim", title: "Run npm test?", options: [] }, sending: false, canceling: false,
+  } as LiveAcpConversation
+  const held = read(asking, { ...empty, conversations: { [live.key]: live } })
+  assert.deepEqual(held.asks.map((ask) => ask.kind), ["approval"], "the approval says it, and the Thread's record isn't a second ask")
+  assert.equal(inboxCount(held, []), 1, "one ask, counted once")
+
+  // A call from a Thread elsewhere waiting on this device is one more, once; a first-use grant ask isn't counted here.
+  const call: DeviceGrantAskView = { id: "ask-call", label: "Fix the build", from: "cloud", place: "Cloud", needs: "act", verified: true, at: 3, call: { action: "run", what: "npm test", cwd: "/Users/you/shop", reason: "Check the fix" } }
+  const grant: DeviceGrantAskView = { id: "ask-grant", label: "Fix the build", from: "cloud", place: "Cloud", needs: "act", verified: true, at: 4 }
+  const both = read(asking, { ...empty, conversations: { [live.key]: live } }, [call, grant])
+  assert.deepEqual(both.asks.map((ask) => ask.kind), ["approval", "device"], "the call's ask beside the Thread's")
+  assert.equal(both.asks.find((ask) => ask.kind === "device")?.key, "device:ask-call", "the call is one item")
+  assert.equal(inboxCount(both, []), 2, "the Thread's ask and the call's, each once")
+
+  // Answered, nothing waits: no item and no count.
+  assert.equal(inboxCount(read(threads({})), []), 0, "the ask answered, the Inbox counts nothing")
 }
 
 console.log("PASS: the Inbox's count is its asks and the Apex plan lines waiting on the person, and a Thread held by its limit under Ask me")

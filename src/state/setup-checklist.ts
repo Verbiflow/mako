@@ -39,16 +39,23 @@ export function useSetupSteps(): SetupStep[] {
   const setUp = useThreadApp((state) => Object.values(state.byCwd).some((view) => view?.kind === "ready" || view?.kind === "asleep"))
   const phone = useCloudAccount((state) => phoneLinked(state.browsers))
   const project = roots.length > 0
-  return useMemo(
-    () => [
-      { id: "agent", label: "Sign in to an agent", done: agent, run: settings("agents") },
-      { id: "project", label: "Open a project", done: project, run: () => openProjectPalette() },
-      { id: "github", label: "Connect GitHub", done: github, run: settings("git") },
-      { id: "setup", label: "Set up this project", done: setUp, run: openProjectSetup },
-      { id: "phone", label: "Get Mako on your phone", done: phone, run: settings("devices") },
-    ],
-    [agent, project, github, setUp, phone]
-  )
+  return useMemo(() => setupSteps({ agent, project, github, setUp, phone }), [agent, project, github, setUp, phone])
+}
+
+/** The steps, in the order they're done, each done by its fact. */
+export function setupSteps(done: { agent: boolean; project: boolean; github: boolean; setUp: boolean; phone: boolean }): SetupStep[] {
+  return [
+    { id: "agent", label: "Sign in to an agent", done: done.agent, run: settings("agents") },
+    { id: "project", label: "Open a project", done: done.project, run: () => openProjectPalette() },
+    { id: "github", label: "Connect GitHub", done: done.github, run: settings("git") },
+    { id: "setup", label: "Set up this project", done: done.setUp, run: openProjectSetup },
+    { id: "phone", label: "Get Mako on your phone", done: done.phone, run: settings("devices") },
+  ]
+}
+
+/** Whether the checklist stands above the footer: not put away, and some step still to do. */
+export function checklistShown(putAway: boolean, left: number): boolean {
+  return !putAway && left > 0
 }
 
 /** How many steps are left, as the rail last read them: the palette's Finish setting up shows while any is. */
@@ -70,7 +77,7 @@ export function useFollowSetupLeft(): number {
 export function useChecklistShown(): boolean {
   const putAway = usePrefs((prefs) => prefs.setupChecklist.putAway)
   const left = useFollowSetupLeft()
-  return !putAway && left > 0
+  return checklistShown(putAway, left)
 }
 
 /** Brings it back above the footer, open: the palette's and the account menu's Finish setting up. */

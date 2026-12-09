@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
 import { CircleIcon, ListChecksIcon, XIcon } from "lucide-react"
-import { z } from "zod"
 import { WorkGlyph } from "@/components/rail/work-status"
 import { cn } from "@/lib/utils"
 import { useAccountList } from "./account-list"
@@ -10,25 +9,7 @@ import { IosInstallSheet } from "./install-card"
 import { macConnection } from "./mac-connection"
 import { macPlace, useReach } from "./reach"
 import type { PushStanding } from "./push"
-
-/** What a step is: its words, whether it's done, and what a tap on it does while it isn't. */
-interface SetupStep {
-  id: "mac" | "thread" | "home" | "notify"
-  title: string
-  done: boolean
-  act?: () => void
-}
-
-const SetupCardSchema = z.object({ dismissed: z.boolean() })
-const keyOf = (account: string) => `mako:web:setup-card:${account}`
-
-function readDismissed(account: string): boolean {
-  try {
-    return SetupCardSchema.safeParse(JSON.parse(localStorage.getItem(keyOf(account)) ?? "null")).data?.dismissed === true
-  } catch {
-    return false
-  }
-}
+import { dismissSetupCard, setupCardDismissed, setupSteps, type SetupStep } from "./setup-steps"
 
 /** This browser's notifications, as Settings reads them: unknown until read, or when the client can't say. */
 function usePushStanding(): [PushStanding | undefined, (standing: PushStanding) => void] {
@@ -48,10 +29,7 @@ function usePushStanding(): [PushStanding | undefined, (standing: PushStanding) 
   return [standing, setStanding]
 }
 
-/**
- * The steps that are real from a phone, each read from what this browser knows: a Mac heard from, a Thread to follow,
- * Mako on the Home Screen (where the browser can put it there), and notifications on (where the browser has them).
- */
+/** The steps that are real from a phone (`setupSteps`), read from what this browser knows. */
 function useSetupSteps(onNew: () => void, onSettings: () => void, offerInstall: () => void): SetupStep[] {
   const client = useWebClient()
   const list = useAccountList((state) => state)
@@ -61,29 +39,20 @@ function useSetupSteps(onNew: () => void, onSettings: () => void, offerInstall: 
   return useMemo(() => {
     const answered = new Set([...list.devices.keys()].filter((id) => places.get(macPlace(id))?.ok))
     const mac = macConnection(list, answered).heard || list.rows.some((row) => row.runsOn.kind === "device")
-    const steps: SetupStep[] = [
-      { id: "mac", title: "Connect your Mac", done: mac },
-      { id: "thread", title: "Start a Thread", done: list.rows.length > 0, act: onNew },
-    ]
-    const home = installed()
-    if (home || way !== "none") steps.push({ id: "home", title: "Add Mako to your Home Screen", done: home, act: way === "prompt" ? () => void install() : offerInstall })
-    if (push !== undefined && push !== "unsupported")
-      steps.push({
-        id: "notify",
-        title: "Turn on notifications",
-        done: push === "on",
-        act:
-          push === "off"
-            ? () =>
-                void client.push
-                  .enable(null)
-                  .then(setPush)
-                  .catch(() => onSettings())
-            : push === "install"
-              ? offerInstall
-              : onSettings,
-      })
-    return steps
+    return setupSteps(
+      { mac, threads: list.rows.length, home: installed(), way, push },
+      {
+        onNew,
+        onSettings,
+        install: () => void install(),
+        offerInstall,
+        enablePush: () =>
+          void client.push
+            .enable(null)
+            .then(setPush)
+            .catch(() => onSettings()),
+      }
+    )
   }, [list, places, way, push, client, onNew, onSettings, offerInstall, setPush])
 }
 
@@ -93,7 +62,7 @@ function useSetupSteps(onNew: () => void, onSettings: () => void, offerInstall: 
  */
 export function SetupCard({ onNew, onSettings }: { onNew: () => void; onSettings: () => void }) {
   const client = useWebClient()
-  const [dismissed, setDismissed] = useState(() => readDismissed(client.account.id))
+  const [dismissed, setDismissed] = useState(() => setupCardDismissed(client.account.id))
   const [iosSteps, setIosSteps] = useState(false)
   const steps = useSetupSteps(onNew, onSettings, () => setIosSteps(true))
   const done = steps.filter((step) => step.done).length
@@ -101,11 +70,7 @@ export function SetupCard({ onNew, onSettings }: { onNew: () => void; onSettings
   if (dismissed || done === steps.length) return sheet
   const putAway = () => {
     setDismissed(true)
-    try {
-      localStorage.setItem(keyOf(client.account.id), JSON.stringify({ dismissed: true } satisfies z.infer<typeof SetupCardSchema>))
-    } catch {
-      // Storage full: put away for this visit.
-    }
+    dismissSetupCard(client.account.id)
   }
   return (
     <>

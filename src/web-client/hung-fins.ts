@@ -41,3 +41,18 @@ export function hungFins(roster: readonly NativeAgent[], placed: readonly WebThr
     finished: open ? fins.filter((agent) => !asked(agent) && childStateOf(agent).kind === "ended").length : 0,
   }
 }
+
+/** The list's two sections: the Threads that lead, and the rest. */
+export interface ListSections<T> {
+  leading: readonly T[]
+  rest: readonly T[]
+}
+
+/**
+ * The list's sections by its view: with Apexes first (`apexes`), the Apexes the person made lead and every other Thread
+ * follows, one that leads Fins among them; in any other view every Thread is one list.
+ */
+export function listSections<T extends { id: string }>(view: string, threads: readonly T[], apexes: ReadonlySet<string>): ListSections<T> {
+  if (view !== "apexes") return { leading: [], rest: threads }
+  return { leading: threads.filter((thread) => apexes.has(thread.id)), rest: threads.filter((thread) => !apexes.has(thread.id)) }
+}

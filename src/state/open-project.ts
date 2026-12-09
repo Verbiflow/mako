@@ -64,10 +64,6 @@ export interface RecentProject {
   latest?: ThreadRef
 }
 
-/** Recents the palette shows with nothing typed. */
-export const RECENT_SHOWN = 8
-/** Found checkouts it shows with nothing typed. */
-export const FOUND_SHOWN = 5
 /** macOS's Privacy & Security pane for files and folders. */
 const FILES_PRIVACY = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
 

@@ -5,6 +5,7 @@ import { fieldsOf, searchPalette, flatRows, type PaletteCategory, type PaletteIt
 import { memoryBoost, rememberPick, resetPaletteMemory } from "../src/state/palette-memory"
 import { settingsItems, type SettingsEntry } from "../src/components/palette/settings-items"
 import { settingAnchor } from "../src/lib/setting-anchor"
+import { nextCategory, paletteKeyStep, paletteShowStep, stopsDefault, withPaletteExtras, type PaletteExtrasContext } from "../src/lib/palette-steps"
 
 /*
  * The palette's ranking, on rows shaped like a real window's: the desk's commands, Settings' sections, a few
@@ -226,6 +227,83 @@ console.log("PASS: > and @ narrow, tabs show every match, a project scope holds 
   }
 }
 console.log("PASS: rows and groups hold their places as a word is typed")
+
+// The palette's keys (`palette-steps.ts`): ⌘K toggles it, ⌘P switches to Files keeping what's typed, closed it opens
+// empty; while open every key is its own, Escape backs out of a scope and then closes it alone.
+{
+  const closed = { open: false, category: "all" as const }
+  assert.deepEqual(paletteShowStep(closed, {}, "all"), { kind: "show", category: "all", scope: undefined, fresh: true, clearQuery: false }, "⌘K opens it, empty")
+  assert.deepEqual(paletteShowStep({ open: true, category: "all" }, {}, "all"), { kind: "close" }, "⌘K while it's open closes it")
+  assert.deepEqual(paletteShowStep({ open: true, category: "all" }, {}, "files"), { kind: "show", category: "files", scope: undefined, fresh: false, clearQuery: false }, "⌘P switches to Files, keeping what's typed")
+  assert.deepEqual(paletteShowStep({ open: true, category: "files" }, {}, "all"), { kind: "show", category: "all", scope: undefined, fresh: false, clearQuery: false }, "⌘K switches back")
+  assert.deepEqual(paletteShowStep({ open: true, category: "all" }, { scope: { kind: "models" } }, "all"), { kind: "show", category: "all", scope: { kind: "models" }, fresh: false, clearQuery: true }, "⌘⇧M goes straight into the models, from an empty field")
+  assert.deepEqual(paletteShowStep(closed, { category: "threads" }, "all"), { kind: "show", category: "threads", scope: undefined, fresh: true, clearQuery: false }, "a tab asked for")
+
+  const plain = { key: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false }
+  const at = { empty: false, caretAtEnd: true, scoped: false, rowScopes: false, active: true }
+  const step = (key: string, state: Partial<typeof at> = {}, modifiers: Partial<typeof plain> = {}, command?: string) => paletteKeyStep({ ...plain, ...modifiers, key }, { ...at, ...state }, command)
+  // Every key that isn't a desk command's chord is the palette's: none reaches the page underneath.
+  for (const key of ["z", "q", "x", "ArrowDown", "ArrowUp", "Tab", "Escape", "Enter", "Backspace", "@"]) assert.ok(step(key) !== "chord" && step(key) !== "close-for-chord", `${key} is the palette's alone`)
+  assert.deepEqual(step("z"), { kind: "typed" }, "letters go to its field")
+  assert.deepEqual(step("Escape"), { kind: "close" }, "Escape closes it, and nothing under it")
+  assert.deepEqual(step("Escape", { scoped: true }), { kind: "leave-scope" }, "in a project, Escape backs out first")
+  assert.deepEqual(step("ArrowDown"), { kind: "move", by: 1 })
+  assert.deepEqual(step("n", {}, { ctrlKey: true }), { kind: "move", by: 1 })
+  assert.deepEqual(step("ArrowUp"), { kind: "move", by: -1 })
+  assert.deepEqual(step("Enter"), { kind: "run", alternate: false })
+  assert.deepEqual(step("Enter", {}, { metaKey: true }), { kind: "run", alternate: true }, "⌘↩ runs a row's alternate")
+  assert.deepEqual(step("Enter", { active: false }), { kind: "nothing" })
+  assert.deepEqual(step("Tab", { rowScopes: true }), { kind: "enter-scope" }, "Tab looks inside a project")
+  assert.deepEqual(step("Tab"), { kind: "nothing" }, "and on any other row keeps the caret in the field")
+  assert.deepEqual(step("ArrowRight", { rowScopes: true }), { kind: "enter-scope" })
+  assert.deepEqual(step("ArrowRight", { empty: true, caretAtEnd: true }), { kind: "tab", by: 1 }, "→ with nothing typed moves along the tabs")
+  assert.deepEqual(step("ArrowLeft", { empty: true }), { kind: "tab", by: -1 })
+  assert.deepEqual(step("ArrowLeft", { empty: true, scoped: true }), { kind: "leave-scope" })
+  assert.deepEqual(step("ArrowRight", { empty: false, caretAtEnd: false }), { kind: "typed" }, "with words typed, ← and → move the caret")
+  assert.deepEqual(step("Backspace", { empty: true, scoped: true }), { kind: "leave-scope" })
+  assert.equal(stopsDefault({ kind: "typed" }), false)
+  assert.equal(stopsDefault({ kind: "nothing" }), true)
+  assert.equal(step("k", {}, { metaKey: true }, "view.command-palette"), "chord", "⌘K goes to its command, which closes it")
+  assert.equal(step("p", {}, { metaKey: true }, "view.quick-open"), "chord", "⌘P to its, which switches to Files")
+  assert.equal(step("m", {}, { metaKey: true, shiftKey: true }, "model.pick"), "chord")
+  assert.equal(step("b", {}, { metaKey: true }, "view.toggle-rail"), "close-for-chord", "any other command's chord closes it and runs")
+  assert.equal(nextCategory("all", 1), "threads")
+  assert.equal(nextCategory("all", -1), "files", "the tabs wrap round")
+
+  // The palette's own rows: an address is Open project's, first; the words search every conversation, last; nothing
+  // found makes them a new Thread.
+  const made = (id: string) => (raw: string): PaletteItem => ({ ...command(id, raw), id: `${id}:typed` })
+  const rows = { openProject: made("open-project"), searchConversations: made("search"), newThread: made("new-thread") }
+  const context: Omit<PaletteExtrasContext, "raw"> = { prefix: undefined, category: "all", scope: undefined, canChooseFolder: true, canSearchConversations: true }
+  const extras = (query: string, more: Partial<typeof context> = {}) => flatRows(withPaletteExtras(search(query), { ...context, raw: query.trim(), ...more }, rows)).map((row) => row.item.id)
+  assert.equal(extras("toggle").at(-1), "search:typed", "the last row searches every conversation for the words")
+  assert.equal(extras("~/code")[0], "open-project:typed", "a path is a project to open")
+  assert.ok(!extras("~/code", { canChooseFolder: false }).includes("open-project:typed"), "where the window can't open a folder, no")
+  assert.deepEqual(extras("qqzzxx unfindable"), ["search:typed", "new-thread:typed"], "nothing found offers a new Thread with the words")
+  assert.deepEqual(extras("qqzzxx unfindable", { category: "files" }), [], "Files makes nothing of the words")
+  assert.ok(!extras("t").includes("search:typed"), "one letter searches no conversation")
+
+  // While open, the palette hears every key first: its listener is on the window's capture phase, added as the desk
+  // starts, before any of the page's, and handed over only while it's open.
+  const listeners: Array<(event: KeyboardEvent) => void> = []
+  // The window reduced to the listener the palette's keys add.
+  Object.assign(globalThis, { addEventListener: (type: string, listener: (event: KeyboardEvent) => void, capture?: boolean) => {
+    if (type === "keydown" && capture === true) listeners.push(listener)
+  } })
+  const { holdPaletteKeys } = await import("../src/components/palette/palette-keys")
+  Reflect.deleteProperty(globalThis, "addEventListener")
+  assert.equal(listeners.length, 1, "one keydown listener, on the capture phase")
+  const heard: string[] = []
+  // SAFETY: a key event reduced to its key.
+  const press = (key: string) => listeners[0]!({ key } as KeyboardEvent)
+  press("a")
+  const release = holdPaletteKeys((event) => heard.push(event.key))
+  press("b")
+  release()
+  press("c")
+  assert.deepEqual(heard, ["b"], "only while it's open")
+}
+console.log("PASS: ⌘K toggles, ⌘P switches keeping the query, every key is the palette's while open, Escape backs out then closes")
 
 // 5,000 Threads: index once, then each keystroke.
 {

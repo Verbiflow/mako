@@ -147,6 +147,17 @@ function followListed(): void {
 
 /** The listed Apexes as the desk's own store holds a Mac's: their entries, plans, and whose they are. */
 function toDesk(state: WebApexesState, devices: AccountListState["devices"]): void {
+  const { byThread, plans, elsewhere } = deskApexes(state, devices)
+  const desk = apexesStore.get()
+  if (sameKeys(desk.byThread, byThread) && sameKeys(desk.plans, plans) && sameKeys(desk.elsewhere, elsewhere)) return
+  apexesStore.set((held) => ({ ...held, byThread, plans, elsewhere, loaded: true }))
+}
+
+/**
+ * What the desk's store holds of the listed Apexes: each one's entry and plan, and whose it is (`elsewhere`, by the
+ * device's name), with since when that device is quiet, which makes its Overview the last it said and read-only.
+ */
+export function deskApexes(state: Pick<WebApexesState, "byDevice" | "plans" | "plansAt" | "listed">, devices: AccountListState["devices"]) {
   const byThread: Record<string, ApexEntry> = {}
   const plans: Record<string, string> = {}
   const elsewhere: Record<string, ApexElsewhere> = {}
@@ -157,9 +168,7 @@ function toDesk(state: WebApexesState, devices: AccountListState["devices"]): vo
     if (plan !== undefined) plans[listed.thread] = plan
     elsewhere[listed.thread] = { device: devices.get(listed.deviceId)?.name ?? "its Mac", ...(listed.quietSince && { quietSince: listed.quietSince }), ...(listed.planCut && { planCut: true }) }
   }
-  const desk = apexesStore.get()
-  if (sameKeys(desk.byThread, byThread) && sameKeys(desk.plans, plans) && sameKeys(desk.elsewhere, elsewhere)) return
-  apexesStore.set((held) => ({ ...held, byThread, plans, elsewhere, loaded: true }))
+  return { byThread, plans, elsewhere }
 }
 
 function sameKeys<Value>(left: Readonly<Record<string, Value>>, right: Readonly<Record<string, Value>>): boolean {

@@ -8,7 +8,8 @@ import { listedSummaries } from "../src/web-client/desk-listing"
 import { canonicalThreadRefs, readsThreadRefs, selectAcpPresence, selectSessionOwners } from "../src/state/acp-presence"
 import { acpStore } from "../src/state/acp-state"
 import { hydrateLiveSummaries, listLive } from "../src/state/live-recovery"
-import { groupThreadFolders, heldFolderRanks, keptFolderRanks, orderThreadFolders, savedFolderRanks, settledFolderRanks, workedFolderRanks } from "../src/lib/thread-folders"
+import { drawnFolderRanks, folderClosed, folderPress, groupThreadFolders, heldFolderRanks, keptFolderRanks, orderThreadFolders, savedFolderRanks, settledFolderRanks, threadFolderKey, unsentFolder, workedFolderRanks } from "../src/lib/thread-folders"
+import { railRanksStore, releaseRevealedFolder, revealFolder } from "../src/state/rail-ranks"
 import type { ThreadRef } from "../src/lib/types"
 
 /**
@@ -158,4 +159,63 @@ test("a folder added while the pointer holds the rail takes its own place", () =
   const held = { "/a": "2026-11-10T00:00:00.000Z" }
   const ranks = { "/a": "2026-11-17T00:00:00.000Z", "/new": "2026-11-17T00:00:00.000Z" }
   assert.deepEqual(heldFolderRanks(held, ranks), { "/a": "2026-11-10T00:00:00.000Z", "/new": "2026-11-17T00:00:00.000Z" })
+})
+
+test("a Thread just started lands where the person looks, and moves nothing for good until it's sent", () => {
+  // `revealFolder`: the folder is ranked as worked on when the Thread was started, and open for this view.
+  const folder = "/Users/you/code/ledger"
+  revealFolder(folder, "tab-1", Date.parse("2026-11-20T00:00:00.000Z"))
+  const reveal = railRanksStore.get().reveal
+  assert.deepEqual(reveal, { key: threadFolderKey({ cwd: folder }), tab: "tab-1", at: Date.parse("2026-11-20T00:00:00.000Z"), open: true })
+  const screen = { tab: "tab-1", viewingThread: false, liveOpen: false, unsent: true }
+  assert.equal(unsentFolder(reveal, screen), reveal!.key, "its unsent Thread is on screen")
+  assert.equal(unsentFolder(reveal, { ...screen, unsent: false }), null, "sent: the folder ranks by its work from here")
+  assert.equal(unsentFolder(reveal, { ...screen, tab: "tab-2" }), null, "another tab looks elsewhere")
+  assert.equal(unsentFolder(reveal, { ...screen, viewingThread: true }), null, "and so does another Thread opened over it")
+  assert.equal(unsentFolder(reveal, { ...screen, liveOpen: true }), null)
+  // Far down the list, it's drawn ranked first while unsent; the ranks a window saves are only what landed.
+  const worked = { "/a": "2026-11-17T00:00:00.000Z", [reveal!.key]: "2026-10-01T00:00:00.000Z" }
+  const kept = { "/b": "2026-11-16T00:00:00.000Z" }
+  const drawn = drawnFolderRanks(worked, kept, { key: reveal!.key, at: reveal!.at })
+  const order = (ranks: Record<string, string>) => Object.keys(ranks).sort((left, right) => ranks[right]!.localeCompare(ranks[left]!))
+  assert.deepEqual(order(drawn), [reveal!.key, "/a", "/b"], "the unsent Thread's folder is drawn first")
+  assert.equal(worked[reveal!.key], "2026-10-01T00:00:00.000Z", "and what's saved for the next window is untouched")
+  assert.deepEqual(drawnFolderRanks(worked, kept, null), settledFolderRanks(worked, kept), "left unsent, the order is as it was")
+  // Open for the reveal, whatever the person's stored choice; folding it hands the reveal back and leaves that choice closed.
+  assert.equal(folderClosed(true, false, true), false, "a cold folder opens for the reveal")
+  assert.equal(folderClosed(false, true, true), false, "so does one the person folded")
+  assert.equal(folderClosed(true, false, false), true, "a cold folder starts closed")
+  assert.equal(folderClosed(false, false, false), false, "a warm one open")
+  assert.equal(folderClosed(false, true, false), true, "the stored flag flips the default")
+  assert.deepEqual(folderPress(false, true, true), { release: true, toggle: false }, "folded by the person before: the reveal goes, their choice stands")
+  assert.deepEqual(folderPress(false, false, true), { release: true, toggle: true }, "open by their choice: folding it is theirs to keep")
+  assert.deepEqual(folderPress(false, false, false), { release: false, toggle: true })
+  releaseRevealedFolder(reveal!.key)
+  assert.equal(railRanksStore.get().reveal?.open, false, "folded, the reveal no longer holds it open")
+  releaseRevealedFolder("/elsewhere")
+  assert.equal(railRanksStore.get().reveal?.key, reveal!.key, "another folder's fold leaves the reveal alone")
+})
+
+test("position never carries status: work starting, a finished turn, a failure or a reply in a file moves no folder", () => {
+  const at = (n: number) => new Date(minute(n)).toISOString()
+  const ref = (name: string, cwd: string, updated: number): ThreadRef => ({ harness: "codex", nativeId: name, path: `/Users/ana/.codex/sessions/${name}.jsonl`, cwd, workspace: cwd, title: name, startedAt: at(updated), updatedAt: at(updated) })
+  const refs = [ref("api-1", "/Users/ana/api", 30), ref("api-2", "/Users/ana/api", 20), ref("web-1", "/Users/ana/web", 10), ref("web-2", "/Users/ana/web", 5)]
+  const folderMap = (path: string) => path
+  const order = (list: ThreadRef[], activity: Record<string, { running?: boolean; needsInput?: boolean; failed?: boolean; unread?: boolean }> = {}, priorities: Record<string, number> = {}) => {
+    const folders = groupThreadFolders({ refs: list, pinnedThreads: [], pinnedFolders: [], sortBy: "recent", activity, priorities, folderMap })
+    const ranks = workedFolderRanks({ refs: list, live: [], owners: [], folderMap })
+    return orderThreadFolders(folders, ranks, "recent").map((folder) => ({ folder: folder.key, rows: folder.refs.map((each) => each.nativeId) }))
+  }
+  const before = order(refs)
+  assert.deepEqual(before.map((each) => each.folder), ["/Users/ana/api", "/Users/ana/web"])
+  const last = refs[3]!.path
+  assert.deepEqual(order(refs, { [last]: { running: true } }, { [last]: 2 }), before, "a Thread starting work in the last folder lifts nothing")
+  assert.deepEqual(order(refs, { [last]: { unread: true } }, { [last]: 3 }), before, "nor a finished turn")
+  assert.deepEqual(order(refs, { [last]: { failed: true } }, { [last]: 4 }), before, "nor a failure")
+  assert.deepEqual(order(refs, { [last]: { needsInput: true } }, { [last]: 5 }), before, "nor an ask")
+  // An agent's reply lands in the last folder's file: its row rises within its folder, the folders stay.
+  const replied = refs.map((each) => (each.path === last ? { ...each, updatedAt: at(90) } : each))
+  const after = order(replied)
+  assert.deepEqual(after.map((each) => each.folder), before.map((each) => each.folder), "a reply in a file must not reorder folders")
+  assert.deepEqual(after[1]?.rows, ["web-2", "web-1"], "an idle Thread follows its file within its folder")
 })

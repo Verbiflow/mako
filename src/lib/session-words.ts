@@ -79,6 +79,30 @@ export function sendsToWords(facts: Pick<SessionFacts, "title" | "fork">, harnes
   return `To ${sessionCalled(facts, harness)}`
 }
 
+/** The line a Thread's list of Sessions folds its asleep ones behind: "3 more, asleep". */
+export function asleepFoldWords(folded: number): string {
+  return `${folded} more, asleep`
+}
+
+/** The composer's line over its field: where the words go, how that Session stands, and what it was forked from. */
+export interface SendsToLine {
+  words: string
+  standing: string
+  forked: string | undefined
+}
+
+/**
+ * The composer's line over its field on the desk (`ComposerSendsTo`): where the words go, how that Session stands, and
+ * the Session it was forked from (`parent`, its tab's title), said only where its name doesn't already say it.
+ */
+export function sendsToLine(facts: SessionFacts, harness: string, parent: string | undefined, now: number): SendsToLine {
+  return {
+    words: sendsToWords(facts, harness),
+    standing: standingBrief(facts, now),
+    forked: parent && parent !== sessionName(facts, harness) ? `fork of ${parent}` : undefined,
+  }
+}
+
 /** How long a resting Session has rested, for a sentence: "20 days", "a day", "5 hours". */
 export function restedFor(milliseconds: number): string {
   const hours = Math.floor(milliseconds / 3_600_000)

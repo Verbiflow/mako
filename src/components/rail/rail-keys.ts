@@ -24,3 +24,24 @@ export function railThreadRows(): HTMLElement[] {
 export function railThreadRowKeys(): string[] {
   return railThreadRows().flatMap((row) => (row.dataset.flipKey ? [row.dataset.flipKey] : []))
 }
+
+/** How long ⌘ is held alone before the rows show their keys: a ⌘K or ⌘N pressed at once shows none. */
+export const JUMP_HINT_MS = 200
+
+/** The keys a ⌘1–9 press is read by. */
+type JumpKey = Pick<globalThis.KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">
+
+/** Whether this key down starts the wait before the rows show their keys: ⌘ (or Ctrl) going down alone. */
+export function jumpHintsStart(event: JumpKey): boolean {
+  return (event.key === "Meta" || event.key === "Control") && !event.shiftKey && !event.altKey
+}
+
+/**
+ * The row (counted from 0, as `railThreadRows` lists them) a ⌘1–9 press opens, held or not; none for any other chord:
+ * ⌘⇧ digits are the strip's surfaces, ⌃⌘ digits the first five models.
+ */
+export function jumpRow(event: JumpKey): number | undefined {
+  if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || (event.metaKey && event.ctrlKey)) return undefined
+  if (!/^Digit[1-9]$/.test(event.code)) return undefined
+  return Number(event.code.slice(5)) - 1
+}

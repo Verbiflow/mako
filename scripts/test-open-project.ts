@@ -112,7 +112,10 @@ try {
 
   const scanned = await folders.scan()
   const found = scanned.checkouts.map((each) => each.path.slice(home.length + 1)).sort()
-  assert.deepEqual(found, ["code/lantern", "code/org/deep/tool"], `depth four, no dependencies, no worktrees, no guarded folders: ${JSON.stringify(found)}`)
+  // macOS guards Desktop, Documents and Downloads, so the scan of home leaves them for the person to ask for; elsewhere
+  // nothing guards them, and they are home's like any other folder (`ProjectFolders`, `onMac`).
+  const guardedFound = process.platform === "darwin" ? [] : ["Documents/guarded"]
+  assert.deepEqual(found, [...guardedFound, "code/lantern", "code/org/deep/tool"], `depth four, no dependencies, no worktrees, guarded folders only off a Mac: ${JSON.stringify(found)}`)
   assert.equal(scanned.checkouts.find((each) => each.name === "lantern")?.remote, "acme/lantern")
   assert.ok(scanned.checkouts.every((each) => each.branch), "each says its branch")
   const within = await folders.scan([join(home, "Documents")])

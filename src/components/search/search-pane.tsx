@@ -7,6 +7,7 @@ import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useVirtualRows } from "@/lib/virtual-rows"
 import type { FileMatches, SearchResults, ThreadMatches } from "@/lib/types"
+import { isLine, resultRows, searchKeyStep, selectedIndex, type SearchLineRow, type SearchRow } from "@/lib/search-rows"
 import {
   CaseSensitiveIcon,
   MessagesSquareIcon,
@@ -87,31 +88,21 @@ export function SearchPane() {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return
-      // The palette, a menu or a dialog over Search keeps its own keys.
-      if (document.querySelector("[role=dialog], [role=menu]")) return
-      if (event.key === "Escape") {
-        event.preventDefault()
-        search.close()
-        return
-      }
       const target = event.target instanceof HTMLElement ? event.target : null
-      // Keys typed elsewhere (another pane's field) aren't Search's; its field and its results are.
-      const here = !target || target === document.body || Boolean(view.current?.contains(target))
-      if (!here || event.altKey || event.ctrlKey || event.shiftKey) return
       const { rows, selected } = keys.current
-      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.metaKey) {
-        const next = stepIndex(rows, selected, event.key === "ArrowDown" ? 1 : -1)
-        if (next === undefined) return
-        event.preventDefault()
-        setCursor(rows[next]!.key)
-        return
-      }
-      // Enter on a toggle or Close is that button's own; on the field or a match it opens the selected match.
-      if (event.key !== "Enter" || (target?.closest("button") && !target.closest("[data-search-row]"))) return
-      const row = selected === undefined ? undefined : rows[selected]
-      if (!row) return
+      const step = searchKeyStep(event, {
+        // The palette, a menu or a dialog over Search keeps its own keys.
+        covered: document.querySelector("[role=dialog], [role=menu]") !== null,
+        // Keys typed elsewhere (another pane's field) aren't Search's; its field and its results are.
+        here: !target || target === document.body || Boolean(view.current?.contains(target)),
+        // Enter on a toggle or Close is that button's own; on the field or a match it opens the selected match.
+        onButton: Boolean(target?.closest("button") && !target.closest("[data-search-row]")),
+      }, rows, selected)
+      if (!step) return
       event.preventDefault()
-      openRow(row, event.metaKey)
+      if (step.kind === "close") search.close()
+      else if (step.kind === "select") setCursor(step.key)
+      else openRow(step.row, step.newTab)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -198,7 +189,7 @@ export function SearchPane() {
               const row = rows[index]
               if (!row) return
               setCursor(row.key)
-              openRow(row, newTab)
+              if (isLine(row)) openRow(row, newTab)
             }}
           />
         ) : query.trim().length < 2 ? (
@@ -267,68 +258,10 @@ function Summary({
   )
 }
 
-type Row =
-  | { kind: "file-header"; key: string; file: FileMatches }
-  | { kind: "file-line"; key: string; path: string; line: number; text: string }
-  | { kind: "thread-header"; key: string; thread: ThreadMatches }
-  | { kind: "thread-line"; key: string; path: string; role: string; text: string }
-
-type LineRowOf = Extract<Row, { kind: "file-line" | "thread-line" }>
-
-/** Every row the list draws, files first, each header followed by its matches. */
-function resultRows(results: SearchResults | undefined): Row[] {
-  const list: Row[] = []
-  if (!results || results.error) return list
-  for (const file of results.files) {
-    list.push({ kind: "file-header", key: `f:${file.path}`, file })
-    for (const line of file.lines) {
-      list.push({
-        kind: "file-line",
-        key: `f:${file.path}:${line.line}`,
-        path: file.path,
-        line: line.line,
-        text: line.text,
-      })
-    }
-  }
-  for (const thread of results.threads) {
-    list.push({ kind: "thread-header", key: `t:${thread.path}`, thread })
-    thread.lines.forEach((line, index) => {
-      list.push({
-        kind: "thread-line",
-        key: `t:${thread.path}:${index}`,
-        path: thread.path,
-        role: line.role,
-        text: line.text,
-      })
-    })
-  }
-  return list
-}
-
-function isLine(row: Row | undefined): row is LineRowOf {
-  return row?.kind === "file-line" || row?.kind === "thread-line"
-}
-
-/** The selected match: the row the keyboard left on, else the first match. Headers are never selected. */
-function selectedIndex(rows: readonly Row[], cursor: string | undefined): number | undefined {
-  const at = cursor === undefined ? -1 : rows.findIndex((row) => row.key === cursor)
-  if (at !== -1 && isLine(rows[at])) return at
-  const first = rows.findIndex(isLine)
-  return first === -1 ? undefined : first
-}
-
-/** The next match up or down from `from`, passing over headers; none past either end. */
-function stepIndex(rows: readonly Row[], from: number | undefined, by: 1 | -1): number | undefined {
-  for (let index = (from ?? -by) + by; index >= 0 && index < rows.length; index += by) if (isLine(rows[index])) return index
-  return undefined
-}
-
 /** A match opened: a file at its line, a conversation; `newTab` keeps what's showing and opens it beside, in a tab. */
-function openRow(row: Row, newTab: boolean) {
+function openRow(row: SearchLineRow, newTab: boolean) {
   if (row.kind === "file-line") void (newTab ? viewer.openInNewTab(row.path, row.line) : viewer.open(row.path, row.line))
-  else if (row.kind === "thread-line") void actions.openSession(row.path, { inNewTab: newTab })
-  else return
+  else void actions.openSession(row.path, { inNewTab: newTab })
   search.close()
 }
 
@@ -342,7 +275,7 @@ function Results({
   selected,
   onOpen,
 }: {
-  rows: Row[]
+  rows: SearchRow[]
   query: string
   selected: number | undefined
   onOpen: (index: number, newTab: boolean) => void

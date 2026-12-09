@@ -36,8 +36,8 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  *   org's Macs are 50. On 2026-12-08 every Mac suite ran on Linux twice, on GitHub's ubuntu-24.04 runner and on a
  *   32-core EC2 machine (docs/ci-runners.md): the 38 that passed both, whose every part took 150 s or less there and
  *   whose checks run there rather than skip (window-cover's helper is the Mac's alone), moved here. Their Linux seconds
- *   are that run's. The 46 that failed both, and those that passed slower than that (session-picker-ui,
- *   image-markup-ui), stay on the Mac.
+ *   are that run's. The 46 that failed both, and those that passed slower than that (session-picker-ui, since
+ *   replaced by Node tests, image-markup-ui), stay on the Mac.
  * - `MAIN`: on main alone, on a Mac. In the four weeks to 2026-12-04 it failed no pull request, or one, while it took
  *   20 s or more; main still runs it after every merge.
  * - `MOVES`: on a Mac for a pull request that moves a Thread or names its place (`ci-changes.mjs`'s `moves`), in a job of
@@ -76,19 +76,15 @@ const SUITES = [
   // Caught a change on two or more pull requests that the gate passed.
   [211, "test:limit-notice-ui", MAC],
   [195, "test:follow-ui", MAC],
-  [170, "test:rail-ui", MAC],
   [180, "test:lazy-pieces-ui", LINUX],
-  [73, "test:phone-scroll-ui", MAC],
   [83, "test:inbox-ui", MAC],
   [43, "test:workspace-ui", MAC],
-  [49, "test:side-rail-ui", MAC],
   [40, "test:account-threads-ui", LINUX],
   // Its hidden window's capture timed out on every mac-host gate run (GPU or software, hidden or shown), while the
   // hidden windows of the UI suites here capture on the same macos-15 image.
   [20, "test:desk-browser-electron", MAC],
   // Under 20 s, or too new to have a record, so they stay at review.
   [30, "test:queued-edit-ui", LINUX],
-  [25, "test:search-keys-ui", MAC],
   [18, "test:mend-ui", LINUX],
   [8, "test:terminal-ui", MAC],
   [15, "test:shell-run-ui", LINUX],
@@ -116,15 +112,9 @@ const SUITES = [
   // Run by no CI job until 2026-12-06, and several had rotted unseen (a check's words, a row's size, a selector #337
   // took away): each passed alone on a Mac, its seconds from there.
   [57, "test:phone-open-ui", MAC],
-  [22, "test:web-desk-ui", MAC],
-  [10, "test:rail-health-ui", MAC],
-  [25, "test:session-picker-ui", MAC],
-  [5, "test:rail-focus-ui", LINUX],
   [5, "test:line-comments-ui", LINUX],
   [17, "test:continue-checkpoint-ui", LINUX],
   [26, "test:folder-hold-ui", LINUX],
-  [43, "test:palette-ui", MAC],
-  [37, "test:phone-rail-ui", MAC],
   [19, "test:prompt-suggestions-ui", LINUX],
   // Rotted unseen until 2026-12-06: a stopped turn's words fold behind its stopped line since #1024, and its fixture's
   // entries were the shape from before Entry (2b5bdbe4c8); a sent message is held near the top since #1022, a fork's
@@ -150,7 +140,6 @@ const SUITES = [
   [20, "test:clipboard-ui", MAC],
   [20, "test:composer-undo-ui", MAC],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
-  [36, "test:open-project-ui", MAIN],
   [30, "test:approval-answer-ui", MAIN],
   [30, "test:model-picker-ui", MAIN],
   [23, "test:appshot-ui", MAIN],
@@ -229,12 +218,6 @@ const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.u
 const PART_SECONDS = {
   "test:limit-notice-ui: node_modules/.tmp/test-shiver-limit-ui.mjs": 1,
   "test:limit-notice-ui: scripts/test-limit-notice-ui.mjs": 210,
-  "test:rail-ui: scripts/test-rail-ui.mjs": 24,
-  "test:rail-ui: scripts/test-rail-calm-ui.mjs": 34,
-  "test:rail-ui: scripts/test-rail-stable-ui.mjs": 57,
-  "test:rail-ui: scripts/test-kept-session-ui.mjs": 17,
-  "test:rail-ui: scripts/test-versions-ui.mjs": 44,
-  "test:rail-ui: scripts/test-store-formats-ui.mjs": 27,
   "test:desk-browser-electron: electron scripts/test-desk-browser-electron.mjs": 49,
 }
 

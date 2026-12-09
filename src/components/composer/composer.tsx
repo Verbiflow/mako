@@ -82,6 +82,7 @@ import {
   composerEnterAction,
   composerRunningPlaceholder,
   composerTurnRunning,
+  savedSessionPlaceholder,
 } from "@/lib/composer-action"
 import { textOf } from "@/lib/format"
 import { mentionAt, replaceMention, type ActiveMention } from "@/lib/mentions"
@@ -1493,19 +1494,16 @@ export function Composer() {
             ? `Reply — moves this conversation to ${harnessTitle(newHarness)}`
             : finsHere ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
       : routedHarness
-        ? newHarness !== routedHarness
-          ? `Reply — moves this conversation to ${harnessTitle(newHarness)}`
-          : viewingResumeUnavailable
-            ? `Reply — continues in a new ${harnessTitle(routedHarness)} session`
-            : viewingKept === "copy"
-              ? `Reply — continues from this transcript in a new ${harnessTitle(routedHarness)} session`
-              : viewingKept === "records" && viewingOutdated
-              ? `Reply — continues from its transcript in a new ${harnessTitle(routedHarness)} session`
-              : viewingKept === "records"
-              ? `Reply — Mako restores this session and ${harnessTitle(routedHarness)} resumes it`
-              : viewingRunning
-                ? `Queue for ${harnessTitle(routedHarness)}`
-                : finsHere ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
+        ? savedSessionPlaceholder({
+            routed: routedHarness,
+            chosen: newHarness,
+            title: harnessTitle,
+            resumeUnavailable: Boolean(viewingResumeUnavailable),
+            kept: viewingKept,
+            outdated: viewingOutdated,
+            running: viewingRunning,
+            fins: finsHere ? FIN_WORD : null,
+          })
         : newSessionKey
           ? `Start a ${harnessTitle(newHarness)} session in this Thread`
           : "Ask anything"

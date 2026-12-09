@@ -7,6 +7,7 @@ import { ApexMark } from "@/components/ui/apex-mark"
 import { cn } from "@/lib/utils"
 import { loadWebPaused, pauseWebMacs, useEveryWebApex, useWebPaused, type WebPlanAsk } from "./apexes"
 import { useWebClient } from "./client"
+import { pauseAllLabel } from "@/lib/pause-all-words"
 import type { WebThread } from "./threads"
 
 /** One row of the glance: an Apex, a line under it, and what it opens. */
@@ -107,7 +108,7 @@ function PauseAllButton({ macs }: { macs: readonly string[] }) {
   const paused = useWebPaused((state) => macs.some((mac) => state.byDevice[mac]))
   if (!macs.length) return null
   return (
-    <button type="button" aria-label={paused ? "Resume all work" : "Pause all work"} data-pause-all={paused ? "paused" : "running"} onClick={() => void pauseWebMacs(client, macs, paused)} className="web-icon-button text-faint">
+    <button type="button" aria-label={pauseAllLabel(paused)} data-pause-all={paused ? "paused" : "running"} onClick={() => void pauseWebMacs(client, macs, paused)} className="web-icon-button text-faint">
       {paused ? <PlayIcon className="size-[18px]" /> : <PauseIcon className="size-[18px]" />}
     </button>
   )

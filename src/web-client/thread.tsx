@@ -3,7 +3,7 @@ import { PhoneApexDigest } from "./apex-digest"
 import { PhoneApexQuiet } from "./apex-quiet"
 import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronLeftIcon, ChevronsUpDownIcon, CloudIcon, CopyIcon, EllipsisIcon, FileDiffIcon, FolderTreeIcon, GlobeIcon, LaptopIcon, MoonIcon, MoreHorizontalIcon, PlusIcon, ServerIcon, XIcon } from "lucide-react"
 import { sessionStanding, type OpenedBy } from "@mako/host/contracts/session-choice"
-import { forkedFrom, sessionBrief, sessionDetail, sessionName } from "@/lib/session-words"
+import { asleepFoldWords, forkedFrom, sessionBrief, sessionDetail, sessionName } from "@/lib/session-words"
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "sonner"
@@ -29,7 +29,7 @@ import { StartSheet, type AddingTo } from "./new-thread"
 import { PreviewSheet, ServerCard } from "./preview"
 import { appKey, appShownAs, askPreview, loopbackTarget, useApps, useThreadApp } from "./previews"
 import { useForm } from "./route"
-import { CLOUD_WHERE, openingSession, ownerOf, sessionsByLastWorked, subtitle, type WebSession, type WebThread } from "./threads"
+import { CLOUD_WHERE, openingSession, ownerOf, sessionListRows, subtitle, type WebSession, type WebThread } from "./threads"
 import { Sheet, SheetScroll } from "./sheet"
 import { startingWhere } from "./started"
 import { useThread } from "./use-thread"
@@ -561,9 +561,7 @@ function SessionSwitcher({ thread, current, wide, onSession, onAdd }: { thread: 
 /** The Sessions of a Thread, newest first, the ones asleep folded unless one is open. */
 function SessionList({ thread, current, now, onPick, onAdd }: { thread: WebThread; current: WebSession; now: number; onPick: (session: string) => void; onAdd: (() => void) | undefined }) {
   const [unfolded, setUnfolded] = useState(false)
-  const ordered = sessionsByLastWorked(thread)
-  const shown = ordered.filter((session, index) => unfolded || index === 0 || session === current || sessionStanding(session.facts, now) !== "asleep")
-  const folded = ordered.length - shown.length
+  const { shown, folded } = sessionListRows(thread, current, now, unfolded)
   const facts = thread.sessions.map((session) => session.facts)
   return (
     <>
@@ -594,7 +592,7 @@ function SessionList({ thread, current, now, onPick, onAdd }: { thread: WebThrea
         {folded ? (
           <button type="button" data-session-fold className="web-choice text-muted-foreground" onClick={() => setUnfolded(true)}>
             <MoonIcon aria-hidden className="size-[18px] shrink-0" />
-            {folded === 1 ? "1 more, asleep" : `${folded} more, asleep`}
+            {asleepFoldWords(folded)}
           </button>
         ) : null}
         {onAdd ? (

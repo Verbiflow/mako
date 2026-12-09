@@ -4,8 +4,7 @@ import { HarnessIcon } from "@/components/ui/provider-icon"
 import { ShowOriginal } from "@/components/transcript/show-original"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import { formatRelative } from "@/lib/format"
-import { unreadSummary, unreadRowWords } from "@/lib/unread-records"
-import type { MessageOrigin } from "@/lib/types"
+import { unreadByHarness, unreadOrigins, unreadSummary, unreadRowWords } from "@/lib/unread-records"
 
 /**
  * Records Mako couldn't read, by harness and the version that wrote them:
@@ -17,11 +16,7 @@ import type { MessageOrigin } from "@/lib/types"
  */
 export function UnreadRecords({ report }: { report: UnreadReport | null }) {
   useHarnessIdentity()
-  const harnesses = useMemo(() => {
-    const byHarness = new Map<string, UnreadRow[]>()
-    for (const row of report?.rows ?? []) byHarness.set(row.harness, [...(byHarness.get(row.harness) ?? []), row])
-    return [...byHarness]
-  }, [report])
+  const harnesses = useMemo(() => unreadByHarness(report?.rows ?? []), [report])
   if (!report) return null
   return (
     <div data-unread-records className="mt-2 bg-raised">
@@ -50,12 +45,7 @@ export function UnreadRecords({ report }: { report: UnreadReport | null }) {
 
 function UnreadRowLine({ row }: { row: UnreadRow }) {
   const words = unreadRowWords(row)
-  const origins = useMemo((): MessageOrigin[] => {
-    const example = row.example
-    if (example.kind === "entry") return [{ path: example.path, entries: [{ id: example.id, type: "unread", label: row.kind, ...example.record && { record: example.record } }] }]
-    if (example.kind === "stream") return [{ entries: [{ type: "unread", label: row.kind, stream: example.frame }] }]
-    return []
-  }, [row])
+  const origins = useMemo(() => unreadOrigins(row), [row])
   return (
     <div data-unread-row={row.from} className="flex min-w-0 items-center gap-3 py-0.5 text-label">
       <span className="tabular w-28 shrink-0 truncate text-muted-foreground" title={words.versionDetail}>

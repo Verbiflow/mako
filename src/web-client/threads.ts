@@ -4,7 +4,7 @@ import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { WaitingFor } from "@mako/protocol/attention"
 import type { WorkStatus } from "@mako/host/contracts/thread-marks"
 import { CLOUD_FOLDER_WHERE, listedApexOf, listedOwner, listedPromptedAt, listedSummary, type ListedOwner } from "@mako/host/contracts/listed-conversations"
-import { byLastWorked, openingChoice, staleTarget, type OpenedBy, type SessionFacts } from "@mako/host/contracts/session-choice"
+import { byLastWorked, openingChoice, sessionStanding, staleTarget, type OpenedBy, type SessionFacts } from "@mako/host/contracts/session-choice"
 import type { LiveSummary } from "@mako/host/contracts/live-conversations"
 import { runPlace, type RunPlace } from "@mako/host/contracts/account-devices"
 import { leadSession, threadName } from "@mako/host/contracts/thread-names"
@@ -288,6 +288,22 @@ export function newerThan(thread: WebThread, session: WebSession, now: number, o
 export function sessionsByLastWorked(thread: WebThread): WebSession[] {
   const order = new Map(byLastWorked(thread.sessions.map((session) => session.facts)).map((facts, index) => [facts, index]))
   return [...thread.sessions].sort((left, right) => order.get(left.facts)! - order.get(right.facts)!)
+}
+
+/** A Thread's Sessions as its list shows them, and how many wait folded behind one line. */
+export interface SessionListRows {
+  shown: WebSession[]
+  folded: number
+}
+
+/**
+ * What a Thread's list of Sessions shows (the phone's and the iPad's sheet): newest first, the ones asleep folded
+ * behind one line unless `unfolded`, but never the newest or the one being sent to; `folded` counts those behind it.
+ */
+export function sessionListRows(thread: WebThread, current: WebSession, now: number, unfolded: boolean): SessionListRows {
+  const ordered = sessionsByLastWorked(thread)
+  const shown = ordered.filter((session, index) => unfolded || index === 0 || session === current || sessionStanding(session.facts, now) !== "asleep")
+  return { shown, folded: ordered.length - shown.length }
 }
 
 /** Who answers a Session's calls: its Mac, or its cloud Thread's machine. */

@@ -20,7 +20,7 @@ import "../web-client/style.css"
 
 /**
  * The phone's live Session (`LiveSession`: the desktop's transcript, the dock, the composer) holding a long
- * conversation, for `test-phone-scroll-ui.mjs`. `window.scrollCheck` drives what the host would: a turn that streams
+ * conversation, for `npm run mobile-behavior` (`scripts/mobile-behavior/run.ts`). `window.scrollCheck` drives what the host would: a turn that streams
  * its answer a few words a frame (`stream`), as the host's batches bring it, until `stop`. `?turns=` sets how many
  * turns come before it; `?theme=light` draws it light.
  */

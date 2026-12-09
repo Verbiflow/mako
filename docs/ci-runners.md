@@ -76,8 +76,9 @@ What that means:
   used 56 of the c7a.8xlarge's 64 GB.
 - Three suites fail on the EC2 Mac even when run alone, and pass on GitHub's: `test:window-cover` (the occlusion
   notice never comes), `test:recovery-notice-ui` (the page's animations never end) and `test:apex-adopt-ui` (a timeout).
-  Two more fail only when suites run at once on one desktop (`test:quote-reply-ui`, `test:rail-ui`'s store-formats
-  part), because their windows share the screen. Both problems need fixing before a Mac pool takes pull requests (apex-adopt-ui and quote-reply-ui were cut on 2026-12-08).
+  Two more failed only when suites ran at once on one desktop (`test:quote-reply-ui`, and `test:rail-ui`'s
+  store-formats part before it became `test-store-format-words.ts`), because their windows share the screen. Both
+  problems need fixing before a Mac pool takes pull requests (apex-adopt-ui and quote-reply-ui were cut on 2026-12-08).
 
 ## What it costs
 

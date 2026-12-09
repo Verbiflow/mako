@@ -56,7 +56,20 @@ import { AccountSessions } from "@mako/protocol/account-sessions"
 import { AccountEventSchema } from "@mako/protocol/account-events"
 import { barFrom, forward, percentWords, sentWords, stepFraction, stepWords } from "../src/web-client/move-progress"
 import { endMove, followedWays, listedMove, movesStore, putMove, stepHeard } from "../src/web-client/moves"
-import { followAnswer, moveKept } from "../src/web-client/move-actions"
+import { checkDeviceMove, followAnswer, installOnDevice, moveKept, startMove } from "../src/web-client/move-actions"
+import { movePlaceRow, moveStripTitle, type DeviceCheck } from "../src/web-client/move-rows"
+import type { DevicePlace } from "../src/web-client/places"
+import { deskApexes, type ListedWebApex } from "../src/web-client/apexes"
+import type { Place } from "@mako/host/contracts/run-places"
+import type { DeviceMoveCheck } from "@mako/host/contracts/device-move-check"
+import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
+import { placeRowFix } from "../src/lib/place-fixes"
+import { harnessLabel } from "../src/lib/harness-label"
+import { MOVE_WORDS } from "../src/lib/move-words"
+import { railTopRows } from "../src/lib/rail-top-rows"
+import { threadStatusLabel } from "../src/lib/live-mark-state"
+import { fixtureHarnesses } from "../src/dev/harness-fixtures"
+import { threadsStore } from "../src/state/thread-store"
 import { continueChoice, startContinue, webContinues } from "../src/web-client/continue-actions"
 import { continueRefusalShown } from "@mako/host/contracts/cloud-continues"
 import { appKey, appShownAs, appsStore, loopbackTarget, readApp, serversOf, withPath } from "../src/web-client/previews"
@@ -76,6 +89,13 @@ import { z } from "zod"
 import { AccountList, accountListStore, type WebDevice } from "../src/web-client/account-list"
 import { WebCopies } from "../src/web-client/copies"
 import type { CopyAnswer } from "@mako/host/contracts/copy-history"
+
+/** A call to the Mac as the gateway carries it: its arguments, each a runtime value. */
+const MacCallArgsSchema = z.object({ args: z.array(z.object({ value: z.unknown() })) })
+/** What an install on another device asks for. */
+const InstallAskSchema = z.object({ action: z.string(), harness: z.string() })
+/** A move's ID. */
+const MoveIdSchema = z.string().min(1)
 // What the window's own code writes of a conversation goes through the door (`receiveLive`), or the suite fails.
 failAroundTheDoor(acpStore, receivingLive, readingLive)
 
@@ -1862,4 +1882,244 @@ test("a device's harness that can't start there offers the nearest that can, so 
   const offered = withInstead([harness("codex", false), harness("claude", true), harness("cursor", false, true), harness("grok", false)], ["codex", "cursor", "claude", "grok"])
   assert.deepEqual(offered.map((each) => [each.harness, each.instead]), [["codex", "claude"], ["claude", undefined], ["cursor", undefined], ["grok", "claude"]])
   assert.deepEqual(withInstead([harness("codex", false)], ["codex"]).map((each) => each.instead), [undefined], "none ready there: nothing to offer")
+})
+
+test("Move to…'s rows: each device's line, whether it can be chosen, and its one fix, as the Thread's Mac weighed it", () => {
+  // Each harness by its own name, as the desk's descriptors give it.
+  threadsStore.set({ descriptors: fixtureHarnesses })
+  const now = Date.parse(at(10))
+  const up = { up: true, at: at(-60), quiet: false }
+  const id = (n: number) => uuid(950 + n)
+  const named = ["Study", "build-box", "lab", "gpu-rig", "Attic", "edge"] as const
+  const list = new Map<string, WebDevice>(named.map((name, n) => {
+    const device: WebDevice = { id: id(n), kind: n === 1 || n === 3 ? "runtime" : "desktop", name, platform: n === 1 || n === 3 ? "Linux x64" : "macOS", link: up }
+    if (name === "Attic") device.appVersion = "0.1.37"
+    return [id(n), device]
+  }))
+  const listed = places({ rows: [], devices: list, quiet: new Map([[id(3), at(-120)]]), phase: "live" }, false, now).filter((place): place is DevicePlace => place.kind === "device")
+  const of = (name: string) => listed.find((place) => place.name === name)!
+  const ran: string[] = []
+  const fixes = (place: Place, at: number) => placeRowFix(place, at, { reach: () => ({ setUp: false, asksUpdates: true }), updating: () => undefined, waker: undefined, run: (device, kind) => ran.push(`${kind} ${device.name}`) })
+  const said = (check: DeviceMoveCheck): DeviceCheck => ({ kind: "said", check })
+  const row = (name: string, check: DeviceCheck | undefined) => movePlaceRow(of(name), check, now, fixes)
+
+  assert.deepEqual([row("edge", undefined).line, row("edge", undefined).ready, row("edge", undefined).check], ["Checking…", false, "checking"], "not yet weighed: Checking…, not chosen")
+  assert.deepEqual([row("edge", said({ kind: "ready" })).line, row("edge", said({ kind: "ready" })).ready, row("edge", said({ kind: "ready" })).check], ["Online", true, "ready"])
+  assert.equal(row("edge", { kind: "unasked" }).ready, true, "an owner that can't be asked weighs the move itself")
+
+  const study = row("Study", said({ kind: "harness", reason: "", block: { kind: "install", harness: "codex", line: "Codex isn't installed on Study" } }))
+  assert.deepEqual([study.line, study.ready, study.check, study.install, study.signIn, study.instead], ["Codex isn't installed on Study.", false, "harness", "codex", undefined, undefined], "a Mac without the Thread's harness: Install Codex its one fix")
+  assert.deepEqual([row("Study", { kind: "installing", harness: "codex" }).line, row("Study", { kind: "installing", harness: "codex" }).check], ["Installing Codex there…", "installing"])
+
+  const box = row("build-box", said({ kind: "harness", reason: "", block: { kind: "sign-in", harness: "codex", line: "Codex isn't signed in on build-box" } }))
+  assert.deepEqual([box.line, box.ready, box.check, box.signIn, box.install], ["Codex isn't signed in on build-box.", false, "harness", "codex", undefined], "signed out there: Sign in its one fix")
+
+  const lab = row("lab", said({ kind: "harness", reason: "", block: { kind: "switch", harness: "claude", line: "Claude Code can't go on in another folder on lab", instead: "codex" } }))
+  assert.deepEqual([lab.line, lab.ready, lab.instead], ["Claude Code can't go on in another folder on lab. Codex is ready there.", false, "codex"], "ready on another harness: Use Codex")
+  assert.equal(cloudSwitchLabel(harnessLabel(lab.instead!)), "Use Codex")
+
+  const reach = row("edge", said({ kind: "checkout", reason: "edge can't reach github.com/acme/billing. Give edge access to it." }))
+  assert.deepEqual([reach.check, reach.line, reach.ready], ["checkout", "edge can't reach github.com/acme/billing. Give edge access to it.", false], "a machine that can't reach the remote says why")
+
+  const rig = row("gpu-rig", undefined)
+  assert.deepEqual([rig.ready, rig.check], [false, undefined], "a quiet machine can't be chosen, and isn't asked")
+  assert.match(rig.line ?? "", / since /)
+
+  const attic = row("Attic", undefined)
+  assert.deepEqual([attic.line, attic.check, attic.ready, attic.stopped?.action?.label], ["Needs Mako's update", undefined, false, "Update Attic"], "a Mac behind on Mako isn't asked: Update Attic from here")
+  attic.stopped?.action?.run()
+  assert.deepEqual(ran, ["update Attic"])
+  const stale = row("edge", said({ kind: "update", reason: "edge's Mako takes no such move" }))
+  assert.deepEqual([stale.line, stale.stopped?.action?.label, stale.ready], ["edge's Mako takes no such move", "Update edge", false], "a Mako that takes no such move says so, and offers its update")
+})
+
+test("a move to another device is asked of the Thread's Mac with where it goes, and its strip names that device", async () => {
+  const sent: Operation[] = []
+  const answer = (channel: string) =>
+    channel === "mako:thread-move-check" ? { kind: "ready" }
+      : channel === "mako:thread-move" ? { kind: "moved", cloudThread: "t-0123456789abcdef" }
+        : null
+  const session: ClientSession = {
+    subscribe: () => {
+      throw new Error("nothing is followed here")
+    },
+    watch: () => {
+      throw new Error("nothing is watched here")
+    },
+    call: async (operation: Operation): Promise<Reply> => {
+      sent.push(operation)
+      const channel = `mako:${operation.op.slice(operation.op.lastIndexOf(".") + 1)}`
+      return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue(answer(channel))!) }
+    },
+  }
+  // SAFETY: the move's calls read the gateway's session, this browser's device ID, and (a way back) its conversations.
+  const client = { gateway: { session }, deviceId: uuid(1), conversations: async () => ({}) } as never
+  const args = (operation: Operation) => MacCallArgsSchema.parse(operation.input.decode()).args.map((arg) => arg.value)
+  const studio = { deviceId: STUDIO, name: "Studio" }
+  const box = { deviceId: uuid(960), name: "build-box" }
+
+  assert.deepEqual(await checkDeviceMove(client, studio, "c1", box), { kind: "ready" })
+  assert.equal(sent[0]!.target.kind === "runtime" && sent[0]!.target.runtimeId, `d-${STUDIO}`, "weighed by the Thread's own Mac")
+  assert.equal(sent[0]!.passive, true, "a look as the sheet opens, never a wake")
+  assert.deepEqual(args(sent[0]!), ["c1", { device: box.deviceId, name: "build-box" }])
+
+  await installOnDevice(client, box, "codex")
+  assert.equal(sent[1]!.target.kind === "runtime" && sent[1]!.target.runtimeId, `d-${box.deviceId}`, "installed by the device itself")
+  const install = args(sent[1]!)
+  assert.deepEqual(install[0], { kind: "person" })
+  assert.deepEqual(InstallAskSchema.parse(install[1]), { action: "install", harness: "codex" })
+
+  const thread = foldThreads({ rows: [row(70, { thread: uuid(770), runsOn: { kind: "device", deviceId: STUDIO } })], devices, quiet: new Map(), waiting: new Map(), archived: [] }).threads[0]!
+  await startMove(client, { thread, conversation: "c70", way: "cloud", mac: studio, handOff: false, to: box })
+  const moved = sent.find((operation) => operation.op.endsWith("thread-move"))!
+  assert.equal(moved.target.kind === "runtime" && moved.target.runtimeId, `d-${STUDIO}`, "asked of the Thread's Mac")
+  const [conversation, move, why, to] = args(moved)
+  assert.deepEqual([conversation, MoveIdSchema.safeParse(move).success, why, to], ["c70", true, { why: "asked" }, { device: box.deviceId, name: "build-box" }], "with build-box as where it goes, under the move's ID")
+  const shown = movesStore.get().moves.get(thread.id)!
+  assert.equal(moveStripTitle({ ...shown, mac: studio }), "Moved to build-box")
+  assert.equal(moveStripTitle({ ...shown, end: undefined, mac: studio }), "Moving to build-box")
+  assert.equal(moveStripTitle({ ...shown, end: undefined, to: undefined, mac: studio }), MOVE_WORDS.moving, "to the cloud")
+})
+
+test("an Apex another device keeps is that device's on the desk, read-only while it's quiet, and live once it's back", () => {
+  const plan = "# Billing\n\n## Now\n\n- [ ] Retry webhooks\n"
+  const listed = (quietSince?: string): ListedWebApex => ({ name: "Billing", purpose: "Payments", plan, at: 1, deviceId: STUDIO, thread: uuid(700), conversation: "c700", harness: "codex", createdAt: 0, ...(quietSince && { quietSince }) })
+  const off = deskApexes({ byDevice: {}, plans: {}, plansAt: {}, listed: { [uuid(700)]: listed(at(-30)) } }, devices)
+  assert.deepEqual(off.elsewhere[uuid(700)], { device: "Studio", quietSince: at(-30) }, "its Mac's by name, and quiet: the Overview is its last word, read-only")
+  assert.deepEqual([off.byThread[uuid(700)]?.name, off.byThread[uuid(700)]?.purpose, off.plans[uuid(700)]], ["Billing", "Payments", plan], "its name, purpose and plan as its Mac listed them")
+  const back = deskApexes({ byDevice: {}, plans: {}, plansAt: {}, listed: { [uuid(700)]: listed() } }, devices)
+  assert.deepEqual(back.elsewhere[uuid(700)], { device: "Studio" }, "back: still its Mac's to change, its plan's lines checked again")
+})
+
+test("a browser's rail tops with what it can reach: New thread, New Apex, Search, the Inbox and Pull requests", () => {
+  const nav = { search: true, inbox: true, pulls: true, automations: true, setup: true }
+  assert.deepEqual(railTopRows(nav, { routed: true, apexNew: true }), ["session.new", "apex.new", "view.command-palette", "inbox", "pulls"], "no Automations or Setup: it has no project of its own to run them in")
+  assert.deepEqual(railTopRows({ ...nav, pulls: false }, { routed: true, apexNew: true }), ["session.new", "apex.new", "view.command-palette", "inbox"], "what the person hid stays hidden")
+})
+
+test("a desk rail row says what the Mac's list says of it: the background work it waits on, another app's hold", () => {
+  threadsStore.set({ descriptors: fixtureHarnesses })
+  assert.equal(threadStatusLabel({ kind: "background", count: 1 }), "Waiting on a background task")
+  assert.equal(threadStatusLabel({ kind: "background", count: 3 }), "Waiting on 3 background tasks")
+  assert.equal(threadStatusLabel({ kind: "external-open", app: "devin" }), "Open in Devin; no running turn reported")
+})
+
+test("the browser's Settings are the sections a browser reaches, under the desktop's ids", async () => {
+  const { webSettingsSections } = await import("../src/web-client/settings-sections")
+  assert.deepEqual(webSettingsSections(() => undefined).map((section) => section.id), ["agents", "models", "usage", "fins", "notifications", "transcript", "appearance", "projects", "pull-requests", "cloud-access", "account", "diagnostics"])
+})
+
+test("a phone's held row asks the Thread's owner for its marks, and opening one marked unread asks it to read it, once", async () => {
+  const { markOnOwner, readOnOwnerWhenOpened } = await import("../src/web-client/thread-marks")
+  const calls: Array<{ conversation: string; channel: string; args: unknown[] }> = []
+  let refuse = false
+  // SAFETY: a stand-in client holding only what marking asks of it, the Thread's Session's calls.
+  const client = { conversations: async () => ({ call: async (conversation: string, channel: string, args: unknown[]) => {
+    if (refuse) throw new Error("owner unreachable")
+    calls.push({ conversation, channel, args })
+  } }) } as never
+  const rows = [row(81, { thread: uuid(810), workStatus: "in-progress", workStatusAt: 1 }), row(82, { thread: uuid(820), markedUnread: true }), row(83, { thread: uuid(830) })]
+  const listed = () => foldThreads({ rows, devices, quiet: new Map(), waiting: new Map(), archived: [] }).threads
+  const thread = (id: number) => listed().find((each) => each.id === uuid(id))!
+  askedMarksStore.set({ status: {}, unread: {} })
+  await markOnOwner(client, thread(810), { status: "in-review" })
+  await markOnOwner(client, thread(830), { unread: true })
+  assert.deepEqual(calls.map((call) => [call.conversation, call.channel, call.args[1], call.args[2]]), [["c81", "mako:thread-mark", uuid(810), { status: "in-review" }], ["c83", "mako:thread-mark", uuid(830), { unread: true }]], "each sent to its owner as mako:thread-mark")
+  assert.ok(calls.every((call) => /^[0-9a-f-]{36}$/.test(String(call.args[0]))) && calls[0]!.args[0] !== calls[1]!.args[0], "each with its own operation ID")
+  assert.equal(shownMarks(thread(810), askedMarksStore.get()).workStatus, "in-review", "the Status chosen shows at once")
+  assert.equal(shownMarks(thread(830), askedMarksStore.get()).markedUnread, true, "and the Mark as unread")
+  refuse = true
+  await assert.rejects(markOnOwner(client, thread(810), { status: "done" }), /owner unreachable/)
+  assert.equal(shownMarks(thread(810), askedMarksStore.get()).workStatus, "in-progress", "a refused ask puts the rows' word back")
+  refuse = false
+
+  // Opened while its rows say it's marked unread: its owner is asked to read it, once however often it's drawn.
+  calls.length = 0
+  readOnOwnerWhenOpened(client, thread(820), true)
+  readOnOwnerWhenOpened(client, thread(820), true)
+  await new Promise((settle) => setImmediate(settle))
+  assert.deepEqual(calls.map((call) => [call.args[1], call.args[2]]), [[uuid(820), { unread: false }]], "asked once")
+  assert.equal(shownMarks(thread(820), askedMarksStore.get()).markedUnread, false, "and it no longer shows unread")
+  readOnOwnerWhenOpened(client, thread(830), false)
+  await new Promise((settle) => setImmediate(settle))
+  assert.equal(calls.length, 1, "one not marked asks nothing")
+  // The rows stop saying it, then a later mark from anywhere: read again as it opens.
+  delete rows[1]!.markedUnread
+  askedMarksStore.set({ status: {}, unread: {} })
+  readOnOwnerWhenOpened(client, thread(820), false)
+  rows[1] = { ...rows[1]!, markedUnread: true }
+  readOnOwnerWhenOpened(client, thread(820), true)
+  await new Promise((settle) => setImmediate(settle))
+  assert.equal(calls.length, 2, "marked again later, it's read again")
+  askedMarksStore.set({ status: {}, unread: {} })
+})
+
+test("an Apex's Fins hang under its row: folded, those that ask the person; open, every one in play and the finished counted", async () => {
+  const { childEntry, ThreadParentSchema } = await import("@mako/host/contracts/agents")
+  const { SessionIdSchema, ThreadIdSchema } = await import("@mako/host/contracts/thread-identity")
+  const { hungFins, listSections } = await import("../src/web-client/hung-fins")
+  type ChildState = import("@mako/host/contracts/agents").ChildState
+  const apex = ThreadIdSchema.parse(uuid(9000))
+  const session = SessionIdSchema.parse(uuid(9001))
+  const fin = (n: number, state: ChildState) => {
+    const entry = childEntry(
+      ThreadParentSchema.parse({ child: uuid(9100 + n), parent: apex, parentSession: session, name: `fin-${n}`, role: "worker", origin: "started", asked: { brief: { objective: "Work" }, harness: "claude" }, op: `start-${n}`, startedBy: { kind: "agent", session }, createdAt: 0 }),
+      { source: "live", working: state.kind === "working", updatedAt: 0 },
+      {}
+    )
+    return { ...entry, child: { ...entry.child!, state } }
+  }
+  const roster = [
+    fin(1, { kind: "working", step: "Edit a.ts" }),
+    fin(2, { kind: "blocked", on: "person", question: "Plain or friendly?", ask: { kind: "report", id: "report:2" } }),
+    fin(3, { kind: "ended", outcome: "done", reason: "Shipped." }),
+    fin(4, { kind: "blocked", on: "lead", question: "Which branch?" }),
+    fin(5, { kind: "ended", outcome: "failed", reason: "Broke." }),
+  ]
+  const shown = (open: boolean) => {
+    const hung = hungFins(roster, [], open)
+    return { fins: hung.fins.map(({ agent, ask }) => [agent.child!.name, ask?.question ?? null]), finished: hung.finished }
+  }
+  assert.deepEqual(shown(false), { fins: [["fin-2", "Plain or friendly?"]], finished: 0 }, "folded, only the Fin that asks the person, with its ask")
+  assert.deepEqual(shown(true), { fins: [["fin-2", "Plain or friendly?"], ["fin-1", null], ["fin-4", null]], finished: 2 }, "open, the asking first, then every Fin in play, the finished as one count")
+
+  // With Apexes first, only the Apexes the person made lead; a Thread that leads Fins stays among the Threads.
+  const threads = [{ id: "made" }, { id: "leads-fins" }, { id: "plain" }]
+  assert.deepEqual(listSections("apexes", threads, new Set(["made"])), { leading: [{ id: "made" }], rest: [{ id: "leads-fins" }, { id: "plain" }] })
+  assert.deepEqual(listSections("apexes", threads, new Set()).leading, [], "none made: the Apexes offer New Apex")
+  assert.deepEqual(listSections("recent", threads, new Set(["made"])), { leading: [], rest: threads }, "in any other view, one list")
+})
+
+test("Finish setting up on a phone: the steps it can know, the card gone once all are done or put away on this device", async () => {
+  const { dismissSetupCard, setupCardDismissed, setupSteps } = await import("../src/web-client/setup-steps")
+  const acted: string[] = []
+  const acts = { onNew: () => acted.push("new"), onSettings: () => acted.push("settings"), install: () => acted.push("install"), offerInstall: () => acted.push("offer"), enablePush: () => acted.push("enable") }
+  const steps = (facts: Parameters<typeof setupSteps>[0]) => setupSteps(facts, acts)
+  const iphone = steps({ mac: true, threads: 3, home: false, way: "ios", push: "install" })
+  assert.deepEqual(iphone.map((step) => [step.id, step.done]), [["mac", true], ["thread", true], ["home", false], ["notify", false]], "a Mac heard and a Thread done; the Home Screen and notifications to do: 2 of 4")
+  assert.deepEqual(iphone.map((step) => step.title), ["Connect your Mac", "Start a Thread", "Add Mako to your Home Screen", "Turn on notifications"])
+  iphone[2]!.act!()
+  iphone[3]!.act!()
+  assert.deepEqual(acted, ["offer", "offer"], "Safari's steps to the Home Screen, which notifications need first there")
+  const android = steps({ mac: true, threads: 1, home: false, way: "none", push: "on" })
+  assert.deepEqual(android.map((step) => step.id), ["mac", "thread", "notify"], "a browser with no Home Screen to add to has no such step")
+  assert.ok(android.every((step) => step.done), "every step done: no card")
+  assert.deepEqual(steps({ mac: false, threads: 0, home: false, way: "prompt", push: "unsupported" }).map((step) => [step.id, step.done]), [["mac", false], ["thread", false], ["home", false]], "no notifications where the browser has none")
+  acted.length = 0
+  for (const step of [...steps({ mac: false, threads: 0, home: false, way: "prompt", push: "off" }), ...steps({ mac: true, threads: 0, home: false, way: "ios", push: "denied" })]) step.act?.()
+  assert.deepEqual(acted, ["new", "install", "enable", "new", "offer", "settings"], "each step's tap: start, the browser's own install or Safari's steps, turn notifications on, or Settings where they're denied")
+
+  // The page's storage, held in a map for the test.
+  const kept = new Map<string, string>()
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) } })
+  try {
+    assert.equal(setupCardDismissed("account-1"), false)
+    dismissSetupCard("account-1")
+    assert.equal(setupCardDismissed("account-1"), true, "put away, it stays away across a reload")
+    assert.equal(setupCardDismissed("account-2"), false, "for that account alone")
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before)
+    else Reflect.deleteProperty(globalThis, "localStorage")
+  }
 })

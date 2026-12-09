@@ -236,7 +236,7 @@ Left, in this order, each its own pull request behind the same switch, turned on
    (above); `forksOf` naming a harness's own forks for the crumb; `live-forks.ts` dropping `thread: "new"`.
 2. **The windows read one conversation per Thread.** `rowThread` stops consulting groups; the rail stops folding
    (`foldThreads`, `FoldGlyph`, `MarkStack`, `SessionCount` go; `thread-row.tsx` and `active-threads.tsx` only lose
-   their fold branches); the notifications drop `threadSiblings`. `test:rail-ui` and `test:workspace-ui` cover it.
+   their fold branches); the notifications drop `threadSiblings`. `test-rail-calm.ts` and `test:workspace-ui` cover it.
 3. **New Thread here.** `+` and Cmd+T start a draft in the place; forks open their own tab; Option-click goes;
    `carryDrafts` runs once over `mako.thread-session-drafts.v1` with the host's splits.
 4. **The workbench's tabs** as above, replacing `session-tabs.tsx`, with the live mark from the rail's.
