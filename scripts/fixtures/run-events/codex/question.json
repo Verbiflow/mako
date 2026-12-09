@@ -3,8 +3,8 @@
  "events": [
   {
    "v": 1,
-   "seq": 2,
-   "at": "2026-12-07T12:00:01.000Z",
+   "seq": 4,
+   "at": "2026-12-07T12:00:03.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.started",
@@ -12,8 +12,8 @@
   },
   {
    "v": 1,
-   "seq": 2,
-   "at": "2026-12-07T12:00:01.000Z",
+   "seq": 4,
+   "at": "2026-12-07T12:00:03.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",
@@ -105,12 +105,12 @@
   },
   {
    "v": 1,
-   "seq": 29,
-   "at": "2026-12-07T12:00:28.000Z",
+   "seq": 27,
+   "at": "2026-12-07T12:00:26.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "29.0",
+   "message": "27.0",
    "text": "You "
   },
   {
@@ -120,7 +120,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "29.0",
+   "message": "27.0",
    "text": "picked "
   },
   {
@@ -130,7 +130,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "29.0",
+   "message": "27.0",
    "text": "Friday."
   },
   {
@@ -140,7 +140,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.completed",
-   "message": "29.0",
+   "message": "27.0",
    "text": "You picked Friday."
   },
   {

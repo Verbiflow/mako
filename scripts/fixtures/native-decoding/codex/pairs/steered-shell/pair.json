@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.174.0"
+    "version": "0.175.0"
   },
   "about": "Run `sleep 3` in the shell, then tell me how it went. A message steered in while a shell command runs, which the harness reads at its next step, then the answer it asked for.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/04/rollout-2026-12-04T14-53-42-01a2418b-f94d-7bc3-84b2-60ef5538e503.jsonl",
+      "path": ".codex/sessions/2026/12/09/rollout-2026-12-09T22-56-22-01a25d05-accf-7cf2-971a-2a94d4b652cb.jsonl",
       "known": []
     }
   ]

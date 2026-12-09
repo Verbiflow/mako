@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.174.0"
+    "version": "0.175.0"
   },
   "about": "Run `wc -l notes.md` in the shell, then edit notes.md so the release ships on Monday. A shell command with output, a file edit with its diff, then the answer.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/04/rollout-2026-12-04T14-52-54-01a2418b-40f7-7200-b86e-359d6161ace8.jsonl",
+      "path": ".codex/sessions/2026/12/09/rollout-2026-12-09T22-55-34-01a25d04-f13d-7ad0-a6f5-7f4d3156a596.jsonl",
       "known": []
     }
   ]
