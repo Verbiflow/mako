@@ -21,6 +21,12 @@ on:
 permissions:
   contents: read
 
+# The suites and generated files the bump reruns say Mako's sentences as a Mac says them ("this Mac"), as `checks.yml`
+# has them; without it the Linux run regenerated src/dev/harness-descriptors.ts and read grok/folder-trust with "this
+# computer" and failed every bump on both.
+env:
+  MAKO_COMPUTER_WORDS: mac
+
 concurrency:
   group: harness-versions
   cancel-in-progress: false

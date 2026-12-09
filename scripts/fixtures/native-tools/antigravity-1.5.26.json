@@ -1,7 +1,7 @@
 {
   "harness": "antigravity",
   "version": "1.5.26",
-  "on": "2026-12-08",
+  "on": "2026-12-09",
   "source": "The official agy ACP worker's Gemini functionDeclarations, collected at a local Gemini-compatible test endpoint.",
   "configurations": [
     {
@@ -35,8 +35,8 @@
         "run_command": {
           "form": "function",
           "description": {
-            "chars": 502,
-            "sha": "dce4c8f7991c"
+            "chars": 499,
+            "sha": "42e007021fb4"
           },
           "parameters": {
             "CommandLine": {

@@ -7,27 +7,17 @@
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/4180a975-7d70-47c7-8c77-fb0c0bab7ee2.db",
+      "path": ".gemini/mako-antigravity-key/conversations/ad96d201-5135-4828-89ba-751e8bc65bd5.db",
       "known": [
         {
           "side": "-",
-          "line": "text: Started one subagent in the background.",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "note: A subagent completed",
-          "reason": ""
-        },
-        {
-          "side": "-",
-          "line": "text: The subagent replied marker-7.",
-          "reason": ""
+          "line": "text: Started one subagent in the background.\\n\\nThe subagent replied marker-7.",
+          "reason": "agy 1.5.22 to 1.5.26 stream the answer they give on their subagent's report as more of the turn's one message, opening with a blank line; the store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
         },
         {
           "side": "+",
           "line": "text: Started one subagent in the background.The subagent replied marker-7.",
-          "reason": "agy 1.5.22 and 1.5.24 stream the answer they give on their subagent's report as more of the turn's one message, opening with a blank line; the store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
+          "reason": "agy 1.5.22 to 1.5.26 stream the answer they give on their subagent's report as more of the turn's one message, opening with a blank line; the store keeps that answer as a reply of its own, which the window draws as a paragraph of its own and the pair's drawing joins to the reply before it without the blank line."
         }
       ]
     }

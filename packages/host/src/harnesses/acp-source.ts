@@ -390,6 +390,12 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
   launchOptionIds?: readonly string[]
   sessionMetadata?(tuning: SessionSettings): NewSessionRequest["_meta"]
   /**
+   * What the session request's `_meta` tells the agent of the MCP servers Mako hands it in `mcpServers`, by name, where
+   * the agent needs telling how to offer them (agy 1.5.26 offers a client's servers' tools only by name, through its
+   * `call_mcp_tool`, unless they're named eager). Merged with the request's other `_meta` (`sessionMeta`).
+   */
+  mcpServersMeta?(names: readonly string[]): NonNullable<NewSessionRequest["_meta"]>
+  /**
    * Where the agent takes Mako's blocks into its own system prompt, when its `initialize` offers it: the session
    * request's `_meta` carrying them (`systemPrompt.meta`), on every `session/new` and `session/load`, so Mako's note
    * leaves them out. An agent that doesn't offer it hears them in the note, as any ACP agent does.
