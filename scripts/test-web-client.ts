@@ -2130,6 +2130,7 @@ test("Finish setting up on a phone: the steps it can know, the card gone once al
 
 test("sharing from the list or Settings, before any conversation is opened, goes through the bridge the web app installs first", async () => {
   const { setShareBridge, sharesStore, threadShares } = await import("../src/state/thread-shares")
+  // SAFETY: only read to put back after the test; Node has no window of its own.
   const held = (globalThis as { window?: unknown }).window
   // The web app before any conversation is opened: no renderer bridge yet.
   Object.assign(globalThis, { window: {} })
@@ -2144,6 +2145,7 @@ test("sharing from the list or Settings, before any conversation is opened, goes
     // As the web client sets it: the conversations' bridge, installed the first time sharing asks for it.
     setShareBridge(async () => {
       installed++
+      // SAFETY: sharing calls only these five methods, each answered here in the shape the bridge returns.
       return {
         shares: async () => (calls.push("shares"), [listing]),
         shareThread: async (conversation: string) => (calls.push(`share ${conversation}`), listing),
