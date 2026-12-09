@@ -2197,7 +2197,7 @@ export function installMockBridge() {
       return { kept: false, parts: [{ kind: "range" as const, file, from, to: from + new TextEncoder().encode(text).length, text }] }
     },
     threadContexts: mockThreadContexts,
-    ...mockCloudAccount(emit),
+    ...mockCloudAccount(emit, (conversation) => liveSnapshots.get(conversation)?.session.title ?? acpSessions.get(conversation)?.title),
     ...mockSimulators(emit),
     ...mockCarriedFiles(),
     ...mockGlobalInstructions(),

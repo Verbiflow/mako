@@ -1,28 +1,39 @@
+import { useMemo } from "react"
 import { Share2Icon } from "lucide-react"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { threadShares, useShares } from "@/state/thread-shares"
 import { SharePanel } from "./share-panel"
 
 /**
- * The Share dialog of the Thread whose menu opened it (`threadShares.openDialog`), on the desk and in a laptop's
- * browser alike: mounted once per window, open while a conversation is being shared.
+ * The Share panel of the Thread whose menu or button asked for it (`threadShares.openDialog`), on the desk and in a
+ * laptop's browser alike: the desk's popover (`components/ui/popover`), anchored where it was asked for, with nothing
+ * dimmed and the rest of the desk live. Escape or a click outside closes it; a menu closing as it opens, which moves
+ * focus, doesn't. Mounted once per window.
  */
 export function ShareDialogSlot() {
   const dialog = useShares((state) => state.dialog)
+  const at = dialog?.at
+  const anchor = useMemo(() => ({ current: { getBoundingClientRect: () => DOMRect.fromRect(at ?? { x: 0, y: 0, width: 0, height: 0 }) } }), [at])
   return (
-    <Dialog open={dialog !== null} onOpenChange={(open) => (open ? undefined : threadShares.closeDialog())}>
-      <DialogContent data-share-dialog className="flex max-w-[30rem] flex-col gap-4 p-5">
-        <div className="flex items-center gap-3">
-          <span className="flex size-8 shrink-0 items-center justify-center bg-raised text-muted-foreground">
-            <Share2Icon className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <DialogTitle className="text-title font-semibold">Share this Thread</DialogTitle>
-            {dialog?.title ? <p className="mt-0.5 truncate text-label text-muted-foreground">{dialog.title}</p> : null}
-          </div>
+    <Popover open={dialog !== null} onOpenChange={(open) => (open ? undefined : threadShares.closeDialog())}>
+      <PopoverAnchor virtualRef={anchor} />
+      <PopoverContent
+        data-share-dialog
+        side="right"
+        align="start"
+        sideOffset={6}
+        collisionPadding={12}
+        onFocusOutside={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        className="w-[22rem] gap-3 p-3.5"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Share2Icon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="text-ui font-semibold">Share</span>
+          {dialog?.title ? <span className="min-w-0 truncate text-label text-faint">{dialog.title}</span> : null}
         </div>
-        {dialog ? <SharePanel conversation={dialog.conversation} /> : null}
-      </DialogContent>
-    </Dialog>
+        {dialog ? <SharePanel conversation={dialog.conversation} compact /> : null}
+      </PopoverContent>
+    </Popover>
   )
 }

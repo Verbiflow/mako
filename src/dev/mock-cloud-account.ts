@@ -38,7 +38,8 @@ export const MOCK_GITHUB_USER_ID = "583231"
  * ago (with `mac-asleep`, its link saying it went to sleep), or with `stale-mac` one that's on and behind on Mako,
  * which updates itself when asked (`deviceUpdate`); and a terminal that joined and never connected.
  */
-export function mockCloudAccount(emit: (event: HostEvent) => void) {
+/** `titleOf`: a conversation's title as the mock desk lists it, which a share is named by. */
+export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (conversation: string) => string | undefined = () => undefined) {
   const shares = new Map<string, ShareListing>()
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
   const params = new URLSearchParams(globalThis.location?.search)
@@ -324,7 +325,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void) {
       const live = [...shares.values()].find((share) => share.conversation === conversation && !share.stoppedAt)
       if (live) return live
       const token = `s1-${"mock".repeat(7).slice(0, 26)}-${conversation.replace(/[^a-z2-7]/g, "").padEnd(26, "a").slice(0, 26)}`
-      const share: ShareListing = { token, url: `https://app.example.com/s/${token}`, conversation, thread: `t-${conversation}`, title: "A shared Thread", harness: "codex", audience, createdAt: new Date().toISOString() }
+      const share: ShareListing = { token, url: `https://app.example.com/s/${token}`, conversation, thread: `t-${conversation}`, title: titleOf(conversation) ?? "A Thread", harness: "codex", audience, createdAt: new Date().toISOString() }
       shares.set(token, share)
       return share
     },

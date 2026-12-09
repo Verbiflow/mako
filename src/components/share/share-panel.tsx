@@ -33,9 +33,10 @@ function sameAudience(left: ShareAudience, right: ShareAudience): boolean {
 /**
  * Sharing one conversation, the same on every device: what's shared in one line, who may watch (anyone with the link,
  * or only the people named, who sign in as their address), then Create link, or the live link with Copy link, its
- * audience changed in place, and Stop sharing. `touch`: the phone's sheet, its controls a thumb's height.
+ * audience changed in place, and Stop sharing. `touch`: the phone's sheet, its controls a thumb's height. `compact`: the
+ * desk's popover, its words a size down.
  */
-export function SharePanel({ conversation, touch = false }: { conversation: string; touch?: boolean }) {
+export function SharePanel({ conversation, touch = false, compact = false }: { conversation: string; touch?: boolean; compact?: boolean }) {
   const share = useShares((state) => liveShareOf(state, conversation))
   const busy = useShares((state) => state.busy === conversation)
   const listed = useShares((state) => state.shares !== undefined)
@@ -61,7 +62,7 @@ export function SharePanel({ conversation, touch = false }: { conversation: stri
   const size = touch ? "md" : "sm"
   return (
     <div data-share-panel={share ? "live" : "off"} className="flex flex-col gap-3">
-      <p className="text-ui leading-relaxed text-pretty text-muted-foreground">{SHARE_LINE}</p>
+      <p className={cn("leading-relaxed text-pretty text-muted-foreground", compact ? "text-label" : "text-ui")}>{SHARE_LINE}</p>
       <div className="flex flex-col gap-2" data-share-audience={who}>
         <Segmented<Who>
           label="Who can watch it"
@@ -97,11 +98,11 @@ export function SharePanel({ conversation, touch = false }: { conversation: stri
               className={cn(touch ? "web-field min-w-0 flex-1" : cn(FIELD, "flex-1 font-mono text-label"))}
             />
             {changed ? (
-              <Action tone="solid" size="md" data-share-action="save" disabled={busy} onClick={() => "audience" in chosen && void threadShares.change(share, chosen.audience)}>
+              <Action tone="solid" size={compact ? "sm" : "md"} data-share-action="save" disabled={busy} onClick={() => "audience" in chosen && void threadShares.change(share, chosen.audience)}>
                 {busy ? <Spinner /> : null}Save
               </Action>
             ) : (
-              <Action tone="solid" size="md" data-share-action="copy" onClick={() => void copyShareLink(share)}>
+              <Action tone="solid" size={compact ? "sm" : "md"} data-share-action="copy" onClick={() => void copyShareLink(share)}>
                 <CopyIcon />Copy link
               </Action>
             )}
@@ -128,7 +129,7 @@ export function SharePanel({ conversation, touch = false }: { conversation: stri
         </>
       ) : (
         <div className={cn("flex", touch ? "flex-col" : "justify-end")}>
-          <Action tone="solid" size="md" data-share-action="create" className={touch ? "h-11" : undefined} disabled={busy || !listed || !("audience" in chosen)} onClick={() => void create()}>
+          <Action tone="solid" size={compact ? "sm" : "md"} data-share-action="create" className={touch ? "h-11" : undefined} disabled={busy || !listed || !("audience" in chosen)} onClick={() => void create()}>
             {busy || !listed ? <Spinner /> : <LinkIcon />}Create link
           </Action>
         </div>

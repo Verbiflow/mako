@@ -18,7 +18,17 @@ interface SharesState {
   failure: { conversation: string; message: string } | null
   /** Why the account's list couldn't be read last, until it's read. */
   listFailure: string | null
-  dialog: { conversation: string; title: string } | null
+  /** `at`: where on the screen it was asked for (the menu row, the button), which the panel opens beside. */
+  dialog: { conversation: string; title: string; at: ShareAnchor } | null
+}
+
+/** A place on the screen, as a click's target measured it: what the Share panel is anchored to. */
+export type ShareAnchor = { x: number; y: number; width: number; height: number }
+
+/** Where a click asked for the Share panel: its target's box, or the window's middle for none. */
+export function anchorOf(target: EventTarget | null): ShareAnchor {
+  if (target instanceof Element) return target.getBoundingClientRect()
+  return { x: innerWidth / 2, y: innerHeight / 3, width: 0, height: 0 }
 }
 
 export const sharesStore = createStore<SharesState>({ shares: undefined, busy: null, failure: null, listFailure: null, dialog: null })
@@ -59,8 +69,8 @@ export const threadShares = {
     }
   },
 
-  openDialog(conversation: string, title: string): void {
-    sharesStore.set({ dialog: { conversation, title }, failure: null })
+  openDialog(conversation: string, title: string, at: ShareAnchor): void {
+    sharesStore.set({ dialog: { conversation, title, at: { x: at.x, y: at.y, width: at.width, height: at.height } }, failure: null })
     void threadShares.load()
   },
 

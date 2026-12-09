@@ -12,7 +12,8 @@ import { audienceLine } from "./share-words"
  * The account's shared Threads, in Settings beside its browsers and devices: each live link with Copy and Stop, then
  * those stopped in the last week, so a person sees at a glance what anyone with a link can watch. Read as it's shown.
  */
-export function SharedLinks({ touch = false }: { touch?: boolean }) {
+/** `onOpen`: opens the shared Thread, from its row: the desk's and the web's own way there. */
+export function SharedLinks({ touch = false, onOpen }: { touch?: boolean; onOpen?: (share: ShareListing) => void }) {
   const shares = useShares((state) => state.shares)
   const failure = useShares((state) => state.listFailure)
   useEffect(() => void threadShares.load(), [])
@@ -29,7 +30,7 @@ export function SharedLinks({ touch = false }: { touch?: boolean }) {
             <p className="text-ui text-muted-foreground">Nothing is shared. Share a Thread from its menu, and whoever you share it with can watch it live.</p>
           </ListCardRow>
         ) : (
-          [...live, ...stopped].map((share) => <SharedLinkRow key={share.token} share={share} touch={touch} />)
+          [...live, ...stopped].map((share) => <SharedLinkRow key={share.token} share={share} touch={touch} {...(onOpen && { onOpen })} />)
         )}
       </ListCard>
       {failure ? (
@@ -44,7 +45,7 @@ export function SharedLinks({ touch = false }: { touch?: boolean }) {
   )
 }
 
-function SharedLinkRow({ share, touch }: { share: ShareListing; touch: boolean }) {
+function SharedLinkRow({ share, touch, onOpen }: { share: ShareListing; touch: boolean; onOpen?: (share: ShareListing) => void }) {
   const busy = useShares((state) => state.busy === share.conversation)
   const failure = useShares((state) => (state.failure?.conversation === share.conversation ? state.failure.message : undefined))
   const [confirming, setConfirming] = useState(false)
@@ -55,7 +56,13 @@ function SharedLinkRow({ share, touch }: { share: ShareListing; touch: boolean }
         <Share2Icon />
       </div>
       <div className="min-w-0 flex-1">
-        <span className={cn("block truncate text-ui font-medium", stopped && "text-muted-foreground")}>{share.title || "A Thread"}</span>
+        {onOpen ? (
+          <button type="button" data-shared-link-open onClick={() => onOpen(share)} className={cn("block max-w-full truncate text-left text-ui font-medium hover:underline", stopped && "text-muted-foreground")}>
+            {share.title || "A Thread"}
+          </button>
+        ) : (
+          <span className={cn("block truncate text-ui font-medium", stopped && "text-muted-foreground")}>{share.title || "A Thread"}</span>
+        )}
         <p className={cn("mt-0.5 truncate text-label", failure ? "text-negative" : confirming ? "text-caution" : "text-faint")}>
           {failure ?? (confirming ? "Everyone with the link loses it at once." : stopped ? `Stopped ${formatRelative(share.stoppedAt)}` : `${audienceLine(share.audience)} · shared ${formatRelative(share.createdAt)}`)}
         </p>
