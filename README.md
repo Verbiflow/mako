@@ -99,7 +99,8 @@ curl https://api.runmako.co/v1/runs \
   -H "Authorization: Bearer $MAKO_API_KEY" -H "Content-Type: application/json" \
   -d '{"prompt": "Fix the flaky login test", "repo": "acme/web", "deliver": "pr"}'
 
-curl -N https://api.runmako.co/v1/runs/$RUN/events -H "Authorization: Bearer $MAKO_API_KEY"
+curl -N https://api.runmako.co/v1/runs/$RUN/events \
+  -H "Authorization: Bearer $MAKO_API_KEY"
 ```
 
 Or let another agent hand work to Mako. The `mako-external` MCP server works from Claude Code, Cursor, Codex,
