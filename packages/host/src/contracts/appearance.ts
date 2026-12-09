@@ -43,6 +43,9 @@ export const ThemeNameSchema = z.lazy(() => z.string().trim().min(1).max(40).reg
 export const ThemeSchema = z.lazy(() => z.object({ name: ThemeNameSchema, light: ThemeModeSchema, dark: ThemeModeSchema }).strict())
 export type Theme = z.infer<typeof ThemeSchema>
 
+/** Mako's own palette's name (`MAKO_THEME`), said before the looks that name it. */
+const MAKO_THEME_NAME = "Mako"
+
 /**
  * A palette as five seeds (`seededTheme`): the neutrals' hue, their chroma in dark and in light, and the accent's hue
  * and chroma. Every plane and ink is an oklch() at the lightness `index.css` gives it, so each palette reads as Mako's
@@ -104,11 +107,47 @@ export function appearanceBackground(appearance: { background?: string } | null 
   return BACKGROUNDS.find((background) => background.id === appearance?.background)?.id ?? DEFAULT_BACKGROUND
 }
 
+/**
+ * How the window's chrome (the title bar and the rail, the shell plane) sits on the look: `solid`, today's, or `tinted`,
+ * the shell taking a breath of the palette's accent. (Glass, the chrome translucent over the desktop, was weighed and
+ * left out: Mako's backgrounds are an empty Thread's, never behind the rail, so the rail would only ever show the
+ * person's desktop, through macOS's vibrancy, where its text's contrast can't be held on every wallpaper.)
+ */
+export const SIDEBARS = ["solid", "tinted"] as const
+export type SidebarLook = (typeof SIDEBARS)[number]
+const SidebarSchema = z.lazy(() => z.enum(SIDEBARS))
+
+/** The sidebar look `appearance` names: today's solid one for none, or one this build doesn't know. */
+export function appearanceSidebar(appearance: { sidebar?: string } | null | undefined): SidebarLook {
+  return SIDEBARS.find((sidebar) => sidebar === appearance?.sidebar) ?? "solid"
+}
+
+/**
+ * The looks the person picks from in one go: a palette with the background and the sidebar that suit it. Mako's is
+ * today's look and the default; each part can be changed on its own after (Settings › Appearance › Customize).
+ */
+export const LOOKS = [
+  { name: MAKO_THEME_NAME, theme: MAKO_THEME_NAME, background: "engraving", sidebar: "solid" },
+  { name: "Abyss", theme: "Abyss", background: "tide", sidebar: "tinted" },
+  { name: "Kelp", theme: "Kelp", background: "swell", sidebar: "tinted" },
+  { name: "Driftwood", theme: "Driftwood", background: "engraving", sidebar: "solid" },
+  { name: "Ink", theme: "Ink", background: "still", sidebar: "solid" },
+  { name: "Dusk", theme: "Dusk", background: "aurora", sidebar: "tinted" },
+] as const satisfies readonly { name: string; theme: string; background: BackgroundId; sidebar: SidebarLook }[]
+export type Look = (typeof LOOKS)[number]
+
+/** The look of that name, whatever its case. */
+export function lookNamed(name: string): Look | undefined {
+  const lower = name.trim().toLowerCase()
+  return LOOKS.find((look) => look.name.toLowerCase() === lower)
+}
+
 /** A choice of palette and background, as the person or an agent made it. */
 const choiceFields = () => ({
   theme: z.string().min(1).max(40),
   custom: ThemeSchema.optional(),
   background: BackgroundSchema.optional(),
+  sidebar: SidebarSchema.optional(),
 })
 const ChoiceSchema = z.lazy(() => z.object(choiceFields()).strict())
 
@@ -135,7 +174,7 @@ export const SAVED_THEMES_MAX = 8
 export const SavedThemesSchema = z.lazy(() => z.array(ThemeSchema).max(SAVED_THEMES_MAX))
 
 /** Mako's own palette: no override. Its tokens here are `index.css`'s, for swatches and for a theme built on it. */
-export const MAKO_THEME = "Mako"
+export const MAKO_THEME = MAKO_THEME_NAME
 
 /**
  * The built-in palettes, each but Mako's five seeds (`seededTheme`). Mako's mirrors `index.css` exactly
@@ -316,8 +355,24 @@ function modeCss(mode: ThemeMode, dark: boolean): string {
   return tokens.map(([name, value]) => `${name}:${value}`).join(";")
 }
 
-/** The stylesheet that wears `theme`: its tokens on the root for each mode. Empty for none, Mako's own palette. */
-export function themeCss(theme: Theme | undefined): string {
-  if (!theme) return ""
-  return `:root:not(.light){${modeCss(theme.dark, true)}}:root.light{${modeCss(theme.light, false)}}`
+/** How much of the accent a tinted shell takes: a breath, so the chrome reads as the palette's without a hue of its own. */
+export const TINT = 0.06
+/** The chrome's planes for each mode as `sidebar` wears them: nothing for solid, a shell washed by the accent for tinted. */
+function sidebarCss(theme: Theme, sidebar: SidebarLook): [string, string] {
+  if (sidebar === "solid") return ["", ""]
+  const tint = (mode: ThemeMode) => `--shell:color-mix(in oklab, ${mode.background} ${round((1 - TINT) * 100)}%, ${mode.accent})`
+  return [tint(theme.dark), tint(theme.light)]
+}
+
+/**
+ * The stylesheet that wears `theme` (Mako's own for none) with its chrome as `sidebar`: the palette's tokens on the
+ * root for each mode, and a tinted shell. Empty for Mako's own, solid: today's look writes nothing.
+ */
+export function themeCss(theme: Theme | undefined, sidebar: SidebarLook = "solid"): string {
+  if (!theme && sidebar === "solid") return ""
+  const [darkChrome, lightChrome] = sidebarCss(theme ?? builtInTheme(MAKO_THEME_NAME)!, sidebar)
+  const join = (...parts: string[]) => parts.filter(Boolean).join(";")
+  const dark = join(theme ? modeCss(theme.dark, true) : "", darkChrome)
+  const light = join(theme ? modeCss(theme.light, false) : "", lightChrome)
+  return `${dark ? `:root:not(.light){${dark}}` : ""}${light ? `:root.light{${light}}` : ""}`
 }

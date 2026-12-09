@@ -1,17 +1,19 @@
-import { useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react"
-import { appearanceBackground, appearanceName, BACKGROUNDS, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, SAVED_THEMES_MAX, type Appearance, type BackgroundId, type Theme } from "@mako/host/contracts/appearance"
-import { Action } from "@/components/ui/kit"
-import { chosenAppearance, chosenBackground, endPreview, previewAppearance, THEME_PAINTED } from "@/state/appearance"
+import { useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react"
+import { ChevronRightIcon } from "lucide-react"
+import { appearanceBackground, appearanceName, appearanceSidebar, BACKGROUNDS, builtInTheme, LOOKS, MAKO_THEME, SAVED_THEMES_MAX, type Appearance, type BackgroundId, type SidebarLook, type Theme } from "@mako/host/contracts/appearance"
+import { Action, Segmented } from "@/components/ui/kit"
+import { chosenLook, chosenPart, endPreview, previewAppearance, THEME_PAINTED } from "@/state/appearance"
 import { cn } from "@/lib/utils"
 
 /**
- * The look's pickers: palettes and backgrounds, each a row of tiles. Pointing at a tile or moving to it with the arrows
- * shows it on the whole window until the pointer or focus leaves; a click, Enter or Space chooses it. Delete forgets a
- * saved palette. An agent's change says which Thread made it, with Undo, and a palette an agent made but didn't keep can
- * be kept here by its name.
+ * Settings › Appearance's look: a row of cards, each a palette with the background and sidebar that suit it, set in one
+ * click; pointing at one or moving to it with the arrows shows it on the whole window until the pointer or focus
+ * leaves. Customize, folded, changes the background or the sidebar on their own. Mako's own card is today's look, and
+ * the default. No sliders and no tokens: an agent makes a palette of its own (`appearance_set`), which shows here as a
+ * card, with Keep to save it by name and Delete to forget a saved one.
  *
- * Self-contained: they read nothing and write nothing themselves, so the desk and the web hand them their own
- * preference, and they sit in whichever Settings section the person looks for them.
+ * Self-contained: it reads nothing and writes nothing itself, so the desk and the web hand it their own preference, and
+ * it sits wherever Settings puts it.
  */
 export interface LookProps {
   appearance: Appearance | null
@@ -21,38 +23,55 @@ export interface LookProps {
   onUndo: () => void
 }
 
-export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo }: LookProps) {
-  const light = useLight()
-  const current = appearanceName(appearance ?? undefined)
-  const unsaved = appearance?.custom && !saved.some((theme) => theme.name === appearance.custom?.name) ? appearance.custom : undefined
-  const themes = [...BUILT_IN_THEMES, ...saved, ...(unsaved ? [unsaved] : [])]
+interface Card {
+  name: string
+  theme: Theme
+  builtIn: boolean
+  background: BackgroundId
+  sidebar: SidebarLook
+  unsaved?: true
+}
 
-  const choose = (theme: Theme) => {
+export function LookPicker({ appearance, saved, onChoose, onSave, onUndo }: LookProps) {
+  const light = useLight()
+  const [open, setOpen] = useState(false)
+  const current = appearanceName(appearance ?? undefined)
+  const background = appearanceBackground(appearance)
+  const sidebar = appearanceSidebar(appearance)
+  const unsaved = appearance?.custom && !saved.some((theme) => theme.name === appearance.custom?.name) ? appearance.custom : undefined
+  // SAFETY: every look names a built-in palette (`LOOKS`, held by scripts/test-appearance.ts).
+  const presets: Card[] = LOOKS.map((look) => ({ name: look.name, theme: builtInTheme(look.theme)!, builtIn: true, background: look.background, sidebar: look.sidebar }))
+  // A palette of the person's own, or an agent's, wears the background and sidebar in effect.
+  const own: Card[] = [...saved, ...(unsaved ? [unsaved] : [])].map((theme) => ({ name: theme.name, theme, builtIn: false, background, sidebar, ...(theme === unsaved && { unsaved: true as const }) }))
+  const cards = [...presets, ...own]
+  const choose = (card: Card) => {
     endPreview()
-    onChoose(chosenAppearance(appearance, theme, builtInTheme(theme.name) !== undefined))
+    onChoose(chosenLook(card.theme, card.builtIn, card.background, card.sidebar))
   }
-  const forget = (theme: Theme) => {
-    if (!saved.includes(theme)) return
+  const forget = (card: Card) => {
+    if (card.builtIn || card.unsaved) return
     endPreview()
-    onSave(saved.filter((each) => each !== theme))
-    if (theme.name === current) onChoose(chosenAppearance(appearance, builtInTheme(MAKO_THEME)!, true))
+    onSave(saved.filter((theme) => theme.name !== card.name))
+    // SAFETY: Mako's own look is the first of `LOOKS`.
+    if (card.name === current) choose(presets[0]!)
   }
 
   return (
-    <div className="flex flex-col gap-2" data-theme-picker>
-      <Tiles label="Palette">
-        {themes.map((theme) => (
+    <div className="flex flex-col gap-3" data-look-picker>
+      <Tiles label="Look">
+        {cards.map((card) => (
           <Tile
-            key={theme.name}
-            name={theme.name}
-            title={theme === unsaved ? `${theme.name} (not kept)` : theme.name}
-            selected={theme.name === current}
-            first={theme.name === MAKO_THEME}
-            onPreview={() => previewAppearance({ theme })}
-            onChoose={() => choose(theme)}
-            onForget={() => forget(theme)}
+            key={card.name}
+            name={card.name}
+            title={card.unsaved ? `${card.name} (not kept)` : card.name}
+            selected={card.name === current}
+            first={card.name === MAKO_THEME}
+            onPreview={() => previewAppearance({ theme: card.theme, background: card.background, sidebar: card.sidebar })}
+            onChoose={() => choose(card)}
+            onForget={card.builtIn || card.unsaved ? undefined : () => forget(card)}
+            wide
           >
-            <Swatch mode={light ? theme.light : theme.dark} />
+            <Miniature mode={light ? card.theme.light : card.theme.dark} background={card.background} sidebar={card.sidebar} />
           </Tile>
         ))}
       </Tiles>
@@ -66,6 +85,38 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo }: Loo
           <Action size="xs" tone="tonal" onClick={() => onSave([unsaved, ...saved].slice(0, SAVED_THEMES_MAX))}>Keep {unsaved.name}</Action>
         </div>
       ) : null}
+      <div>
+        <button
+          type="button"
+          aria-expanded={open}
+          data-look-customize
+          onClick={() => setOpen(!open)}
+          className="pressable -ml-1 flex h-7 items-center gap-1 px-1 text-label text-muted-foreground hover:text-foreground"
+        >
+          <ChevronRightIcon className={cn("size-3 transition-transform duration-100", open && "rotate-90")} />
+          Customize
+        </button>
+        {open ? (
+          <div className="mt-2 flex flex-col gap-3 pl-4">
+            <div className="flex flex-col gap-2">
+              <div className="text-label text-muted-foreground">Background, behind an empty Thread</div>
+              <BackgroundPicker appearance={appearance} onChoose={onChoose} />
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <div className="text-label text-muted-foreground">Sidebar</div>
+              <Segmented<SidebarLook>
+                label="Sidebar"
+                value={sidebar}
+                options={[
+                  { value: "solid", label: "Solid" },
+                  { value: "tinted", label: "Tinted" },
+                ]}
+                onChange={(next) => onChoose(chosenPart(appearance, { sidebar: next }))}
+              />
+            </div>
+          </div>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -75,7 +126,7 @@ export function BackgroundPicker({ appearance, onChoose }: Pick<LookProps, "appe
   const current = appearanceBackground(appearance)
   const choose = (background: BackgroundId) => {
     endPreview()
-    onChoose(chosenBackground(appearance, background))
+    onChoose(chosenPart(appearance, { background }))
   }
   return (
     <Tiles label="Background">
@@ -142,7 +193,7 @@ function Tiles({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-function Tile({ name, title, selected, first, onPreview, onChoose, onForget, children }: {
+function Tile({ name, title, selected, first, onPreview, onChoose, onForget, wide = false, children }: {
   name: string
   title: string
   selected: boolean
@@ -151,6 +202,8 @@ function Tile({ name, title, selected, first, onPreview, onChoose, onForget, chi
   onPreview: () => void
   onChoose: () => void
   onForget?: () => void
+  /** A look's card, wider than a background's tile. */
+  wide?: boolean
   children: ReactNode
 }) {
   return (
@@ -173,11 +226,12 @@ function Tile({ name, title, selected, first, onPreview, onChoose, onForget, chi
           onForget()
         }
       }}
-      className="group flex w-16 cursor-pointer flex-col items-center gap-1 outline-none"
+      className={cn("group flex cursor-pointer flex-col items-center gap-1 outline-none", wide ? "w-24" : "w-16")}
     >
       <span
         className={cn(
-          "flex size-12 overflow-hidden outline-offset-2 group-focus-visible:outline-2 group-focus-visible:outline-ring",
+          "flex overflow-hidden outline-offset-2 group-focus-visible:outline-2 group-focus-visible:outline-ring",
+          wide ? "h-14 w-24" : "size-12",
           selected ? "outline-2 outline-foreground" : "outline-1 outline-hairline group-hover:outline-ring"
         )}
       >
@@ -188,13 +242,23 @@ function Tile({ name, title, selected, first, onPreview, onChoose, onForget, chi
   )
 }
 
-/** The palette in the mode the window wears: its chrome, a pane on it with a line of text, and the accent's mark. */
-function Swatch({ mode }: { mode: Theme["dark"] }) {
+/**
+ * A look in small, in the mode the window wears: its chrome down the left as the sidebar sits (solid, or washed with
+ * the accent), and a pane with its background, a line of text and the accent's mark.
+ */
+function Miniature({ mode, background, sidebar }: { mode: Theme["dark"]; background: BackgroundId; sidebar: SidebarLook }) {
+  const chrome = sidebar === "tinted" ? `color-mix(in oklab, ${mode.background} 88%, ${mode.accent})` : mode.background
   return (
-    <span aria-hidden className="flex size-full items-end p-1.5" style={{ background: mode.background }}>
-      <span className="flex h-6 w-full items-center gap-1 px-1" style={{ background: mode.surface }}>
-        <span className="h-0.5 flex-1" style={{ background: mode.text }} />
-        <span className="size-1.5 rounded-full" style={{ background: mode.accent }} />
+    <span aria-hidden className="flex size-full" style={{ background: mode.background }} data-look-miniature={sidebar}>
+      <span className="flex w-5 shrink-0 flex-col gap-1 p-1" style={{ background: chrome }}>
+        {[0, 1, 2].map((row) => <span key={row} className="h-0.5 w-full opacity-50" style={{ background: mode.text }} />)}
+      </span>
+      <span className="relative m-1 ml-0 flex flex-1 flex-col justify-between overflow-hidden p-1" style={{ background: mode.surface }}>
+        <span className="relative z-10 flex items-center gap-1">
+          <span className="h-0.5 flex-1" style={{ background: mode.text }} />
+          <span className="size-1.5 rounded-full" style={{ background: mode.accent }} />
+        </span>
+        <span className="background-tile absolute inset-x-0 bottom-0 h-1/2" data-background={background} />
       </span>
     </span>
   )

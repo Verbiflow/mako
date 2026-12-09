@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { z } from "zod"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
-import { appearanceBackground, appearanceTheme, BACKGROUNDS, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
+import { appearanceBackground, appearanceSidebar, appearanceTheme, BACKGROUNDS, LOOKS, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
 import { isPreferenceName, PREFERENCE_SCHEMAS, readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { PREFERENCE_VALUE_BYTES } from "@mako/protocol/preferences"
@@ -56,7 +56,7 @@ test("every built-in reads at WCAG AA in both modes, and its stylesheet sets the
   const css = themeCss(abyss)
   assert.match(css, /^:root:not\(\.light\)\{--shell:oklch\(0\.175 0\.018 250\);--surface:oklch\(0\.222 0\.0126 250\);/)
   assert.match(css, /:root\.light\{--shell:oklch\(0\.938 0\.004 250\);--surface:oklch\(0\.992 0\.0024 250\);/)
-  assert.ok(!/--positive|--negative|--caution|--attention|--syntax|--terminal|--added|--removed/.test(BUILT_IN_THEMES.map(themeCss).join("")), "status, syntax, ANSI and diff hues are no palette's")
+  assert.ok(!/--positive|--negative|--caution|--attention|--syntax|--terminal|--added|--removed/.test(BUILT_IN_THEMES.map((theme) => themeCss(theme)).join("")), "status, syntax, ANSI and diff hues are no palette's")
   // The proposal's table, seed for seed: each palette's dark and light shell, surface, text and sea.
   const table = {
     Abyss: "oklch(0.175 0.018 250) oklch(0.222 0.0126 250) oklch(0.93 0.0198 260) oklch(0.74 0.085 222) oklch(0.938 0.004 250) oklch(0.992 0.0024 250) oklch(0.205 0.0056 250) oklch(0.5 0.0952 222)",
@@ -190,6 +190,11 @@ test("an agent's appearance_set is the person's appearance preference, heard by 
   assert.equal(store.value("appearance")?.custom?.dark.background, "oklch(0.175 0.012 200)")
   assert.equal(store.value("appearance")?.background, "aurora", "a palette change keeps the background")
 
+  // A whole look by name: its palette, background and sidebar together.
+  assert.equal((await call("mako:appearance-set", { look: "dusk", clientKey: "k8" })).outcome, "set")
+  assert.deepEqual([store.value("appearance")?.theme, store.value("appearance")?.background, store.value("appearance")?.sidebar], ["Dusk", "aurora", "tinted"])
+  assert.equal((await call("mako:appearance-set", { sidebar: "frosted", clientKey: "k9" })).refused, "invalid")
+
   // The person's own choice in Settings: an ordinary later edit, naming no Thread, which the agent's next change replaces as its "before".
   await store.set("appearance", { theme: MAKO_THEME })
   await call("mako:appearance-set", { theme: "Abyss", clientKey: "k4" })
@@ -209,6 +214,20 @@ test("appearance_set refuses what it can't wear, and a cloud machine's agent onl
   const machine = host({ readOnly: true })
   assert.equal((await machine.call("mako:appearance-get", {})).outcome, "read")
   assert.equal((await machine.call("mako:appearance-set", { theme: "Abyss", clientKey: "k" })).refused, "unavailable")
+})
+
+test("a look sets palette, background and sidebar together, and Mako's own, solid, is still no stylesheet", () => {
+  assert.equal(LOOKS[0].name, MAKO_THEME, "Mako's own look comes first")
+  assert.deepEqual([LOOKS[0].background, LOOKS[0].sidebar], ["engraving", "solid"], "and is today's: the engraving, a solid sidebar")
+  for (const look of LOOKS) {
+    assert.ok(builtInTheme(look.theme), `${look.name} names a built-in palette`)
+    assert.ok(BACKGROUNDS.some((background) => background.id === look.background), `${look.name} names a background`)
+  }
+  assert.equal(themeCss(undefined, "solid"), "", "today's look writes nothing")
+  assert.match(themeCss(undefined, "tinted"), /^:root:not\(\.light\)\{--shell:color-mix\(in oklab, oklch\(0\.175 0\.009 50\) 94%, oklch\(0\.74 0\.08 245\)\)\}:root\.light\{--shell:/, "tinted Mako sets the shell alone")
+  assert.match(themeCss(abyss, "tinted"), /--accent:var\(--raised\);--shell:color-mix\(in oklab, oklch\(0\.175 0\.018 250\) 94%, oklch\(0\.74 0\.085 222\)\)\}/, "a palette's tinted shell follows its tokens")
+  assert.equal(appearanceSidebar({ sidebar: "glass" }), "solid", "a sidebar this build doesn't know reads as solid")
+  assert.equal(appearanceSidebar(undefined), "solid")
 })
 
 test("a page an agent shows wears the theme's tokens, first in its head, and its tool names them", () => {

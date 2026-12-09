@@ -27,7 +27,7 @@ import type { PushStanding, QuietHours } from "./push"
 import { install, onIos, useInstallWay } from "./install"
 import { IosInstallSheet } from "./install-card"
 import { usePalette, useTheme, type WebTheme } from "./theme"
-import { BackgroundPicker, ThemePicker } from "@/components/settings/theme-picker"
+import { LookPicker } from "@/components/settings/theme-picker"
 import { setPref, usePrefs } from "@/state/prefs"
 import { Group, Row, Switch } from "./settings-rows"
 import { Fins } from "./fins"
@@ -452,14 +452,9 @@ export function Appearance() {
           ))}
         </div>
       </Group>
-      <Group title="Palette">
+      <Group title="Look">
         <div className="p-3">
-          <ThemePicker appearance={palette.appearance} saved={palette.saved} onChoose={palette.choose} onSave={palette.save} onUndo={palette.undo} />
-        </div>
-      </Group>
-      <Group title="Background">
-        <div className="p-3">
-          <BackgroundPicker appearance={palette.appearance} onChoose={palette.choose} />
+          <LookPicker appearance={palette.appearance} saved={palette.saved} onChoose={palette.choose} onSave={palette.save} onUndo={palette.undo} />
         </div>
       </Group>
     </>

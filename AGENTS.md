@@ -7098,8 +7098,15 @@ layout and no React render (`npm run audit:desk -- --phases appearance`). The
 mode and the stylesheet are also kept in `mako.theme-early`, which `index.html`
 puts on the root before the first paint. Whatever draws colours of its own (the
 terminals) hears `mako:theme-painted` and recolours in place. Settings ›
-Appearance's pickers (`theme-picker.tsx`) preview on hover or focus and choose
-on a click, Enter or Space.
+Appearance is one row of looks (`LOOKS`, `theme-picker.tsx`): each card a
+palette with the background and the sidebar that suit it, set in one click, and
+Mako's own first, today's look and the default; hover or focus previews it on the
+whole window. A folded Customize changes the background or the sidebar on its
+own: solid (today's) or tinted (the shell washed with 6% of the accent). There
+are no sliders and no tokens for the person; an agent's own palette shows as a
+card. Glass (a translucent shell over macOS's vibrancy) was weighed and left
+out: the backgrounds are an empty Thread's, never behind the rail, so it would
+show only the desktop, where its text's contrast can't be held.
 
 An agent reads and changes it with the in-Thread `mako` server's
 `appearance_get` and `appearance_set` (`AppearanceTool`), offered to Threads and

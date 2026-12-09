@@ -2056,6 +2056,8 @@ const inputs = {
           ])
           .optional(),
         background: z.string().optional(),
+        sidebar: z.string().optional(),
+        look: z.string().optional(),
         save: z.boolean().optional(),
         clientKey: z.string(),
       }),
@@ -4470,7 +4472,7 @@ const inputs = {
       z.object({
         folders: z.array(z.string()),
         kind: z.union([z.literal("pulls"), z.literal("issues")]),
-        why: z.union([z.literal("refresh"), z.literal("look")]).optional(),
+        why: z.union([z.literal("look"), z.literal("refresh")]).optional(),
       }),
     ]),
   "mako:project-clone": () =>
