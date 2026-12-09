@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ArchiveIcon, CheckIcon, ChevronRightIcon, CircleDashedIcon, LinkIcon, MailIcon, MailOpenIcon, PencilIcon } from "lucide-react"
+import { ArchiveIcon, CheckIcon, ChevronRightIcon, CircleDashedIcon, ClipboardCopyIcon, ClipboardListIcon, LinkIcon, MailIcon, MailOpenIcon, PencilIcon, Share2Icon } from "lucide-react"
 import { toast } from "sonner"
 import { WORK_STATUSES, WORK_STATUS_WORDS, type ThreadMarkChange, type WorkStatus } from "@mako/host/contracts/thread-marks"
 import { WorkGlyph } from "@/components/rail/work-status"
@@ -11,10 +11,14 @@ import { askedRename } from "./renames"
 import { routeHref } from "./route"
 import { Sheet, SheetScroll } from "./sheet"
 import type { WebThread } from "./threads"
+import { SharePanel } from "@/components/share/share-panel"
+import { SHARE_ACTION } from "@/components/share/share-words"
+import { threadShares } from "@/state/thread-shares"
+import { threadLifecycle } from "@/state/thread-lifecycle"
 
 /**
  * What a row offers when it's held, as the desk's Thread menu does: Mark as unread (or read) and its Status first, then
- * rename it, copy its link, archive it. The marks are the Thread's, kept by its owner and shown on every device
+ * rename it, copy its link, share it (`SharePanel`, as the desk's Share dialog), copy its transcript, archive it. The marks are the Thread's, kept by its owner and shown on every device
  * (`mako:thread-mark`); Mark as unread is kept here too, so a Thread on a Mac that's off still lists as unread here.
  * Status, renaming and archiving ask its owner, so a Thread on a Mac that's off offers none of them. Pinning isn't
  * offered: the account keeps no pins yet, and one kept on this device alone would list differently on every other.
@@ -23,9 +27,17 @@ export function RowMenu({ thread, open, anchor, onDismiss, onArchive, unread }: 
   const client = useWebClient()
   const [naming, setNaming] = useState<string | undefined>(undefined)
   const [choosing, setChoosing] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  // Opened again, a row's menu starts at its list of actions.
+  if (!open && sharing) setSharing(false)
   const status = useAskedMarks((state) => (thread ? shownMarks(thread, state).workStatus : undefined))
   if (!thread) return null
   const reachable = canMark(thread)
+  const conversation = thread.sessions[0]?.row.conversation
+  const copyTranscript = (depth: "concise" | "full") => {
+    onDismiss()
+    if (conversation) void threadLifecycle.copyTranscript({ kind: "live", id: conversation }, depth)
+  }
   const mark = async (change: ThreadMarkChange, refused: string) => {
     try {
       await markOnOwner(client, thread, change)
@@ -70,9 +82,13 @@ export function RowMenu({ thread, open, anchor, onDismiss, onArchive, unread }: 
   }
   return (
     <Sheet open={open} onDismiss={onDismiss} label={thread.title} anchor={anchor}>
-      <h3 className="web-sheet-title truncate">{choosing ? "Status" : thread.title}</h3>
+      <h3 className="web-sheet-title truncate">{choosing ? "Status" : sharing ? "Share this Thread" : thread.title}</h3>
       <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
-        {naming !== undefined ? (
+        {sharing && conversation ? (
+          <div className="px-2 pt-1 pb-2">
+            <SharePanel conversation={conversation} touch />
+          </div>
+        ) : naming !== undefined ? (
           <form
             className="flex flex-col gap-3 px-2 pt-1 pb-2"
             onSubmit={(event) => {
@@ -125,6 +141,32 @@ export function RowMenu({ thread, open, anchor, onDismiss, onArchive, unread }: 
               <LinkIcon aria-hidden className="size-[18px] text-muted-foreground" />
               Copy link
             </button>
+            {conversation ? (
+              <button
+                type="button"
+                data-row-action="share"
+                className="web-choice"
+                onClick={() => {
+                  setSharing(true)
+                  void threadShares.load()
+                }}
+              >
+                <Share2Icon aria-hidden className="size-[18px] text-muted-foreground" />
+                {SHARE_ACTION}
+              </button>
+            ) : null}
+            {conversation && reachable ? (
+              <>
+                <button type="button" data-row-action="copy-concise" className="web-choice" onClick={() => copyTranscript("concise")}>
+                  <ClipboardListIcon aria-hidden className="size-[18px] text-muted-foreground" />
+                  Copy concise transcript
+                </button>
+                <button type="button" data-row-action="copy-full" className="web-choice" onClick={() => copyTranscript("full")}>
+                  <ClipboardCopyIcon aria-hidden className="size-[18px] text-muted-foreground" />
+                  Copy full transcript
+                </button>
+              </>
+            ) : null}
             {reachable ? (
               <button
                 type="button"

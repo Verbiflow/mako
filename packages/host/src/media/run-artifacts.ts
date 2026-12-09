@@ -71,6 +71,8 @@ export interface RunArtifactSources {
   parent(thread: string): string | undefined
   /** The conversation's turns in `window` (`TurnWindow`); undefined when it has none. */
   turn(conversation: string, window: TurnWindow): Promise<EndedTurn | undefined>
+  /** Whether the conversation has a turn under way: a copy of its earlier turns stops before it. */
+  atWork?(conversation: string): boolean
   /** Files the Thread's reports since `since` name. */
   reported(thread: string, since: number): ReportedFile[]
   /** The branch's diff from its default branch, when it has commits of its own. */
@@ -101,8 +103,12 @@ const TRIES = 3
 const RETRY_MS = [2_000, 10_000]
 const EMBEDDED = /!\[([^\]\n]{0,200})\]\((\/[^)\s]+)\)/g
 
-/** Which turns a copy covers: those after the last copied (`after`, its request), to the one that ended at `endedAt`. */
-export type TurnWindow = { after?: string; endedAt: number }
+/**
+ * Which turns a copy covers: those after the last copied (`after`, its request), to the one that ended at `endedAt`.
+ * `fromStart`: with none copied yet, every turn from the first, not the last alone. `beforeLast`: the newest turn left
+ * out, as it's under way: its own end copies it.
+ */
+export type TurnWindow = { after?: string; endedAt: number; fromStart?: boolean; beforeLast?: boolean }
 
 /** A file or folder the turn made, by what named it. */
 type Found = { path: string; label: string; digest?: string }
@@ -113,8 +119,11 @@ const CLAIMS_KEPT = 5_000
 /** One artifact ready to record, and the files whose bytes it needs sent first. */
 type Ready = { entry: ArtifactEntry; files: ArtifactFile[] }
 
+/** A turn to copy, or with `fromStart` every turn before it too (`TurnWindow`). */
+type Queued = { conversation: string; endedAt: number; fromStart?: true; beforeLast?: true }
+
 /** The turns still to copy, as kept on disk. */
-const SavedSchema = z.lazy(() => z.object({ queue: z.array(z.object({ conversation: z.string(), endedAt: z.number() })), copied: z.record(z.string(), z.string()), claims: z.array(z.tuple([z.string(), z.string()])).optional() }))
+const SavedSchema = z.lazy(() => z.object({ queue: z.array(z.object({ conversation: z.string(), endedAt: z.number(), fromStart: z.literal(true).optional(), beforeLast: z.literal(true).optional() })), copied: z.record(z.string(), z.string()), claims: z.array(z.tuple([z.string(), z.string()])).optional() }))
 type Saved = z.infer<typeof SavedSchema>
 
 export class RunArtifacts {
@@ -122,7 +131,7 @@ export class RunArtifacts {
   readonly #media: Pick<TurnMedia, "confirm" | "shownBy">
   readonly #scratch: string
   readonly #keeps = new Map<string, { at: number; keep: ArtifactKeep }>()
-  readonly #queue: Array<{ conversation: string; endedAt: number }> = []
+  readonly #queue: Queued[] = []
   /** Each conversation's last copied turn, so a copy covers the turns since and not one twice. */
   readonly #copied = new Map<string, string>()
   /**
@@ -174,6 +183,20 @@ export class RunArtifacts {
     this.#start()
   }
 
+  /**
+   * A conversation shared or otherwise made to keep its artifacts now: the account asked again, and what its earlier
+   * turns made copied from its first turn, while their files are still where they left them. A turn under way is left
+   * to its own end, which copies it as any turn's.
+   */
+  keepEarlier(conversation: string): void {
+    const thread = this.#sources.thread(conversation)
+    if (!thread || !this.#sources.account()) return
+    this.forget(thread)
+    if (this.#copied.has(conversation)) return this.turnEnded(conversation)
+    this.#queue.push({ conversation, endedAt: this.#now(), fromStart: true, ...(this.#sources.atWork?.(conversation) && { beforeLast: true as const }) })
+    this.#start()
+  }
+
   #start(): void {
     this.#draining ??= this.#drain().finally(() => (this.#draining = undefined))
   }
@@ -183,7 +206,7 @@ export class RunArtifacts {
   }
 
   /** The queue and what's copied, on disk, written whole and renamed into place. */
-  async #save(current?: { conversation: string; endedAt: number }): Promise<void> {
+  async #save(current?: Queued): Promise<void> {
     const saved: Saved = { queue: [...(current ? [current] : []), ...this.#queue], copied: Object.fromEntries(this.#copied), claims: [...this.#claims].slice(-CLAIMS_KEPT) }
     await mkdir(this.#scratch, { recursive: true })
     const next = `${this.#savedPath()}.${process.pid}.next`
@@ -212,7 +235,7 @@ export class RunArtifacts {
       await this.#save(ended).catch((error: Error) => hostWarn("artifacts", "the turns to copy weren't kept on disk", { error: errorMessage({ error }) }))
       for (let attempt = 1; ; attempt++) {
         try {
-          await this.#copy(conversation, ended.endedAt)
+          await this.#copy(conversation, ended)
           break
         } catch (error) {
           if (attempt >= TRIES) {
@@ -256,14 +279,14 @@ export class RunArtifacts {
     return keep
   }
 
-  async #copy(conversation: string, endedAt: number): Promise<void> {
+  async #copy(conversation: string, { endedAt, fromStart, beforeLast }: Queued): Promise<void> {
     const account = this.#sources.account()
     const thread = this.#sources.thread(conversation)
     if (!account || !thread) return
     const keep = await this.#keep(account, thread)
     if (!keep.keep) return
     const after = this.#copied.get(conversation)
-    const turn = await this.#sources.turn(conversation, { ...(after !== undefined && { after }), endedAt })
+    const turn = await this.#sources.turn(conversation, { ...(after !== undefined && { after }), endedAt, ...(fromStart && { fromStart: true }), ...(beforeLast && { beforeLast: true }) })
     if (!turn) return
     // Read once: a turn tried again after a failure is copied whole again, and none is read twice once it's kept.
     if (turn.turn === after) return
@@ -542,9 +565,10 @@ export function turnOf(thread: string, conversation: string, harness: string, en
   // The ended turn: the last prompt sent by `endedAt`.
   let last = -1
   for (let each = 0; each < prompts.length; each++) if (atOf(prompts[each]!) <= window.endedAt) last = each
+  if (window.beforeLast) last--
   if (last < 0) return undefined
   const copied = window.after === undefined ? -1 : prompts.findIndex((index) => nameOf(index) === window.after)
-  const first = copied >= 0 && copied < last ? copied + 1 : last
+  const first = copied >= 0 && copied < last ? copied + 1 : window.after === undefined && window.fromStart ? 0 : last
   const from = prompts[first]!
   const to = prompts[last + 1] ?? entries.length
   return { thread, conversation, turn: nameOf(prompts[last]!), harness, entries: entries.slice(from + 1, to).filter((entry) => entry.type !== "user"), startedAt: atOf(from), ...(cwd && { cwd }) }

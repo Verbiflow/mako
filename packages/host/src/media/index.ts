@@ -2,6 +2,7 @@ import type { MethodTable } from "../base/methods.js"
 import type { MediaChecks, MediaConfirmation } from "../contracts/turn-media.js"
 import type { TurnMedia } from "./turn-media.js"
 import type { ConversationMedia } from "./conversation-media.js"
+import type { RunArtifacts } from "./run-artifacts.js"
 
 export { TurnMedia } from "./turn-media.js"
 export { ConversationMedia, NOT_THIS_CONVERSATIONS, type ConversationHistory } from "./conversation-media.js"
@@ -23,4 +24,12 @@ export function declareConversationMediaMethods(methods: MethodTable, media: Con
 /** What windows ask of a turn's media: each file its records name, confirmed and kept, in one call per turn. */
 export function declareMediaMethods(methods: MethodTable, media: TurnMedia): void {
   methods.handle("mako:resolve-turn-media", (checks: MediaChecks): Promise<MediaConfirmation[]> => media.confirm(checks))
+}
+
+/**
+ * A conversation shared (`mako:live-keep-made`, a conversation call routed to its host): what its earlier turns made is
+ * copied to the account now too, while their files are where they left them (`RunArtifacts.keepEarlier`).
+ */
+export function declareRunArtifactMethods(methods: MethodTable, artifacts: RunArtifacts): void {
+  methods.handle("mako:live-keep-made", (conversation: string): void => artifacts.keepEarlier(conversation))
 }

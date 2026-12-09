@@ -7,7 +7,7 @@ import { AskBringBack } from "@/components/composer/ask-bring-back"
 import { askBringBack } from "./moves"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
-import { LinkIcon, MoonIcon, PanelRightIcon, PlusIcon, SearchIcon, SquareIcon, XIcon, ArchiveIcon } from "lucide-react"
+import { LinkIcon, MoonIcon, PanelRightIcon, PlusIcon, SearchIcon, SquareIcon, XIcon, ArchiveIcon, ClipboardCopyIcon, ClipboardListIcon, Share2Icon } from "lucide-react"
 import { toast } from "sonner"
 import { CommandPalette } from "@/components/palette/command-palette"
 import { loadWebSettings, paletteThreads, useThreadOpener } from "./palette-threads"
@@ -30,9 +30,13 @@ import { WorkbenchStrip } from "@/components/stage/stage-strip"
 import { Avatar } from "@/components/ui/avatar"
 import { IconAction, Keys } from "@/components/ui/kit"
 import { MakoMark } from "@/components/ui/mako-mark"
-import { MenuItem } from "@/components/ui/menu"
+import { MenuItem, MenuSeparator } from "@/components/ui/menu"
 import { ConfirmHost } from "@/components/ui/confirm-host"
 import { ApexDialogSlot } from "@/components/apexes/apex-dialog-slot"
+import { ShareDialogSlot } from "@/components/share/share-dialog"
+import { SHARE_ACTION } from "@/components/share/share-words"
+import { threadShares } from "@/state/thread-shares"
+import { threadLifecycle } from "@/state/thread-lifecycle"
 import { ApexMenuItems } from "@/components/apexes/apex-menu-items"
 import { openNewApex } from "@/state/apexes"
 import { WaitAtSlot } from "@/components/composer/wait-at-slot"
@@ -234,6 +238,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
       <ConfirmHost />
       {/* New Apex, Make this an Apex and Promote folder to Apex: the desk's own dialog, its calls asked of the Mac. */}
       <ApexDialogSlot />
+      <ShareDialogSlot />
       <WaitAtSlot />
     </div>
     </TooltipProvider>
@@ -431,11 +436,22 @@ function DeskThreadMenu({ thread: id, conversation }: { thread: string | undefin
       toast.error("The link wasn't copied", { description: link })
     }
   }
+  const shared = conversation ?? thread.sessions[0]?.row.conversation
   return (
     <>
       <MenuItem onSelect={() => void copyLink()}>
         <LinkIcon className="size-3.5" />Copy link
       </MenuItem>
+      {shared ? (
+        <MenuItem data-thread-action="share" onSelect={() => threadShares.openDialog(shared, thread.title)}>
+          <Share2Icon className="size-3.5" />{SHARE_ACTION}
+        </MenuItem>
+      ) : null}
+      {shared && reachable ? <>
+        <MenuSeparator />
+        <MenuItem onSelect={() => void threadLifecycle.copyTranscript({ kind: "live", id: shared }, "concise")}><ClipboardListIcon className="size-3.5" />Copy concise transcript</MenuItem>
+        <MenuItem onSelect={() => void threadLifecycle.copyTranscript({ kind: "live", id: shared }, "full")}><ClipboardCopyIcon className="size-3.5" />Copy full transcript</MenuItem>
+      </> : null}
       {reachable ? (
         <MenuItem data-thread-action="archive" onSelect={() => archiveWithUndo(client, thread)}>
           <ArchiveIcon className="size-3.5" />Archive thread
