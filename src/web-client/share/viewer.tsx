@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
-import { ArrowDownIcon, CheckIcon, ClipboardCopyIcon, DownloadIcon, FileIcon, LayersIcon, XIcon } from "lucide-react"
+import { CheckIcon, ClipboardCopyIcon, DownloadIcon, FileIcon, LayersIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 import { z } from "zod"
 import type { RunArtifact } from "@mako/protocol/run-artifacts"
@@ -7,8 +7,6 @@ import { AcpPanel } from "@/components/viewer/acp-panel"
 import { ConversationSkeleton } from "@/components/viewer/conversation-skeleton"
 import { CompactPresentationContext, type CompactPresentation } from "@/components/transcript/compact-presentation"
 import { ViewOnlyContext } from "@/components/transcript/view-only"
-import { TranscriptEndContext, type TranscriptEnd } from "@/components/transcript/transcript-end"
-import { installToolKindViews } from "@/desk/tool-kind-views"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { MakoMark } from "@/components/ui/mako-mark"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -112,36 +110,21 @@ export function ShareViewer({ reader }: { reader: ShareReader }) {
 
 /** The transcript in the form's own look: the desk's on a laptop, the phone's (steps folded to a line) under a finger. */
 function Transcript({ desk, conversation }: { desk: boolean; conversation: string }) {
-  // The desk's own tool rows (an edit's diff, a command's output), as its transcript draws them.
-  useEffect(() => installToolKindViews(), [])
-  // Jump to latest in a row of its own under the transcript, never over its words.
-  const [away, setAway] = useState(false)
-  const [jump, setJump] = useState<{ to: (() => void) | null }>({ to: null })
-  const end = useMemo<TranscriptEnd>(() => ({ away: setAway, bind: (to) => setJump({ to }) }), [])
   const active = useAcp((state) => state.activeKey === conversation)
   const drawn = useAcp((state) => (state.conversations[conversation]?.projection?.exchanges.length ?? 0) > 0)
   const hydrated = useAcp((state) => state.conversations[conversation]?.hydrated === true)
   const compact = useMemo<CompactPresentation>(() => (desk ? {} : { steps: (run) => <PhoneSteps key={run.id} run={run} />, navigator: false }), [desk])
   return (
-    <TranscriptEndContext value={end}>
     <CompactPresentationContext value={compact}>
-      <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", desk ? "desk-live" : "web-live pt-2")} data-conversation={conversation}>
+      <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", desk ? "desk-live" : "web-live")} data-conversation={conversation}>
         {active ? <AcpPanel asks={false} compact={!desk} /> : null}
         {!drawn && !hydrated ? (
           <div className="absolute inset-0" aria-busy aria-label="Opening the Thread">
             <ConversationSkeleton />
           </div>
         ) : null}
-        {away && jump.to ? (
-          <div data-share-jump className="flex shrink-0 justify-center border-t border-border/60 bg-shell py-1.5">
-            <button type="button" onClick={() => jump.to?.()} className="pressable flex h-7 items-center gap-1.5 px-3 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground">
-              <ArrowDownIcon className="size-3" />Jump to latest
-            </button>
-          </div>
-        ) : null}
       </div>
     </CompactPresentationContext>
-    </TranscriptEndContext>
   )
 }
 

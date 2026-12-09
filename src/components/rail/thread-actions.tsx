@@ -24,7 +24,7 @@ import { useWindowRoutes, windowRoutesStore } from "@/state/window-routes"
 import { automationFromThread } from "@/state/automations-view"
 import { ApexMenuItems } from "@/components/apexes/apex-menu-items"
 import { SHARE_ACTION } from "@/components/share/share-words"
-import { anchorFor, threadShares } from "@/state/thread-shares"
+import { threadShares } from "@/state/thread-shares"
 import { useCloudAccount } from "@/state/cloud-account"
 
 export interface ThreadMenuProps {
@@ -192,7 +192,7 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
         <MenuItem onSelect={() => { void threadLifecycle.copyTranscript(transcript, "full") }}><ClipboardCopyIcon className="size-3.5" />Copy full transcript</MenuItem>
       </> : null}
       {target.kind === "live" && signedIn ? (
-        <MenuItem data-thread-action="share" onSelect={(event) => threadShares.openDialog(target.id, title, anchorFor(target.id, event.currentTarget))}>
+        <MenuItem data-thread-action="share" onSelect={() => threadShares.openDialog(target.id, title)}>
           <Share2Icon className="size-3.5" />{SHARE_ACTION}
         </MenuItem>
       ) : null}

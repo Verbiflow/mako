@@ -5,9 +5,10 @@ import { AgentsSettings } from "./agents-settings"
 import { ModelsSettings } from "./models-settings"
 import { UsageSettings } from "./usage-settings"
 import { WebDevices } from "./devices"
+import { SharedLinks } from "@/components/share/shared-links"
 import { Fins } from "./fins"
 import { WebCloudAccess } from "./cloud-access-settings"
-import { AccountGroup, Appearance, Conversation, Diagnostics, Notifications, PullRequests, Setups, ThisBrowser, WebSharedLinks } from "./settings"
+import { AccountGroup, Appearance, Conversation, Diagnostics, Notifications, PullRequests, Setups, ThisBrowser } from "./settings"
 
 /**
  * Settings as a laptop's browser draws them, in the desktop's own panes (`SettingsPanes`): the sections a browser can
@@ -36,7 +37,7 @@ export function webSettingsSections(onSetup: (project: string) => void): readonl
       <>
         <AccountGroup />
         <WebDevices />
-        <WebSharedLinks />
+        <SharedLinks />
         <ThisBrowser />
       </>
     ) },

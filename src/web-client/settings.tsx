@@ -16,7 +16,7 @@ import { webGitHubTokens } from "./github-tokens"
 import { webGitHubCloud } from "./github-cloud"
 import { GitHubForCloud } from "@/components/settings/github-for-cloud"
 import { webGitHubAuthorships } from "./github-authorship"
-import { goTo, useForm } from "./route"
+import { useForm } from "./route"
 import { toast } from "sonner"
 import { Avatar } from "@/components/ui/avatar"
 import { copyAge } from "@/lib/format"
@@ -68,7 +68,7 @@ export function Settings({ onBack, onSetup, onUsage }: { onBack: (() => void) | 
           <PullRequests />
           <WebCloudAccess />
           <WebDevices />
-          <WebSharedLinks touch />
+          <SharedLinks touch />
           <ThisBrowser />
           <Diagnostics />
         </div>
@@ -89,12 +89,6 @@ function UsageEntry({ onOpen }: { onOpen: () => void }) {
       </button>
     </Group>
   )
-}
-
-/** The account's shared links, each opening its Thread here from its row. */
-export function WebSharedLinks({ touch = false }: { touch?: boolean }) {
-  const client = useWebClient()
-  return <SharedLinks touch={touch} onOpen={(share) => goTo({ kind: "thread", thread: share.thread }, client.options.base)} />
 }
 
 /** Who's signed in to Mako here: their face, name and address. */

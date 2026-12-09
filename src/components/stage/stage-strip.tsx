@@ -1,5 +1,4 @@
 import { IconAction } from "@/components/ui/kit"
-import { ShareButton } from "@/components/share/share-button"
 import { StillMark } from "@/components/transcript/message-avatar"
 import { MakoMark } from "@/components/ui/mako-mark"
 import { SessionTabList } from "@/components/stage/session-tabs"
@@ -87,7 +86,6 @@ export function StageStrip({
       ref={followApp}
       end={
         <>
-          <ShareButton />
           <AppControl cwd={checkoutCwd} focused={!bound} />
           <CheckoutChip cwd={checkoutCwd} />
           {!canClosePane ? (
