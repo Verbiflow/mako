@@ -374,6 +374,7 @@ export class LiveConversations {
       nativeRewound: (resident, run) => this.sources.nativeRewound(resident, run),
       canHibernate: (resident, preparing, recoverAccount) => this.hibernation.canHibernate(resident, preparing, recoverAccount),
       hibernate: (resident, reason) => this.hibernation.hibernate(resident, reason),
+      closeAgain: (resident, wake) => this.hibernation.closeAgain(resident, wake),
       scheduleHibernation: (resident, enforceWarmLimit) => this.hibernation.scheduleHibernation(resident, enforceWarmLimit),
       clearHibernationTimer: (resident, clearSince) => this.hibernation.clearHibernationTimer(resident, clearSince),
       reopen: (resident) => this.hibernation.reopen(resident),

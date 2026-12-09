@@ -89,6 +89,39 @@ try {
   await closeProviderProcess(stays, "SIGTERM", 20)
   assert.equal(stays.signalCode, "SIGTERM", "after giving up, the next end signals again rather than repeating the last answer")
 
+  // A loop held past the grace is not a process that outlived SIGKILL. A Mac woke from sleep, SIGTERM went out, and the
+  // loop was held 14 s: the process exited meanwhile, but its SIGKILL and verdict timers ran together before Node read
+  // the exit, and the close was refused as "still running" 176 ms before Node said it had exited (2026-12-09).
+  const hold = (ms: number) => { const until = performance.now() + ms; while (performance.now() < until) { /* the loop is held */ } }
+  const leaves = spawnProviderProcess(process.execPath, ["-e", "process.stdin.resume(); setInterval(() => {}, 1000); process.stdout.write('ready')"], { cwd: root })
+  await new Promise((resolve) => leaves.stdout.once("data", resolve))
+  const heldEnd = endProviderProcess(leaves, "SIGTERM", 50)
+  hold(400)
+  assert.equal(await heldEnd, "exited", "a process that ended on SIGTERM while the loop was held reads as exited")
+  assert.equal(leaves.signalCode, "SIGTERM")
+  const heldClose = spawnProviderProcess(process.execPath, ["-e", "process.stdin.resume(); setInterval(() => {}, 1000); process.stdout.write('ready')"], { cwd: root })
+  await new Promise((resolve) => heldClose.stdout.once("data", resolve))
+  const closing = closeProviderProcess(heldClose, "SIGTERM", 50)
+  hold(400)
+  await closing
+  assert.ok(providerProcessGone(heldClose), "and a close over it succeeds")
+
+  // The same when the loop is held after SIGKILL went out: the verdict needs the grace since SIGKILL on the clock, and
+  // the loop's poll, where Node reads the exit, comes before it.
+  const killedLate = spawnProviderProcess(process.execPath, ["-e", "process.on('SIGTERM', () => {}); process.stdin.resume(); setInterval(() => {}, 1000); process.stdout.write('ready')"], { cwd: root })
+  await new Promise((resolve) => killedLate.stdout.once("data", resolve))
+  ChildProcess.prototype.kill = function (this: ChildProcess, name?: NodeJS.Signals | number) {
+    const sent = signal.call(this, name)
+    if (name === "SIGKILL") setTimeout(() => hold(400), 10)
+    return sent
+  }
+  try {
+    assert.equal(await endProviderProcess(killedLate, "SIGTERM", 50), "exited", "a process SIGKILL ended while the loop was held reads as exited")
+  } finally {
+    ChildProcess.prototype.kill = signal
+  }
+  assert.equal(killedLate.signalCode, "SIGKILL")
+
   // A provider that ended holds nothing, whatever its group's cleanup says: a cleanup that failed refused the close,
   // and a Fin whose harness had run out never moved off it (2026-11-30). Its process here is one Mako doesn't own the
   // group of, so the cleanup fails as a stuck group's did.

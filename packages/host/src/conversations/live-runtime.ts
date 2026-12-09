@@ -156,6 +156,12 @@ export interface Resident {
   /** Intentional transport teardown; prompts accepted during it wake afterwards. */
   hibernating?: Promise<void>
   /**
+   * Its provider's close failed (a process not yet seen to exit), so its owner takes no input and nothing starts in its
+   * place while that process may still write the session. The close goes again when the process exits, when a message
+   * comes, and on a backoff (`LiveHibernation.closeAgain`); `timer` is the backoff's.
+   */
+  closeFailed?: { attempts: number; timer?: ReturnType<typeof setTimeout> }
+  /**
    * The Thread's values its provider last started with, and what they were read for. A wake starts with them again,
    * unread, only while `until` hasn't passed: the end of the idle window the provider was hibernated inside (the warm
    * pool's limit or memory pressure closed it), when the process the wake replaces would still be running on them.
@@ -686,6 +692,8 @@ export interface LiveAccess {
   nativeRewound(resident: Resident, run: string): void
   canHibernate(resident: Resident, preparing?: boolean, recoverAccount?: boolean): boolean
   hibernate(resident: Resident, reason: string): Promise<void>
+  /** Closes again a provider whose close failed, then wakes it for what waits (`LiveHibernation.closeAgain`). */
+  closeAgain(resident: Resident, wake?: boolean): void
   scheduleHibernation(resident: Resident, enforceWarmLimit?: boolean): void
   clearHibernationTimer(resident: Resident, clearSince?: boolean): void
   /** Reconnect an idle conversation whose native session can resume, as a follow-up would. */

@@ -310,5 +310,5 @@ export async function readPlaceHarnesses(harnesses: Harnesses, signsIn: boolean)
   return placeHarnesses({ harnesses: host.profiles.list().map((loader) => loader.provider), updates, profiles, accounts, signsIn, resumesElsewhere })
 }
 
-export { ProviderProcessOutlivedError } from "./provider-process.js"
+export { outlivedProcess, ProviderProcessOutlivedError } from "./provider-process.js"
 export { declareDeviceHarnessMethods, type DeviceCall } from "./place-harnesses.js"
