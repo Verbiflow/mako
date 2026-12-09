@@ -23,7 +23,7 @@
 
 <table align="center">
   <tr>
-    <td align="center" width="100"><img src="docs/images/harnesses/claude.svg" width="40" height="40" alt="" /><br /><sub><b>Claude Code</b></sub></td>
+    <td align="center" width="100"><img src="docs/images/harnesses/claude.svg" width="40" height="40" alt="" /><br /><sub><b>Claude&nbsp;Code</b></sub></td>
     <td align="center" width="100"><img src="docs/images/harnesses/codex.svg" width="40" height="40" alt="" /><br /><sub><b>Codex</b></sub></td>
     <td align="center" width="100"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/harnesses/cursor-dark.svg" /><img src="docs/images/harnesses/cursor-light.svg" width="40" height="40" alt="" /></picture><br /><sub><b>Cursor</b></sub></td>
     <td align="center" width="100"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/harnesses/grok-dark.svg" /><img src="docs/images/harnesses/grok-light.svg" width="40" height="40" alt="" /></picture><br /><sub><b>Grok</b></sub></td>
