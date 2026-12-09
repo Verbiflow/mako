@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.5"
+    "version": "2.4.6"
   },
   "about": "Without the shell, use your file search tools to find the Markdown files in this project, then search them for the word Friday and tell me which ones mention it. A file search matching in two files of three, one in a subdirectory, then the answer naming them.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_db27f99cbffe2apO6BDy1fx2jx",
+      "path": ".local/share/opencode/opencode.db#v2:ses_da6a1c62dffeBuzc5uWjAmhLt4",
       "known": []
     }
   ]

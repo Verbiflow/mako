@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.5"
+    "version": "2.4.6"
   },
   "about": "Run `wc -l notes.md` in the shell, then edit notes.md so the release ships on Monday. A shell command with output, a file edit with its diff, then the answer.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_db28138baffeCdtp4sWKmi2hv2",
+      "path": ".local/share/opencode/opencode.db#v2:ses_da6a37a67ffekr27VPCZr3urdf",
       "known": []
     }
   ]
