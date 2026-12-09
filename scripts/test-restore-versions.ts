@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { HarnessVersions } from "@mako/host/contracts/harness-versions"
@@ -8,6 +8,7 @@ import { RuntimeUpdates } from "@mako/host/harnesses/runtime-updates"
 import { scriptInstall, type ProviderUpdateSource } from "@mako/host/harnesses/update-source"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { Git } from "@mako/git"
+import { z } from "zod"
 import { MAKO_PINS, pinnedBy } from "@mako/sessions/record-pins"
 import { outdatedOf, outdatedText, restoreGate, type WriterEvidence } from "@mako/sessions/record-writers"
 import { carriedBecause, outdatedLine, restoreNotice, returnNotice, updateResolves } from "../src/lib/restore-plan.ts"
@@ -82,9 +83,14 @@ assert.deepEqual(outdatedOf(restoreGate(agentStore({ upTo: "2026.10.15", bound: 
 // Mako's own SDK agents, bounded by the SDK the repository pinned by their last write.
 assert.equal(restoreGate({ record: [], observed: [], evidence: { source: "range", bound: "pins", upTo: "1.0.31", why: "fixture", at: 1 } }, sdk).kind, "same-or-newer")
 
-// The pins table is the repository's history: every commit that changed the pinned SDK, with its time.
-const git = new Git()
+// The pins table is the repository's history: every commit that changed the pinned SDK, with its time. The version
+// pinned now is in it whatever the clone (the gate's is one commit deep): five bumps from 1.4.0 to 1.5.5 went in
+// without a pin while nothing ran this (found 2026-12-08), and Mako's own Cursor sessions since read as 1.3.1's.
 const repository = join(import.meta.dirname, "..")
+const sdkNow = z.object({ dependencies: z.object({ "@cursor/sdk": z.string() }) }).parse(JSON.parse(await readFile(join(repository, "packages/host/package.json"), "utf8"))).dependencies["@cursor/sdk"]
+assert.ok(MAKO_PINS.some((pin) => pin.package === "@cursor/sdk" && pin.version === sdkNow), `MAKO_PINS names @cursor/sdk ${sdkNow}, the version pinned now, with its commit's time`)
+const git = new Git()
+const shallow = (await git.text({ cwd: repository, args: ["rev-parse", "--is-shallow-repository"] })).trim() === "true"
 const pinned = new Map<string, string>()
 const commits = (await git.text({ cwd: repository, args: ["log", "HEAD", "--reverse", "--format=%H %cI", "-G\"@cursor/sdk\": \"", "--", "package.json", "packages/*/package.json"] })).split("\n").filter(Boolean)
 for (const line of commits) {
@@ -93,9 +99,11 @@ for (const line of commits) {
   for (const match of diff.matchAll(/^\+\s*"@cursor\/sdk": "([^"]+)"/gm)) if (!pinned.has(match[1]!)) pinned.set(match[1]!, at!)
 }
 await git.close()
-assert.ok(pinned.size > 0, "the history pins the SDK")
-for (const [version, at] of pinned) assert.ok(MAKO_PINS.some((pin) => pin.package === "@cursor/sdk" && pin.version === version && Date.parse(pin.since) === Date.parse(at)), `MAKO_PINS names @cursor/sdk ${version}, pinned ${at}`)
-for (const pin of MAKO_PINS) assert.equal(pinned.get(pin.version) && Date.parse(pinned.get(pin.version)!), Date.parse(pin.since), `${pin.package} ${pin.version} was first pinned when MAKO_PINS says`)
+if (!shallow) {
+  assert.ok(pinned.size > 0, "the history pins the SDK")
+  for (const [version, at] of pinned) assert.ok(MAKO_PINS.some((pin) => pin.package === "@cursor/sdk" && pin.version === version && Date.parse(pin.since) === Date.parse(at)), `MAKO_PINS names @cursor/sdk ${version}, pinned ${at}`)
+  for (const pin of MAKO_PINS) assert.equal(pinned.get(pin.version) && Date.parse(pinned.get(pin.version)!), Date.parse(pin.since), `${pin.package} ${pin.version} was first pinned when MAKO_PINS says`)
+}
 assert.equal(pinnedBy("@cursor/sdk", Date.parse("2026-09-13T22:00:00-07:00")), null, "no pin before the first")
 assert.equal(pinnedBy("@cursor/sdk", Date.parse("2026-10-17T00:00:00Z"))?.version, "1.0.31")
 

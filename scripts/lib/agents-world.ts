@@ -550,6 +550,9 @@ export class AgentsWorld {
       archived: (conversation) => this.archived.has(conversation),
       userRoot: join(this.root, "user"),
       emit: (event) => this.events.push(event),
+      // The engine's clock: a world on a fixed day read Between Apexes by today's, and mail it sent fell out of the
+      // week (test-apex-mail.ts, run by nothing from its writing on 2026-11-28 until it was found red on 2026-12-08).
+      ...(this.options.now && { now: this.options.now }),
     })
     agents.apexes = this.apexes
     if (this.options.resumeInSlices) {
