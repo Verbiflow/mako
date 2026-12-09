@@ -195,6 +195,8 @@ const GROK_TOOLS: ToolVocabulary = {
 }
 
 const GrokRewound = z.object({ success: z.literal(true) }).loose()
+/** The reply that opened an ACP session, as `acpSession` records it. */
+const AcpSessionOpened = z.object({ response: z.string(), result: z.object({ sessionId: z.string() }).loose() })
 
 /**
  * As Grok 1.0.46's pager rewinds (`rewind_execute_params`): forced past an
@@ -253,8 +255,11 @@ const grok: Recorder = {
       launch.configureEnvironment?.(env)
       const { messages, prompts, openings, drawn } = await acpSession({ command: launch.command, args: launch.args, env, cwd: sandbox.project, source: grokAcpSource, rewind: grokRewind, scriptDone: steps.done }, scenario.turns)
       scripted("Grok", scenario, model.requests, steps)
-      const [file] = await storeReader("grok", sandbox.home).discover()
-      if (!file) throw new Error("Grok wrote no session to its store")
+      // The session Mako opened, not a subagent's beside it: discovery lists both, in no order (#2102 kept a child).
+      const opened = messages.flatMap((message) => AcpSessionOpened.safeParse(message).data?.result.sessionId ?? [])[0]
+      if (!opened) throw new Error("Grok's wire names no session it opened")
+      const file = (await storeReader("grok", sandbox.home).discover()).find((candidate) => basename(dirname(candidate.path)) === opened)
+      if (!file) throw new Error(`Grok wrote no session ${opened} to its store`)
       return {
         version,
         recording: { harness: "grok", session: { settings: { model: null } }, native: { version, origin: "captured" }, messages, prompts, openings, ...drawn && { drawn } },
