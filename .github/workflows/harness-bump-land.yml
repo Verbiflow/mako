@@ -1,0 +1,95 @@
+name: Harness bump land
+
+# Lands the daily harness bump by itself (`scripts/harness-bump-land.mjs`). A bump pull request the bot opened from
+# harness-versions.yml squash-merges once every check run and status on its head passed, its own drift and macOS
+# results among them (`harness-bump/drift`, `harness-bump/macos`); a red one is labelled `bump-red`, commented on once
+# per head naming what failed, and never merged. After a merge it starts harness-versions.yml, which regenerates the
+# other open bumps on the new main: they all touch docs/adding-a-harness.md and package-lock.json, so one landing
+# leaves the rest conflicting.
+#
+# It runs when a workflow on a bump's branch finishes, at the end of every harness-versions.yml run (whose summary
+# then lists the open bumps and what failed on each red one), and every half hour, for a check no workflow here
+# reports (CodeQL's default setup) finishing last.
+
+on:
+  workflow_run:
+    # Every workflow that runs on a pull request: whichever finishes last decides.
+    workflows:
+      - Lint and typecheck
+      - Public text
+      - Cross-platform checks
+      - Host on Windows
+      - Host on Linux x64
+      - Linux desktop control
+      - Local Control native Linux x64 acceptance
+      - Windows computer control
+      - Windows release
+      - Windows video helper
+      - Windows browser control
+    types: [completed]
+    branches: ["harness-versions/**"]
+  schedule:
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Weigh each open bump and say what would happen, changing nothing
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      dry_run:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  land:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # One lander at a time, so two runs never comment on or merge the same head.
+    concurrency:
+      group: harness-bump-land
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      issues: write
+      pull-requests: write
+      # Starting harness-versions.yml after a merge.
+      actions: write
+    steps:
+      # Merging as the bot, never the workflow's own token: a push that token makes starts no workflow, and main's CI
+      # and everything that follows a bump landing must run.
+      - name: Act as the bot
+        id: bot
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.MAKO_BOT_APP_ID }}
+          private-key: ${{ secrets.MAKO_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/harness-bump-land.mjs
+          sparse-checkout-cone-mode: false
+      - name: Land each green bump, label each red one
+        id: land
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ steps.bot.outputs.token }}
+          BUMP_AUTHOR: ${{ steps.bot.outputs.app-slug }}[bot]
+          # Each must be on a bump's head before it lands, besides everything else there passing: the bump's own results,
+          # posted as it pushes, and the pull request gate, so a head CI hasn't queued anything on yet isn't taken for green.
+          BUMP_REQUIRED: harness-bump/drift harness-bump/macos pr-gate
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: node scripts/harness-bump-land.mjs $DRY_RUN
+      - name: Regenerate the other bumps on the new main
+        if: steps.land.outputs.merged != '' && steps.land.outputs.merged != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/harness-versions.yml/dispatches" -f ref=main
