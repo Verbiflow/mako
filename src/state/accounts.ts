@@ -265,6 +265,11 @@ export const accounts = {
     }
   },
 
+  /** Check access for a key before it's kept: the models it reaches, as its provider lists them. Nothing is saved. */
+  async checkKey(harness: AccountHarness, key: string) {
+    return await getMako().checkAccountKey(harness, key)
+  },
+
   async addKey(harness: AccountHarness, key: string) {
     await getMako().addAccountKey(harness, key)
     accounts.load(true)

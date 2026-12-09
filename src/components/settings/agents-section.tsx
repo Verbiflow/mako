@@ -3,14 +3,17 @@ import { harnessLabels } from "@/components/rail/harness-meta"
 import { providers, useProviders } from "@/state/providers"
 import { providerConnections } from "@/state/provider-connections"
 import { accounts } from "@/state/accounts"
+import { useUsageShown } from "@/state/usage-shown"
 import { ProviderTable } from "./provider-table"
 import { ModelConnections } from "./model-connection-list"
+import { YouTiles } from "./you-tiles"
+import { ACCOUNT_ROWS_ROOT } from "@/lib/account-rows"
 
 /**
- * Settings › Agents & accounts: the one place each harness's accounts live. A harness's row opens to sign in, add
- * another account, switch, sign in again, install and update; Usage's meters and Your models link here
- * (`openAccountRow`). Below the harnesses, the connections that aren't a harness's own sign-in: gateways, local
- * models and endpoints.
+ * Settings › Accounts: everything Mako and the person's agents sign in to, in one place. The person's own two first
+ * (the Mako account, GitHub on this Mac), then each harness's block with every account in view, then the connections
+ * that aren't a harness's own sign-in: gateways, local models and endpoints. Usage's meters and Your models link here
+ * (`openAccountRow`). ↑ and ↓ move between the accounts of every harness, Return uses one for new Threads.
  */
 export function AgentsSection() {
   const profiles = useProviders((state) => state.profiles)
@@ -21,6 +24,8 @@ export function AgentsSection() {
     name: profiles[id]?.label ?? labels[id] ?? id,
     how: profiles[id]?.transport === "remote" ? "Remote agent" : "Local agent",
   }))
+  // The meters on the rows are current while the page is open, as on every usage surface.
+  useUsageShown()
 
   useEffect(() => {
     void Promise.all([providers.loadStatus(), providers.loadAll()])
@@ -30,13 +35,12 @@ export function AgentsSection() {
   }, [])
 
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex flex-col gap-1">
-        <p className="pb-3 text-ui leading-relaxed text-muted-foreground">
-          Each agent's sign-in, accounts and version. Open one to add or switch accounts.
-        </p>
-        <ProviderTable harnesses={harnesses} availability={availability} />
-      </div>
+    <div className="@container flex flex-col gap-8" {...{ [ACCOUNT_ROWS_ROOT]: "" }}>
+      <p className="-mt-4 text-ui leading-relaxed text-muted-foreground">
+        Everything Mako and your agents sign in to. ↑↓ move between accounts, Return uses one for new Threads.
+      </p>
+      <YouTiles />
+      <ProviderTable harnesses={harnesses} availability={availability} />
       <ModelConnections />
     </div>
   )

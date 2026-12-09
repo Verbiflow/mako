@@ -2,7 +2,7 @@ import { localWords } from "@mako/protocol/computer-words"
 import { useEffect, useState } from "react"
 import { ChevronDownIcon, RefreshCwIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
-import { Action } from "@/components/ui/kit"
+import { Action, Chip } from "@/components/ui/kit"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { providers, useProviders } from "@/state/providers"
 import { accounts, useAccounts } from "@/state/accounts"
@@ -19,13 +19,13 @@ import {
 } from "./provider-connections"
 import { ProviderAccounts } from "./provider-accounts"
 import { HarnessCapabilities } from "./harness-capabilities"
-import { InstallRow, RuntimeRow, InstallationDetails } from "./harness-updates"
+import { InstallRow, RuntimeRow, RuntimeStatus, RuntimeVersion, InstallationDetails } from "./harness-updates"
 import { Collapse } from "@/components/ui/collapse"
-import { Disclosure } from "@/components/ui/notice"
-import { runtimeBusy, runtimeRows } from "@/lib/runtime-updates"
-import { accountIdentity } from "@/lib/account-identity"
+import { runtimeBusy, runtimeRows, runtimeSpeaks } from "@/lib/runtime-updates"
 import { cn } from "@/lib/utils"
 import { accountRowId, accountRowOpened, useAccountRowRequested } from "@/state/account-row"
+import { SetUpAll } from "./set-up-all"
+import { harnessSlot } from "@/lib/account-rows"
 
 interface Agent {
   id: string
@@ -33,6 +33,11 @@ interface Agent {
   how: string
 }
 
+/**
+ * Settings › Accounts' agents: one block a harness, in the person's order. Each block's header names it, its version
+ * quietly, and one state or action on the right (`harnessSlot`); its accounts are always in view under it, then the
+ * ways to add another, and the installation's details behind Details.
+ */
 export function ProviderTable({
   harnesses,
   availability,
@@ -57,22 +62,25 @@ export function ProviderTable({
     }
   }
   return (
-    <div className="@container">
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-ui font-medium">Your agents</span>
-        <Action
-          size="xs"
-          disabled={refreshing || busy}
-          onClick={() => void refresh()}
-        >
-          <Spinner icon={RefreshCwIcon} turning={refreshing || busy} />
-          {refreshing || busy ? "Checking…" : "Refresh"}
-        </Action>
+    <div className="@container flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-ui font-medium">Agents</span>
+        <span className="flex items-center gap-1">
+          <SetUpAll harnesses={harnesses} availability={availability} />
+          <Action
+            size="xs"
+            disabled={refreshing || busy}
+            onClick={() => void refresh()}
+          >
+            <Spinner icon={RefreshCwIcon} turning={refreshing || busy} />
+            {refreshing || busy ? "Checking…" : "Refresh"}
+          </Action>
+        </span>
       </div>
       <div
         role="list"
         aria-label="Agent connections"
-        className="overflow-hidden bg-raised"
+        className="flex flex-col gap-2"
       >
         {harnesses.map((agent) => (
           <ProviderRow
@@ -121,36 +129,16 @@ function ProviderRow({
     !primary && missing && !missing.binary && missing.checkedAt !== undefined
       ? missing
       : undefined
-  const [expanded, setExpanded] = useState(false)
-  // A sign-in started for this harness from anywhere (the composer's line after an install, this row) is finished
-  // here, so the row opens to show it.
-  const signingIn = useAccounts((state) => state.signIn?.harness === agent.id)
-  const [heardSignIn, setHeardSignIn] = useState(false)
-  if (signingIn !== heardSignIn) {
-    setHeardSignIn(signingIn)
-    if (signingIn) setExpanded(true)
-  }
-  // Another page asked for this row (Usage's meters, Your models): it opens, once.
+  const [details, setDetails] = useState(false)
+  const signingIn = useAccounts((state) => state.signIn?.harness === agent.id && state.signIn.phase !== "failed")
+  // Another page asked for this block (Usage's meters, Your models): its accounts are already in view, so being asked
+  // for is only heard, once.
   const requested = useAccountRowRequested(agent.id)
-  const [heardRequest, setHeardRequest] = useState(false)
-  if (requested !== heardRequest) {
-    setHeardRequest(requested)
-    if (requested) setExpanded(true)
-  }
   useEffect(() => {
     if (requested) accountRowOpened()
   }, [requested])
   const [keyOpen, setKeyOpen] = useState(false)
   const selected = providerAccounts.find((account) => account.active)
-  const summary = selected
-    ? selected.missing
-      ? "Selected account no longer available"
-      : (selected.email ?? selected.accountId ?? accountIdentity(selected))
-    : providerAccounts.length > 0
-      ? `${providerAccounts.length} connected accounts`
-      : accountsLoaded
-        ? "Not signed in"
-        : "Checking connection…"
   // Not installed comes first: signing in to a harness that isn't here yet is the step after its Install.
   const notInstalled = Boolean(installable) || (installed === false && !primary)
   const needsSignIn = !notInstalled && (connection
@@ -160,8 +148,16 @@ function ProviderRow({
     connection?.actions?.length &&
     !connection.actions.includes("sign-in-key") &&
     connection.actions.includes("sign-in-browser")
+  const signsInHere = needsSignIn && (browserOnly || (!connection && accountProvider?.nativeLogin === true))
+  const slot = harnessSlot({
+    notInstalled,
+    signingIn,
+    selectedMissing: Boolean(selected?.missing),
+    needsSignIn: signsInHere,
+    signedIn: providerAccounts.length > 0 || connection?.state.status === "signed-in",
+  })
   const working = connectionBusy?.provider === agent.id
-  // Everything the row shows is read again: the sign-in and the installation beside it.
+  // Everything the block shows is read again: the sign-in and the installation beside it.
   const [rechecking, setRechecking] = useState(false)
   const recheck = async () => {
     setRechecking(true)
@@ -171,170 +167,136 @@ function ProviderRow({
       setRechecking(false)
     }
   }
-  const detailsId = `provider-${agent.id}-accounts`
-  return (
-    <div role="listitem" aria-label={agent.name} id={accountRowId(agent.id)} className="scroll-mt-4">
-      <div className="px-4 py-3">
-        <div className="flex items-center gap-3">
-          <span className="flex size-8 shrink-0 items-center justify-center bg-fill-hover text-muted-foreground">
-            <HarnessIcon harness={agent.id} className="size-4" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <span className="block text-ui font-medium">{agent.name}</span>
-            <div className="mt-0.5 text-label text-muted-foreground">
-              {notInstalled ? (
-                <span className="block break-words">Not installed</span>
-              ) : connection ? (
-                <ConnectionStatus connection={connection} />
-              ) : (
-                <span className={cn("block break-words", accountProvider && selected?.missing && "text-caution")}>
-                  {accountProvider
-                    ? summary
-                    : installed === false
-                      ? "Not installed"
-                      : !connectionLoaded
-                        ? "Checking connection…"
-                        : "Uses your existing CLI login"}
-                </span>
-              )}
-            </div>
-          </div>
-          {needsSignIn && browserOnly && connection ? (
-            <Action
-              size="xs"
-              tone="solid"
-              disabled={Boolean(connectionBusy)}
-              onClick={() => {
-                setExpanded(true)
-                void providerConnections.act(connection.provider, {
-                  kind: "sign-in-browser",
-                })
-              }}
-            >
+  const signIn = () => {
+    if (connection && browserOnly) void providerConnections.act(connection.provider, { kind: "sign-in-browser" })
+    else void accounts.signIn(agent.id)
+  }
+  // What the header says after the name when there's no version to show: not installed, not signed in, or still asking.
+  const subtitle = notInstalled
+    ? "Not installed"
+    : !accountProvider && !connection
+      ? installed === null || !connectionLoaded ? "Checking…" : "Uses your existing CLI login"
+      : needsSignIn && !connection
+        ? accountsLoaded ? "Not signed in" : "Checking…"
+        : undefined
+  const detailsId = `provider-${agent.id}-details`
+  const slotView =
+    slot.kind === "ready" ? <Chip tone="positive" data-harness-slot="ready"><span className="size-1.5 rounded-full bg-current" />Ready</Chip>
+      : slot.kind === "signing-in" ? <Chip tone="attention" data-harness-slot="signing-in"><span className="size-1.5 rounded-full bg-current" />Signing in</Chip>
+        : slot.kind === "choose" ? <Chip tone="caution" data-harness-slot="choose"><span className="size-1.5 rounded-full bg-current" />Choose an account</Chip>
+          : slot.kind === "sign-in" ? (
+            <Action size="xs" tone="tonal" data-harness-slot="sign-in" disabled={Boolean(connectionBusy)} onClick={signIn}>
               Sign in
             </Action>
-          ) : null}
-          <Action
-            size="xs"
-            aria-label={`${expanded ? "Close" : "Manage"} ${agent.name}`}
-            aria-expanded={expanded}
-            aria-controls={detailsId}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded
-              ? "Close"
-              : needsSignIn && !browserOnly && (connection || accountProvider?.nativeLogin)
-                ? "Sign in"
-                : "Manage"}
-            <ChevronDownIcon
-              className={cn(
-                "size-3 transition-transform motion-reduce:transition-none",
-                expanded && "rotate-180"
-              )}
-            />
-          </Action>
-        </div>
-        <div className="mt-3 pl-11 @max-[400px]:pl-0">
-          {primary ? (
-            <RuntimeRow
-              runtimeId={primary[0]}
-              provider={agent.id}
-              info={primary[1]}
-            />
-          ) : installable ? (
+          ) : null
+  return (
+    <div role="listitem" aria-label={agent.name} id={accountRowId(agent.id)} className="scroll-mt-4 bg-raised">
+      <div className="flex min-h-12 items-center gap-3 py-2 pr-3 pl-4">
+        <span className="flex size-7 shrink-0 items-center justify-center bg-fill-hover text-muted-foreground">
+          <HarnessIcon harness={agent.id} className="size-4" />
+        </span>
+        <span className="shrink-0 text-ui font-medium">{agent.name}</span>
+        {primary ? (
+          <RuntimeVersion runtimeId={primary[0]} provider={agent.id} info={primary[1]} note={subtitle}>{slotView}</RuntimeVersion>
+        ) : (
+          <>
+            {subtitle ? <span className="truncate text-label text-faint">{subtitle}</span> : null}
+            <span className="min-w-0 flex-1" />
+            {slotView}
+          </>
+        )}
+        <Action
+          size="xs"
+          tone="ghost"
+          aria-label={`${details ? "Hide" : "Show"} ${agent.name} details`}
+          aria-expanded={details}
+          aria-controls={detailsId}
+          onClick={() => setDetails(!details)}
+          className="text-faint"
+        >
+          <ChevronDownIcon className={cn("transition-transform motion-reduce:transition-none", details && "rotate-180")} />
+        </Action>
+      </div>
+      {connection || notInstalled || (primary && runtimeSpeaks(primary[1])) ? (
+        <div className="flex flex-col gap-2 px-4 pb-2.5">
+          {primary ? <RuntimeStatus info={primary[1]} /> : null}
+          {installable ? (
             <InstallRow
               runtimeId={agent.id}
               name={agent.name}
               info={installable}
-              onInstalled={() => setExpanded(true)}
+              onInstalled={() => undefined}
             />
-          ) : (
-            <span className="text-label text-faint">
-              {installed === null
-                ? "Checking installation…"
-                : installed === false
-                  ? "Install the CLI to use this agent."
-                  : agent.how === "Remote agent"
-                    ? "Updated by the provider"
-                    : "Reading version…"}
-            </span>
-          )}
-        </div>
-        {/* The row opens beneath its own header, at the same width and indent: who it's signed in as and what
-            that leaves first, then what works in Mako and the installation's details, quieter. */}
-        <Collapse open={expanded}>
-          <div
-            id={detailsId}
-            className="mt-3 ml-11 space-y-3 pt-3 @max-[400px]:ml-0"
-          >
-            {connection ? (
-              <>
-                {working ? (
-                  <p role="status" className="text-label text-muted-foreground">
-                    {connectionBusy.action === "sign-in-browser"
-                      ? "Complete sign-in in your browser. This will refresh when you’re connected."
-                      : "Updating connection…"}
-                  </p>
-                ) : null}
-                <ConnectionControls
-                  connection={connection}
-                  keyOpen={keyOpen}
-                  onPasteKey={() => {
-                    providerConnections.dismissFailure(connection.provider)
-                    setKeyOpen(true)
-                  }}
-                />
-                {keyOpen ? (
-                  <ConnectionKeyForm connection={connection} onClose={() => setKeyOpen(false)} />
-                ) : null}
-                <ConnectionNotes connection={connection} keyOpen={keyOpen} />
-              </>
-            ) : null}
-            {accountProvider && !notInstalled ? (
-              <ProviderAccounts providerId={agent.id} hint={!connection} />
-            ) : !connection && !notInstalled ? (
-              <p className="text-label text-muted-foreground">
-                {agent.name} uses the sign-in of its own CLI.
-              </p>
-            ) : null}
-            {others.length ? (
-              // Two copies is when a path helps: it says which one new conversations run.
-              <div className="space-y-2">
-                <p className="text-label text-muted-foreground">
-                  {others.every(([, info]) => info.theirs)
-                    ? localWords("Also on this Mac, yours. Mako runs its own copy above and leaves these as they are.")
-                    : "Also installed. New conversations use the version above; older ones may use these."}
+          ) : notInstalled ? (
+            <span className="text-label text-faint">Install the CLI to use this agent.</span>
+          ) : null}
+          {connection && !notInstalled ? (
+            <>
+              {working ? (
+                <p role="status" className="text-label text-muted-foreground">
+                  {connectionBusy.action === "sign-in-browser"
+                    ? "Complete sign-in in your browser. This will refresh when you’re connected."
+                    : "Updating connection…"}
                 </p>
-                {others.map(([id, info]) => (
-                  <div key={id} className="space-y-1">
-                    <RuntimeRow runtimeId={id} provider={agent.id} info={info} />
-                    {info.binary ? (
-                      <p className="font-mono text-code break-all text-faint">{info.binary}</p>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            <div className="space-y-0.5">
-              <HarnessCapabilities harness={agent.id} />
-              <Disclosure summary="Details" bodyClassName="pt-2 pb-1">
-                <div className="space-y-2">
-                  {primary ? <InstallationDetails info={primary[1]} /> : null}
-                  <Action
-                    size="xs"
-                    className="-ml-1.5 font-normal"
-                    disabled={Boolean(connectionBusy) || rechecking}
-                    aria-busy={rechecking}
-                    onClick={() => void recheck()}
-                  >
-                    {rechecking ? "Checking…" : "Check sign-in and version again"}
-                  </Action>
+              ) : null}
+              <div className="text-label text-muted-foreground"><ConnectionStatus connection={connection} /></div>
+              <ConnectionControls
+                connection={connection}
+                keyOpen={keyOpen}
+                onPasteKey={() => {
+                  providerConnections.dismissFailure(connection.provider)
+                  setKeyOpen(true)
+                }}
+              />
+              {keyOpen ? (
+                <ConnectionKeyForm connection={connection} onClose={() => setKeyOpen(false)} />
+              ) : null}
+              <ConnectionNotes connection={connection} keyOpen={keyOpen} />
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      {accountProvider && !notInstalled ? (
+        <ProviderAccounts providerId={agent.id} hint={!connection} />
+      ) : !connection && !notInstalled && installed !== null ? (
+        <p className="px-4 pb-2.5 text-label text-muted-foreground">
+          {agent.name} uses the sign-in of its own CLI.
+        </p>
+      ) : null}
+      {/* Details: the other installations beside Mako's, what works in Mako, and where this one is. */}
+      <Collapse open={details}>
+        <div id={detailsId} className="flex flex-col gap-3 px-4 pt-1 pb-3">
+          {others.length ? (
+            // Two copies is when a path helps: it says which one new conversations run.
+            <div className="space-y-2">
+              <p className="text-label text-muted-foreground">
+                {others.every(([, info]) => info.theirs)
+                  ? localWords("Also on this Mac, yours. Mako runs its own copy and leaves these as they are.")
+                  : "Also installed. New conversations use the version in the header; older ones may use these."}
+              </p>
+              {others.map(([id, info]) => (
+                <div key={id} className="space-y-1">
+                  <RuntimeRow runtimeId={id} provider={agent.id} info={info} />
+                  {info.binary ? (
+                    <p className="font-mono text-code break-all text-faint">{info.binary}</p>
+                  ) : null}
                 </div>
-              </Disclosure>
+              ))}
             </div>
-          </div>
-        </Collapse>
-      </div>
+          ) : null}
+          <HarnessCapabilities harness={agent.id} />
+          {primary ? <InstallationDetails info={primary[1]} /> : null}
+          <Action
+            size="xs"
+            className="-ml-1.5 self-start font-normal"
+            disabled={Boolean(connectionBusy) || rechecking}
+            aria-busy={rechecking}
+            onClick={() => void recheck()}
+          >
+            {rechecking ? "Checking…" : "Check sign-in and version again"}
+          </Action>
+        </div>
+      </Collapse>
     </div>
   )
 }

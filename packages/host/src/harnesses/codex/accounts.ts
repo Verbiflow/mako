@@ -628,6 +628,7 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
     nativeLogin: true,
     label: "Codex",
     keyName: CODEX_KEY_NAME,
+    keyModels: { url: "https://api.openai.com/v1", auth: "bearer" },
     loginCommand: "codex login",
     listAccounts: (selection) => listAccounts(root, selection),
     async addApiKey(name, key) {

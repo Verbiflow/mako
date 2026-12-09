@@ -1,6 +1,6 @@
 /** @jsxRuntime automatic */
 /**
- * Gateways and local models (Settings › Agents & accounts) and Add a connection, with no window: the list's rows on
+ * Gateways and local models (Settings › Accounts) and Add a connection, with no window: the list's rows on
  * the mock bridge's connections, the dialog's four groups and its search, what each provider's row says of its state, a
  * subscription served through OpenCode signing in with OpenCode's own login, a gateway's key checked, refused, kept and
  * added, and a row tested, turned off and on, and removed after one question (`model-connection-rows.ts`).

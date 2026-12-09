@@ -5435,13 +5435,34 @@ pin after its harness's first row, so the harness order stays. Agents read and
 change it, and when a model runs out, with the `settings` tool (`models`,
 `run-out`). The web's and phone's Settings › Models show the same list.
 
-Each harness's accounts live in one place, its row in Settings › Agents &
-accounts (`provider-table.tsx`, section id `agents`): signing in, adding
-another, switching, signing in again, installing and updating. Usage's plan
-limits are meters only, each harness with Manage accounts, and Your models,
-the composer and Usage open that row with `openAccountRow`
-(`src/state/account-row.ts`, deep link `agents#account-<harness>`). Under the
-harnesses, Gateways and local models lists what the person kept, and Add a
+Every sign-in lives on one page, Settings › Accounts (section id `agents`,
+`agents-section.tsx`). At its top the person's own two (`you-tiles.tsx`): the
+Mako account and GitHub on this Mac, whose device code shows in its tile
+(`useGitHubSignIn`). Then a block a harness (`provider-table.tsx`): its name,
+its version quietly with its update beside it (`RuntimeVersion`), and one state
+or action on the right (`harnessSlot`: Ready, Signing in, Choose an account,
+Sign in); under it every account in view, never behind an accordion
+(`account-rows.tsx`): a dot on the one new Threads use, who it is and where it
+came from, its plan, a meter a window ("% left"), and one end (`rowEnd`: out
+until its reset, the one in use's next reset, Sign in again, Choose another, or
+Use for new Threads, filled only while the one in use is out, near its limit
+or gone). Switching is that press, or ↑↓ along the page's rows and Return
+(`accountRowKeys`); Mako never switches by itself. The ways to add another
+(its own sign-in, its other kinds, an API key) are one line under the
+accounts, and a sign-in under way is a line in the block (`SignInCard`). A key
+whose provider lists models (`keyModels` on the harness's account capability,
+`AccountProviderInfo.keyCheck`) is checked before it's kept: Check access lists
+what it reaches through `mako:account-check-key`, nothing saved and no prompt
+sent. Set up all (`set-up-all.tsx`), on the agents' header while two or more
+harnesses need a step, installs each missing one and runs each one's sign-in in
+turn, stopping where the person cancels. A browser and the phone draw the same
+rows (`web-client/agents-settings.tsx`) from each Mac's `mako:place-harnesses`
+and the account's latest readings, and use an account there with
+`mako:place-sign-in`'s `use`. Usage's plan limits are meters only, each harness
+with Manage accounts, and Your models, the composer and Usage open the block
+with `openAccountRow` (`src/state/account-row.ts`, deep link
+`agents#account-<harness>`). Under the harnesses, Gateways and local models
+lists what the person kept, and Add a
 connection lists every way to pay for models in four groups
 (`MODEL_CONNECTION_PROVIDERS` in `contracts/model-connections.ts`). A
 subscription there is a harness's own sign-in, never listed again as a row:

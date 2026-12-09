@@ -321,7 +321,7 @@ export class RuntimeUpdates {
     const label = after.label ?? this.options.label?.(provider) ?? provider
     throw new Error(after.result?.outcome === "failed" && after.result.message
       ? `Mako couldn't get ${label} ready: ${after.result.message}`
-      : `Mako couldn't get ${label} ready. Install it in Settings › Agents & accounts, then send again.`)
+      : `Mako couldn't get ${label} ready. Install it in Settings › Accounts, then send again.`)
   }
 
   /** Whether `provider`'s own resolver finds the binary its launch runs, as the host's environment names it. */

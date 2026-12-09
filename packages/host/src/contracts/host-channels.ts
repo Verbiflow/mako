@@ -10,6 +10,7 @@ export const HOST_CHANNELS = [
   "mako:access-choose",
   "mako:account-add-key",
   "mako:account-capture",
+  "mako:account-check-key",
   "mako:account-cooldowns",
   "mako:account-keep",
   "mako:account-kind-login-start",

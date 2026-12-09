@@ -8,7 +8,7 @@ import type { HarnessUpdateInfo, HarnessUpdates } from "@mako/host/contracts/har
  *
  * The rules, in the user's words: never nag fast upgraders. A version newer
  * than Mako has tested runs with no notice anywhere but a quiet line in
- * Settings › Agents & accounts; a version Mako couldn't read never stops anything; and
+ * Settings › Accounts; a version Mako couldn't read never stops anything; and
  * the one case that asks for something, a version below the harness's
  * declared oldest, is said once, above the composer, when that harness is
  * picked, with the Update that fixes it.

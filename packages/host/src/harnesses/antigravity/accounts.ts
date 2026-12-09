@@ -208,6 +208,8 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
   }
   return withApiKeyAccounts({
     provider: "antigravity", label: "Antigravity", mode: "selectable", keyName: "Gemini API key",
+    // Google's OpenAI-compatible surface lists the Gemini API's models for a key.
+    keyModels: { url: "https://generativelanguage.googleapis.com/v1beta/openai", auth: "bearer" },
     loginCommand: "agy acp --login",
     async listAccounts(selection) {
       return [

@@ -214,12 +214,34 @@ async function macAnswer(channel: string, args: readonly unknown[]): Promise<str
         : channel === "harness-descriptors"
           ? await macBridge?.harnessDescriptors()
           : channel === "place-harnesses"
-          ? { harnesses: fixtureHarnesses.map((entry) => ({ harness: entry.provider, installed: true, installable: false, installing: false, ready: true, models: [], accounts: [] })) }
+          ? await macHarnesses()
+          : channel === "place-sign-in" && PlaceUseSchema.safeParse(args[0]).success
+          ? await macBridge?.selectAccount(PlaceUseSchema.parse(args[0]).harness, PlaceUseSchema.parse(args[0]).name).then(() => null)
           : channel === "worktrees"
             ? await macBridge?.worktrees()
             : undefined
   if (answer === undefined) throw new Error(`The fixture's Mac doesn't answer ${channel}`)
   return JSON.stringify(answer)
+}
+const PlaceUseSchema = z.object({ action: z.literal("use"), harness: z.string(), name: z.string() })
+/** The Mac's harnesses as another device is told them (`mako:place-harnesses`): each with the accounts its mock lists, and which one new Threads use. */
+async function macHarnesses() {
+  const catalog = await macBridge?.accounts()
+  return {
+    harnesses: fixtureHarnesses.map((entry) => {
+      const listed = catalog?.accounts.filter((account) => account.harness === entry.provider && !account.missing) ?? []
+      return { harness: entry.provider, installed: true, installable: false, installing: false, ready: listed.length > 0, signIn: listed.length === 0, models: [], accounts: listed.map((account) => ({ name: account.name, label: account.email ?? account.label ?? account.name, active: account.active, ...account.signedOut && { signedOut: true as const } })) }
+    }),
+  }
+}
+/** The account's latest readings of each account's limits, as `/v1/usage` answers them: what the Mac's mock reads. */
+async function accountUsageAnswer() {
+  const catalog = await macBridge?.accounts()
+  const read = await Promise.all((catalog?.accounts ?? []).map(async (account) => ({ account, usage: await macBridge?.accountUsage(account.harness, account.name).catch(() => undefined) })))
+  const limits = read.flatMap(({ account, usage }) => usage?.status === "ok"
+    ? [{ harness: account.harness, account: account.email ?? account.label ?? account.name, ...usage.plan && { plan: usage.plan }, readAt: Date.now(), windows: usage.windows.map(({ usedPercent, windowMinutes, resetsAt, scope }) => ({ usedPercent, windowMinutes, resetsAt, ...scope && { scope } })) }]
+    : [])
+  return { places: [{ id: "mac", kind: "device", digest: { name: "Ada's MacBook Pro", at: Date.now(), sources: [], hours: [], limits: limits.slice(0, 32) } }] }
 }
 const MacCallSchema = z.object({ args: RuntimeArgsSchema })
 /**
@@ -281,7 +303,7 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   account: { id: "account-check", name: "You", email: "you@example.com", image: null, entitlements: [] },
   deviceId: "browser-check",
   options: { origin: location.origin, base: search.get("webapp") !== null ? "/scripts/web-desk.html/" : "/", build: "fixture" },
-  gateway: { session: macSession, wake: () => undefined, connection: async () => ({ cloud: location.origin }), rest: async (_method: string, path: string) => ((search.get("setup") || search.get("side") === "setup") && path.startsWith("/v1/borrow/") ? { grants: [], leases: [], events: [], asks: [] } : Promise.reject(new Error("The fixture has no gateway"))) },
+  gateway: { session: macSession, wake: () => undefined, connection: async () => ({ cloud: location.origin }), rest: async (_method: string, path: string) => (path === "/v1/usage" ? accountUsageAnswer() : (search.get("setup") || search.get("side") === "setup") && path.startsWith("/v1/borrow/") ? { grants: [], leases: [], events: [], asks: [] } : Promise.reject(new Error("The fixture has no gateway"))) },
   list: { refreshDevices: async () => undefined },
   push: { seen: async () => undefined, standing: async () => ({ standing: "unsupported", quietHours: null, timeZone: "UTC" }) },
   conversations: async () => ({

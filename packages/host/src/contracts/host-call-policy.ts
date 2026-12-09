@@ -220,6 +220,8 @@ const reads = [
   /** Answers from the host's readings; a re-read it starts behind the answer is idempotent. */
   "mako:harness-updates",
   "mako:accounts",
+  /** Lists the models a pasted key reaches; nothing is kept. */
+  "mako:account-check-key",
   /** Answers from memory once a saved sign-in has been read back. */
   "mako:cloud-account",
   /** Answers from memory: where this device listens directly, and what it carries there. */

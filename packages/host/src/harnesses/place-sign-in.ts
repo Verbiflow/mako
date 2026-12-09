@@ -52,6 +52,16 @@ export class PlaceSignIns {
       return null
     }
     const catalog = await this.#deps.accounts.catalog()
+    if (input.action === "use") {
+      // Only an account this device lists and can run on: one gone, going or signed out is signed in here first.
+      const account = catalog.accounts.find((each) => each.harness === input.harness && each.name === input.name)
+      if (!account || account.missing || account.removing) throw new Error("That account isn't on this device any more.")
+      if (account.signedOut) throw new Error("That account is signed out on this device. Sign it in again first.")
+      await this.#deps.accounts.select(input.harness, input.name === "default" ? null : input.name)
+      await this.#deps.refresh(input.harness)
+      hostLog("accounts", "an account was chosen for new Threads at another device's ask", { harness: input.harness })
+      return null
+    }
     const provider = catalog.providers.find((each) => each.provider === input.harness)
     if (!provider?.nativeLogin) throw new Error(`${provider?.label ?? input.harness} doesn't sign in from another device: run its own login on this device.`)
     // The account it runs on here, signed out: signed in again, so nothing else changes here.

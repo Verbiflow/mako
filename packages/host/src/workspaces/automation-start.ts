@@ -66,7 +66,7 @@ export async function planAutomationStart(ports: AutomationStartPorts, input: Au
   if (!harness || !runs.includes(harness)) throw new AutomationNotStartedError(`No harness named ${harness ?? "(none)"} runs here.`)
   const label = ports.label(harness)
   const profile = await ports.profile(harness, cwd)
-  if (!profile.available) throw new AutomationNotStartedError(`${label} isn't ready here: sign in to it in Settings › Agents & accounts.`)
+  if (!profile.available) throw new AutomationNotStartedError(`${label} isn't ready here: sign in to it in Settings › Accounts.`)
   const tuned = resolveFinTuning({
     label,
     models: profile.models,

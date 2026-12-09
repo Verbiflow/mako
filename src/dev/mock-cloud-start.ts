@@ -57,6 +57,7 @@ export function mockCloudStart() {
         signingIn.set(id, input.harness)
         return { login: { id, harness: input.harness, url: "https://auth.example.com/device", paste: "code", pasteOnly: true } }
       }
+      if (input.action === "use") return null
       const harness = signingIn.get(input.id)
       if (harness && input.action === "code") signedIn.add(harness)
       if (input.action === "cancel") signingIn.delete(input.id)

@@ -13,7 +13,7 @@ import { openSettings } from "@/lib/open-settings"
  * One line above the composer when the harness a reply would run under is
  * older than Mako's client speaks: the one version case that stops a
  * session, said when the harness is picked rather than by a failed send.
- * Update runs the same update Settings › Agents & accounts offers, to the version Mako
+ * Update runs the same update Settings › Accounts offers, to the version Mako
  * has tested, and the line goes away by itself once the reading is fine.
  *
  * A version newer than Mako has tested, or one Mako couldn't read, says

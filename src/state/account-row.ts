@@ -2,14 +2,14 @@ import { createHook, createStore } from "@/state/store"
 import { openSettings } from "@/lib/open-settings"
 
 /**
- * Settings › Agents & accounts is where each harness's accounts live: signing in, adding another, switching, signing
+ * Settings › Accounts is where each harness's accounts live: signing in, adding another, switching, signing
  * in again, installing and updating. Every other surface that names a harness's account (Usage's meters, Your models,
  * the composer) opens its row here rather than offering those controls itself.
  */
 const requested = createStore<{ harness: string | undefined }>({ harness: undefined })
 const useRequested = createHook(requested)
 
-/** Opens Settings on `harness`'s row in Agents & accounts, expanded. */
+/** Opens Settings on `harness`'s row in Accounts, expanded. */
 export function openAccountRow(harness: string): void {
   requested.set({ harness })
   openSettings(`agents#${accountRowId(harness)}`)

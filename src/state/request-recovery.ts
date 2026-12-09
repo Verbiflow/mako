@@ -240,7 +240,7 @@ function recoveryGuidance(
     case "permission":
       return `${agent} refused this account's permission, scope or organisation access; choose an authorised account or ask its administrator for access.`
     case "sign-in-check":
-      return "Mako could not confirm sign-in after an hour of automatic retries; sign in again in Settings › Agents & accounts, then resume the work."
+      return "Mako could not confirm sign-in after an hour of automatic retries; sign in again in Settings › Accounts, then resume the work."
     case "context-exhausted":
       return context.compacted
         ? "The conversation is compacted now, so the message may fit."
@@ -251,9 +251,9 @@ function recoveryGuidance(
     case "session-lost":
       return `${request.failure === "session-lost" ? `${agent} no longer has this session` : `${agent}'s model refuses this session's history`}, so sending again won't help; continuing hands this conversation to a new session, here in this Thread.`
     case "plan":
-      return `Pick a model the plan covers, or another ${agent} account, in Settings › Agents & accounts.`
+      return `Pick a model the plan covers, or another ${agent} account, in Settings › Accounts.`
     case "wrong-account":
-      return `${agent} is signed in as another account than this session's, so nothing was sent; fix it in Settings › Agents & accounts.`
+      return `${agent} is signed in as another account than this session's, so nothing was sent; fix it in Settings › Accounts.`
     case "launch-failed":
       return `${agent} wouldn't start, so nothing was sent; what it said is under Details.`
     case "missing-folder":

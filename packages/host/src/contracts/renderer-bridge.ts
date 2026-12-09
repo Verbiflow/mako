@@ -82,7 +82,7 @@ import type {
   UtilityCatalog,
 } from "./utility-models.js"
 import type { THREAD_TITLES, UtilityTask } from "./utility-work.js"
-import type { LocalModelServer, ModelConnectionCheck, ModelConnectionCheckInput, ModelConnectionInput, ModelConnectionsSnapshot, ModelConnectionTest, ModelConnectionView } from "./model-connections.js"
+import type { ConnectionModel, LocalModelServer, ModelConnectionCheck, ModelConnectionCheckInput, ModelConnectionInput, ModelConnectionsSnapshot, ModelConnectionTest, ModelConnectionView } from "./model-connections.js"
 import type { RewindInput, RewindPreview } from "./workspace-snapshots.js"
 import type {
   DesktopNotification,
@@ -846,6 +846,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     cancelAccountLogin: (id: string) =>
       invokeTrustedHost<void>("mako:account-login-cancel", id),
     addAccountKey: (harness: AccountHarness, key: string) => invokeTrustedHost<void>("mako:account-add-key", harness, key),
+    checkAccountKey: (harness: AccountHarness, key: string) =>
+      invokeTrustedHost<{ models: ConnectionModel[]; truncated: boolean }>("mako:account-check-key", harness, key),
     captureAccount: (harness: AccountHarness, name: string) =>
       invokeTrustedHost<void>("mako:account-capture", harness, name),
     selectAccount: (harness: AccountHarness, name: string | null) =>

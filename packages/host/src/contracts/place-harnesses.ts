@@ -32,7 +32,13 @@ export const PlaceHarnessSchema = z.lazy(() => z.object({
   models: z.array(z.object({ id: z.string(), label: z.string() })),
   defaultModel: z.string().optional(),
   /** Its accounts there; `active` is the one a new Thread starts on. */
-  accounts: z.array(z.object({ name: z.string(), label: z.string(), active: z.boolean() })),
+  accounts: z.array(z.object({
+    name: z.string(),
+    label: z.string(),
+    active: z.boolean(),
+    /** Its login is gone or expired there: it runs nothing until it's signed in again. Absent from a device before it. */
+    signedOut: z.literal(true).optional(),
+  })),
 }))
 export type PlaceHarness = z.infer<typeof PlaceHarnessSchema>
 

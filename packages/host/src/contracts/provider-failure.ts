@@ -331,21 +331,21 @@ export function describeProviderFailure(
       return {
         kind, retriable: false,
         title: `Check your ${providerLabel} sign-in`,
-        guidance: "Mako could not confirm sign-in after an hour of automatic retries; sign in again in Settings › Agents & accounts, then resume the work.",
+        guidance: "Mako could not confirm sign-in after an hour of automatic retries; sign in again in Settings › Accounts, then resume the work.",
       }
     case "plan":
       return {
         kind,
         retriable: false,
         title: `${providerLabel}'s plan doesn't cover this request`,
-        guidance: `Choose a model the plan covers or another account in Settings › Agents & accounts, or check the account's billing with ${providerLabel}.`,
+        guidance: `Choose a model the plan covers or another account in Settings › Accounts, or check the account's billing with ${providerLabel}.`,
       }
     case "wrong-account":
       return {
         kind,
         retriable: false,
         title: `${providerLabel} is signed in as a different account`,
-        guidance: `Sign this session's account in to ${providerLabel} again, or choose the account ${providerLabel} is signed in as in Settings › Agents & accounts.`,
+        guidance: `Sign this session's account in to ${providerLabel} again, or choose the account ${providerLabel} is signed in as in Settings › Accounts.`,
       }
     case "rate-limited":
       return {

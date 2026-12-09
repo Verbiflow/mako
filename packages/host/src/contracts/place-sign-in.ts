@@ -19,6 +19,8 @@ export const PlaceSignInInputSchema = z.lazy(() => z.discriminatedUnion("action"
   z.object({ action: z.literal("start"), harness: z.string().min(1).max(64) }).strict(),
   z.object({ action: z.literal("code"), id: z.string().min(1).max(100), code: z.string().min(1).max(4_096) }).strict(),
   z.object({ action: z.literal("cancel"), id: z.string().min(1).max(100) }).strict(),
+  /** Use one of the device's accounts of `harness` for its new Threads, from another device's Settings › Accounts: a switch is the person's press, there as here. */
+  z.object({ action: z.literal("use"), harness: z.string().min(1).max(64), name: z.string().min(1).max(256) }).strict(),
 ]))
 export type PlaceSignInInput = z.infer<typeof PlaceSignInInputSchema>
 

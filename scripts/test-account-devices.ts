@@ -960,6 +960,12 @@ test("a harness signed in on another device from this one: its own sign-in runs 
   accounts.accounts.push({ harness: "codex", name: "work", dir: "/home/ada/.mako/accounts/codex/work", active: true, source: "mako", signedOut: true })
   await device.act({ action: "start", harness: "codex" })
   assert.deepEqual(started.at(-1), { harness: "codex", renew: "work" })
+  // Another device's Settings › Accounts uses one of its accounts for new Threads there: one press; one it can't run on is refused.
+  accounts.accounts.push({ harness: "codex", name: "team", dir: "/home/ada/.mako/accounts/codex/team", active: false, source: "mako" })
+  assert.equal(await device.act({ action: "use", harness: "codex", name: "team" }), null)
+  assert.deepEqual([selected.at(-1), refreshed.at(-1)], [["codex", "team"], "codex"], "chosen there and read again")
+  await assert.rejects(device.act({ action: "use", harness: "codex", name: "work" }), /signed out on this device/)
+  await assert.rejects(device.act({ action: "use", harness: "codex", name: "gone" }), /isn't on this device/)
 
   // The window's side: relayed to the device by its ID, a wait held there well within a call through the account.
   const sent: Array<{ device: string; channel: string; args: JsonValue[] }> = []

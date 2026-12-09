@@ -22,7 +22,7 @@ function providerOf(id: string): ModelConnectionProvider | undefined {
 }
 
 /**
- * Gateways and local models, under the harnesses in Agents & accounts: what a gateway's, a local server's or an
+ * Gateways and local models, under the harnesses in Accounts: what a gateway's, a local server's or an
  * endpoint's row serves, and testing, turning off or removing it. A plan the person signs in to is its harness's own
  * row above, never listed again here.
  */

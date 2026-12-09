@@ -68,7 +68,7 @@ export function AccountLimits({
         ))}
       </div>
     )
-  // Settings › Usage: the meters alone, each harness's accounts managed in its row in Agents & accounts.
+  // Settings › Usage: the meters alone, each harness's accounts managed in its row in Accounts.
   return (
     <div className="flex flex-col gap-6">
       {groups.map((group) => (
@@ -96,7 +96,7 @@ export function HarnessAccounts({
   heading?: boolean
   /**
    * Only what each account has left (Settings › Usage): no switching or signing in, which are the harness's row's in
-   * Agents & accounts, linked from the heading.
+   * Accounts, linked from the heading.
    */
   meters?: boolean
   /** Usage not read yet draws nothing, and arrives when it's read: where usage is beside the point, as a harness's row. */
@@ -175,7 +175,7 @@ function PageAccount({
   switchable: boolean
   /** Says which account is in use without offering to switch (Usage's meters). */
   inUse?: boolean
-  /** Meters only: what fixes an account opens its row in Agents & accounts. */
+  /** Meters only: what fixes an account opens its row in Accounts. */
   meters?: boolean
   /** The provider can sign this account in again from here. */
   renewable: boolean
@@ -297,7 +297,7 @@ function PageAccount({
       ) : quietUsage && !usage ? null : (
         <div className={cn(switchable && "pl-7", quietUsage && "animate-enter")}>
           {pooled && usage?.status === "ok" && usage.windows.length ? null : <UsageLines usage={usage} label={label} active={Boolean(account.active)} density="page" className="mt-3" />}
-          <Footer usage={usage} account={account} label={label} density="page" className={pooled ? "mt-1.5" : "mt-2.5"} />
+          <AccountFooter usage={usage} account={account} label={label} density="page" className={pooled ? "mt-1.5" : "mt-2.5"} />
         </div>
       )}
     </div>
@@ -357,7 +357,7 @@ function MenuHarness({ group }: { group: AccountGroup }) {
       {sole ? (
         <div className="px-2">
           <UsageLines usage={soleUsage} label={provider.label} active={Boolean(sole.active)} density="menu" className="mt-1" />
-          <Footer usage={soleUsage} account={sole} label={provider.label} density="menu" className="mt-1" />
+          <AccountFooter usage={soleUsage} account={sole} label={provider.label} density="menu" className="mt-1" />
         </div>
       ) : (
         <div className="mt-0.5 flex flex-col gap-px">
@@ -414,7 +414,7 @@ function MenuAccount({
         heading
       )}
       <UsageLines usage={usage} label={label} active={Boolean(account.active)} density="menu" className="mt-0.5" />
-      <Footer usage={usage} account={account} label={label} density="menu" className="mt-1" />
+      <AccountFooter usage={usage} account={account} label={label} density="menu" className="mt-1" />
     </div>
   )
 }
@@ -570,7 +570,7 @@ export function UsageLines({
 }
 
 /** Balances, reset credits (for a harness that declares them) and a kept reading's age, then the row's actions. */
-function Footer({
+export function AccountFooter({
   usage,
   account,
   label,
