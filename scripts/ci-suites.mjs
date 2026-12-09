@@ -43,6 +43,12 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * - `MOVES`: on a Mac for a pull request that moves a Thread or names its place (`ci-changes.mjs`'s `moves`), in a job of
  *   its own (`--moves`), and on main.
  * - `NIGHTLY` (below): once a night on main's newest commit (`nightly-suites.yml`), on a Mac, and on no push.
+ * - `SMOKE` (below): eight kept suites' core flows, each with `MAKO_UI_SMOKE=1`, once on a pull request that reaches
+ *   the UI, on one Mac with every page's CPU slowed four times (`suites-slow`, `--smoke 1 1`, `MAKO_UI_CPU_THROTTLE=4`).
+ * Every suite presses as a person does, through `press` in `lib/test-window.mjs`, which fails a press whose target
+ * moved between aim and press, and waits on what it means rather than a fixed time (`check-ui-sleeps.mjs`, in lint):
+ * the audit of December 2026 found the suites' real catches were mostly layout shifts under a click and races on a
+ * slow runner.
  * Cut on 2026-12-08, with what of each was worth keeping moved to the gate (the pull request says where): twelve
  * suites that failed 83 times in the three weeks before and caught no change that broke anything, transcript-rows-ui,
  * composer-edges-ui, animations-ui, preview-recovery-ui, apex-adopt-ui, background-work-ui, surfaces-ui,
@@ -51,8 +57,8 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * A suite chained of several scripts (`a && b`) is taken apart, its parts sharing its seconds until measured, so one
  * long chain spreads over shards and fails part by part.
  *
- *   node scripts/ci-suites.mjs [--linux] [--pr [--moves] | --nightly] <shard> <shards>    what CI runs, shards counted from 1
- *   node scripts/ci-suites.mjs [--linux] [--pr [--moves] | --nightly] --plan <shards> [--commands]   each shard's parts and estimated seconds
+ *   node scripts/ci-suites.mjs [--linux] [--pr [--moves] | --nightly | --smoke] <shard> <shards>    what CI runs, shards counted from 1
+ *   node scripts/ci-suites.mjs [--linux] [--pr [--moves] | --nightly | --smoke] --plan <shards> [--commands]   each shard's parts and estimated seconds
  *   node scripts/ci-suites.mjs [--linux] --learn < logs    CI jobs' logs in, the times file out with each part's median
  *       on that runner (Mac's, or Linux's with --linux), from every "passed|FAILED: <part> in <n> s" line read
  */
@@ -180,6 +186,32 @@ const NIGHTLY = new Set([
   "test:recovery-notice-ui", "test:shell-run-ui", "test:terminal-ui", "test:ui-failure-evidence", "test:window-cover",
 ])
 
+/**
+ * The smoke set (`--smoke`): one core flow of eight kept suites, each run with `MAKO_UI_SMOKE=1`, which a suite reads to
+ * run that flow alone. CI runs it once on a pull request that reaches the UI, on one Mac with every page's CPU slowed
+ * four times (`MAKO_UI_CPU_THROTTLE`, `suites-slow`): a check that holds only on a quick page fails there, at review,
+ * rather than once a week on main. Each is `[seconds, part]`, the part as `parts` names it, its seconds twice what
+ * it took slowed on a developer's Mac (89 s for all eight, 2026-12-08), as a runner is slower.
+ */
+const SMOKE = [
+  // A Thread moved to the cloud and brought back.
+  [30, "test:moves-ui"],
+  // A Thread opened from the phone's list paints its newest turn with no blank frame.
+  [20, "test:phone-open-ui"],
+  // The draft set aside for a queued edit comes back exactly.
+  [15, "test:queued-edit-ui"],
+  // A burst of reports keeps the newest turn in view; a reader who's up stays put.
+  [30, "test:follow-ui"],
+  // A Thread a limit holds gets one card, and its one click reaches the host.
+  [25, "test:limit-notice-ui: scripts/test-limit-notice-ui.mjs"],
+  // The Inbox counts what needs the person, and an answer there counts one fewer everywhere.
+  [15, "test:inbox-ui"],
+  // An inline page settles at one height.
+  [15, "test:page-fit-ui"],
+  // Nothing is blank while its code loads.
+  [20, "test:lazy-pieces-ui"],
+]
+
 /** Past this a suite has hung: the slowest here takes about 4 minutes on a Mac at load 15. */
 const SUITE_MS = 20 * 60_000
 /** So has one that says nothing for this long, which needn't wait out the rest. */
@@ -190,6 +222,7 @@ const linux = args.includes("--linux")
 const pr = args.includes("--pr")
 const nightly = args.includes("--nightly")
 const moves = args.includes("--moves")
+const smoke = args.includes("--smoke")
 const [mode] = args.filter((arg) => !arg.startsWith("--") || arg === "--plan" || arg === "--learn")
 const numbers = args.filter((arg) => /^\d+$/.test(arg)).map(Number)
 
@@ -287,7 +320,18 @@ if (mode === "--learn") {
 
 const unknown = [...NIGHTLY].filter((suite) => !SUITES.some(([, name]) => name === suite))
 if (unknown.length) throw new Error(`NIGHTLY names suites SUITES doesn't hold: ${unknown.join(", ")}`)
-const units = SUITES.filter(where).flatMap(parts).flatMap(split)
+/** The smoke set's parts, each its suite's part as CI runs it with `MAKO_UI_SMOKE=1` exported first. */
+function smokeUnits() {
+  return SMOKE.map(([seconds, name]) => {
+    const suite = name.split(": ")[0]
+    const unit = parts([seconds, suite]).find((each) => each.name === name)
+    if (!unit) throw new Error(`SMOKE names ${name}, which no suite in package.json runs`)
+    const [file, rest] = unit.command
+    const shell = file === "npm" ? `npm run -s ${rest.at(-1)}` : rest[1]
+    return { seconds, name: `${name} (smoke)`, command: ["bash", ["-c", `export MAKO_UI_SMOKE=1 && ${shell}`]] }
+  })
+}
+const units = smoke ? smokeUnits() : SUITES.filter(where).flatMap(parts).flatMap(split)
   .map((unit) => (MEASURED[runner]?.[unit.name] === undefined ? unit : { ...unit, seconds: MEASURED[runner][unit.name] }))
 if (mode === "--plan") {
   shards(units, numbers[0]).forEach(({ seconds, units: picked }, at) => console.log(`shard ${at + 1}: ${seconds} s\n    ${picked.map((unit) => `${unit.seconds} ${unit.name}${args.includes("--commands") ? ` (${unit.command.flat().join(" ")})` : ""}`).join("\n    ")}`))
@@ -295,7 +339,7 @@ if (mode === "--plan") {
 }
 const [shard, count] = numbers
 if (!Number.isInteger(shard) || !Number.isInteger(count) || shard < 1 || shard > count) {
-  console.error("Use: node scripts/ci-suites.mjs [--linux] [--pr [--moves] | --nightly] <shard> <shards>, [--linux] [--pr [--moves] | --nightly] --plan <shards>, or [--linux] --learn < logs")
+  console.error("Use: node scripts/ci-suites.mjs [--linux] [--pr [--moves] | --nightly | --smoke] <shard> <shards>, [--linux] [--pr [--moves] | --nightly | --smoke] --plan <shards>, or [--linux] --learn < logs")
   process.exit(2)
 }
 
@@ -317,7 +361,7 @@ for (const unit of shards(units, count)[shard - 1].units) {
 
 const failed = results.filter(({ code }) => code !== 0)
 const lines = [
-  `### ${nightly ? "nightly " : ""}suites${linux ? " on Linux" : ""}, shard ${shard} of ${count}: ${failed.length ? `${failed.length} failed` : "passed"}`,
+  `### ${nightly ? "nightly " : smoke ? "smoke " : ""}suites${linux ? " on Linux" : ""}${process.env.MAKO_UI_CPU_THROTTLE ? `, CPU slowed ${process.env.MAKO_UI_CPU_THROTTLE}×` : ""}, shard ${shard} of ${count}: ${failed.length ? `${failed.length} failed` : "passed"}`,
   "",
   "| suite | exit | seconds |",
   "|---|---|---|",

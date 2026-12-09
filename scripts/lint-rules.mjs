@@ -23,6 +23,7 @@ const CHECKS = [
   "node scripts/check-test-page-loads.mjs",
   "node scripts/check-design-tokens.mjs",
   "node scripts/check-sibling-selectors.mjs",
+  "node scripts/check-ui-sleeps.mjs --test",
   "node scripts/check-actionable-toasts.mjs",
   "node scripts/check-computer-words.mjs",
   "node scripts/check-script-paths.mjs",

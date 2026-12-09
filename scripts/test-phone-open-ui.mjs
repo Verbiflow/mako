@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { PAGE_SLOWDOWN, atSize, capturedPage, navigate, pageIdle, press, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Opening a Thread on a phone, by trusted touch at an iPhone's size on the phone's live Session
@@ -54,8 +54,14 @@ if (process.versions.electron) {
 
 /** The phone's Apex scene's Thread (`mock-apex-thread.ts`). */
 const APEX_THREAD = "1ead1ead-0000-4000-8000-000000001ead"
-/** The owner's answer to a read, in ms (`?answer=`): what the page waits for when it holds nothing. */
-const ANSWER_MS = 300
+/**
+ * The owner's answer to a read, in ms (`?answer=`): what the page waits for when it holds nothing. A held open paints
+ * from what's kept before it comes, so it's late enough that a busy runner's paint of a held Thread still lands first:
+ * at 300 a Mac shard painted one from what was kept at 356 ms (2026-12-09), while an open that waited on its owner
+ * would still be later than this. On a slowed page (`MAKO_UI_CPU_THROTTLE`) it comes that many times later, as the work
+ * budgets are that many times larger.
+ */
+const ANSWER_MS = 1_000 * PAGE_SLOWDOWN
 /** The newest answer's last words, which only its turn holds. */
 const NEWEST = "That is the whole of the retry fix."
 /** The Apex's newest words, in the phone's Apex scene (`mock-apex-thread.ts`). */
@@ -137,6 +143,12 @@ const RECORD = (newest = NEWEST, atEnd = true) => `(() => {
   return true
 })()`
 
+/**
+ * `MAKO_UI_SMOKE`: the core of it alone, for CI's smoke set (`ci-suites.mjs --smoke`): a Thread of 40 turns opened from
+ * the phone's list by a tap, four times, held and read, each painting its newest turn with no blank frame.
+ */
+const SMOKE = process.env.MAKO_UI_SMOKE === "1"
+
 async function checkOpen() {
   const { app, BrowserWindow } = await import("electron")
   const root = process.env.MAKO_OPEN_ROOT
@@ -166,11 +178,8 @@ async function checkOpen() {
       await wait(30)
     }
   }
-  const tap = async (selector) => {
-    const point = await evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 } })()`)
-    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...point, id: 1 }] })
-    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-  }
+  /** A finger's tap on `selector`, failing if it moved between aim and tap (`press` in `lib/test-window.mjs`). */
+  const tap = (selector) => press(page, selector, { touch: true })
   /** The page's main thread's CPU time, in ms: what it worked, not what the runner let pass. */
   const threadTime = async () => (await send("Performance.getMetrics")).metrics.find((metric) => metric.name === "ThreadTime").value * 1000
   /** Opens the Thread by a tap on `row` and records it; then back to where it can be opened again. */
@@ -205,8 +214,11 @@ async function checkOpen() {
       assert.ok(opened.askedFrame <= 10, `${said}; its owner was asked only at frame ${opened.askedFrame}`)
       assert.ok(opened.afterAnswer !== undefined && opened.afterAnswer <= 2, `${said}, ${opened.afterAnswer} frames after its owner answered (frame ${opened.answeredFrame}) and its transcript mounted (frame ${opened.mountedFrame})`)
     }
+    // Slowed (the smoke set's `suites-slow`), what's judged is the order of frames above: a first open's work there
+    // took 4,055 ms on a runner against 2,800 for four times 700 (CI, 2026-12-08): slowed, a page's work doesn't scale
+    // by the factor. Its budget is held unslowed, in every shard that runs the whole suite.
     const budget = held ? 400 : 700
-    assert.ok(opened.workMs <= budget, `${said}, at most ${budget}`)
+    if (PAGE_SLOWDOWN === 1) assert.ok(opened.workMs <= budget, `${said}, at most ${budget}`)
   }
 
   await window.loadURL("about:blank")
@@ -214,15 +226,17 @@ async function checkOpen() {
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
   await send("Performance.enable")
   try {
-    for (const [theme, place] of [["dark", "mac"], ["light", "mac"], ["dark", "machine"]])
-      for (const turns of [40, 260]) {
+    for (const [theme, place] of SMOKE ? [["dark", "mac"]] : [["dark", "mac"], ["light", "mac"], ["dark", "machine"]])
+      for (const turns of SMOKE ? [40] : [40, 260]) {
         const where = `${turns} turns, ${theme}${place === "machine" ? ", on a machine" : ""}`
         await navigate(window, `${new URL("scripts/phone-open.html", process.env.MAKO_OPEN_URL).href}?theme=${theme}&turns=${turns}&answer=${ANSWER_MS}${place === "machine" ? "&machine" : ""}`)
         await until("Boolean(document.querySelector('[data-open-thread]'))", "the fixture")
         await evaluate("document.fonts.ready.then(() => true)")
         const said = []
         for (const [label, held] of [["first", false], ["again", true], ["after letting it go", false], ["once more", true]]) {
-          if (label === "after letting it go") await evaluate("window.openCheck.forget(), true")
+          // Let go once the read the last open asked of its owner is answered: while one is out, nothing is let go
+          // (`unloadLive`), and slowed, the answer outlasts that open (`suites-slow`, 2026-12-08).
+          if (label === "after letting it go") await until("window.openCheck.forget()", `${where}: the transcript let go`)
           const opened = await open(`${where}, ${label}`)
           judge(`${where}, ${label}`, opened, held)
           assert.ok(opened.moved < 0.5, `${where}, ${label}: once painted, a turn on screen moved ${opened.moved.toFixed(1)} px, ${opened.movedAt} ms after`)
@@ -236,6 +250,7 @@ async function checkOpen() {
         assert.ok(kept.length >= 1 && kept.every((reading) => reading.newestMs < ANSWER_MS), `${where}: the probe read a held open as painted from what was kept before its owner answered: ${JSON.stringify(readings)}`)
         console.log(`Opening, ${where}: newest painted ${said.join(", ")}; no frame with an empty body, nothing moved after`)
       }
+    if (SMOKE) return
     // An Apex from the phone's list, on a Mac and on a machine: cold, its screen's code not yet read and its turns
     // read from its owner, then again from what's held.
     for (const place of ["mac", "machine"]) {
@@ -320,8 +335,7 @@ async function checkOpen() {
       const backNeeds = waiting(await evaluate(`document.querySelector(${JSON.stringify(digest)}).innerText`))
       // Back, its line is its Mac's word again: the to-do it checked off meanwhile gone, its Fins' live asks counted.
       assert.ok(backNeeds > 0 && backNeeds !== offNeeds, `${where}: back, its line counts what its Mac says now: ${offNeeds} then ${backNeeds}`)
-      await evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
-      await wait(200)
+      await pageIdle(page)
       const backControls = await evaluate(`(() => {
       const visible = (node) => node.getClientRects().length > 0
       const answers = [...document.querySelectorAll("[data-fin-answer], [data-plan-answer], [data-phone-answer], [data-phone-plan-done], [data-plan-item=open], [data-plan-item=done]")].filter(visible).length

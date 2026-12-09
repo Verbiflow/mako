@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, pageIdle, press as pressAt } from "./lib/test-window.mjs"
 
 /**
  * The composer's own undo and redo (`draft-history.ts`), pressed for real against the production components on the
@@ -88,6 +88,8 @@ async function checkWindow() {
     await send({ type: "keyUp", key, code, windowsVirtualKeyCode, modifiers })
     await frames()
   }
+  /** A person's press on `selector` (`press` in `lib/test-window.mjs`), failing if it moved between aim and press. */
+  const tap = (selector) => pressAt(page, selector)
   /** Each character typed as its own key, as a person types, a little apart. */
   const typeKeys = async (text) => {
     for (const character of text) {
@@ -215,7 +217,8 @@ async function checkWindow() {
     await page.debugger.sendCommand("Input.insertText", { text: "日本" })
     await until(`document.querySelector('.composer-input').value === ${JSON.stringify(beforeIme.value + " 日本")}`, "the commit, a space after the chip")
     await holds(`${beforeIme.value} 日本`, beforeIme.value.length + 3)
-    await new Promise((resolveWait) => setTimeout(resolveWait, 50))
+    // Whatever the commit queued has run: a second step would be in by now.
+    await pageIdle(page)
     assert.equal(await evaluate(steps), stepsBefore + 1, "the composition is one step")
     await undo()
     await holds(beforeIme.value, beforeIme.start, beforeIme.end, "one undo takes the whole composition")
@@ -250,7 +253,7 @@ async function checkWindow() {
     await navigate(window, `${new URL("scripts/phone-composer.html", base).href}?theme=dark&prompt-suggestion`)
     await until(`document.querySelector('.web-composer-input')?.placeholder === ${JSON.stringify(SUGGESTION)}`, "the phone's suggestion")
     await evaluate("document.querySelector('.web-composer-input').focus(), true")
-    await evaluate("document.querySelector('[data-suggestion-key]').click(), true")
+    await tap("[data-suggestion-key]")
     await holds(SUGGESTION, SUGGESTION.length, SUGGESTION.length, "a tap took it")
     await typeKeys(" now")
     await holds(`${SUGGESTION} now`, SUGGESTION.length + 4)

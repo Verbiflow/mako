@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, pressPoint, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, press, withMotion } from "./lib/test-window.mjs"
 
 /**
  * A Thread moving to the cloud, against the production components and the
@@ -132,6 +132,8 @@ async function checkMoveState() {
     return { promise, resolve, reject }
   }
   const pending = () => new Promise(() => {})
+  /** Every promise the step started has run to its end: these worlds have no timers, only promises. */
+  const drained = () => new Promise((done) => setImmediate(done))
   const results = []
   const check = async (name, run) => {
     let held
@@ -391,7 +393,7 @@ async function checkMoveState() {
     const catalog = { harnesses: [{ harness: "opencode", installed: true, ready: true }, { harness: "codex", installed: false, installable: true, ready: false }] }
     const w = make(() => ++asked === 1 ? { kind: "kept-here", reason } : { kind: "moved", cloudThread: "" }, { c: { key: "c", kind: "live", threadId: "thread", sessionId: "main", session: { harness: "codex" } } }, undefined, (device) => device === studio.device ? catalog : undefined)
     await w.api.moveToCloud("c", false, studio)
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await drained()
     const failed = w.state().failedMoves.c
     assert.equal(failed?.reason, reason)
     assert.deepEqual({ ...failed?.fix }, { harness: "codex", action: "Install on Studio" }, "its one fix, from the device's own word, in place of a Retry it would refuse the same way")
@@ -405,11 +407,11 @@ async function checkMoveState() {
     // A device that has the harness, or can't be asked, leaves the refusal with its Retry.
     const ready = make(() => ({ kind: "kept-here", reason: "Moves happen between turns: Codex is running a turn." }), { c: { key: "c", kind: "live", session: { harness: "codex" } } }, undefined, () => ({ harnesses: [{ harness: "codex", installed: true, ready: true }] }))
     await ready.api.moveToCloud("c", false, studio)
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await drained()
     assert.equal(ready.state().failedMoves.c?.fix, undefined)
     const unreachable = make(() => ({ kind: "kept-here", reason }), { c: { key: "c", kind: "live", session: { harness: "codex" } } })
     await unreachable.api.moveToCloud("c", false, studio)
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await drained()
     assert.equal(unreachable.state().failedMoves.c?.fix, undefined)
   })
   await check("a move its tree refuses leaves no notice with a Retry, only its reason said once", async (make) => {
@@ -439,7 +441,7 @@ async function checkMoveState() {
     assert.equal(said[1].duration, Infinity, "it stays until the person acts on it")
     assert.equal(said[1].action.label, "Bring it back")
     said[1].action.onClick()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await drained()
     assert.deepEqual(w.returns.map(([conversation]) => conversation), ["c"], "its one action brings the Thread back to its Fins")
     assert.match(w.api.whileAwaySentence(true, 1), /The Fin it leads stayed on this Mac, where its reports can't reach it: bring it back and it reports to it again\. The last turns you read/)
     const plain = make(() => pending())
@@ -827,6 +829,11 @@ async function checkWindow() {
   })
   const evaluate = (code) => page.executeJavaScript(code)
   const frames = () => evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+  /** The page done moving: every animation it started has ended, and a frame has drawn the end. */
+  const still = async () => {
+    await evaluate(`Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {}))).then(() => true)`)
+    await frames()
+  }
   /** `toast`: the one toast shown, the one holding that text; otherwise none, the fixture desk's own included. */
   let shownToast
   const settle = async () => {
@@ -900,22 +907,13 @@ async function checkWindow() {
     }
   }
   /**
-   * Where `selector` stands once it has stopped moving: the same centre three frames running, so a popover still
-   * opening or a line arriving above it can't move it from under the click (as "Bring back anyway" was, 2026-12-03).
+   * A person's press on `selector`, once it has stopped moving, failing if it moved between aim and press
+   * (`press` in `lib/test-window.mjs`): a popover still opening or a line arriving above it can't move it from under the
+   * click (as "Bring back anyway" was, 2026-12-03) without the check saying so.
    */
-  const point = (selector) => pressPoint(page, selector)
-  const press = async (selector, button) => {
-    const at = await point(selector)
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button, clickCount: 1, ...at })
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button, clickCount: 1, ...at })
-  }
-  const click = (selector) => press(selector, "left")
-  /** The button inside `within` whose text includes `text`, clicked with trusted input. */
-  const clickText = async (within, text) => {
-    await evaluate(`(() => { document.querySelectorAll('[data-test-target]').forEach(node => node.removeAttribute('data-test-target')); const node = [...document.querySelectorAll(${JSON.stringify(`${within} button`)})].find(each => each.innerText.includes(${JSON.stringify(text)})); if (!node) throw new Error('Missing button ' + ${JSON.stringify(text)}); node.setAttribute('data-test-target', ''); return true })()`)
-    await click("[data-test-target]")
-  }
+  const click = (selector, options) => press(page, selector, options)
+  /** The button inside `within` whose text includes `text`, pressed. */
+  const clickText = (within, text) => click(`${within} button`, { text })
   const type = (text) => page.debugger.sendCommand("Input.insertText", { text })
   const enter = async () => {
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" })
@@ -1006,6 +1004,13 @@ async function checkWindow() {
   await phases("run")
   await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back")
   await both("back", ['[data-run-place]', '[data-composer]'])
+  // `MAKO_UI_SMOKE`: the core of it alone, for CI's smoke set (`ci-suites.mjs --smoke`): moved and brought back.
+  if (process.env.MAKO_UI_SMOKE === "1") {
+    console.log("Thread move UI, smoke: moved to the cloud from its Local chip in three steps, and brought back in two")
+    clearTimeout(watchdog)
+    app.exit(0)
+    return
+  }
 
   // 4. A confirmed refusal stays above the composer after its toast ends; only an explicit retry starts a new move.
   await startThread("&move=busy")
@@ -1487,11 +1492,11 @@ async function checkWindow() {
   })()`)
   await click('[data-run-place="local"]')
   await until("window.heldChecks.length > 0 && window.offerAt.length > 0", "the popover drawn, its devices' checks asked")
-  await new Promise((resolve) => setTimeout(resolve, 200))
+  await still()
   const drawnRows = await evaluate("document.querySelectorAll('[data-thread-move-places] [data-place-option]').length")
   await evaluate(`(window.heldChecks.splice(0).forEach((answer) => answer({ kind: "harness", reason: "Claude Code isn't installed on build-box, and the Codex there is older than the one that wrote this Thread here, so it can't go on there yet.", block: { kind: "install", harness: "claude", line: "Claude Code isn't installed on build-box, and the Codex there is older than the one that wrote this Thread here" } })), true)`)
   await until(`!document.querySelector('[data-thread-move-places]').innerText.includes('Checking') && !document.querySelector('[data-places-settling]')`, "every device's check answered")
-  await new Promise((resolve) => setTimeout(resolve, 200))
+  await still()
   const offerAt = await evaluate("(window.offerWatch.disconnect(), window.offerWatch = undefined, window.offerAt)")
   assert.equal(await evaluate("document.querySelectorAll('[data-thread-move-places] [data-place-option]').length"), drawnRows, "every device's row was there as it opened")
   assert.deepEqual(offerAt, offerAt.slice(0, 1), `the cloud's row stays where it was first drawn as the checks answer: ${JSON.stringify(offerAt)}`)
@@ -1508,7 +1513,7 @@ async function checkWindow() {
     revision: 0, createdAt: Date.now() - 20 * 60000, movedAt: Date.now() - 4 * 60000, elsewhere: "build-box", elsewhereKind: "runtime",
   }] }), true)`)
   await until(`[...document.querySelectorAll('[data-thread-row]')].some((each) => each.innerText.includes('Rebuild the search index'))`, "the Thread listed")
-  await evaluate(`([...document.querySelectorAll('[data-thread-row]')].find((each) => each.innerText.includes('Rebuild the search index')).click(), true)`)
+  await click("[data-thread-row]", { text: "Rebuild the search index" })
   await until(`document.querySelector('button[data-run-place="device"]')?.title === 'Runs on build-box'`, "the Thread open on build-box")
   await evaluate(`(() => {
     window.moveChecks = []

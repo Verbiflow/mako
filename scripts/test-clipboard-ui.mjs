@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, pageIdle, press } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   const { app } = await import("electron")
@@ -73,12 +73,27 @@ async function checkClipboard() {
       await new Promise(resolve => setTimeout(resolve, 30))
     }
   }
-  const click = async (page, selector) => {
-    // Read after a frame has drawn the node where it now stands: a mouse event is routed by the last frame's hit
-    // test, and a node just mounted or scrolled into view in a hidden window isn't in one yet.
-    const point = await page.executeJavaScript(`(async () => {const node=document.querySelector(${JSON.stringify(selector)}); node.scrollIntoView({block:'center'}); await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); const box=node.getBoundingClientRect(); return {x:box.x+box.width/2,y:box.y+box.height/2};})()`)
-    for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", {type,button:"left",clickCount:1,...point})
+  /** A person's press on `selector`, failing if it moved between aim and press (`press` in `lib/test-window.mjs`). */
+  const click = (page, selector) => press(page, selector)
+  /**
+   * `act` (a copy, a cut or a paste, as the window's Edit menu sends it) once the page has handled it: its event heard,
+   * then whatever the handler queued run and a frame drawn (`pageIdle`). A copy is done once the clipboard holds
+   * something new: a mark is put there first, and the copy replaces it.
+   */
+  const handled = async (page, type, act) => {
+    await page.executeJavaScript(`(() => { window.__clipboardHeard = new Promise((done) => document.addEventListener(${JSON.stringify(type)}, () => done(true), { once: true, capture: true })); return true })()`)
+    const mark = `mako-clipboard-check-${Date.now()}`
+    if (type === "copy") clipboard.writeText(mark)
+    act()
+    await page.executeJavaScript("window.__clipboardHeard")
+    await pageIdle(page)
+    for (const end = Date.now() + 10_000; type === "copy" && clipboard.readText() === mark; ) {
+      if (Date.now() > end) throw new Error("The copy never reached the clipboard")
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    }
   }
+  const copy = (page) => handled(page, "copy", () => page.copy())
+  const cut = (page) => handled(page, "cut", () => page.cut())
   // The textarea shows each chip's label (`@Conversation`, `@Pasted image 9:41 AM.png`); the draft keeps what it
   // stands for, a conversation's token and a record's anchor (`draft-view.ts`), which is what a paste must bring back.
   const value = page => page.executeJavaScript("document.querySelector('.composer-input').value")
@@ -88,10 +103,7 @@ async function checkClipboard() {
   const chips = count => `import('/src/state/drafts.ts').then(({draftsStore}) => ((draftsStore.get().drafts.at(-1)?.text ?? '').match(/@ctx:[\\w-]+/g) ?? []).length === ${count})`
   const select = (page, start = 0, end = null) => page.executeJavaScript(`(() => {const input=document.querySelector('.composer-input'); input.focus(); input.setSelectionRange(${start},${end ?? "input.value.length"});})()`)
   const preview = page => until(page, "(() => {const buttons=[...document.querySelectorAll('[aria-label=\"Attachments\"] [aria-label^=\"Preview \"]')]; return buttons.length > 0 && buttons.every(button => button.querySelector('canvas[data-ready]')?.width > 0)})()")
-  const paste = async page => {
-    page.paste()
-    await new Promise(resolve => setTimeout(resolve, 150))
-  }
+  const paste = (page) => handled(page, "paste", () => page.paste())
   try {
     const source = await createPage()
     await select(source)
@@ -104,8 +116,7 @@ async function checkClipboard() {
     await preview(source)
     await until(source, "!document.querySelector('[aria-label=\"Attachments\"] [title*=\"Adding\"]')")
     await select(source)
-    source.copy()
-    await new Promise(resolve => setTimeout(resolve, 100))
+    await copy(source)
     const target = await createPage()
     await select(target)
     await paste(target)
@@ -140,8 +151,7 @@ async function checkClipboard() {
     assert.ok(label, `the screenshot's chip: ${await value(source)}`)
     const [original] = anchors(await draft(source)).slice(-1)
     await select(source, `document.querySelector('.composer-input').value.lastIndexOf(${JSON.stringify(label)})`, `document.querySelector('.composer-input').value.lastIndexOf(${JSON.stringify(label)}) + ${label.length}`)
-    source.copy()
-    await new Promise(resolve => setTimeout(resolve, 100))
+    await copy(source)
     await paste(source)
     assert.ok(!(await value(source)).includes("\n"), "Replacing a reference must not strand text and append the replacement elsewhere")
     assert.ok(!(await draft(source)).includes(original), "The pasted chip replaces the selected one")
@@ -172,8 +182,7 @@ async function checkClipboard() {
     await preview(fromQuestion)
     assert.match(await draft(fromQuestion), /^Question @src\/index.css \$review @thread:claude:clipboard-test/, "Copy question retains references")
     await question.executeJavaScript("(() => {document.activeElement?.blur(); const node=document.querySelector('#clipboard-question .prompt-prose'); const range=document.createRange(); range.selectNodeContents(node); const selection=window.getSelection(); selection.removeAllRanges(); selection.addRange(range);})()")
-    question.copy()
-    await new Promise(resolve => setTimeout(resolve, 100))
+    await copy(question)
     // The plain text is the message as the agent reads it (markers and a context block, `writeDraft`), which still
     // names every reference; the rich text brings the chips back as their tokens.
     const selectedText = clipboard.readText()
@@ -206,8 +215,7 @@ async function checkClipboard() {
     await until(pending, "Boolean(window.finishClipboardStage)")
     const pendingText = await value(pending)
     await select(pending)
-    pending.cut()
-    await new Promise(resolve => setTimeout(resolve, 100))
+    await cut(pending)
     assert.equal(await value(pending), pendingText, "Cut must not remove an attachment that is still staging")
     await pending.executeJavaScript("window.finishClipboardStage()")
     await until(pending, "!document.querySelector('[aria-label=\"Attachments\"] [title*=\"Adding\"]')")
@@ -230,8 +238,7 @@ async function checkClipboard() {
       await until(realSource, "!document.querySelector('[aria-label=\"Attachments\"] [title*=\"Adding\"]')")
       const originalText = await value(realSource)
       await select(realSource)
-      realSource.copy()
-      await new Promise(resolve => setTimeout(resolve, 100))
+      await copy(realSource)
       const realTarget = await createPage(host)
       await select(realTarget)
       await paste(realTarget)

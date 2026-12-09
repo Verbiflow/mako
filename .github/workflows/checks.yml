@@ -491,6 +491,57 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The smoke set (`ci-suites.mjs --smoke`: eight kept suites' core flows, each with `MAKO_UI_SMOKE=1`) on one Mac with
+  # every page's CPU slowed four times (`MAKO_UI_CPU_THROTTLE`, `scripts/lib/test-window.mjs`), for a pull request that
+  # reaches the UI. A check that holds only on a quick page (a fixed sleep, a press at where something stood a moment
+  # ago) fails here at review, rather than once a week on a busy runner on main.
+  suites-slow:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      MAKO_UI_VITE_URL: http://127.0.0.1:5310/
+      MAKO_UI_VITE_MANUAL_URL: http://127.0.0.1:5311/
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: ./.github/actions/install-dependencies
+      - uses: ./.github/actions/build-control-runtime
+      - run: |
+          nohup node scripts/ui-vite-server.mjs --port 5310 > "$RUNNER_TEMP/ui-vite.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ui-vite.pids"
+          nohup node scripts/ui-vite-server.mjs --port 5311 --manual > "$RUNNER_TEMP/ui-vite-manual.log" 2>&1 &
+          echo $! >> "$RUNNER_TEMP/ui-vite.pids"
+          for wait in $(seq 1 60); do
+            grep -q "UI Vite server" "$RUNNER_TEMP/ui-vite.log" && grep -q "UI Vite server" "$RUNNER_TEMP/ui-vite-manual.log" && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/ui-vite.log" "$RUNNER_TEMP/ui-vite-manual.log"
+          exit 1
+      - run: node scripts/ci-ui-warm.mjs
+      - run: node scripts/ci-suites.mjs --pr --smoke 1 1
+        env:
+          MAKO_UI_CPU_THROTTLE: 4
+          MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+      - if: always()
+        run: if [ -f "$RUNNER_TEMP/ui-vite.pids" ]; then kill $(cat "$RUNNER_TEMP/ui-vite.pids") 2>/dev/null || true; fi
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: suites-slow-evidence
+          path: |
+            ${{ runner.temp }}/test-evidence
+            ${{ runner.temp }}/ui-vite.log
+            ${{ runner.temp }}/ui-vite-manual.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   # How soon each device sees what another does and what a streamed token costs on each hop, against the bench's
   # budgets (`bench:sync-latency`): two screenless hosts, a phone and a cloud watcher on the protocol's fake gateway,
   # the owner's Codex at the tested build sealed against the bench's stand-in model. Counts (words missed, rereads,

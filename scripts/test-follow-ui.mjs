@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, frames, navigate, pageIdle, press } from "./lib/test-window.mjs"
 
 /**
  * The newest turn stays in view while reports pour into a long Apex, on the desk, in a laptop's browser and on a phone,
@@ -67,6 +67,10 @@ async function check() {
     }
   }
   const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+  /** The reader's input has ended, as the pane says (`data-input-settling`, `INPUT_SETTLE_MS` after it last moved). */
+  const inputEnded = () => until(`!${VIEW}.hasAttribute('data-input-settling')`, "the reader's input ended")
+  /** A person's press on `selector`, failing if it moved between aim and press (`press` in `lib/test-window.mjs`). */
+  const click = (selector, options) => press(page, selector, options)
   const load = async (path, width, height, mobile = false) => {
     await window.loadURL("about:blank")
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
@@ -139,8 +143,9 @@ async function check() {
     const pinnedBefore = await follows()
     await before?.()
     const start = await reading()
-    await Promise.all([burst ? evaluate("window.__burst(24, 30)") : wait(300), during?.()])
-    await wait(350)
+    // Without a burst, a quiet stretch of 18 frames (300 ms at 60 Hz) while `during` lands.
+    await Promise.all([burst ? evaluate("window.__burst(24, 30)") : frames(page, 18), during?.()])
+    await settled()
     const end = await reading()
     console.log(`TRIAL ${name.padEnd(50)} ${pinnedBefore ? "" : "(NOT FOLLOWING FIRST) "}away ${String(start.away).padStart(6)} → ${String(end.away).padStart(6)}  ${end.away > 96 ? "LOST" : "kept"}`)
     return end.away <= 96
@@ -148,11 +153,12 @@ async function check() {
   const batch = (body) => evaluate(`Promise.all([import('/src/state/live-recovery.ts'), import('/src/state/acp-state.ts')]).then(([recovery, acp]) => { const at = acp.activeLiveAcp(acp.acpStore.get()); recovery.applyLiveBatch({ id: at.key, epoch: at.epoch, revision: (at.revision ?? 0) + 1, ...${body} }); return true })`)
   const wheel = async (x, y, deltaY) => {
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY })
-    await wait(60)
+    await frames(page, 4)
   }
+  /** A hand's wheel trace, each event its gap after the last, in the page's frames (a 24 ms gap is one at 60 Hz). */
   const replay = async (at, events) => {
     for (const [gap, deltaY] of events) {
-      if (gap) await new Promise((done) => setTimeout(done, gap))
+      if (gap) await frames(page, Math.max(1, Math.round(gap / (1000 / 60))))
       await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY })
     }
   }
@@ -161,16 +167,21 @@ async function check() {
   // `MAKO_FOLLOW_PART` runs one part, as CI's UI shards do: `desk`, the load and the desk's bursts; `rest`, the laptop's
   // browser's and the phone's; or `long`, the long Apex after them. Unset, the whole check runs.
   const part = process.env.MAKO_FOLLOW_PART
-  if (!part || part === "desk") {
+  // `MAKO_UI_SMOKE`: the core of it alone, for CI's smoke set (`ci-suites.mjs --smoke`): on the desk, a burst of
+  // reports keeps the newest turn in view with hands off, and a reader who's up stays exactly where they are.
+  const SMOKE = process.env.MAKO_UI_SMOKE === "1"
+  if (!SMOKE && (!part || part === "desk")) {
     // Opening a conversation moves nothing: its layout shifts add up to under 0.1, what counts as good (Chromium's own
     // `layout-shift` entries, as a person's metrics read them). The turns that fill the pane stay laid out while they're
     // on screen (`layOutEnd`): handed back to `content-visibility: auto` there, Chromium counted the whole visible answer
     // as shifted, 0.24 of a packaged desk's 0.33 as it loaded, though nothing moved.
     await load("/?mock&app=apex&turns=12", 1440, 900)
     await until("Boolean(document.querySelector('.thread-jump-scope [data-apex-row]'))", "the desk's rail")
-    await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
+    await click(".thread-jump-scope [data-apex-row]")
     await until(`document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 0`, "the desk's conversation")
-    await wait(1500)
+    // The conversation drawn and holding still, and whatever its opening queued run.
+    await settled()
+    await pageIdle(page)
     // Chromium keeps a page's layout shifts from its start for an observer that asks for them (`buffered`).
     // None at all never calls it back: the half second says so.
     const shifts = await evaluate(`new Promise((done) => { setTimeout(() => done([]), 500); new PerformanceObserver((list, observer) => { observer.disconnect(); done(list.getEntries().filter((entry) => !entry.hadRecentInput).map((entry) => ({ value: entry.value, sources: entry.sources.map((source) => source.node?.nodeName + '.' + String(source.node?.className ?? '').split(' ')[0]) }))) }).observe({ type: 'layout-shift', buffered: true }) })`)
@@ -185,7 +196,7 @@ async function check() {
     ["desk", "/?mock&app=apex&turns=260", 1440, 900, false],
     ["laptop browser", "/scripts/web-desk.html?thread=apex&theme=dark", 1280, 800, false],
     ["phone", "/scripts/phone-apex.html?app=apex", 390, 844, true],
-  ].filter(([form]) => !part || (part === "desk" ? form === "desk" : part === "rest" && form !== "desk"))) {
+  ].filter(([form]) => (SMOKE ? form === "desk" : !part || (part === "desk" ? form === "desk" : part === "rest" && form !== "desk")))) {
     console.log(`=== ${form}`)
     const open = async () => {
       await load(path, width, height, mobile)
@@ -193,11 +204,11 @@ async function check() {
         // Its Fins hang under the Apex once it's unfolded (folded is the default).
         await evaluate("import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })")
         await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the rail")
-        await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
+        await click(".thread-jump-scope [data-apex-row]")
       }
       if (form === "phone") {
         await until("Boolean(document.querySelector('[data-thread][data-apex-row]'))", "the list")
-        await evaluate("document.querySelector('[data-thread][data-apex-row]').click(); true")
+        await click("[data-thread][data-apex-row]")
       }
       await until(`Boolean(${VIEW}) && Boolean(document.querySelector('[data-shiver]'))`, "the Apex")
       await install()
@@ -207,94 +218,96 @@ async function check() {
     await open()
     const keeps = async (name, ...args) => assert.ok(await trial(name, ...args), `${form}: ${name} keeps the end`)
     await keeps("a burst, hands off")
-    await keeps("a queued digest behind the turn", () => batch("{ updates: [], requestChanges: [{ id: crypto.randomUUID(), createdAt: Date.now(), text: '[mako · from your Fins, not the person]\\nqueued', attachments: [], status: 'queued' }] }"))
-    await keeps("a steer landing in the turn", undefined, () => batch("{ updates: [{ kind: 'user', text: 'A steer', steeringFor: at.requests?.at(-1)?.id, requestId: crypto.randomUUID() }] }"))
-    await keeps("a reply retracted, the column shrinking", undefined, () => batch("{ updates: [{ kind: 'retract', ids: ['reply-2', 'reply-3'] }] }"))
-    await keeps("a reconnect reading the snapshot again", undefined, () => evaluate(`Promise.all([import('/src/state/live-recovery.ts'), import('/src/state/acp-state.ts')]).then(async ([recovery, acp]) => { await new Promise((done) => setTimeout(done, 200)); const now = acp.activeLiveAcp(acp.acpStore.get()); recovery.applyLiveSnapshot({ session: now.session, revision: (now.revision ?? 0) + 1, epoch: 'reconnected', createdAt: Date.now(), threadPath: now.threadPath, threadId: now.threadId, sessionId: now.sessionId, base: null, permissions: [], requests: now.requests, blocks: now.blocks, control: now.control, nativeAgents: now.nativeAgents }); return true })`))
-    await keeps("the Shiver card growing", undefined, () => evaluate("(() => { const fins = window.apexScene?.children?.(); if (fins) window.apexScene.setChildren(fins.map((fin) => ({ ...fin }))); return true })()"))
-    const stale = async (name, input) => {
-      // Input that moved nothing must leave nothing behind: the layout shifting a moment later isn't the reader.
-      await open()
-      await evaluate("window.addEventListener('scrollend', (event) => event.stopImmediatePropagation(), true); true")
-      await keeps(name, async () => { await input(); await wait(350) }, () => evaluate(`(() => { const node = ${VIEW}; node.scrollTop = node.scrollHeight - node.clientHeight - 300; return true })()`))
-    }
-    if (form !== "phone") {
-      await open()
-      await keeps("a wheel down at the end", async () => { const at = await centre("[data-transcript-viewport]"); await wheel(at.x, at.y, 40) })
-      await keeps("a wheel up over the Shiver card's own list", async () => {
-        const at = await centre("[data-shiver-scroller]")
-        if (!at) return
-        await wheel(at.x, at.y, 200)
-        await wheel(at.x, at.y, -60)
-      })
-      // The compositor moves the list before the wheel reaches the page, so a wheel that takes it to its top finds it
-      // there; the transcript never moved, and the end is kept.
-      await keeps("a wheel up taking the Shiver card's list to its top", async () => {
-        const at = await centre("[data-shiver-scroller]")
-        if (!at) return
-        await evaluate("(() => { document.querySelector('[data-shiver-scroller]').scrollTop = 30; return true })()")
-        await until("document.querySelector('[data-shiver-scroller]').scrollTop === 30", `${form}: the list a little down`)
-        await settled()
-        await wheel(at.x, at.y, -60)
-        assert.equal(await evaluate("document.querySelector('[data-shiver-scroller]').scrollTop"), 0, `${form}: the wheel took the list to its top`)
-      })
-      await open()
-      await keeps("read up, then wheeled back to the end", async () => {
-        const at = await centre("[data-transcript-viewport]")
-        await wheel(at.x, at.y, -900)
-        await wait(250)
-        assert.ok((await reading()).away > 96, `${form}: the wheel left the end`)
-        for (let step = 0; step < 10; step += 1) await wheel(at.x, at.y, 300)
-        await wait(250)
-      })
-      // Up, then exactly as far back, and the hand stops: inside one wheel window its net is nothing, which fingers at
-      // rest also come to, and main left the end it came back to unfollowed. Clear of the Shiver card, so no wheel goes
-      // to its list.
-      await open()
-      await keeps("read up, then wheeled exactly back to the end", async () => {
-        const at = await evaluate(`(() => { const box = ${VIEW}.getBoundingClientRect(); return { x: box.left + 200, y: box.top + 60 } })()`)
-        await wheel(at.x, at.y, -900)
-        // Soon enough that the way back lands inside the wheel's window with the move up: on the runner, 250 ms here
-        // put the third wheel past it one run in six, and main's net then followed again.
-        await wait(100)
-        assert.ok((await reading()).away > 96, `${form}: the wheel left the end`)
-        for (let step = 0; step < 3; step += 1) await wheel(at.x, at.y, 300)
-        // As far back as it went up is the end, once the last wheel's scroll is applied: read straight after it, a runner
-        // at load read it short of the end (#1784's run, 2026-12-05), with nothing else moving the view before the burst.
-        let back = await reading()
-        for (const deadline = Date.now() + 1_000; back.away > 1 && Date.now() < deadline; back = await reading()) await wait(16)
-        assert.ok(back.away <= 1, `${form}: the wheel came back to the end (${back.away} px away)`)
-        await wait(250)
-      })
-      // What a hand does: a trackpad at rest lets go of nothing, and a move on purpose lets go at once.
-      const { traces } = JSON.parse(await readFile(resolve("scripts/fixtures/wheel-traces.json"), "utf8"))
-      for (const [name, trace] of Object.entries(traces)) {
+    // The smoke set (`MAKO_UI_SMOKE`) keeps a burst hands off and a reader who is up; the rest is the whole check's.
+    if (!SMOKE) {
+      await keeps("a queued digest behind the turn", () => batch("{ updates: [], requestChanges: [{ id: crypto.randomUUID(), createdAt: Date.now(), text: '[mako · from your Fins, not the person]\\nqueued', attachments: [], status: 'queued' }] }"))
+      await keeps("a steer landing in the turn", undefined, () => batch("{ updates: [{ kind: 'user', text: 'A steer', steeringFor: at.requests?.at(-1)?.id, requestId: crypto.randomUUID() }] }"))
+      await keeps("a reply retracted, the column shrinking", undefined, () => batch("{ updates: [{ kind: 'retract', ids: ['reply-2', 'reply-3'] }] }"))
+      await keeps("a reconnect reading the snapshot again", undefined, () => evaluate(`Promise.all([import('/src/state/live-recovery.ts'), import('/src/state/acp-state.ts')]).then(async ([recovery, acp]) => { await new Promise((done) => setTimeout(done, 200)); const now = acp.activeLiveAcp(acp.acpStore.get()); recovery.applyLiveSnapshot({ session: now.session, revision: (now.revision ?? 0) + 1, epoch: 'reconnected', createdAt: Date.now(), threadPath: now.threadPath, threadId: now.threadId, sessionId: now.sessionId, base: null, permissions: [], requests: now.requests, blocks: now.blocks, control: now.control, nativeAgents: now.nativeAgents }); return true })`))
+      await keeps("the Shiver card growing", undefined, () => evaluate("(() => { const fins = window.apexScene?.children?.(); if (fins) window.apexScene.setChildren(fins.map((fin) => ({ ...fin }))); return true })()"))
+      const stale = async (name, input) => {
+        // Input that moved nothing must leave nothing behind: the layout shifting a moment later isn't the reader.
         await open()
-        // Over the transcript itself, clear of the Shiver card's list, which would take the wheel.
-        const point = await evaluate(`(() => { const box = ${VIEW}.getBoundingClientRect(); return { x: box.left + 200, y: box.top + 60 } })()`)
-        if (trace.expect === "keeps") {
-          await keeps(name, () => replay(point, trace.events))
-        } else {
-          await replay(point, trace.events)
-          await wait(200)
-          const left = await reading()
-          await evaluate("window.__burst(10, 20)")
-          await wait(300)
-          const after = await reading()
-          console.log(`TRIAL ${name.padEnd(50)} away ${left.away} → ${after.away}  ${after.away > left.away + 40 ? "released" : "HELD"}`)
-          assert.ok(after.away > left.away + 40, `${form}: ${name} lets go of the end: ${left.away} → ${after.away}`)
-        }
+        await evaluate("window.addEventListener('scrollend', (event) => event.stopImmediatePropagation(), true); true")
+        await keeps(name, async () => { await input(); await inputEnded() }, () => evaluate(`(() => { const node = ${VIEW}; node.scrollTop = node.scrollHeight - node.clientHeight - 300; return true })()`))
       }
-      await stale("no scrollend: a wheel, then the layout shifting", async () => { const at = await centre("[data-transcript-viewport]"); await wheel(at.x, at.y, 40) })
-      await stale("no scrollend: a click, then the layout shifting", async () => {
-        const at = await centre("[data-transcript-viewport]")
-        for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", clickCount: 1 })
-      })
-    } else {
-      await stale("a tap, then the layout shifting", async () => {
-        const at = await centre("[data-transcript-viewport]")
-        for (const type of ["touchStart", "touchEnd"]) await page.debugger.sendCommand("Input.dispatchTouchEvent", { type, touchPoints: type === "touchStart" ? [{ x: at.x, y: at.y }] : [] })
-      })
+      if (form !== "phone") {
+        await open()
+        await keeps("a wheel down at the end", async () => { const at = await centre("[data-transcript-viewport]"); await wheel(at.x, at.y, 40) })
+        await keeps("a wheel up over the Shiver card's own list", async () => {
+          const at = await centre("[data-shiver-scroller]")
+          if (!at) return
+          await wheel(at.x, at.y, 200)
+          await wheel(at.x, at.y, -60)
+        })
+        // The compositor moves the list before the wheel reaches the page, so a wheel that takes it to its top finds it
+        // there; the transcript never moved, and the end is kept.
+        await keeps("a wheel up taking the Shiver card's list to its top", async () => {
+          const at = await centre("[data-shiver-scroller]")
+          if (!at) return
+          await evaluate("(() => { document.querySelector('[data-shiver-scroller]').scrollTop = 30; return true })()")
+          await until("document.querySelector('[data-shiver-scroller]').scrollTop === 30", `${form}: the list a little down`)
+          await settled()
+          await wheel(at.x, at.y, -60)
+          assert.equal(await evaluate("document.querySelector('[data-shiver-scroller]').scrollTop"), 0, `${form}: the wheel took the list to its top`)
+        })
+        await open()
+        await keeps("read up, then wheeled back to the end", async () => {
+          const at = await centre("[data-transcript-viewport]")
+          await wheel(at.x, at.y, -900)
+          await settled()
+          assert.ok((await reading()).away > 96, `${form}: the wheel left the end`)
+          for (let step = 0; step < 10; step += 1) await wheel(at.x, at.y, 300)
+          await settled()
+        })
+        // Up, then exactly as far back, and the hand stops: inside one wheel window its net is nothing, which fingers at
+        // rest also come to, and main left the end it came back to unfollowed. Clear of the Shiver card, so no wheel goes
+        // to its list.
+        await open()
+        await keeps("read up, then wheeled exactly back to the end", async () => {
+          const at = await evaluate(`(() => { const box = ${VIEW}.getBoundingClientRect(); return { x: box.left + 200, y: box.top + 60 } })()`)
+          await wheel(at.x, at.y, -900)
+          // Read as soon as its scroll is applied, so the way back lands inside the wheel's window with the move up: on the
+          // runner, 250 ms here put the third wheel past it one run in six, and main's net then followed again.
+          let up = await reading()
+          for (const deadline = Date.now() + 1_000; up.away <= 96 && Date.now() < deadline; up = await reading()) await frames(page, 1)
+          assert.ok(up.away > 96, `${form}: the wheel left the end`)
+          for (let step = 0; step < 3; step += 1) await wheel(at.x, at.y, 300)
+          // As far back as it went up is the end, once the last wheel's scroll is applied: read straight after it, a runner
+          // at load read it short of the end (#1784's run, 2026-12-05), with nothing else moving the view before the burst.
+          let back = await reading()
+          for (const deadline = Date.now() + 1_000; back.away > 1 && Date.now() < deadline; back = await reading()) await wait(16)
+          assert.ok(back.away <= 1, `${form}: the wheel came back to the end (${back.away} px away)`)
+          await settled()
+        })
+        // What a hand does: a trackpad at rest lets go of nothing, and a move on purpose lets go at once.
+        const { traces } = JSON.parse(await readFile(resolve("scripts/fixtures/wheel-traces.json"), "utf8"))
+        for (const [name, trace] of Object.entries(traces)) {
+          await open()
+          // Over the transcript itself, clear of the Shiver card's list, which would take the wheel.
+          const point = await evaluate(`(() => { const box = ${VIEW}.getBoundingClientRect(); return { x: box.left + 200, y: box.top + 60 } })()`)
+          if (trace.expect === "keeps") {
+            await keeps(name, () => replay(point, trace.events))
+          } else {
+            await replay(point, trace.events)
+            await settled()
+            const left = await reading()
+            await evaluate("window.__burst(10, 20)")
+            await settled()
+            const after = await reading()
+            console.log(`TRIAL ${name.padEnd(50)} away ${left.away} → ${after.away}  ${after.away > left.away + 40 ? "released" : "HELD"}`)
+            assert.ok(after.away > left.away + 40, `${form}: ${name} lets go of the end: ${left.away} → ${after.away}`)
+          }
+        }
+        await stale("no scrollend: a wheel, then the layout shifting", async () => { const at = await centre("[data-transcript-viewport]"); await wheel(at.x, at.y, 40) })
+        await stale("no scrollend: a click, then the layout shifting", async () => {
+          await click("[data-transcript-viewport]")
+        })
+      } else {
+        await stale("a tap, then the layout shifting", async () => {
+          await click("[data-transcript-viewport]", { touch: true })
+        })
+      }
     }
 
     // A reader who's truly up: where they are holds through the burst, and nothing piles up behind them.
@@ -307,35 +320,35 @@ async function check() {
       const at = await centre("[data-transcript-viewport]")
       await page.debugger.sendCommand("Input.synthesizeScrollGesture", { x: at.x, y: at.y, yDistance: 900, gestureSourceType: "touch" })
     }
-    await wait(300)
+    await settled()
     const up = await evaluate(`(() => { const node = ${VIEW}; const first = [...node.querySelectorAll('[data-exchange]')].find((row) => row.getBoundingClientRect().bottom > node.getBoundingClientRect().top); return { id: first.dataset.exchange, top: first.getBoundingClientRect().top } })()`)
     await evaluate("window.__burst(60, 12)")
-    await wait(400)
+    await settled()
     const held = await evaluate(`(() => { const row = document.querySelector('[data-exchange="' + ${JSON.stringify(up.id)} + '"]'); return row ? row.getBoundingClientRect().top : null })()`)
     assert.ok(held !== null && Math.abs(held - up.top) <= 1, `${form}: a reader who's up stays put: ${up.top} → ${held}`)
     const mounted = (await reading()).rows
     console.log(`MOUNTED ${form}: ${mounted} turns with the reader up`)
   }
 
-  if (!part || part === "long") {
+  if (!SMOKE && (!part || part === "long")) {
     // What's mounted on the desk stays a window however many turns arrive, for a reader up or at the end.
     await load("/?mock&app=apex&turns=260", 1440, 900)
     // The Apex unfolded, as the desk's bursts leave it, so its Fins hang under it when they didn't run.
     await evaluate("import('/src/state/prefs.ts').then(({prefsStore}) => { prefsStore.set({openApexes: ['1ead1ead-0000-4000-8000-000000001ead']}); return true })")
     await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the long Apex's rail")
-    await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
+    await click(".thread-jump-scope [data-apex-row]")
     await until(`Boolean(${VIEW}) && Boolean(document.querySelector('[data-shiver]'))`, "the long Apex")
     await install()
-    await wait(400)
+    await settled()
     await wheel(700, 400, -2400)
-    await wait(300)
+    await settled()
     await evaluate("window.__burst(120, 6)")
-    await wait(500)
+    await settled()
     const windowed = (await reading()).rows
     assert.ok(windowed <= 40, `a reader up in a long Apex keeps a window mounted, not its history: ${windowed}`)
     // A button clicked in a turn leaves focus there: that turn is kept, and the rest can still go.
     await evaluate(`(() => { const button = [...${VIEW}.querySelectorAll('[data-exchange] button')].find((node) => node.getBoundingClientRect().height > 0); button.focus(); return true })()`)
-    await wait(300)
+    await pageIdle(page)
     const reader = await evaluate(`Promise.all([import('/src/state/transcript-reading.ts'), import('/src/state/acp-state.ts')]).then(([reading, acp]) => { const held = reading.transcriptReaders.protected(reading.liveReadingSource(acp.activeLiveAcp(acp.acpStore.get()).key)); return { bounded: held !== undefined, size: held?.size ?? 0, focused: held?.has(document.activeElement.closest('[data-exchange]').dataset.exchange) ?? false } })`)
     assert.ok(reader.bounded, "focus resting in a turn doesn't hold every turn in memory")
     assert.equal(reader.focused, true, "and the turn it rests in is kept")
@@ -345,10 +358,12 @@ async function check() {
     await evaluate("window.addEventListener('scrollend', (event) => event.stopImmediatePropagation(), true); true")
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", x: 700, y: 400, button: "left", clickCount: 1 })
     await wheel(700, 400, -600)
-    await wait(600)
+    // Held until its input would have settled, had the button not been down.
+    await inputEnded()
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", x: 700, y: 400, button: "left", clickCount: 1 })
     await evaluate("getSelection().removeAllRanges(); true")
-    await wait(500)
+    await inputEnded()
+    await pageIdle(page)
     const released = await evaluate(`Promise.all([import('/src/state/transcript-reading.ts'), import('/src/state/acp-state.ts')]).then(([reading, acp]) => reading.transcriptReaders.protected(reading.liveReadingSource(acp.activeLiveAcp(acp.acpStore.get()).key))?.size ?? null)`)
     console.log("RELEASED", JSON.stringify({ size: released }))
     assert.ok(released !== null && released <= 40, `a button held through a wheel lets go of memory as it's released: ${released}`)
@@ -356,16 +371,18 @@ async function check() {
     // Crossing into a window under a reader who's up: they stay where they are, and what's mounted falls.
     await load("/?mock&app=apex&turns=12", 1440, 900)
     await until("document.querySelectorAll('.thread-jump-scope [data-asking-fin]').length === 2", "the Apex just short of a window's rail")
-    await evaluate("document.querySelector('.thread-jump-scope [data-apex-row]').click(); true")
+    await click(".thread-jump-scope [data-apex-row]")
     await until(`Boolean(${VIEW}) && Boolean(document.querySelector('[data-shiver]'))`, "the Apex just short of a window")
     await install()
-    await wait(400)
+    await settled()
     await wheel(700, 400, -1800)
-    await wait(300)
+    await settled()
     const crossing = await evaluate(`(() => { const node = ${VIEW}; const first = [...node.querySelectorAll('[data-exchange]')].find((row) => row.getBoundingClientRect().bottom > node.getBoundingClientRect().top + 40); return { id: first.dataset.exchange, top: first.getBoundingClientRect().top } })()`)
     assert.equal(await evaluate(`${VIEW}.hasAttribute('data-virtualized')`), false, "the Apex starts short of a window, or nothing crosses")
     await evaluate("window.__burst(60, 10)")
-    await wait(700)
+    // The crossing waits for the reader's input to settle (`CROSSING_WAIT_MS` at most), then lays out at once.
+    await until(`${VIEW}.hasAttribute('data-virtualized')`, "the crossing into a window")
+    await settled()
     const crossed = await evaluate(`(() => { const row = document.querySelector('[data-exchange="' + ${JSON.stringify(crossing.id)} + '"]'); return { top: row ? row.getBoundingClientRect().top : null, windowed: ${VIEW}.hasAttribute('data-virtualized'), rows: ${VIEW}.querySelectorAll('[data-exchange]').length } })()`)
     console.log("CROSSING", JSON.stringify({ before: crossing.top, ...crossed }))
     assert.equal(crossed.windowed, true, "past 120 items the transcript is windowed")

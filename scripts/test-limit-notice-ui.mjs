@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, press, pressPoint } from "./lib/test-window.mjs"
 
 // A limit on the production components and the mock bridge's Apex scene as an account ran out (`?mock&app=apex&fins=limit`),
 // on the desk, the phone and the laptop's browser. Under continue it is one line of the transcript and nothing asks the
@@ -115,6 +115,20 @@ async function check() {
     await setTheme(false)
     console.log(`SHOTS ${files.join(" ")}`)
   }
+  /** A person's press on the first `selector` whose text matches `text` (`press` in `lib/test-window.mjs`). */
+  const click = (selector, text) => press(page, selector, { text })
+  /**
+   * The composer's stacked notices opened, when they're stacked, to reach the row under the front one, as a person with
+   * a mouse opens them: the pointer on the stack opens it, and its "N more" goes as it does, so a press aimed at that
+   * button lands on the front notice's words instead (CI, 2026-12-08). "N more" is for a finger or the keyboard.
+   */
+  const FRONT = "[data-composer-notices] [data-notice-place=front]"
+  const openMore = async () => {
+    if (!(await evaluate(`[...document.querySelectorAll('${FRONT} button')].some((button) => button.innerText.trim().endsWith(' more'))`))) return
+    const at = await pressPoint(page, FRONT)
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })
+    await until("Boolean(document.querySelector('[data-composer-notices][data-expanded]'))", "the stack opened under the pointer")
+  }
   const MOVED = "Continued on "
   const OUT = "Out of accounts until Sun 12:00 AM PST: Cursor and Claude Code (work)"
 
@@ -123,7 +137,7 @@ async function check() {
   await load(`${base}?mock&app=apex&fins=limit`)
   await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row")
   await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
-  await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
+  await click(".thread-jump-scope [data-flip-key]", "Mobile polish")
   await until("Boolean(document.querySelector('[data-composer]'))", "the Apex's composer")
   await evaluate("window.apexScene.setRunning(false); true")
   await until("Boolean(document.querySelector('[data-shiver]'))", "the Shiver card")
@@ -132,7 +146,10 @@ async function check() {
   console.log("LOADED the desk")
   // `MAKO_LIMIT_NOTICE_PART` runs one part, as CI's UI shards do: `first`, sections 1 to 4; `middle`, 5 to 7; or `later`, 8 on. Unset,
   // the whole check runs.
-  const part = process.env.MAKO_LIMIT_NOTICE_PART
+  // `MAKO_UI_SMOKE`: the core of it alone, for CI's smoke set (`ci-suites.mjs --smoke`): on the desk, a Thread a limit
+  // holds gets one card, and its one click (Continue on work) reaches the host once.
+  const SMOKE = process.env.MAKO_UI_SMOKE === "1"
+  const part = SMOKE ? "middle" : process.env.MAKO_LIMIT_NOTICE_PART
   // What holds a Thread at its limit, which both parts ask for.
   const HOLD_AT_LIMIT = `import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => { const state = acpStore.get(); const current = activeAcp(state); const at = Date.now() + 3 * 60 * 60_000; acpStore.set({ conversations: { ...state.conversations, [current.key]: { ...current, requests: [...(current.requests ?? []), { id: 'held-at-limit', text: 'Keep going.', attachments: [], status: 'held', retry: { at, until: at, attempt: 1, since: Date.now(), cause: 'rate-limited', reason: "You've hit your usage limit" } }] } } }); return { key: current.key, at } })`
   // How the phone sections draw a theme, which section 5 uses too.
@@ -163,13 +180,21 @@ async function check() {
 
     // 1b. The Apex's own move of a Fin, refused: one calm line, not red, no JSON; opened, its reasons in words.
     const REFUSED_ROW = "document.querySelector('[data-tool-refused]')"
-    if (!(await evaluate(`Boolean(${REFUSED_ROW})`))) await evaluate("[...document.querySelectorAll('button[aria-expanded=false]')].filter((each) => /steps?|Moved fin:dictation|Didn't move/.test(each.innerText)).forEach((each) => each.click()); true")
+    // Each folded group that may hold it, opened by a press of its own, one after another as a person would.
+    // The next is marked before its press, so the wait is for that one to open: a group opened may show folded ones
+    // of its own.
+    const NEXT_FOLDED = "(() => { const next = [...document.querySelectorAll('button[aria-expanded=false]')].find((each) => /steps?|Moved fin:dictation|Didn't move/.test(each.innerText)); document.querySelector('[data-check-next]')?.removeAttribute('data-check-next'); next?.setAttribute('data-check-next', ''); return Boolean(next) })()"
+    for (let groups = 0; !(await evaluate(`Boolean(${REFUSED_ROW})`)) && (await evaluate(NEXT_FOLDED)); groups++) {
+      assert.ok(groups < 20, "the refused row within 20 folded groups")
+      await click("button[data-check-next]")
+      await until("document.querySelector('[data-check-next]')?.getAttribute('aria-expanded') !== 'false'", "the group opened")
+    }
     await until(`Boolean(${REFUSED_ROW})`, "the refused move's row")
     await evaluate(`${REFUSED_ROW}.scrollIntoView({ block: 'center' }); true`)
     assert.equal(await text("[data-tool-refused]"), "Didn't move fin:dictation to Codex · dictation stayed on Claude Code: Its harness wouldn't let go of it.", "what it didn't do and why, in one line")
     const tone = await evaluate(`(() => { const row = ${REFUSED_ROW}.closest('[data-transcript-tool]'); return { red: [...row.querySelectorAll('*')].some((node) => /negative/.test(node.getAttribute('class') ?? '')), failed: /failed/.test(row.innerText) } })()`)
     assert.deepEqual(tone, { red: false, failed: false }, "no failure's red, no failed")
-    await evaluate(`${REFUSED_ROW}.closest('button').click(); true`)
+    await click("button:has([data-tool-refused])")
     await until("Boolean(document.querySelector('[data-tool-refusal]'))", "its reasons, opened")
     const opened = await evaluate(`${REFUSED_ROW}.closest('[data-transcript-tool]').innerText`)
     assert.doesNotMatch(opened, /[{}]|refused: unavailable|clientKey/, `words, not JSON: ${opened}`)
@@ -226,7 +251,7 @@ async function check() {
     console.log("PASS: the Thread says it once, and warns before the wall")
 
     // 3. The Inbox: under continue the limit asks nothing, so nothing of it waits there.
-    await evaluate("document.querySelector('[data-rail-top-row=\"inbox\"]').click(); true")
+    await click('[data-rail-top-row="inbox"]')
     await until("Boolean(document.querySelector('[data-inbox]'))", "the Inbox")
     await settle()
     const items = await rows("[data-inbox-item]")
@@ -242,14 +267,14 @@ async function check() {
     const phone = await rows("[data-fin-row]")
     assert.equal(phone.filter((row) => row.includes(" is out until")).length, 0, `the phone's rows ask nothing of it: ${phone}`)
     await screen("phone-list", phoneTheme)
-    await evaluate("[...document.querySelectorAll('button, a')].find((each) => each.innerText.trim().startsWith('Inbox')).click(); true")
+    await click("button, a", /^Inbox/)
     await until("Boolean(document.querySelector('[data-inbox-item], [data-fin-row], [data-inbox]')) || document.body.innerText.includes('Inbox')", "the phone's Inbox")
     await settle()
     await screen("phone-inbox", phoneTheme)
     await load(`${base}scripts/phone-apex.html?app=apex&fins=limit`)
     await until("document.querySelectorAll('[data-fin-row]').length > 0", "the phone's rows")
     // The Apex's row: its Fins counted in its counts (`data-fin-counts`), not its text, on the calm list.
-    await evaluate("[...document.querySelectorAll('[data-thread][data-apex-row]')].find((each) => each.innerText.includes('Mobile polish') && each.dataset.finCounts?.startsWith('12 Fins')).click(); true")
+    await click('[data-thread][data-apex-row][data-fin-counts^="12 Fins"]', "Mobile polish")
     await until("Boolean(document.querySelector('[data-apex-count]'))", "the phone's Thread")
     // The notice stands in the Shiver card, which mounts after the bar does: the card is what a read of it waits for.
     await until("Boolean(document.querySelector('[data-shiver]'))", "the phone's Shiver card")
@@ -260,7 +285,7 @@ async function check() {
     assert.ok(shiver.length > 0, "the phone's Shiver rows")
     assert.deepEqual(shiver.filter((row) => row.over).map((row) => row.text), [], "a phone's Shiver line stops short of its time")
     await screen("phone-thread", phoneTheme)
-    await evaluate("document.querySelector('[data-apex-count]').click(); true")
+    await click("[data-apex-count]")
     await until("Boolean(document.querySelector('[data-agents-sheet]'))", "the phone's Agents sheet")
     await settle()
     await screen("phone-agents", phoneTheme)
@@ -272,27 +297,29 @@ async function check() {
 
   }
   if (!part || part === "middle") {
-    // 5. The laptop's browser: the Apex's Fins and their moves are on its Shiver card, its only list.
-    await viewport(1280, 800)
-    await load(`${base}scripts/web-desk.html?app=apex&thread=apex&fins=limit`)
-    await until("document.querySelectorAll('[data-shiver] [data-shiver-row]').length > 0 || document.body.innerText.includes('Mobile polish')", "the laptop's Apex")
-    await settle()
-    await new Promise((done) => setTimeout(done, 800))
-    const web = await rows("[data-shiver] [data-shiver-row] [data-fin-moved]")
-    console.log("LAPTOP", JSON.stringify(web.slice(0, 4)))
-    await screen("laptop", phoneTheme)
-    assert.equal(web.length, 3, "the laptop's browser shows the moves")
-    console.log("PASS: the laptop's browser shows the moves")
+    if (!SMOKE) {
+      // 5. The laptop's browser: the Apex's Fins and their moves are on its Shiver card, its only list.
+      await viewport(1280, 800)
+      await load(`${base}scripts/web-desk.html?app=apex&thread=apex&fins=limit`)
+      await until("document.querySelectorAll('[data-shiver] [data-shiver-row]').length > 0 || document.body.innerText.includes('Mobile polish')", "the laptop's Apex")
+      await until("document.querySelectorAll('[data-shiver] [data-shiver-row] [data-fin-moved]').length >= 3", "the laptop's moves on its card")
+      await settle()
+      const web = await rows("[data-shiver] [data-shiver-row] [data-fin-moved]")
+      console.log("LAPTOP", JSON.stringify(web.slice(0, 4)))
+      await screen("laptop", phoneTheme)
+      assert.equal(web.length, 3, "the laptop's browser shows the moves")
+      console.log("PASS: the laptop's browser shows the moves")
+    }
 
     // 6. An Apex whose Fins asked nothing else: under continue nothing needs the person, here or over the composer.
     await viewport(1440, 900)
     await load(`${base}?mock&app=apex&fins=limit`)
     await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "the Apex's row again")
-    await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
+    await click(".thread-jump-scope [data-flip-key]", "Mobile polish")
     await until("Boolean(document.querySelector('[data-composer]'))", "the Apex's composer again")
     await evaluate("window.apexScene.setRunning(false); true")
     await until("Boolean(document.querySelector('[data-shiver] [data-fin-ask]'))", "the other ask on the card")
-    await evaluate("document.querySelector('[data-shiver] [data-fin-ask] [data-fin-answer]').click(); true")
+    await click("[data-shiver] [data-fin-ask] [data-fin-answer]")
     await until("!document.querySelector('[data-shiver] [data-fin-ask]')", "the other ask answered")
     await settle()
     assert.equal(await evaluate("document.querySelectorAll('[data-shiver-needs], [data-limit-notice]').length"), 0, "nothing needs the person, and no notice stands")
@@ -311,7 +338,7 @@ async function check() {
     const revealLimitAction = async (where) => {
       await until("Boolean(document.querySelector('[data-limit-continue]'))", `${where}: its status`)
       // Higher-priority fixture notices remain intact; open the existing stack to reach the info row.
-      await evaluate("[...document.querySelectorAll('[data-composer-notices] [data-notice-place=front] button')].find(button => button.innerText.trim().endsWith(' more'))?.click(); true")
+      await openMore()
       await until(visibleLimitAction, where)
     }
     const held = await evaluate(HOLD_AT_LIMIT)
@@ -330,31 +357,33 @@ async function check() {
     await evaluate("import('/src/state/accounts.ts').then(({ accountsStore }) => accountsStore.set({ limitOffers: {} }))")
     await until("Boolean(document.querySelector('[data-limit-continue]'))", "the card back")
     await revealLimitAction("the alternative action after account offers change")
-    await evaluate("[...document.querySelectorAll('[data-limit-continue] button')].find((each) => each.innerText.includes('Continue on work')).click(); true")
+    await click("[data-limit-continue] button", "Continue on work")
     await until("window.apexScene.continues().length === 1", "the press to reach the host")
     assert.deepEqual(await evaluate("window.apexScene.continues()"), [await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => activeAcp(acpStore.get()).key)")], "for this Thread, once")
-    // The laptop's browser and a phone's dock have it too: being away from the desk is when it's needed.
-    for (const [name, width, height, mobile, path] of [["laptop-continue", 1280, 800, false, "scripts/web-desk.html?app=apex&thread=apex&fins=limit"], ["phone-continue", 390, 844, true, "scripts/phone-apex.html?app=apex&fins=limit"]]) {
-      await viewport(width, height, mobile)
-      await load(`${base}${path}`)
-      if (mobile) {
-        await until("document.querySelectorAll('[data-fin-row]').length > 0", `${name}: its rows`)
-        // The Apex's row: its Fins counted in its counts (`data-fin-counts`), not its text, on the calm list.
-        await evaluate("[...document.querySelectorAll('[data-thread][data-apex-row]')].find((each) => each.innerText.includes('Mobile polish') && each.dataset.finCounts?.startsWith('12 Fins')).click(); true")
+    if (!SMOKE) {
+      // The laptop's browser and a phone's dock have it too: being away from the desk is when it's needed.
+      for (const [name, width, height, mobile, path] of [["laptop-continue", 1280, 800, false, "scripts/web-desk.html?app=apex&thread=apex&fins=limit"], ["phone-continue", 390, 844, true, "scripts/phone-apex.html?app=apex&fins=limit"]]) {
+        await viewport(width, height, mobile)
+        await load(`${base}${path}`)
+        if (mobile) {
+          await until("document.querySelectorAll('[data-fin-row]').length > 0", `${name}: its rows`)
+          // The Apex's row: its Fins counted in its counts (`data-fin-counts`), not its text, on the calm list.
+          await click('[data-thread][data-apex-row][data-fin-counts^="12 Fins"]', "Mobile polish")
+        }
+        await until("Boolean(document.querySelector('[data-apex-count], [data-shiver]'))", `${name}: its Thread`)
+        // A phone's page opens the Thread before its conversation is the active one.
+        for (const deadline = Date.now() + 30_000; !(await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => Boolean(activeAcp(acpStore.get())))")); await new Promise((done) => setTimeout(done, 100))) assert.ok(Date.now() < deadline, `${name}: its conversation`)
+        const held = await evaluate(HOLD_AT_LIMIT)
+        await revealLimitAction(`${name}: the visible alternative action`)
+        assert.match(await text("[data-limit-continue]"), /^Out until .+personal@example\.com is out of usage.*Continue on work/, `${name}: the same line`)
+        assert.ok(await evaluate("[...document.querySelectorAll('[data-limit-continue] button')].some((each) => each.innerText === 'Continue on work')"), `${name}: the one click to the account with room`)
+        assert.doesNotMatch(await text("[data-limit-continue]"), /Not now|Resume|Send again/)
+        assert.equal(await evaluate("Number(document.querySelector('[data-usage-limit-wait]').dataset.usageLimitWait)"), held.at)
+        await shoot(name, "[data-limit-continue]")
+        const retained = await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => activeAcp(acpStore.get()).requests.find(request => request.id === 'held-at-limit'))")
+        assert.equal(retained.status, "held", `${name}: leaving the action alone retains automatic sending`)
+        assert.equal(retained.retry.at, held.at, `${name}: no dismissal or second wait replaces the reset`)
       }
-      await until("Boolean(document.querySelector('[data-apex-count], [data-shiver]'))", `${name}: its Thread`)
-      // A phone's page opens the Thread before its conversation is the active one.
-      for (const deadline = Date.now() + 30_000; !(await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => Boolean(activeAcp(acpStore.get())))")); await new Promise((done) => setTimeout(done, 100))) assert.ok(Date.now() < deadline, `${name}: its conversation`)
-      const held = await evaluate(HOLD_AT_LIMIT)
-      await revealLimitAction(`${name}: the visible alternative action`)
-      assert.match(await text("[data-limit-continue]"), /^Out until .+personal@example\.com is out of usage.*Continue on work/, `${name}: the same line`)
-      assert.ok(await evaluate("[...document.querySelectorAll('[data-limit-continue] button')].some((each) => each.innerText === 'Continue on work')"), `${name}: the one click to the account with room`)
-      assert.doesNotMatch(await text("[data-limit-continue]"), /Not now|Resume|Send again/)
-      assert.equal(await evaluate("Number(document.querySelector('[data-usage-limit-wait]').dataset.usageLimitWait)"), held.at)
-      await shoot(name, "[data-limit-continue]")
-      const retained = await evaluate("import('/src/state/acp.ts').then(({ acpStore, activeAcp }) => activeAcp(acpStore.get()).requests.find(request => request.id === 'held-at-limit'))")
-      assert.equal(retained.status, "held", `${name}: leaving the action alone retains automatic sending`)
-      assert.equal(retained.retry.at, held.at, `${name}: no dismissal or second wait replaces the reset`)
     }
     console.log("PASS: a Thread a limit holds gets one card, on the desk, the laptop's browser and a phone")
 
@@ -367,7 +396,7 @@ async function check() {
       await load(`${base}${path}`)
       if (mobile) {
         await until("document.querySelectorAll('[data-fin-row]').length > 0", `${name}: rows`)
-        await evaluate("[...document.querySelectorAll('[data-thread][data-apex-row]')].find((each) => each.innerText.includes('Mobile polish') && each.dataset.finCounts?.startsWith('12 Fins')).click(); true")
+        await click('[data-thread][data-apex-row][data-fin-counts^="12 Fins"]', "Mobile polish")
       }
       await until("Boolean(document.querySelector('[data-shiver] [data-limit-notice]'))", `${name}: its notice`)
       await until("Boolean(document.querySelector('[data-limit-use]'))", `${name}: with the next place`)
@@ -426,7 +455,7 @@ async function check() {
       await settle()
       await shoot(`${name}-use-other`, "[data-limit-notice]")
       const before = await evaluate("window.apexScene.responds().length")
-      await evaluate("document.querySelector('[data-limit-use]').click(); true")
+      await click("[data-limit-use]")
       await until("window.apexScene.shiverContinues().length === 1", `${name}: exact move reaches the host`)
       const calls = await evaluate("window.apexScene.shiverContinues()")
       assert.equal(calls[0].choice.place, "codex")
@@ -448,7 +477,7 @@ async function check() {
       await viewport(1440, 900)
       await load(`${base}?mock&app=apex&fins=limit&runout=ask`)
       await until("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].some((row) => row.innerText.includes('Mobile polish'))", "accounts: the Apex's row")
-      await evaluate("[...document.querySelectorAll('.thread-jump-scope [data-flip-key]')].find((row) => row.innerText.includes('Mobile polish')).click(); true")
+      await click(".thread-jump-scope [data-flip-key]", "Mobile polish")
       await until("Boolean(document.querySelector('[data-composer]'))", "accounts: the composer")
       await evaluate("window.apexScene.setRunning(false); true")
       await until("Boolean(document.querySelector('[data-shiver] [data-limit-notice]'))", "accounts: the tree's notice")
@@ -478,13 +507,13 @@ async function check() {
       await until("Boolean(document.querySelector('[data-limit-wait-choice=custom]'))", "accounts: a Fin's Wait choices")
       assert.equal(await evaluate("document.querySelectorAll('[data-limit-wait-choice=hour], [data-limit-wait-choice=morning]').length"), 0, "a reset days off: no time before it is offered")
       await screenOf("accounts-tree-wait-menu")
-      await evaluate("document.querySelector('[data-limit-wait-choice=reset]').click(); true")
+      await click("[data-limit-wait-choice=reset]")
       await until(`window.apexScene.waitChoices().length === ${waitsBefore + 1}`, "accounts: the Fin's wait reaches the host")
       const fin = (await evaluate("window.apexScene.waitChoices()")).at(-1)
       assert.deepEqual([fin.until, fin.choice.waits.length], [{ kind: "reset" }, 1], "one Fin, at the reset")
       await until("document.querySelectorAll('[data-limit-fin]').length === 2", "accounts: a Fin left to wait folds away")
       const before = await evaluate("window.apexScene.shiverContinues().length")
-      await evaluate("document.querySelector('[data-limit-switch-all]').click(); true")
+      await click("[data-limit-switch-all]")
       await until(`window.apexScene.shiverContinues().length === ${before + 1}`, "accounts: Switch all reaches the host")
       const all = (await evaluate("window.apexScene.shiverContinues()")).at(-1)
       assert.equal(all.choice.place, "claude:account-work")
@@ -498,7 +527,7 @@ async function check() {
       await until("Boolean(document.querySelector('[data-limit-line=out]'))", "accounts: the Thread's line")
       await until("document.querySelector('[data-limit-line]')?.innerText.includes('hit its 5-hour limit')", "accounts: the line names its window")
       assert.match(await text("[data-limit-line]"), /^Out until .+ · personal@example\.com hit its 5-hour limit\s*Continue on work\s*Wait$/, "when it's back first, then the account and the window it hit, and the one click")
-      await evaluate("[...document.querySelectorAll('[data-composer-notices] [data-notice-place=front] button')].find(button => button.innerText.trim().endsWith(' more'))?.click(); true")
+      await openMore()
       await shotOf("accounts-thread-out", "[data-limit-line]")
       // In the narrowest composer the desk draws (a 640-wide window with its panes closed leaves it about 440 wide), the
       // time and the click stay whole; the account's words give way. Measured with the longest time the line says, a
@@ -533,7 +562,7 @@ async function check() {
       assert.match(await text("[data-limit-line]"), /^Out · checking again at .+ · personal@example\.com hit its 5-hour limit/, "a reset no one knows is a time Mako looks again, never a promise")
       await shotOf("accounts-thread-checking", "[data-limit-line]")
       // The click, and the transcript's line for it in the same words as the composer's: the window, not "ran out".
-      await evaluate("[...document.querySelectorAll('[data-limit-line] button')].find((each) => each.innerText.trim() === 'Continue on work').click(); true")
+      await click("[data-limit-line] button", /^Continue on work$/)
       await until("Boolean(document.querySelector('[data-event^=\"Continued on\"]'))", "accounts: the move's line in the transcript")
       const moved = await text("[data-event^=\"Continued on\"]")
       assert.match(moved, /Continued on work@example\.com/, `the line says where it went: ${moved}`)
@@ -549,7 +578,7 @@ async function check() {
       await until("Boolean(document.querySelector('[data-account-room]'))", "accounts: the line before sending")
       assert.match(await text("[data-account-room]"), /^Out until .+ · personal@example\.com is out of usage\s*Continue on work$/, "said before a message goes, with the one click")
       await shotOf("accounts-before-send", "[data-account-room]")
-      await evaluate("[...document.querySelectorAll('[data-account-room] button')].find((each) => each.innerText === 'Continue on work').click(); true")
+      await click("[data-account-room] button", /^Continue on work$/)
       await until("window.apexScene.switches().length === 1", "accounts: the Thread moves")
       assert.deepEqual(await evaluate("window.apexScene.switches()"), [{ conversation: key, account: "account-work" }], "this Thread, to work, once")
       await evaluate("window.apexScene.accountRoom(null)")
@@ -592,7 +621,7 @@ async function check() {
       await settle()
       // The composer's meter says the account and its windows.
       if (await evaluate("Boolean(document.querySelector('[data-context-meter]'))")) {
-        await evaluate("document.querySelector('[data-context-meter]').click(); true")
+        await click("[data-context-meter]")
         await until("Boolean(document.querySelector('[data-usage-details]'))", "accounts: the meter's popover")
         await until("Boolean(document.querySelector('[data-account-windows]'))", "accounts: the account's windows in the meter")
         assert.ok((await rows("[data-account-windows] [data-usage-meter]")).length >= 2, "its 5-hour and weekly windows")

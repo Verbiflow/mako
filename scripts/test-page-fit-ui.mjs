@@ -5,18 +5,19 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { navigate } from "./lib/test-window.mjs"
+import { frames, navigate, press } from "./lib/test-window.mjs"
 
 /**
  * A page an agent wrote, drawn inline in a turn, settles at one height and stays there (`page-frame.ts`). Each page
  * of `src/dev/page-fit-fixtures.ts` is drawn in the real transcript, its frame's height read every frame and as the
- * watch ends, and every report it posts kept, for 3 s inline, with the transcript's scrollbars drawn as a Mac set to
- * always show them draws them, and shown whole. A page whose layout follows its viewport (`100vh`, a canvas sized to the window or its
+ * watch ends, and every report it posts kept, for 180 frames inline, with the transcript's scrollbars drawn as a Mac
+ * set to always show them draws them, and shown whole. A page whose layout follows its viewport (`100vh`, a canvas sized to the window or its
  * width, a panel of `calc(100vh - …)`) settles within two reports of its first and never moves again; a page of
  * content is fitted to exactly its content, and one that grows follows it. Each run's frame heights over time are
  * written as `<page>-<mode>.json` into the printed directory.
  *
  *   node scripts/test-page-fit-ui.mjs [--record-only] [--pages a,b]
+ *   MAKO_UI_SMOKE=1 node scripts/test-page-fit-ui.mjs       two pages, inline, as CI's smoke set runs it
  */
 
 if (process.versions.electron) {
@@ -47,8 +48,17 @@ if (process.versions.electron) {
   console.log(`UI evidence: ${root}`)
 }
 
-/** How long a page is watched after its first report: past any loading it does, and long enough to see a loop. */
-const WATCH_MS = 3_000
+/**
+ * How long a page is watched after its first report, in its frames: past any loading it does, and long enough to see a
+ * loop (180 frames, 3 s at 60 Hz). Counted in frames rather than waited out as a time, since a page that loops between
+ * its height and its frame does so frame by frame, and on a slowed machine (`MAKO_UI_CPU_THROTTLE`) 3 s would hold fewer.
+ */
+const WATCH_FRAMES = 180
+/**
+ * `MAKO_UI_SMOKE`: the core of it alone, for CI's smoke set (`ci-suites.mjs --smoke`): one page that fills its viewport
+ * and one of content, each inline with overlay scrollbars, settles at one height.
+ */
+const SMOKE_PAGES = ["scene-vh", "notes"]
 /** The tallest a page draws in the conversation before "Show all" (`PAGE_CAP` in inline-page.tsx). */
 const CAP = 560
 const MIN = 120
@@ -67,15 +77,20 @@ async function check() {
     if (event.level === "error") console.error(`page: ${event.message}`)
   })
   const evaluate = (code) => page.executeJavaScript(code)
-  const pause = (ms) => new Promise((done) => setTimeout(done, ms))
   const until = async (code, label = code) => {
     guard.at(label)
     const deadline = Date.now() + 20_000
     while (!(await evaluate(code).catch(() => false))) {
       if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`)
-      await pause(50)
+      await new Promise((done) => setTimeout(done, 50))
     }
   }
+  /**
+   * The page watched for `WATCH_FRAMES` of its frames, each one's height recorded by the fixture page, or for 6 s where
+   * frames come slower than that: a hidden window on a Linux runner drew about one a second (2026-12-09), where 180
+   * would take three minutes a watch. The frame is read once more as each watch ends (`take`).
+   */
+  const watch = () => Promise.race([frames(page, WATCH_FRAMES), new Promise((done) => setTimeout(done, 6_000))])
   // The page's viewport (the frame inside its hairline) every frame, and each report the page posts, as the fixture page
   // records them from its start (`page-fit-check.tsx`): a page can report before the window's load reaches the check.
   // The frame is read once more as the watch ends, so the height judged is the one it holds then: a hidden window's
@@ -89,21 +104,23 @@ async function check() {
     return frames[0].executeJavaScript(code)
   }
   const { PAGE_FIT_FIXTURES } = await loadFixtures(base)
-  const only = process.env.MAKO_PAGE_FIT_PAGES ? process.env.MAKO_PAGE_FIT_PAGES.split(",") : Object.keys(PAGE_FIT_FIXTURES)
+  const smoke = process.env.MAKO_UI_SMOKE === "1"
+  const only = process.env.MAKO_PAGE_FIT_PAGES ? process.env.MAKO_PAGE_FIT_PAGES.split(",") : smoke ? SMOKE_PAGES : Object.keys(PAGE_FIT_FIXTURES)
   const summary = []
   const failures = []
   for (const name of only) {
     const fixture = PAGE_FIT_FIXTURES[name]
-    for (const scrollbars of ["overlay", "drawn"]) {
+    for (const scrollbars of smoke ? ["overlay"] : ["overlay", "drawn"]) {
       guard.at(`${name} ${scrollbars}`)
       await navigate(page, `${base}/scripts/page-fit-browser.html?page=${name}${scrollbars === "drawn" ? "&scrollbars=drawn" : ""}`)
       await until(`window.__pageFit?.reports.length > 0`, `${name}: the first report`)
-      await pause(WATCH_MS)
+      await watch()
       const inline = await take()
       const runs = [{ mode: `inline-${scrollbars}`, ...inline }]
-      const whole = await evaluate(`(() => { const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Show all"); button?.click(); return Boolean(button) })()`)
+      const whole = !smoke && (await evaluate(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Show all")`))
       if (whole) {
-        await pause(WATCH_MS)
+        await press(page, "button", { text: /^Show all$/ })
+        await watch()
         runs.push({ mode: `whole-${scrollbars}`, ...(await take()) })
       }
       const content = await inside(`Math.ceil(document.documentElement.getBoundingClientRect().height)`)
