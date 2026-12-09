@@ -76,6 +76,8 @@ class NoticeBoard {
  * next one's tone shows as a lip behind it, and hovering or focusing the
  * stack, or its "more" count, opens the rest above it over the transcript, so
  * the composer never grows by more than one line. Escape folds them again.
+ * The count stays put while they're open: a mouse opens them on its way to it,
+ * and a count that went as they opened took the press meant for it.
  * A line too long for the width, or one with more to say, opens its whole
  * text from the line's info button.
  */
@@ -162,7 +164,8 @@ function NoticeStack({ entries }: { entries: readonly Entry[] }) {
       place={place}
       replacing={place === "front" && entry.notice.id !== arrival}
       leaving={leaving.has(entry.notice.id)}
-      more={place === "front" && !expanded ? rest.length : 0}
+      more={place === "front" ? rest.length : 0}
+      expanded={expanded}
       onMore={() => setOpen(true)}
       detailOpen={detailOpen === entry.notice.id}
       onDetail={(value) => setDetailOpen(value ? entry.notice.id : null)}
@@ -234,6 +237,7 @@ function NoticeRow({
   replacing,
   leaving,
   more,
+  expanded,
   onMore,
   detailOpen,
   onDetail,
@@ -246,6 +250,8 @@ function NoticeRow({
   replacing: boolean
   leaving: boolean
   more: number
+  /** The rest are open above: "N more" stays where it was, as the pointer that opened them may be on its way to it. */
+  expanded: boolean
   onMore(): void
   detailOpen: boolean
   onDetail(open: boolean): void
@@ -296,6 +302,8 @@ function NoticeRow({
       {more ? (
         <button
           type="button"
+          aria-expanded={expanded}
+          data-notice-more
           onClick={onMore}
           className="pressable shrink-0 px-1 text-label text-faint hover:text-foreground"
         >
