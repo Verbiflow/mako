@@ -42,14 +42,19 @@ function readBattery(): Promise<Battery | undefined> {
  * What lies behind an empty Thread, as the person chose it (`contracts/appearance.ts`, `BACKGROUNDS`): today's
  * engraving, recoloured, a glow, or a background of its own. Whatever moves in one runs only on the compositor, in
  * 30 steps a second (`motion-steps.ts`), and only while the window is in front, in use, uncovered and on screen, the
- * composer doesn't have focus, nothing is scrolling, motion isn't reduced and the battery isn't low and draining.
+ * composer doesn't have focus, nothing is scrolling or being typed, motion isn't reduced and the battery isn't low and
+ * draining. Behind the whole window (`WindowBackdrop`, a glass sidebar's), it's the same scene under the rail and the
+ * workbench.
  */
 export function OceanScene({
   tone,
   animated,
+  behindWindow = false,
 }: {
   tone?: OceanTone
   animated?: boolean
+  /** Behind the whole window, rail included, rather than an empty Thread. */
+  behindWindow?: boolean
 }) {
   const chosen = useBackground((state) => state.background)
   const background: BackgroundId = tone === "moon" ? "moonlit" : tone === "tide" ? "tide" : tone === "ink" ? "engraving" : chosen
@@ -68,8 +73,17 @@ export function OceanScene({
     let lastInput = performance.now()
     let rest: ReturnType<typeof setTimeout> | undefined
     let scrolled: ReturnType<typeof setTimeout> | undefined
+    // The composer focused, or keys just typed anywhere: the scene holds still under the words.
+    let composing = false
+    const composerFocused = () => document.activeElement?.closest(".composer-input") != null
+    const focus = () => {
+      const next = composerFocused()
+      if (next === composing) return
+      composing = next
+      update()
+    }
     const update = () => {
-      const next = motion && visible && !document.hidden && !media.matches && document.hasFocus() && !resting && !scrolling && !saving && !windowCovered()
+      const next = motion && visible && !document.hidden && !media.matches && document.hasFocus() && !resting && !scrolling && !composing && !saving && !windowCovered()
       element.toggleAttribute("data-water-moving", next)
       if (next && !moving) void import("@/lib/motion-steps").then((steps) => steps.moved(element, true, false))
       moving = next
@@ -120,6 +134,10 @@ export function OceanScene({
     rest = setTimeout(settle, OCEAN_REST_MS)
     for (const name of WAKING_INPUT) window.addEventListener(name, input, { passive: true })
     window.addEventListener("scroll", scroll, { capture: true, passive: true })
+    // A key is typing as much as a scroll is scrolling: the scene rests through it, and moves again once it stops.
+    window.addEventListener("keydown", scroll, { capture: true, passive: true })
+    document.addEventListener("focusin", focus)
+    document.addEventListener("focusout", focus)
     window.addEventListener("focus", update)
     window.addEventListener("blur", update)
     const stopCovered = onWindowCovered(update)
@@ -138,6 +156,9 @@ export function OceanScene({
       stopCovered()
       for (const name of WAKING_INPUT) window.removeEventListener(name, input)
       window.removeEventListener("scroll", scroll, { capture: true })
+      window.removeEventListener("keydown", scroll, { capture: true })
+      document.removeEventListener("focusin", focus)
+      document.removeEventListener("focusout", focus)
       window.removeEventListener("focus", update)
       window.removeEventListener("blur", update)
       intersection.disconnect()
@@ -146,10 +167,16 @@ export function OceanScene({
     }
   }, [motion])
   return (
-    <div ref={scene} className="ocean-scene" data-background={background} aria-hidden="true">
+    <div ref={scene} className="ocean-scene" data-background={background} data-behind-window={behindWindow || undefined} aria-hidden="true">
       <Layers background={background} />
     </div>
   )
+}
+
+/** The background behind the whole window, while the sidebar is glass; an empty Thread draws none of its own then. */
+export function WindowBackdrop() {
+  const behind = useBackground((state) => state.window)
+  return behind ? <OceanScene behindWindow /> : null
 }
 
 function Layers({ background }: { background: BackgroundId }) {

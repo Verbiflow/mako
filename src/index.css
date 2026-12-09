@@ -2717,6 +2717,21 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   filter: grayscale(1);
 }
 
+/*
+ * Behind the whole window (a glass sidebar's, `WindowBackdrop`): under the title bar, the rail and the workbench, in
+ * the window's own isolated stacking context so it sits over the shell's colour and under everything else. The
+ * workbench, all but opaque over it (`GLASS.workbench`), keeps it calm behind the transcript.
+ */
+.ocean-scene[data-behind-window] {
+  /* Stronger than behind an empty Thread alone: the rail's glass and the workbench dim it again (`glassHolds`). */
+  --ocean-opacity: 0.5;
+  z-index: -1;
+  mask-image: linear-gradient(to bottom, transparent, black 40%);
+}
+.light .ocean-scene[data-behind-window] {
+  --ocean-opacity: 0.4;
+}
+
 /* The scene belongs to the whole agent pane and fades out where the
  * composer at rest begins (`--composer-rest`), so the waves never run behind
  * the box's margins or the status line. Its geometry must never depend on how

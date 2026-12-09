@@ -24,6 +24,7 @@ import { actions, store, useSession } from "@/state/session"
 import { applicationStore } from "@/state/application"
 import { followFirstRunAgent } from "@/state/default-agent"
 import { hostConnectionStore } from "@/state/host-connection"
+import { WindowBackdrop } from "@/components/ui/ocean-scene"
 import { bindTheme, prefsStore, setPref, usePrefs } from "@/state/prefs"
 import { PlugZapIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -149,7 +150,8 @@ export function AppShell() {
     <TooltipProvider delayDuration={350}>
       <ShellRunContext value={runShellBlock}>
       <WorkspaceFocusProvider>
-        <div className="relative flex h-svh flex-col overflow-hidden bg-shell text-foreground">
+        <div data-window-shell className="relative isolate flex h-svh flex-col overflow-hidden bg-shell text-foreground">
+          <WindowBackdrop />
           <TitleBar />
           {/* What the window says of itself (the host's link, an update or quit, macOS's file-change service) floats
               under the title bar as the toasts do, narrow enough to leave theirs clear at the top right. It comes with
@@ -169,6 +171,7 @@ export function AppShell() {
               >
                 <div
                   ref={railRef}
+                  data-rail
                   style={{ width: prefsStore.get().railWidth }}
                   className="flex min-h-0 shrink-0 flex-col overflow-hidden"
                 >
