@@ -7,7 +7,7 @@
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-9feb95447bf0d694ababda82f716318b47a5bf49e9749aa3c552105ef6d80f52/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-0510161e45e1c5f7a510494e96067d2203b73d50180d32df2cdbf3bf40080336/store.db",
       "known": [
         {
           "side": "+",
