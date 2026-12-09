@@ -5075,6 +5075,16 @@ renderer's libraries (bundled by Vite), the CSS toolchain and the test tooling
 belong in `devDependencies`. React, `react-dom` and `esbuild` stay runtime
 dependencies because Cursor canvas previews bundle a canvas in the host.
 
+What the desk loads before it draws is `npm run check:desk-start`
+(`scripts/check-desk-start-set.mjs`, in the gate): the start set `index.html`
+reaches and what the first paint waits for, in a production build. Each run
+says both sizes against their baselines in the log and the job's summary, and
+fails on a jump of more than 10% (a view, dialog or library joining the
+start) or on any Office viewer before the first paint. A few KB more is
+read in the summary, not failed on: budgets a few KB above the sets failed 54
+gate runs in three weeks. Lower a baseline with the change that makes the
+start lighter.
+
 What the desk costs once loaded is `npm run audit:desk`
 (`scripts/audit-desk-performance.mjs`): the whole desk on the mock bridge
 (`scripts/desk-performance.html`), built for production, in a hidden Electron
