@@ -16,6 +16,11 @@ one of the org's 50 Macs.
 
 ## What runs where, and why
 
+Since the later 2026-12-08 test plan, twelve suites that failed 83 times and caught nothing are gone, and 28 that
+caught nothing run once a night on main (`NIGHTLY` in `ci-suites.mjs`, `nightly-suites.yml`), not on pull requests or
+after merges. Every one of those still silent on 2027-01-05 is deleted. A UI pull request's Macs went from 18 shards to
+13, and its Linux shards from 14 to 8, each still about 150 s of suites. What follows is the split as it was measured.
+
 `scripts/ci-suites.mjs` names each UI suite's place. On 2026-12-08 every suite a pull request runs on a Mac was run on
 Linux twice: on GitHub's ubuntu-24.04 runner (16 jobs) and on a 32-core EC2 machine (c7a.8xlarge, 8 runners). The two
 agreed on 116 of 120 parts, so a failure there comes from the platform, not from chance.

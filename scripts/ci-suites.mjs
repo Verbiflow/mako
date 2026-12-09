@@ -41,6 +41,7 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  *   session-picker-ui, orch-ui, image-markup-ui), stay on the Mac.
  * - `MAIN`: on main alone, on a Mac. In the four weeks to 2026-12-04 it failed no pull request, or one, while it took
  *   20 s or more; main still runs it after every merge.
+ * - `NIGHTLY` (below): once a night on main's newest commit (`nightly-suites.yml`), on a Mac, and on no push.
  * - `QUARANTINED`: on main alone, failing there more than on pull requests: a flake to fix, named with its record,
  *   never skipped silently. Each is tracked until it's fixed and moved back.
  * Cut on 2026-12-08, with what of each was worth keeping moved to the gate (the pull request says where): twelve
@@ -51,8 +52,8 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * A suite chained of several scripts (`a && b`) is taken apart, its parts sharing its seconds until measured, so one
  * long chain spreads over shards and fails part by part.
  *
- *   node scripts/ci-suites.mjs [--linux] [--pr] <shard> <shards>    what CI runs, shards counted from 1
- *   node scripts/ci-suites.mjs [--linux] [--pr] --plan <shards> [--commands]   each shard's parts and estimated seconds
+ *   node scripts/ci-suites.mjs [--linux] [--pr | --nightly] <shard> <shards>    what CI runs, shards counted from 1
+ *   node scripts/ci-suites.mjs [--linux] [--pr | --nightly] --plan <shards> [--commands]   each shard's parts and estimated seconds
  *   node scripts/ci-suites.mjs [--linux] --learn < logs    CI jobs' logs in, the times file out with each part's median
  *       on that runner (Mac's, or Linux's with --linux), from every "passed|FAILED: <part> in <n> s" line read
  */
@@ -201,6 +202,22 @@ const SUITES = [
   // every run; until that is fixed, at review it would fail every pull request that reaches the UI.
   [46, "test:checkpoints-ui", QUARANTINED],
 ]
+/**
+ * Moved to the nightly run on 2026-12-08: suites that caught no change that broke anything in the audit's three weeks
+ * and aren't worth a Mac on every pull request, or after every merge, but still draw what no other test does. Each runs
+ * where `SUITES` says only once a night. Review on 2027-01-05: delete every suite here that has still caught nothing by
+ * then (a nightly failure that was a real regression, not the test's own timing), and move back to pull requests one
+ * that caught something a pull request should have.
+ */
+const NIGHTLY = new Set([
+  "test:account-threads-ui", "test:agent-load-ui", "test:approval-answer-ui", "test:appshot-ui", "test:automations-ui",
+  "test:cloud-desk-ui", "test:cloud-machine-ui", "test:cloud-start-ui", "test:continue-checkpoint-ui",
+  "test:desk-browser-electron", "test:folder-hold-ui", "test:git-ui", "test:grok-trust-ui", "test:image-markup-ui",
+  "test:internal-review-ui", "test:line-comments-ui", "test:machine-notice-ui", "test:mend-ui", "test:model-picker-ui",
+  "test:page-assets-ui", "test:prompt-suggestions-ui", "test:pulls-ui", "test:recipe-approval-ui",
+  "test:recovery-notice-ui", "test:shell-run-ui", "test:terminal-ui", "test:ui-failure-evidence", "test:window-cover",
+])
+
 /** Past this a suite has hung: the slowest here takes about 4 minutes on a Mac at load 15. */
 const SUITE_MS = 20 * 60_000
 /** So has one that says nothing for this long, which needn't wait out the rest. */
@@ -209,11 +226,15 @@ const QUIET_MS = 5 * 60_000
 const args = process.argv.slice(2)
 const linux = args.includes("--linux")
 const pr = args.includes("--pr")
+const nightly = args.includes("--nightly")
 const [mode] = args.filter((arg) => !arg.startsWith("--") || arg === "--plan" || arg === "--learn")
 const numbers = args.filter((arg) => /^\d+$/.test(arg)).map(Number)
 
-/** What this job runs: on a pull request the Mac's or Linux's share, on main every suite on the Mac. */
-const where = (place) => (pr ? place === (linux ? LINUX : MAC) : !linux)
+/**
+ * What this job runs: on a pull request the Mac's or Linux's share, after a merge every suite but the nightly ones on
+ * the Mac, and at night those alone.
+ */
+const where = ([, suite, place]) => (nightly ? NIGHTLY.has(suite) && !linux : NIGHTLY.has(suite) ? false : pr ? place === (linux ? LINUX : MAC) : !linux)
 const scripts = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts
 
 /** Each part of a chained suite as a Mac measured it (#1792's run), where it isn't its suite's share. */
@@ -297,7 +318,9 @@ if (mode === "--learn") {
   process.exit(0)
 }
 
-const units = SUITES.filter(([, , place]) => where(place)).flatMap(parts).flatMap(split)
+const unknown = [...NIGHTLY].filter((suite) => !SUITES.some(([, name]) => name === suite))
+if (unknown.length) throw new Error(`NIGHTLY names suites SUITES doesn't hold: ${unknown.join(", ")}`)
+const units = SUITES.filter(where).flatMap(parts).flatMap(split)
   .map((unit) => (MEASURED[runner]?.[unit.name] === undefined ? unit : { ...unit, seconds: MEASURED[runner][unit.name] }))
 if (mode === "--plan") {
   shards(units, numbers[0]).forEach(({ seconds, units: picked }, at) => console.log(`shard ${at + 1}: ${seconds} s\n    ${picked.map((unit) => `${unit.seconds} ${unit.name}${args.includes("--commands") ? ` (${unit.command.flat().join(" ")})` : ""}`).join("\n    ")}`))
@@ -305,7 +328,7 @@ if (mode === "--plan") {
 }
 const [shard, count] = numbers
 if (!Number.isInteger(shard) || !Number.isInteger(count) || shard < 1 || shard > count) {
-  console.error("Use: node scripts/ci-suites.mjs [--linux] [--pr] <shard> <shards>, [--linux] [--pr] --plan <shards>, or [--linux] --learn < logs")
+  console.error("Use: node scripts/ci-suites.mjs [--linux] [--pr | --nightly] <shard> <shards>, [--linux] [--pr | --nightly] --plan <shards>, or [--linux] --learn < logs")
   process.exit(2)
 }
 
@@ -327,7 +350,7 @@ for (const unit of shards(units, count)[shard - 1].units) {
 
 const failed = results.filter(({ code }) => code !== 0)
 const lines = [
-  `### suites${linux ? " on Linux" : ""}, shard ${shard} of ${count}: ${failed.length ? `${failed.length} failed` : "passed"}`,
+  `### ${nightly ? "nightly " : ""}suites${linux ? " on Linux" : ""}, shard ${shard} of ${count}: ${failed.length ? `${failed.length} failed` : "passed"}`,
   "",
   "| suite | exit | seconds |",
   "|---|---|---|",
