@@ -138,13 +138,12 @@ function keepTitle(key: string, title: string): void {
 
 export const acp = {
   canSteer(): boolean {
-    return acp.steers() && activeLiveAcp(acpStore.get())?.session.status === "running"
-  },
-
-  /** Whether the active live session's harness takes a message into a running turn, running now or not. */
-  steers(): boolean {
     const live = activeLiveAcp(acpStore.get())
-    return Boolean(live && descriptorFor(threadsStore.get(), live.harness)?.capabilities.steering.state === "implemented")
+    return Boolean(
+      live &&
+      live.session.status === "running" &&
+      descriptorFor(threadsStore.get(), live.harness)?.capabilities.steering.state === "implemented"
+    )
   },
 
   /**

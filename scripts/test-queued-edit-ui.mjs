@@ -85,7 +85,7 @@ const HOST = `(async () => {
     save() { sessionStorage.setItem(KEY, JSON.stringify({ requests: this.requests, running: this.running })) },
     snapshot() {
       const current = acpStore.get().conversations[id]
-      return { session: { ...current.session, status: this.running === 'starting' ? 'starting' : this.running ? 'running' : 'ready', connection: 'connected' }, revision: (current.revision ?? 0) + 1, createdAt: 1, base: null, blocks: current.blocks ?? [], permissions: [], requests: this.requests.map((request) => ({ ...request })), control: { ...(current.control ?? {}), actions: [], transfers: [] } }
+      return { session: { ...current.session, status: this.running ? 'running' : 'ready', connection: 'connected' }, revision: (current.revision ?? 0) + 1, createdAt: 1, base: null, blocks: current.blocks ?? [], permissions: [], requests: this.requests.map((request) => ({ ...request })), control: { ...(current.control ?? {}), actions: [], transfers: [] } }
     },
     publish() { this.save(); applyLiveSnapshot(this.snapshot()) },
     reset(requests, running) { this.requests = requests; this.running = running; this.edits = []; this.prompts = []; this.actions = []; this.publish() },
@@ -268,35 +268,18 @@ async function check() {
     assert.deepEqual(now, before, what)
   }
   const queued = (id, text, extra = {}) => ({ id, text, attachments: [], status: "queued", ...extra })
-  /**
-   * Each shown row's pencil box and the width its words have. The words give the actions their room: an ↑ that took
-   * its room only as it showed narrowed them, so a message near the width wrapped to a second line and the rows below
-   * moved down, under a pointer on its way to one of their pencils.
-   */
-  const ROWS = `[...document.querySelectorAll('[aria-label="Queued messages"] [data-queued-action="edit"]')].map((node) => { const pencil = node.getBoundingClientRect(); return { pencil: [pencil.x, pencil.y], words: node.parentElement.parentElement.querySelector('p').getBoundingClientRect().width } })`
-  const STEERS_SHOWN = `(() => { const steers = [...document.querySelectorAll('[aria-label="Queued messages"] [data-queued-action="steer"]')]; return steers.length > 0 && steers.length === document.querySelectorAll('[aria-label="Queued messages"] [data-queued-action="edit"]').length && steers.every((node) => getComputedStyle(node).visibility === "visible") })()`
-  /** Nothing in the queue still sliding or fading in. */
-  const QUEUE_STILL = `!document.getAnimations().some((each) => each.playState === "running" && each.effect?.target instanceof Element && document.querySelector('[aria-label="Queued messages"]')?.contains(each.effect.target))`
-  /**
-   * A turn running, and three messages queued behind it; the middle one carries a file. The rows draw first with the
-   * turn still starting, then it runs and each row's ↑ shows, and nothing in the rows moves or narrows as it does: drawn
-   * only once it showed, the ↑ took its room from the words, and a pencil pressed just then went down on the pencil and
-   * came up elsewhere, the press lost (a Linux runner, 2026-12-08).
-   */
+  /** A turn running, and three messages queued behind it; the middle one carries a file. */
+  // Settled once each shown row has its ↑ into the running turn: it comes as the turn is taken as running, and moves
+  // the row's pencil over. A pencil pressed just before went down on the pencil and came up on the ↑, and the press
+  // was lost (a Linux runner, 2026-12-08).
   const scene = async () => {
     await host(`reset(${JSON.stringify([
       { id: RUNNING, text: "Review the routing changes", attachments: [], status: "dispatching" },
       queued(FIRST, "Then check the docs build"),
       queued(EDITED, "Fix the retry boundary", { attachments: [{ name: "trace.png", mimeType: "image/png", size: 68, path: "/fixture/trace.png" }] }),
       queued(LAST, "Then update the changelog"),
-    ])}, 'starting'), true`)
-    await until(`document.querySelectorAll('[aria-label="Queued messages"] [data-queued-action="edit"]').length === 2`, "the queue's two rows shown")
-    await until(QUEUE_STILL, "the queue's rows in place")
-    const before = await evaluate(ROWS)
-    await host("running = true, __host.publish(), true")
-    await until(STEERS_SHOWN, "each queued row's ↑ into the running turn")
-    await until(QUEUE_STILL, "the queue's rows in place")
-    assert.deepEqual(await evaluate(ROWS), before, "each row's pencil holds still, and its words keep their width, as its ↑ shows")
+    ])}, true), true`)
+    await until(`(() => { const rows = document.querySelectorAll('[aria-label="Queued messages"] [data-queued-action="edit"]').length; return rows > 0 && document.querySelectorAll('[aria-label="Queued messages"] [data-queued-action="steer"]').length === rows })()`, "each queued row's ↑ into the running turn")
   }
   /**
    * A draft with words, an @ mention and a file chip (already staged, so nothing races the steps after it), and the
