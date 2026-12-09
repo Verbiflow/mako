@@ -448,6 +448,32 @@ export const STEPS = [
   [2, "npm run -s test:memory-kills"],
   // What Settings › Cloud access hands the person to paste into each cloud: trust policy, commands and template.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-cloud-access-setup.ts"],
+  // Settings' rows: each listed setting's link, drawn where it lands, found by the palette and Settings' search; Compact tool calls.
+  [3, "tsx --tsconfig tsconfig.app.json scripts/test-settings-rows.ts"],
+  // Settings › Account › Devices without a window: each device's row, Remove's and Add a machine's words and lines, Wake as it goes, use from elsewhere, trusted devices, browsers and a join's toast.
+  [2, "tsx --tsconfig tsconfig.app.json scripts/test-account-devices-pane.tsx"],
+  // Mako Cloud's turn-on in Settings › Account and the sidebar: each state's words, one need at a time, retries only in Details, Start's machine ahead and first Thread.
+  [1, "esbuild scripts/test-cloud-turn-on-card.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-cloud-turn-on-card.mjs --log-level=warning && node node_modules/.tmp/test-cloud-turn-on-card.mjs"],
+  // Settings › Account's Sync and the rail's line: tiers, backfill, power, Sessions not synced in a person's words, Read again.
+  [1, "esbuild scripts/test-sync-status-lines.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-sync-status-lines.mjs --log-level=warning && node node_modules/.tmp/test-sync-status-lines.mjs"],
+  // Who cloud commits and pull requests are authored as: the words on every form, the App's fallback line, a save read back however it went.
+  [1, "esbuild scripts/test-commit-authorship.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-commit-authorship.mjs --log-level=warning && node node_modules/.tmp/test-commit-authorship.mjs"],
+  // Settings › Fins' cloud spend a day: $20 by default, dollars as typed, what's kept, the preference sent in cents.
+  [1, "esbuild scripts/test-cloud-spend.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-cloud-spend.mjs --log-level=warning && node node_modules/.tmp/test-cloud-spend.mjs"],
+  // Settings › Agents & accounts: one list, a harness installed from its row or the composer's line through to its sign-in, a key refused in place, Antigravity's kinds.
+  [2, "tsx --tsconfig tsconfig.app.json scripts/test-agent-settings.tsx"],
+  // Gateways and local models and Add a connection: kept rows, the dialog's groups and search, a gateway checked and added, test, off, remove.
+  [4, "tsx --tsconfig tsconfig.app.json scripts/test-model-connection-rows.tsx"],
+  // When a plan runs out: Ask me until chosen, a choice kept or put back, the phone's written to the account, the way back offered.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-run-out-choice.tsx"],
+  // Browser use and Computer use: the extension's browsers, a choice that connects nothing, setup, on and off, a Linux desktop's asks.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-browser-settings.tsx"],
+  // A project's page and app in Settings › Projects: Hidden, its base branch, Change with an agent, its palette commands.
+  [2, "esbuild scripts/test-project-settings-page.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-project-settings-page.mjs --log-level=warning && node node_modules/.tmp/test-project-settings-page.mjs"],
+  // A project's environment variables: names and scopes, never a value; Add, Replace's quiet word, Delete asked once, this Mac.
+  [2, "esbuild scripts/test-project-variables-part.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-project-variables-part.mjs --log-level=warning && node node_modules/.tmp/test-project-variables-part.mjs"],
+  // The quit and install sheet: what it says, what each choice asks the host, handing off to the cloud; Build and Retry.
+  [3, "esbuild scripts/test-application-sheet.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-application-sheet.mjs --log-level=warning && node node_modules/.tmp/test-application-sheet.mjs"],
   [1, "tsx scripts/test-pull-request-mentions.ts"],
   [1, "tsx scripts/test-pull-request-search.ts"],
   [1, "tsx scripts/test-issue-search.ts"],

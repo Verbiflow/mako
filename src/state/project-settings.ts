@@ -65,10 +65,19 @@ export function useProjectRoots(): string[] {
 }
 
 /** Every project: those the rail lists, and those the person hid from it, as Settings › Projects groups them. */
-export function useProjectGroups(): { active: string[]; hidden: string[] } {
+export interface ProjectGroups {
+  active: string[]
+  hidden: string[]
+}
+
+export function projectGroups(roots: readonly string[], hidden: readonly string[]): ProjectGroups {
+  return { active: roots.filter((root) => !hidden.includes(root)), hidden: [...hidden] }
+}
+
+export function useProjectGroups(): ProjectGroups {
   const roots = useProjectRoots()
   const hidden = usePrefs((prefs) => prefs.hiddenProjects)
-  return useMemo(() => ({ active: roots.filter((root) => !hidden.includes(root)), hidden }), [roots, hidden])
+  return useMemo(() => projectGroups(roots, hidden), [roots, hidden])
 }
 
 export function readProjectSettings(folder: string): Promise<ProjectSettingsView | null> {

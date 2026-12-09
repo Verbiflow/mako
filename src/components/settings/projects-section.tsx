@@ -141,14 +141,18 @@ function ProjectRow({ root, setup, hidden = false, onOpen }: { root: string; set
 /* ------------------------------------------------------------------ */
 
 function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
-  const hidden = usePrefs((prefs) => prefs.hiddenProjects.includes(root))
   const [settings, setSettings] = useState<ProjectSettingsView | null>(null)
   useEffect(() => {
     let live = true
     void readProjectSettings(root).then((next) => live && setSettings(next), () => live && setSettings(null))
     return () => { live = false }
   }, [root])
+  return <ProjectPageView root={root} settings={settings} onBack={onBack} onSaved={setSettings} />
+}
 
+/** One project's page as read: `settings` null until the host answers, or on a Mako that keeps none. */
+export function ProjectPageView({ root, settings, onBack, onSaved }: { root: string; settings: ProjectSettingsView | null; onBack: () => void; onSaved: (next: ProjectSettingsView) => void }) {
+  const hidden = usePrefs((prefs) => prefs.hiddenProjects.includes(root))
   return (
     <div className="flex flex-col gap-8" data-project-page={folderName(root)}>
       <div>
@@ -191,7 +195,7 @@ function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
       </Part>
 
       <IconPart root={root} />
-      <StartsFrom root={root} settings={settings} onSaved={setSettings} />
+      <StartsFrom root={root} settings={settings} onSaved={onSaved} />
       <AppPart root={root} />
       <EnvironmentSection root={root} />
       <section id={PROJECT_SETUP_PART} className="flex scroll-mt-9 flex-col gap-3" data-project-part="Setup">

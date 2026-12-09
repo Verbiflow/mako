@@ -62,7 +62,7 @@ export function AccountSection() {
   )
 }
 
-function SignedOutView({ state, cloud }: { state: Exclude<CloudAccountState, SignedIn>; cloud: string | null }) {
+export function SignedOutView({ state, cloud }: { state: Exclude<CloudAccountState, SignedIn>; cloud: string | null }) {
   const busy = useCloudAccount((store) => store.busy)
   const failure = useCloudAccount((store) => store.failure)
   const waiting = state.status === "signing-in"
@@ -564,7 +564,7 @@ function hoursLeft(expiresAt: string | null): number {
  * the account with a click, so each is listed with what makes a stranger's stand out: which browser, where it signed
  * in and how, and where it was last used. Signing one out takes effect at once, and at the sign-in provider too.
  */
-function Browsers({ connection, account }: { connection: SignedIn["connection"]; account: string }) {
+export function Browsers({ connection, account }: { connection: SignedIn["connection"]; account: string }) {
   const browsers = useCloudAccount((store) => store.browsers)
   const failure = useCloudAccount((store) => store.failure)
   const busy = useCloudAccount((store) => store.busy)
@@ -632,7 +632,7 @@ function Browsers({ connection, account }: { connection: SignedIn["connection"];
 }
 
 /** `confirming`: this browser's sign-out is being confirmed in its row, or every browser's above the list. */
-function BrowserRow({ session, confirming, onConfirm }: { session: CloudBrowserSession; confirming: "this" | "all" | undefined; onConfirm: (confirming: boolean) => void }) {
+export function BrowserRow({ session, confirming, onConfirm }: { session: CloudBrowserSession; confirming: "this" | "all" | undefined; onConfirm: (confirming: boolean) => void }) {
   const busy = useCloudAccount((store) => store.busy)
   const ending = busy === `end-browser:${session.id}`
   const name = session.browser ? `${session.browser}${session.os ? ` on ${session.os}` : ""}` : session.os ? `A browser on ${session.os}` : "A browser"

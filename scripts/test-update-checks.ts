@@ -25,7 +25,7 @@ const steps = (name: string): string[] => scripts[name]!.split(" && ").flatMap((
 const inCi = new Set(UPDATE_CHECKS.checks.flatMap(steps))
 assert.ok(steps(UPDATE_CHECKS.machine).length >= 4)
 for (const step of steps(UPDATE_CHECKS.machine)) assert.ok(inCi.has(step), `a machine check CI doesn't run: ${step}`)
-assert.doesNotMatch(scripts[UPDATE_CHECKS.machine]!, /test:update-source|test-application-ui|test:update-performance/, "what takes minutes and depends on no Mac stays CI's")
+assert.doesNotMatch(scripts[UPDATE_CHECKS.machine]!, /test:update-source|test-application-sheet|test:update-performance/, "what takes minutes and depends on no Mac stays CI's")
 
 // What CI vouches for: this commit on the default branch as GitHub says it is, its push, the newest run whole, and the job that runs these checks.
 const commit = "c".repeat(40)

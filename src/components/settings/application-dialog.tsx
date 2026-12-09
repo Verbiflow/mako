@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type RefObject } from "react"
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -15,7 +15,7 @@ import { MakoTile } from "@/components/ui/mako-mark"
 import { application, useApplication } from "@/state/application"
 import { useCloudMoves } from "@/state/cloud-moves"
 import { useHandOff } from "@/state/handoff"
-import type { LifecycleWork } from "@mako/host/contracts/app-lifecycle"
+import type { LifecycleState, LifecycleWork } from "@mako/host/contracts/app-lifecycle"
 import { finsWord } from "@mako/host/contracts/agents"
 import type { HandOffCandidate, HandOffResult, ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import { localWords } from "@mako/protocol/computer-words"
@@ -86,47 +86,18 @@ const statusLabels = {
   finishing: "Finishing up",
 } satisfies Record<LifecycleWork["status"], string>
 
+/** The sheet takes no choice while a choice is under way, or while the host is stopping or applying one. */
+function isLocked(busy: boolean, error: string | null, lifecycle: LifecycleState | null): boolean {
+  return busy || (!error && (lifecycle?.operation.kind === "applying" || lifecycle?.operation.kind === "stopping"))
+}
+
 export function ApplicationDialog() {
   const action = useApplication((state) => state.dialog)
   const lifecycle = useApplication((state) => state.lifecycle)
   const busy = useApplication((state) => state.busy)
   const error = useApplication((state) => state.error)
   const safeAction = useRef<HTMLButtonElement>(null)
-  const candidates = useHandOff((state) => state.candidates)
-  const running = useHandOff((state) => state.running)
-  const moving = useCloudMoves((state) => state.moving)
-  const [remember, setRemember] = useState(false)
-  const quitting = action === "quit"
-  const installing = action === "install"
-  const work = lifecycle?.work ?? []
-  const rows = byApex(work)
-  const byConversation = new Map((candidates ?? []).map((candidate) => [candidate.conversationId, candidate]))
-  const results = new Map((running?.results ?? []).map((result) => [result.conversationId, result]))
-  // The cloud is on and at least one Thread at work can go: the sheet offers to hand them over.
-  const canHandOff = quitting && (candidates ?? []).some((candidate) => !candidate.refusal)
-  const handingOff = quitting && running !== null && !running.results
-  const stayed = [...results.values()].filter((result) => result.outcome.kind !== "moved" && result.outcome.kind !== "released")
-  const locked =
-    busy ||
-    (!error &&
-      (lifecycle?.operation.kind === "applying" ||
-        lifecycle?.operation.kind === "stopping"))
-  const title = quitting
-    ? "Quit Mako?"
-    : installing
-      ? "Install your update?"
-      : "Restart Mako?"
-  const primary = quitting
-    ? "Quit and keep agents running"
-    : installing
-      ? "Install when agents finish"
-      : "Restart when agents finish"
-  const destructive = quitting
-    ? "Stop agents and quit"
-    : installing
-      ? "Stop agents and install"
-      : "Stop agents and restart"
-
+  const locked = isLocked(busy, error, lifecycle)
   useEffect(() => {
     if (
       action &&
@@ -136,7 +107,6 @@ export function ApplicationDialog() {
     )
       safeAction.current?.focus()
   }, [action, locked])
-
   return (
     <Dialog
       open={action !== null}
@@ -158,6 +128,54 @@ export function ApplicationDialog() {
           if (locked) event.preventDefault()
         }}
       >
+        <ApplicationSheet safeAction={safeAction} />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/**
+ * What the quit, install and restart sheet says and offers, inside its dialog: the work across every window (an
+ * Apex's Fins as one row), each Thread's way to the cloud, and the choices, the safe one first (`safeAction`).
+ */
+export function ApplicationSheet({ safeAction }: { safeAction?: RefObject<HTMLButtonElement | null> }) {
+  const action = useApplication((state) => state.dialog)
+  const lifecycle = useApplication((state) => state.lifecycle)
+  const busy = useApplication((state) => state.busy)
+  const error = useApplication((state) => state.error)
+  const candidates = useHandOff((state) => state.candidates)
+  const running = useHandOff((state) => state.running)
+  const moving = useCloudMoves((state) => state.moving)
+  const [remember, setRemember] = useState(false)
+  const quitting = action === "quit"
+  const installing = action === "install"
+  const work = lifecycle?.work ?? []
+  const rows = byApex(work)
+  const byConversation = new Map((candidates ?? []).map((candidate) => [candidate.conversationId, candidate]))
+  const results = new Map((running?.results ?? []).map((result) => [result.conversationId, result]))
+  // The cloud is on and at least one Thread at work can go: the sheet offers to hand them over.
+  const canHandOff = quitting && (candidates ?? []).some((candidate) => !candidate.refusal)
+  const handingOff = quitting && running !== null && !running.results
+  const stayed = [...results.values()].filter((result) => result.outcome.kind !== "moved" && result.outcome.kind !== "released")
+  const locked = isLocked(busy, error, lifecycle)
+  const title = quitting
+    ? "Quit Mako?"
+    : installing
+      ? "Install your update?"
+      : "Restart Mako?"
+  const primary = quitting
+    ? "Quit and keep agents running"
+    : installing
+      ? "Install when agents finish"
+      : "Restart when agents finish"
+  const destructive = quitting
+    ? "Stop agents and quit"
+    : installing
+      ? "Stop agents and install"
+      : "Stop agents and restart"
+
+  return (
+      <>
         <div className="flex items-start justify-between px-6 pt-6">
           <MakoTile className="size-11" />
           <IconAction
@@ -335,7 +353,6 @@ export function ApplicationDialog() {
             </p>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+      </>
   )
 }

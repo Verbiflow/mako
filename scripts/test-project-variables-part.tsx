@@ -1,0 +1,135 @@
+/**
+ * A project's environment variables in Settings › Projects (`VariablesPart`, `state/project-variables.ts`), in Node
+ * against a stand-in host: the table lists each by name, scope and when it was written, the person's own that the
+ * project's overrides marked, never a value; Add writes a name as a shell names it; a write sends its value once and
+ * nothing keeps it, and the quiet word says when the running Threads have it; Delete asks once, saying who loses it,
+ * then the row goes; the project can be turned on for this Mac; none yet, and signed out, each say what to do.
+ */
+import assert from "node:assert/strict"
+import { renderToStaticMarkup } from "react-dom/server"
+import type { ProjectVariableRemove, ProjectVariableRow, ProjectVariablesView, ProjectVariableWrite } from "@mako/host/contracts/project-variables"
+import { localWords } from "@mako/protocol/computer-words"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { VariablesPart } from "@/components/settings/project-variables"
+import {
+  deleteQuestion,
+  projectVariablesStore,
+  readProjectVariables,
+  removeProjectVariable,
+  setProjectVariablesHere,
+  typedVariableName,
+  writeProjectVariable,
+} from "@/state/project-variables"
+import { parseMarkup, query, queryAll, textOf } from "./lib/static-markup"
+
+const ROOT = "/Users/you/mako"
+const NOW = Date.now()
+const mac = { kind: "device" as const, name: "MacBook Pro" }
+const ago = (minutes: number) => NOW - minutes * 60_000
+const ROWS: ProjectVariableRow[] = [
+  { name: "DATABASE_URL", scope: "project", updatedAt: ago(60 * 50), updatedBy: mac, reach: { threads: 2, current: 2 } },
+  { name: "STRIPE_SECRET_KEY", scope: "project", updatedAt: ago(12), updatedBy: { kind: "web" } },
+  { name: "OPENAI_API_KEY", scope: "personal", updatedAt: ago(60 * 24 * 9), updatedBy: mac },
+  { name: "STRIPE_SECRET_KEY", scope: "personal", updatedAt: ago(60 * 24 * 30), updatedBy: mac, overridden: "project" },
+  { name: "FEATURE_FLAGS", scope: "thread", thread: "mock-thread", updatedAt: ago(3), updatedBy: mac, reach: { threads: 1, current: 1 } },
+]
+
+/** The host as Settings calls it: answers at once, keeps names and never a value, and records what each call sent. */
+let held: ProjectVariablesView
+const sent: Array<{ call: string; args: unknown[] }> = []
+const same = (row: ProjectVariableRow, given: { name: string; scope: string; thread?: string }) => row.name === given.name && row.scope === given.scope && row.thread === given.thread
+const bridge = {
+  projectVariables: async (folder: string) => {
+    sent.push({ call: "projectVariables", args: [folder] })
+    return held
+  },
+  projectVariablesWrite: async (folder: string, write: ProjectVariableWrite) => {
+    sent.push({ call: "projectVariablesWrite", args: [folder, write] })
+    const before = held.variables.find((row) => same(row, write))
+    const row: ProjectVariableRow = { name: write.name, scope: write.scope, updatedAt: Date.now(), updatedBy: mac, ...(write.thread && { thread: write.thread }), ...(before?.reach && { reach: before.reach }) }
+    held = { ...held, variables: [...held.variables.filter((each) => !same(each, write)), row].sort((left, right) => left.name.localeCompare(right.name)) }
+    return held
+  },
+  projectVariablesRemove: async (folder: string, remove: ProjectVariableRemove) => {
+    sent.push({ call: "projectVariablesRemove", args: [folder, remove] })
+    held = { ...held, variables: held.variables.filter((row) => !same(row, remove)) }
+    return held
+  },
+  projectVariablesHere: async (folder: string, on: boolean) => {
+    sent.push({ call: "projectVariablesHere", args: [folder, on] })
+    held = { ...held, here: on }
+    return held
+  },
+}
+Object.assign(globalThis, { window: Object.assign(new EventTarget(), { mako: bridge }) })
+
+const part = () => {
+  const root = parseMarkup(renderToStaticMarkup(<TooltipProvider><VariablesPart root={ROOT} /></TooltipProvider>))
+  return { root, text: textOf(root).replace(/\s+/g, " ") }
+}
+const reset = (view: Partial<ProjectVariablesView>) => {
+  held = { project: ROOT, repository: "https://github.com/acme/mako", state: "ready", variables: ROWS, here: false, ...view }
+  projectVariablesStore.set({ byFolder: {}, busy: {}, failed: {}, said: {} })
+  sent.length = 0
+}
+
+// 1. The table: names, scopes and when, the person's own that the project's overrides faded, no value anywhere.
+reset({})
+await readProjectVariables(ROOT)
+{
+  const { root, text } = part()
+  for (const expected of ["DATABASE_URL", "STRIPE_SECRET_KEY", "OPENAI_API_KEY", "FEATURE_FLAGS", "Project", "Personal", "Thread", "The project’s wins here", "on the web", "on MacBook Pro", localWords("Use on this Mac"), "Replace", "Delete", "Add"])
+    assert.ok(text.includes(expected), `the part says ${expected}: ${text}`)
+  assert.deepEqual(queryAll(root, "[data-variable]").map((row) => `${row.attrs["data-variable"]}:${row.attrs["data-variable-scope"]}`), ["DATABASE_URL:project", "STRIPE_SECRET_KEY:project", "OPENAI_API_KEY:personal", "STRIPE_SECRET_KEY:personal", "FEATURE_FLAGS:thread"], "each by name and scope, in the account's order")
+  assert.match(queryAll(root, `[data-variable="STRIPE_SECRET_KEY"]`)[1]?.attrs.class ?? "", /opacity-60/, "the person's own the project's overrides is faded")
+  assert.match(text, /STRIPE_SECRET_KEYProject12 min ago · on the web/, "when it was written, and where")
+  assert.equal(query(root, `[role="switch"]`)?.attrs["aria-checked"], "false", "not on for this Mac yet")
+}
+
+// 2. Add: a name as a shell names it, written once with its value, which nothing keeps.
+assert.equal(typedVariableName("sentry dsn"), "SENTRY_DSN", "a name is written as a shell names it")
+assert.equal(typedVariableName("api-key.v2"), "API_KEY_V2")
+assert.equal(await writeProjectVariable(ROOT, { name: "SENTRY_DSN", scope: "project", value: "https-sentry-secret-91f0" }), true)
+assert.deepEqual(sent.find((entry) => entry.call === "projectVariablesWrite")?.args, [ROOT, { name: "SENTRY_DSN", scope: "project", value: "https-sentry-secret-91f0" }], "the value goes up once, in the write")
+assert.ok(query(part().root, `[data-variable="SENTRY_DSN"]`), "saved, it's a row")
+assert.ok(!JSON.stringify(projectVariablesStore.get()).includes("https-sentry-secret-91f0"), "nothing keeps the value")
+assert.ok(!renderToStaticMarkup(<TooltipProvider><VariablesPart root={ROOT} /></TooltipProvider>).includes("https-sentry-secret-91f0"), "no value is anywhere on the page")
+assert.equal(projectVariablesStore.get().said[ROOT]?.words, "Saved. Each Thread gets it as it starts.", "a variable no running Thread holds yet: each gets it as it starts")
+
+// 3. Replace: a new value, never the old; the quiet word says when the running Threads have it.
+assert.equal(await writeProjectVariable(ROOT, { name: "DATABASE_URL", scope: "project", value: "postgres-replaced-secret-1c2d" }), true)
+assert.match(projectVariablesStore.get().said[ROOT]?.words ?? "", /^In both running Threads within \d+ s\.$/, "the quiet word says the running Threads have it")
+assert.ok(part().text.includes("running Threads within"), "and the part shows it")
+assert.ok(!JSON.stringify(projectVariablesStore.get()).includes("postgres-replaced-secret-1c2d"))
+assert.ok(!part().text.includes("postgres-replaced-secret-1c2d"))
+
+// 4. Delete asks once, saying who loses it, then the row goes.
+assert.equal(deleteQuestion({ name: "OPENAI_API_KEY", scope: "personal" }), "Delete OPENAI_API_KEY? Every Thread of yours lose it from the next command.")
+assert.equal(deleteQuestion({ name: "DATABASE_URL", scope: "project" }), "Delete DATABASE_URL? This project’s Threads lose it from the next command.")
+assert.equal(deleteQuestion({ name: "FEATURE_FLAGS", scope: "thread" }), "Delete FEATURE_FLAGS? Its Thread loses it from the next command.")
+assert.equal(await removeProjectVariable(ROOT, { name: "OPENAI_API_KEY", scope: "personal" }), true)
+assert.deepEqual(sent.at(-1), { call: "projectVariablesRemove", args: [ROOT, { name: "OPENAI_API_KEY", scope: "personal" }] })
+assert.equal(query(part().root, `[data-variable="OPENAI_API_KEY"]`), undefined, "the row gone")
+assert.equal(projectVariablesStore.get().said[ROOT]?.words, "OPENAI_API_KEY deleted. Threads lose it from their next command.")
+
+// 5. This Mac turned on.
+await setProjectVariablesHere(ROOT, true)
+assert.deepEqual(sent.at(-1), { call: "projectVariablesHere", args: [ROOT, true] })
+assert.equal(query(part().root, `[role="switch"]`)?.attrs["aria-checked"], "true", "on for this Mac")
+
+// 6. None yet, and signed out: what to do, never a dead end.
+reset({ variables: [] })
+await readProjectVariables(ROOT)
+{
+  const { text } = part()
+  assert.ok(text.includes("None yet. Add an API key or a setting, and every Thread of mako gets it in its environment"), text)
+  assert.ok(text.includes("Add"), text)
+}
+reset({ state: "signed-out", variables: [] })
+await readProjectVariables(ROOT)
+assert.ok(part().text.includes("Sign in"), "signed out, it offers the sign-in")
+reset({ state: "no-cloud", variables: [] })
+await readProjectVariables(ROOT)
+assert.equal(renderToStaticMarkup(<TooltipProvider><VariablesPart root={ROOT} /></TooltipProvider>), "", "without the cloud the part stays away")
+
+console.log("PASS: a project's variables list names, scopes and times and never a value; Add, Replace with its quiet word, Delete asked once, on for this Mac, none yet and signed out")

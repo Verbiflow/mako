@@ -47,46 +47,91 @@ export type GitHubAuthorshipPhase =
 /** Whether there's a choice to show: while it's read, or read. */
 export const authorshipChoosable = (phase: GitHubAuthorshipPhase) => phase.kind === "ready" || phase.kind === "loading"
 
+/** The line under "Commits and pull requests": who they name once read, else why there's no choice; undefined while read. */
+export function authorshipLine(phase: GitHubAuthorshipPhase, hasToken: boolean | undefined): string | undefined {
+  if (phase.kind === "ready") return authorshipWords(phase.authorship.as, hasToken)
+  if (phase.kind === "unavailable") return AUTHORSHIP_UNAVAILABLE
+  if (phase.kind === "failed") return AUTHORSHIP_UNREAD
+  return undefined
+}
+
+/** Whether `FALLBACK_WORDS` and its Add token show: As you, no token saved, and its form not already open. */
+export function fallbackOffered(phase: GitHubAuthorshipPhase, hasToken: boolean | undefined, asking: boolean): boolean {
+  return phase.kind === "ready" && phase.authorship.as === "you" && hasToken === false && !asking
+}
+
+/** What "Open pull requests as me" says under it on the desktop's and a laptop browser's Settings. */
+export function pullRequestsAsMeWords(as: CommitAuthor | undefined, hasToken: boolean): string {
+  if (as === "mako") return hasToken ? TOKEN_KEPT_WORDS : "Used once commits and pull requests are as you."
+  return hasToken ? "Cloud Threads push, open and merge with your GitHub token, so GitHub shows you as the author." : "Use your own GitHub token, so GitHub shows you as the author instead of the app."
+}
+
+/** The same row's detail on a phone's Settings. */
+export function touchPullRequestsWords(as: CommitAuthor | undefined, hasToken: boolean): string {
+  if (!hasToken) return "From cloud Threads"
+  return as === "mako" ? TOKEN_KEPT_WORDS : "GitHub shows you as the author"
+}
+
+/** One step of a choice: the phase it shows, and what it says of the save. */
+export type AuthorshipStep = { phase: GitHubAuthorshipPhase; error?: string }
+
 /**
- * The setting as the account has it, and choosing it. A choice shows at once. A save with no answer may still have
- * landed, so it's read back rather than undone: `error` says it's unconfirmed, and if the read fails too nothing is said
- * of who commits name.
+ * Choosing `as` over `current`, each step as it's shown: the choice at once, then what the save answers. A save with no
+ * answer may still have landed, so it's read back rather than undone, saying it's unconfirmed; if the read fails too,
+ * nothing is said of who commits name, and no unconfirmed word either.
+ */
+export async function chooseAuthorship(authorships: GitHubAuthorships, current: GitHubAuthorship, as: CommitAuthor, step: (next: AuthorshipStep) => void): Promise<void> {
+  if (current.as === as) return
+  step({ phase: { kind: "ready", authorship: { ...current, as } } })
+  try {
+    step({ phase: { kind: "ready", authorship: await authorships.save(as) } })
+  } catch {
+    step({ phase: { kind: "loading" }, error: AUTHORSHIP_UNCONFIRMED })
+    try {
+      const now = await authorships.read()
+      step({ phase: now ? { kind: "ready", authorship: now } : { kind: "unavailable" }, error: AUTHORSHIP_UNCONFIRMED })
+    } catch {
+      step({ phase: { kind: "failed" } })
+    }
+  }
+}
+
+/** What a read of the setting shows: null from a cloud that doesn't keep it yet, any failure as unread. */
+export function readAuthorship(authorships: GitHubAuthorships): Promise<GitHubAuthorshipPhase> {
+  return authorships.read().then((authorship): GitHubAuthorshipPhase => (authorship ? { kind: "ready", authorship } : { kind: "unavailable" }), (): GitHubAuthorshipPhase => ({ kind: "failed" }))
+}
+
+/**
+ * The setting as the account has it, and choosing it (`chooseAuthorship`): a choice shows at once, and a save with no
+ * answer is read back rather than undone.
  */
 export function useGitHubAuthorship(authorships: GitHubAuthorships) {
   const [phase, setPhase] = useState<GitHubAuthorshipPhase>({ kind: "loading" })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
-  const settle = useCallback((reading: Promise<GitHubAuthorship | null>, live: () => boolean = () => true) => {
-    void reading.then((authorship) => live() && setPhase(authorship ? { kind: "ready", authorship } : { kind: "unavailable" }), () => live() && setPhase({ kind: "failed" }))
-  }, [])
+  const settle = useCallback((live: () => boolean = () => true) => {
+    void readAuthorship(authorships).then((next) => live() && setPhase(next))
+  }, [authorships])
   useEffect(() => {
     let live = true
-    settle(authorships.read(), () => live)
+    settle(() => live)
     return () => {
       live = false
     }
-  }, [authorships, settle])
+  }, [settle])
   const read = useCallback(() => {
     setPhase({ kind: "loading" })
-    settle(authorships.read())
-  }, [authorships, settle])
+    settle()
+  }, [settle])
   const choose = useCallback(async (as: CommitAuthor): Promise<void> => {
     if (phase.kind !== "ready" || phase.authorship.as === as) return
-    setPhase({ kind: "ready", authorship: { ...phase.authorship, as } })
     setSaving(true)
     setError(undefined)
     try {
-      setPhase({ kind: "ready", authorship: await authorships.save(as) })
-    } catch {
-      setPhase({ kind: "loading" })
-      setError(AUTHORSHIP_UNCONFIRMED)
-      try {
-        const now = await authorships.read()
-        setPhase(now ? { kind: "ready", authorship: now } : { kind: "unavailable" })
-      } catch {
-        setPhase({ kind: "failed" })
-        setError(undefined)
-      }
+      await chooseAuthorship(authorships, phase.authorship, as, (next) => {
+        setPhase(next.phase)
+        setError(next.error)
+      })
     } finally {
       setSaving(false)
     }

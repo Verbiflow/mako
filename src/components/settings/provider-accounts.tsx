@@ -10,6 +10,7 @@ import {
   type ProviderAccount,
 } from "@/state/accounts"
 import type { AccountKindInfo } from "@/lib/types"
+import { kindFieldLabel, kindMissing, kindStartValues } from "@/lib/account-kind-form"
 import { FIELD, Action, ListCard } from "@/components/ui/kit"
 import { Collapse } from "@/components/ui/collapse"
 import { Shimmer } from "@/components/ui/shimmer"
@@ -204,7 +205,7 @@ function AccountActions({ account, renewable }: { account: ProviderAccount; rene
  * closes once the account is added.
  */
 function KindSignIn({ harness, kind }: { harness: string; kind: AccountKindInfo }) {
-  const initial = () => Object.fromEntries(kind.fields.map((field) => [field.id, field.value ?? ""]))
+  const initial = () => kindStartValues(kind)
   const [open, setOpen] = useState(false)
   const [values, setValues] = useState<Record<string, string>>(initial)
   const running = useAccounts((state) =>
@@ -224,14 +225,14 @@ function KindSignIn({ harness, kind }: { harness: string; kind: AccountKindInfo 
     return <Action size="xs" className="-ml-1.5 self-start font-normal" disabled={running === "starting" || running === "waiting"} onClick={start}>{kind.action}</Action>
   if (!open) return <Action size="xs" className="-ml-1.5 self-start font-normal" onClick={() => setOpen(true)}>{kind.action}</Action>
   const busy = running === "starting" || running === "waiting"
-  const missing = kind.fields.some((field) => !field.optional && !values[field.id]?.trim())
+  const missing = kindMissing(kind, values)
   return <form className="flex flex-col gap-2" aria-label={kind.label} onSubmit={(event) => {
     event.preventDefault()
     if (!busy && !missing) start()
   }}>
     {kind.fields.map((field, index) => (
       <label key={field.id} className="flex flex-col gap-1 text-label">
-        {field.optional ? `${field.label} (optional)` : field.label}
+        {kindFieldLabel(field)}
         <input autoComplete="off" spellCheck={false} className={FIELD} value={values[field.id] ?? ""} placeholder={field.placeholder}
           onChange={(event) => setValues({ ...values, [field.id]: event.target.value })} disabled={busy} autoFocus={index === 0} />
         {field.hint && <span className="text-faint">{field.hint}</span>}

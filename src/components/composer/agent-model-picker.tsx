@@ -71,8 +71,8 @@ import { formatTokens } from "@/lib/format"
 import { accountQuota, modelPrice, modelQuota, quotaLow, quotaWords, type ModelQuota } from "@/lib/model-readings"
 import { rankModels } from "./model-rank"
 import { cn } from "@/lib/utils"
-import { missingHarness } from "@/lib/harness-install"
-import { installHarness } from "@/state/harness-install"
+import { missingHarness, pickerInstallWord } from "@/lib/harness-install"
+import { installPicked } from "@/state/harness-install"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { toast } from "sonner"
 import type { AccountUsage, HarnessModel, HarnessProfile } from "@/lib/types"
@@ -411,12 +411,8 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
     // said once it's known.
     const install = async () => {
       const label = harnessLabel(harness)
-      setComposerHarness(harness)
-      if (composer.target.kind === "new") {
-        await installHarness(harness)
-        return
-      }
-      const next = await installHarness(harness)
+      const next = await installPicked(harness)
+      if (composer.target.kind === "new") return
       if (next.result?.outcome === "installed") toast.success(`${label} is installed`)
       else
         toast.error(`${label} wasn't installed`, {
@@ -435,7 +431,7 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
         <HarnessIcon harness={harness} className="size-3.5" tinted={false} />
         <span className="flex-1 truncate text-foreground/70">{harnessLabel(harness)}</span>
         <span className={cn("text-label", missing.failure && !missing.installing ? "text-caution" : "text-faint")}>
-          {missing.installing ? <Shimmer text="Installing…" /> : missing.failure ? "Retry install" : "Install"}
+          {missing.installing ? <Shimmer text={pickerInstallWord(missing)} /> : pickerInstallWord(missing)}
         </span>
       </MenuItem>
     )

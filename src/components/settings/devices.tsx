@@ -20,7 +20,6 @@ import {
   healthWords,
   HOST_COMMAND,
   JOIN_CODE_MINUTES,
-  JOIN_WAIT_MS,
   joinCommand,
   MACHINE_GUIDE_URL,
   MACHINE_IMAGE,
@@ -31,7 +30,7 @@ import {
   type DeviceRuns,
   type JoinedDevice,
 } from "@mako/host/contracts/account-devices"
-import { finsWord } from "@mako/host/contracts/agents"
+import { devicesNote, joinedLine, joinedWhileAdding, joinWaitLapsed, orderDevices, placeWords, removalWords, runsWords, type MachineAdding } from "@/lib/device-words"
 import { Action, Chip, Eyebrow, IconAction, ListCard, ListCardRow, Segmented, Toggle } from "@/components/ui/kit"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Spinner } from "@/components/ui/spinner"
@@ -144,11 +143,9 @@ export function Devices(props: DevicesProps) {
    * Add a machine, open: the join heard last before it opened and the devices there then (one heard after is what it
    * waits for), and when the wait began, by this window's clock: when it opened, or when a line was last copied.
    */
-  const [adding, setAdding] = useState<{ before: number | undefined; known: ReadonlySet<string>; since: number }>()
+  const [adding, setAdding] = useState<MachineAdding>()
   const now = useMinuteClock()
-  const ordered = [...(devices ?? [])].sort((left, right) =>
-    left.id === current ? -1 : right.id === current ? 1 : (right.lastSeenAt ?? "").localeCompare(left.lastSeenAt ?? "")
-  )
+  const ordered = orderDevices(devices ?? [], current)
   const add = () => {
     setAdding({ before: props.joined?.at, known: new Set(ordered.map((device) => device.id)), since: now })
     props.onAdding?.(true)
@@ -183,7 +180,7 @@ export function Devices(props: DevicesProps) {
       onRemove={() => void props.onRemove(device.id).then((removed) => removed && setConfirming(undefined))}
     />
   ))
-  const joined = adding && props.joined && props.joined.at !== adding.before && !adding.known.has(props.joined.id) && props.joined.enrolledBy === "device-code" ? props.joined : undefined
+  const joined = joinedWhileAdding(adding, props.joined)
   // A removal pressed in the sheet fails in the sheet, where it was pressed, and not behind it as well.
   const failedInSheet = joined !== undefined && failure?.device === joined.id
   const removable = ordered.some((device) => device.id !== current)
@@ -196,7 +193,7 @@ export function Devices(props: DevicesProps) {
       <p className="px-1 text-label text-faint">Your devices couldn't be read: {unread}</p>
     ) : (
       <p data-devices-note className="px-1 text-label leading-relaxed text-pretty text-faint">
-        {removable ? "Remove signs a device out of your account within seconds, wherever it is. To take its key off your trusted devices while it stays signed in, revoke it under Trusted devices." : "Add a machine of your own, and Threads can run there while you watch and steer them from here."}
+        {devicesNote(removable)}
       </p>
     )
   const empty = devices !== undefined && devices.length === 0
@@ -216,7 +213,7 @@ export function Devices(props: DevicesProps) {
           form={form}
           ssh={props.ssh}
           cloud={props.cloud}
-          lapsed={adding !== undefined && now - adding.since >= JOIN_WAIT_MS}
+          lapsed={joinWaitLapsed(adding, now)}
           onCopied={() => setAdding((open) => open && { ...open, since: now })}
           openUrl={props.openUrl}
           onClose={dismiss}
@@ -266,51 +263,6 @@ export function Devices(props: DevicesProps) {
       {sheet}
     </div>
   )
-}
-
-/**
- * How a device came to be signed in as you, in one line: when, from where (as the cloud read its address, never the
- * address), and how. "Joined Oct 21 from San Jose, United States, through the browser". Where is left out for a
- * device that joined before the cloud kept it.
- */
-function joinedLine(device: DeviceRecord): string | undefined {
-  if (!device.createdAt) return undefined
-  const at = new Date(device.createdAt)
-  const when = at.toLocaleDateString(undefined, { month: "short", day: "numeric", year: at.getFullYear() === new Date().getFullYear() ? undefined : "numeric" })
-  const place = placeWords(device.enrolledFrom ?? null)
-  const how = device.enrolledBy === undefined ? "" : device.enrolledBy === "browser" ? ", through the browser" : ", with a code you approved"
-  return `Joined ${when}${place ? ` from ${place}` : ""}${how}`
-}
-
-/** A place as the cloud read it, in words: "Frankfurt, Germany"; empty when it couldn't say. */
-function placeWords(from: { city: string | null; country: string | null } | null): string {
-  if (!from) return ""
-  let country = from.country
-  try {
-    if (country) country = new Intl.DisplayNames(undefined, { type: "region" }).of(country) ?? country
-  } catch {
-    // A code the runtime doesn't know is shown as it came.
-  }
-  return [from.city, country].filter(Boolean).join(", ")
-}
-
-/** "2 Threads · 1 Fin", or nothing where nothing runs there that this window knows of. */
-function runsWords(runs: DeviceRuns | undefined): string | undefined {
-  if (!runs || (!runs.threads && !runs.fins)) return undefined
-  return [runs.threads ? `${runs.threads} Thread${runs.threads === 1 ? "" : "s"}` : undefined, runs.fins ? finsWord(runs.fins) : undefined].filter(Boolean).join(" · ")
-}
-
-/**
- * What removing a device stops, said before it's removed: its sign-in at once; its Threads for every other device,
- * which stay on the device itself; and its Fins' way to their Apex.
- */
-function removalWords(device: DeviceRecord, runs: DeviceRuns | undefined): string {
-  const parts = [`${device.name} is signed out within seconds and can't be reached until it joins again.`]
-  if (runs?.threads) parts.push(`Its ${runs.threads === 1 ? "Thread leaves" : `${runs.threads} Threads leave`} your other devices and ${runs.threads === 1 ? "stays" : "stay"} on ${device.name}.`)
-  if (runs?.fins) parts.push(`Its ${finsWord(runs.fins)} can't report until then.`)
-  // A machine this Mac set up over SSH has Mako taken off it as well (`MachineSetups.uninstall`).
-  if (deviceFamily(device.kind) === "machine") parts.push(localWords("If this Mac set it up, Mako comes off it too, and Mako's sign-ins, keys and settings there are deleted. Its Threads' history stays."))
-  return parts.join(" ")
 }
 
 const HEALTH_DOTS = { online: "bg-positive", quiet: "bg-faint/70", never: "ring-1 ring-faint ring-inset" } satisfies Record<DeviceHealth["state"], string>
@@ -549,14 +501,6 @@ function AddMachine({
   const ways = ssh ? [{ value: "ssh" as const, label: "Over SSH" }, ...WAYS] : WAYS
   const [way, setWay] = useState<Way>(ssh ? "ssh" : "host")
   const touch = form === "touch"
-  // A container's steps begin with its AppArmor profile.
-  const first = way === "container" ? 2 : 1
-  const link = (label: string, url: string) => (
-    <button type="button" onClick={() => openUrl(url)} className="pressable inline-flex items-center gap-0.5 text-foreground underline decoration-hairline underline-offset-2">
-      {label}
-      <ArrowUpRightIcon aria-hidden className="size-3" />
-    </button>
-  )
   return (
     <div data-add-machine-sheet className={cn("flex flex-col", touch ? "gap-5" : "gap-4")}>
       <p className="text-ui leading-relaxed text-pretty text-muted-foreground">
@@ -575,56 +519,14 @@ function AddMachine({
           <Segmented label="How Mako runs there" value={way} options={ways} onChange={setWay} />
         </div>
       )}
-      {way === "ssh" && ssh ? (
+      {way !== "ssh" ? (
+        <MachineSteps form={form} way={way} cloud={cloud} onCopied={onCopied} openUrl={openUrl} />
+      ) : ssh ? (
         <SshSetup {...ssh} openUrl={openUrl} copy={(line) => void navigator.clipboard.writeText(line).then(() => toast("The line is copied"), () => toast.error("The line wasn't copied"))} onDone={onClose} />
-      ) : (
-      <ol className={cn("flex flex-col text-ui", touch ? "gap-5" : "gap-4")}>
-        {way === "container" ? (
-          <Step form={form} number={1} title="On Ubuntu or Debian, load its AppArmor profile">
-            <Command form={form} text={CONTAINER_APPARMOR_COMMAND} label="The AppArmor line" onCopied={onCopied} />
-            <p className="text-label leading-relaxed text-pretty text-faint">
-              Once per machine, where Docker has AppArmor; elsewhere, skip it. It's Docker's own profile plus the mounts Codex's sandbox makes.
-            </p>
-          </Step>
-        ) : null}
-        <Step form={form} number={first} title={way === "host" ? "On the machine, join your account" : "On the machine, start the container"}>
-          <Command form={form} text={way === "host" ? joinCommand(cloud) : containerCommand(cloud)} label={way === "host" ? "The join line" : "The container's line"} onCopied={onCopied} />
-          <p className="text-label leading-relaxed text-pretty text-faint">
-            {way === "host"
-              ? "mako-host is Mako's host, built on the machine from a checkout of Mako. "
-              : `${MACHINE_IMAGE} is an image you build on the machine from a checkout of Mako; it isn't published yet. It joins on its first start. `}
-            {way === "container" && !cloud ? "Set MAKO_CLOUD_URL to your Mako cloud's address first. " : null}
-            {link("How to build it", MACHINE_GUIDE_URL)}
-          </p>
-        </Step>
-        <Step form={form} number={first + 1} title="Confirm the code it prints">
-          {way === "container" ? <Command form={form} text={CONTAINER_LOGS_COMMAND} label="The line that shows the code" onCopied={onCopied} /> : null}
-          <p className="text-label leading-relaxed text-pretty text-faint">
-            It prints a page and a code such as BCDF-GHJK, good for {JOIN_CODE_MINUTES} minutes. Open the page on any device that's signed in, this one included, and approve it only once the code matches the machine in front of you: the name and place it gives are its own word, not verified. Never approve a code someone sent you.
-            {cloud ? <> {link("Open the code page", codePage(cloud))}</> : null}
-          </p>
-        </Step>
-        <Step form={form} number={first + 2} title={way === "host" ? "Run the host" : "It runs as a device"}>
-          {way === "host" ? <Command form={form} text={HOST_COMMAND} label="The host's line" onCopied={onCopied} /> : null}
-          <p className="text-label leading-relaxed text-pretty text-faint">
-            {way === "host" ? "It runs as the device it joined as, named by its hostname." : "A new container on the same volume is the same device."} Signing in each agent there is its own step, as on a Mac.
-          </p>
-        </Step>
-      </ol>
-      )}
+      ) : null}
       {way === "ssh" ? null : (
       <div className={cn("flex items-center justify-between gap-3", touch ? "pt-1" : "pt-2")}>
-        {/* The account says when a machine joins, never that one didn't: past a code's life the wait isn't claimed. */}
-        {lapsed ? (
-          <p role="status" data-machine-waiting="lapsed" className="min-w-0 text-label leading-relaxed text-pretty text-muted-foreground">
-            {/* A container whose code ran out has stopped and keeps its name, so the run line can't run again: it's started. */}
-            No machine yet. A code lasts {JOIN_CODE_MINUTES} minutes, so {way === "host" ? "run the join line again" : <>run <code className="font-mono text-foreground">{CONTAINER_START_COMMAND}</code></>} for a new one.
-          </p>
-        ) : (
-          <p role="status" data-machine-waiting="waiting" className="min-w-0 truncate text-label text-faint">
-            <Shimmer text="Waiting for a machine to join" />
-          </p>
-        )}
+        <MachineWaiting way={way} lapsed={lapsed} />
         {touch ? (
           <button type="button" className="web-quiet-button h-11 shrink-0 px-4" onClick={onClose}>
             Close
@@ -637,6 +539,73 @@ function AddMachine({
       </div>
       )}
     </div>
+  )
+}
+
+/**
+ * The lines to run for one way of running Mako there, in order, and what happens after each. A container's steps
+ * begin with its AppArmor profile.
+ */
+export function MachineSteps({ form, way, cloud, onCopied, openUrl }: { form: DevicesProps["form"]; way: "host" | "container"; cloud: string | undefined; onCopied: () => void; openUrl: (url: string) => void }) {
+  const first = way === "container" ? 2 : 1
+  const touch = form === "touch"
+  const link = (label: string, url: string) => (
+    <button type="button" onClick={() => openUrl(url)} className="pressable inline-flex items-center gap-0.5 text-foreground underline decoration-hairline underline-offset-2">
+      {label}
+      <ArrowUpRightIcon aria-hidden className="size-3" />
+    </button>
+  )
+  return (
+    <ol className={cn("flex flex-col text-ui", touch ? "gap-5" : "gap-4")}>
+      {way === "container" ? (
+        <Step form={form} number={1} title="On Ubuntu or Debian, load its AppArmor profile">
+          <Command form={form} text={CONTAINER_APPARMOR_COMMAND} label="The AppArmor line" onCopied={onCopied} />
+          <p className="text-label leading-relaxed text-pretty text-faint">
+            Once per machine, where Docker has AppArmor; elsewhere, skip it. It's Docker's own profile plus the mounts Codex's sandbox makes.
+          </p>
+        </Step>
+      ) : null}
+      <Step form={form} number={first} title={way === "host" ? "On the machine, join your account" : "On the machine, start the container"}>
+        <Command form={form} text={way === "host" ? joinCommand(cloud) : containerCommand(cloud)} label={way === "host" ? "The join line" : "The container's line"} onCopied={onCopied} />
+        <p className="text-label leading-relaxed text-pretty text-faint">
+          {way === "host"
+            ? "mako-host is Mako's host, built on the machine from a checkout of Mako. "
+            : `${MACHINE_IMAGE} is an image you build on the machine from a checkout of Mako; it isn't published yet. It joins on its first start. `}
+          {way === "container" && !cloud ? "Set MAKO_CLOUD_URL to your Mako cloud's address first. " : null}
+          {link("How to build it", MACHINE_GUIDE_URL)}
+        </p>
+      </Step>
+      <Step form={form} number={first + 1} title="Confirm the code it prints">
+        {way === "container" ? <Command form={form} text={CONTAINER_LOGS_COMMAND} label="The line that shows the code" onCopied={onCopied} /> : null}
+        <p className="text-label leading-relaxed text-pretty text-faint">
+          It prints a page and a code such as BCDF-GHJK, good for {JOIN_CODE_MINUTES} minutes. Open the page on any device that's signed in, this one included, and approve it only once the code matches the machine in front of you: the name and place it gives are its own word, not verified. Never approve a code someone sent you.
+          {cloud ? <> {link("Open the code page", codePage(cloud))}</> : null}
+        </p>
+      </Step>
+      <Step form={form} number={first + 2} title={way === "host" ? "Run the host" : "It runs as a device"}>
+        {way === "host" ? <Command form={form} text={HOST_COMMAND} label="The host's line" onCopied={onCopied} /> : null}
+        <p className="text-label leading-relaxed text-pretty text-faint">
+          {way === "host" ? "It runs as the device it joined as, named by its hostname." : "A new container on the same volume is the same device."} Signing in each agent there is its own step, as on a Mac.
+        </p>
+      </Step>
+    </ol>
+  )
+}
+
+/**
+ * Add a machine's wait, beside Close. The account says when a machine joins, never that one didn't: past a code's
+ * life (`lapsed`) the wait isn't claimed, and the words say how to try again. A container whose code ran out has
+ * stopped and keeps its name, so the run line can't run again: it's started.
+ */
+export function MachineWaiting({ way, lapsed }: { way: "host" | "container"; lapsed: boolean }) {
+  return lapsed ? (
+    <p role="status" data-machine-waiting="lapsed" className="min-w-0 text-label leading-relaxed text-pretty text-muted-foreground">
+      No machine yet. A code lasts {JOIN_CODE_MINUTES} minutes, so {way === "host" ? "run the join line again" : <>run <code className="font-mono text-foreground">{CONTAINER_START_COMMAND}</code></>} for a new one.
+    </p>
+  ) : (
+    <p role="status" data-machine-waiting="waiting" className="min-w-0 truncate text-label text-faint">
+      <Shimmer text="Waiting for a machine to join" />
+    </p>
   )
 }
 
@@ -683,7 +652,7 @@ function Command({ form, text, label, onCopied }: { form: DevicesProps["form"]; 
 const JOINED_KIND = { mac: "A Mac", machine: "A machine", terminal: "A terminal", browser: "A browser", other: "A device" } satisfies Record<DeviceFamily, string>
 
 /** The sheet once the machine joined, as the account's stream said it: what joined, from where, and Remove for one that isn't theirs. */
-function MachineJoined({
+export function MachineJoined({
   form,
   device,
   removing,

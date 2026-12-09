@@ -4317,8 +4317,8 @@ digest, not its hostname; the bridge carries Settings' calls
 as one member (`machineSetup`) and the store follows the events once Settings
 loads it, so none of it weighs on the desk's start;
 `scripts/test-account-devices.ts` drives it through a stand-in `ssh`. On a phone a row's facts break between facts and its
-lines wrap, so nothing runs into Remove or is cut; the web UI test measures
-that at 393 and 320 wide. A
+lines wrap, so nothing runs into Remove or is cut;
+`scripts/test-account-devices-pane.tsx` checks each fact is whole and none starts with a dot. A
 removal pressed in the sheet fails in the sheet (`failure.device`), never
 behind it. Where a Thread runs is one glyph
 (`ui/place-mark.tsx`, `runPlace`): a cloud, a server for a machine of the
@@ -4327,12 +4327,11 @@ person's own, a laptop for a Mac. The device's kind travels with the row
 `CloudConversations` and `sessionOf`), and a conversation's place stays what
 its listing said through its live batches (`summaryOf`), so a window that
 lists after one still names the machine. `scripts/test-account-devices.ts`
-holds the rules, `npm run test:account-devices-ui` both windows at a
-desk's, a laptop browser's, a tablet's and a phone's form
-(`?mock&cloud=signed-in` and `scripts/web-devices.html` hold every state; the
-fixtures' `makoMockAccount` and `webDevicesCheck` have a machine join, a
-code run out and a removal fail, and `web-desk.html?machine` and
-`phone-apex.html?machine` run the Threads on a machine).
+holds the rules, and `scripts/test-account-devices-pane.tsx` draws the pane in
+the desk's and the touch form without a window: each device's row, Add a
+machine joining, its code run out and a removal failing, Wake, trusted devices
+and browsers (`web-desk.html?machine` and `phone-apex.html?machine` still run
+Threads on a machine).
 
 ## MCP
 
@@ -5478,8 +5477,8 @@ keychain locked) leaves its connection out of the launch and says so on its
 row. `npm run test:model-connections` covers the store and the providers;
 `npm run test:model-connections-live` adds connections, finds their models in
 the installed OpenCode's catalog and runs a turn on one against a stand-in
-endpoint in a scratch home; `npm run test:model-connections-ui` drives the
-list and the dialog.
+endpoint in a scratch home; `scripts/test-model-connection-rows.tsx` checks the
+list's and the dialog's words and steps.
 Changing a custom endpoint requires re-entering its key. Non-sensitive text diffs,
 including lockfiles and generated files, are captured completely. Working-tree
 captures use private Git objects and a private index without modifying the real
@@ -6123,7 +6122,7 @@ everywhere a start point is read, falling back to Mako's own rule while the bran
 goes, like every recipe change, to a new Thread as a request with the recipe attached (`changeWithAgent`); nothing
 writes `.mako/*` from Settings. What every project shares goes above the list (`PROJECTS_DEFAULTS`). Open settings
 file (Settings' footer, the palette) opens `<user root>/preferences.json` (`mako:preferences-file`) in the person's
-editor. `scripts/test-project-settings.ts` and `test-project-settings-ui.mjs` cover them.
+editor. `scripts/test-project-settings.ts` and `test-project-settings-page.tsx` cover them.
 
 A recipe committed with the project (`.mako/recipe.json`) runs only once the person approved it as it's written:
 whoever can push to the repository writes its commands, and Mako would run them as this computer's user, spares
@@ -6205,7 +6204,7 @@ lights the first as it's typed, and a line elsewhere names its row (`transcript#
 its anchor (`data-setting-row`, its name's `settingAnchor` unless given); a group drawn otherwise is found by its id
 or its heading's whole name (`findSetting`). Landing scrolls it to the middle of the pane and lights it a moment with
 the selection's tone, no border (`revealSetting`, `data-setting-reveal`), again each time it's asked for.
-`test-palette-rank.ts` and `test-settings-rows-ui.mjs` (every listed setting lands lit and in view) cover it.
+`test-palette-rank.ts` and `test-settings-rows.ts` (every listed setting is drawn where its link lands) cover it.
 
 Setup is what each place a project's Threads run in has for the project:
 Settings › Projects › a project › Setup, a Setup tab in a Thread's side panel
@@ -9310,11 +9309,12 @@ back, and `test-local-update-dependencies.mjs` (in `test:update-source`)
 names each and fails when one arrives or leaves.
 
 `npm run test:application` covers the lifecycle state machine, draft-close
-acknowledgements, source-copy isolation, replacement rollback, real Electron
-private-socket clients, and the production Settings/dialog/palette components.
+acknowledgements, source-copy isolation, replacement rollback and real Electron
+private-socket clients.
 Providers and installations are fixtures; these checks do not replace the user's
-app or send provider prompts. `npm run test:application-ui` retains light/dark
-screenshots and checks trusted input, safe focus, cancellation and reduced motion.
+app or send provider prompts. `scripts/test-application-sheet.tsx` checks the
+quit and install sheet's words, what each choice asks the host, cancellation
+and handing off to the cloud.
 `test-draft-persistence.ts` also checks failed-save exit refusal and retry routing.
 
 ## Detached daemons and profile hosts
@@ -9449,8 +9449,8 @@ Settings › Account and Diagnostics say in the same words (`syncFailureWords`,
 `describeSending` in `contracts/sync-status.ts`), the account's own words and
 correlation ID one disclosure away. A refusal carries the gateway's `detail`
 (`GatewayHttpError.detail`: which chunk, and why). `test/record-refused-chunks.mjs`,
-`test/sync-not-synced.mjs`, `test/record-reconcile.mjs` and `npm run
-test:sync-status-ui` cover these.
+`test/sync-not-synced.mjs`, `test/record-reconcile.mjs` and
+`scripts/test-sync-status-lines.tsx` cover these.
 
 A Session is never "not synced" on a token of Mako's own that ran out. Only
 the host can renew the connection token the daemon's links carry, so a link

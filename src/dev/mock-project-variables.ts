@@ -3,12 +3,9 @@ import type { ProjectVariableRemove, ProjectVariableRow, ProjectVariablesView, P
 /**
  * A project's environment variables, for `?mock`: two of the project's, one of the person's that the project's of the
  * same name overrides, and one Thread's. Writes keep only names, as the account does; a write then reaches its running
- * Thread a second and a half later, so the quiet word after a replace shows. `variables=none` starts empty,
- * `variables=signed-out` signed out.
+ * Thread a second and a half later, so the quiet word after a replace shows.
  */
 export function mockProjectVariables() {
-  const params = new URLSearchParams(globalThis.location?.search)
-  const start = params.get("variables")
   const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000
   const projects = new Map<string, ProjectVariablesView>()
   const mac = { kind: "device" as const, name: "MacBook Pro" }
@@ -18,7 +15,7 @@ export function mockProjectVariables() {
   const view = (folder: string): ProjectVariablesView => {
     let project = projects.get(folder)
     if (!project) {
-      const rows: ProjectVariableRow[] = start === "none" ? [] : [
+      const rows: ProjectVariableRow[] = [
         { name: "DATABASE_URL", scope: "project", updatedAt: minutesAgo(60 * 50), updatedBy: mac, reach: { threads: 2, current: 2 } },
         { name: "STRIPE_SECRET_KEY", scope: "project", updatedAt: minutesAgo(12), updatedBy: { kind: "web" } },
         { name: "OPENAI_API_KEY", scope: "personal", updatedAt: minutesAgo(60 * 24 * 9), updatedBy: mac },
@@ -27,7 +24,7 @@ export function mockProjectVariables() {
       ]
       const repository = `https://github.com/acme/${folder.split("/").filter(Boolean).at(-1) ?? "shop"}`
       for (const put of puts) if (put.scope === "thread" || put.repository === repository) rows.push(rowOf(put))
-      project = { project: folder, repository, state: start === "signed-out" ? "signed-out" : "ready", variables: rows, here: false }
+      project = { project: folder, repository, state: "ready", variables: rows, here: false }
       projects.set(folder, project)
     }
     return project

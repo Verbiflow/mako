@@ -53,7 +53,11 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * suites that failed 83 times in the three weeks before and caught no change that broke anything, transcript-rows-ui,
  * composer-edges-ui, animations-ui, preview-recovery-ui, apex-adopt-ui, background-work-ui, surfaces-ui,
  * diff-comments-ui, prose-settle-ui, quote-reply-ui and apex-route-ui; the desk's performance counts are main's
- * `desk-performance` report, which fails nothing.
+ * `desk-performance` report, which fails nothing. Rewritten the same day as Node tests in the gate of the words and
+ * rules they checked (the pull request says which assertions went where): Settings' fifteen, account-devices-ui,
+ * cloud-turn-on-ui, sync-status-ui, commit-authorship-ui, cloud-spend-ui, account-kinds-ui, provider-ui,
+ * model-connections-ui, run-out-ui, browser-settings-ui, settings-rows-ui, project-settings-ui, project-variables-ui,
+ * app-setup-ui and application-ui.
  * A suite chained of several scripts (`a && b`) is taken apart, its parts sharing its seconds until measured, so one
  * long chain spreads over shards and fails part by part.
  *
@@ -74,8 +78,6 @@ const SUITES = [
   [195, "test:follow-ui", MAC],
   [170, "test:rail-ui", MAC],
   [180, "test:lazy-pieces-ui", LINUX],
-  [91, "test:account-devices-ui", MAC],
-  [71, "test:cloud-turn-on-ui", MAC],
   [73, "test:phone-scroll-ui", MAC],
   [83, "test:inbox-ui", MAC],
   [43, "test:workspace-ui", MAC],
@@ -88,7 +90,6 @@ const SUITES = [
   [30, "test:queued-edit-ui", LINUX],
   [25, "test:search-keys-ui", MAC],
   [18, "test:mend-ui", LINUX],
-  [10, "test:model-connections-ui", MAC],
   [8, "test:terminal-ui", MAC],
   [15, "test:shell-run-ui", LINUX],
   [12, "test:recipe-approval-ui", LINUX],
@@ -108,7 +109,6 @@ const SUITES = [
   // A desk window under another app's of its own size hears it's covered, through the Mac helper.
   [15, "test:window-cover", MAC],
   [20, "test:page-assets-ui", MAC],
-  [19, "test:browser-settings-ui", LINUX],
   [9, "test:internal-review-ui", LINUX],
   [8, "test:grok-trust-ui", LINUX],
   // What a failed check says in the log: the script that threw, the page's error and stack, its console.
@@ -122,26 +122,19 @@ const SUITES = [
   [5, "test:rail-focus-ui", LINUX],
   [5, "test:line-comments-ui", LINUX],
   [17, "test:continue-checkpoint-ui", LINUX],
-  [30, "test:account-kinds-ui", LINUX],
-  [21, "test:application-ui", MAC],
   [26, "test:folder-hold-ui", LINUX],
   [43, "test:palette-ui", MAC],
   [37, "test:phone-rail-ui", MAC],
-  [20, "test:project-settings-ui", LINUX],
   [19, "test:prompt-suggestions-ui", LINUX],
   // Rotted unseen until 2026-12-06: a stopped turn's words fold behind its stopped line since #1024, and its fixture's
   // entries were the shape from before Entry (2b5bdbe4c8); a sent message is held near the top since #1022, a fork's
   // parent's turns above it, out of view.
   // Passed on this Mac and not on the runner until each was fixed for it: the mock sent the proposing Thread's
-  // ask before a slow page had read the boot; the cloud desk and app setup windows were cut to the runner's screen,
-  // and pressed what hadn't drawn or held still yet; git-ui pressed a file's More while Review's stream, just
-  // scrolled, took no pointer; the web's authorship choice was pressed while it was still read, and the desktop's
-  // before Settings had scrolled its group into place. Each loads from the job's dev server. Seconds from eight runner
-  // runs each.
-  [120, "test:commit-authorship-ui", MAC],
+  // ask before a slow page had read the boot; the cloud desk's window was cut to the runner's screen, and pressed
+  // what hadn't drawn or held still yet; git-ui pressed a file's More while Review's stream, just scrolled, took no
+  // pointer. Each loads from the job's dev server. Seconds from eight runner runs each.
   [40, "test:automations-ui", LINUX],
   [40, "test:cloud-desk-ui", MAC],
-  [30, "test:app-setup-ui", MAC],
   [25, "test:git-ui", MAC],
   // Each passed here but not on the runner until it asked for motion, sized its window past the runner's screen and
   // said the step it was on when stopped: the notices waited on animations reduced motion held still, and hung there
@@ -152,23 +145,16 @@ const SUITES = [
   // Left out of the above as over a minute on this Mac (65 to 82 s), which was each compiling its pages cold in a Vite
   // server of its own. On the runner, from the job's shared server (`ui-vite.mjs`, which stage-panes and turn-wait
   // didn't use), they took the seconds here (runs 47685433796 and 47710466322).
-  [32, "test:project-variables-ui", LINUX],
   [8, "test:pulls-ui", LINUX],
   // Left out until the composer kept its own undo (2026-12-06): ⌘Z did nothing after a pasted chip.
   [20, "test:clipboard-ui", MAC],
   [20, "test:composer-undo-ui", MAC],
-  // Settings › Fins' cloud spend a day (2026-12-07): a short check, by its time on this Mac.
-  [15, "test:cloud-spend-ui", LINUX],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
-  [39, "test:settings-rows-ui", MAIN],
   [36, "test:open-project-ui", MAIN],
   [30, "test:approval-answer-ui", MAIN],
   [30, "test:model-picker-ui", MAIN],
-  [29, "test:sync-status-ui", MAIN],
-  [25, "test:run-out-ui", MAIN],
   [23, "test:appshot-ui", MAIN],
   [23, "test:cloud-machine-ui", MAIN],
-  [22, "test:provider-ui", MAIN],
 ]
 /**
  * Moved to the nightly run on 2026-12-08: suites that caught no change that broke anything in the audit's three weeks
@@ -249,8 +235,6 @@ const PART_SECONDS = {
   "test:rail-ui: scripts/test-kept-session-ui.mjs": 17,
   "test:rail-ui: scripts/test-versions-ui.mjs": 44,
   "test:rail-ui: scripts/test-store-formats-ui.mjs": 27,
-  "test:account-devices-ui: scripts/test-account-devices-ui.mjs": 63,
-  "test:account-devices-ui: scripts/test-web-devices-ui.mjs": 46,
   "test:desk-browser-electron: electron scripts/test-desk-browser-electron.mjs": 49,
 }
 
