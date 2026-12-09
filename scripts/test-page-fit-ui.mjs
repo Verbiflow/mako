@@ -9,9 +9,9 @@ import { navigate } from "./lib/test-window.mjs"
 
 /**
  * A page an agent wrote, drawn inline in a turn, settles at one height and stays there (`page-frame.ts`). Each page
- * of `src/dev/page-fit-fixtures.ts` is drawn in the real transcript, its frame's height read every frame and every
- * report it posts kept, for 3 s inline, with the transcript's scrollbars drawn as a Mac set to always show them
- * draws them, and shown whole. A page whose layout follows its viewport (`100vh`, a canvas sized to the window or its
+ * of `src/dev/page-fit-fixtures.ts` is drawn in the real transcript, its frame's height read every frame and as the
+ * watch ends, and every report it posts kept, for 3 s inline, with the transcript's scrollbars drawn as a Mac set to
+ * always show them draws them, and shown whole. A page whose layout follows its viewport (`100vh`, a canvas sized to the window or its
  * width, a panel of `calc(100vh - …)`) settles within two reports of its first and never moves again; a page of
  * content is fitted to exactly its content, and one that grows follows it. Each run's frame heights over time are
  * written as `<page>-<mode>.json` into the printed directory.
@@ -78,7 +78,10 @@ async function check() {
   }
   // The page's viewport (the frame inside its hairline) every frame, and each report the page posts, as the fixture page
   // records them from its start (`page-fit-check.tsx`): a page can report before the window's load reaches the check.
-  const take = () => evaluate(`(() => { const trace = window.__pageFit; const taken = { frames: trace.frames.slice(), reports: trace.reports.slice() }; trace.frames.length = 0; trace.reports.length = 0; const frame = document.querySelector("[data-page-frame]"); trace.frames.push({ t: Math.round(performance.now() - trace.start), height: frame ? frame.clientHeight : null }); return taken })()`)
+  // The frame is read once more as the watch ends, so the height judged is the one it holds then: a hidden window's
+  // frames came about once a second on a Linux runner, and the last one read showed 340 where the frame, sized to the
+  // page's last report about a second before the watch ended, held 368 (growing-chart, 2026-12-09).
+  const take = () => evaluate(`(() => { const trace = window.__pageFit; const frame = document.querySelector("[data-page-frame]"); const now = { t: Math.round(performance.now() - trace.start), height: frame ? frame.clientHeight : null }; if (trace.frames.at(-1)?.height !== now.height) trace.frames.push(now); const taken = { frames: trace.frames.slice(), reports: trace.reports.slice() }; trace.frames.length = 0; trace.reports.length = 0; trace.frames.push(now); return taken })()`)
   // What the page's own content comes to, read inside its frame.
   const inside = async (code) => {
     const frames = page.mainFrame.framesInSubtree.filter((frame) => frame !== page.mainFrame)
