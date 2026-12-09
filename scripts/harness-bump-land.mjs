@@ -45,8 +45,12 @@ export function results(checkRuns, statuses) {
     const key = `${run.check_suite?.id ?? ""}/${run.name}`
     if (!newest.has(key) || newest.get(key).id < run.id) newest.set(key, run)
   }
+  // A run cancelled for a newer one of the same name on this head (a workflow that cancels in progress, run again for a
+  // pull request's edit after its push) was superseded, not failed; one cancelled with nothing after it still counts.
+  const runs = [...newest.values()]
+  const superseded = (run) => run.conclusion === "cancelled" && runs.some((other) => other.name === run.name && other.id > run.id)
   return [
-    ...[...newest.values()].map((run) => ({
+    ...runs.filter((run) => !superseded(run)).map((run) => ({
       name: run.name,
       state: run.status !== "completed" ? "pending" : PASSES.has(run.conclusion) ? "passed" : "failed",
       said: run.status !== "completed" ? run.status : run.conclusion,
