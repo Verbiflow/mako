@@ -358,7 +358,7 @@ function Reveal({ touch }: { touch: boolean }) {
           <CopyBlock
             text={example === "curl" ? curlSnippet(made.secret) : mcpSnippet(made.secret)}
             label={example === "curl" ? "the example" : "the line"}
-            note={example === "curl" ? "Starts a run in the cloud and streams what it does, with curl and jq." : "For Claude Code where it can't sign in through a browser, such as on a server."}
+            note={example === "curl" ? "Put one of your repositories in place of owner/name. Starts a run there in the cloud and streams what it does, with curl and jq." : "For Claude Code where it can't sign in through a browser, such as on a server."}
             touch={touch}
             onCopied={copiedOne}
           />

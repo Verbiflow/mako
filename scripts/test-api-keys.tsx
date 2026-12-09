@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { createElement, type ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { API_SCOPES, API_SCOPES_DEFAULT, type ApiKey } from "@mako/protocol/public-api"
+import { API_SCOPES, API_SCOPES_DEFAULT, RunStartSchema, type ApiKey } from "@mako/protocol/public-api"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ApiKeysSettings } from "@/components/settings/api-keys"
 import { SETTINGS_SECTIONS } from "@/components/settings/settings-dialog"
@@ -54,6 +54,9 @@ assert.match(curl, new RegExp(`^export MAKO_API_KEY="${secret}"`))
 assert.match(curl, /curl -s https:\/\/api\.runmako\.co\/v1\/runs \\/)
 assert.match(curl, /-H "Idempotency-Key: \$\(uuidgen\)"/)
 assert.match(curl, /\| jq -r \.id\)/)
+// A cloud run always names its repository; the account refuses a start without one.
+const started = RunStartSchema.parse(JSON.parse(/-d '(\{.*\})'/.exec(curl)?.[1] ?? "{}"))
+assert.equal(started.repo, "owner/name")
 assert.match(curl, /curl -N https:\/\/api\.runmako\.co\/v1\/runs\/\$RUN\/events \\\n {2}-H "Authorization: Bearer \$MAKO_API_KEY"$/)
 assert.equal(mcpSnippet(secret), `claude mcp add --transport http mako-external https://api.runmako.co/mcp \\\n  --header "Authorization: Bearer ${secret}"`)
 console.log("PASS: the example and the MCP line carry the new key")

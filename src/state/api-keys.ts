@@ -173,7 +173,7 @@ export function curlSnippet(secret: string): string {
     `RUN=$(curl -s ${PUBLIC_API_ORIGIN}${RUNS_PATH} \\`,
     `  -H "Authorization: Bearer $MAKO_API_KEY" \\`,
     `  -H "Content-Type: application/json" -H "Idempotency-Key: $(uuidgen)" \\`,
-    `  -d '{"prompt": "Say hello from the Mako API"}' | jq -r .id)`,
+    `  -d '{"prompt": "Say hello from the Mako API", "repo": "owner/name"}' | jq -r .id)`,
     "",
     `curl -N ${PUBLIC_API_ORIGIN}${RUNS_PATH}/$RUN/events \\`,
     `  -H "Authorization: Bearer $MAKO_API_KEY"`,
