@@ -120,9 +120,6 @@ async function checkWindow() {
     await until(`document.querySelector('[data-rail-top-row="automations"]') !== null`, "the rail")
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: 264, theme: 'dark'}))`)
     await until(`import('/src/state/automations.ts').then(({ automationsStore }) => automationsStore.get().loaded)`, "automations read")
-    // The mock desk's demo plugin says it didn't load; put its toast away so it covers nothing drawn here.
-    await until(`document.querySelector('[data-sonner-toast]') !== null`, "the plugin's toast")
-    await evaluate(`document.querySelector('[data-sonner-toast] [data-close-button]')?.click(); true`)
   }
   const ROW = (id) => `[data-automation-row$="#${id}"]`
 
