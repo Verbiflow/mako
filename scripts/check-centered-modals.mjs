@@ -11,7 +11,9 @@
  * - `@/components/ui/dialog` imported, the centered dialog;
  * - `Dialog` or `AlertDialog` taken from `radix-ui` (or `@radix-ui/react-dialog`, `-alert-dialog`), the same drawn by hand;
  * - a class with `fixed inset-0` and a background, a scrim drawn by hand;
- * - the web app's `<Sheet>` without an `anchor`, which on a wide screen is a dialog in the middle.
+ * - the web app's `<Sheet viewer>`, the size of the window; any other `<Sheet>` opens at its chip or at the control
+ *   pressed to open it;
+ * - a tinted `.web-sheet-backdrop` in the web app's CSS: a sheet's backdrop only catches a tap outside.
  *
  * An entry for a file that no longer opens one fails too, so the list only shrinks.
  *
@@ -40,43 +42,15 @@ export const ALLOWED = {
   "src/components/settings/application-dialog.tsx": "quitting or restarting Mako stops work across the whole Mac, and opens from ⌘Q or the menu bar",
   "src/components/onboarding/guide.tsx": "What is where: a map of the whole window, opened by a key",
   "src/web-client/preview.tsx": "a Thread's running app, a viewer the size of the window",
-  // Still to move to a popover or into the page, as of 2026-12-09 (the inventory in docs/design-rules.md). Take one
-  // off once it opens at its control; never add one.
-  "src/web-client/agents.tsx": "to convert",
-  "src/web-client/app.tsx": "to convert",
-  "src/web-client/devices.tsx": "to convert",
-  "src/web-client/fins.tsx": "to convert",
-  "src/web-client/install-card.tsx": "to convert",
-  "src/web-client/new-apex.tsx": "to convert",
-  "src/web-client/reply.tsx": "to convert",
-  "src/web-client/new-thread.tsx": "to convert",
-  "src/web-client/move-card.tsx": "to convert",
-  "src/web-client/models-settings.tsx": "to convert",
-  "src/web-client/steps.tsx": "to convert",
-  "src/web-client/review-sheets.tsx": "to convert",
-  "src/web-client/continue-cloud.tsx": "to convert",
 }
 
 const RULES = [
   { what: "imports the centered dialog (`@/components/ui/dialog`)", test: (source) => /from\s+["']@\/components\/ui\/dialog["']/.test(source) },
   { what: "draws a dialog from Radix", test: (source) => /\b(?:Dialog|AlertDialog)(?:\s+as\s+\w+)?\s*[,}][^;]*from\s+["']radix-ui["']/.test(source) || /from\s+["']@radix-ui\/react-(?:alert-)?dialog["']/.test(source) },
   { what: "draws a full-window scrim (`fixed inset-0` with a background)", test: (source) => /["'`][^"'`]*\bfixed inset-0\b[^"'`]*\bbg-[^"'`]*["'`]|["'`][^"'`]*\bbg-[^"'`]*\bfixed inset-0\b[^"'`]*["'`]/.test(source) },
-  { what: "opens the web app's Sheet without an `anchor` (a dialog in the middle on a wide screen)", test: (source) => sheetTags(source).some((tag) => !/\banchor=/.test(tag)) },
+  { what: "opens the web app's Sheet as a viewer the size of the window (`<Sheet viewer>`)", test: (source) => /<Sheet\b[^>]*\sviewer[\s>=]/.test(source) },
+  { what: "tints the web app's sheet backdrop (`.web-sheet-backdrop` with a background)", test: (source) => /\.web-sheet-backdrop\b[^{]*\{[^}]*\bbackground/.test(source) },
 ]
-
-/** Each `<Sheet …>` opening tag's attributes, up to the `>` outside any `{…}` (an arrow's `=>` isn't its end). */
-function sheetTags(source) {
-  return [...source.matchAll(/<Sheet\b/g)].map((match) => {
-    let depth = 0
-    for (let at = match.index + 6; at < source.length; at++) {
-      const char = source[at]
-      if (char === "{") depth++
-      else if (char === "}") depth--
-      else if (char === ">" && depth === 0) return source.slice(match.index + 6, at)
-    }
-    return source.slice(match.index + 6)
-  })
-}
 
 /** What `source` does that this check refuses, as sentences. */
 export function modalsIn(source) {
@@ -87,7 +61,7 @@ function sources(folder) {
   return readdirSync(folder).flatMap((name) => {
     const path = join(folder, name)
     if (statSync(path).isDirectory()) return name === "dev" && folder.endsWith("src") ? [] : sources(path)
-    return /\.tsx?$/.test(name) ? [path] : []
+    return /\.(?:tsx?|css)$/.test(name) ? [path] : []
   })
 }
 
@@ -98,9 +72,11 @@ if (process.argv.includes("--test")) {
   assert.deepEqual(modalsIn(`import { Popover as PopoverPrimitive } from "radix-ui"`), [])
   assert.deepEqual(modalsIn(`<div className="fixed inset-0 z-50 bg-background/55" />`), ["draws a full-window scrim (`fixed inset-0` with a background)"])
   assert.deepEqual(modalsIn(`<div className="fixed inset-0 z-40" onPointerDown={close} />`), [], "a clear layer that only catches a press outside is no scrim")
-  assert.deepEqual(modalsIn(`<Sheet open={open} onDismiss={close} label="Steps">`), ["opens the web app's Sheet without an `anchor` (a dialog in the middle on a wide screen)"])
-  assert.deepEqual(modalsIn(`<Sheet open={open} onDismiss={close} label="Project" anchor={chip}>`), [])
-  assert.deepEqual(modalsIn(`<Sheet open={open} onDismiss={() => setOpen(false)}\n  label="Where" anchor={chip}>`), [], "an arrow in a prop is not the tag's end")
+  assert.deepEqual(modalsIn(`.web-sheet-backdrop {\n  @apply absolute inset-0;\n  background: rgb(0 0 0 / 0.45);\n}`), ["tints the web app's sheet backdrop (`.web-sheet-backdrop` with a background)"])
+  assert.deepEqual(modalsIn(`:root.light .web-sheet-layer[data-form="dialog"] .web-sheet-backdrop { background: rgb(0 0 0 / 0.14); }`), ["tints the web app's sheet backdrop (`.web-sheet-backdrop` with a background)"])
+  assert.deepEqual(modalsIn(`.web-sheet-backdrop {\n  @apply absolute inset-0;\n}`), [])
+  assert.deepEqual(modalsIn(`<Sheet open={open} onDismiss={close} label="Steps">`), [], "a Sheet opens at what was pressed, undimmed")
+  assert.deepEqual(modalsIn(`<Sheet open={open} onDismiss={dismiss} label="Its app" className="web-preview" viewer>`), ["opens the web app's Sheet as a viewer the size of the window (`<Sheet viewer>`)"])
   assert.deepEqual(modalsIn(`<AnchoredPopover open anchor={button}>`), [])
 }
 

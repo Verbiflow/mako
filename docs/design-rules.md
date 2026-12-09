@@ -150,10 +150,16 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
     menu that closes as it opens hands focus to its own button a moment later; the popover takes it back.
   - At a phone's width it is a sheet along the bottom, its full width, with nothing dimmed over the app.
 
+  The web app's `Sheet` (`src/web-client/sheet.tsx`) follows the same rule: on a phone a sheet from the bottom, wide a
+  popover at its chip (`anchor`) or at the control pressed to open it, and nothing behind it dims in either form; its
+  backdrop only catches a tap outside.
+
   What takes the whole window is few, and listed with why in `scripts/check-centered-modals.mjs`, which `npm run lint`
-  runs: a lightbox, drawing on an image, the palettes, Settings' page, quitting Mako, What is where. The rest of the
-  inventory of 2026-12-09 (the web app's sheets that are dialogs on a wide screen) is listed there "to convert"
-  until it moves to a popover or into its page; the list only shrinks. `npm run test:anchored-popover-ui` holds the
+  runs: a lightbox, drawing on an image, Expand table, a record's raw entries, the palettes, Settings' page, quitting
+  Mako, What is where, and the web app's running-app viewer (`<Sheet viewer>`). Every other surface of the inventory of
+  2026-12-09 opens at its control now (#2143, #2144, #2147 and the web app's sheets after them). The check refuses a
+  new `ui/dialog`, Radix dialog, hand-drawn scrim, `<Sheet viewer>` or tinted sheet backdrop outside that list, and an
+  entry that no longer opens one, so the list only shrinks. `npm run test:anchored-popover-ui` holds the
   primitive: at its control, nothing dimmed, the keys, held while its list arrives, a sheet on a phone.
 - **Three UI type sizes only** — `text-label` (12), `text-ui` (14),
   `text-title` (16) — plus prose (16) and code (12). Weights come off

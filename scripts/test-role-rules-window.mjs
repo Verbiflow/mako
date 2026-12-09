@@ -280,6 +280,30 @@ async function checkWindow() {
     await press(`button[aria-expanded]`)
     await until(`document.querySelector("[data-role-preview=forFins]") !== null`)
     await capture("phone-light.png", phone("forFins"))
+
+    /* A rule's sheet (`Sheet` with no chip of its own): wide, it opens at the row pressed; on a phone, from the bottom;
+       nothing behind it dims in either (docs/design-rules.md, "A popover at its control"). Pressed by pointer, which is
+       what `pressedAnchor` notes. */
+    const pointerPress = async (selector) => {
+      const point = await settle(selector)
+      for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point })
+    }
+    const clear = `getComputedStyle(document.querySelector(".web-sheet-backdrop")).backgroundColor === "rgba(0, 0, 0, 0)"`
+    for (const [width, height] of [[1180, 820], [390, 844]]) {
+      window.setSize(width, height)
+      await window.loadURL(`${process.env.MAKO_ROLE_RULES_URL}scripts/phone-fins.html`)
+      await until(`document.querySelector("[data-fin-rule='2']") !== null`, "the rules render")
+      await pointerPress("[data-fin-rule='2']")
+      await until(`document.querySelector(".web-sheet") !== null`, "the rule's sheet opens")
+      assert.ok(await evaluate(clear), `nothing dims behind the sheet at ${width} px`)
+      if (width > 768) {
+        const { sheet, row } = await evaluate(`(() => { const box = (node) => { const r = node.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left } }; return { sheet: box(document.querySelector(".web-sheet")), row: box(document.querySelector("[data-fin-rule='2']")) } })()`)
+        assert.equal(await evaluate(`document.querySelector(".web-sheet").dataset.form`), "dialog")
+        assert.ok(Math.min(Math.abs(sheet.bottom - row.top), Math.abs(sheet.top - row.bottom)) <= 12, `wide, the sheet opens at the row pressed: ${JSON.stringify({ sheet, row })}`)
+      } else {
+        assert.equal(await evaluate(`document.querySelector(".web-sheet").dataset.form`), "sheet")
+      }
+    }
     console.log("PASS: the kit's fields under the model rules, saved on blur, Escape discards, newer rules taken untouched and offered while edited, each toggle with only what the rules add, a save that fails keeps the words marked unsaved; the same on the phone; desk and phone captures in light and dark")
   } finally {
     clearTimeout(timer)

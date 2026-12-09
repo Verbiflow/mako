@@ -461,26 +461,14 @@
     background: rgb(0 0 0 / 0.1);
   }
 
-  /* Sheets from the bottom on a phone; wide, the desk's popovers and dialogs. */
+  /* Sheets from the bottom on a phone; wide, the desk's popovers at what opened them. Nothing behind one dims: the
+     backdrop only catches a tap outside, which closes it (docs/design-rules.md, "A popover at its control"). */
   .web-sheet-layer {
     @apply fixed inset-x-0 top-0 z-50;
     height: var(--app-height, 100dvh);
   }
   .web-sheet-backdrop {
     @apply absolute inset-0;
-    background: rgb(0 0 0 / 0.45);
-  }
-  :root.light .web-sheet-backdrop {
-    background: rgb(0 0 0 / 0.22);
-  }
-  .web-sheet-layer[data-form="pop"] .web-sheet-backdrop {
-    background: transparent;
-  }
-  .web-sheet-layer[data-form="dialog"] .web-sheet-backdrop {
-    background: rgb(0 0 0 / 0.32);
-  }
-  :root.light .web-sheet-layer[data-form="dialog"] .web-sheet-backdrop {
-    background: rgb(0 0 0 / 0.14);
   }
   .web-sheet {
     @apply absolute inset-x-0 flex flex-col bg-popover text-popover-foreground;
@@ -501,24 +489,28 @@
     height: calc(var(--app-height, 100dvh) - env(safe-area-inset-top) - 12px);
   }
   .web-sheet[data-form="pop"],
-  .web-sheet[data-form="dialog"] {
+  .web-sheet[data-form="dialog"],
+  .web-sheet[data-form="viewer"] {
     background: var(--popover);
     border-radius: 0;
     box-shadow: var(--elevation-overlay);
     padding: 6px 0;
   }
-  .web-sheet[data-form="pop"] {
+  .web-sheet[data-form="pop"],
+  .web-sheet[data-form="dialog"] {
     position: fixed;
     right: auto;
-    width: 360px;
     height: auto;
   }
+  .web-sheet[data-form="pop"] {
+    width: 360px;
+  }
   .web-sheet[data-form="dialog"] {
+    width: min(480px, calc(100% - 24px));
+  }
+  .web-sheet[data-form="viewer"] {
     inset: 0;
     margin: auto;
-    width: min(480px, calc(100% - 48px));
-    height: fit-content;
-    max-height: min(640px, calc(100% - 96px));
   }
   .web-sheet-grab {
     @apply flex h-6 shrink-0 cursor-grab items-center justify-center;
@@ -1469,7 +1461,7 @@
   .web-preview {
     height: calc(var(--app-height, 100dvh) - env(safe-area-inset-top) - 8px);
   }
-  .web-sheet[data-form="dialog"].web-preview {
+  .web-sheet[data-form="viewer"].web-preview {
     width: min(1280px, calc(100% - 48px));
     height: calc(100% - 64px);
     max-height: none;
