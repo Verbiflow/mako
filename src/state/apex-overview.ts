@@ -1,4 +1,5 @@
 import type { ThreadWorktree, WorktreeBranchPull, WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
+import type { Plan } from "@mako/host/contracts/apexes"
 import { pullKey, pullRef } from "@mako/host/contracts/agents"
 import { childGroup, childStateOf, rosterChildren } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -240,4 +241,28 @@ export function toggleOverviewFold(key: string): void {
 
 export function toggleOverviewOpened(key: string): void {
   overviewFoldsStore.set((state) => ({ opened: toggled(state.opened, key) }))
+}
+
+/**
+ * Who keeps a plan and rules in the Overview: a deliberate Apex, or this Thread once it leads Fins (`Apexes.keeperOf`),
+ * by its Thread and the name it's shown by; nobody for a Thread that leads none.
+ */
+export function notesKeeper<Apex extends { thread: string; name: string }>(deliberate: Apex | undefined, thread: string | undefined, fins: number, title: string): Apex | { thread: string; name: string } | undefined {
+  return deliberate ?? (thread && fins ? { thread, name: title } : undefined)
+}
+
+const isWaiting = (name: string) => /^waiting on\b/i.test(name)
+
+/**
+ * The plan's sections the Overview lists (what waits on the person is under Needs you instead), and whether there's
+ * nothing to show at all, when it says how the plan gets written (`planEmptyLine`).
+ */
+export function shownPlan(parsed: Plan | undefined) {
+  const sections = parsed?.sections.filter((section) => !isWaiting(section.name) && (section.items.length || section.text)) ?? []
+  return { sections, empty: !sections.length && !(parsed?.sections.some((section) => isWaiting(section.name) && section.items.length)) }
+}
+
+/** What an empty plan says: a deliberate Apex's and a Thread that leads Fins alike write theirs as they work. */
+export function planEmptyLine(name: string): string {
+  return `${name} writes its plan as it works: what's on now, what waits on you, what's decided.`
 }

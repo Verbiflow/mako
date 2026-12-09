@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, FolderIcon, FolderPlusIcon, MoreHorizontalIcon, PencilLineIcon, Trash2Icon } from "lucide-react"
-import { APEX_SORTS, arrangeApexes, type ApexFolder, type ApexSort } from "@mako/host/contracts/apex-places"
+import { APEX_SORTS, apexTiles, arrangeApexes, folderThreadsToPromote, type ApexFolder, type ApexSort } from "@mako/host/contracts/apex-places"
 import { ApexAvatar } from "@/components/rail/apex-avatar"
 import { useApexDrag } from "@/components/rail/apex-drag"
 import { ApexTile } from "@/components/rail/apex-tile"
@@ -44,9 +44,7 @@ export function ApexSection<Row extends ApexSlotRow>({ rows, fold, row }: {
   const pinned = usePrefs((prefs) => prefs.pinnedThreads)
   const places = usePrefs((prefs) => prefs.railApexes)
   const { tiles, arranged } = useMemo(() => {
-    const at = new Map(pinned.map((path, index) => [path, index]))
-    const tiles = rows.filter((each) => each.made && each.tileRef && at.has(each.key)).sort((left, right) => at.get(left.key)! - at.get(right.key)!)
-    const listed = tiles.length ? rows.filter((each) => !tiles.includes(each)) : rows
+    const { tiles, listed } = apexTiles(rows, pinned)
     return { tiles, arranged: arrangeApexes(listed, places) }
   }, [rows, pinned, places])
   const dragged = useApexDrag((state) => state.drag?.thread)
@@ -128,7 +126,7 @@ function ApexFolderSection({ folder, threads, first, last, children }: { folder:
     apexFolderEditStore.set({ editing: null })
   }
   // Its Threads that aren't Apexes, by value: what Promote folder to Apex moves in as the new Apex's Fins.
-  const plain = useApexes((state) => threads.split("\n").filter((thread) => thread && !state.byThread[thread]).join("\n"))
+  const plain = useApexes((state) => folderThreadsToPromote(threads.split("\n"), state.byThread).join("\n"))
   const promotable = usePromoteOffered()
   const contentId = `apex-folder-${folder.id}`
   const items = (

@@ -1,18 +1,12 @@
 import { useState } from "react"
 import { toast } from "sonner"
 import type { TaskHeader } from "@mako/host/contracts/automation-task-words"
-import { ROUTED_TO_THREAD, ownerNow, type RoutingRecord } from "@mako/host/contracts/routing"
+import { ROUTED_TO_THREAD, type RoutingRecord } from "@mako/host/contracts/routing"
 import { EventLine } from "@/components/transcript/event-line"
 import { Prose } from "@/components/transcript/markdown"
+import { automationTaskLine, routedHere } from "@/lib/routing-lines"
 import { useApexList } from "@/state/apexes"
 import { moveRouted, useRoutedRecord } from "@/state/routing"
-
-/** Where the person sent the task since, when that isn't here: "You sent it to Backend". */
-function movedWords(record: RoutingRecord, here: string | undefined): string | undefined {
-  const owner = ownerNow(record)
-  if (!owner || owner.by !== "person" || record.conversation === here) return undefined
-  return owner.to === ROUTED_TO_THREAD ? "You moved it to a Thread of its own" : `You sent it to ${owner.name ?? "another Apex"}`
-}
 
 /** One quiet action on a routed line: what the person can do with a task that isn't where it belongs. */
 function MoveAction({ label, onMove, ...data }: { label: string; onMove: () => Promise<string | undefined> } & Record<`data-${string}`, string>) {
@@ -45,11 +39,7 @@ function MoveAction({ label, onMove, ...data }: { label: string; onMove: () => P
 export function AutomationTaskLine({ words, timestamp, conversation, request }: { words: TaskHeader & { body: string }; timestamp?: number; conversation?: string; request?: string }) {
   const record = useRoutedRecord(conversation, request, timestamp)
   const apexes = useApexList()
-  const moved = record ? movedWords(record, conversation) : undefined
-  const owner = record ? ownerNow(record) : undefined
-  const here = record && owner && !moved ? record : undefined
-  const also = here ? (here.also ?? []).flatMap((thread) => apexes.find((apex) => apex.thread === thread && thread !== owner?.to) ?? []) : []
-  const why = words.moved ? "you sent it here" : words.via === "named" ? undefined : words.why
+  const { why, moved, here, sendTo: also } = automationTaskLine(words, record, conversation, apexes)
   return (
     <div data-automation-task={words.via} className="flex flex-col gap-1">
       <EventLine variant="divider" words={{ title: `From automation ${words.automation}`, detail: `task ${words.task}` }} {...(timestamp && { time: timestamp })} data-automation-task-line />
@@ -78,29 +68,25 @@ export function AutomationTaskLine({ words, timestamp, conversation, request }: 
  */
 export function RoutedHereLine({ record, conversation, text, onOwnThread }: { record: RoutingRecord; conversation?: string; text?: string; onOwnThread?: (text: string) => void }) {
   const apexes = useApexList()
-  const moved = movedWords(record, conversation)
-  const owner = ownerNow(record)
-  if (moved) return <p data-routed-here="moved" className="px-1 text-label text-faint">{moved}</p>
-  if (owner?.to === ROUTED_TO_THREAD) {
-    const could = (record.also ?? []).flatMap((thread) => apexes.find((apex) => apex.thread === thread) ?? [])
-    if (record.level !== "unsure" || !could.length) return null
+  const line = routedHere(record, conversation, apexes, Boolean(text && onOwnThread))
+  if (!line) return null
+  if (line.kind === "moved") return <p data-routed-here="moved" className="px-1 text-label text-faint">{line.words}</p>
+  if (line.kind === "unsure") {
     return (
       <div data-routed-here="unsure" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-label text-faint">
-        <span>Could be {could.map((apex) => `${apex.name}'s`).join(" or ")}</span>
+        <span>{line.words}</span>
         <span className="ml-auto flex items-center gap-1">
-          {could.map((apex) => (
+          {line.could.map((apex) => (
             <MoveAction key={apex.thread} label={`Send to ${apex.name}`} data-route-send={apex.name} onMove={() => moveRouted(record, { to: apex.thread })} />
           ))}
         </span>
       </div>
     )
   }
-  const name = owner?.name ?? apexes.find((apex) => apex.thread === owner?.to)?.name
-  if (!name) return null
   return (
     <div data-routed-here="sent" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-label text-faint">
-      <span className="min-w-0 truncate">Sent to {name} · why: {record.why}</span>
-      {record.source === "composer" && text && onOwnThread ? (
+      <span className="min-w-0 truncate">{line.words}</span>
+      {line.own && text && onOwnThread ? (
         <span className="ml-auto flex items-center gap-1">
           <MoveAction
             label="Move to a Thread"

@@ -5,7 +5,6 @@ import { ArrowLeftIcon, GitBranchIcon, ShareIcon, LaptopIcon } from "lucide-reac
 import { ACCESS_TIERS, type AccessTier } from "@mako/host/contracts/access"
 import {
   AutomationDefinitionSchema,
-  apexNamedBy,
   branchFor,
   type AutomationDefinitionInput,
   type AutomationResult,
@@ -30,6 +29,7 @@ import {
   triggerSentence,
   WHEN_AWAY_WORDS,
 } from "@/lib/automation-words"
+import { goesToChoices, goesToOwner, projectApexes, threadChoices } from "@/lib/automation-goes-to"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { automations, automationsStore, automationView, useAutomations } from "@/state/automations"
@@ -249,8 +249,8 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
   const dirty = JSON.stringify(draft) !== baseline
   // The project's Apexes, which an automation can go to; and the one it goes to, by name, for the Thread choice's words.
   const everyApex = useApexList()
-  const apexes = useMemo(() => everyApex.filter((apex) => apex.folder === draft.project).sort((a, b) => a.name.localeCompare(b.name)), [everyApex, draft.project])
-  const owner = draft.to.startsWith("apex:") ? apexes.find((apex) => apexNamedBy(apex, draft.to))?.name ?? draft.to.slice(5) : undefined
+  const apexes = useMemo(() => projectApexes(everyApex, draft.project), [everyApex, draft.project])
+  const owner = goesToOwner(apexes, draft.to)
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((current) => {
@@ -431,12 +431,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               name="to"
               value={draft.to}
               onChange={(value) => set("to", value)}
-              options={[
-                { value: "new", label: "A Thread of its own", detail: "No Apex: each run is its own work." },
-                ...apexes.map((apex) => ({ value: `apex:${apex.handle}`, label: apex.name, detail: apex.purpose ?? "An Apex of this project." })),
-                { value: "route", label: "The Apex that handles each run", detail: "For events that vary, like an issue anywhere in a repository: each goes where the router says, or to a Thread of its own when it isn't sure." },
-                ...(draft.to.startsWith("apex:") && !apexes.some((apex) => `apex:${apex.handle}` === draft.to) ? [{ value: draft.to, label: draft.to.slice(5), detail: "An Apex that isn't here now: its runs are Threads of their own until it's back." }] : []),
-              ]}
+              options={goesToChoices(apexes, draft.to)}
             />
           </Block>
 
@@ -445,13 +440,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               name="thread"
               value={draft.thread}
               onChange={(value) => set("thread", value)}
-              options={owner ? [
-                { value: "new", label: `A Fin of ${owner} each run`, detail: `${owner} hears its report as any Fin's.` },
-                { value: "standing", label: `${owner}'s own Thread`, detail: `Every run is a task in ${owner}'s Thread, which keeps its plan and memory.` },
-              ] : [
-                { value: "new", label: "A new Thread each run", detail: "Each run starts clean, its Thread named for the run." },
-                { value: "standing", label: "One standing Thread", detail: "Every run is the next message in the same Thread, so it remembers the last." },
-              ]}
+              options={threadChoices(owner)}
             />
           </Block>
 

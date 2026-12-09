@@ -118,6 +118,25 @@ function ordered<Row extends ApexPlaceRow>(rows: readonly Row[], sort: ApexSort,
   return [...unplaced, ...placed]
 }
 
+/**
+ * The pinned Apexes, which stand as tiles above the folders in the order they were pinned (`pinned`, newest first), and
+ * the rest, which the folders and the top level list. Only an Apex the person made, with a catalog row to draw, is a
+ * tile; a Thread filed in a folder, or a conversation's row, stays in its list.
+ */
+export function apexTiles<Row extends { key: string; made: boolean; tileRef?: unknown }>(rows: readonly Row[], pinned: readonly string[]) {
+  const at = new Map(pinned.map((path, index) => [path, index]))
+  const tiles = rows.filter((each) => each.made && each.tileRef && at.has(each.key)).sort((left, right) => at.get(left.key)! - at.get(right.key)!)
+  return { tiles, listed: tiles.length ? rows.filter((each) => !tiles.includes(each)) : rows }
+}
+
+/**
+ * What Promote folder to Apex moves into the new Apex as its Fins: the folder's Threads that aren't Apexes (`byThread`
+ * holds those). None, for a folder of Apexes alone, and nothing is offered.
+ */
+export function folderThreadsToPromote<Entry>(threads: readonly string[], byThread: Readonly<Record<string, Entry | undefined>>): string[] {
+  return threads.filter((thread) => thread && !byThread[thread])
+}
+
 /** The Apexes shown, in their folders and at the top level, each list as `places.sort` orders it. */
 export function arrangeApexes<Row extends ApexPlaceRow>(rows: readonly Row[], places: ApexPlaces): ArrangedApexes<Row> {
   const folderOf = new Map<string, string>()

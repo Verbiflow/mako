@@ -32,13 +32,12 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * - `MAC`: on a Mac, for every pull request that reaches the UI and on main.
  * - `LINUX`: on Linux under Xvfb for a pull request, on a Mac on main: it passed both of two runs there (#1787) and
  *   again in #1792, in about the time a Mac takes. The rest fail there on what a Mac does otherwise (⌘ rather than
- *   Ctrl, "this Mac", a frame's timing in software GL, a touch), or pass four to eight times slower (shiver-card-ui
- *   317 s against 70). A Linux runner starts in seconds and there are hundreds; the
+ *   Ctrl, "this Mac", a frame's timing in software GL, a touch), or pass four to eight times slower. A Linux runner starts in seconds and there are hundreds; the
  *   org's Macs are 50. On 2026-12-08 every Mac suite ran on Linux twice, on GitHub's ubuntu-24.04 runner and on a
  *   32-core EC2 machine (docs/ci-runners.md): the 38 that passed both, whose every part took 150 s or less there and
  *   whose checks run there rather than skip (window-cover's helper is the Mac's alone), moved here. Their Linux seconds
  *   are that run's. The 46 that failed both, and those that passed slower than that (session-picker-ui,
- *   orch-ui, image-markup-ui), stay on the Mac.
+ *   image-markup-ui), stay on the Mac.
  * - `MAIN`: on main alone, on a Mac. In the four weeks to 2026-12-04 it failed no pull request, or one, while it took
  *   20 s or more; main still runs it after every merge.
  * - `MOVES`: on a Mac for a pull request that moves a Thread or names its place (`ci-changes.mjs`'s `moves`), in a job of
@@ -70,30 +69,22 @@ const SUITES = [
   [170, "test:rail-ui", MAC],
   [180, "test:lazy-pieces-ui", LINUX],
   [91, "test:account-devices-ui", MAC],
-  [84, "test:agent-ask-ui", MAC],
   [71, "test:cloud-turn-on-ui", MAC],
   [73, "test:phone-scroll-ui", MAC],
   [83, "test:inbox-ui", MAC],
-  [64, "test:fin-transitions-ui", LINUX],
   [43, "test:workspace-ui", MAC],
   [49, "test:side-rail-ui", MAC],
   [40, "test:account-threads-ui", LINUX],
-  [23, "test:apex-folders-ui", MAC],
   // Its hidden window's capture timed out on every mac-host gate run (GPU or software, hidden or shown), while the
   // hidden windows of the UI suites here capture on the same macos-15 image.
   [20, "test:desk-browser-electron", MAC],
-  [93, "test:shiver-card-ui", MAC],
-  [16, "test:fin-counts-ui", LINUX],
   // Under 20 s, or too new to have a record, so they stay at review.
   [30, "test:queued-edit-ui", LINUX],
   [25, "test:search-keys-ui", MAC],
   [18, "test:mend-ui", LINUX],
-  [22, "test:fin-view-keeps-ui", MAC],
-  [20, "test:ask-steps-ui", MAC],
   [10, "test:model-connections-ui", MAC],
   [8, "test:terminal-ui", MAC],
   [15, "test:shell-run-ui", LINUX],
-  [8, "test:fins-fresh-on-return-ui", MAC],
   [12, "test:recipe-approval-ui", LINUX],
   // Quarantined on main until 2026-12-09, and each failure there was the product's. page-fit-ui (13 main commits, 6
   // pull requests): a frame that chased its own page (#1465), took a height from a page not laid out yet (#1670), or
@@ -105,14 +96,11 @@ const SUITES = [
   [88, "test:page-fit-ui", LINUX],
   [42, "test:checkpoints-ui", LINUX],
   [42, "test:cloud-start-ui", MAC],
-  [44, "test:question-card-ui", LINUX],
-  [20, "test:fin-pips-ui", LINUX],
   [17, "test:agent-load-ui", LINUX],
   // Drawn with ⌘ chords and a finger's touches, as the desk and a phone take them.
   [25, "test:image-markup-ui", MAC],
   // A desk window under another app's of its own size hears it's covered, through the Mac helper.
   [15, "test:window-cover", MAC],
-  [40, "test:fin-decision-ui", LINUX],
   [20, "test:page-assets-ui", MAC],
   [19, "test:browser-settings-ui", LINUX],
   [9, "test:internal-review-ui", LINUX],
@@ -123,11 +111,6 @@ const SUITES = [
   // took away): each passed alone on a Mac, its seconds from there.
   [57, "test:phone-open-ui", MAC],
   [22, "test:web-desk-ui", MAC],
-  [15, "test:apex-dialog-ui", LINUX],
-  [22, "test:apex-proposal-ui", LINUX],
-  [6, "test:apex-suggestions-ui", LINUX],
-  [14, "test:automation-routing-ui", LINUX],
-  [5, "test:led-apex-notes-ui", LINUX],
   [10, "test:rail-health-ui", MAC],
   [25, "test:session-picker-ui", MAC],
   [5, "test:rail-focus-ui", LINUX],
@@ -140,13 +123,9 @@ const SUITES = [
   [37, "test:phone-rail-ui", MAC],
   [20, "test:project-settings-ui", LINUX],
   [19, "test:prompt-suggestions-ui", LINUX],
-  // Rotted unseen until 2026-12-06: a folded Apex hangs no Fins since #1444, and needs-you never unfolded it; a stopped
-  // turn's words fold behind its stopped line since #1024, and its fixture's entries were the shape from before Entry
-  // (2b5bdbe4c8); a sent message is held near the top since #1022, a fork's parent's turns above it, out of view.
-  [10, "test:needs-you-ui", LINUX],
-  // Out of CI until 2026-12-07: it read the rail as #338 drew it, the Fins that need the person alone under their Apex;
-  // an opened Apex hangs its open Fins since #1444, and the runner's window was cut before atSize.
-  [45, "test:orch-ui", MAC],
+  // Rotted unseen until 2026-12-06: a stopped turn's words fold behind its stopped line since #1024, and its fixture's
+  // entries were the shape from before Entry (2b5bdbe4c8); a sent message is held near the top since #1022, a fork's
+  // parent's turns above it, out of view.
   // Passed on this Mac and not on the runner until each was fixed for it: the mock sent the proposing Thread's
   // ask before a slow page had read the boot; the cloud desk and app setup windows were cut to the runner's screen,
   // and pressed what hadn't drawn or held still yet; git-ui pressed a file's More while Review's stream, just
@@ -164,7 +143,6 @@ const SUITES = [
   [10, "test:recovery-notice-ui", LINUX],
   [41, "test:machine-notice-ui", MAC],
   [36, "test:phone-composer-ui", MAC],
-  [32, "test:apex-handoff-ui", LINUX],
   // Left out of the above as over a minute on this Mac (65 to 82 s), which was each compiling its pages cold in a Vite
   // server of its own. On the runner, from the job's shared server (`ui-vite.mjs`, which stage-panes and turn-wait
   // didn't use), they took the seconds here (runs 47685433796 and 47710466322).
@@ -176,7 +154,6 @@ const SUITES = [
   // Settings › Fins' cloud spend a day (2026-12-07): a short check, by its time on this Mac.
   [15, "test:cloud-spend-ui", LINUX],
   // No failure on a pull request in four weeks, or one, at 20 s or more.
-  [41, "test:placed-fin-ui", MAIN],
   [39, "test:settings-rows-ui", MAIN],
   [36, "test:open-project-ui", MAIN],
   [30, "test:approval-answer-ui", MAIN],
@@ -241,8 +218,6 @@ const PART_SECONDS = {
   "test:rail-ui: scripts/test-store-formats-ui.mjs": 27,
   "test:account-devices-ui: scripts/test-account-devices-ui.mjs": 63,
   "test:account-devices-ui: scripts/test-web-devices-ui.mjs": 46,
-  "test:agent-ask-ui: scripts/test-agent-ask-ui.mjs": 89,
-  "test:agent-ask-ui: scripts/test-agent-ask-ui.mjs --warm-server": 68,
   "test:desk-browser-electron: electron scripts/test-desk-browser-electron.mjs": 49,
 }
 

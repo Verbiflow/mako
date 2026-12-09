@@ -20,6 +20,7 @@ import { HarnessIcon } from "@/components/ui/provider-icon"
 import { ASK_TOUCH, runChoice, type AskCard as AskWords } from "@/lib/ask-card"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { clusterName, clusterTitle } from "@/lib/routing-lines"
 import { agentAskCard, answerAgentAsk } from "@/state/agent-ask-cards"
 import { checkPlan, openNewApex, planKey, takeProposedDescription, type PlanAsk } from "@/state/apexes"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
@@ -478,12 +479,6 @@ export function AutomationFailRow({ rowKey, name, why, at, selected, onSelect, o
   )
 }
 
-/** "Billing alerts" from the router's "billing alerts": a cluster's words as a name, its first letter up. */
-function clusterName(cluster: string): string {
-  const words = cluster.trim().replace(/\s+/g, " ")
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
-
 /**
  * "New Apex: Billing alerts?": tasks no Apex took that share a topic (`ClusterProposal`), as one proposal with its
  * evidence and one action. Make it opens New Apex with the name, the folder and a drafted description; × waves it off
@@ -498,7 +493,7 @@ export function ClusterRow({ proposal, now, selected, onSelect }: { proposal: Cl
         <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
           <ApexMark className="size-3.5" />
         </span>
-        <span className="min-w-0 shrink truncate text-ui font-medium text-foreground">New Apex: {name}?</span>
+        <span className="min-w-0 shrink truncate text-ui font-medium text-foreground">{clusterTitle(proposal.cluster)}</span>
         <span className={cn(ROW_META, "min-w-0 shrink-[4] truncate")}>{clusterWords(proposal, now)}</span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           <Choice n={1} answer="make" primary disabled={false} onClick={() => { inboxView.close(); openNewApex(proposal.folder, { key: proposal.key, name }) }}>

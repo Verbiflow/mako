@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { APEX_NAME_CHARS, descriptionRefusal } from "@mako/host/contracts/apexes"
-import { FIN_WORD } from "@mako/host/contracts/agents"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import type { FinTarget } from "@mako/host/contracts/fin-tuning"
 import { TargetPicker } from "@/components/settings/fin-rules"
@@ -11,7 +10,7 @@ import { Action, FIELD, Keys } from "@/components/ui/kit"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { DescriptionCount, DescriptionField } from "@/components/apexes/description-field"
 import { formatChord } from "@/extend/commands"
-import { AREA_LABEL, sizingLine } from "@/lib/apex-sizing"
+import { AREA_LABEL, gatheredWords, sizingLine } from "@/lib/apex-sizing"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { acp } from "@/state/acp"
@@ -110,11 +109,6 @@ async function openWhenHeard(conversation: string): Promise<void> {
     }
     await new Promise((resolve) => setTimeout(resolve, 125))
   }
-}
-
-/** "Its 3 Threads become this Apex's Fins, with their history." */
-function gatheredWords(count: number): string {
-  return count === 1 ? `Its Thread becomes this Apex's ${FIN_WORD}, with its history.` : `Its ${count} Threads become this Apex's ${FIN_WORD}s, with their history.`
 }
 
 /** A home folder itself is no project: an Apex there would let its Fins loose on everything the person keeps. */

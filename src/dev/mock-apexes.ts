@@ -1,9 +1,8 @@
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import type { ApexSuggestions, BetweenRow } from "@mako/host/contracts/apexes"
 import { describedAs, answeredLine, checkPlanItem, parsePlan, planQuestion, planText, ruleParts, RULES_BUDGET_CHARS, type ApexEntry, type ApexRulesReading, type PersonLayers, type RuleLayer } from "@mako/host/contracts/apexes"
 import type { Memory } from "@mako/host/contracts/memory"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
-import { routedAt, type ClusterProposal, type RoutingRecord } from "@mako/host/contracts/routing"
+import { routedAt, type RoutingRecord } from "@mako/host/contracts/routing"
 import { APEX_CONVERSATION, APEX_CWD, APEX_THREAD, APEX_TITLE, benchApex, MOCK_ELSEWHERE_PATH, MOCK_ELSEWHERE_THREAD, MOCK_ELSEWHERE_TITLE, QUIET_APEX } from "./mock-apex-thread"
 import type { ApexElsewhere } from "@mako/host/contracts/apex-belonging"
 
@@ -75,24 +74,9 @@ const NEW_PLAN = `# ${APEX_TITLE}
 ## Revisit
 `
 
-/** Routing's mock: records a scene adds (`window.apexScene.routed`), and with `&routing` a cluster of unowned work. */
-const ROUTING = SEARCH.has("routing")
-/** `&suggest`: the Inbox's suggestions about Apexes, one Thread that keeps starting Fins and one Apex working in two projects. */
-const SUGGEST = SEARCH.has("suggest")
-/** `&proposed`: the Apex proposed a new description, waiting for the person (`ApexProfile.proposed`). */
-const PROPOSED = SEARCH.has("proposed")
 /** `&health`: the Apexes hold, owe and queue some work, as their rail rows count it. */
 const HEALTH = SEARCH.has("health")
 
-/** Between Apexes rows a scene adds (`window.apexScene.between`), above the Overview's three, and the person's send-backs. */
-let mockBetween: BetweenRow[] = []
-const sentBackCalls: Array<{ conversation: string; request: string }> = []
-export function addMockBetween(rows: BetweenRow[]): void {
-  mockBetween = [...rows, ...mockBetween.filter((row) => !rows.some((each) => each.key === row.key))]
-}
-export function mockSentBack(): ReadonlyArray<{ conversation: string; request: string }> {
-  return sentBackCalls
-}
 /** Move into Apex and Remove from Apex as this window asked its host, for a click-through to read. */
 const gatherCalls: Array<{ apex: string; threads: string[]; confirm: boolean }> = []
 const releaseCalls: string[] = []
@@ -103,9 +87,8 @@ export function mockReleases(): readonly string[] {
   return releaseCalls
 }
 
-/** The second Apex a routing scene has, which a routed task's line offers. */
-export const MOCK_BACKEND_THREAD = "1ead1ead-3000-4000-8000-00000000b4ck"
-export const mockRoutingRecords: RoutingRecord[] = []
+/** The routing records the window's sends made, as `mako:routing-of` reads them back. */
+const mockRoutingRecords: RoutingRecord[] = []
 
 export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "routingOf" | "routingSent" | "routingMove" | "routingClusters" | "routingMute" | "apexSuggestions" | "quietApexSuggestion" | "routingClusterDraft" | "apexes" | "routeToApex" | "draftApexDescription" | "createApex" | "promoteApex" | "updateApex" | "useApexProposal" | "dismissApexProposal" | "demoteApex" | "gatherIntoApex" | "releaseFromApex" | "apexSeen" | "apexPlan" | "apexBetween" | "apexSendBack" | "saveApexPlan" | "checkApexPlan" | "answerApexPlan" | "apexRules" | "saveRuleLayer" | "ruleLayers" | "forgetMemory" | "remembered" | "putMemory"> {
   const now = Date.now()
@@ -123,19 +106,7 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
         folder: APEX_CWD,
         harness: "claude",
         ...(HEALTH && { health: { waiting: 1, owes: 1, queued: 2 } }),
-        ...(PROPOSED && { proposed: { text: "Phone and iPad polish before 0.9: notices, sheets, chips, dictation and widgets.\nCovers: the web client's phone and iPad forms, sheets, chips, dictation and the home-screen widgets.\nNot: the desk (Desk), the host (Host).", why: "You've sent me the widget work twice and I did it.", at: now - 20 * 60_000 } }),
-      }, ...(ROUTING ? [{
-        thread: MOCK_BACKEND_THREAD,
-        name: "Backend",
-        ...describedAs("The API, its database and the billing webhooks' server side.\nCovers: api/, migrations, the orders and refunds endpoints.\nNot: the apps (Mobile polish)."),
-        createdAt: now - 9 * 86_400_000,
-        from: "new" as const,
-        by: "person" as const,
-        handle: "mako-b4ck",
-        conversation: "1ead1ead-2000-4000-8000-0000000b4ck",
-        folder: APEX_CWD,
-        harness: "codex",
-      }] : []), ...Array.from({ length: BENCH }, (_, index): ApexEntry => {
+      }, ...Array.from({ length: BENCH }, (_, index): ApexEntry => {
         const bench = benchApex(index)
         return { thread: bench.thread, name: bench.title, handle: `bench-${index + 1}`, createdAt: now - (index + 4) * 86_400_000, from: "new", by: "person", conversation: bench.conversation, folder: bench.cwd, harness: "claude" }
       })]
@@ -179,18 +150,6 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     })
     return { as, parts, budget: RULES_BUDGET_CHARS, texts: { you: layers.you, "you-folder": layers.youFolder, folder: layers.folder, apex: kept.apex ?? "", "apex-fins": kept["apex-fins"] ?? "" }, folder: APEX_CWD, folderName: "mako", memories: layers.memories }
   }
-  let clusters: ClusterProposal[] = ROUTING ? [{
-    key: "billing alerts",
-    cluster: "billing alerts",
-    count: 4,
-    since: now - 5 * 86_400_000,
-    titles: ["Stripe hooks: invoice.payment_failed for acct 3", "Stripe hooks: charge.dispute.created", "Stripe hooks: invoice.payment_failed for acct 9", "Stripe hooks: customer.subscription.deleted"],
-    folder: APEX_CWD,
-  }] : []
-  let suggestions: ApexSuggestions = SUGGEST ? {
-    leads: [{ key: `lead:${MOCK_ELSEWHERE_THREAD}`, thread: MOCK_ELSEWHERE_THREAD, conversation: MOCK_ELSEWHERE_THREAD, title: "Release prep", days: 4, fins: ["Changelog for 4.2", "Store screenshots", "Version bump"] }],
-    splits: [{ key: `split:${APEX_THREAD}:/Users/you/web`, apex: APEX_THREAD, name: APEX_TITLE, areas: [{ folder: APEX_CWD, name: "mako", fins: 7 }, { folder: "/Users/you/web", name: "web", fins: 4 }] }],
-  } : { leads: [], splits: [] }
   return {
     routingOf: async (conversation) => mockRoutingRecords.filter((record) => routedAt(record, conversation)),
     routingSent: async (send) => {
@@ -207,14 +166,11 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
       mockRoutingRecords[at] = next
       return { record: next }
     },
-    routingClusters: async () => clusters,
-    apexSuggestions: async () => suggestions,
-    quietApexSuggestion: async (key) => {
-      suggestions = { leads: suggestions.leads.filter((each) => each.key !== key), splits: suggestions.splits.filter((each) => each.key !== key) }
-    },
-    routingMute: async (key) => {
-      clusters = clusters.filter((cluster) => cluster.key !== key)
-    },
+    // No Thread keeps starting Fins and no unowned work clusters in the mock, so nothing is suggested.
+    routingClusters: async () => [],
+    apexSuggestions: async () => ({ leads: [], splits: [] }),
+    quietApexSuggestion: async () => {},
+    routingMute: async () => {},
     routingClusterDraft: async () => "Billing alerts: failed payments, disputes and cancelled subscriptions from Stripe.\nCovers: the Stripe webhooks, dunning emails, the billing dashboard.\nNot: pricing pages (Web).",
     apexes: async () => apexes,
     draftApexDescription: async () => "Release trains and the changelog.\nCovers: release branches, CHANGELOG.md, store submissions.",
@@ -295,23 +251,14 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
     apexBetween: async (thread) => {
       const now = Date.now()
       return thread !== apexes[0]?.thread ? [] : [
-        ...mockBetween,
         { key: "m1", at: now - 25 * 60_000, way: "out" as const, peer: "Backend", kind: "handoff" as const, text: "/v2/orders returns 100× prices since #412", task: "github:acme/app#431", state: "held" as const },
         { key: "m2", at: now - 2 * 3_600_000, way: "in" as const, peer: "Web", kind: "ask" as const, text: "Which token for the widget's accent?", state: "answered" as const, answeredAt: now - 100 * 60_000 },
         // Yesterday at noon, so it reads "Yest." at any hour: 26 hours back is two days back before 2 a.m.
         { key: "m3", at: new Date(now).setHours(-12, 0, 0, 0), way: "in" as const, peer: "Backend", kind: "fyi" as const, text: "Merged /v2/orders", state: "delivered" as const },
       ]
     },
-    // The person sends a handoff back: its row says when, as the host's `markApexSentBack` would.
-    apexSendBack: async (conversation, request) => {
-      const row = mockBetween.find((each) => each.key === request && each.way === "in" && each.kind === "handoff")
-      if (!row) return { refused: "conflict", why: "That isn't a task another Apex handed this one." }
-      sentBackCalls.push({ conversation, request })
-      if (row.sentBack !== undefined) return { to: row.peer, at: row.sentBack, deduped: true }
-      const at = Date.now()
-      mockBetween = mockBetween.map((each) => (each === row ? { ...each, sentBack: at } : each))
-      return { to: row.peer, at }
-    },
+    // None of the scene's Between Apexes rows is a handoff to this Apex, so there's nothing to send back.
+    apexSendBack: async () => ({ refused: "conflict" as const, why: "That isn't a task another Apex handed this one." }),
     apexPlan: async (thread) => {
       const text = plans.get(thread) ?? ""
       return { text, chars: text.length }

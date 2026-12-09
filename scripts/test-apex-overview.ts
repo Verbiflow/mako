@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { test } from "node:test"
+import { parsePlan } from "@mako/host/contracts/apexes"
 import { childEntry, ThreadParentSchema, type ChildState } from "@mako/host/contracts/agents"
 import type { LiveBatch, LiveSummary } from "@mako/host/contracts/live-conversations"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -8,7 +9,7 @@ import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-ide
 import type { ThreadWorktree, WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
 import { acpStore, railAcpStore } from "../src/state/acp-state"
 import { apexOnScreen } from "../src/state/agents-offered"
-import { OVERVIEW_SECTIONS, overviewChildren, overviewPulls, overviewSection, sameFins, treeFins, type OverviewSection } from "../src/state/apex-overview"
+import { OVERVIEW_SECTIONS, notesKeeper, overviewChildren, overviewPulls, overviewSection, planEmptyLine, sameFins, shownPlan, treeFins, type OverviewSection } from "../src/state/apex-overview"
 import { applyLiveBatch, listLive } from "../src/state/live-recovery"
 import { APEX_COMPANION, shownCompanion } from "../src/state/stage"
 
@@ -185,4 +186,18 @@ test("an Apex's right rail opens on its Overview until the person picks another 
   acpStore.set({ activeKey: OTHER })
   assert.equal(apexOnScreen(railAcpStore.get()), undefined, "a Thread with no Fins is no Apex")
   assert.equal(shownCompanion(open, undefined, undefined), "changes", "and keeps what the rail showed")
+})
+
+test("a Thread that leads Fins keeps a plan and rules in its Overview as an Apex does, saying how its plan gets written", () => {
+  const apex = { thread: "apex-thread", name: "Mobile", handle: "mobile-3k9d" }
+  assert.equal(notesKeeper(apex, "apex-thread", 0, "Mobile"), apex, "a deliberate Apex keeps them, Fins or none")
+  assert.deepEqual(notesKeeper(undefined, "led-thread", 2, "Release prep"), { thread: "led-thread", name: "Release prep" }, "a Thread that leads Fins keeps them, by the name it's shown by")
+  assert.equal(notesKeeper(undefined, "plain-thread", 0, "Notes"), undefined, "a Thread that leads none keeps nothing")
+  assert.equal(notesKeeper(undefined, undefined, 2, "Notes"), undefined)
+  assert.deepEqual(shownPlan(undefined), { sections: [], empty: true }, "no plan yet")
+  assert.equal(planEmptyLine("Release prep"), "Release prep writes its plan as it works: what's on now, what waits on you, what's decided.")
+  assert.equal(shownPlan(parsePlan("## Now\n\n## Decided\n")).empty, true, "empty headings are no plan")
+  const waiting = shownPlan(parsePlan("## Waiting on you\n- [ ] Pick the icon\n"))
+  assert.deepEqual([waiting.sections, waiting.empty], [[], false], "what waits on the person is under Needs you, and the plan isn't empty")
+  assert.deepEqual(shownPlan(parsePlan("## Now\n- [ ] Ship the sheet\n## Waiting on you\n- [ ] Pick the icon\n")).sections.map((section) => section.name), ["Now"])
 })

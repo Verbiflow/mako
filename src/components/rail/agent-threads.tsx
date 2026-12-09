@@ -1,4 +1,5 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
+import { folderPage } from "@/lib/folder-page"
 import { nudgeProject, startProjectDrag, useProjectDrag } from "@/components/rail/project-drag"
 import { ProjectDragLayer } from "@/components/rail/project-drag-layer"
 import { orderByHand, placedByHand, useProjectOrder } from "@/state/project-order"
@@ -160,13 +161,6 @@ import {
  * how long ago.
  */
 
-/**
- * Rows a folder shows before "More". The same count for every folder:
- * selecting a project must not grow it and shrink the one you came from.
- */
-const FOLDER_LEAD_ROWS = 4
-/** Each press of "More" reveals this many further rows. */
-const PAGE_ROWS = 5
 const PINNED_ROWS = 8
 /** An Apex on its own in the rail: loaded the first time one is opened, so the window's start carries none of it. */
 /** Threads the rail's Threads list draws before "Show more", and how many each press adds: the rest wait unrendered. */
@@ -1397,10 +1391,7 @@ const FolderSection = memo(function FolderSection({
   const folded = doneKeys ? new Set(doneKeys.split("\n")) : null
   const refs = folded ? folder.refs.filter((ref) => !folded.has(ref.path)) : folder.refs
   const doneRefs = folded && showDone ? folder.refs.filter((ref) => folded.has(ref.path)) : []
-  const limit = FOLDER_LEAD_ROWS + pages * PAGE_ROWS
-  const shownLive = liveAgents.slice(0, limit)
-  const visible = refs.slice(0, Math.max(0, limit - shownLive.length))
-  const more = refs.length + liveAgents.length - visible.length - shownLive.length
+  const { shownLive, visible, more } = folderPage(refs, liveAgents, pages)
   const project = folder.cwd === null ? null : { ...folder, cwd: folder.cwd }
   // A project with a folder moves by hand, when the list is in the order worked in; a hidden one stays under Hidden.
   const sortBy = usePrefs((prefs) => prefs.railSortBy)

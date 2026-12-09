@@ -98,4 +98,33 @@ assert.equal(planAsksOf([apex], {}).length, 0, "no plan, no lines")
   assert.equal(inboxCount({ asks, toRead: [] }, []), 5, "the count still says each Thread that waits")
 }
 
+// What an agent asked through Mako's tools is listed once, in its line; a Fin's own ask goes to its Apex first, as its
+// harness's approvals do, and isn't the person's until its Apex's roster leaves it to them.
+{
+  // SAFETY: a live conversation with an agent's ask in its control; the Inbox reads its key, parent and asks.
+  const conversation = (key: string, parent?: string): LiveAcpConversation => ({
+    kind: "live",
+    key,
+    draftKey: key,
+    harness: "codex",
+    cwd: "/Users/you/mako",
+    title: key,
+    blocks: [],
+    queued: [],
+    hiddenUserPrompt: null,
+    createdAt: 0,
+    updatedAt: 0,
+    revision: 1,
+    session: { connection: "connected", id: key, harness: "codex", cwd: "/Users/you/mako", status: "ready", modes: [], currentMode: null, configOptions: [] },
+    permission: null,
+    sending: false,
+    canceling: false,
+    ...(parent && { parent: { thread: parent } }),
+    control: ConversationControlSchema.parse({ activeBindingId: crypto.randomUUID(), bindings: [], transfers: [], asks: [{ id: `ask-${key}`, at: 1, want: { kind: "move", move: `m-${key}`, handsOff: false } }] }),
+  }) as LiveAcpConversation
+  const asks = inboxModel({ ...acpStore.get(), activeKey: null, conversations: { apex: conversation("apex"), fin: conversation("fin", apex.thread) } }, threadsStore.get(), setupStore.get()).asks
+  assert.deepEqual(asks.map((ask) => [ask.kind, ask.key, ask.question]), [["agent-ask", "agent-ask:apex:ask-apex", "Wants to move this Thread to the cloud"]], "the ask is listed once; a Fin's own isn't the person's until its Apex leaves it")
+  assert.equal(inboxCount({ asks, toRead: [] }, []), 1, "and counted")
+}
+
 console.log("PASS: the Inbox's count is its asks and the Apex plan lines waiting on the person, and a Thread held by its limit under Ask me")

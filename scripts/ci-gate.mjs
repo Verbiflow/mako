@@ -101,6 +101,35 @@ export const STEPS = [
   [1, "npm run test:fin-row-time"],
   [0, "npm run test:steer-notices"],
   [1, "npm run test:fin-decisions"],
+  // An Apex's rail row: its ring and words, its folded ask, its open Fins needs-you first and six at most, the phone's
+  // hung Fins with a placed one once, and folder paging.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-apex-row-fins.ts"],
+  // A Fin opened in place and what follows it, Agents' and a Session chip's readings, Fins fresh on return, and an
+  // Apex's Fins and transcript kept through every session transition.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-fin-roster-view.ts"],
+  // A Fin waiting on the person: its rail line, its ask above its own composer, Done · needs you, its Inbox row.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-fin-asks-view.tsx"],
+  // A question form a step at a time: its head, tabs, Recommended as a tag, picks, own words, Send and Later.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-question-steps.tsx"],
+  // An agent's asks in their own words, values written before the allow, one Inbox row per cause.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-agent-ask-cards.tsx"],
+  // One count for the Inbox page and the rail, each ask listed once, causes counted once.
+  [1, "npm run test:inbox-count"],
+  // The Shiver card's counts, rows and answers, and a wake's one update, from the mock Apex scene.
+  [2, "esbuild scripts/test-shiver-card.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --splitting --outdir=node_modules/.tmp/test-shiver-card --out-extension:.js=.mjs --log-level=warning && node --max-old-space-size=256 node_modules/.tmp/test-shiver-card/test-shiver-card.mjs"],
+  // An Apex's front door: the routing line, Reply and @ straight to a Fin, Stop's question, a Fin's crumb and cards,
+  // Diagnostics' counts.
+  [2, "esbuild scripts/test-orch-surfaces.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --splitting --outdir=node_modules/.tmp/test-orch-surfaces --out-extension:.js=.mjs --log-level=warning && node --max-old-space-size=256 node_modules/.tmp/test-orch-surfaces/test-orch-surfaces.mjs"],
+  // What the lines between Apexes say: a handoff held, delivered, sent back.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-apex-mail-line.ts"],
+  // The router's lines on a routed run, the Inbox cluster's New Apex and the automation editor's Goes to.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-routing-lines.ts"],
+  // The Inbox's Apex suggestions in words.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-apex-suggestion-words.ts"],
+  // An Apex's description field and its count, how big an Apex is, a proposed description word by word.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-apex-description.ts"],
+  // Apexes' plan, rules, create and promote, and a proposed description used or dismissed.
+  [2, "tsx scripts/test-apexes.ts"],
   [1, "npm run test:live-controls"],
   [1, "npm run test:cloud-placement"],
   [2, "npm run test:prompt-delivery"],

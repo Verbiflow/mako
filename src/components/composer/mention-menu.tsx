@@ -50,7 +50,7 @@ import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useWorktrees } from "@/state/worktrees"
 import { codeOfThread, handleOfThread, handleProject, handleSearchKey } from "@/lib/thread-handle"
 import { handleCode } from "@mako/host/contracts/thread-handles"
-import { addressableFins, finPick, useThreadChildren } from "@/state/apex-fins"
+import { addressableFins, finMentionHint, finPick, useThreadChildren } from "@/state/apex-fins"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import type { LiveSessionCommand } from "@/lib/types"
 import { openSettings } from "@/lib/open-settings"
@@ -189,7 +189,7 @@ export function MentionMenu({
     const rows = rankReferences(addressableFins(fins).map((fin) => ({
       value: finPick(fin.fin),
       title: fin.title,
-      hint: fin.name === fin.title ? `${FIN_WORD} · straight to it` : `${FIN_WORD} · ${fin.name} · straight to it`,
+      hint: finMentionHint(fin),
       icon: <HarnessIcon harness={fin.provider} className="size-3.5" />,
       key: `${fin.title} ${fin.name} fin`,
     })), query)

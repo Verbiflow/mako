@@ -1,6 +1,6 @@
 import { toast } from "sonner"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
-import type { ProjectVariableRemove, ProjectVariablesView, ProjectVariableWrite, VariablePut } from "@mako/host/contracts/project-variables"
+import { variableValueProblem, type ProjectVariableRemove, type ProjectVariablesView, type ProjectVariableWrite, type VariablePut } from "@mako/host/contracts/project-variables"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acpStore } from "@/state/acp-state"
 import { createHook, createStore } from "@/state/store"
@@ -181,6 +181,24 @@ export async function provideVariables(provide: VariablesProvide, values: Readon
   }
   if (projectVariablesStore.get().byFolder[folder]?.here === false && !(await setProjectVariablesHere(folder, true))) return failedToast(folder)
   return true
+}
+
+/** Provide is ready once every name has a value Settings would take. */
+export function variablesReady(names: readonly string[], values: Readonly<Record<string, string>>): boolean {
+  return names.every((name) => Boolean(values[name]) && variableValueProblem(values[name]!) === undefined)
+}
+
+/**
+ * A `variables` card's answer, wherever it's drawn: Provide writes every value first and allows only once they all
+ * landed; Not now declines and writes nothing. True once the answer landed; the card is answerable again otherwise.
+ */
+export async function answerVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>, allow: boolean, onAnswer: (allow: boolean) => Promise<boolean>): Promise<boolean> {
+  return allow ? (await provideVariables(provide, values)) && (await onAnswer(true)) : await onAnswer(false)
+}
+
+/** A server's Sign in card's answer: the person's sign-in first, then the allow; Not now declines. */
+export async function answerSignIn(provide: VariablesProvide, signIn: boolean, onAnswer: (allow: boolean) => Promise<boolean>): Promise<boolean> {
+  return signIn ? (await signInServer(provide)) && (await onAnswer(true)) : await onAnswer(false)
 }
 
 /**

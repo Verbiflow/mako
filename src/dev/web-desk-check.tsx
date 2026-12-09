@@ -24,7 +24,7 @@ import { applyTheme } from "@/web-client/theme"
 import type { WebSession } from "@/web-client/threads"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { BUSY_CWD, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE, busyActivity, busySnapshot } from "./mock-busy-thread"
-import { apexCopySnapshot, apexFins, apexSnapshot, placedSnapshot, APEX_CONVERSATION, APEX_CWD, APEX_SESSION, APEX_THREAD, APEX_TITLE, PLACED_ASKS, PLACED_CONVERSATION, PLACED_DEVICE, PLACED_SCENE, PLACED_SESSION, PLACED_THREAD, PLACED_TITLE, PLACED_WHERE } from "./mock-apex-thread"
+import { apexCopySnapshot, apexFins, apexSnapshot, APEX_CONVERSATION, APEX_CWD, APEX_SESSION, APEX_THREAD, APEX_TITLE, PLACED_DEVICE, PLACED_WHERE } from "./mock-apex-thread"
 import { listedFins } from "@mako/host/contracts/children"
 import { checkPlanItem, listedApex } from "@mako/host/contracts/apexes"
 import "@/web-client/apexes"
@@ -140,9 +140,6 @@ getMako().onEvent((event) => {
 })
 const apex = row({ session: APEX_SESSION, thread: APEX_THREAD, threadTitle: APEX_TITLE, conversation: APEX_CONVERSATION, harness: "claude", title: APEX_TITLE, folder: APEX_CWD, createdAt: now, activityAt: now })
 
-// `?placed=loft|off`: a Fin of the Apex's placed on Loft, which lists it to the account under its Apex; `off` leaves the
-// Apex's own device quiet, the Fin's row still saying what it asks.
-if (PLACED_SCENE) apex.fins = listedFins(apexFins())
 // `?listed=off`: the Apex's Mac is off and this page read nothing from it: its row says its deliberate Apex (`apex`)
 // and its Fins, as last known, and the Overview in Agents draws them; `webDeskCheck.back()` brings the Mac back.
 const LISTED = search.get("listed")
@@ -153,7 +150,6 @@ if (sceneApex) {
   apex.apex = listedApex(sceneApex, scenePlan.text, Date.now() - 30 * 60_000)
   apex.fins = listedFins(apexFins())
 }
-const placedRow = row({ session: PLACED_SESSION, thread: PLACED_THREAD, conversation: PLACED_CONVERSATION, harness: "opencode", title: PLACED_TITLE, state: "waiting", waitingOn: PLACED_ASKS, waitingFor: "approval", runsOn: { kind: "device", deviceId: PLACED_DEVICE }, createdAt: now, activityAt: now })
 /** `?places`' Mac behind on Mako, which updates itself when asked. */
 const STALE_MAC = "5f0d0000-0000-4000-8000-00000000f0f0"
 /** A device's runtime link as the account holds one that's up. */
@@ -183,10 +179,10 @@ threadsStore.set({ composerHarness: "claude", descriptors: fixtureHarnesses })
 store.set({ messages: [], stream: null })
 accountListStore.set({
   phase: "live",
-  ...((PLACED_SCENE === "off" || LISTED === "off") && { quiet: new Map([[STUDIO, new Date(Date.now() - 25 * 60_000).toISOString()]]) }),
+  ...(LISTED === "off" && { quiet: new Map([[STUDIO, new Date(Date.now() - 25 * 60_000).toISOString()]]) }),
   // `&why=sleep|quit|sign-out`: what the Mac said as it went, as the account's stream carries it.
   ...(QUIET_WHY && { quietWhy: new Map([[STUDIO, QUIET_WHY]]) }),
-  rows: [...busy, apex, ...(placedSnapshot() ? [placedRow] : []), ...native],
+  rows: [...busy, apex, ...native],
   // `?machine`: the Threads run on a machine of the person's own, so the rail, the strip and the chip wear its server.
   // Each online by its runtime link, as the account's devices say a device that's on.
   devices: new Map([
@@ -203,8 +199,6 @@ function opened(session: WebSession): LiveSnapshot {
   if (index >= 0) return busySnapshot(index)
   // Its Mac off (`?listed=off`), the Apex is read from the copy its Mac keeps in the account, as `WebConversations` reads it.
   if (session.row.conversation === APEX_CONVERSATION) return LISTED === "off" && accountListStore.get().quiet.has(STUDIO) ? apexCopySnapshot("Studio", Date.now() - 26 * 60_000) : apexSnapshot()
-  const placed = placedSnapshot()
-  if (placed && session.row.conversation === PLACED_CONVERSATION) return placed
   const request = { id: uuid(session.row.conversation, 4), text: session.row.title ?? "Go on", attachments: [], status: "completed" as const }
   return {
     ...session.summary,

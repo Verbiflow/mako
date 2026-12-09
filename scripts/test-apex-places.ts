@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { addApexFolder, arrangeApexes, deleteApexFolder, fittedApexPlaces, foldApexFolder, freshFolderName, moveApexFolder, NO_APEX_PLACES, placeApex, promoteFolder, readApexPlaces, renameApexFolder, sortApexes, type ApexPlaces } from "@mako/host/contracts/apex-places"
+import { addApexFolder, apexTiles, arrangeApexes, deleteApexFolder, fittedApexPlaces, folderThreadsToPromote, foldApexFolder, freshFolderName, moveApexFolder, NO_APEX_PLACES, placeApex, promoteFolder, readApexPlaces, renameApexFolder, sortApexes, type ApexPlaces } from "@mako/host/contracts/apex-places"
 import { readPreference } from "@mako/host/contracts/preferences"
 
 /**
  * The rail's Apex folders and their order (`rail.apexes`): how a kept value is read, how each list orders under each
- * sort, where a dragged Apex lands, and what folder edits do. `test-apex-folders-ui.mjs` drives the same in the rail.
+ * sort, where a dragged Apex lands, what folder edits do, and which Apexes stand pinned as tiles above them.
  */
 
 const row = (thread: string, at: string, created: number) => ({ thread, at, created })
@@ -80,5 +80,19 @@ assert.ok(fitted.loose.length < 200 && fitted.loose.every((each) => !fitted.fold
 const promoted = promoteFolder({ sort: "manual", folders: [{ id: "f", name: "Release", apexes: ["t1", "t2"] }, { id: "g", name: "Web", apexes: ["w"] }], loose: ["c"] }, "f", "new")
 assert.deepEqual(promoted, { sort: "manual", folders: [{ id: "g", name: "Web", apexes: ["w"] }], loose: ["new", "c"] })
 assert.equal(promoteFolder(promoted, "gone", "x"), promoted, "a folder already gone changes nothing")
+
+// Pinned: an Apex the person made stands as a tile above the folders, in pin order (the last pinned first), and leaves
+// its list; unpinned, it's back in its list, in its folder. A Thread filed in a folder, or a row with nothing to draw, stays.
+const slot = (thread: string, made = true) => ({ ...row(thread, "2026-12-01T10:00:00Z", 1), key: `/s/${thread}.jsonl`, made, tileRef: made ? { path: `/s/${thread}.jsonl` } : undefined })
+const slots = [slot("a"), slot("b"), slot("c"), slot("t", false)]
+const pinned = apexTiles(slots, ["/s/b.jsonl", "/s/a.jsonl", "/s/t.jsonl"])
+assert.deepEqual(threads(pinned.tiles), ["b", "a"], "in pin order, newest first")
+assert.deepEqual(threads(pinned.listed), ["c", "t"], "a pinned Apex leaves the list; a Thread that isn't one is never a tile")
+assert.deepEqual(threads(apexTiles(slots, ["/s/a.jsonl"]).listed), ["b", "c", "t"], "unpinned, it's back")
+assert.deepEqual(threads(arrangeApexes(apexTiles(slots, ["/s/c.jsonl"]).listed, folder).folders[0]!.rows), ["b"], "the folders list the rest")
+
+// Promote folder to Apex is offered for a folder holding a Thread that isn't an Apex, which becomes the new Apex's Fin.
+assert.deepEqual(folderThreadsToPromote(["a", "b"], { a: {}, b: {} }), [], "a folder of Apexes alone: nothing to promote")
+assert.deepEqual(folderThreadsToPromote(["a", "t", ""], { a: {} }), ["t"])
 
 console.log("Apex places: ok")

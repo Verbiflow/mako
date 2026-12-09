@@ -201,6 +201,7 @@ try {
   type Session = { cwd: string; harness: string; title?: string; modes: { id: string; access?: "auto" | "full" | "edits" }[]; launchMode?: string; currentMode?: string }
   const sessions = new Map<string, Session>()
   const submitted: { conversation: string; text: string; actor?: Actor }[] = []
+  const apexTold: { thread: string; text: string }[] = []
   const worktreeStarts: string[] = []
   const events: HostEvent[] = []
   const archived = new Set<string>()
@@ -232,6 +233,7 @@ try {
       leadsFins: (conversation: string) => [...conversationOf].some(([thread, each]) => each === conversation && store.edges().children(thread).length > 0),
       conversationFor: (thread: string) => conversationOf.get(thread),
       membersChanged: () => {},
+      tellApex: (thread: string, text: string) => apexTold.push({ thread, text }),
     }),
     startLive: async (harness: string, cwd: string, options: LiveStartOptions) => {
       const facts: JournalFacts = { conversationId: options.conversationId, createdAt: clock++, harness, bindings: [{ provider: harness, nativeId: randomUUID(), path: `/${harness}/${randomUUID()}` }] }
@@ -435,6 +437,26 @@ try {
   accepted(service.update(mobile.thread, { description: null }))
   assert.equal(store.apex(mobile.thread)?.description, undefined, "cleared, it's gone")
   assert.equal(store.apex(mobile.thread)?.purpose, undefined, "and its line with it")
+  accepted(service.update(mobile.thread, { description: "The iOS, Android and iPad apps\nCovers: apps/mobile.\nNot: the API (Backend)." }))
+  // A description the Apex proposes waits for the person (design §6, §33.6): never applied by itself; Use this makes it
+  // the description and the proposal goes; × drops it and tells the Apex once.
+  const describedNow = store.apex(mobile.thread)?.description
+  const widened = "The iOS, Android and iPad apps and their home-screen widgets\nCovers: apps/mobile, the widgets.\nNot: the API (Backend)."
+  const proposalWhy = "You've sent me the widget work twice and I did it."
+  assert.equal(accepted(service.propose(mobile.thread, widened, proposalWhy)).outcome, "proposed")
+  assert.deepEqual([store.apex(mobile.thread)?.description, store.apex(mobile.thread)?.proposed?.text, store.apex(mobile.thread)?.proposed?.why], [describedNow, widened, proposalWhy], "kept beside the description, not applied")
+  assert.ok("refused" in service.propose(mobile.thread, describedNow, proposalWhy), "the description it has already is no proposal")
+  accepted(service.useProposal(mobile.thread))
+  assert.equal(store.apex(mobile.thread)?.description, widened, "Use this: it's the description")
+  assert.equal(store.apex(mobile.thread)?.proposed, undefined, "and the proposal goes")
+  assert.ok("refused" in service.useProposal(mobile.thread), "nothing left to use")
+  accepted(service.propose(mobile.thread, describedNow, proposalWhy))
+  accepted(service.dismissProposal(mobile.thread))
+  assert.deepEqual([store.apex(mobile.thread)?.description, store.apex(mobile.thread)?.proposed], [widened, undefined], "×: it keeps its description")
+  assert.deepEqual(apexTold.map((each) => each.thread), [mobile.thread], "and the Apex hears it once")
+  assert.match(apexTold[0]!.text, /dismissed the description you proposed/)
+  accepted(service.dismissProposal(mobile.thread))
+  assert.equal(apexTold.length, 1, "a second × tells it nothing")
   accepted(service.update(mobile.thread, { description: "The iOS, Android and iPad apps\nCovers: apps/mobile.\nNot: the API (Backend)." }))
   assert.ok(renamed.at >= replannedListed.at)
   assert.ok(store.apex(mobile.thread)?.changedAt !== undefined, "a change of its profile is kept with when")

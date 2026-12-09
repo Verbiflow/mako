@@ -1,7 +1,7 @@
 import { windowRoutesStore } from "@/state/window-routes"
 import { childGroup, childStateOf, rosterChildren } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
-import type { AgentsDirected, AgentsRedirected, AgentsRedirectInput } from "@mako/host/contracts/agents"
+import { FIN_WORD, type AgentsDirected, type AgentsRedirected, type AgentsRedirectInput } from "@mako/host/contracts/agents"
 import type { ThreadRef } from "@/lib/types"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { useMemo } from "react"
@@ -237,6 +237,11 @@ export function addressableFins(children: readonly NativeAgent[]): Addressee[] {
     const addressee = addresseeOf(agent)
     return addressee ? [addressee] : []
   })
+}
+
+/** The `@` menu's words under a Fin's title: what it is, its name where that isn't its title, and that a pick writes to it. */
+export function finMentionHint(fin: Pick<Addressee, "name" | "title">): string {
+  return fin.name === fin.title ? `${FIN_WORD} · straight to it` : `${FIN_WORD} · ${fin.name} · straight to it`
 }
 
 /** What the `@` menu's row for a Fin hands its pick: never inserted, it addresses the message (`pickedFin`). */

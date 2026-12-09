@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react"
 import { CheckIcon, XIcon } from "lucide-react"
 import { FIN_WORD } from "@mako/host/contracts/agents"
-import { approvalWords, childGroup, childLine, childStateOf, childWord, DONE_NEEDS_YOU } from "@mako/host/contracts/children"
+import { approvalWords, childGroup, childStateOf, childWord, DONE_NEEDS_YOU } from "@mako/host/contracts/children"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import type { AskReview } from "@mako/host/contracts/config-proposals"
 import { FinMark } from "@/components/stage/child-tabs"
@@ -15,7 +15,7 @@ import {
   scrollShiverNeedsIntoView,
   useShiverCardVisible,
 } from "@/state/shiver-card-view"
-import { answerFin, type FinAnswer, type PersonAsk } from "@/state/fin-asks"
+import { answerFin, shownFinAsks, type FinAnswer, type PersonAsk } from "@/state/fin-asks"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { AskCard, AskChoice } from "@/components/composer/ask-stepper"
 import { VariablesAskSlot } from "@/components/composer/variables-ask-slot"
@@ -163,18 +163,11 @@ function useShownFinAsks(): { apex: string | undefined; asks: readonly PersonAsk
   // An approval its own conversation holds is drawn there already, by its own card above this composer.
   const approving = useAcp((state) => { const active = activeAcp(state); return Boolean(active && "permission" in active && active.permission) })
   const child = open?.child
-  return useMemo(() => {
-    const own = child ? asks.filter((ask) => ask.fin === child && !(approving && ask.ask.kind === "approval")) : NO_ASKS
-    const agent = child ? children.find((entry) => entry.child?.thread === child) : undefined
-    const state = agent ? childStateOf(agent) : undefined
-    const waits = !own.length && !approving && state && childGroup(state) === "needs" ? childLine(state) : undefined
-    return { apex, asks: own, ...(waits && { waits }) }
-  }, [apex, asks, children, child, approving])
+  return useMemo(() => ({ apex, ...shownFinAsks(asks, children, child, approving) }), [apex, asks, children, child, approving])
 }
 
-const NO_ASKS: readonly PersonAsk[] = []
-
-function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
+/** One Fin's ask over the composer, its answers through its Apex's host (`apex`, the Apex's conversation). */
+export function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
   const [sending, setSending] = useState(false)
   const send = (answer: FinAnswer) => {
     if (sending) return

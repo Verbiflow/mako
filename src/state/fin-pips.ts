@@ -1,5 +1,5 @@
 import { finsWord } from "@mako/host/contracts/agents"
-import { childGroup, childLine, childStateOf, openAsk, rollupLabel, rollupLine, rosterChildren, type Rollup } from "@mako/host/contracts/children"
+import { childGroup, childLine, childStateOf, openAsk, orderedChildren, rollupLabel, rollupLine, rosterChildren, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { threadAsking, threadRollup } from "@/state/fin-rollup"
 import { threadChildren, useRailAcp, type AcpState } from "@/state/acp-state"
@@ -64,11 +64,31 @@ export interface ApexAsk {
 }
 
 export function useApexAsk(thread: string | undefined): ApexAsk | undefined {
-  const asking = useNeedsYouFins(thread)
+  return apexAskOf(useNeedsYouFins(thread))
+}
+
+/** The ask an Apex's row says of `asking` (`threadAsking`): the first one's question, else its line, and how many more. */
+export function apexAskOf(asking: readonly NativeAgent[]): ApexAsk | undefined {
   const first = asking[0]
   if (!first) return undefined
   const state = childStateOf(first)
   return { text: openAsk(state)?.question || childLine(state) || `${first.title} needs you`, more: asking.length - 1 }
+}
+
+/** Open Fins listed under an Apex in the rail before the rest wait behind "N more". */
+export const FINS_SHOWN = 6
+
+/**
+ * The Fins an open Apex hangs under its rail row (`ApexAsks`), of all its Fins and those of them that wait on the
+ * person: its open ones, those that need the person first, then at work, then the queued and the quiet, `FINS_SHOWN`
+ * at most and the rest counted. A finished or failed Fin isn't listed: the Apex's line counts it.
+ */
+export function apexHungFins(all: readonly NativeAgent[], asking: readonly NativeAgent[]) {
+  const asks = new Set(asking.map((agent) => agent.nativeId))
+  const live = orderedChildren(all.filter((agent) => childStateOf(agent).kind !== "ended" && childGroup(childStateOf(agent)) !== "failed"))
+  const ordered = [...live.filter((agent) => asks.has(agent.nativeId)), ...live.filter((agent) => !asks.has(agent.nativeId))]
+  const shown = ordered.slice(0, FINS_SHOWN)
+  return { shown, more: ordered.length - shown.length, asks }
 }
 
 /**

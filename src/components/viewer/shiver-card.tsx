@@ -121,7 +121,7 @@ function ShiverBar({
 }
 
 /** A Fin needing the person: its question or command, its options as buttons, the recommended one first and labelled. */
-const NeedsRow = memo(function NeedsRow({
+export const NeedsRow = memo(function NeedsRow({
   agent,
   apex,
   apexTitle,
@@ -203,7 +203,7 @@ export const ShiverElapsed = memo(function ShiverElapsed({
 })
 
 /** Working, queued, failed or done: one line, its mark, title, current line and time. */
-const ShiverLineRow = memo(function ShiverLineRow({
+export const ShiverLineRow = memo(function ShiverLineRow({
   agent,
   onOpen,
   conversation,

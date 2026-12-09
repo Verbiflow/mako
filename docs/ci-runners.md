@@ -32,7 +32,7 @@ agreed on 116 of 120 parts, so a failure there comes from the platform, not from
   (image markup, the phone's composer, rail and scroll), "this Mac" in host sentences (model connections, the machine
   notice), the Mac's native helpers (window-cover's occlusion, the sleep watch, the device key), and frame timing that
   software GL can't keep (transcript rows, follow, the desk's performance budgets).
-- **Pass on Linux, too slowly.** transcript-send-ui (277 s on Linux against 29 on a Mac), orch-ui (260 against 68),
+- **Pass on Linux, too slowly.** transcript-send-ui (277 s on Linux against 29 on a Mac), orch-ui (260 against 68, since replaced by Node tests),
   session-picker-ui (236 against 76) and image-markup-ui (172 against 30). They stay on the Mac.
 - The gate's `MAC_STEPS` and `MAC_PARTS` (`ci-gate.mjs`, the `mac-host` job) use native macOS APIs and stay on a Mac.
 
