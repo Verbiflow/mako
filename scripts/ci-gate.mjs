@@ -421,6 +421,8 @@ export const STEPS = [
   [3, "tsx scripts/test-replay-setup-notices.ts"],
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-reveal-pace.ts"],
   [1, "tsx scripts/test-review-notes.ts"],
+  // What the Apex router's answer does to a new Thread's draft: when it asks, when the "To" chip goes on and comes off.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-apex-route-note.ts"],
   [9, "node scripts/test-role-rules-window.mjs"],
   [1, "npm run -s build --workspace @mako/sessions && esbuild scripts/test-room-view.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-room-view.mjs --log-level=warning && node node_modules/.tmp/test-room-view.mjs"],
   [4, "tsx scripts/test-roster-turn-ends.ts"],

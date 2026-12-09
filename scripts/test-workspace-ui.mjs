@@ -267,8 +267,7 @@ async function checkWindow() {
   assert.equal(await evaluate(`document.querySelector('.composer-input').value`), "Review ")
   await click('[data-fixture="running"]')
   await click('[data-transcript-jump] > button')
-  // A running turn's motion, scrolled out of view and under reduced motion, is test:animations-ui's (gated in suites):
-  // this view draws no orb for a running turn now, so the checks of one that stood here are gone.
+  // This view draws no orb for a running turn now, so the checks of one that stood here are gone.
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('[aria-label="Queued messages"]')).borderRadius`), "0px")
   // The queue lines up with the composer's box (`.composer-box`), not the column around it, which #367 gave a margin.
   assert.ok(await evaluate(`Math.abs(document.querySelector('[aria-label="Queued messages"]').getBoundingClientRect().width - document.querySelector('.composer-box').getBoundingClientRect().width) < 2`))

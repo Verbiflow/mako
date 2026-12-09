@@ -2,7 +2,8 @@ import { useEffect, useState } from "react"
 import { XIcon } from "lucide-react"
 import { ApexMark } from "@/components/ui/apex-mark"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
-import { ROUTE_MIN_WORDS, type RouteAnswer } from "@mako/host/contracts/routing"
+import type { RouteAnswer } from "@mako/host/contracts/routing"
+import { chipStep, routeWanted } from "@/lib/apex-route-chip"
 import { addressApex, dismissRoute, forgetRoute, routeDraft, unaddressApex, useApexAddressee, useApexList, useRouteDismissed } from "@/state/apexes"
 import { keepRoutedSend } from "@/state/routing"
 import { useWorktrees } from "@/state/worktrees"
@@ -59,7 +60,7 @@ export function ApexRouteNote({ draft, draftKey, folder, active }: { draft: stri
   // The draft as it is: the ask waits for it to be still a moment anyway, and a deferred copy drew this note again in
   // a second commit after every key.
   const text = draft.trim()
-  const wanted = active && text.split(/\s+/).length >= ROUTE_MIN_WORDS && apexes.some((apex) => apex.conversation && apex.description)
+  const wanted = active && routeWanted(text, apexes)
   useEffect(() => {
     if (!wanted) return
     let current = true
@@ -87,8 +88,9 @@ export function ApexRouteNote({ draft, draftKey, folder, active }: { draft: stri
   useEffect(() => {
     if (!settled) return
     const fits = route?.level === "clear" && to?.conversation ? to : undefined
-    if (addressed?.routed !== undefined && addressed.thread !== fits?.thread) unaddressApex(draftKey)
-    if (!fits || (addressed && addressed.thread === fits.thread) || (addressed && addressed.routed === undefined) || dismissed === fits.thread) return
+    const step = chipStep(fits?.thread, addressed, dismissed)
+    if (step.unaddress) unaddressApex(draftKey)
+    if (!fits || !step.address) return
     addressApex(draftKey, { thread: fits.thread, name: fits.name, conversation: fits.conversation!, routed: route!.why, route: { level: "clear", why: route!.why, ...(route!.cluster && { cluster: route!.cluster }) } })
   }, [settled, route, to, addressed, dismissed, draftKey])
   if (route?.level !== "likely" || !to || addressed) return null

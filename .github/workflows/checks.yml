@@ -266,6 +266,25 @@ jobs:
         env:
           MAKO_PERFORMANCE_UNSURE_REPORTED: "1"
 
+  # The desk's render, wake and restyle counts beside their budgets (`audit-desk-performance.mjs --report`), on main, in
+  # the job's summary. A report, not a gate: nothing waits on it and `ci` doesn't read it. Counted on a Mac, as the
+  # budgets were: on Linux under Xvfb the audit ran past ten minutes and failed (2026-12-08's runner benchmark).
+  desk-performance:
+    if: github.event_name != 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: ./.github/actions/install-dependencies
+      - uses: ./.github/actions/build-control-runtime
+      - run: npm run -s report:desk-performance
+
   # The local updater's own checks (`UPDATE_CHECKS`), through the function Settings › Updates runs, on a Mac, in the
   # environment it builds: the variables it sets (its verdict file and gross line for the performance check alone, the
   # build's identity and source) and none it doesn't. A check that fails only the updater's way fails here, on main,
@@ -303,9 +322,8 @@ jobs:
   # however the last went, so one run names all that fail, and none gets a second try. On a pull request that reaches
   # the UI the Mac takes what passes only on a Mac and Linux the rest (`suites-linux`), each shard sized by the
   # suites' measured seconds; on main the Mac runs every one, those kept off pull requests too. Among them: a long
-  # Apex Thread opens at its end with no blank room and a message sent there overlaps no row in any frame it paints
-  # (`test:transcript-send-ui`, `test:transcript-rows-ui`), and a limit's one notice reads the same in the Inbox, on
-  # the phone and in the laptop's browser (`test:limit-notice-ui`).
+  # Apex Thread opens at its end with no blank room (`test:transcript-send-ui`), and a limit's one notice reads the
+  # same in the Inbox, on the phone and in the laptop's browser (`test:limit-notice-ui`).
   suites:
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'

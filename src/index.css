@@ -2343,7 +2343,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
  * to every element, a parent's colour change starts a transition in each
  * descendant, following the parent's fading colour, so the body taking its
  * colour on load (or a theme switch) restyled a long answer whole every frame
- * for as long as a fade ran at any depth (test-prose-settle-ui.mjs).
+ * for as long as a fade ran at any depth.
  */
 @media (prefers-reduced-motion: reduce) {
   *,

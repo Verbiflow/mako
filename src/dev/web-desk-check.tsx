@@ -245,7 +245,7 @@ const MacCallSchema = z.object({ args: RuntimeArgsSchema })
 /**
  * A start on a device, as its host answers one (`?places`): its checkout of a repository it has no Thread in found or
  * cloned at `~/projects/<name>`, and the Thread started. Each is kept on `window.__webDeviceCalls` with the device it
- * reached, for `test-composer-edges-ui.mjs` to read.
+ * reached, for `test-web-desk-ui.mjs` to read.
  */
 const deviceCalls: Array<{ channel: string; runtime: string; args: readonly unknown[] }> = []
 Object.assign(window, { __webDeviceCalls: deviceCalls })

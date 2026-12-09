@@ -18,7 +18,7 @@ target.addEventListener("mako:add-context", (event) => {
   event.preventDefault()
 })
 
-const { addReviewToMessage, review, reviewContext, reviewStore } = await import("../src/state/review.ts")
+const { addReviewToMessage, noteToSend, review, reviewContext, reviewStore } = await import("../src/state/review.ts")
 
 const start = (path: string, line: number, side: "additions" | "deletions", body: string, base?: string, workspace = "/work/mako") => {
   review.start({ owner: { folder: workspace }, workspace, path, line, side, code: `code ${line}`, ...base !== undefined && { base } })
@@ -93,4 +93,13 @@ console.log("Review notes: each note becomes a chip with its side, base and line
   addReviewToMessage([note], "/work/mako", ON_SCREEN)
   assert.equal(added.at(-1)?.label, "c.ts:5")
   assert.equal(reviewStore.get().comments.some((comment) => comment.id === note.id), false)
+}
+
+// The review bar counts, and Add to message takes, only the person's notes still open: an agent's comment and a note
+// an agent resolved stay on the diff for the person to read.
+{
+  const anchor = { owner: { conversation: "c" }, workspace: "/work/mako", path: "src/d.ts", line: 1, side: "additions" as const, code: "x", at: 1 }
+  assert.equal(noteToSend({ ...anchor, id: "open", body: "Why?", by: { kind: "person" } }), true, "the person's open note")
+  assert.equal(noteToSend({ ...anchor, id: "agent", body: "This re-renders the rail.", by: { kind: "agent", harness: "codex" } }), false, "an agent's comment")
+  assert.equal(noteToSend({ ...anchor, id: "done", body: "Pruned?", by: { kind: "person" }, resolved: { at: 2, by: { kind: "agent", harness: "claude" } } }), false, "a note an agent resolved")
 }
