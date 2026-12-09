@@ -48,6 +48,7 @@ const READ_FIRST = new Set([
   "account#agents-in-the-cloud",
   "account#handing-off",
   "account#when-this-mac-sleeps-or-quits",
+  "account#shared-links",
   "account#browsers",
   "usage#usage-account",
   "usage#usage-breakdown",

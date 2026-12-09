@@ -5,6 +5,7 @@ import { AgentsSettings } from "./agents-settings"
 import { ModelsSettings } from "./models-settings"
 import { UsageSettings } from "./usage-settings"
 import { WebDevices } from "./devices"
+import { SharedLinks } from "@/components/share/shared-links"
 import { Fins } from "./fins"
 import { WebCloudAccess } from "./cloud-access-settings"
 import { AccountGroup, Appearance, Conversation, Diagnostics, Notifications, PullRequests, Setups, ThisBrowser } from "./settings"
@@ -32,10 +33,11 @@ export function webSettingsSections(onSetup: (project: string) => void): readonl
     { id: "integrations", aliases: ["cloud-access"], title: "Integrations", group: "Work", icon: PlugIcon, keywords: ["cloud", "AWS", "IAM", "role", "Google Cloud", "GCP", "Azure", "Vault", "OIDC", "trust policy", "credentials", "account", "cloud access"], Component: () => (
       <SettingsParts page="Integrations" parts={[{ title: "Cloud access", Component: WebCloudAccess }]} />
     ) },
-    { id: "account", aliases: ["devices"], title: "Devices & sync", group: "Mako", icon: LaptopIcon, keywords: ["sign out", "email", "browser", "devices", "mac", "machine", "phone", "add a machine"], Component: () => (
+    { id: "account", aliases: ["devices"], title: "Devices & sync", group: "Mako", icon: LaptopIcon, keywords: ["sign out", "email", "browser", "devices", "mac", "machine", "phone", "add a machine", "share", "shared links", "stop sharing"], Component: () => (
       <>
         <AccountGroup />
         <WebDevices />
+        <SharedLinks />
         <ThisBrowser />
       </>
     ) },

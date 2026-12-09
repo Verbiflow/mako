@@ -665,6 +665,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     removed?.(id)
     return account
   })
+  // Shared Threads (`@mako/protocol/shares`): the account's links, made and stopped by the person, from any device.
+  methods.handle("mako:shares", () => cloud.shares())
+  // What the conversation's turns made before now is the host's that runs it to keep (`mako:live-keep-made`), asked by the window.
+  methods.handle("mako:share-thread", (conversation: string) => cloud.shareThread(conversation))
+  methods.handle("mako:share-stop", (token: string) => cloud.stopShare(token))
   methods.handle("mako:cloud-browser-sessions", () => cloud.browserSessions())
   methods.handle("mako:cloud-browser-session-end", (id: string) => cloud.endBrowserSession(id))
   methods.handle("mako:cloud-browser-sessions-end", () => cloud.endBrowserSessions())

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react"
+import { SharedLinks } from "@/components/share/shared-links"
 import { copyText } from "./replies"
 import { continueReadings, describeContinue } from "@mako/host/contracts/cloud-continues"
 import { describeFollow, describeList } from "@mako/host/contracts/sync-readings"
@@ -67,6 +68,7 @@ export function Settings({ onBack, onSetup, onUsage }: { onBack: (() => void) | 
           <PullRequests />
           <WebCloudAccess />
           <WebDevices />
+          <SharedLinks touch />
           <ThisBrowser />
           <Diagnostics />
         </div>

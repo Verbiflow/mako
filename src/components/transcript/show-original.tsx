@@ -8,6 +8,7 @@ import { canReadOriginals } from "@/state/thread-viewing"
 import { LazyBoundary } from "@/components/ui/lazy-boundary"
 import { CODE_PATIENCE_MS } from "@/lib/code-patience"
 import { useTranscriptSource } from "./source-context"
+import { useViewOnly } from "./view-only"
 
 /**
  * The dialog and its readers (the code highlighter among them): read the first time it opens, a debugging aid few turn
@@ -69,6 +70,7 @@ export function ShowOriginal({ origins, className, always = false }: {
   /** Shown whatever the setting says, where reading the original is the point (Diagnostics' unread records). */
   always?: boolean
 }) {
+  const viewOnly = useViewOnly()
   const [open, setOpen] = useState(false)
   // Each Retry reads the viewer afresh: a new attempt mounts a new boundary and a new wait.
   const [attempt, setAttempt] = useState(0)
@@ -80,7 +82,7 @@ export function ShowOriginal({ origins, className, always = false }: {
   const entries = useMemo(() => recorded(origins, liveId), [origins, liveId])
   // A debugging aid, so it's offered only to someone who turned it on (Settings › Maintenance).
   const shown = usePrefs((prefs) => prefs.showOriginals)
-  if ((!shown && !always) || !canReadOriginals() || !entries.length) return null
+  if (viewOnly || (!shown && !always) || !canReadOriginals() || !entries.length) return null
   return (
     <>
       <button

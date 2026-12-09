@@ -42,6 +42,9 @@ const ALLOWED: readonly string[] = [
   ...conversationCalls,
   "mako:thread-controls",
   "mako:thread-stop",
+  // A conversation's transcript as Markdown, its source the conversation (`{kind: "live"}`): the web app's and the
+  // phone's Copy transcript, and a shared Thread's Copy as Markdown, read of the host running it.
+  "mako:transcript-document",
   "mako:workspace-move-hold",
   // A conversation's diff comments, read and written on the host running it (`git/diff-comments.ts`); a folder's are
   // refused to a gateway caller there.

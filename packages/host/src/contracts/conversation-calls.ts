@@ -33,12 +33,14 @@ export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:agents-thread-spend",
   // A conversation's wait is kept where it runs.
   "mako:live-wait-stop",
+  // What its turns made is copied to the account by the host whose disk holds it, once the conversation is shared.
+  "mako:live-keep-made",
 ])
 
 /** The conversation a call is aimed at, when it's one that goes to the host running it. */
 export function conversationCallId(channel: string, args: unknown[]): string | undefined {
   if (conversationCalls.has(channel)) return z.string().parse(args[0])
-  if (channel === "mako:thread-controls" || channel === "mako:thread-stop") {
+  if (channel === "mako:thread-controls" || channel === "mako:thread-stop" || channel === "mako:transcript-document") {
     const target = liveTarget.safeParse(args[0])
     return target.success ? target.data.id : undefined
   }

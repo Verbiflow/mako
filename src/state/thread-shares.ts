@@ -1,0 +1,103 @@
+import type { ShareListing } from "@mako/protocol/shares"
+import { toast } from "sonner"
+import { getMako } from "@/lib/bridge"
+import { createHook, createStore } from "@/state/store"
+
+/**
+ * Shared Threads (`@mako/protocol/shares`): a link anyone can open to watch one conversation, read-only and live, with
+ * what its turns made, until the person stops it. The account keeps them, so every device shares and stops the same
+ * way: the desk through its host, the browser through the gateway, each answering the same bridge calls.
+ *
+ * `shares`: the account's, as last read (live first, then the lately stopped); undefined until read. `dialog`: the
+ * conversation whose Share dialog is open.
+ */
+interface SharesState {
+  shares: readonly ShareListing[] | undefined
+  /** The conversation being shared or the share being stopped, by its conversation, while the account answers. */
+  busy: string | null
+  failure: { conversation: string; message: string } | null
+  /** Why the account's list couldn't be read last, until it's read. */
+  listFailure: string | null
+  dialog: { conversation: string; title: string } | null
+}
+
+export const sharesStore = createStore<SharesState>({ shares: undefined, busy: null, failure: null, listFailure: null, dialog: null })
+export const useShares = createHook(sharesStore)
+
+/** The live share of a conversation, if it has one. */
+export function liveShareOf(state: Pick<SharesState, "shares">, conversation: string): ShareListing | undefined {
+  return state.shares?.find((share) => share.conversation === conversation && !share.stoppedAt)
+}
+
+function kept(share: ShareListing): void {
+  const others = (sharesStore.get().shares ?? []).filter((each) => each.token !== share.token)
+  // Live ones first, newest first; then the stopped.
+  const all = [share, ...others].sort((a, b) => Number(Boolean(a.stoppedAt)) - Number(Boolean(b.stoppedAt)) || (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
+  sharesStore.set({ shares: all })
+}
+
+/** Copies a share's link, saying so. */
+export async function copyShareLink(share: Pick<ShareListing, "url" | "title">): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(share.url)
+    toast.success("Link copied", { description: share.title || undefined })
+  } catch {
+    toast.error("The link wasn't copied", { description: share.url })
+  }
+}
+
+export const threadShares = {
+  /**
+   * The account's shares, read again. One that fails keeps what was read before (none, the first time), so sharing
+   * stays offered, and Settings says why beside Try again.
+   */
+  async load(): Promise<void> {
+    try {
+      sharesStore.set({ shares: await getMako().shares(), listFailure: null })
+    } catch (error) {
+      sharesStore.set({ shares: sharesStore.get().shares ?? [], listFailure: error instanceof Error ? error.message : String(error) })
+    }
+  },
+
+  openDialog(conversation: string, title: string): void {
+    sharesStore.set({ dialog: { conversation, title }, failure: null })
+    void threadShares.load()
+  },
+
+  closeDialog(): void {
+    sharesStore.set({ dialog: null, failure: null })
+  },
+
+  /**
+   * Shares a conversation: its live link, or a new one. Then the host that runs it keeps what its earlier turns made
+   * too, best effort: a host from before this, or one that's off, keeps what later turns make, from the account's word.
+   */
+  async share(conversation: string): Promise<ShareListing | undefined> {
+    sharesStore.set({ busy: conversation, failure: null })
+    try {
+      const share = await getMako().shareThread(conversation)
+      kept(share)
+      void getMako().keepMade(conversation).catch(() => undefined)
+      return share
+    } catch (error) {
+      sharesStore.set({ failure: { conversation, message: error instanceof Error ? error.message : String(error) } })
+      return undefined
+    } finally {
+      sharesStore.set({ busy: null })
+    }
+  },
+
+  /** Stops a share: its link, its live view and its artifacts' URLs end at once. */
+  async stop(share: Pick<ShareListing, "token" | "conversation">): Promise<boolean> {
+    sharesStore.set({ busy: share.conversation, failure: null })
+    try {
+      kept(await getMako().stopShare(share.token))
+      return true
+    } catch (error) {
+      sharesStore.set({ failure: { conversation: share.conversation, message: error instanceof Error ? error.message : String(error) } })
+      return false
+    } finally {
+      sharesStore.set({ busy: null })
+    }
+  },
+}

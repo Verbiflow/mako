@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils"
 import type { CloudAccountState, CloudBrowserSession, CloudKeptSignIn, CloudPerson, CloudSignInRow } from "@/lib/types"
 import { localWords } from "@mako/protocol/computer-words"
 import { DevicesSection } from "./devices-section"
+import { SharedLinks } from "@/components/share/shared-links"
 import { openSettings } from "@/lib/open-settings"
 
 type SignedIn = Extract<CloudAccountState, { status: "signed-in" }>
@@ -228,6 +229,7 @@ function SignedInView({ state, cloud }: { state: SignedIn; cloud: string | null 
       {invited ? <HandOffSettings /> : null}
 
       <Browsers connection={state.connection} account={state.account.id} />
+      <SharedLinks />
     </>
   )
 }

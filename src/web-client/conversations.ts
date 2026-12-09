@@ -35,6 +35,7 @@ import { WebCopies } from "./copies"
 import { note } from "./probe"
 import { heardWebPlan, webApexesStore, webPlanOf } from "./apexes"
 import { macOfFolder } from "./places"
+import { SHARE_CALLS, answerShareCall } from "./shares"
 
 /** What `mako:resolve-file-references` names first: the conversation whose transcript's words are being resolved. */
 const FileReferencesSourceSchema = z.object({ liveId: z.string().optional() })
@@ -163,6 +164,7 @@ export class WebConversations {
     const answer = async (channel: string, args: unknown[]) => {
       if (isClientCall(channel)) return answerClientCall(answers, channel, undefined, inputs.of(channel).parse(args))
       if (channel === "mako:harness-descriptors") return webHarnessDescriptors()
+      if (SHARE_CALLS.has(channel)) return answerShareCall(this.#gateway, channel, args)
       // A turn's media is asked of the host of the conversation on screen, which keeps only what its records name.
       if (channel === "mako:resolve-turn-media") {
         const shown = acpStore.get().activeKey

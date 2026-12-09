@@ -2,6 +2,7 @@ import { loadMediaTypes } from "@/lib/media-types"
 import { gitOnFocus } from "@/lib/focus-refresh"
 import { HostConnectionNotice } from "./host-connection-notice"
 import { ApexDialogSlot } from "@/components/apexes/apex-dialog-slot"
+import { ShareDialogSlot } from "@/components/share/share-dialog"
 import { readDeskPieces } from "@/desk/pieces"
 import { FileEventsNotice } from "./file-events-notice"
 import { ApplicationDialogSlot } from "@/components/settings/application-dialog-slot"
@@ -218,6 +219,7 @@ export function AppShell() {
         <CommandPaletteSlot settings={loadSettingsSections} />
         <OpenProjectPaletteSlot />
         <ApexDialogSlot />
+        <ShareDialogSlot />
         {/* Settings takes the whole window under the palette's z-50, so the
           palette can still open over it; Radix owns Escape and the focus trap. */}
         {settingsMounted && (

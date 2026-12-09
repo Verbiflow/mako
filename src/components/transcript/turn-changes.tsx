@@ -12,6 +12,7 @@ import { acpStore, requestOf, useAcpConversation } from "@/state/acp-state"
 import { reviewTurn } from "@/state/review-scope"
 import { useTranscriptSource } from "./source-context"
 import { useVisible } from "./use-visible"
+import { useViewOnly } from "./view-only"
 
 /** Turns from before the journal counted them, whose changes stay held; a finished turn's never change, so each is read once while it's held. */
 const HELD_TURNS = 200
@@ -64,11 +65,13 @@ function readTurn(conversation: string, requestId: string, key: string): Promise
  */
 export function TurnChanges({ requestId, streaming = false }: { requestId: string | undefined; streaming?: boolean }) {
   const { liveId } = useTranscriptSource()
+  // A viewer of a shared Thread reads what changed in its diff summary: Review and Undo are the person's.
+  const viewOnly = useViewOnly()
   const request = useAcpConversation(liveId, (live) => (live?.kind === "live" ? requestOf(live, requestId) : undefined))
   // The repository its checkpoints saved, when both sides were saved; else the one its record names: what Review opens.
   const before = request?.snapshots?.before
   const saved = before?.kind === "ready" && request?.snapshots?.after?.kind === "ready" ? before.snapshot.scope : null
-  if (!liveId || !requestId || !request) return null
+  if (!liveId || !requestId || !request || viewOnly) return null
   if (streaming) return null
   const recorded = recordedTurnChanges(request.changes)
   if (recorded) return <TurnChangesRow summary={recorded} conversation={liveId} requestId={requestId} workspace={saved ?? recordRoots(request.changes)[0] ?? null} undoable undone={request.undone} />
