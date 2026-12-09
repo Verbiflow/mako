@@ -13,6 +13,7 @@ import { section as conversation } from "./conversation"
 import { section as projects } from "./projects"
 import { section as git } from "./git"
 import { section as integrations } from "./integrations"
+import { section as apiKeys } from "./api-keys"
 import { section as cloudAccess } from "./cloud-access"
 import { section as plugins } from "./plugins"
 import { section as updates } from "./updates"
@@ -64,14 +65,17 @@ export const projectsPage = composeSection({
   parts: [projects, git],
 })
 
-/** What agents are handed: a browser, the screen, simulators, services and MCP, the clouds, and UI extensions. */
+/**
+ * What agents are handed and what reaches them from outside: a browser, the screen, simulators, services and MCP, keys
+ * for Mako's API, the clouds, and UI extensions. API keys sit after MCP servers, where outside callers already are.
+ */
 export const integrationsPage = composeSection({
   id: "integrations",
   title: "Integrations",
   group: "Work",
   icon: PlugIcon,
-  aliases: ["mcp", "simulators", CLOUD_ACCESS_SETTINGS, "plugins"],
-  parts: [integrations, cloudAccess, plugins],
+  aliases: ["mcp", "simulators", "api-keys", "api", CLOUD_ACCESS_SETTINGS, "plugins"],
+  parts: [integrations, apiKeys, cloudAccess, plugins],
 })
 
 /** Mako itself: its version and updates, the disk it uses, and what it tells you when something goes wrong. */

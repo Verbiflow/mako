@@ -11,6 +11,7 @@ import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { ThreadDesktop } from "@mako/protocol/machine-time"
 import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
+import type { ApiKey, ApiKeyCreate, ApiKeyCreated } from "@mako/protocol/public-api"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "./cloud-machines.js"
 import type { CheckoutRefreshView } from "./checkout-refresh.js"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
@@ -781,6 +782,13 @@ export function createMakoBridge(transport: BridgeTransport) {
     shareThread: (conversation: string, audience?: ShareAudience) => invokeTrustedHost<ShareListing>("mako:share-thread", conversation, audience),
     changeShare: (token: string, audience: ShareAudience) => invokeTrustedHost<ShareListing>("mako:share-change", token, audience),
     stopShare: (token: string) => invokeTrustedHost<ShareListing>("mako:share-stop", token),
+    /*
+     * The account's API keys (`@mako/protocol/public-api`): listed, made and revoked by the person. A key's secret comes
+     * back once, in the answer to `apiKeyMake`, for the window that asked to show it.
+     */
+    apiKeys: () => invokeTrustedHost<ApiKey[]>("mako:api-keys"),
+    apiKeyMake: (create: ApiKeyCreate) => invokeTrustedHost<ApiKeyCreated>("mako:api-key-make", create),
+    apiKeyRevoke: (id: string) => invokeTrustedHost<void>("mako:api-key-revoke", id),
     keepMade: (conversation: string) => invokeTrustedHost<void>("mako:live-keep-made", conversation),
     /* The browsers signed in to the account on the cloud's pages, and signing them out. */
     cloudBrowserSessions: () => invokeTrustedHost<CloudBrowserSession[]>("mako:cloud-browser-sessions"),

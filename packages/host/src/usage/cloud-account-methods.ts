@@ -1,5 +1,6 @@
 import type { WakeFacts } from "@mako/protocol/wake"
 import type { ShareAudience } from "@mako/protocol/shares"
+import type { ApiKeyCreate } from "@mako/protocol/public-api"
 import { heavy } from "../base/heavy-packages.js"
 import type { DeviceCheckpoint, DeviceCheckpointAnswer, DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
@@ -672,6 +673,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:share-thread", (conversation: string, audience?: ShareAudience) => cloud.shareThread(conversation, audience))
   methods.handle("mako:share-change", (token: string, audience: ShareAudience) => cloud.changeShare(token, audience))
   methods.handle("mako:share-stop", (token: string) => cloud.stopShare(token))
+  // API keys (`@mako/protocol/public-api`): made, listed and revoked by the person. A new key's secret is in the answer to
+  // the window that made it, once, and nowhere else: neither this Mac nor the account keeps it.
+  methods.handle("mako:api-keys", () => cloud.apiKeys())
+  methods.handle("mako:api-key-make", (create: ApiKeyCreate) => cloud.makeApiKey(create))
+  methods.handle("mako:api-key-revoke", (id: string) => cloud.revokeApiKey(id))
   methods.handle("mako:cloud-browser-sessions", () => cloud.browserSessions())
   methods.handle("mako:cloud-browser-session-end", (id: string) => cloud.endBrowserSession(id))
   methods.handle("mako:cloud-browser-sessions-end", () => cloud.endBrowserSessions())

@@ -92,11 +92,12 @@ watching is cut off at once.
 
 Start, follow, steer and stop runs from code. A run is an ordinary Thread, in the cloud or on one of your machines
 that turns on Accept API runs. Start one with `POST /v1/runs` and read what it does as Server-Sent Events
-([run events](docs/run-events.md)):
+([run events](docs/run-events.md)). Make a key in Settings › Integrations › API keys:
 
 ```bash
 curl https://api.runmako.co/v1/runs \
   -H "Authorization: Bearer $MAKO_API_KEY" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
   -d '{"prompt": "Fix the flaky login test", "repo": "acme/web", "deliver": "pr"}'
 
 curl -N https://api.runmako.co/v1/runs/$RUN/events \

@@ -289,6 +289,8 @@ const reads = [
   "mako:github-token",
   /** The account's cloud access as the account keeps it: roles and identities, never a credential. */
   "mako:cloud-access",
+  /** The account's API keys as the account lists them: names, scopes and last use, never a secret. */
+  "mako:api-keys",
   /** Signs in to a cloud once with a one-off token the account mints, and throws the credentials away: a repeat tests again. */
   "mako:cloud-access-test",
   /** Who the account's cloud commits and pull requests are authored as, read from the cloud. */
@@ -386,6 +388,8 @@ const replays = [
   "mako:share-stop",
   /** Sets who may open a share to what it names: set again, the same. */
   "mako:share-change",
+  /** A revoked key stays revoked: revoked again, the account no longer has it, which the host takes as done. Making one is never replayed. */
+  "mako:api-key-revoke",
   /** Copies what earlier turns made by their content's hash: the account keeps one copy however often it's sent. */
   "mako:live-keep-made",
   /** `DiffComments.write`: settled by the ids the change names; an add of a kept id or a resolve of a resolved comment changes nothing. */

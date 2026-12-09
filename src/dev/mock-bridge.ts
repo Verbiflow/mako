@@ -83,6 +83,7 @@ import { mockSetup } from "./mock-setup"
 import { mockSimulators } from "./mock-simulators"
 import { mockGitHubToken } from "./mock-github-token"
 import { mockCloudAccess } from "./mock-cloud-access"
+import { mockApiKeys } from "./mock-api-keys"
 import { mockModelConnections } from "./mock-model-connections"
 import { matchPullRequests, pullSearchLimit, type PullRequestListing } from "@mako/host/contracts/pull-request-search"
 import { matchIssues, type IssueListing } from "@mako/host/contracts/issue-search"
@@ -2207,6 +2208,7 @@ export function installMockBridge() {
     ...mockSetup(),
     ...mockGitHubToken(),
     ...mockCloudAccess(),
+    ...mockApiKeys(),
     ...mockModelConnections(),
     providerConnections: async () => [],
     providerConnectionAction: async () => {

@@ -455,6 +455,8 @@ export const STEPS = [
   [2, "npm run -s test:memory-kills"],
   // What Settings › Integrations hands the person to paste into each cloud: trust policy, commands and template.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-cloud-access-setup.ts"],
+  // Settings › Integrations › API keys: a key's row in words, the example and MCP line with the new key, the browser's client, the page's links.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-api-keys.tsx"],
   // Settings' rows: each listed setting's link, drawn where it lands, found by the palette and Settings' search; Compact tool calls.
   [3, "tsx --tsconfig tsconfig.app.json scripts/test-settings-rows.ts"],
   // Settings › Devices & sync › Devices without a window: each device's row, Remove's and Add a machine's words and lines, Wake as it goes, use from elsewhere, trusted devices, browsers and a join's toast.
