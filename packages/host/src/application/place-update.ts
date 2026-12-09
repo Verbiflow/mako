@@ -1,7 +1,7 @@
 import type { JsonValue } from "../contracts/json.js"
 import type { LifecycleCommand, LifecycleState } from "../contracts/app-lifecycle.js"
 import type { UpdateState } from "../contracts/automations-usage-updates.js"
-import { PlaceUpdateSchema, type PlaceUpdate } from "../contracts/place-update.js"
+import { PlaceUpdateSchema, type DeviceFollowState, type PlaceUpdate, type PlaceVersion } from "../contracts/place-update.js"
 import type { MethodTable } from "../base/methods.js"
 import { hostLog } from "../base/host-log.js"
 
@@ -47,6 +47,40 @@ export async function placeUpdate({ updates, lifecycle }: PlaceUpdateDeps): Prom
   }
 }
 
+/**
+ * How this device's own update stands, read without starting anything (`mako:place-version`'s `update`): installing
+ * once its turns end, downloading, looking, current, or not its own to do. Downloaded and not yet asked to install, it
+ * says nothing: a device that asks then makes it install (`placeUpdate`).
+ */
+export function placeUpdateState({ updates, lifecycle }: PlaceUpdateDeps): PlaceUpdate | undefined {
+  const operation = lifecycle.snapshot().operation
+  const state = updates.state()
+  if (operation.kind !== "idle" && operation.kind !== "error" && operation.action === "install") return { kind: "installing", ...said(state.available) }
+  switch (state.status) {
+    case "downloading":
+      return { kind: "downloading", ...said(state.available), ...state.progress !== undefined && { progress: state.progress } }
+    case "checking":
+      return { kind: "checking" }
+    case "current":
+      return { kind: "current", version: state.version }
+    case "unsupported":
+      return { kind: "unsupported", why: "Mako there doesn't update itself." }
+    case "error":
+      return { kind: "failed", why: state.error ?? "Its update couldn't be read." }
+    case "ready":
+    case "idle":
+      return undefined
+  }
+}
+
+/** This host's Mako, as it says it to another device (`PlaceVersion`): its version, its build where it has one. */
+export interface PlaceSelf {
+  version: string
+  build?: string | undefined
+  revision?: string | null | undefined
+  builtAt?: string | undefined
+}
+
 function said(version: string | undefined): { version?: string } {
   return version ? { version } : {}
 }
@@ -55,10 +89,17 @@ function said(version: string | undefined): { version?: string } {
 export type PlaceUpdateCall = (device: string, channel: string, args: JsonValue[]) => Promise<JsonValue | undefined>
 
 /**
- * `mako:place-update` on this device, and `mako:device-update`, a window's: another device's update asked of it over
- * the account (the place picker's Update <device>).
+ * `mako:place-update` and `mako:place-version` on this device, and `mako:device-update`, a window's: another device's
+ * update asked of it over the account (the place picker's Update <device>). `mako:device-follow`: what this host knows
+ * of bringing the account's other devices along by itself (`DeviceFollow`), where it does.
  */
-export function declarePlaceUpdateMethods(methods: MethodTable, deps: PlaceUpdateDeps, call: PlaceUpdateCall): void {
+export function declarePlaceUpdateMethods(methods: MethodTable, deps: PlaceUpdateDeps & { self: PlaceSelf; follow?: () => DeviceFollowState }, call: PlaceUpdateCall): void {
   methods.handle("mako:place-update", (): Promise<PlaceUpdate> => placeUpdate(deps))
+  methods.handle("mako:place-version", (): PlaceVersion => {
+    const { version, build, revision, builtAt } = deps.self
+    const update = placeUpdateState(deps)
+    return { version, ...build && { build }, ...revision && { revision }, ...builtAt && { builtAt }, ...update && { update } }
+  })
   methods.handle("mako:device-update", async (device: string): Promise<PlaceUpdate> => PlaceUpdateSchema.parse(await call(device, "mako:place-update", [])))
+  methods.handle("mako:device-follow", (): DeviceFollowState => deps.follow?.() ?? { devices: {} })
 }

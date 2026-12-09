@@ -1,6 +1,6 @@
 import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
 import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
-import type { PlaceUpdate } from "@mako/host/contracts/place-update"
+import type { DeviceFollowState, PlaceUpdate } from "@mako/host/contracts/place-update"
 import type { DeviceAccessView } from "@mako/host/contracts/device-access"
 import type { DeviceTrustAct, DeviceTrustView } from "@mako/host/contracts/device-trust"
 import type { SyncFailureView, SyncStatus, SyncTier } from "@mako/host/contracts/sync-status"
@@ -113,6 +113,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
   const home = "a1b2c3d4e5f60718"
   const wakeOf = (mac: string, lan: string): Partial<CloudDevice> => (wakeSaid === null ? {} : { wake: { links: [{ mac, medium: "ethernet", lan }], wakes: "on", setup: true, at: Date.now() } })
   Object.assign(thisMac, wakeOf("02:00:00:00:00:01", home))
+  const followFrom = Date.now()
   let others: CloudDevice[] = [
     // `?threads=on|off`: set up by Mako, it runs cloud Threads (or its person turned that off), on a link that's up.
     machine({ id: MOCK_MACHINES.online, name: "build-box", platform: "Linux x64 · Ubuntu 24.04", lastSeenAt: minutesAgo(2), ...threadsLink }),
@@ -355,6 +356,21 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       : call === "setup-known" ? Promise.resolve([MOCK_MACHINES.behind])
       : call === "setup-again" ? setUpAgain(arg as string, name)
       : stopSetup(arg as string)) as MachineSetupCall,
+    // `?follow`: this Mac's host bringing the others along by itself. nas, set up from here, and Studio say Updating…
+    // for twelve seconds (Studio waiting for its turns to end), then Up to date on this build; build-box already is.
+    deviceFollow: async (): Promise<DeviceFollowState> => {
+      if (!params.has("follow")) return { devices: {} }
+      const at = Date.now()
+      const done = at - followFrom > 12_000
+      if (done) others = others.map((device) => (device.id === MOCK_MACHINES.behind || device.id === "d2" ? { ...device, appVersion: "0.4.0" } : device))
+      return {
+        devices: {
+          [MOCK_MACHINES.online]: { how: "asked", state: "current", version: "0.4.0", target: "0.4.0", at },
+          [MOCK_MACHINES.behind]: done ? { how: "ssh", state: "current", version: "0.4.0", target: "0.4.0", at } : { how: "ssh", state: "updating", version: "0.1.37", target: "0.4.0", at },
+          d2: done ? { how: "asked", state: "current", version: "0.4.0", target: "0.4.0", at } : { how: "asked", state: "updating", version: "0.1.37", target: "0.4.0", update: { kind: "installing", version: "0.4.0" }, at },
+        },
+      }
+    },
     // A Mac asked to update itself: it looks, downloads, then installs once its turns end, and a moment after that it's
     // listed on this build's Mako.
     deviceUpdate: async (id: string): Promise<PlaceUpdate> => {

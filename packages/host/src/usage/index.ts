@@ -23,7 +23,7 @@ export type { MachineRuntime, MachineGatewayLink } from "./machine-runtime.js"
 export { MachineWorkspace, WORKSPACE_RETRY_MS, type MachineWorkspaceOutcome } from "./machine-workspace.js"
 /** `mako-host join`, `status` and `leave`, loaded only for those commands. */
 export const loadDeviceCommands = () => import("./device-cli.js")
-export { MachineSetups, hostBuildCheckout, machineSetupCache } from "./machine-setup.js"
+export { MachineSetups, hostBuildCheckout, machineSetupCache, setUpBuild } from "./machine-setup.js"
 export { declareMachineSetupMethods } from "./machine-setup-methods.js"
 export { DeviceSlots } from "./device-slots.js"
 export { DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf } from "./device-wake.js"

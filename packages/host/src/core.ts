@@ -1,3 +1,4 @@
+import type { JsonValue } from "./contracts/json.js"
 import type { PeerAgent } from "./transport/index.js"
 import { ApiRunStarts, RunLogs, RunLogStore, boundTreeOf, cloudFinLimits, declareApiRunMethods, turnKey, type AccountApex, type ListedJournal } from "./conversations/index.js"
 import { apiRunUnreachable } from "@mako/protocol/device-runs"
@@ -78,7 +79,7 @@ import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capa
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, digestFollowsReadings, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice, DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf } from "./usage/index.js"
+import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, digestFollowsReadings, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, setUpBuild, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice, DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf } from "./usage/index.js"
 import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, PendingNotes, WriteHolds, harnessCloud, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineDesktopAnswer, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
@@ -106,7 +107,7 @@ import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
 import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, declareRunArtifactMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, turnWrites, unsavedPaths } from "./media/index.js"
 import { loginShell, terminalShell, type TerminalClients } from "./terminals/index.js"
-import { declareApplicationMethods, declarePlaceUpdateMethods, openLinuxHostUpdates, Updates, type Application } from "./application/index.js"
+import { declareApplicationMethods, declarePlaceUpdateMethods, DeviceFollow, openLinuxHostUpdates, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
 import type { HostOwner } from "./create-host.js"
 import { backgroundWork } from "./contracts/background-work.js"
@@ -319,6 +320,8 @@ interface LateParts {
   appearanceTool?: AppearanceTool
   harnessTool?: HarnessTool
   machineSetups?: MachineSetups
+  /** The account's other devices brought along to this host's build (`DeviceFollow`); none on a cloud machine. */
+  deviceFollow?: DeviceFollow
   deviceSlots?: DeviceSlots
   machineTool?: MachineTool
   automationTool?: AutomationTool
@@ -1524,6 +1527,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(config.machineAgentFd === undefined && !fixtureDesk && { directRoutes: directRoutesOf(process.env) }),
     // A machine this Mac set up over SSH leaves with its device: Mako comes off it too (`MachineSetups.uninstall`).
     removed: (deviceId) => void late.machineSetups?.uninstall(deviceId).catch(() => undefined),
+    liveVersions: () => late.deviceFollow?.versions(),
     watched: shell.subscribed,
     // A phone or another Mac watching a preview here gets live video of it, as a cloud machine's clients do.
     media: controlVideoMedia(() => control.current()?.previews),
@@ -2512,7 +2516,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       changed: (setup) => {
         emit({ type: "machine-setup", setup })
         // Its approval page opens once, where the person is; the code is on every surface that shows the setup.
-        if (setup.state.step === "approve" && !approving.has(setup.id) && machine.kind !== "absent") {
+        if (setup.state.step === "approve" && !setup.auto && !approving.has(setup.id) && machine.kind !== "absent") {
           approving.add(setup.id)
           void presentMachine(machine).openUrl(setup.state.page).catch(() => {})
         }
@@ -3990,8 +3994,58 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     logPath: owner.logPath,
   })
   late.lifecycle = application.lifecycle
+  // The account's other devices brought along to this host's build by themselves (`DeviceFollow`): a machine this Mac
+  // set up over SSH set up again, any other device asked for its update, as this host starts, as a device comes back
+  // online, and on a half-hour backstop. Never on a cloud machine, whose image the cloud keeps.
+  const callDevice = (device: string, channel: string, args: JsonValue[]) => devicesLink.call({ kind: "device", device, name: device }, channel, args)
+  const setups = late.machineSetups
+  const deviceFollow = config.machineAgentFd === undefined && !fixtureDesk
+    ? new DeviceFollow({
+        self: () => ({ version: environment.version, build: environment.build.makoBuild?.id }),
+        devices: async () => {
+          const cloud = late.cloud
+          if (!cloud?.devices || (await cloud.cloudBlocked?.().catch(() => "signed-out" as const)) === "signed-out") return undefined
+          return cloud.devices()
+        },
+        ...setups && {
+          machines: {
+            known: () => setups.machines(),
+            build: () => setups.build(),
+            running: (device) => setups.running(device),
+            again: (device, name) => setups.again(device, name, true),
+            settled: (id) => setups.settled(id),
+            stop: (id) => void setups.stop(id),
+          },
+        },
+        call: callDevice,
+        file: join(environment.dataRoot, "device-follow.json"),
+        // Windows read it while Settings › Devices or a place picker shows (`mako:device-follow`).
+        changed: () => {},
+        log: (message, fields) => hostLog("device-follow", message, fields),
+      })
+    : undefined
+  if (deviceFollow) {
+    late.deviceFollow = deviceFollow
+    // The first tick sweeps every device: this host just started, maybe on a new build.
+    shell.jobs.every("bring the account's other devices along", 60_000, () => deviceFollow.tick(), { firstAfterMs: 45_000 })
+    late.cloud?.onThreadListings?.((heard) => {
+      if (heard === "linked") return void deviceFollow.sweep()
+      // A device back online (the account no longer holds it quiet) is looked at then, not at the next backstop.
+      const back = heard !== "account-changed" && "event" in heard && heard.event.type === "device-quiet" && heard.event.since === null ? heard.event.deviceId : undefined
+      if (back) void deviceFollow.sweep([back])
+    })
+  }
   // This device's update, asked from another of the person's devices; and another's, asked from here (the place picker).
-  declarePlaceUpdateMethods(methods, { updates: appUpdates, lifecycle: application.lifecycle }, (device, channel, args) => devicesLink.call({ kind: "device", device, name: device }, channel, args))
+  declarePlaceUpdateMethods(
+    methods,
+    {
+      updates: appUpdates,
+      lifecycle: application.lifecycle,
+      self: { version: environment.version, build: environment.build.makoBuild?.id ?? setUpBuild(environment.appRoot), revision: environment.build.makoBuild?.revision, builtAt: environment.build.makoBuild?.builtAt },
+      ...deviceFollow && { follow: () => deviceFollow.state() },
+    },
+    callDevice,
+  )
   opened.share((event) => {
     sessions.event("event", event)
     if (!shell.closing()) web()?.conversationEvent(event)
