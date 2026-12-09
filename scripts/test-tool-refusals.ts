@@ -23,7 +23,7 @@ assert.equal(refusalCode({ isError: true, content: [{ type: "text", text: "No fi
 assert.equal(refusalCode({ content: [{ type: "text", text: "{\"outcome\":\"armed\"}" }] }), undefined, "an answer that went")
 
 const tools = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [(server) => {
-  server.registerTool("agents_probe", { description: "probe", inputSchema: { mode: z.enum(["ok", "refuse", "throw"]), words: z.string().optional() } }, async ({ mode }) =>
+  server.registerTool("probe", { description: "probe", inputSchema: { mode: z.enum(["ok", "refuse", "throw"]), words: z.string().optional() } }, async ({ mode }) =>
     mode === "ok" ? { content: [{ type: "text", text: "went" }] }
       : mode === "refuse" ? { isError: true, content: [{ type: "text", text: `refused: overlap\n{"refused":"overlap","why":"It overlaps ${SECRET}."}` }] }
         : { isError: true, content: [{ type: "text", text: `It broke on ${SECRET}` }] })
@@ -35,7 +35,7 @@ try {
     const response = await fetch(grant.makoUrl!, {
       method: "POST",
       headers: { authorization: `Bearer ${grant.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "agents_probe", arguments: args } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "probe", arguments: args } }),
     })
     assert.equal(response.status, 200)
     return response.json()
@@ -62,13 +62,13 @@ const written = await readFile(join(logs, TOOL_REFUSALS_FILE), "utf8")
 assert.ok(!written.includes(SECRET), "no argument's value, and no refusal's words, reach the file")
 const lines = await readToolRefusals(logs, 0)
 assert.deepEqual(lines.map(({ door, tool, code, harness, repeat, recovered }) => ({ door, tool, code, harness, repeat, recovered })), [
-  { door: "mcp", tool: "agents_probe", code: "overlap", harness: "claude", repeat: 0, recovered: undefined },
-  { door: "mcp", tool: "agents_probe", code: "overlap", harness: "claude", repeat: 1, recovered: undefined },
-  { door: "mcp", tool: "agents_probe", code: "overlap", harness: "claude", repeat: 2, recovered: true },
-  { door: "mcp", tool: "agents_probe", code: "invalid-input", harness: "claude", repeat: 0, recovered: undefined },
-  { door: "mcp", tool: "agents_probe", code: "failed", harness: "claude", repeat: 1, recovered: undefined },
+  { door: "mcp", tool: "probe", code: "overlap", harness: "claude", repeat: 0, recovered: undefined },
+  { door: "mcp", tool: "probe", code: "overlap", harness: "claude", repeat: 1, recovered: undefined },
+  { door: "mcp", tool: "probe", code: "overlap", harness: "claude", repeat: 2, recovered: true },
+  { door: "mcp", tool: "probe", code: "invalid-input", harness: "claude", repeat: 0, recovered: undefined },
+  { door: "mcp", tool: "probe", code: "failed", harness: "claude", repeat: 1, recovered: undefined },
   // Eleven minutes on, the same tool is new work, not a retry.
-  { door: "mcp", tool: "agents_probe", code: "failed", harness: "claude", repeat: 0, recovered: undefined },
+  { door: "mcp", tool: "probe", code: "failed", harness: "claude", repeat: 0, recovered: undefined },
   { door: "cli", tool: "agents_start", code: "usage", harness: undefined, repeat: 0, recovered: undefined },
 ], "two refusals and the call that went after them, a schema's refusal, a streak of two, a new streak after a pause, and the command's; a code that isn't a word is dropped")
 
@@ -76,7 +76,7 @@ const tallies = tallyToolRefusals(lines, 0, now)
 assert.equal(tallies.refused, 6)
 assert.equal(tallies.repeated, 2, "the second refusal and the failure straight after a schema's refusal")
 assert.equal(tallies.recovered, 1)
-assert.deepEqual(tallies.tallies[0], { tool: "agents_probe", code: "failed", count: 2, repeated: 1, recovered: 0, harnesses: { claude: 2 }, doors: { mcp: 2 } })
+assert.deepEqual(tallies.tallies[0], { tool: "probe", code: "failed", count: 2, repeated: 1, recovered: 0, harnesses: { claude: 2 }, doors: { mcp: 2 } })
 assert.match(refusalTallyText(tallies), /6 refused, 2 of them repeats, 1 streaks recovered/)
 assert.equal(tallyToolRefusals(await readToolRefusals(logs, now - 60_000), now - 60_000, now).refused, 2, "only the span asked for: the failure after the pause and the command's")
 assert.match(refusalTallyText(tallyToolRefusals([], 0, now)), /No mako tool call was refused/)
