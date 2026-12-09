@@ -49,3 +49,13 @@ reboot clears). `test-data-key.ts`, `test-secrets.ts`, `test-keychain-safe-stora
 a handed host, and `test-data-key.ts` with one stuck on a keychain prompt. `test-data-key-rotation.ts` kills real processes
 with SIGKILL at each persistence boundary, resumes, races two rotators, quarantines unopenable records, and checks a live host, grants and rollback;
 `npm run test:secrets-keychain` uses the real one, in a scratch home's own keychain, with two binaries: it fails on any prompt.
+
+## Mako API keys
+
+A key for Mako's public API (`mk_live_…`) is the account's, not the host's: the person makes, lists and revokes keys in
+Settings › Integrations › API keys, on the desk and the web, through `/v1/keys` (`@mako/protocol/public-api`). The
+host keeps no key. The account keeps only a fingerprint and the first characters it lists, so a key's secret and its
+webhook secret cross IPC once, in the answer to `mako:api-key-make`, as a device pairing code does. The page holds them
+in memory until the person presses Done (`src/state/api-keys.ts`, `madeKey`), and nothing can show them again. Make is
+never replayed (`host-call-policy.ts`), so a retry can't make a second key the person never saw. MCP clients sign in
+with OAuth and need no key.

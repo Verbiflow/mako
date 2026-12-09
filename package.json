@@ -62,6 +62,8 @@
     "test:line-comments-ui": "node scripts/test-line-comments-ui.mjs",
     "test:continue-checkpoint-ui": "node scripts/test-continue-checkpoint-ui.mjs",
     "test:anchored-popover-ui": "node scripts/test-anchored-popover-ui.mjs",
+    "test:api-keys": "tsx --tsconfig tsconfig.app.json scripts/test-api-keys.tsx",
+    "screenshots:api-keys": "node scripts/api-keys-ui-screenshots.mjs",
     "test:lazy-pieces-ui": "node scripts/test-lazy-pieces-ui.mjs",
     "test:mend-ui": "node scripts/test-mend-ui.mjs",
     "test:rail-list": "tsx --no-maglev scripts/test-rail-list.ts && tsx --tsconfig tsconfig.app.json scripts/test-project-icons.ts && tsx --tsconfig tsconfig.app.json scripts/test-apex-places.ts && tsx --tsconfig tsconfig.app.json scripts/test-rail-calm.ts && tsx --no-maglev scripts/test-thread-archive-targets.ts && tsx --tsconfig tsconfig.app.json scripts/test-rail-hot-path.ts && tsx --tsconfig tsconfig.app.json scripts/test-apex-overview.ts && tsx --tsconfig tsconfig.app.json scripts/test-rail-grouping.ts && tsx --tsconfig tsconfig.app.json scripts/test-worktree-summary-changes.ts",

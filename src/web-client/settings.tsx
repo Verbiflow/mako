@@ -36,6 +36,7 @@ import { WebDevices } from "./devices"
 import { AgentsSettings } from "./agents-settings"
 import { ModelsSettings } from "./models-settings"
 import { WebCloudAccess } from "./cloud-access-settings"
+import { WebApiKeys } from "./api-keys-settings"
 
 const DEFAULT_QUIET: QuietHours = { start: "22:00", end: "07:00" }
 /** The device's latest readings Diagnostics lists; Copy takes every one kept. */
@@ -66,6 +67,7 @@ export function Settings({ onBack, onSetup, onUsage }: { onBack: (() => void) | 
           <Appearance />
           {onSetup ? <Setups onOpen={onSetup} /> : null}
           <PullRequests />
+          <WebApiKeys />
           <WebCloudAccess />
           <WebDevices />
           <WebSharedLinks touch />

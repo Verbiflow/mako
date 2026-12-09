@@ -359,7 +359,7 @@ turn is handed off.
 ## 7. API runs on a device
 
 A run started through the public API can run on one of the person's devices, never only in the cloud. A device takes one
-only while its person has turned on **Accept API runs** for it in Settings › Devices, and only for a key that names it.
+only while its person has turned on **Accept API runs** for it in Settings › Devices & sync, and only for a key that names it.
 The account checks both, and the device checks its own record again before it starts anything
 (`mako:api-run-start`, `ApiRunStarts`). The run works in a worktree of the device's checkout of the repository, cloned
 when it has none, so the person's own checkout is never what a key's run changes.

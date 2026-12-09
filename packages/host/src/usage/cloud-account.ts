@@ -121,6 +121,7 @@ import { VARIABLES_PATHS, VariablePutAnswerSchema, VariableRemoveAnswerSchema, V
 import { GitHubTokenAnswerSchema, GitHubTokenListingSchema, type GitHubTokenListing } from "../contracts/github-person.js"
 import { CLOUD_ACCESS_UNAVAILABLE, CloudAccessAnswerSchema, CloudAccessTestSchema, CloudConnectionInputSchema, CloudConnectionSchema, type CloudAccessAnswer, type CloudAccessTest, type CloudConnection, type CloudConnectionInput } from "../contracts/cloud-access.js"
 import { GitHubAuthorshipSchema, type CommitAuthor, type GitHubAuthorship } from "../contracts/github-authorship.js"
+import { ApiKeyCreatedSchema, ApiKeyCreateSchema, ApiKeyListSchema, KEYS_PATH, type ApiKey, type ApiKeyCreate, type ApiKeyCreated } from "@mako/protocol/public-api"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { SignInHoldersSchema, type SignInHolders } from "../contracts/sign-in-holders.js"
 import type { CloudRoute, DiagnosticEvents } from "../contracts/telemetry.js"
@@ -1531,6 +1532,25 @@ export class CloudAccounts {
   /** A share stopped: its link, its live view and its artifacts' URLs end at once. One stopped already stays stopped. */
   async stopShare(token: string): Promise<ShareListing> {
     return ShareListingSchema.parse(await (await this.#call("shares.stop", "DELETE", sharePath(token))).json())
+  }
+
+  /** The account's API keys (`@mako/protocol/public-api`), newest first, each with when it was last used; never a secret. */
+  async apiKeys(): Promise<ApiKey[]> {
+    return ApiKeyListSchema.parse(await (await this.#call("api-keys.list", "GET", KEYS_PATH)).json()).data
+  }
+
+  /**
+   * Makes a key as the person, on this Mac. Its secret and webhook secret are in this answer alone: the account keeps
+   * only their hashes, and this Mac keeps nothing of them, so the window that asked is the one place they're shown.
+   */
+  async makeApiKey(create: ApiKeyCreate): Promise<ApiKeyCreated> {
+    const body = ApiKeyCreateSchema.parse(create)
+    return ApiKeyCreatedSchema.parse(await (await this.#call("api-keys.make", "POST", KEYS_PATH, body)).json())
+  }
+
+  /** Revokes a key at once. One the account no longer has was revoked already, which is the end this asks for. */
+  async revokeApiKey(id: string): Promise<void> {
+    await this.#call("api-keys.revoke", "DELETE", `${KEYS_PATH}/${encodeURIComponent(id)}`, undefined, false, [404])
   }
 
   /**

@@ -2036,6 +2036,39 @@ const inputs = {
       }),
     ]),
   "mako:apexes": () => z.tuple([]),
+  "mako:api-key-make": () =>
+    z.tuple([
+      z.object({
+        name: z.string(),
+        scopes: z
+          .array(
+            z.union([
+              z.literal("runs:read"),
+              z.literal("runs:write"),
+              z.literal("runs:reasoning"),
+              z.literal("apexes:handoff"),
+              z.literal("threads:any"),
+            ])
+          )
+          .optional(),
+        places: z.array(z.string()).optional(),
+        repositories: z.array(z.string()).optional(),
+        max_access: z
+          .union([
+            z.literal("ask"),
+            z.literal("auto"),
+            z.literal("full"),
+            z.literal("plan"),
+            z.literal("edits"),
+            z.literal("chat"),
+          ])
+          .optional(),
+        daily_spend_ceiling_usd: z.union([z.null(), z.number()]).optional(),
+        expires_at: z.union([z.null(), z.string()]).optional(),
+      }),
+    ]),
+  "mako:api-key-revoke": () => z.tuple([z.string()]),
+  "mako:api-keys": () => z.tuple([]),
   "mako:api-run-continue": () => z.tuple([z.json()]),
   "mako:api-run-start": () => z.tuple([z.json()]),
   "mako:appearance-get": () =>
@@ -5521,6 +5554,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:apex-unfile", "conversations"],
   ["mako:apex-update", "conversations"],
   ["mako:apexes", "conversations"],
+  ["mako:api-key-make", "usage"],
+  ["mako:api-key-revoke", "usage"],
+  ["mako:api-keys", "usage"],
   ["mako:api-run-continue", "conversations"],
   ["mako:api-run-start", "conversations"],
   ["mako:appearance-get", "conversations"],

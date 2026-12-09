@@ -7,13 +7,14 @@ import { UsageSettings } from "./usage-settings"
 import { WebDevices } from "./devices"
 import { Fins } from "./fins"
 import { WebCloudAccess } from "./cloud-access-settings"
+import { WebApiKeys } from "./api-keys-settings"
 import { AccountGroup, Appearance, Conversation, Diagnostics, Notifications, PullRequests, Setups, ThisBrowser, WebSharedLinks } from "./settings"
 
 /**
  * Settings as a laptop's browser draws them, in the desktop's own panes (`SettingsPanes`): the sections a browser can
  * reach, under the desktop's ids (their deep links land here as on the desk), titles, groups and icons, each drawn by
- * the web's own group of the same settings. What lives only on a Mac (its MCP, Git, storage, updates, keys) stays in its
- * own Settings.
+ * the web's own group of the same settings. What lives only on a Mac (its MCP, Git, storage, updates, model keys) stays in its
+ * own Settings. API keys are the account's, so a browser makes and revokes them as a Mac does.
  */
 export function webSettingsSections(onSetup: (project: string) => void): readonly SettingsSection[] {
   return [
@@ -29,8 +30,8 @@ export function webSettingsSections(onSetup: (project: string) => void): readonl
     { id: "projects", aliases: ["setup", "apps", "git", "pull-requests"], title: "Projects & Git", group: "Work", icon: FolderGit2Icon, keywords: ["project", "setup", "files", "accounts", "environments", "github", "token", "commits", "author", "pull requests"], Component: () => (
       <SettingsParts page="Projects & Git" parts={[{ title: "Projects", Component: () => <Setups onOpen={onSetup} /> }, { title: "Pull requests", Component: PullRequests }]} />
     ) },
-    { id: "integrations", aliases: ["cloud-access"], title: "Integrations", group: "Work", icon: PlugIcon, keywords: ["cloud", "AWS", "IAM", "role", "Google Cloud", "GCP", "Azure", "Vault", "OIDC", "trust policy", "credentials", "account", "cloud access"], Component: () => (
-      <SettingsParts page="Integrations" parts={[{ title: "Cloud access", Component: WebCloudAccess }]} />
+    { id: "integrations", aliases: ["cloud-access", "api-keys", "api"], title: "Integrations", group: "Work", icon: PlugIcon, keywords: ["api", "api key", "key", "token", "bearer", "webhook", "revoke", "cloud", "AWS", "IAM", "role", "Google Cloud", "GCP", "Azure", "Vault", "OIDC", "trust policy", "credentials", "account", "cloud access"], rows: [{ title: "API keys" }, { title: "Cloud access" }], Component: () => (
+      <SettingsParts page="Integrations" parts={[{ title: "API keys", Component: WebApiKeys }, { title: "Cloud access", Component: WebCloudAccess }]} />
     ) },
     { id: "account", aliases: ["devices"], title: "Devices & sync", group: "Mako", icon: LaptopIcon, keywords: ["sign out", "email", "browser", "devices", "mac", "machine", "phone", "add a machine", "share", "shared links", "stop sharing"], Component: () => (
       <>
