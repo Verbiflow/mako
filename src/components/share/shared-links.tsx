@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { CopyIcon, Share2Icon } from "lucide-react"
+import { CheckIcon, CopyIcon, Share2Icon } from "lucide-react"
 import type { ShareListing } from "@mako/protocol/shares"
 import { Action, Eyebrow, ListCard, ListCardRow } from "@/components/ui/kit"
 import { Spinner } from "@/components/ui/spinner"
@@ -49,6 +49,12 @@ function SharedLinkRow({ share, touch, onOpen }: { share: ShareListing; touch: b
   const busy = useShares((state) => state.busy === share.conversation)
   const failure = useShares((state) => (state.failure?.conversation === share.conversation ? state.failure.message : undefined))
   const [confirming, setConfirming] = useState(false)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1_500)
+    return () => clearTimeout(timer)
+  }, [copied])
   const stopped = Boolean(share.stoppedAt)
   return (
     <ListCardRow data-shared-link={stopped ? "stopped" : "live"} className={cn("flex items-center gap-3", touch && "min-h-14 px-4")}>
@@ -76,8 +82,8 @@ function SharedLinkRow({ share, touch, onOpen }: { share: ShareListing; touch: b
         </div>
       ) : (
         <div className="flex shrink-0 items-center gap-1">
-          <Action size="xs" aria-label={`Copy the link to ${share.title}`} onClick={() => void copyShareLink(share)}>
-            <CopyIcon />Copy
+          <Action size="xs" aria-label={`Copy the link to ${share.title}`} onClick={() => void copyShareLink(share).then(setCopied)}>
+            {copied ? <CheckIcon /> : <CopyIcon />}{copied ? "Copied" : "Copy"}
           </Action>
           <Action size="xs" tone="danger" data-share-action="stop" onClick={() => setConfirming(true)}>Stop</Action>
         </div>

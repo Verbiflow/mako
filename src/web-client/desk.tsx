@@ -36,7 +36,7 @@ import { ConfirmHost } from "@/components/ui/confirm-host"
 import { ApexDialogSlot } from "@/components/apexes/apex-dialog-slot"
 import { ShareDialogSlot } from "@/components/share/share-dialog"
 import { SHARE_ACTION } from "@/components/share/share-words"
-import { anchorOf, threadShares } from "@/state/thread-shares"
+import { anchorFor, threadShares } from "@/state/thread-shares"
 import { threadLifecycle } from "@/state/thread-lifecycle"
 import { ApexMenuItems } from "@/components/apexes/apex-menu-items"
 import { openNewApex } from "@/state/apexes"
@@ -445,7 +445,7 @@ function DeskThreadMenu({ thread: id, conversation }: { thread: string | undefin
         <LinkIcon className="size-3.5" />Copy link
       </MenuItem>
       {shared ? (
-        <MenuItem data-thread-action="share" onSelect={(event) => threadShares.openDialog(shared, thread.title, anchorOf(event.currentTarget))}>
+        <MenuItem data-thread-action="share" onSelect={(event) => threadShares.openDialog(shared, thread.title, anchorFor(shared, event.currentTarget))}>
           <Share2Icon className="size-3.5" />{SHARE_ACTION}
         </MenuItem>
       ) : null}

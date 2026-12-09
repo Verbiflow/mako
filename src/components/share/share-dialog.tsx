@@ -19,10 +19,11 @@ export function ShareDialogSlot() {
       <PopoverAnchor virtualRef={anchor} />
       <PopoverContent
         data-share-dialog
-        side="right"
-        align="start"
+        side={at?.side ?? "bottom"}
+        align={at?.side === "right" ? "start" : "end"}
         sideOffset={6}
-        collisionPadding={12}
+        // Room kept above the composer and its cards at the window's foot: the panel shifts or flips clear of them.
+        collisionPadding={{ top: 12, right: 12, left: 12, bottom: 320 }}
         onFocusOutside={(event) => event.preventDefault()}
         onOpenAutoFocus={(event) => event.preventDefault()}
         className="w-[22rem] gap-3 p-3.5"
