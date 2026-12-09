@@ -46,7 +46,7 @@ try {
   await writeFile(join(standIn, "grok"), `#!/bin/sh
 case " $* " in
   *" --version "*) echo "grok ${GROK_VERSIONS.tested} (agents stand-in)"; exit 0 ;;
-  *" stdio "*) echo "$MAKO_SESSION_ID" >> ${quoted(sessions)}; exec ${quoted(process.execPath)} ${quoted(join(repo, "scripts/fixtures/acp-stream-agent.mjs"))} ;;
+  *" stdio "*) echo "$MAKO_SESSION_ID $MAKO_SESSION_PROOF" >> ${quoted(sessions)}; exec ${quoted(process.execPath)} ${quoted(join(repo, "scripts/fixtures/acp-stream-agent.mjs"))} ;;
 esac
 echo "The agents stand-in for grok answers --version and agent stdio, not: $*" >&2
 exit 2
@@ -78,15 +78,17 @@ exit 2
     const { stdout } = await run(process.execPath, [cli, "--socket", location.socket, "--json", ...args], { env, maxBuffer: 64 * 1024 * 1024 })
     return stdout.trim().split("\n").filter(Boolean).map((line) => ChangeSchema.parse(JSON.parse(line)))
   }
+  /** A command in the Apex's shell: its Session and the proof the host gave its harness beside it. */
   const agents = async (session: string, ...args: string[]) => {
-    const { stdout } = await run(process.execPath, [cli, "agents", ...args, "--socket", location.socket, "--cwd", project, "--json"], { env: { ...env, MAKO_SESSION_ID: session } })
+    const { stdout } = await run(process.execPath, [cli, "agents", ...args, "--socket", location.socket, "--cwd", project, "--json"], { env: { ...env, MAKO_SESSION_ID: session, MAKO_SESSION_PROOF: proof } })
     return JSON.parse(stdout)
   }
 
   const first = await mako("start", "grok", "Lead the sidebar review", "--cwd", project)
   const { conversationId: apex } = z.object({ conversationId: z.string() }).parse(first[0])
-  const [session] = (await readFile(sessions, "utf8")).trim().split("\n")
+  const [session, proof = ""] = (await readFile(sessions, "utf8")).trim().split("\n")[0]?.split(" ") ?? []
   assert.ok(session, "the Apex's harness was told its Session")
+  assert.ok(proof.length >= 40, "and its proof")
 
   const briefFile = join(scratch, "brief.md")
   await writeFile(briefFile, "Review the sidebar's filter and say what you'd change.\n")
@@ -139,6 +141,9 @@ exit 2
     assert.ok(Date.now() < deadline, "the person's switch reached continueOn")
 
   // `mako agents move` is the same host call from a shell: to where it is, it answers so; a harness that isn't here is refused.
+  // A shell that only names the Apex's Session can't move its Fin; the Apex's own, with its proof, can.
+  const claimed = await run(process.execPath, [cli, "agents", "move", started.child, "grok", "--socket", location.socket, "--cwd", project, "--json"], { env: { ...env, MAKO_SESSION_ID: session } }).then(() => "moved", (error: Error & { stdout?: string; stderr?: string }) => `${error.stdout}${error.stderr}`)
+  assert.match(claimed, /without its proof \(MAKO_SESSION_PROOF\)/, claimed)
   const here = await agents(session, "move", started.child, "grok")
   assert.equal(here.moved?.[0]?.state, "here", JSON.stringify(here))
   const nowhere = await agents(session, "move", started.child, "no-such-harness").catch((error: Error & { stdout?: string; stderr?: string }) => `${error.stdout}${error.stderr}`)
