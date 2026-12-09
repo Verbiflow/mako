@@ -131,7 +131,8 @@ function tryOr(work, otherwise) {
  * all the same. A death is a crash of Chromium's or the app's, not the test's load, so it's reported and not hidden.
  *
  * `MAKO_TEST_KILL_LOADS` (the numbers of this window's loads, from 1, comma-separated) kills the renderer 20 ms into
- * each such load, to show the failure it makes, crash dump and all.
+ * each such load, to show the failure it makes, crash dump and all. `MAKO_UI_CPU_THROTTLE` slows the page's CPU
+ * (`slowed`).
  */
 export async function navigate(target, url) {
   const contents = target.webContents ?? target
@@ -150,6 +151,7 @@ export async function navigate(target, url) {
     // Listening as soon as the page's document is in (`PAGE_ERRORS`): what its first scripts threw, its console says.
     const listen = () => void contents.executeJavaScript(PAGE_ERRORS).catch(() => undefined)
     contents.once("dom-ready", listen)
+    await slowed(contents)
     const loading = contents.loadURL(url)
     if (kill) setTimeout(() => contents.isDestroyed() || contents.forcefullyCrashRenderer(), 20)
     try {
@@ -157,6 +159,8 @@ export async function navigate(target, url) {
     } finally {
       contents.off("dom-ready", listen)
     }
+    // Said again once the page is in, in case its load moved it to another renderer.
+    await slowed(contents)
   } catch (error) {
     // The load fails before Chromium says its renderer went: give that word a moment to come.
     if (error?.code === "ERR_FAILED") for (const end = Date.now() + 3_000; !gone && !contents.isCrashed() && Date.now() < end; ) await new Promise((done) => setTimeout(done, 25))
@@ -331,6 +335,38 @@ export async function releaseLeftPage(contents) {
   }
 }
 
+/**
+ * How many times slower than this machine a UI check's pages run: `MAKO_UI_CPU_THROTTLE=4` gives each page a quarter of
+ * the CPU (CDP's `Emulation.setCPUThrottlingRate`), as a busy runner or a slow laptop would. CI's slowed smoke shard
+ * (`suites-slow`, `ci-suites.mjs --smoke`) runs with it, so a check that leans on the page being quick (a fixed sleep, a
+ * press at where something stood a moment ago) fails at review rather than once a week on main.
+ */
+const CPU_THROTTLE = Number(process.env.MAKO_UI_CPU_THROTTLE ?? 0)
+
+/**
+ * How many times slower the pages run than unslowed (1 when they aren't): for a check that budgets the page's own work
+ * in its CPU time, which slowing multiplies, as phone-open-ui's does.
+ */
+export const PAGE_SLOWDOWN = CPU_THROTTLE > 1 ? CPU_THROTTLE : 1
+
+/**
+ * `contents` slowed by `MAKO_UI_CPU_THROTTLE`, when it's set. The throttle holds while the debugger stays attached, so
+ * once slowed a page keeps its debugger: attaching again is a no-op, and so is detaching.
+ */
+async function slowed(contents) {
+  if (!(CPU_THROTTLE > 1)) return
+  const devtools = contents.debugger
+  if (!kept.has(devtools)) {
+    kept.add(devtools)
+    if (!devtools.isAttached()) devtools.attach("1.3")
+    const attach = devtools.attach.bind(devtools)
+    devtools.attach = (version) => (devtools.isAttached() ? undefined : attach(version))
+    devtools.detach = () => undefined
+  }
+  await devtools.sendCommand("Emulation.setCPUThrottlingRate", { rate: CPU_THROTTLE })
+}
+const kept = new WeakSet()
+
 /** Each page's loads so far, for `MAKO_TEST_KILL_LOADS`. */
 const loads = new WeakMap()
 
@@ -473,31 +509,177 @@ async function wheeling(contents, read, timeout, what) {
 }
 
 /**
+ * The page's frame scheduler, as these helpers call it: `requestAnimationFrame`, or the browser's own when a check has
+ * held the page's frames by replacing it (queued-edit-ui's `withoutFrames`) and kept the real one as `__makoFrame`, so
+ * a press still aims by frames the page draws.
+ */
+const FRAME = "(window.__makoFrame ?? requestAnimationFrame)"
+
+/** `count` of `contents`' page's frames drawn from now: the page's own clock, which a slowed page runs slower. */
+export function frames(contents, count = 2) {
+  return contents.executeJavaScript(`new Promise((done) => { let left = ${Number(count)}; const step = () => (--left > 0 ? ${FRAME}(step) : done(true)); ${FRAME}(step) })`)
+}
+
+/**
+ * `contents`' page once it has run what it had queued: an idle period (`requestIdleCallback`, which comes once every
+ * task and timer due has run, or after 2 s at most), then a frame drawn. For a check that something did not
+ * happen, in place of a fixed sleep: what a press, a paste or a batch started has had its turn.
+ */
+export function pageIdle(contents) {
+  return contents.executeJavaScript(`new Promise((done) => requestIdleCallback(() => ${FRAME}(() => ${FRAME}(() => done(true))), { timeout: 2000 }))`)
+}
+
+/**
+ * The page's expression for the node a press aims at: the first `selector` whose text matches `text` (a string it
+ * includes, or a RegExp its trimmed text matches), or the first `selector` when no text is given. With `textIn` (a
+ * selector), the text read is that of the node's nearest such ancestor: a row's pencil, picked by the row's words.
+ */
+function target(selector, { text, textIn } = {}) {
+  if (text === undefined) return `document.querySelector(${JSON.stringify(selector)})`
+  const words = textIn === undefined ? "node.innerText" : `(node.closest(${JSON.stringify(textIn)}) ?? node).innerText`
+  const matches = text instanceof RegExp ? `new RegExp(${JSON.stringify(text.source)}, ${JSON.stringify(text.flags)}).test(${words}.trim())` : `${words}.includes(${JSON.stringify(text)})`
+  return `[...document.querySelectorAll(${JSON.stringify(selector)})].find((node) => ${matches})`
+}
+
+/** `selector`, and the text it was picked by, as an error says it. */
+const named = (selector, { text, textIn } = {}) => (text === undefined ? selector : `${selector} (${text instanceof RegExp ? text : JSON.stringify(text)}${textIn ? ` in ${textIn}` : ""})`)
+
+/**
  * Where a person would press `selector` in `contents` (a WebContents): its middle, once that's the topmost thing there
- * and stayed put a frame. A test that pressed where a node first showed pressed where it no longer was: a popover is in
- * the page before it's placed (Radix holds it off-screen until it's measured), and the Local chip's popover lists the
+ * and stayed put two frames. Two, since what is laid out at a placeholder's size (`content-visibility`) stands there
+ * through its first frame and takes its own size in the second: workspace-ui's "Jump to latest" above the queue's rows
+ * was measured 31 px from where the press then found it. A test that pressed where a node first showed pressed where
+ * it no longer was: a popover is in the page before it's placed (Radix holds it off-screen until it's measured), and the Local chip's popover lists the
  * account's places above its cloud row as they load. On a busy runner cloud-machine-ui's press on Move to the cloud
  * missed, and the move never started (main, 2026-12-06). It stayed put a frame and then moved: a device's row above it
  * grew as its check answered, and moves-ui's press landed on that device's row (main, 2026-12-08). So it also waits
  * until nothing in the page says it's still settling (`data-places-settling`: the place picker's devices and their checks).
- * Fails after 10 s with what was under the point.
+ * Nor while something it sits in is still animating toward an end: the web desk's right sidebar slides in by a
+ * transform, and on a busy Linux runner its slide stood a few frames before it started, so the Files tab was aimed
+ * at near the window's edge and pressed 286 px from there (lazy-pieces-ui, 2026-12-08). An animation that never ends
+ * (a spinner) doesn't count.
+ * `text` (and `textIn`) picks among several matches (`target`). Fails after 10 s with what was under the point.
  */
-export async function pressPoint(contents, selector) {
+export async function pressPoint(contents, selector, picked = {}) {
+  const { x, y } = await aim(contents, selector, picked)
+  return { x, y }
+}
+
+/** `pressPoint`'s point, with the box of the node it found there. */
+async function aim(contents, selector, picked) {
   const deadline = Date.now() + 10_000
   let last
+  let still = 0
   for (;;) {
-    const at = await contents.executeJavaScript(`new Promise(resolve => requestAnimationFrame(() => {
-      const node = document.querySelector(${JSON.stringify(selector)})
+    const at = await contents.executeJavaScript(`new Promise(resolve => ${FRAME}(() => {
+      const node = ${target(selector, picked)}
       if (!node) return resolve(null)
       const r = node.getBoundingClientRect()
       const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2)
       const top = document.elementFromPoint(x, y)
       const settling = document.querySelector("[data-places-settling]")
-      resolve({ x, y, top: Boolean(top && node.contains(top)) && !settling, under: settling ? "a settling " + settling.outerHTML.slice(0, 100) : top ? top.outerHTML.slice(0, 120) : "nothing" })
+      // Something it sits in still on its way: a slide or a fade with an end, not yet there (or not yet started).
+      const moving = document.getAnimations().find((each) => {
+        const on = each.effect?.target
+        return on instanceof Element && on.contains(node) && each.playState === "running" && Number.isFinite(each.effect.getComputedTiming().endTime)
+      })?.effect.target
+      resolve({ x, y, rect: { x: r.x, y: r.y, width: r.width, height: r.height }, top: Boolean(top && node.contains(top)) && !settling && !moving, under: settling ? "a settling " + settling.outerHTML.slice(0, 100) : moving ? "still moving in " + moving.outerHTML.slice(0, 100) : top ? top.outerHTML.slice(0, 120) : "nothing" })
     }))`)
-    if (!at) throw new Error(`Missing target ${selector}`)
-    if (at.top && last?.x === at.x && last.y === at.y) return { x: at.x, y: at.y }
-    if (Date.now() > deadline) throw new Error(`${selector} never held still under the pointer: ${at.under} at ${at.x}, ${at.y}`)
+    if (!at) throw new Error(`Missing target ${named(selector, picked)}`)
+    still = at.top && last?.x === at.x && last.y === at.y ? still + 1 : 0
+    if (still >= 2) return { x: at.x, y: at.y, rect: at.rect }
+    if (Date.now() > deadline) throw new Error(`${named(selector, picked)} never held still under the pointer: ${at.under} at ${at.x}, ${at.y}`)
     last = at
   }
+}
+
+/**
+ * A person's press on `selector` in `contents` (a WebContents; its debugger is attached if it isn't): aimed where they'd aim
+ * (`pressPoint`), then the pointer moved there and pressed with trusted input, and it fails if what they aimed at moved
+ * before the press landed. The audit of the UI suites (2026-12) found their real catches were mostly a layout shift
+ * under a click: a row growing above a button as a check answered, a popover placed a frame late. A test that pressed
+ * wherever its target was at the moment, or called `element.click()`, passed over every one of them, and a test that
+ * pressed a computed point failed with "the move never started" a step later. Here the press says so itself: a
+ * capturing `pointerdown` and `mousedown` listener, installed before the pointer moves, records what the press landed
+ * on and where the target stood then, and a press that landed outside the target, or on a target whose middle moved
+ * since it was aimed at, throws "… moved between aim and press". Nothing is retried.
+ *
+ * `text` (and `textIn`) picks the target among several (`target`); `button` ("left", "right", "middle"), `clickCount`
+ * (2 for a double press, sent as the browser does, one press after another) and `modifiers` (CDP's bits: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift)
+ * are the press's; `touch` taps with a finger instead (`Input.dispatchTouchEvent`), for a page that takes touches.
+ * `holdFrames` keeps the button or finger down that many of the page's frames before it lifts (a long press: 48 is
+ * 800 ms at 60 Hz), counted in frames rather than waited out, so a slowed page is held as long in its own time.
+ * A target out of view is brought into view first, as a person scrolls to what they press (`bringIntoView`).
+ * `approach` moves the pointer onto the target and aims again from there, for what holds still only under the pointer:
+ * the rail keeps its order while the pointer is inside it, and aimed at from outside, inbox-ui's "open boundary
+ * Session" pressed the Apex's Fin row 172 px under the Apex's (main, 2026-12-04 and 12-05). Returns the point pressed.
+ */
+export async function press(contents, selector, { text, textIn, button = "left", clickCount = 1, modifiers = 0, touch = false, approach = false, holdFrames = 0 } = {}) {
+  const picked = { text, textIn }
+  if (!contents.debugger.isAttached()) contents.debugger.attach("1.3")
+  await bringIntoView(contents, target(selector, picked), { block: "nearest" })
+  let at = await aim(contents, selector, picked)
+  if (approach) {
+    await contents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y })
+    at = await aim(contents, selector, picked)
+  }
+  await contents.executeJavaScript(`(() => {
+    const aimed = ${JSON.stringify(at.rect)}
+    const seen = window.__makoPress = { aimed, landed: null }
+    const listen = (event) => {
+      if (seen.landed) return
+      const node = ${target(selector, picked)}
+      const r = node?.getBoundingClientRect()
+      seen.landed = {
+        type: event.type,
+        inside: Boolean(node && event.target instanceof Node && node.contains(event.target)),
+        on: event.target instanceof Element ? event.target.outerHTML.slice(0, 160) : String(event.target?.nodeName ?? "nothing"),
+        rect: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null,
+      }
+      removeEventListener("pointerdown", listen, true)
+      removeEventListener("mousedown", listen, true)
+    }
+    addEventListener("pointerdown", listen, true)
+    addEventListener("mousedown", listen, true)
+    return true
+  })()`)
+  const point = { x: at.x, y: at.y }
+  const send = (method, params) => contents.debugger.sendCommand(method, params)
+  // Held for `holdFrames` of the page's frames, the lift stamped as long after the press as they'd take at 60 Hz: the
+  // finger's own time, which a page reading `timeStamp` goes by, whatever a busy machine does to the next send.
+  const down = Date.now()
+  const lift = down + (holdFrames * 1000) / 60
+  // What the press landed on is read while it's down, before the release's click can take the page elsewhere.
+  const landed = async () => {
+    const seen = await contents.executeJavaScript(`(() => { const seen = window.__makoPress; delete window.__makoPress; return seen })()`)
+    const where = (r) => `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}×${Math.round(r.height)}`
+    // Moved: its middle went elsewhere. A hover that scales it about its middle (a chip's remove button grows as the
+    // pointer comes) leaves the press where the person aimed it.
+    const middle = (r) => [r.x + r.width / 2, r.y + r.height / 2]
+    const moved = (r) => !r || middle(r).some((value, axis) => Math.abs(value - middle(at.rect)[axis]) > 0.5)
+    if (!seen?.landed) throw new Error(`${named(selector, picked)}: the press at ${at.x},${at.y} reached nothing in the page (no pointerdown or mousedown)`)
+    if (!seen.landed.inside || moved(seen.landed.rect))
+      throw new Error(`${named(selector, picked)} moved between aim and press: aimed at ${at.x},${at.y} (its box ${where(at.rect)}); at the press it was ${seen.landed.rect ? `at ${where(seen.landed.rect)}` : "gone from the page"}; the press landed on ${seen.landed.on}`)
+    if (holdFrames) await frames(contents, holdFrames)
+  }
+  if (touch) {
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...point, id: 1 }], modifiers, timestamp: down / 1000 })
+    try {
+      await landed()
+    } finally {
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [], modifiers, timestamp: lift / 1000 })
+    }
+  } else {
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, modifiers })
+    for (let count = 1; count <= clickCount; count++) {
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", button, clickCount: count, ...point, modifiers })
+      try {
+        if (count === 1) await landed()
+        else if (holdFrames) await frames(contents, holdFrames)
+      } finally {
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", button, clickCount: count, ...point, modifiers })
+      }
+    }
+  }
+  return point
 }

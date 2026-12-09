@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate, wheelIntoView } from "./lib/test-window.mjs"
+import { capturedPage, navigate, pageIdle, press, wheelIntoView } from "./lib/test-window.mjs"
 
 if (process.versions.electron) {
   void checkWindow().catch(async (error) => {
@@ -51,10 +51,6 @@ if (process.versions.electron) {
   }
 }
 
-/** How long a press waits for its target to stand still with nothing over it, before it lands where the target is. */
-const PRESSABLE_MS = 1_000
-/** Waited between measuring a target and pressing it, for a person checking what a slow runner does to a press. */
-const BETWEEN_MEASURE_AND_PRESS_MS = Number(process.env.MAKO_UI_TEST_PRESS_AFTER_MS ?? 0)
 
 async function checkWindow() {
   const { app, BrowserWindow } = await import("electron")
@@ -96,50 +92,10 @@ async function checkWindow() {
       await new Promise((resolve) => setTimeout(resolve, 30))
     }
   }
-  // The press lands on whatever is drawn at the point; `exposed` says what covers the target rather than press it.
-  // A target drawn at its point when measured, and no longer under the press when it lands, fails here, by how far it
-  // moved and what took the press. The rail's New button moved 15 px so, its press opened the menu beside it, and all
-  // the failure said was that the project never changed (suites 3, 2026-11-20 and 21).
-  const click = async (selector, { exposed = false } = {}) => {
-    const point = await evaluate(`(async () => {
-      const node = document.querySelector(${JSON.stringify(selector)})
-      if (!node) throw new Error('Missing click target')
-      const read = () => {
-        const r = node.getBoundingClientRect()
-        const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2)
-        return { x, y, top: document.elementFromPoint(x, y) }
-      }
-      // Pressed once it has stood still for two frames with nothing over it: a menu still opening moves its items, and
-      // one still closing keeps the page's presses to itself. Two, since what is laid out at a placeholder's size
-      // (content-visibility) stands there through its first frame and takes its own size in the second: the queue's
-      // rows did, and "Jump to latest" above them was measured 31 px from where the press then found it.
-      const deadline = performance.now() + ${PRESSABLE_MS}
-      let at = read()
-      for (let still = 0; still < 2 && performance.now() <= deadline; ) {
-        await new Promise((resolve) => requestAnimationFrame(resolve))
-        const next = read()
-        still = next.x === at.x && next.y === at.y && next.top && node.contains(next.top) ? still + 1 : 0
-        at = next
-      }
-      const { x, y, top } = at
-      const drawn = Boolean(top) && node.contains(top)
-      if (${exposed} && top && !drawn) throw new Error(${JSON.stringify(selector)} + ' covered by ' + top.tagName + ' ' + [...top.attributes].map(a => a.name + '=' + a.value.slice(0, 40)).join(' ').slice(0, 200))
-      window.__pressMoved = undefined
-      window.addEventListener('pointerdown', (event) => {
-        if (!drawn || !node.isConnected || node.contains(event.target)) return
-        const now = node.getBoundingClientRect()
-        const dx = Math.round(now.x + now.width / 2) - x, dy = Math.round(now.y + now.height / 2) - y
-        const landed = event.target.closest('button,a,[role]') ?? event.target
-        window.__pressMoved = 'moved ' + dx + ',' + dy + ' px between being measured and pressed, and the press landed on ' + landed.tagName + ' ' + [...landed.attributes].map(a => a.name + '=' + a.value.slice(0, 40)).join(' ').slice(0, 200)
-      }, { capture: true, once: true })
-      return { x, y }
-    })()`)
-    if (BETWEEN_MEASURE_AND_PRESS_MS) await new Promise((resolve) => setTimeout(resolve, BETWEEN_MEASURE_AND_PRESS_MS))
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point })
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point })
-    const moved = await evaluate("window.__pressMoved").catch(() => undefined)
-    if (moved) throw new Error(`${selector} ${moved}`)
-  }
+  // A person's press, failing if its target moved between aim and press (`press` in `lib/test-window.mjs`). The rail's
+  // New button moved 15 px so, its press opened the menu beside it, and all the failure said was that the project
+  // never changed (suites 3, 2026-11-20 and 21).
+  const click = (selector) => press(page, selector)
   // Orbs paint in a worker and pause while the page is hidden, as this test
   // window is; the main-thread orb draws the same motion and can be read back.
   await window.loadURL("about:blank")
@@ -231,10 +187,10 @@ async function checkWindow() {
   // Each brought into view with the wheel, as a reader brings it: moved by script, the transcript would still follow its
   // end, and go back there under the press at its next change.
   await wheelIntoView(page, `document.querySelector('[aria-label="Copy question"]')`)
-  await click('[aria-label="Copy question"]', { exposed: true })
+  await click('[aria-label="Copy question"]')
   await until(`window.copiedText === 'Keep the reply in the same Claude conversation.'`)
   await wheelIntoView(page, `document.querySelector('[aria-label="Copy answer"]')`)
-  await click('[aria-label="Copy answer"]', { exposed: true })
+  await click('[aria-label="Copy answer"]')
   await until(`window.copiedText?.startsWith('The provider session ID now owns continuation.')`)
   await evaluate(`window.dispatchEvent(new CustomEvent('mako:compose', {detail:{text:Array.from({length:100}, (_, i) => 'Draft line ' + i).join('\\n')}}))`)
   await until(`document.querySelector('.composer-input').value.split('\\n').length === 100`)
@@ -274,7 +230,8 @@ async function checkWindow() {
   assert.equal(await evaluate(`document.querySelectorAll('[data-agent-activity]').length`), 1)
   assert.equal(await evaluate(`Boolean(document.querySelector('[data-agent-activity] [data-size="64"]'))`), false)
   await capture("working.png")
-  await click('[data-transcript-jump] > button')
+  // No second "Jump to latest" here: the view is at the end, so it isn't offered (inert, under the transcript), and
+  // the press that stood here landed on the transcript behind it.
   await click('[data-fixture="responding"]')
   await until(`document.querySelectorAll('[data-agent-activity]').length === 0`)
   await capture('responding-clean.png')
@@ -290,7 +247,8 @@ async function checkWindow() {
   await click('button[aria-label="Send"]')
   await evaluate(`window.dispatchEvent(new CustomEvent('mako:compose', {detail:{text:'One send [proof.txt]', attachments:[{...window.fixtureAttachment, pending:false}]}}))`)
   await until(`window.fixtureSendCount === 1`)
-  await new Promise((resolve) => setTimeout(resolve, 150))
+  // A second send would come from what the presses queued: once the page has run all of it, there's none.
+  await pageIdle(page)
   assert.equal(await evaluate("window.fixtureSendCount"), 1)
   await evaluate(`(async () => { const {acp} = await import('/src/state/acp.ts'); const {actions} = await import('/src/state/session.ts'); acp.deactivate(); await actions.openWorkspace('/fixture/project-a'); await actions.newConversationIn('/fixture/project-a'); })()`)
   await click(".composer-input")
@@ -451,7 +409,7 @@ async function checkWindow() {
   const gap = await evaluate(`document.querySelector('.prompt-prose > p').getBoundingClientRect().top - document.querySelector('.prompt-prose > ul').getBoundingClientRect().bottom`)
   assert.ok(gap >= 0 && gap <= 24, `The paragraph gap must be compact, received ${gap}px`)
   await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => { getMako().copy = async text => { window.copiedText = text } })`)
-  await click('[aria-label="Copy question"]', { exposed: true })
+  await click('[aria-label="Copy question"]')
   await until(`window.copiedText === document.querySelector('#prompt-format').dataset.source`)
   await capture("prompt-format.png")
   console.log("PASS: exact reported Markdown renders a bold bullet with a compact paragraph gap; copying preserves the original text")

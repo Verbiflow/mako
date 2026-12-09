@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, press, withMotion } from "./lib/test-window.mjs"
 import { checkInboxNavigation } from "./lib/inbox-navigation-ui.mjs"
 
 /**
@@ -128,40 +128,12 @@ async function checkWindow() {
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))
     }
   }
-  const move = (x, y) => page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
-  // Where the target stands once it has held still for two frames, and what's on top there.
-  const aim = (selector) => evaluate(`(async () => {
-    const node = document.querySelector(${JSON.stringify(selector)})
-    if (!node) throw new Error('Missing click target ' + ${JSON.stringify(selector)})
-    node.scrollIntoView({ block: 'nearest' })
-    const frame = () => new Promise((done) => requestAnimationFrame(() => done(node.getBoundingClientRect())))
-    let before = await frame()
-    for (let frames = 0; frames < 60; frames++) {
-      const now = await frame()
-      if (now.x === before.x && now.y === before.y && now.width === before.width && now.height === before.height) break
-      before = now
-    }
-    const x = Math.round(before.x + before.width / 2), y = Math.round(before.y + before.height / 2)
-    const top = document.elementFromPoint(x, y)
-    return { x, y, under: node.contains(top) ? null : (top?.outerHTML.slice(0, 160) ?? 'nothing') }
-  })()`)
   // A press lands on its target, as a person's does on what they see. The pointer goes there first, as a person's
   // does, and the rail holds its order while it's inside; the press goes once the target holds still and nothing else
-  // is on top of it there. Aimed once before the pointer moved, "open boundary Session" pressed the Apex's Fin row
-  // 172 px under the Apex's (main, 2026-12-04 and 12-05: Push token refresh opened in its Apex, no Session tab).
-  const click = async (selector) => {
-    const deadline = Date.now() + 15_000
-    let point = await aim(selector)
-    await move(point.x, point.y)
-    while ((point = await aim(selector)).under) {
-      if (Date.now() > deadline) throw new Error(`Something else is on ${selector} at ${point.x},${point.y}: ${point.under}`)
-      await move(point.x, point.y)
-      await new Promise((resolveWait) => setTimeout(resolveWait, 30))
-    }
-    await move(point.x, point.y)
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, x: point.x, y: point.y })
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: point.x, y: point.y })
-  }
+  // is on top of it there, and fails if it moved before the press landed (`press` in `lib/test-window.mjs`). Aimed once
+  // before the pointer moved, "open boundary Session" pressed the Apex's Fin row 172 px under the Apex's (main,
+  // 2026-12-04 and 12-05: Push token refresh opened in its Apex, no Session tab).
+  const click = (selector) => press(page, selector, { approach: true })
   const chord = async (key, code, modifiers) => {
     for (const type of ["rawKeyDown", "keyUp"]) await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: code, modifiers })
   }
@@ -185,73 +157,78 @@ async function checkWindow() {
   assert.equal(await evaluate(`[...document.querySelectorAll('.thread-jump-scope button')].some((node) => ['Projects', 'Recent', 'Status'].includes(node.innerText.trim()))`), false, "no Projects, Recent or Status button in the rail")
   console.log("PASS: six top rows, then Threads, no view switch")
 
-  // Setup is reachable without opening Settings or the right rail first, once the person shows its row.
-  await evaluate(`import('/src/state/prefs.ts').then(({ setRailNav }) => { setRailNav('setup', true); return true })`)
-  await until(`Boolean(document.querySelector('[data-rail-top-row="setup"]'))`, "Setup shown")
-  await click('[data-rail-top-row="setup"]')
-  // Setup is a part of the project's page in Settings › Projects: opened on the project in view, or the list to pick one.
-  const SETUP_PART = `document.querySelector('[data-project-part="Setup"]')`
-  await until(`Boolean(${SETUP_PART} || document.querySelector('[data-project-row]'))`, "Setup from the left rail")
-  if (await evaluate(`!${SETUP_PART}`))
-    await click('[data-project-row]')
-  await until(`Boolean(${SETUP_PART}) && Boolean(document.querySelector('[data-project-part="App"]'))`, "the chosen project's page, its Setup beside its app")
-  await evaluate(`Promise.all(${SETUP_PART}.closest('[role="dialog"]').getAnimations().map((animation) => animation.finished)).then(() => true)`)
-  await capture("setup-from-rail.png")
-  await evaluate(`window.dispatchEvent(new CustomEvent('mako:close-settings'))`)
-  await until(`${SETUP_PART} === null`, "Setup closed")
-  await evaluate(`import('/src/extend/commands.ts').then(({runCommand}) => runCommand('view.project-setup'))`)
-  await until(`Boolean(${SETUP_PART} || document.querySelector('[data-project-row]'))`, "Project setup command")
-  await evaluate(`window.dispatchEvent(new CustomEvent('mako:close-settings'))`)
-  await until(`!document.querySelector('[aria-label="Search settings"]')`, "Setup command closed")
-  console.log("PASS: Setup rail entry and command reuse the project's Setup page")
+  // `MAKO_UI_SMOKE`: the core of it alone, for CI's smoke set (`ci-suites.mjs --smoke`): the Inbox counts what needs
+  // the person, lists it, and an answer there counts one fewer everywhere. The Setup page's ways in are the whole check's.
+  const SMOKE = process.env.MAKO_UI_SMOKE === "1"
+  if (!SMOKE) {
+    // Setup is reachable without opening Settings or the right rail first, once the person shows its row.
+    await evaluate(`import('/src/state/prefs.ts').then(({ setRailNav }) => { setRailNav('setup', true); return true })`)
+    await until(`Boolean(document.querySelector('[data-rail-top-row="setup"]'))`, "Setup shown")
+    await click('[data-rail-top-row="setup"]')
+    // Setup is a part of the project's page in Settings › Projects: opened on the project in view, or the list to pick one.
+    const SETUP_PART = `document.querySelector('[data-project-part="Setup"]')`
+    await until(`Boolean(${SETUP_PART} || document.querySelector('[data-project-row]'))`, "Setup from the left rail")
+    if (await evaluate(`!${SETUP_PART}`))
+      await click('[data-project-row]')
+    await until(`Boolean(${SETUP_PART}) && Boolean(document.querySelector('[data-project-part="App"]'))`, "the chosen project's page, its Setup beside its app")
+    await evaluate(`Promise.all(${SETUP_PART}.closest('[role="dialog"]').getAnimations().map((animation) => animation.finished)).then(() => true)`)
+    await capture("setup-from-rail.png")
+    await evaluate(`window.dispatchEvent(new CustomEvent('mako:close-settings'))`)
+    await until(`${SETUP_PART} === null`, "Setup closed")
+    await evaluate(`import('/src/extend/commands.ts').then(({runCommand}) => runCommand('view.project-setup'))`)
+    await until(`Boolean(${SETUP_PART} || document.querySelector('[data-project-row]'))`, "Project setup command")
+    await evaluate(`window.dispatchEvent(new CustomEvent('mako:close-settings'))`)
+    await until(`!document.querySelector('[aria-label="Search settings"]')`, "Setup command closed")
+    console.log("PASS: Setup rail entry and command reuse the project's Setup page")
 
-  // Search through the rendered inputs, not the command registry or Settings store.
-  const searchFailures = []
-  const replaceInput = async (selector, text) => {
-    await click(selector)
-    await evaluate(`document.querySelector(${JSON.stringify(selector)}).select()`)
-    await page.debugger.sendCommand("Input.insertText", { text })
-    await until(`document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(text)}`, `typed ${text}`)
-    await frames()
-  }
-  for (const term of ["drive", "credentials", "packages", "grants", "secrets", "environment", "Project setup"]) {
-    await chord("k", 75, process.platform === "darwin" ? 4 : 2)
-    await until(`Boolean(document.querySelector('[aria-label="Command palette"] input'))`, "Cmd+K palette")
-    await replaceInput('[aria-label="Command palette"] input', term)
-    // The results trail the field (`useDeferredValue`): on a busy runner two frames after typing they were still the
-    // last query's, and "drive" read as not finding Project setup. They're given up to 5 s to come.
-    const found = `[...document.querySelectorAll('[aria-label="Command palette"] [data-palette-row]')].find((row) => row.querySelector('[data-palette-title]')?.textContent === 'Project setup')?.dataset.index ?? null`
-    let index = null
-    for (const deadline = Date.now() + 5_000; index === null && Date.now() < deadline; await new Promise((resolveWait) => setTimeout(resolveWait, 30)))
-      index = await evaluate(found)
-    if (index === null) searchFailures.push(`Cmd+K ${term} omits Project setup`)
-    if (term === "drive" && index !== null) {
-      await click(`[aria-label="Command palette"] [data-palette-row][data-index="${index}"]`)
-      await until(`Boolean(${SETUP_PART} || document.querySelector('[data-project-row]'))`, "Drive palette result opens Setup")
-      await evaluate(`window.dispatchEvent(new CustomEvent('mako:close-settings'))`)
-      await until(`!document.querySelector('[aria-label="Search settings"]')`, "palette's Setup closed")
-    } else {
-      await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
-      await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+    // Search through the rendered inputs, not the command registry or Settings store.
+    const searchFailures = []
+    const replaceInput = async (selector, text) => {
+      await click(selector)
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).select()`)
+      await page.debugger.sendCommand("Input.insertText", { text })
+      await until(`document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(text)}`, `typed ${text}`)
+      await frames()
     }
-    await until(`!document.querySelector('[aria-label="Command palette"]')`, "palette closed")
+    for (const term of ["drive", "credentials", "packages", "grants", "secrets", "environment", "Project setup"]) {
+      await chord("k", 75, process.platform === "darwin" ? 4 : 2)
+      await until(`Boolean(document.querySelector('[aria-label="Command palette"] input'))`, "Cmd+K palette")
+      await replaceInput('[aria-label="Command palette"] input', term)
+      // The results trail the field (`useDeferredValue`): on a busy runner two frames after typing they were still the
+      // last query's, and "drive" read as not finding Project setup. They're given up to 5 s to come.
+      const found = `[...document.querySelectorAll('[aria-label="Command palette"] [data-palette-row]')].find((row) => row.querySelector('[data-palette-title]')?.textContent === 'Project setup')?.dataset.index ?? null`
+      let index = null
+      for (const deadline = Date.now() + 5_000; index === null && Date.now() < deadline; await new Promise((resolveWait) => setTimeout(resolveWait, 30)))
+        index = await evaluate(found)
+      if (index === null) searchFailures.push(`Cmd+K ${term} omits Project setup`)
+      if (term === "drive" && index !== null) {
+        await click(`[aria-label="Command palette"] [data-palette-row][data-index="${index}"]`)
+        await until(`Boolean(${SETUP_PART} || document.querySelector('[data-project-row]'))`, "Drive palette result opens Setup")
+        await evaluate(`window.dispatchEvent(new CustomEvent('mako:close-settings'))`)
+        await until(`!document.querySelector('[aria-label="Search settings"]')`, "palette's Setup closed")
+      } else {
+        await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+        await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+      }
+      await until(`!document.querySelector('[aria-label="Command palette"]')`, "palette closed")
+    }
+    // Settings search: what a project's app and setup are known by finds Projects, and a project's page holds both.
+    for (const term of ["Drive", "credentials", "packages", "grants", "app", "run", "checks"]) {
+      await evaluate(`import('/src/state/project-settings.ts').then(({projectSettingsStore}) => {projectSettingsStore.set({chosen: undefined}); window.dispatchEvent(new CustomEvent('mako:settings', {detail: 'models'}))})`)
+      await until(`Boolean(document.querySelector('[aria-label="Search settings"]'))`, "fresh Settings")
+      await replaceInput('[aria-label="Search settings"]', term)
+      if (!(await evaluate(`Boolean(document.querySelector('[data-settings-section="projects"]'))`))) searchFailures.push(`Settings ${term} doesn't find Projects`)
+      await click('[data-settings-section="projects"]')
+      await until(`Boolean(document.querySelector('[data-project-row="mako"]'))`, `${term} project list`)
+      await click('[data-project-row="mako"]')
+      await until(`Boolean(${SETUP_PART}) && Boolean(document.querySelector('[data-project-part="App"]'))`, `${term} chosen project`)
+      if (term === "Drive") await capture("setup-settings-search.png")
+      await click('[role="dialog"] header button')
+      await until(`!document.querySelector('[aria-label="Search settings"]')`, "Settings closed")
+    }
+    assert.deepEqual(searchFailures, [], "command aliases and Settings search keep the intended destination")
+    console.log("PASS: actual Cmd+K aliases and Settings searches for a project's app and setup land on its page")
   }
-  // Settings search: what a project's app and setup are known by finds Projects, and a project's page holds both.
-  for (const term of ["Drive", "credentials", "packages", "grants", "app", "run", "checks"]) {
-    await evaluate(`import('/src/state/project-settings.ts').then(({projectSettingsStore}) => {projectSettingsStore.set({chosen: undefined}); window.dispatchEvent(new CustomEvent('mako:settings', {detail: 'models'}))})`)
-    await until(`Boolean(document.querySelector('[aria-label="Search settings"]'))`, "fresh Settings")
-    await replaceInput('[aria-label="Search settings"]', term)
-    if (!(await evaluate(`Boolean(document.querySelector('[data-settings-section="projects"]'))`))) searchFailures.push(`Settings ${term} doesn't find Projects`)
-    await click('[data-settings-section="projects"]')
-    await until(`Boolean(document.querySelector('[data-project-row="mako"]'))`, `${term} project list`)
-    await click('[data-project-row="mako"]')
-    await until(`Boolean(${SETUP_PART}) && Boolean(document.querySelector('[data-project-part="App"]'))`, `${term} chosen project`)
-    if (term === "Drive") await capture("setup-settings-search.png")
-    await click('[role="dialog"] header button')
-    await until(`!document.querySelector('[aria-label="Search settings"]')`, "Settings closed")
-  }
-  assert.deepEqual(searchFailures, [], "command aliases and Settings search keep the intended destination")
-  console.log("PASS: actual Cmd+K aliases and Settings searches for a project's app and setup land on its page")
 
   // 2. The Inbox's count is the needs-you facts.
   // The facts as the Inbox's count reads them: a Setup ask arrives once its folder's Setup is read, a plan line once
@@ -305,7 +282,7 @@ async function checkWindow() {
   await click('[data-rail-top-row="inbox"]')
   await until(`document.querySelector('[data-inbox]') !== null`)
   const target = items.find((item) => item.kind === "fin")
-  await evaluate(`document.querySelector('[data-inbox-item=${JSON.stringify(target.key)}]').click(); true`)
+  await click(`[data-inbox-item=${JSON.stringify(target.key)}]`)
   await until(`Boolean(document.querySelector('[data-inbox-item=${JSON.stringify(target.key)}] [data-ask-answers]'))`, "the target selected")
   const answer = await evaluate(`(() => { const card = document.querySelector('[data-inbox-item=${JSON.stringify(target.key)}]'); const button = card.querySelector('[data-inbox-answer="allow"], [data-inbox-answer="0"]'); button.setAttribute('data-inbox-test', 'answer'); return button.dataset.inboxAnswer })()`)
   const before = await rollup()
@@ -321,8 +298,14 @@ async function checkWindow() {
   assert.equal(await inboxCount(), counted - 1)
   console.log(`PASS: answering ${answer === "allow" ? "Allow once" : "the first option"} in the Inbox moves the Fin to working everywhere (${await rollup()})`)
   await capture("desktop-inbox-answered.png")
+  if (SMOKE) {
+    assert.deepEqual(errors.filter((message) => !/Download the React DevTools/.test(message)), [])
+    guard.done()
+    app.exit(0)
+    return
+  }
 
-  await checkInboxKeys({ evaluate, until, chord, capture, expected: expected - 1 })
+  await checkInboxKeys({ evaluate, until, chord, capture, click, expected: expected - 1 })
 
   await checkInboxNavigation({ window, page, base, evaluate, until, frames, click, capture })
 
@@ -376,7 +359,7 @@ async function checkWindow() {
  * through its Apex's host, the selection moving on to the row in its place; lines to read follow, e settles one into
  * the folded "Read today" and u there puts it back; Enter opens a Thread and Escape closes the Inbox.
  */
-async function checkInboxKeys({ evaluate, until, chord, capture, expected }) {
+async function checkInboxKeys({ evaluate, until, chord, capture, click, expected }) {
   const key = (name) => chord(name, name.length === 1 ? name.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27 }[name], 0)
   const selected = () => evaluate(`document.querySelector('[data-inbox] [data-list-row][data-selected]')?.dataset.listRow ?? null`)
   const rows = () => evaluate(`[...document.querySelectorAll('[data-inbox] [data-list-row]')].filter((row) => !row.closest('[inert]')).map((row) => row.dataset.listRow)`)
@@ -418,7 +401,7 @@ async function checkInboxKeys({ evaluate, until, chord, capture, expected }) {
   await until(`document.querySelector('[data-inbox-item=${JSON.stringify(read)}]') === null && document.querySelector('[data-inbox-section="today"]')?.dataset.folded !== undefined`, "e settles it into a folded Read today")
   assert.match(await evaluate(`document.querySelector('[data-inbox-section="today"] h2').innerText`), /Read today\s*1/)
   assert.equal(await evaluate(`[...document.querySelectorAll('[data-inbox] [data-list-row]')].filter((row) => !row.closest('[inert]')).some((row) => row.dataset.listRow.startsWith('today:'))`), false, "folded, out of the walk")
-  await evaluate(`document.querySelector('[data-inbox-section="today"] h2 button').click(); true`)
+  await click('[data-inbox-section="today"] h2 button')
   await until(`Boolean(document.querySelector('[data-inbox-section="today"]:not([data-folded]) [data-list-row="today:${seeded[0]}"]'))`, "Read today unfolds")
   await capture("desktop-inbox-read-today.png")
   for (let step = 0; step < 30 && (await selected()) !== `today:${seeded[0]}`; step += 1) await key("j")

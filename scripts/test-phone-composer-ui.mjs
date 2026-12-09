@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, press, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 
 /**
  * The phone's live Session through its production pieces (`LiveSession`, the dock, the composer) on the mock bridge
@@ -98,14 +98,16 @@ async function checkPhone() {
   /** A touch event; `at` (ms since 1970) is when the finger made it, the event's `timeStamp` as a phone stamps it. */
   const touch = (type, point, at) => page.debugger.sendCommand("Input.dispatchTouchEvent", { type, touchPoints: point ? [{ x: point.x, y: point.y, id: 1 }] : [], ...(at !== undefined && { timestamp: at / 1000 }) })
   /**
-   * A finger on `point` for `ms`, then lifted, each touch stamped with the finger's own time as the flick's are: a
-   * runner busy as the press lands handles the lift late, which isn't how long the finger stayed.
+   * A finger on `point`, held `held` of the page's frames (48 is 800 ms at 60 Hz) or until `until` (a page expression)
+   * holds, then lifted, each touch stamped with the finger's own time as the flick's are: a runner busy as the press
+   * lands handles the lift late, which isn't how long the finger stayed.
    */
-  const press = async (point, ms) => {
+  const hold = async (point, { held, until: done }) => {
     const down = Date.now()
     await touch("touchStart", point, down)
-    await wait(ms)
-    await touch("touchEnd", undefined, down + ms)
+    if (done) await until(done, `held until ${done}`)
+    else await frames(held)
+    await touch("touchEnd", undefined, done ? Date.now() : down + (held * 1000) / 60)
     await frames(2)
   }
   /** Empties the composer's field, as deleting its words would. */
@@ -116,7 +118,8 @@ async function checkPhone() {
   /** Back to the newest turn, as the way back does. */
   const toEnd = async () => {
     await evaluate("(() => { const scroller = document.querySelector('[aria-label=\"Conversation transcript\"]'); scroller.scrollTop = scroller.scrollHeight; return true })()")
-    await wait(400)
+    await until("(() => { const scroller = document.querySelector('[aria-label=\"Conversation transcript\"]'); return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 1 })()", "the transcript at its end")
+    await settled()
   }
   const typeText = (text) => page.debugger.sendCommand("Input.insertText", { text })
   const phone = async (theme, scene = "") => {
@@ -144,10 +147,14 @@ async function checkPhone() {
     if (!row) return null
     return { kind: row.dataset.effort, values: [...row.querySelectorAll('[role="radio"]')].map(node => node.dataset.value), chosen: row.querySelector('[aria-checked="true"]')?.dataset.value ?? null, note: row.querySelector('.web-settings-effort-note')?.textContent ?? null }
   })()`)
-  /** A tap on what `selector` names, once what's moving has come to rest, as a finger would aim. */
-  const tap = async (selector) => {
+  /**
+   * A tap on what `selector` names, once what's moving has come to rest, as a finger would aim, failing if it moved
+   * between aim and tap (`press` in `lib/test-window.mjs`); `holdFrames` keeps the finger down that many frames.
+   */
+  const tap = async (selector, holdFrames = 0) => {
     await settled()
-    await press(await centre(selector), 40)
+    await press(page, selector, { touch: true, holdFrames })
+    await frames(2)
   }
   const openSheet = async () => {
     await tap('[data-thread-chip="settings"]')
@@ -345,7 +352,7 @@ async function checkPhone() {
       }
       throw new Error('No word to press')
     })()`)
-    await press(word, 800)
+    await hold(word, { held: 48 })
     assert.equal(await evaluate("Boolean(document.querySelector('[data-reply-menu]'))"), false, "a long press on words doesn't open the reply's sheet")
     const beside = await evaluate(`(() => {
       const host = [...document.querySelectorAll('[data-answer]')].at(-1)
@@ -355,7 +362,7 @@ async function checkPhone() {
       const words = range.getBoundingClientRect()
       return { x: Math.round((words.right + r.right) / 2), y: Math.round(r.top + r.height / 2) }
     })()`)
-    await press(beside, 800)
+    await hold(beside, { until: "Boolean(document.querySelector('[data-reply-menu=\"copy\"]'))" })
     await until("Boolean(document.querySelector('[data-reply-menu=\"copy\"]'))", "Copy offered by a long press beside the words")
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
@@ -384,22 +391,23 @@ async function checkPhone() {
 
     // 3. The mic: held, it stops when the finger lifts; tapped, it listens on.
     const mic = '[aria-label="Dictate"]'
-    await press(await centre(mic), 600)
+    await tap(mic, 36)
     await until("!window.phoneCheck.listening() && !document.querySelector('[aria-label=\"Dictating\"]')", "push-to-talk ending on release")
-    await press(await centre(mic), 60)
+    await tap(mic, 4)
     await frames(4)
     assert.equal(await evaluate("window.phoneCheck.listening()"), true, "a tap keeps listening")
 
     // 4. Listening with nothing heard renders nothing: the meter samples every 80 ms without React.
-    await wait(300)
+    await frames(18)
     await evaluate("window.phoneCheck.renders.composer = 0, true")
-    await wait(1_000)
+    // A second of listening, in the page's frames (60 at 60 Hz): a slowed page samples as often in its own time.
+    await frames(60)
     const renders = await evaluate("window.phoneCheck.renders.composer")
     assert.ok(renders <= 2, `a second of listening rendered the phone ${renders} times`)
     await evaluate("window.phoneCheck.say('check the webhook retries')")
     await frames(3)
     await capture("composer-dictating-iphone-dark.png")
-    await press(await centre('[aria-label="Stop dictating"]'), 40)
+    await tap('[aria-label="Stop dictating"]')
     await until("!document.querySelector('[aria-label=\"Dictating\"]') && document.querySelector('.web-composer-input').value.includes('webhook')", "dictation stopped, its words in the field")
     await clear()
     console.log(`Mic: release stops a hold, a tap listens on; ${renders} renders in a second of listening`)

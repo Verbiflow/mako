@@ -757,7 +757,13 @@ export function ConversationTimeline({
   /** Input is the reader's only until it settles: left standing, the next layout shift would count as their scroll. */
   const settleInput = useCallback(() => {
     clearTimeout(settleTimer.current)
-    settleTimer.current = setTimeout(() => inputSettled.current(), INPUT_SETTLE_MS)
+    // Said on the pane while it's due, so a UI check waits for the reader's input to have ended rather than sleeping
+    // past `INPUT_SETTLE_MS` (`test-follow-ui.mjs`).
+    viewport.current?.setAttribute("data-input-settling", "")
+    settleTimer.current = setTimeout(() => {
+      viewport.current?.removeAttribute("data-input-settling")
+      inputSettled.current()
+    }, INPUT_SETTLE_MS)
   }, [])
   /** The reader's input is under way: a finger down, a button held, a wheel or a fling still moving the scroller. */
   const inputMoving = () => userScrolling.current || scrollMotion.current || touching.current || pressing.current

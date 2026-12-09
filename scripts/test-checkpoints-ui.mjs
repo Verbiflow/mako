@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, press as pressAt } from "./lib/test-window.mjs"
 
 /**
  * What the person is told of this Mac's cloud checkpoints, against the production components (`?mock&checkpoints=`):
@@ -124,7 +124,12 @@ async function checkWindow() {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({theme: 'dark'}))`)
   }
   const notice = (kind) => `document.querySelector('[data-checkpoints-notice="${kind}"]') !== null`
-  const press = (label) => evaluate(`(() => { const button = [...document.querySelectorAll('button')].find(node => node.innerText.trim() === ${JSON.stringify(label)}); button?.click(); return Boolean(button) })()`)
+  /** A person's press on the button that says `label`, whether one is offered (`press` in `lib/test-window.mjs`). */
+  const press = async (label) => {
+    if (!(await evaluate(`[...document.querySelectorAll('button')].some(node => node.innerText.trim() === ${JSON.stringify(label)})`))) return false
+    await pressAt(page, "button", { text: new RegExp(`^${RegExp.escape(label)}$`) })
+    return true
+  }
   const type = (text) => evaluate(`(() => {
     const input = document.querySelector('.composer-input')
     input.focus()

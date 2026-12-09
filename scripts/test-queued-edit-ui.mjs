@@ -6,7 +6,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, press } from "./lib/test-window.mjs"
 
 /**
  * Editing a queued message happens in the composer (`src/state/queued-edit.ts`), on the desk's composer over a live
@@ -176,12 +176,21 @@ async function check() {
   /** The desk's two themes: dark is the class-less default, light its `.light` class. */
   const theme = (light) => evaluate(`document.documentElement.classList.toggle('light', ${light}); document.documentElement.style.colorScheme = '${light ? "light" : "dark"}'; true`)
   /**
-   * A press on what `selector` names, in the queue row or line holding `text`: as the element's own click, never at
-   * coordinates read a moment before, since a row's ↑ comes and goes with the turn and moves the pencil beside it. The
-   * field is focused, its caret left where it was.
+   * A person's press on what `selector` names, in the queue row holding `text` (`press` in `lib/test-window.mjs`): it
+   * fails if what it aimed at moved before the press landed, as a row's ↑ coming and going with the turn would move the
+   * pencil beside it. The field is focused instead, its caret left where it was: what's checked is the draft's caret,
+   * which a press would move.
    */
-  const click = (selector, text = "") =>
-    evaluate(`(() => { const node = [...document.querySelectorAll(${JSON.stringify(selector)})].find((each) => (each.closest('.group\\\\/queued')?.textContent ?? each.textContent).includes(${JSON.stringify(text)})); if (!node) throw new Error('Missing ' + ${JSON.stringify(`${selector} ${text}`)}); if (node instanceof HTMLTextAreaElement) node.focus(); else node.click(); return true })()`)
+  const click = async (selector, text) => {
+    // The field: the person clicks after its words, the caret at their end. Said so here rather than pressed at a
+    // point, since where in the words a press lands is the field's layout, not what's checked; and the pencil, pressed
+    // as a person does, took the focus, so a bare focus() would put the caret back where the field last had it.
+    if (selector === ".composer-input") {
+      await evaluate("(() => { const node = document.querySelector('.composer-input'); if (!node) throw new Error('Missing .composer-input'); node.focus(); node.setSelectionRange(node.value.length, node.value.length); return true })()")
+      return
+    }
+    await press(page, selector, text === undefined ? {} : { text, textIn: ".group\\/queued" })
+  }
   const key = async (name, code, keyCode, modifiers = 0) => {
     for (const type of ["keyDown", "keyUp"]) await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: name, code, windowsVirtualKeyCode: keyCode, modifiers, ...(type === "keyDown" && name === "Enter" && { text: "\r" }) })
   }
@@ -226,7 +235,8 @@ async function check() {
   const withoutFrames = async (back, steps) => {
     await evaluate(`(() => {
       const held = (window.__heldFrames = [])
-      const ask = (window.__askFrame = window.requestAnimationFrame)
+      // Kept as \`__makoFrame\` too: a press (\`press\`, test-window.mjs) aims by the frames the browser draws.
+      const ask = (window.__askFrame = window.__makoFrame = window.requestAnimationFrame)
       const cancel = (window.__cancelFrame = window.cancelAnimationFrame)
       let id = 0
       window.requestAnimationFrame = (callback) => (held.push({ id: --id, callback }), id)
@@ -244,6 +254,7 @@ async function check() {
       await evaluate(`(() => {
         window.requestAnimationFrame = window.__askFrame
         window.cancelAnimationFrame = window.__cancelFrame
+        delete window.__makoFrame
         for (const { callback } of window.__heldFrames) requestAnimationFrame(callback)
         return true
       })()`)
@@ -258,13 +269,18 @@ async function check() {
   }
   const queued = (id, text, extra = {}) => ({ id, text, attachments: [], status: "queued", ...extra })
   /** A turn running, and three messages queued behind it; the middle one carries a file. */
-  const scene = () =>
-    host(`reset(${JSON.stringify([
+  // Settled once each shown row has its ↑ into the running turn: it comes as the turn is taken as running, and moves
+  // the row's pencil over. A pencil pressed just before went down on the pencil and came up on the ↑, and the press
+  // was lost (a Linux runner, 2026-12-08).
+  const scene = async () => {
+    await host(`reset(${JSON.stringify([
       { id: RUNNING, text: "Review the routing changes", attachments: [], status: "dispatching" },
       queued(FIRST, "Then check the docs build"),
       queued(EDITED, "Fix the retry boundary", { attachments: [{ name: "trace.png", mimeType: "image/png", size: 68, path: "/fixture/trace.png" }] }),
       queued(LAST, "Then update the changelog"),
     ])}, true), true`)
+    await until(`(() => { const rows = document.querySelectorAll('[aria-label="Queued messages"] [data-queued-action="edit"]').length; return rows > 0 && document.querySelectorAll('[aria-label="Queued messages"] [data-queued-action="steer"]').length === rows })()`, "each queued row's ↑ into the running turn")
+  }
   /**
    * A draft with words, an @ mention and a file chip (already staged, so nothing races the steps after it), and the
    * caret in the middle of it.
@@ -349,6 +365,13 @@ async function check() {
     assert.match(await host("endTurn()"), /^Fix the retry boundary, and add a test/)
     assert.equal(await host("endTurn()"), "Then update the changelog")
     console.log("Save: in its place, the queue goes on in order, the draft back exactly")
+    // `MAKO_UI_SMOKE`: the core of it alone, for CI's smoke set (`ci-suites.mjs --smoke`): the draft set aside for an
+    // edit comes back exactly, through a turn's end, another Thread, a reload and the save.
+    if (process.env.MAKO_UI_SMOKE === "1") {
+      guard.done()
+      app.exit(0)
+      return
+    }
 
     // 6. Escape cancels: it goes as it was, the draft back exactly.
     const words = await field()

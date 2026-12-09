@@ -6696,6 +6696,25 @@ hot updates. Dev UI storage is checkout-specific; agent runtime storage is share
 by default. Client versions negotiate the runtime protocol and supported methods.
 An incompatible or unreachable host never authorizes an isolated replacement.
 
+A UI check presses as a person does, through `press` in `scripts/lib/test-window.mjs`: it brings the target into
+view, aims at its middle once that's the topmost thing there and has held still two frames with nothing in the page
+settling (`pressPoint`), moves the pointer there and presses with trusted CDP input (a finger's tap with `touch`, a
+long press with `holdFrames`), and a capturing `pointerdown` listener says where the press landed. A press that landed
+outside its target, or on a target whose middle moved since it was aimed at, fails as "<selector> moved between aim and
+press", naming both places and what the press landed on. The audit of the UI suites in December 2026 found their real
+catches were mostly such layout shifts under a click and races on a slow runner, so a check never presses with
+`element.click()` from the page or at a point it computed itself, and nothing retries a press. Nor does a check sleep:
+`scripts/check-ui-sleeps.mjs` (in `npm run lint`) refuses an awaited `wait(300)`, `pause`, `sleep`, `delay` or
+`new Promise((done) => setTimeout(done, 300))` in a UI check outside a `for`, `while` or `do` loop, where a short wait
+between reads of a condition is a poll. A check waits on what it means: a DOM state (`until`), an event, the page's
+own frames (`frames`), the page having run what it queued (`pageIdle`, for something that must not happen), or the
+page saying it settled (the transcript pane's `data-input-settling` while the reader's input is due to end). The files
+that still sleep are listed in the check by name, as they leave pull requests. Eight core flows of the UI suites kept
+on pull requests are the smoke set (`ci-suites.mjs --smoke`, each suite reading `MAKO_UI_SMOKE=1` to run its flow
+alone), which a pull request that reaches the UI runs once on one Mac with every
+page's CPU slowed four times (`suites-slow`, `MAKO_UI_CPU_THROTTLE=4`, applied by `navigate`). Set
+`MAKO_UI_CPU_THROTTLE` to run any check slowed on this Mac.
+
 `npm run test:workspace-ui` exercises production components with isolated fixtures
 and trusted CDP input, retaining screenshots in its printed temporary directory.
 `node scripts/test-composer-ui.mjs <dev-url>` checks attachment editing with trusted

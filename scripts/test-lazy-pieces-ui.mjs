@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, press } from "./lib/test-window.mjs"
 
 /**
  * Every piece the window reads as code of its own when it's needed says where it stands: while its code is on its way
@@ -124,21 +124,18 @@ async function check() {
     if (process.env.MAKO_UI_SHOTS) await writeFile(join(process.env.MAKO_UI_SHOTS, name), png)
   }
   const seen = (selector) => untilCheck(() => run((target) => Boolean(document.querySelector(target)), selector), selector)
+  /** A person's press on `selector` once it's on the page (`press` in `lib/test-window.mjs`). */
   const click = async (selector) => {
     await seen(selector)
-    await run((target) => document.querySelector(target).click(), selector)
-  }
-  const press = async (selector) => {
-    await seen(selector)
-    await run((target) => {
-      const node = document.querySelector(target)
-      node.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, detail: 1 }))
-      node.click()
-    }, selector)
+    await press(page, selector)
   }
   /** The button in `scope` that says `text`, whether there is one. */
   const hasButton = (scope, text) => run((within, words) => [...document.querySelectorAll(`${within} button`)].some((button) => button.textContent.trim() === words), scope, text)
-  const clickText = (scope, text) => run((within, words) => [...document.querySelectorAll(`${within} button`)].find((button) => button.textContent.trim() === words)?.click() ?? false, scope, text)
+  /** A press on the button in `scope` that says `text`, once there is one. */
+  const clickText = async (scope, text) => {
+    await untilCheck(() => hasButton(scope, text), `${scope}'s ${text}`)
+    await press(page, `${scope} button`, { text: new RegExp(`^${RegExp.escape(text)}$`) })
+  }
   /** Whether the element `selector` names says `words`. */
   const says = (selector, words) => run((target, text) => Boolean(document.querySelector(target)?.innerText.includes(text)), selector, words)
   const notBroken = async (what) => assert.equal(await evaluate("document.body.innerText.includes('Something in the interface broke')"), false, `${what}: the window never shows its error screen`)
@@ -209,6 +206,9 @@ async function check() {
   // patience; `2`, Show original and the phone's Agents sheet; `3`, the web app's screens, a laptop's browser and a
   // preview. Unset, the whole check runs. Each part loads its own pages.
   const part = process.env.MAKO_LAZY_PART
+  // `MAKO_UI_SMOKE`: the core of it alone, for CI's smoke set (`ci-suites.mjs --smoke`): the composer's room held while
+  // its code is, and a failed load saying so, then Changes and Files each a loading line, never a blank layer.
+  const SMOKE = process.env.MAKO_UI_SMOKE === "1"
   const desk = "/scripts/web-desk.html?thread=apex&theme=dark"
   const phone = "/scripts/phone-apex.html?app=apex"
 
@@ -237,16 +237,17 @@ async function check() {
     assert.ok(await evaluate("['Retry', 'Reload'].every((word) => [...document.querySelectorAll('[data-composer-pending] button')].some((button) => button.textContent.trim() === word))"), "the composer's Retry and Reload")
     await capture("composer-unavailable.png")
     await notBroken("the composer")
-    await recovers("the composer", composerDrawn, "[data-composer-pending]", async () => {
-      await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk reloaded")
-    })
+    if (!SMOKE)
+      await recovers("the composer", composerDrawn, "[data-composer-pending]", async () => {
+        await until("document.querySelectorAll('[data-thread-row]').length > 0", "the desk reloaded")
+      })
 
     // Files and Changes: a loading line while their code arrives, never a blank layer.
     for (const [what, pattern, open] of [
       ["Changes", "src/web-client/desk-review.tsx", () => click("button[aria-label='Show the right sidebar']:not(:disabled)")],
       ["Files", "src/web-client/files-screen.tsx", async () => {
         await click("button[aria-label='Show the right sidebar']:not(:disabled)")
-        await press("[data-side-rail] [data-surface-id=files]")
+        await click("[data-side-rail] [data-surface-id=files]")
       }],
     ]) {
       await letGo()
@@ -260,6 +261,11 @@ async function check() {
       await until("Boolean(document.querySelector('.rv-layer [data-side-rail]')) && !document.querySelector('.rv-layer [data-code-loading]')", `${what} drawn`)
     }
     await letGo()
+    if (SMOKE) {
+      guard.done()
+      app.exit(0)
+      return
+    }
 
     // Code still on its way past its patience (a slow or stalled download) isn't a failure: the piece keeps its loading
     // look, says "Still loading…" with Reload, and draws when the code lands. Only a read that fails says it couldn't.
@@ -272,7 +278,7 @@ async function check() {
       await until("document.querySelectorAll('[data-thread-row]').length > 0", label)
       await transcriptDrawn(label)
       await click("button[aria-label='Show the right sidebar']:not(:disabled)")
-      await press("[data-side-rail] [data-surface-id=files]")
+      await click("[data-side-rail] [data-surface-id=files]")
       await held(FILES)
     }
     await hold(FILES)
@@ -525,7 +531,7 @@ async function check() {
     await load(desk)
     await until("document.querySelectorAll('[data-thread-row]').length > 0", "the web desk, the file viewer's code held")
     await click("button[aria-label='Show the right sidebar']:not(:disabled)")
-    await press("[data-side-rail] [data-surface-id=files]")
+    await click("[data-side-rail] [data-surface-id=files]")
     await untilCheck(() => hasButton(".rv-layer", "package.json"), "Files listing package.json")
     await clickText(".rv-layer", "package.json")
     await held(VIEW)
