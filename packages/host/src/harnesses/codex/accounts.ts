@@ -50,8 +50,8 @@ import { resolveCodexExecutable, type CodexExecutables } from "./executable.js"
 import { parseCodexRateLimits, parseResetOutcome } from "./rate-limits.js"
 import { codexCredentialStore, codexModelProvider, managedCodexConfig, readCodexCredentials } from "./credentials.js"
 
-/** Env vars that would override file credentials and cross accounts: keys, Codex 0.174.0's access token and workload identity. */
-const AUTH_ENV = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_IDENTITY_TOKEN_FILE", "OPENAI_IDENTITY_TOKEN_SOURCE"]
+/** Env vars that would override file credentials and cross accounts. */
+const AUTH_ENV = ["OPENAI_API_KEY", "CODEX_API_KEY"]
 const ROUTING_ENV = ["OPENAI_BASE_URL"]
 function nativeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...base }
@@ -238,8 +238,7 @@ function parseCodexAuth(contents: string): CodexAuth {
 async function accountLogin(dir: string): Promise<Pick<HarnessAccount, "email" | "identity" | "label" | "signedOut">> {
   try {
     const credentials = await readCodexCredentials(dir)
-    // A key in the host's environment doesn't sign it in: no session gets it (`nativeEnv`).
-    if (credentials === null && (await codexModelProvider(dir)) === "openai") return { signedOut: true }
+    if (credentials === null && !process.env.OPENAI_API_KEY && !process.env.CODEX_API_KEY && (await codexModelProvider(dir)) === "openai") return { signedOut: true }
     const auth = credentials ? parseCodexAuth(credentials) : {}
     const claims = jwtClaims(auth.idToken)
     const workspace = auth.accountId ?? claims.accountId

@@ -171,11 +171,8 @@ async function readGrokBilling(processes: DiscoveryProcesses, env: NodeJS.Proces
   )
 }
 
-/**
- * What would sign Grok in as someone else than the account's file: a key, a token, or an outside sign-in program and
- * the tokens it hands over (1.0.106's `GROK_AUTH_PROVIDER_*`). Grok takes any of them over its own sign-in.
- */
-const AUTH_ENV = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH", "GROK_AUTH_PROVIDER_COMMAND", "GROK_AUTH_PROVIDER_ACCESS_TOKEN", "GROK_AUTH_PROVIDER_REFRESH_TOKEN"]
+/** Keys that would sign Grok in as someone else than the selected account's file. */
+const AUTH_ENV = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH"]
 
 /**
  * Each account Mako keeps is one auth file in its own folder: Grok locks the
@@ -230,14 +227,12 @@ async function managedAccounts(root: AccountRoot, selection: string | null): Pro
 
 async function accountEnv(root: AccountRoot, selection: string | null, base: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
   const env = { ...base }
-  // The default account is Grok's own sign-in, the one its row names: a key left in the environment would run every
-  // session as someone the person never chose. A key they mean is an account of its own (`withApiKeyAccounts`).
-  for (const key of AUTH_ENV) delete env[key]
   if (!selection || selection === "default") return env
   if (!existsSync(root.dir("grok", selection)))
     throw new Error("The selected Grok account no longer exists. Choose another account in Settings → Agents.")
   if (!existsSync(accountAuthPath(root, selection)))
     throw new HostFailureError("auth", "The selected Grok account is signed out. Sign in again in Settings → Agents.")
+  for (const key of AUTH_ENV) delete env[key]
   env.GROK_AUTH_PATH = accountAuthPath(root, selection)
   return env
 }

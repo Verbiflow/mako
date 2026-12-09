@@ -14,14 +14,6 @@ each harness declares about it in the contract. The PRs that build it are listed
 3. **Resuming on the same account when it resets is not a switch.** A held message goes again at the reset without
    asking.
 4. **Moving to another harness or model is also a click.** It is never automatic.
-5. **No variable in the environment chooses the account.** A harness runs on the account its row names: the one
-   selected, or the default, which is the harness's own sign-in. A key, token or key file that the host's environment
-   carries for a harness never reaches its launch. Mako drops each harness's credential variables (`AUTH_ENV` in Claude
-   Code's, Codex's, Grok's and Devin's accounts), and Cursor's SDK child drops every key source the SDK reads besides
-   the `CURSOR_API_KEY` Mako resolved (`CURSOR_AMBIENT_KEYS`). A key the person wants to run on is an account of its
-   own: an API key account, or for Cursor a pasted key. The exceptions are Antigravity, whose default row reads
-   `GEMINI_API_KEY` and so names the key it runs on, and Cursor's `CURSOR_API_KEY`, which its default row verifies.
-   Since #2077 the login shell gives a launch only its `PATH`.
 
 Settings › Models' "When a model runs out" keeps two choices: **Ask me** (the default) and **Wait for the reset**. Both
 hold the work and show the one-click line. Only Ask me also raises the notice in Needs you. "Continue with the next" is

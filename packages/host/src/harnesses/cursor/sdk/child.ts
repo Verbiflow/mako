@@ -13,7 +13,6 @@ import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { preferPostQuantumTls } from "../../../base/tls-groups.js"
 import { crashSummary, cursorBusyRefusal, cursorLocalSteerOutcome, cursorSdkWireError } from "./errors.js"
 import { guardShellFolder } from "./shell-folder.js"
-import { withoutAmbientKeys } from "./ambient-keys.js"
 import { routeShellCall, type CallThread } from "../../../contracts/native-calls.js"
 import { CURSOR_SDK_LOG_EVENT, CursorSdkLogEntry, cursorRunLogLine } from "./run-log.js"
 import { createInterface } from "node:readline"
@@ -152,8 +151,6 @@ let headless = false
  */
 const apiKey = process.env.CURSOR_API_KEY || undefined
 delete process.env.CURSOR_API_KEY
-// With no key named, the SDK runs on the signed-in one, never on a key some other variable left in the environment.
-withoutAmbientKeys(process.env)
 
 function write(line: SdkChildLine): void {
   writeText(JSON.stringify(line))

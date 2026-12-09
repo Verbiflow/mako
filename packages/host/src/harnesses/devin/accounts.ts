@@ -223,15 +223,13 @@ const AUTH_ENV = ["WINDSURF_API_KEY", "WINDSURF_API_SERVER_URL", "DEVIN_API_KEY"
 
 async function accountEnv(root: AccountRoot, selection: string | null, base: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
   const env = { ...base }
-  // The default account is Devin's own sign-in, the one its row names: a key left in the environment would run every
-  // session as someone the person never chose.
-  for (const key of AUTH_ENV) delete env[key]
   if (!selection || selection === "default") return env
   if (!existsSync(accountRoot(root, selection)))
     throw new Error("The selected Devin account no longer exists. Choose another account in Settings → Agents.")
   const contents = await readFile(accountCredentials(root, selection), "utf8").catch(() => null)
   if (contents === null || !devinCredential(contents, "windsurf_api_key"))
     throw new HostFailureError("auth", "The selected Devin account is signed out. Sign in again in Settings → Agents.")
+  for (const key of AUTH_ENV) delete env[key]
   env.XDG_DATA_HOME = await linkDataHome(join(accountRoot(root, selection), "data"), devinDataHome(base))
   return env
 }

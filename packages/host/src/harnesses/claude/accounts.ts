@@ -55,19 +55,11 @@ import { onMac } from "../../base/platform.js"
 import { publishFile } from "../../base/published-files.js"
 import { localWords } from "@mako/protocol/computer-words"
 
-/**
- * Env vars that would override file credentials and cross accounts: keys and tokens, and where Claude Code 2.1.337
- * reads one from (a file descriptor, a workload identity token).
- */
+/** Env vars that would override file credentials and cross accounts. */
 const AUTH_ENV = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "CLAUDE_CODE_OAUTH_TOKEN",
-  "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
-  "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
-  "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
-  "ANTHROPIC_IDENTITY_TOKEN",
-  "ANTHROPIC_IDENTITY_TOKEN_FILE",
 ]
 const ROUTING_ENV = [
   "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",

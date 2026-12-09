@@ -215,8 +215,8 @@ models and accounts there, read from it (`mako:device-harnesses`, relayed to the
 the start carries the model and account chosen there, nothing of this Mac's. The web app and the phone already list a
 Mac's harnesses from that Mac (`macCatalog`). A harness is signed in there when its profile doesn't refuse for want of
 a login and its active account isn't read signed out (`HarnessAccount.signedOut`): Codex lists its models whatever its
-login, so its own login with no credentials and no other provider in its config is read signed out. A key in the
-host's environment doesn't count, since no launch passes it on (docs/multiple-accounts.md, rule 5). The live proof found a Codex with no login there read ready.
+login, so its own login with no credentials, no key in the environment and no other provider in its config is read
+signed out. The live proof found a Codex with no login there read ready.
 
 ## 4. What stops a place, and the one action for each
 
