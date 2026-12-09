@@ -247,7 +247,7 @@ export interface CloudAccount {
   runLogEmit?(log: string, event: Payload, correlationId: string | undefined, compact: Payload | undefined): boolean
   /** Stops claiming an API run's log owed nothing (`CloudAccounts.runLogRelease`). */
   runLogRelease?(log: string): boolean
-  devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string } & Partial<Pick<CloudDevice, "link" | "wake" | "apiRuns">>>; current: string }>
+  devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string } & Partial<Pick<CloudDevice, "link" | "wake" | "apiRuns" | "appVersion">>>; current: string }>
   /** The harness versions the cloud's machines run, or null from a cloud that doesn't say (`CloudAccounts.cloudHarnesses`). */
   cloudHarnesses?(): Promise<CloudHarnesses | null>
   cloudFinLimits?(): Promise<CloudFinStatus | null>
@@ -408,6 +408,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   watched,
   media,
   removed,
+  liveVersions,
   deviceTrust,
   directRoutes,
   runLogs,
@@ -430,6 +431,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   waitingForAccount?: () => boolean
   /** A device the person removed from here, after the account removed it: a machine this Mac set up is uninstalled too. */
   removed?: (deviceId: string) => void
+  /** Each device's Mako as it said it lately, by device, which `mako:cloud-devices` lists in place of the account's record. */
+  liveVersions?: () => ReadonlyMap<string, string> | undefined
   signedIn?: () => void
   finLimitsChanged?: () => void
   request?: (call: DiagnosticEvents["cloud.request"]) => void
@@ -658,7 +661,12 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:direct-routes-reading", () => direct?.reading() ?? { on: false, lan: [], tailnet: undefined })
   methods.handle("mako:cloud-sign-in", () => cloud.signIn())
   methods.handle("mako:cloud-sign-in-cancel", () => cloud.cancelSignIn())
-  methods.handle("mako:cloud-devices", () => cloud.devices())
+  // Each device's Mako as it said it lately, where it did (`DeviceFollow`): the account keeps the one it joined with.
+  methods.handle("mako:cloud-devices", async () => {
+    const listed = await cloud.devices()
+    const versions = liveVersions?.()
+    return versions?.size ? { ...listed, devices: listed.devices.map((device) => (versions.has(device.id) ? { ...device, appVersion: versions.get(device.id)! } : device)) } : listed
+  })
   methods.handle("mako:cloud-sign-in-holders", () => cloud.signInHolders())
   methods.handle("mako:cloud-sign-in-take-back", (harness: string, deviceId: string) => cloud.takeSignInBack(CloudSignInHarnessSchema.parse(harness), deviceId))
   methods.handle("mako:device-api-runs-set", (id: string, accept: boolean) => cloud.setDeviceApiRuns(id, accept))

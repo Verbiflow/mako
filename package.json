@@ -172,6 +172,7 @@
     "test:thread-history": "tsx scripts/test-thread-history.ts",
     "test:child-input": "npm run -s build --workspace @mako/sessions && tsx scripts/test-child-input.ts",
     "test:keep-awake": "tsx scripts/test-keep-awake.ts",
+    "test:device-follow": "tsx scripts/test-device-follow.ts",
     "test:device-wake": "tsx scripts/test-device-wake.ts",
     "test:device-wake-live": "npm run -s build:electron 1>&2 && tsx --tsconfig tsconfig.scripts.json scripts/test-device-wake-live.ts",
     "test:flush-costs": "tsx scripts/test-flush-costs.ts",

@@ -3,7 +3,7 @@ import type { BackupEntry, BackupRestore } from "./backup-history.js"
 import type { DeviceAccessView } from "./device-access.js"
 import type { CloudStartPlan } from "./cloud-start.js"
 import type { PlaceHarnesses, PlaceInstall } from "./place-harnesses.js"
-import type { PlaceUpdate } from "./place-update.js"
+import type { DeviceFollowState, PlaceUpdate } from "./place-update.js"
 import type { PlaceSignInInput, PlaceSignInStarted, PlaceSignInWaited } from "./place-sign-in.js"
 import type { DeviceMoveCheck } from "./device-move-check.js"
 import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device-trust.js"
@@ -774,6 +774,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     machineSetup: ((call = "setups", ...args: Array<MachineSetupInput | string | undefined>) => invokeTrustedHost(`mako:machine-${call}`, ...args.filter((arg) => arg !== undefined))) as MachineSetupCall,
     /* Mako's update on another of the person's devices, asked of its own updater over the account (`PlaceUpdate`). */
     deviceUpdate: (device: string) => invokeTrustedHost<PlaceUpdate>("mako:device-update", device),
+    deviceFollow: () => invokeTrustedHost<DeviceFollowState>("mako:device-follow"),
     /*
      * Shared Threads (`@mako/protocol/shares`): the account's links, one conversation shared or its share stopped, from
      * any device; and what a shared conversation's earlier turns made kept by the host running it (`keepMade`).

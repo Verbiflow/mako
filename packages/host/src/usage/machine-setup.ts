@@ -1,8 +1,8 @@
 import { localWords } from "@mako/protocol/computer-words"
 import { createHash, randomUUID } from "node:crypto"
-import { createReadStream, existsSync } from "node:fs"
+import { createReadStream, existsSync, realpathSync } from "node:fs"
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Readable } from "node:stream"
 import { z } from "zod"
@@ -245,11 +245,11 @@ export class MachineSetups {
    * Starts setting the machine up, or answers the setup of it already under way. What a setup needs that's missing
    * (a destination it can't read, no build, no cloud) is its first state, never a throw: every caller shows a state.
    */
-  start(input: MachineSetupInput): MachineSetup {
+  start(input: MachineSetupInput, auto?: true): MachineSetup {
     const ssh = input.ssh.trim()
     const under = [...this.#setups.values()].find((each) => each.ssh === ssh && this.#running.has(each.id))
     if (under) return under
-    const setup: MachineSetup = { id: randomUUID(), ssh, ...(input.name?.trim() && { name: input.name.trim() }), startedAt: Date.now(), state: { step: "reach" } }
+    const setup: MachineSetup = { id: randomUUID(), ssh, ...(input.name?.trim() && { name: input.name.trim() }), startedAt: Date.now(), state: { step: "reach" }, ...auto && { auto } }
     for (const [id, each] of this.#setups) if (each.ssh === ssh) this.#setups.delete(id)
     this.#setups.set(setup.id, setup)
     const stop = new AbortController()
@@ -268,9 +268,28 @@ export class MachineSetups {
    * do: its host updated to this build, its service started, and joined again if it left. Undefined for a device this
    * Mac didn't set up.
    */
-  async again(device: string, name?: string): Promise<MachineSetup | undefined> {
+  async again(device: string, name?: string, auto?: true): Promise<MachineSetup | undefined> {
     const ssh = (await this.#known())[device]
-    return ssh ? this.start({ ssh, ...name && { name } }) : undefined
+    return ssh ? this.start({ ssh, ...name && { name } }, auto) : undefined
+  }
+
+  /** The build this Mac would send a machine now (`packedBuild`'s ID); undefined where it has no build to send. */
+  async build(): Promise<string | undefined> {
+    const root = this.#deps.buildRoot()
+    return root ? (await packedBuild(root)).build : undefined
+  }
+
+  /**
+   * The build a machine this Mac set up runs, and the one laid out to run once its turns end, as it says over SSH (the
+   * setup's own probe, which changes nothing there); undefined for a device this Mac didn't set up, or one it can't reach.
+   */
+  async running(device: string): Promise<{ build?: string; staged?: string } | undefined> {
+    const target = sshDestination((await this.#known())[device] ?? "")
+    if (!target) return undefined
+    const probed = await this.#script(target, ["probe"], {})
+    if (probed.code !== 0) return undefined
+    const probe = said(probed.lines, "MAKO-PROBE ", ProbeSchema)
+    return probe && { ...probe.build && { build: probe.build }, ...probe.staged && { staged: probe.staged } }
   }
 
   /** Stops a setup under way; what it installed stays, and a new one goes on from there. */
@@ -553,6 +572,19 @@ export function hostBuildCheckout(dataRoot: string): string | undefined {
   if (built(own)) return own
   const updated = join(dataRoot, "updates", "checkout.noindex")
   return built(updated) ? updated : undefined
+}
+
+/**
+ * The build a machine set up over SSH runs, read from where its host runs: `~/.mako-host/builds/<build>`, the ID this
+ * Mac's `packedBuild` gave it. Undefined anywhere else (a Mac, an image, a checkout).
+ */
+export function setUpBuild(appRoot: string): string | undefined {
+  try {
+    const real = realpathSync(appRoot)
+    return basename(dirname(real)) === "builds" && basename(dirname(dirname(real))) === ".mako-host" ? basename(real) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Where this Mac keeps what setting machines up downloads. */

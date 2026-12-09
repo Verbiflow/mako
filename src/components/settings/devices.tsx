@@ -37,6 +37,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { Group } from "@/web-client/settings-rows"
 import { SshSetup, type SshSetupProps } from "@/components/settings/machine-ssh-setup"
+import { FOLLOWED_CHIP, type FollowedRow } from "@/lib/device-follow-words"
 
 /**
  * Settings › Devices & sync › Devices, the one component a Mac's window and the web app both draw: every device of the account, this
@@ -98,6 +99,11 @@ export interface DevicesProps {
   ssh?: SshSetupProps
   /** Whether the account's other devices can wake this one, and turning that on, where this window's host can (a Mac's). */
   ownWake?: OwnWake
+  /**
+   * Each device's Mako as it's brought along by itself (`followedRow`): Updating…, Up to date, or when it goes on. A
+   * device left out reads by its record alone.
+   */
+  followed?: ReadonlyMap<string, FollowedRow>
 }
 
 /** This device's own wake facts, as its host reads them, and turning waking on once, as the person allows it there. */
@@ -166,6 +172,7 @@ export function Devices(props: DevicesProps) {
       onApiRuns={props.onApiRuns && device.apiRuns !== undefined ? (accept) => props.onApiRuns!(device.id, accept) : undefined}
       apiRunsBusy={props.apiRunsBusy === device.id}
       ownWake={device.id === current ? props.ownWake : undefined}
+      followed={device.id === current ? undefined : props.followed?.get(device.id)}
       current={device.id === current}
       currentLabel={props.currentLabel}
       reach={device.id === current ? props.currentReach : undefined}
@@ -289,8 +296,10 @@ function DeviceRow({
   onApiRuns,
   apiRunsBusy,
   ownWake,
+  followed,
 }: {
   ownWake?: OwnWake | undefined
+  followed?: FollowedRow | undefined
   form: DevicesProps["form"]
   device: DeviceRecord
   current: boolean
@@ -314,7 +323,8 @@ function DeviceRow({
 }) {
   const family = deviceFamily(device.kind)
   const Icon = FAMILY_ICONS[family]
-  const behind = needsMakoUpdate(device.appVersion)
+  // Brought along by itself, its own word wins: Updating… while it goes, Up to date once it's there.
+  const chip = followed?.chip ?? (needsMakoUpdate(device.appVersion) ? "behind" : undefined)
   const joined = joinedLine(device)
   const facts = deviceFacts(device)
   const standing = [healthWords(health, now, why), reach, runsWords(runs)].filter(Boolean).join(" · ")
@@ -330,9 +340,18 @@ function DeviceRow({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <span data-device-name className={cn("max-w-full truncate text-ui", touch ? "" : "font-medium")}>{device.name}</span>
         {current ? <Chip className="shrink-0 whitespace-nowrap">{currentLabel}</Chip> : null}
-        {behind ? (
-          <Chip tone="caution" data-device-behind className="shrink-0 whitespace-nowrap" title={`${device.name} runs Mako ${device.appVersion}, older than this Mako works with. Update Mako there.`}>
-            Needs Mako's update
+        {chip === "behind" ? (
+          <Chip tone="caution" data-device-behind className="shrink-0 whitespace-nowrap" title={followed?.title ?? `${device.name} runs Mako ${device.appVersion}, older than this Mako works with. Update Mako there.`}>
+            {FOLLOWED_CHIP.behind}
+          </Chip>
+        ) : chip === "updating" ? (
+          <Chip data-device-updating className="shrink-0 whitespace-nowrap" title={followed?.title}>
+            <Spinner className="size-3" />
+            {FOLLOWED_CHIP.updating}
+          </Chip>
+        ) : chip === "current" ? (
+          <Chip data-device-current className="shrink-0 whitespace-nowrap" title={followed?.title}>
+            {FOLLOWED_CHIP.current}
           </Chip>
         ) : null}
       </div>
@@ -360,6 +379,11 @@ function DeviceRow({
             <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", touch && "mt-[5px]", HEALTH_DOTS[health.state])} />
             <span className={touch ? "min-w-0 text-pretty" : "truncate"}>{standing}</span>
           </p>
+          {followed?.line ? (
+            <p data-device-follow={followed.chip} className={cn("text-label text-muted-foreground", touch ? "pl-3 text-pretty" : "truncate pl-3")} title={followed.line}>
+              {followed.line}
+            </p>
+          ) : null}
           {fix ? (
             <p data-device-fix className={cn("text-label text-muted-foreground", touch ? "pl-3 text-pretty" : "truncate pl-3")} title={fix}>
               {fix}

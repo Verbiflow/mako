@@ -5,6 +5,8 @@ import { placeRowFix, type PlaceRowFix, type PlaceUpdating } from "@/lib/place-f
 import { useDeviceWaker } from "@/state/device-wake"
 import { useDeviceUpdates } from "@/state/device-updates"
 import { useMachineSetups } from "@/state/machine-setups"
+import { useDeviceFollow, watchDeviceFollow } from "@/state/device-follow"
+import { followedUpdating } from "@/lib/device-follow-words"
 import { asksUpdatesHere, openPage, readDevicesAgain, readSetUp, setUpAgain, updateSelf } from "@/state/place-fix-actions"
 
 /** A setup this Mac runs of a device, as its row says it (`PlaceUpdating`). */
@@ -28,6 +30,9 @@ export function usePlaceFixes(): (place: Place, now: number) => PlaceRowFix {
   const setupIds = useDeviceUpdates((state) => state.setups)
   const setups = useMachineSetups((state) => state.setups)
   useEffect(() => readSetUp(), [])
+  // What this Mac's host is bringing along by itself: such a row reads Updating… rather than offering Update.
+  useEffect(() => watchDeviceFollow(), [])
+  const followed = useDeviceFollow((state) => state.followed)
   // A setup that's ready: the list is read again, so its row says Online once the account hears the machine.
   const ready = Object.values(setupIds).filter((id) => setups.find((setup) => setup.id === id)?.state.step === "ready").join(",")
   useEffect(() => {
@@ -39,8 +44,9 @@ export function usePlaceFixes(): (place: Place, now: number) => PlaceRowFix {
         reach: (device) => ({ setUp: setUp?.includes(device) === true, asksUpdates: asksUpdatesHere() }),
         updating: (device) => {
           // A setup that's ready has done its part: from then the device's own state says how it is.
-          const setup = setupIds[device] === undefined ? undefined : setups.find((each) => each.id === setupIds[device])
-          return setup ? (setup.state.step === "ready" ? undefined : setupUpdating(setup)) : updating[device]
+          const setupId = setupIds[device] ?? (followed[device]?.state === "updating" ? followed[device]?.setup : undefined)
+          const setup = setupId === undefined ? undefined : setups.find((each) => each.id === setupId)
+          return setup ? (setup.state.step === "ready" ? undefined : setupUpdating(setup)) : (updating[device] ?? followedUpdating(followed[device]))
         },
         waker,
         run: (device, fix) => {
@@ -50,6 +56,6 @@ export function usePlaceFixes(): (place: Place, now: number) => PlaceRowFix {
         open: openPage,
       })
     },
-    [setUp, updating, setupIds, setups, waker],
+    [setUp, updating, setupIds, setups, waker, followed],
   )
 }

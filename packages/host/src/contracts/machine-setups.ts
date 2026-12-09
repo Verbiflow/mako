@@ -63,6 +63,8 @@ export interface MachineSetup {
   machine?: { os: string; arch: string; host: string; user: string }
   startedAt: number
   state: MachineSetupState
+  /** Set up again by itself as this Mac's build changed (`DeviceFollow`): its approval page isn't opened unasked. */
+  auto?: true
 }
 
 export interface MachineSetupInput {
