@@ -11,7 +11,7 @@ import type {
 } from "@mako/host/contracts/model-connections"
 
 /**
- * Settings › Agents & accounts, Gateways and local models: the gateways, local servers and endpoints
+ * Settings › Accounts, Gateways and local models: the gateways, local servers and endpoints
  * the person connected, Ollama's and LM Studio's state on this Mac, and each
  * row's last test. Keys go to the host and never come back.
  */

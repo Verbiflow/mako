@@ -9243,7 +9243,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const intents = new Map(edges.map((edge) => [edge.child, this.intentOf(edge)]))
     const limit = await this.limitOf(input.harness)
     if (limit) {
-      const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Agents & accounts.` : ""
+      const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Accounts.` : ""
       return this.refuse(op, "limited", `${this.spentWords(input.harness, limit)}, so a ${FIN_WORD} moved there would stop at once.${instead} Name another harness, or move it after the reset.`)
     }
     if (!input.all) {

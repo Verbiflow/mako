@@ -521,6 +521,9 @@ export function installMockBridge() {
   let mockRoom: AccountRoom | null = null
   /** What each account's limits hold it to, as a scene sets it (`accountCooldowns`). */
   const mockCooldowns = new Map<string, { model?: string; reading: CooldownReading }[]>()
+  // `?limit=out`: Codex's account in use is out for three hours, so Settings › Accounts offers the one with room.
+  if (new URLSearchParams(globalThis.location?.search).get("limit") === "out")
+    mockCooldowns.set("codex:personal", [{ reading: { state: "out", until: Date.now() + 3 * 3_600_000 } }])
   let treeOnAccount = false
   /** The host names the limit a Thread's own account is out on (`LimitPlaces.window`), as its reading or cooldown does. */
   let limitWindowNamed = false
@@ -2210,10 +2213,10 @@ export function installMockBridge() {
       // after something is pasted. The Devin account selected here no longer
       // exists, as when its folder was deleted outside Mako.
       const providers = [
-        { provider: "claude", label: "Claude Code", mode: "selectable", loginCommand: "claude /login", apiKey: true, nativeLogin: true },
-        { provider: "codex", label: "Codex", mode: "selectable", loginCommand: "codex login", apiKey: true, nativeLogin: true },
+        { provider: "claude", label: "Claude Code", mode: "selectable", loginCommand: "claude /login", apiKey: true, keyCheck: true, nativeLogin: true },
+        { provider: "codex", label: "Codex", mode: "selectable", loginCommand: "codex login", apiKey: true, keyCheck: true, nativeLogin: true },
         { provider: "cursor", label: "Cursor", mode: "selectable", loginCommand: "cursor-agent login", nativeLogin: true },
-        { provider: "grok", label: "Grok", mode: "selectable", loginCommand: "grok login", apiKey: true, nativeLogin: true },
+        { provider: "grok", label: "Grok", mode: "selectable", loginCommand: "grok login", apiKey: true, keyCheck: true, nativeLogin: true },
         { provider: "devin", label: "Devin", mode: "selectable", loginCommand: "devin auth login", nativeLogin: true },
         {
           provider: "opencode",
@@ -2222,7 +2225,7 @@ export function installMockBridge() {
           loginCommand: "opencode auth login",
           readOnlyReason: "OpenCode keeps its logins inside the database that holds its sessions, so a second OpenCode login would split your OpenCode history.",
         },
-        { provider: "antigravity", label: "Antigravity", mode: "selectable", loginCommand: "agy acp --login", apiKey: true, nativeLogin: true, kinds: [
+        { provider: "antigravity", label: "Antigravity", mode: "selectable", loginCommand: "agy acp --login", apiKey: true, keyCheck: true, nativeLogin: true, kinds: [
           { id: "enterprise", label: "Gemini Enterprise", action: "Sign in with Gemini Enterprise", fields: [], browser: true },
           { id: "agent-platform", label: "Agent Platform", action: "Use Agent Platform", fields: [
             { id: "project", label: "Google Cloud project ID", placeholder: "my-project" },
@@ -2392,6 +2395,12 @@ export function installMockBridge() {
           const label = apiKeyLabel(MOCK_KEY_NAMES.get(harness) ?? "API key", key)
           list = [...list.map(account => account.harness === harness ? { ...account, active: false } : account),
             { harness, name, label, dir: "", active: true, source: "mako", route: "managed", authType: "api" }]
+        },
+        // Check access as a provider answers it: a key reaches these models, one starting "bad" is refused.
+        checkAccountKey: async (_harness, key) => {
+          await new Promise((resolve) => setTimeout(resolve, 400))
+          if (key.trim().startsWith("bad")) throw new Error("The endpoint refused this key. Check the key and its permissions.")
+          return { models: [{ id: "fixture-large", name: "Fixture Large" }, { id: "fixture-fast", name: "Fixture Fast" }, { id: "fixture-mini" }], truncated: false }
         },
         captureAccount: async () => {},
         selectAccount: async (harness: string, name: string | null) => {
@@ -3195,7 +3204,7 @@ export function installMockBridge() {
         const refused: LiveRequest = {
           id: requestId, text, attachments, status: "failed", failure: "wrong-account",
           nativeDelivery: { attemptId: crypto.randomUUID(), bindingId: id, ownerEpoch: "fixture", evidence: { kind: "not-accepted", source: "preflight", reason: "signed in as someone else" } },
-          error: `This agent is signed in as ${confirmation.principal}, not ${confirmation.expected}, the account this session started with. Nothing was sent. Sign ${confirmation.expected} in again in Settings › Agents & accounts, or choose the account it is signed in as.`,
+          error: `This agent is signed in as ${confirmation.principal}, not ${confirmation.expected}, the account this session started with. Nothing was sent. Sign ${confirmation.expected} in again in Settings › Accounts, or choose the account it is signed in as.`,
         }
         const next = { ...snapshot, revision: snapshot.revision + 1, requests: [...snapshot.requests, refused] }
         liveSnapshots.set(id, next)

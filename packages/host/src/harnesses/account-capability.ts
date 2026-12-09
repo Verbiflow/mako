@@ -65,6 +65,12 @@ interface SelectableAccounts extends AccountCapabilityBase {
   addApiKey?(name: string, key: string): Promise<void>
   /** What its provider calls the key `addApiKey` takes, "Gemini API key": a key's account is named by it (`apiKeyLabel`). */
   keyName?: string
+  /**
+   * Where the provider lists the models a pasted key reaches, so Settings checks a key before it's kept (Check access):
+   * an OpenAI-style `/models` under `url`, asked with the key as a bearer token, or as Anthropic's API asks for it.
+   * Absent where the provider lists none; its key is then kept unchecked, as before.
+   */
+  keyModels?: { url: string; auth: "bearer" | "anthropic" }
   /** Copy the CLI's current login into a named profile. Adapters whose logins refresh in place leave this out. */
   captureAccount?(name: string): Promise<void>
   /** Forget the profile here; a key Mako minted for it is revoked at the provider first. */

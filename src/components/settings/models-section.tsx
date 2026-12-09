@@ -30,7 +30,7 @@ const DRAG_TYPE = "application/x-mako-model"
 
 /**
  * Settings › Models: Your models, the one list of what Mako runs in the order it picks them, with when a model runs
- * out under it. Accounts and connections are Agents & accounts'.
+ * out under it. Accounts and connections are Accounts'.
  */
 export function ModelsSection() {
   useEffect(() => {

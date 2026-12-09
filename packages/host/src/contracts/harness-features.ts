@@ -8,7 +8,7 @@ export type DeclarationKey = `capabilities.${LiveCapabilityKey}` | `usage.${Harn
 
 /**
  * What the person gets where each declaration is implemented, in the words
- * Settings › Agents & accounts and the new-harness checklist show.
+ * Settings › Accounts and the new-harness checklist show.
  */
 export const DECLARATION_SHOWS = {
   "capabilities.resume": "Conversations reopen where they left off after their process closes.",

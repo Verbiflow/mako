@@ -465,8 +465,10 @@ export const STEPS = [
   [1, "esbuild scripts/test-commit-authorship.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-commit-authorship.mjs --log-level=warning && node node_modules/.tmp/test-commit-authorship.mjs"],
   // Settings › Fins' cloud spend a day: $20 by default, dollars as typed, what's kept, the preference sent in cents.
   [1, "esbuild scripts/test-cloud-spend.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-cloud-spend.mjs --log-level=warning && node node_modules/.tmp/test-cloud-spend.mjs"],
-  // Settings › Agents & accounts: one list, a harness installed from its row or the composer's line through to its sign-in, a key refused in place, Antigravity's kinds.
+  // Settings › Accounts: one list, a harness installed from its row or the composer's line through to its sign-in, a key refused in place, Antigravity's kinds.
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-agent-settings.tsx"],
+  // Settings › Accounts: each account row's one end, the header's state, Set up all's steps, ↑↓ and Return, a key's models before it's kept, the web's rows.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-accounts-page.tsx"],
   // Gateways and local models and Add a connection: kept rows, the dialog's groups and search, a gateway checked and added, test, off, remove.
   [4, "tsx --tsconfig tsconfig.app.json scripts/test-model-connection-rows.tsx"],
   // When a plan runs out: Ask me until chosen, a choice kept or put back, the phone's written to the account, the way back offered.

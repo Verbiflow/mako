@@ -216,3 +216,12 @@ export function runtimesBehind(updates: HarnessUpdates | null): string[] {
     .filter(([, info]) => versionBehind(info.installed, info.latest) === true)
     .map(([provider]) => provider)
 }
+
+/**
+ * Whether an installation says anything under its harness's header: a check or update working, a version it can't run
+ * or read, a failed update.
+ */
+export function runtimeSpeaks(info: HarnessUpdateInfo): boolean {
+  const view = runtimeRowView(info)
+  return view.busy || view.tone === "caution" || view.tone === "negative" || view.note !== undefined
+}

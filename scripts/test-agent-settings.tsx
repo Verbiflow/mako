@@ -1,6 +1,6 @@
 /** @jsxRuntime automatic */
 /**
- * Settings › Agents & accounts, rendered from fixture stores with no window: each harness's row (one list, its
+ * Settings › Accounts, rendered from fixture stores with no window: each harness's row (one list, its
  * installation's version and update beside its sign-in, a path only under Details), a missing harness installed from
  * its row or from the line above the composer (the version Mako tested, the command it runs, a failure with Try again,
  * then its sign-in), a key refused in place, a browser sign-in, a version that couldn't be read, and Antigravity's other
@@ -47,11 +47,11 @@ function text(markup: string): string {
   return markup.replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").replace(/ ([,.;:])/g, "$1").trim()
 }
 
-/** One harness's row of the list, its markup alone. */
+/** One harness's block of the list, its markup alone: up to the next harness's block. */
 function row(markup: string, name: string): string {
-  const start = markup.indexOf(`role="listitem" aria-label="${name}"`)
-  assert.ok(start >= 0, `${name} has a row`)
-  const next = markup.indexOf('role="listitem"', start + 1)
+  const start = markup.indexOf(`role="listitem" aria-label="${name}" id="account-`)
+  assert.ok(start >= 0, `${name} has a block`)
+  const next = markup.indexOf('id="account-', start + `role="listitem" aria-label="${name}" id="account-`.length)
   return markup.slice(start, next < 0 ? undefined : next)
 }
 
@@ -175,7 +175,7 @@ function opened(harness: string): string {
 {
   const devin = text(row(table(), "Devin"))
   assert.ok(devin.includes("Not installed"), devin)
-  assert.equal(devin.includes("Sign in"), false, "signing in waits until it's installed")
+  assert.equal(/>Sign in</.test(row(table(), "Devin")), false, "signing in waits until it's installed")
   assert.ok(devin.includes("Installs 3000.14.30821, the version Mako is tested with"), devin)
   assert.ok(devin.includes("curl -fsSL https://static.devin.ai/cli/3000.14.30821/setup.sh | bash"), devin)
   // The row says what the host's reading says, wherever the install was started.
@@ -228,8 +228,8 @@ function opened(harness: string): string {
   const installed = row(opened("devin"), "Devin")
   assert.ok(text(installed).includes("3000.14.30821"), text(installed))
   assert.equal(text(installed).includes("The install didn't finish"), false)
-  assert.ok(text(installed).includes("No Devin account yet."), "installed, the row opens on its sign-in")
-  assert.match(installed, />Sign in</)
+  assert.ok(text(installed).includes("Not signed in"), "installed, its header says it isn't signed in")
+  assert.match(installed, /data-harness-slot="sign-in"[^>]*>Sign in</, "and offers its sign-in where its state goes")
 }
 
 // A version that couldn't be read says so plainly, the executable's words left in the host log; reading again shows
@@ -244,12 +244,12 @@ function opened(harness: string): string {
   assert.ok(text(row(table(), "Claude Code")).includes("Checking…"))
   providerStore.set({ runtimeUpdates: { ...providerStore.get().runtimeUpdates, claude: { ...claudeReading, checkedAt: Date.now() } } })
   const read = text(row(table(), "Claude Code"))
-  assert.ok(read.includes("Version 2.1.266"), read)
+  assert.match(row(table(), "Claude Code"), /aria-label="Claude Code version">2\.1\.266</, read)
   assert.equal(read.includes("Couldn’t read"), false)
   const claudeOpen = row(opened("claude"), "Claude Code")
   assert.equal(text(claudeOpen).includes("/Users/developer/.local/bin/claude"), false, "the path waits under Details")
   assert.equal(claudeOpen.includes('aria-label="Loading usage"'), false, "usage not read yet draws no placeholder")
-  assert.ok(text(claudeOpen).includes("Details"))
+  assert.match(claudeOpen, /aria-label="Show Claude Code details"/, "the installation's details are a press away")
 }
 
 // Antigravity's other kinds of account: each way in sits beside its Google sign-in and an API key; Agent Platform asks
@@ -260,11 +260,8 @@ function opened(harness: string): string {
   accountsStore.set({
     providers: [...accountsStore.get().providers, { provider: "antigravity", label: "Antigravity", mode: "selectable", loginCommand: "agy acp --login", apiKey: true, nativeLogin: true, kinds: ANTIGRAVITY_KINDS }],
   })
-  const antigravity = text(row(renderToStaticMarkup(<ProviderTable harnesses={[{ id: "antigravity", name: "Antigravity", how: "ACP" }]} availability={{ antigravity: true }} />), "Antigravity"))
-  assert.equal(antigravity.includes("Sign in with Gemini Enterprise"), false, "the ways in show once the row opens")
-  openAccountRow("antigravity")
+  // Every way in is in view on the block, nothing to open first: its own sign-in in the header, the rest under it.
   const open = text(renderToStaticMarkup(<ProviderTable harnesses={[{ id: "antigravity", name: "Antigravity", how: "ACP" }]} availability={{ antigravity: true }} />))
-  accountRowOpened()
   for (const way of ["Sign in", "Sign in with Gemini Enterprise", "Use Agent Platform", "Use an API key"]) assert.ok(open.includes(way), `${way}: ${open}`)
   assert.deepEqual(enterprise.fields, [], "Gemini Enterprise asks nothing: one click")
   assert.deepEqual(platform.fields.map(kindFieldLabel), ["Google Cloud project ID", "Location", "Service account key (optional)"])
@@ -293,5 +290,5 @@ function opened(harness: string): string {
   assert.ok(google.includes("Continue in your browser"), google)
 }
 
-assert.deepEqual(settingsAsked.filter((at) => !at.startsWith("agents#")), [], "every row asked for opened in Agents & accounts")
+assert.deepEqual(settingsAsked.filter((at) => !at.startsWith("agents#")), [], "every row asked for opened in Accounts")
 console.log("Agent settings: one list, installs from a row or the composer's line through to sign-in, a key refused in place, Antigravity's kinds")

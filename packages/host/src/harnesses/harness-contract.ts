@@ -338,13 +338,13 @@ export const HARNESS_CONTRACT = {
   signIn: {
     area: "accounts", label: "Sign-in",
     asks: "Signing in from Mako: the harness's own login, a pasted key, another kind of account it signs in (`loginKinds`, each asking only for its own fields), or a connection Settings drives.",
-    declared: "`accounts` (`prepareAccountLogin`, `loginKinds`, `addApiKey`), `connection`",
+    declared: "`accounts` (`prepareAccountLogin`, `loginKinds`, `addApiKey`, `keyModels`), `connection`",
     proof: "`scripts/test-sign-in-pause.ts`; the harness's account tests",
     read: ({ definition }) => {
       const ways: string[] = []
       if (!absentFamily(definition.accounts) && definition.accounts.mode === "selectable") {
         if (definition.accounts.nativeLogin) ways.push("its own login, run by Mako")
-        if (definition.accounts.addApiKey) ways.push("a pasted API key")
+        if (definition.accounts.addApiKey) ways.push(definition.accounts.keyModels ? "a pasted API key, its models listed before it's kept" : "a pasted API key")
       }
       if (!absentFamily(definition.connection)) ways.push("a connection driven from Settings")
       if (ways.length) return implemented(`${ways.join("; ")}.`)

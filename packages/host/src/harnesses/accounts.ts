@@ -1,3 +1,6 @@
+import { listConnectionModels } from "./model-connections.js"
+import { hostFetch } from "../base/host-stopping.js"
+import type { ConnectionModel } from "../contracts/model-connections.js"
 import { apiKeyAccountName, isApiKeyAccount } from "./api-key-accounts.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
 /**
@@ -96,7 +99,7 @@ export class ExecutionAccountChanged extends HostFailureError {
 /** The native process reported a different identity than the account it was launched with. */
 export class ExecutionIdentityMismatch extends HostFailureError {
   constructor(principal: string, expected: string) {
-    super("wrong-account", `This agent is signed in as ${principal}, not ${expected}, the account this session started with. Nothing was sent. Sign ${expected} in again in Settings › Agents & accounts, or choose the account it is signed in as.`)
+    super("wrong-account", `This agent is signed in as ${principal}, not ${expected}, the account this session started with. Nothing was sent. Sign ${expected} in again in Settings › Accounts, or choose the account it is signed in as.`)
     this.name = "ExecutionIdentityMismatch"
   }
 }
@@ -240,6 +243,7 @@ export class HarnessAccounts {
           if (capability.loginKinds?.length) info.kinds = capability.loginKinds.map((kind) => ({ ...kind, fields: kind.fields.map((field) => ({ ...field })) }))
         }
         if (capability.mode === "selectable" && capability.addApiKey) info.apiKey = true
+        if (capability.mode === "selectable" && capability.addApiKey && capability.keyModels) info.keyCheck = true
         if (capability.readOnlyReason) info.readOnlyReason = capability.readOnlyReason
         return info
       }),
@@ -260,6 +264,18 @@ export class HarnessAccounts {
    * Sign into the other account with the CLI the ordinary way, capture, and
    * switch back — browser OAuth is a dance only the CLI itself can drive.
    */
+  /**
+   * Check access for a pasted key before it's kept: the models it reaches, as its provider lists them
+   * (`keyModels`). Nothing is saved and no prompt is sent; a refusal says the key was refused.
+   */
+  async checkApiKey(harness: AccountHarness, entered: string, request: typeof fetch = hostFetch): Promise<{ models: ConnectionModel[]; truncated: boolean }> {
+    const key = entered.trim()
+    if (!key || key.length > 4096 || /\s/.test(key)) throw new Error("Paste an API key without spaces or line breaks.")
+    const capability = this.selectable(harness)
+    if (!capability.keyModels) throw new Error(`${capability.label} doesn't list a key's models.`)
+    return listConnectionModels(request, capability.keyModels.url, key, undefined, capability.keyModels.auth)
+  }
+
   async addApiKey(harness: AccountHarness, entered: string): Promise<void> {
     const key = entered.trim()
     if (!key || key.length > 4096 || /\s/.test(key)) throw new Error("Paste an API key without spaces or line breaks.")

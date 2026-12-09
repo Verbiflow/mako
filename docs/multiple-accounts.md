@@ -21,7 +21,7 @@ gone; how that is migrated is under [Migrations](#migrations).
 
 ## Words
 
-- **Account**: one of the person's logins or keys for a harness, named in Settings › Agents & accounts (`personal`,
+- **Account**: one of the person's logins or keys for a harness, named in Settings › Accounts (`personal`,
   `work`, `default` for the CLI's own login).
 - **Account's label**: how every surface names an account (Settings, the composer's model chip, limit and switch cards,
   the host's own lines), by the one rule `accountIdentity` in `contracts/accounts.ts`: its email, else the label its
@@ -45,7 +45,7 @@ gone; how that is migrated is under [Migrations](#migrations).
 ## Account health
 
 Every account is in exactly one state. Each state names the one action that fixes it, and every surface uses the same
-words: the model picker's accounts table, Settings › Agents & accounts, the composer line and the Needs you notice.
+words: the model picker's accounts table, Settings › Accounts, the composer line and the Needs you notice.
 
 | State | Means | The action |
 | --- | --- | --- |

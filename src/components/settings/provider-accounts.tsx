@@ -5,30 +5,24 @@ import {
   accounts as accountActions,
   accountGroups,
   useAccounts,
-  usageKey,
   type AccountSignIn,
-  type ProviderAccount,
 } from "@/state/accounts"
 import type { AccountKindInfo } from "@/lib/types"
 import { kindFieldLabel, kindMissing, kindStartValues } from "@/lib/account-kind-form"
-import { FIELD, Action, ListCard } from "@/components/ui/kit"
+import { FIELD, Action } from "@/components/ui/kit"
 import { Collapse } from "@/components/ui/collapse"
 import { Shimmer } from "@/components/ui/shimmer"
-import { HarnessAccounts } from "@/components/identity/account-usage"
 import { useProviders } from "@/state/providers"
-import { accountIdentity, isSignedOut } from "@/lib/account-identity"
+import { accountIdentity } from "@/lib/account-identity"
 import { cn } from "@/lib/utils"
-import { Menu, MenuContent, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/components/ui/menu"
-import { prefsStore, setPref, usePrefs } from "@/state/prefs"
-import { accountLabel, WARN_AT_PERCENT_LEFT } from "@/lib/account-health"
+import { AccountRows, NoAccounts } from "./account-rows"
+import { checkedModelsWords } from "@/lib/account-rows"
 
 /**
- * One harness's logins inside its Settings → Agents row: the same account
- * entries and limits as the identity menu, plus adding, signing in again and
- * removing logins. Signing in is a browser sign-in the host runs, shown as
- * one card in place of the Add button until it ends. `hint` says how to
- * change a login the CLI owns, for harnesses whose row has no sign-in
- * controls of its own.
+ * One harness's logins in its Settings › Accounts block: every account in view (`AccountRows`), the sign-in under way
+ * in place, and the ways to add another on one line under them: its own sign-in, its other kinds of account, an API key.
+ * `hint` says how to change a login the CLI owns, for harnesses whose block has no sign-in controls of its own. A
+ * harness with no account yet is signed in from its header, so its block shows only the other ways in until it has one.
  */
 export function ProviderAccounts({
   providerId,
@@ -49,31 +43,26 @@ export function ProviderAccounts({
   // An ACP harness with no login of its own to run asks for its sign-in in the conversation (an authentication
   // ask with its methods), so that, not a terminal, is where it signs in.
   const inConversation = useProviders((state) => state.profiles[providerId]?.transport === "acp")
+  const [form, setForm] = useState<string | undefined>(undefined)
   if (!provider) return null
 
   const selectable = provider.mode === "selectable"
   const addable = selectable && provider.nativeLogin === true
-  const several = (group?.accounts.length ?? 0) > 1
   const renewing = signIn?.renew
     ? group?.accounts.find((account) => account.name === signIn.renew)
     : undefined
+  const running = signIn?.phase === "starting" || signIn?.phase === "waiting"
+  const ways = [
+    ...(addable && group ? [{ id: "add", label: `Add ${provider.label} account`, run: () => void accountActions.signIn(providerId) }] : []),
+    ...(addable ? (provider.kinds ?? []).map((kind) => ({ id: kind.id, label: kind.action, run: () => kind.fields.length ? setForm(kind.id) : void accountActions.signIn(providerId, undefined, { id: kind.id, fields: {} }) })) : []),
+    ...(provider.apiKey ? [{ id: "key", label: "Use an API key", run: () => setForm("key") }] : []),
+  ]
+  const openKind = provider.kinds?.find((kind) => kind.id === form)
   return (
-    <div className="@container flex flex-col gap-2">
-      {group ? (
-        <HarnessAccounts
-          group={group}
-          heading={false}
-          quietUsage
-          actions={(account) => account.missing || account.removing ? null : (
-            <>
-              <WarnAtMenu account={account} />
-              {selectable && account.source === "mako" ? <AccountActions account={account} renewable={addable && account.authType !== "api"} /> : null}
-            </>
-          )}
-        />
-      ) : null}
+    <div className="flex flex-col">
+      {group ? <AccountRows provider={provider} accounts={group.accounts} renewable={addable} /> : null}
       {!addable && hint ? (
-        <p className="text-label leading-relaxed text-muted-foreground">
+        <NoAccounts>
           {inConversation && !provider.readOnlyReason ? (
             `${provider.label} asks you to sign in in the conversation, the first time you send.`
           ) : (
@@ -84,129 +73,49 @@ export function ProviderAccounts({
               in a terminal, then check again under Details.
             </>
           )}
-        </p>
+        </NoAccounts>
       ) : null}
-      {addable ? (
-        signIn ? (
-          <SignInCard
-            signIn={signIn}
-            label={provider.label}
-            who={renewing ? accountIdentity(renewing) : undefined}
-            kind={provider.kinds?.find((kind) => kind.id === (signIn.kind?.id ?? renewing?.kind))}
-          />
-        ) : group ? (
-          <Action
-            size="xs"
-            onClick={() => void accountActions.signIn(providerId)}
-            className="-ml-1.5 self-start font-normal"
-          >
-            <PlusIcon className="text-faint" />
-            Add {provider.label} account
-          </Action>
-        ) : (
-          <ListCard className="flex items-center justify-between gap-4 py-3">
-            <span className="text-ui text-muted-foreground">
-              No {provider.label} account yet.
-            </span>
-            <Action tone="solid" size="xs" onClick={() => void accountActions.signIn(providerId)}>
-              Sign in
+      {signIn ? (
+        <SignInCard
+          signIn={signIn}
+          label={provider.label}
+          who={renewing ? accountIdentity(renewing) : undefined}
+          kind={provider.kinds?.find((kind) => kind.id === (signIn.kind?.id ?? renewing?.kind))}
+        />
+      ) : null}
+      {ways.length ? (
+        <div className="flex flex-wrap items-center gap-x-1 px-2.5 py-1.5" data-account-ways={providerId}>
+          {ways.map((way, index) => (
+            <Action
+              key={way.id}
+              size="xs"
+              tone="ghost"
+              data-on={form === way.id || undefined}
+              disabled={running}
+              onClick={way.run}
+              className={cn("font-normal", index > 0 && "text-faint")}
+            >
+              {way.id === "add" ? <PlusIcon className="text-faint" /> : null}
+              {way.label}
             </Action>
-          </ListCard>
-        )
+          ))}
+        </div>
       ) : null}
-      {addable && provider.kinds?.map((kind) => <KindSignIn key={kind.id} harness={providerId} kind={kind} />)}
-      {provider.apiKey && <ApiKeyForm harness={providerId} label={provider.label} />}
-      {selectable && several ? (
-        <p className="text-label leading-relaxed text-faint">
-          New Threads start on the selected account. A Thread stays on the
-          account it runs on; move one from its model picker, or with one click
-          when its account runs out.
-        </p>
+      {openKind ? <KindSignIn harness={providerId} kind={openKind} onClose={() => setForm(undefined)} /> : null}
+      {form === "key" && provider.apiKey ? (
+        <ApiKeyForm harness={providerId} label={provider.label} check={provider.keyCheck === true} onClose={() => setForm(undefined)} />
       ) : null}
     </div>
   )
 }
 
-const WARN_CHOICES = [5, 10, 25, 50] as const
-
 /**
- * "Warn me at N% left" for one account: the line above the composer and the accounts table say it's near its limit
- * from then on. A tenth left unless the person picks another; kept on this device.
+ * Another way the harness signs an account in (`AccountKindInfo`) that asks for its own fields, opened from the block's
+ * ways line: a form with only those fields. It stays as typed while the sign-in runs and after it fails, so a fix is
+ * one edit; it closes once the account is added. A kind that asks nothing starts with one click from that line.
  */
-function WarnAtMenu({ account }: { account: ProviderAccount }) {
-  const key = usageKey(account.harness, account.name)
-  const chosen = usePrefs((state) => state.accountWarnAt[key])
-  const at = chosen ?? WARN_AT_PERCENT_LEFT
-  return (
-    <Menu modal={false}>
-      <MenuTrigger asChild>
-        <Action size="xs" tone="ghost" data-warn-at={at} className="font-normal text-faint">
-          Warn at {at}% left
-        </Action>
-      </MenuTrigger>
-      <MenuContent align="end" className="min-w-44">
-        <MenuLabel>Warn me when {accountLabel(account)} has</MenuLabel>
-        <MenuRadioGroup value={String(at)} onValueChange={(value) => {
-          const next = { ...prefsStore.get().accountWarnAt }
-          if (Number(value) === WARN_AT_PERCENT_LEFT) delete next[key]
-          else next[key] = Number(value)
-          setPref("accountWarnAt", next)
-        }}>
-          {WARN_CHOICES.map((choice) => (
-            <MenuRadioItem key={choice} value={String(choice)}>{`${choice}% left${choice === WARN_AT_PERCENT_LEFT ? " (default)" : ""}`}</MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-      </MenuContent>
-    </Menu>
-  )
-}
-
-/**
- * A saved login's own controls, shown while its row is pointed at. A signed
- * out login offers signing in again on its row instead, where it stays in
- * view.
- */
-function AccountActions({ account, renewable }: { account: ProviderAccount; renewable: boolean }) {
-  const usage = useAccounts((state) => state.usage[usageKey(account.harness, account.name)])
-  const busy = useAccounts((state) => Boolean(state.busy))
-  const signingIn = useAccounts((state) => state.signIn?.phase === "starting")
-  return (
-    <>
-      {renewable && !isSignedOut(account, usage) ? (
-        <Action
-          size="xs"
-          tone="ghost"
-          disabled={busy || signingIn}
-          onClick={() => void accountActions.signIn(account.harness, account.name)}
-          className="font-normal text-faint"
-        >
-          Sign in again
-        </Action>
-      ) : null}
-      {account.active ? null : (
-        <Action
-          size="xs"
-          tone="ghost"
-          aria-label={`Remove ${accountIdentity(account)}`}
-          disabled={busy}
-          onClick={() => void accountActions.remove(account.harness, account.name)}
-          className="font-normal text-faint hover:not-disabled:text-negative"
-        >
-          Remove
-        </Action>
-      )}
-    </>
-  )
-}
-
-/**
- * Another way the harness signs an account in (`AccountKindInfo`): one click when it asks nothing, else a form with
- * only its own fields. The form stays as typed while the sign-in runs and after it fails, so a fix is one edit; it
- * closes once the account is added.
- */
-function KindSignIn({ harness, kind }: { harness: string; kind: AccountKindInfo }) {
+function KindSignIn({ harness, kind, onClose }: { harness: string; kind: AccountKindInfo; onClose(): void }) {
   const initial = () => kindStartValues(kind)
-  const [open, setOpen] = useState(false)
   const [values, setValues] = useState<Record<string, string>>(initial)
   const running = useAccounts((state) =>
     state.signIn?.harness === harness && state.signIn.kind?.id === kind.id ? state.signIn.phase : undefined
@@ -214,66 +123,93 @@ function KindSignIn({ harness, kind }: { harness: string; kind: AccountKindInfo 
   const [sent, setSent] = useState(false)
   if (sent && running === undefined) {
     setSent(false)
-    setOpen(false)
-    setValues(initial())
+    onClose()
   }
   const start = () => {
     setSent(true)
     void accountActions.signIn(harness, undefined, { id: kind.id, fields: values })
   }
-  if (!kind.fields.length)
-    return <Action size="xs" className="-ml-1.5 self-start font-normal" disabled={running === "starting" || running === "waiting"} onClick={start}>{kind.action}</Action>
-  if (!open) return <Action size="xs" className="-ml-1.5 self-start font-normal" onClick={() => setOpen(true)}>{kind.action}</Action>
   const busy = running === "starting" || running === "waiting"
   const missing = kindMissing(kind, values)
-  return <form className="flex flex-col gap-2" aria-label={kind.label} onSubmit={(event) => {
+  return <form className={FORM} aria-label={kind.label} onSubmit={(event) => {
     event.preventDefault()
     if (!busy && !missing) start()
   }}>
     {kind.fields.map((field, index) => (
       <label key={field.id} className="flex flex-col gap-1 text-label">
         {kindFieldLabel(field)}
-        <input autoComplete="off" spellCheck={false} className={FIELD} value={values[field.id] ?? ""} placeholder={field.placeholder}
+        <input autoComplete="off" spellCheck={false} className={cn(FIELD, "bg-surface")} value={values[field.id] ?? ""} placeholder={field.placeholder}
           onChange={(event) => setValues({ ...values, [field.id]: event.target.value })} disabled={busy} autoFocus={index === 0} />
         {field.hint && <span className="text-faint">{field.hint}</span>}
       </label>
     ))}
     <div className="flex gap-2">
       <Action size="xs" type="submit" tone="solid" disabled={busy || missing}>{busy ? "Signing in…" : "Sign in"}</Action>
-      <Action size="xs" type="button" disabled={busy} onClick={() => { setOpen(false); setValues(initial()) }}>Cancel</Action>
+      <Action size="xs" type="button" disabled={busy} onClick={onClose}>Cancel</Action>
     </div>
   </form>
 }
 
-function ApiKeyForm({ harness, label }: { harness: string; label: string }) {
-  const [open, setOpen] = useState(false)
+const FORM = "flex flex-col gap-2 px-4 pt-1 pb-3"
+
+type KeyCheck = { kind: "idle" } | { kind: "checking" } | { kind: "checked"; models: readonly { id: string; name?: string }[]; truncated: boolean } | { kind: "refused"; why: string }
+
+/**
+ * A pasted API key. Where the harness's provider lists a key's models (`keyCheck`), Check access lists them before the
+ * key is kept, as a gateway's key is checked: nothing is saved and no prompt is sent until Save. A refused key says so
+ * beside the field and stays as typed. Editing the key asks for the check again.
+ */
+function ApiKeyForm({ harness, label, check, onClose }: { harness: string; label: string; check: boolean; onClose(): void }) {
   const [key, setKey] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  if (!open) return <Action size="xs" className="-ml-1.5 self-start font-normal" onClick={() => setOpen(true)}>Use an API key</Action>
-  return <form className="flex flex-col gap-2" onSubmit={async (event) => {
-    event.preventDefault()
-    if (busy || !key.trim()) return
+  const [checked, setChecked] = useState<KeyCheck>({ kind: "idle" })
+  const runCheck = async () => {
+    setChecked({ kind: "checking" })
+    try {
+      const { models, truncated } = await accountActions.checkKey(harness, key)
+      setChecked({ kind: "checked", models, truncated })
+    } catch (cause) {
+      setChecked({ kind: "refused", why: cause instanceof Error ? cause.message : "Couldn't check the key." })
+    }
+  }
+  const save = async () => {
     setBusy(true)
     setError("")
-    try { await accountActions.addKey(harness, key); setKey(""); setOpen(false) }
+    try { await accountActions.addKey(harness, key); setKey(""); onClose() }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Couldn’t save the key.") }
     finally { setBusy(false) }
+  }
+  const ready = !check || checked.kind === "checked"
+  return <form className={FORM} aria-label={`${label} API key`} onSubmit={(event) => {
+    event.preventDefault()
+    if (busy || !key.trim() || checked.kind === "checking") return
+    void (ready ? save() : runCheck())
   }}>
     <label className="flex flex-col gap-1 text-label">{label} API key
-      <input type="password" autoComplete="off" spellCheck={false} className={FIELD} value={key}
-        onChange={(event) => setKey(event.target.value)} disabled={busy} autoFocus />
+      <input type="password" autoComplete="off" spellCheck={false} className={cn(FIELD, "bg-surface")} value={key}
+        onChange={(event) => { setKey(event.target.value); setChecked({ kind: "idle" }) }} disabled={busy} autoFocus />
     </label>
+    {checked.kind === "checked" ? (
+      <span role="status" className="text-label text-muted-foreground" data-key-check="checked">{checkedModelsWords(checked.models, checked.truncated)}</span>
+    ) : checked.kind === "refused" ? (
+      <span role="alert" className="text-label text-negative" data-key-check="refused">{checked.why}</span>
+    ) : check ? (
+      <span className="text-label text-faint">Check access lists the models it reaches. Nothing is saved and no prompt is sent.</span>
+    ) : null}
     {error && <span role="alert" className="text-label text-negative">{error}</span>}
     <div className="flex gap-2">
-      <Action size="xs" type="submit" tone="solid" disabled={busy || !key.trim()}>{busy ? "Saving…" : "Save and use key"}</Action>
-      <Action size="xs" type="button" disabled={busy} onClick={() => { setOpen(false); setKey(""); setError("") }}>Cancel</Action>
+      <Action size="xs" type="submit" tone="solid" disabled={busy || !key.trim() || checked.kind === "checking"}>
+        {busy ? "Saving…" : checked.kind === "checking" ? "Checking…" : ready ? "Save and use key" : "Check access"}
+      </Action>
+      <Action size="xs" type="button" disabled={busy} onClick={() => { setKey(""); setError(""); onClose() }}>Cancel</Action>
     </div>
   </form>
 }
 
-const CARD =
-  "animate-enter bg-raised px-4 py-3.5"
+/** The sign-in under way sits in its harness's block, between the accounts and the ways in, as a line, not a card. */
+const LINE =
+  "animate-enter flex items-start gap-3 px-4 py-2.5"
 
 function pageHost(url: string | undefined): string | undefined {
   if (!url) return undefined
@@ -293,16 +229,16 @@ function pageHost(url: string | undefined): string | undefined {
 export function SignInCard({ signIn, label, who, kind }: { signIn: AccountSignIn; label: string; who?: string; kind?: AccountKindInfo }) {
   if (signIn.phase === "failed")
     return (
-      <div role="alert" className={cn(CARD, "flex items-start gap-3")}>
+      <div role="alert" className={LINE} data-sign-in-line="failed">
         <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-caution" aria-hidden />
         <div className="min-w-0 flex-1">
-          <p className="text-ui font-medium text-foreground">
+          <p className="text-ui text-foreground">
             {signIn.renew ? "You weren't signed in again" : "The account wasn't added"}
           </p>
-          <p className="mt-0.5 text-label leading-relaxed text-muted-foreground">
+          <p className="mt-0.5 text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
             {signIn.message}
           </p>
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          <div className="mt-2 flex flex-wrap gap-1.5">
             <Action tone="solid" size="xs" onClick={() => void accountActions.signIn(signIn.harness, signIn.renew, signIn.kind)}>
               Try again
             </Action>
@@ -334,16 +270,15 @@ export function SignInCard({ signIn, label, who, kind }: { signIn: AccountSignIn
       ? `Sign in as ${who ?? "this account"} to bring it back. Sessions already running keep the login they started with.`
       : `Sign in with the ${label} account you want to add. It shows up here when you're done, and your current login stays as it is.`
   return (
-    <div role="status" aria-live="polite" className={cn(CARD, "flex items-start gap-3")}>
+    <div role="status" aria-live="polite" className={LINE} data-sign-in-line="waiting">
       <Spinner className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
       <div className="min-w-0 flex-1">
-        <p className="text-ui font-medium text-foreground">{title}</p>
-        <p className="mt-0.5 text-label leading-relaxed text-muted-foreground">{body}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="text-ui text-foreground">{title}</p>
+        <div className="flex flex-wrap items-center gap-1">
           {login?.url ? (
             <>
               <Action
-                tone="tonal"
                 size="xs"
                 title={host ? `Opens ${host}` : undefined}
                 onClick={() => accountActions.openSignInPage()}
@@ -361,12 +296,11 @@ export function SignInCard({ signIn, label, who, kind }: { signIn: AccountSignIn
             Cancel
           </Action>
         </div>
-        {login?.url ? (
-          <p className="mt-2 text-label leading-relaxed text-faint">
-            Signed in to {host ?? label} as someone else? Copy the link into a
-            private window.
-          </p>
-        ) : null}
+        </div>
+        <p className="mt-0.5 text-label leading-relaxed text-faint">
+          {body}
+          {login?.url ? ` Signed in to ${host ?? label} as someone else? Copy the link into a private window.` : ""}
+        </p>
         {waiting && login?.paste ? (
           <PasteEntry
             kind={login.paste}
@@ -401,7 +335,7 @@ function PasteEntry({
   const [sending, setSending] = useState(false)
   if (sent)
     return (
-      <p className="mt-3 pt-3 text-label text-muted-foreground">
+      <p className="mt-2 text-label text-muted-foreground">
         <Shimmer text={kind === "address" ? "Finishing sign-in…" : "Checking the code…"} />
       </p>
     )
@@ -423,7 +357,7 @@ function PasteEntry({
       ? "When the page shows a code, paste it here"
       : "Paste the code from the sign-in page"
   return (
-    <div className="mt-3 pt-3">
+    <div className="mt-2">
       {open ? null : (
         <button
           type="button"

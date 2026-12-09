@@ -50,7 +50,7 @@ export function placeHarnesses({ harnesses, updates, profiles, accounts, signsIn
         ...(resumesElsewhere && { elsewhere: resumesElsewhere(harness) }),
         models: (profile?.models ?? []).filter((each) => !each.unavailable).map((each) => ({ id: each.id, label: each.label })),
         ...(model && { defaultModel: model }),
-        accounts: accounts.accounts.filter((account) => account.harness === harness).map((account) => ({ name: account.name, label: accountIdentity(account), active: account.active })),
+        accounts: accounts.accounts.filter((account) => account.harness === harness).map((account) => ({ name: account.name, label: accountIdentity(account), active: account.active, ...account.signedOut && { signedOut: true as const } })),
       }
     }),
   }

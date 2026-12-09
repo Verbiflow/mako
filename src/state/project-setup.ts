@@ -145,6 +145,6 @@ export function appSetupAttachment(): AttachmentInput | null {
 function currentSetupAgent(): SetupAgent | undefined {
   const profiles = providerStore.get().profiles
   const agent = setupAgent(profiles, prefsStore.get().providerSettings, currentHarnessOrder(Object.keys(profiles)))
-  if (!agent) toast("Sign in to a harness in Settings › Agents & accounts to set this project up")
+  if (!agent) toast("Sign in to a harness in Settings › Accounts to set this project up")
   return agent
 }

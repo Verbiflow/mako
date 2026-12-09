@@ -393,6 +393,7 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
     nativeLogin: true,
     label: "Grok",
     keyName: "xAI API key",
+    keyModels: { url: "https://api.x.ai/v1", auth: "bearer" },
     loginCommand: "grok login",
     async listAccounts(selection) {
       const path = authPath(process.env)

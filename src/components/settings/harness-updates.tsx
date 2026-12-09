@@ -1,10 +1,10 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { Action } from "@/components/ui/kit"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Skeleton } from "@/components/ui/skeleton"
 import { harnessLabel } from "@/lib/harness-label"
-import { runtimeRowView } from "@/lib/runtime-updates"
+import { runtimeRowView, runtimeSpeaks, type RuntimeRowView } from "@/lib/runtime-updates"
 import { installPlanText } from "@/lib/harness-install"
 import { installHarness } from "@/state/harness-install"
 import { providers, useProviders } from "@/state/providers"
@@ -13,16 +13,8 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { toast } from "sonner"
 import type { HarnessUpdateInfo } from "@mako/host/contracts/harness-updates"
 
-/** An installation's version and update action stay beside its provider's account. */
-export function RuntimeRow({
-  runtimeId,
-  provider,
-  info,
-}: {
-  runtimeId: string
-  provider: string
-  info: HarnessUpdateInfo
-}) {
+/** An installation's update and reading it again, as its rows run them: the toasts say how an update ended. */
+function useRuntimeActions(runtimeId: string, provider: string, info: HarnessUpdateInfo) {
   useHarnessIdentity()
   const [pending, setPending] = useState(false)
   const updating = useProviders((state) =>
@@ -31,8 +23,8 @@ export function RuntimeRow({
     )
   )
   const view = runtimeRowView(info)
+  const label = info.label ?? harnessLabel(provider)
   const runUpdate = async () => {
-    const label = info.label ?? harnessLabel(provider)
     setPending(true)
     try {
       const next = await providers.runRuntimeUpdate(runtimeId)
@@ -59,7 +51,6 @@ export function RuntimeRow({
       setPending(false)
     }
   }
-
   // Versions are read only for executables that changed, so reading every one again costs one spawn here.
   const check = async () => {
     setPending(true)
@@ -69,10 +60,94 @@ export function RuntimeRow({
       setPending(false)
     }
   }
+  const act = () => void (view.action?.kind === "check" ? check() : runUpdate())
+  return { view, label, pending, updating, act }
+}
 
+/** The words on an installation's one button: its update (to the version it brings), Retry after a failure, or reading it again. */
+function actionWords(view: RuntimeRowView, info: HarnessUpdateInfo, pending: boolean, short: boolean): string {
+  if (!view.action) return ""
+  if (view.action.kind === "check") return view.action.label
+  if (pending) return "Updating…"
+  if (info.result?.outcome === "failed") return "Retry"
+  if (view.action.label === "Check and update") return "Check and update"
+  return !short && info.latest ? `Update to ${info.latest}` : "Update"
+}
+
+/**
+ * A harness's version in its Settings header, quiet, with its one button when it has one (an update, or reading it
+ * again): what the installation says beyond that is `RuntimeStatus`'s, under the header, and only when it asks for
+ * something.
+ */
+export function RuntimeVersion({ runtimeId, provider, info, note, children }: { runtimeId: string; provider: string; info: HarnessUpdateInfo; note?: string; children?: ReactNode }) {
+  const { view, label, pending, updating, act } = useRuntimeActions(runtimeId, provider, info)
+  return (
+    <>
+      {view.version === undefined ? (
+        <Skeleton className="h-2.5 w-14" />
+      ) : (
+        <span className="tabular text-label text-faint" aria-label={`${label} version`}>
+          {view.version}
+        </span>
+      )}
+      {note ? <span className="truncate text-label text-faint">· {note}</span> : null}
+      <span className="min-w-0 flex-1" />
+      {view.action ? null : children}
+      {view.action ? (
+        <Action
+          size="xs"
+          tone="tonal"
+          disabled={pending || updating}
+          title={view.detail}
+          aria-label={`${view.action.label} ${label}`}
+          onClick={act}
+        >
+          {actionWords(view, info, pending, false)}
+        </Action>
+      ) : null}
+    </>
+  )
+}
+
+/**
+ * What an installation's reading says under its harness's header, when it says something the person acts on or waits
+ * for: a version that couldn't be read, one Mako can't run, an update working or failed. A current version says
+ * nothing here: its version in the header is all of it.
+ */
+export function RuntimeStatus({ info }: { info: HarnessUpdateInfo }) {
+  if (!runtimeSpeaks(info)) return null
+  const view = runtimeRowView(info)
+  return (
+    <div className="flex flex-col gap-1">
+      <span
+        role="status"
+        className={cn(
+          "text-label text-muted-foreground",
+          view.tone === "negative" && "text-negative",
+          view.tone === "caution" && "text-caution"
+        )}
+      >
+        {view.busy ? <Shimmer text={view.detail} /> : view.detail}
+      </span>
+      {view.note ? <p role="status" className="text-label text-muted-foreground">{view.note}</p> : null}
+    </div>
+  )
+}
+
+/** Another installation of a harness, under its Details: its version, how it stands, and its one button. */
+export function RuntimeRow({
+  runtimeId,
+  provider,
+  info,
+}: {
+  runtimeId: string
+  provider: string
+  info: HarnessUpdateInfo
+}) {
+  const { view, label, pending, updating, act } = useRuntimeActions(runtimeId, provider, info)
   return (
     <div
-      aria-label={info.label ?? `${harnessLabel(provider)} installation`}
+      aria-label={info.label ?? `${label} installation`}
       aria-busy={pending || info.phase === "updating"}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -102,18 +177,10 @@ export function RuntimeRow({
             size="xs"
             tone="tonal"
             disabled={pending || updating}
-            aria-label={`${view.action.label} ${info.label ?? harnessLabel(provider)}`}
-            onClick={() => void (view.action?.kind === "check" ? check() : runUpdate())}
+            aria-label={`${view.action.label} ${label}`}
+            onClick={act}
           >
-            {view.action.kind === "check"
-              ? view.action.label
-              : pending
-              ? "Updating…"
-              : info.result?.outcome === "failed"
-                ? "Retry"
-                : view.action.label === "Check and update"
-                  ? "Check and update"
-                  : "Update"}
+            {actionWords(view, info, pending, true)}
           </Action>
         ) : null}
       </div>

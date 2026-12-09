@@ -259,6 +259,8 @@ export interface AccountProviderInfo {
   /** Accounts can be added and signed in again inside Mako. */
   nativeLogin?: true
   apiKey?: true
+  /** A pasted key is checked before it's kept: the models it reaches are listed first (`mako:account-check-key`). */
+  keyCheck?: true
   /** Why accounts can't be added in Mako, said once beside the provider's login. */
   readOnlyReason?: string
   /** Other ways it signs an account in, beside its own sign-in and an API key (`AccountLoginKinds`). */

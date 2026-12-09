@@ -16,9 +16,9 @@ export type { AccountContinuation } from "./several-accounts.js"
  * Mako moves nothing by itself.
  */
 
-/** One of the harness's accounts as the order reads it, in the person's order (Settings › Agents & accounts). */
+/** One of the harness's accounts as the order reads it, in the person's order (Settings › Accounts). */
 export interface FallbackAccount {
-  /** Its name in Settings › Agents & accounts; `default` is the CLI's own login. */
+  /** Its name in Settings › Accounts; `default` is the CLI's own login. */
   name: string
   /** As the person knows it: its email, else its name (Mako's own names are random ids). */
   label: string

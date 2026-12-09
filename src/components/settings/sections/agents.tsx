@@ -1,12 +1,12 @@
-import { BotIcon } from "lucide-react"
+import { KeyRoundIcon } from "lucide-react"
 import { AgentsSection } from "@/components/settings/agents-section"
 import type { SettingsSection } from "./manifest"
 
 export const section = {
   id: "agents",
-  title: "Agents & accounts",
+  title: "Accounts",
   group: "Agents",
-  icon: BotIcon,
+  icon: KeyRoundIcon,
   keywords: [
     "login",
     "capture",
@@ -34,9 +34,17 @@ export const section = {
     "lm studio",
     "endpoint",
     "transcript replay",
+    "agents",
+    "github",
+    "gh",
+    "mako account",
+    "check access",
+    "set up all",
   ],
   perHarness: true,
   rows: [
+    { title: "Mako account", anchor: "you", keywords: ["sign in to mako", "cloud", "devices"] },
+    { title: "GitHub", anchor: "you-github", keywords: ["gh", "github", "pull requests", "connected"] },
     { title: "Gateways and local models", anchor: "connections", keywords: ["gateway", "local model", "ollama", "openai compatible", "endpoint", "connection"] },
   ],
   Component: AgentsSection,

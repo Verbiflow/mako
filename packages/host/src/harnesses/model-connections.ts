@@ -107,10 +107,15 @@ export async function listConnectionModels(
   request: typeof fetch,
   baseUrl: string,
   apiKey: string | undefined,
-  timeoutMs = LIST_MS
+  timeoutMs = LIST_MS,
+  /** How the key is sent: a bearer token, as OpenAI-compatible endpoints take it, or Anthropic's own header. */
+  auth: "bearer" | "anthropic" = "bearer"
 ): Promise<{ models: ConnectionModel[]; truncated: boolean }> {
   const headers = new Headers({ Accept: "application/json" })
-  if (apiKey) headers.set("Authorization", `Bearer ${apiKey}`)
+  if (apiKey && auth === "anthropic") {
+    headers.set("x-api-key", apiKey)
+    headers.set("anthropic-version", "2023-06-01")
+  } else if (apiKey) headers.set("Authorization", `Bearer ${apiKey}`)
   const signal = stoppingSignal(AbortSignal.timeout(timeoutMs))
   let body: unknown
   try {
