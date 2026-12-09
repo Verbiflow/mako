@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.5"
+    "version": "2.4.6"
   },
   "about": "Read the attached file with your file read tool, then say what it asks for. Don't run commands. A prompt that carries a text file, which the model reads with its own read tool from where Mako staged it, outside the project.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_db27fa7b7ffeJ6CN34Cs9JrfNd",
+      "path": ".local/share/opencode/opencode.db#v2:ses_da6a1d564ffemxnK2ptXPV0zpk",
       "known": []
     }
   ]

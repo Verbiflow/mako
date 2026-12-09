@@ -24,7 +24,7 @@ import { openCodeAgentForMode, openCodeLaunchAccess } from "@mako/host/harnesses
 import { resolveOpenCodeInstallation } from "@mako/host/harnesses/opencode/installation"
 import { OpenCodeMessageIds } from "@mako/host/harnesses/opencode/live-driver"
 import { startOpenCodeApi } from "@mako/host/harnesses/opencode/native-api"
-import { openCodeCatalogChange } from "@mako/host/harnesses/opencode/decoder"
+import { openCodeCatalogChange, openCodePluginsActivated } from "@mako/host/harnesses/opencode/decoder"
 import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
 import { configureOpenCodePermissions } from "@mako/host/harnesses/opencode/permissions"
 import { codexRoutingConfig } from "@mako/host/harnesses/codex/routing"
@@ -564,11 +564,13 @@ async function antigravityDefinitions(): Promise<Captures> {
 type OpenCodeApi = Awaited<ReturnType<typeof startOpenCodeApi>>
 
 /**
- * OpenCode's models once its catalog holds any. A new home has none until OpenCode refreshes it after it starts
- * (2.1.4 lists nothing before that), which it reports as a catalog change; the stream is open before the first list,
- * so a change in between is still heard.
+ * OpenCode's models once its catalog holds one of `providerID`'s. A new home has none until OpenCode refreshes it after
+ * it starts (2.1.4 lists nothing before that), which it reports as a catalog change, and the configured provider's
+ * models can come only once the folder's plugins are active (2.4.5 and 2.4.6 listed others first, and the capture
+ * failed with no model of the provider): each is read again on either. The stream is open before the first list, so
+ * an event in between is still heard.
  */
-async function openCodeModels(api: OpenCodeApi, location: { directory: string }) {
+async function openCodeModels(api: OpenCodeApi, location: { directory: string }, providerID: string) {
   const stream = new AbortController()
   const events = api.client.event.subscribe({ signal: AbortSignal.any([stream.signal, api.signal]) })[Symbol.asyncIterator]()
   try {
@@ -576,9 +578,10 @@ async function openCodeModels(api: OpenCodeApi, location: { directory: string })
     if (hello.done || hello.value.type !== "server.connected") throw new Error("OpenCode's event stream did not open")
     for (;;) {
       const models = await api.client.model.list({ location })
-      if (models.data.length) return models.data
-      for (let next = await events.next(); !openCodeCatalogChange(next.value, location.directory); next = await events.next())
-        if (next.done) throw new Error("OpenCode's event stream ended before its catalog held a model")
+      if (models.data.some((model) => model.providerID === providerID)) return models.data
+      let next = await events.next()
+      while (!next.done && !openCodeCatalogChange(next.value, location.directory) && !openCodePluginsActivated(next.value, location.directory)) next = await events.next()
+      if (next.done) throw new Error(`OpenCode's event stream ended before its catalog held a ${providerID} model`)
     }
   } finally {
     stream.abort()
@@ -611,7 +614,7 @@ async function openCodeDefinitions(): Promise<Captures> {
         try {
           version = api.info.version
           const location = { directory: sandbox.project }
-          const models = await api.watch.step("catalog", openCodeModels(api, location))
+          const models = await api.watch.step("catalog", openCodeModels(api, location, providerID))
           const model = models.find((entry) => entry.providerID === providerID && entry.enabled && entry.status !== "deprecated")
           if (!model) throw new Error(`OpenCode offers no ${providerID} model with the capture key`)
           const session = await api.client.session.create({ location, agent, model: { id: model.id, providerID } })
