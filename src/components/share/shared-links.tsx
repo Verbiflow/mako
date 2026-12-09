@@ -6,6 +6,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { formatRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { copyShareLink, threadShares, useShares } from "@/state/thread-shares"
+import { audienceLine } from "./share-words"
 
 /**
  * The account's shared Threads, in Settings beside its browsers and devices: each live link with Copy and Stop, then
@@ -25,7 +26,7 @@ export function SharedLinks({ touch = false }: { touch?: boolean }) {
           <ListCardRow className="flex items-center gap-2 text-ui text-muted-foreground"><Spinner className="size-3.5" />Reading your shared links…</ListCardRow>
         ) : live.length === 0 && stopped.length === 0 ? (
           <ListCardRow>
-            <p className="text-ui text-muted-foreground">Nothing is shared. Share a Thread from its menu, and anyone with the link can watch it live.</p>
+            <p className="text-ui text-muted-foreground">Nothing is shared. Share a Thread from its menu, and whoever you share it with can watch it live.</p>
           </ListCardRow>
         ) : (
           [...live, ...stopped].map((share) => <SharedLinkRow key={share.token} share={share} touch={touch} />)
@@ -56,7 +57,7 @@ function SharedLinkRow({ share, touch }: { share: ShareListing; touch: boolean }
       <div className="min-w-0 flex-1">
         <span className={cn("block truncate text-ui font-medium", stopped && "text-muted-foreground")}>{share.title || "A Thread"}</span>
         <p className={cn("mt-0.5 truncate text-label", failure ? "text-negative" : confirming ? "text-caution" : "text-faint")}>
-          {failure ?? (confirming ? "Anyone with the link loses it at once." : stopped ? `Stopped ${formatRelative(share.stoppedAt)}` : `Shared ${formatRelative(share.createdAt)}`)}
+          {failure ?? (confirming ? "Everyone with the link loses it at once." : stopped ? `Stopped ${formatRelative(share.stoppedAt)}` : `${audienceLine(share.audience)} · shared ${formatRelative(share.createdAt)}`)}
         </p>
       </div>
       {stopped ? null : confirming ? (

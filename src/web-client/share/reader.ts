@@ -1,6 +1,6 @@
 import { z } from "zod"
 import {
-  SHARE_STOPPED, SharedThreadSchema, sharedArtifactPath, sharedPath, sharedReadPath, type SharedRead, type SharedReadChannel, type SharedThread,
+  SHARE_NOT_INVITED, SHARE_SIGN_IN, SHARE_STOPPED, SharedThreadSchema, sharedArtifactPath, sharedPath, sharedReadPath, type SharedRead, type SharedReadChannel, type SharedThread,
 } from "@mako/protocol/shares"
 import type { RunArtifact } from "@mako/protocol/run-artifacts"
 import { createMakoBridge, type MakoBridge } from "@mako/host/contracts/renderer-bridge"
@@ -16,6 +16,19 @@ export class ShareStoppedError extends Error {
   constructor() {
     super("This share was stopped")
     this.name = "ShareStoppedError"
+  }
+}
+
+/**
+ * A share for named people, opened by someone not signed in (`signIn`), or signed in as someone it doesn't name
+ * (`other`): the page offers the one way in, signing in as their own address.
+ */
+export class ShareAccessError extends Error {
+  readonly why: "signIn" | "other"
+  constructor(why: "signIn" | "other", message: string) {
+    super(message)
+    this.name = "ShareAccessError"
+    this.why = why
   }
 }
 
@@ -124,7 +137,8 @@ export class ShareReader {
       method,
       headers: body === undefined ? {} : { "content-type": "application/json" },
       ...(body !== undefined && { body: JSON.stringify(body) }),
-      credentials: "omit",
+      // The browser's own sign-in, which only a share for named people reads: it proves who's watching.
+      credentials: "same-origin",
       cache: "no-store",
     })
     if (response.status === 410) {
@@ -136,6 +150,8 @@ export class ShareReader {
     const answer: JsonValue | undefined = await response.json().catch(() => undefined)
     if (!response.ok) {
       const problem = ProblemSchema.safeParse(answer).data
+      if (problem?.type?.endsWith(SHARE_SIGN_IN)) throw new ShareAccessError("signIn", problem.title ?? "Sign in to watch this Thread")
+      if (problem?.type?.endsWith(SHARE_NOT_INVITED)) throw new ShareAccessError("other", problem.title ?? "This Thread is shared with other people")
       if (problem?.type?.endsWith(SHARE_STOPPED)) {
         this.stopped = true
         throw new ShareStoppedError()
@@ -226,7 +242,7 @@ export class ShareReader {
     let page = this.#pages.get(artifact.id)
     if (!page) {
       const name = new URL(artifact.url).pathname.split("/").pop() ?? "page.html"
-      page = fetch(new URL(sharedArtifactPath(this.token, `${artifact.id}/${name}`), this.origin), { credentials: "omit" })
+      page = fetch(new URL(sharedArtifactPath(this.token, `${artifact.id}/${name}`), this.origin), { credentials: "same-origin" })
         .then(async (response) => {
           if (response.status === 410) {
             this.stopped = true

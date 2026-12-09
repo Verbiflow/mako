@@ -3,7 +3,11 @@ import { createRoot } from "react-dom/client"
 import "./style.css"
 import { Starting, Unreachable } from "./start-screens"
 import { applyShownPalette, applyTheme, followSystemTheme } from "./theme"
-import { ShareMissingError, ShareReader, ShareStoppedError } from "./share/reader"
+import { ShareAccessError, ShareMissingError, ShareReader, ShareStoppedError } from "./share/reader"
+import { readPreference } from "@mako/host/contracts/preferences"
+import { paintAppearance } from "@/state/appearance"
+import type { SharedThread } from "@mako/protocol/shares"
+import { JsonSchema } from "@mako/protocol/ids"
 
 /** What the page showing a shared Thread gives the viewer. */
 export interface ShareViewerOptions {
@@ -32,10 +36,25 @@ export async function startShareViewer(element: HTMLElement, options: ShareViewe
     reader.read().then(() => undefined, (error: Error) => error),
   ])
   if (!viewer || !sonner) return
-  const { ShareMissing, ShareStopped, ShareViewer } = viewer
+  const { ShareMissing, ShareSignIn, ShareStopped, ShareViewer } = viewer
   if (refused instanceof ShareStoppedError) return root.render(createElement(ShareStopped))
   if (refused instanceof ShareMissingError) return root.render(createElement(ShareMissing))
+  if (refused instanceof ShareAccessError) return root.render(createElement(ShareSignIn, { why: refused.why, message: refused.message }))
   if (refused) return failed(refused)
+  wearLook(reader.thread?.look)
   window.mako = reader.bridge
   root.render(createElement(StrictMode, null, createElement(ShareViewer, { reader }), createElement(sonner.Toaster)))
+}
+
+/**
+ * The owner's look, as their account keeps it: their theme (the viewer's own system's when it follows the system) and
+ * their palette. Painted on this page alone: nothing is kept in this browser, which may be someone else's Mako too.
+ */
+function wearLook(look: SharedThread["look"]): void {
+  if (!look) return
+  const light = look.theme === "light" || ((look.theme ?? "system") === "system" && matchMedia("(prefers-color-scheme: light)").matches)
+  document.documentElement.classList.toggle("light", light)
+  document.documentElement.style.colorScheme = light ? "light" : "dark"
+  const appearance = JsonSchema.safeParse(look.appearance).data
+  if (appearance !== undefined) paintAppearance(readPreference("appearance", appearance))
 }

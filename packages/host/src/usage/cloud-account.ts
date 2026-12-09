@@ -31,7 +31,7 @@ import { SessionListingsSchema, type SessionListings } from "@mako/protocol/thre
 import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
-import { SHARES_PATH, ShareListSchema, ShareListingSchema, sharePath, type ShareListing } from "@mako/protocol/shares"
+import { SHARES_PATH, ShareListSchema, ShareListingSchema, sharePath, type ShareAudience, type ShareListing } from "@mako/protocol/shares"
 import { artifactBlobPath, artifactKeepQuery, ArtifactKeepSchema, ArtifactRecordAnswerSchema, threadArtifactsPath, type ArtifactKeep, type ArtifactManifest, type ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 import { checkpointPolicyPath, CheckpointPolicySchema, DeviceCheckpointAnswerSchema, deviceCheckpointBundlePath, DeviceCheckpointListSchema, deviceCheckpointPath, deviceCheckpointsPath, type DeviceCheckpoint, type DeviceCheckpointAnswer, type DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
@@ -1519,8 +1519,13 @@ export class CloudAccounts {
    * A link anyone can open to watch one of the account's conversations, read-only and live: its live share if it has
    * one, else a new one. The account keeps what its turns make from now on, so the viewer sees it.
    */
-  async shareThread(conversation: string): Promise<ShareListing> {
-    return ShareListingSchema.parse(await (await this.#call("shares.create", "POST", SHARES_PATH, { conversation })).json())
+  async shareThread(conversation: string, audience?: ShareAudience): Promise<ShareListing> {
+    return ShareListingSchema.parse(await (await this.#call("shares.create", "POST", SHARES_PATH, { conversation, ...(audience && { audience }) })).json())
+  }
+
+  /** Who may open a share now: anyone with its link, or the people it names. Its link stays the same. */
+  async changeShare(token: string, audience: ShareAudience): Promise<ShareListing> {
+    return ShareListingSchema.parse(await (await this.#call("shares.change", "PATCH", sharePath(token), { audience })).json())
   }
 
   /** A share stopped: its link, its live view and its artifacts' URLs end at once. One stopped already stays stopped. */

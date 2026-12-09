@@ -10,7 +10,7 @@ import type { DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "./device
 import type { MachineSetupCall, MachineSetupInput } from "./machine-setups.js"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { ThreadDesktop } from "@mako/protocol/machine-time"
-import type { ShareListing } from "@mako/protocol/shares"
+import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "./cloud-machines.js"
 import type { CheckoutRefreshView } from "./checkout-refresh.js"
 import type { SnapshotBudgetReport, SnapshotBudgetSettings } from "./snapshot-budget.js"
@@ -778,7 +778,8 @@ export function createMakoBridge(transport: BridgeTransport) {
      * any device; and what a shared conversation's earlier turns made kept by the host running it (`keepMade`).
      */
     shares: () => invokeTrustedHost<ShareListing[]>("mako:shares"),
-    shareThread: (conversation: string) => invokeTrustedHost<ShareListing>("mako:share-thread", conversation),
+    shareThread: (conversation: string, audience?: ShareAudience) => invokeTrustedHost<ShareListing>("mako:share-thread", conversation, audience),
+    changeShare: (token: string, audience: ShareAudience) => invokeTrustedHost<ShareListing>("mako:share-change", token, audience),
     stopShare: (token: string) => invokeTrustedHost<ShareListing>("mako:share-stop", token),
     keepMade: (conversation: string) => invokeTrustedHost<void>("mako:live-keep-made", conversation),
     /* The browsers signed in to the account on the cloud's pages, and signing them out. */

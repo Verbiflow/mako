@@ -4680,8 +4680,27 @@ const inputs = {
         z.object({ act: z.literal("rebuild") }),
       ]),
     ]),
+  "mako:share-change": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({ kind: z.literal("link") }),
+        z.object({ kind: z.literal("emails"), emails: z.array(z.string()) }),
+        z.object({ kind: z.literal("team"), team: z.string().optional() }),
+      ]),
+    ]),
   "mako:share-stop": () => z.tuple([z.string()]),
-  "mako:share-thread": () => z.tuple([z.string()]),
+  "mako:share-thread": () =>
+    z.tuple([
+      z.string(),
+      z
+        .union([
+          z.object({ kind: z.literal("link") }),
+          z.object({ kind: z.literal("emails"), emails: z.array(z.string()) }),
+          z.object({ kind: z.literal("team"), team: z.string().optional() }),
+        ])
+        .optional(),
+    ]),
   "mako:shares": () => z.tuple([]),
   "mako:shutdown-ack": () => z.tuple([z.string()]),
   "mako:simulator-setup": () => z.tuple([z.boolean().optional()]),
@@ -5927,6 +5946,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:settings-act", "conversations"],
   ["mako:setup", "workspaces"],
   ["mako:setup-act", "workspaces"],
+  ["mako:share-change", "usage"],
   ["mako:share-stop", "usage"],
   ["mako:share-thread", "usage"],
   ["mako:shares", "usage"],

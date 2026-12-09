@@ -36,7 +36,7 @@ export function sharePageToken(path: string): string | undefined {
 /** The person's: `POST` a share of one conversation (`ShareStart`), `GET` the account's shares (`ShareList`). */
 export const SHARES_PATH = "/v1/shares"
 
-/** The person's: `DELETE` stops a share. */
+/** The person's: `PATCH` changes who may open a share (`ShareChange`), `DELETE` stops it. */
 export function sharePath(token: string): string {
   return `${SHARES_PATH}/${encodeURIComponent(token)}`
 }
@@ -76,14 +76,48 @@ export type SharedLiveEvent = (typeof SHARED_LIVE_EVENTS)[number]
 
 /** The problem type of a stopped share's answers: 410, on every route it had. */
 export const SHARE_STOPPED = "share-stopped"
+/** A share for named people, opened by someone not signed in: 401, and the page offers to sign in. */
+export const SHARE_SIGN_IN = "share-sign-in"
+/** A share for named people, opened by someone signed in as another: 403, saying nothing of who it's for. */
+export const SHARE_NOT_INVITED = "share-not-invited"
+/** An audience Mako doesn't open yet (a team's): 501 when it's made or changed to. */
+export const SHARE_AUDIENCE_UNAVAILABLE = "share-audience-unavailable"
+
+/** At most this many people a share names. */
+export const SHARE_EMAILS_MAX = 50
+
+/**
+ * Who may open a share: anyone with its link (`link`), or only the people it names (`emails`), each proving their
+ * address by signing in to Mako as it, or a team's members (`team`), which isn't open yet: it's refused as
+ * `SHARE_AUDIENCE_UNAVAILABLE` until Teams is, so the primitive needn't change when it comes. Shares are always
+ * read-only; an audience never grants an action.
+ */
+export const ShareAudienceSchema = z.lazy(() => z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("link") }).strict(),
+  z.object({ kind: z.literal("emails"), emails: z.array(z.email().max(254).transform((email) => email.toLowerCase())).min(1).max(SHARE_EMAILS_MAX) }).strict(),
+  z.object({ kind: z.literal("team"), team: z.string().min(1).max(200).optional() }).strict(),
+]))
+export type ShareAudience = z.infer<typeof ShareAudienceSchema>
+
+/** The audiences a share is made with today: a team's waits for Teams. */
+export function audienceOpen(audience: ShareAudience): boolean {
+  return audience.kind !== "team"
+}
 
 const ConversationSchema = z.string().min(1).max(200)
 
 /** `POST` of a share: the conversation the person shares. */
-export const ShareStartSchema = z.lazy(() => z.object({ conversation: ConversationSchema }).strict())
+export const ShareStartSchema = z.lazy(() => z.object({ conversation: ConversationSchema, audience: ShareAudienceSchema.optional() }).strict())
 export type ShareStart = z.infer<typeof ShareStartSchema>
 
-/** One share as its person sees it, live or stopped. `url`: the page anyone with it opens. */
+/** `PATCH` of a share: who may open it now. Its link stays the same. */
+export const ShareChangeSchema = z.lazy(() => z.object({ audience: ShareAudienceSchema }).strict())
+export type ShareChange = z.infer<typeof ShareChangeSchema>
+
+/**
+ * One share as its person sees it, live or stopped. `url`: the page it opens. The gateway's answers are read leniently:
+ * a field a newer one adds is passed over.
+ */
 export const ShareListingSchema = z.lazy(() => z.object({
   token: ShareTokenSchema,
   url: z.url(),
@@ -91,13 +125,15 @@ export const ShareListingSchema = z.lazy(() => z.object({
   thread: z.string().min(1).max(200),
   title: z.string().max(500),
   harness: z.string().max(60),
+  /** Who may open it; a share from before audiences is `link`. */
+  audience: ShareAudienceSchema.default({ kind: "link" }),
   createdAt: z.iso.datetime(),
   stoppedAt: z.iso.datetime().optional(),
-}).strict())
+}))
 export type ShareListing = z.infer<typeof ShareListingSchema>
 
 /** `GET` of the account's shares, newest first: the live ones, and those stopped in the last week. */
-export const ShareListSchema = z.lazy(() => z.object({ shares: z.array(ShareListingSchema).max(1_000) }).strict())
+export const ShareListSchema = z.lazy(() => z.object({ shares: z.array(ShareListingSchema).max(1_000) }))
 export type ShareList = z.infer<typeof ShareListSchema>
 
 /**
@@ -111,9 +147,14 @@ export const SharedThreadSchema = z.lazy(() => z.object({
   conversation: ConversationSchema,
   createdAt: z.iso.datetime(),
   artifacts: z.array(RunArtifactSchema).max(1_000),
+  /**
+   * The person's look, as their account keeps it, so the page wears it: `theme` (`system`, `light`, `dark`) and
+   * `appearance` (the palette preference, any JSON, read by the client as it reads the person's own).
+   */
+  look: z.object({ theme: z.enum(["system", "light", "dark"]).optional(), appearance: z.unknown().optional() }).strict().optional(),
   asleep: z.boolean(),
   asOf: z.iso.datetime().optional(),
-}).strict())
+}))
 export type SharedThread = z.infer<typeof SharedThreadSchema>
 
 /**

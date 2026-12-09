@@ -1,4 +1,5 @@
 import type { WakeFacts } from "@mako/protocol/wake"
+import type { ShareAudience } from "@mako/protocol/shares"
 import { heavy } from "../base/heavy-packages.js"
 import type { DeviceCheckpoint, DeviceCheckpointAnswer, DeviceCheckpointList } from "@mako/protocol/device-checkpoints"
 import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
@@ -668,7 +669,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   // Shared Threads (`@mako/protocol/shares`): the account's links, made and stopped by the person, from any device.
   methods.handle("mako:shares", () => cloud.shares())
   // What the conversation's turns made before now is the host's that runs it to keep (`mako:live-keep-made`), asked by the window.
-  methods.handle("mako:share-thread", (conversation: string) => cloud.shareThread(conversation))
+  methods.handle("mako:share-thread", (conversation: string, audience?: ShareAudience) => cloud.shareThread(conversation, audience))
+  methods.handle("mako:share-change", (token: string, audience: ShareAudience) => cloud.changeShare(token, audience))
   methods.handle("mako:share-stop", (token: string) => cloud.stopShare(token))
   methods.handle("mako:cloud-browser-sessions", () => cloud.browserSessions())
   methods.handle("mako:cloud-browser-session-end", (id: string) => cloud.endBrowserSession(id))
