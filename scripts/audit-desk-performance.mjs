@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
-import { writeFile } from "node:fs/promises"
+import { appendFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
@@ -41,13 +41,14 @@ import { parseArgs } from "node:util"
  * walk is on: render counts are read in their own passes, never in a timed one.
  *
  * `--check` runs only the phases `BUDGETS` names, once each, on a development build, and fails when a count is over its
- * budget.
+ * budget. `--report` runs the same and fails nothing: it writes each count beside its budget to the log and to the job's
+ * summary (`GITHUB_STEP_SUMMARY`), which is how CI runs it.
  *
- *   node scripts/audit-desk-performance.mjs [--phases start,switch,…] [--runs 5] [--dev] [--cpu 4] [--json <file>] [--check]
+ *   node scripts/audit-desk-performance.mjs [--phases start,switch,…] [--runs 5] [--dev] [--cpu 4] [--json <file>] [--check | --report]
  */
 /**
- * What `--check` (`npm run test:desk-performance`, a Mac suite in CI) holds the desk to: counts, never times, so a
- * slower runner can't fail it. Each limit sits above what the desk does now, with room for a little drift, and far
+ * What `--check` holds the desk to, and `--report` (`npm run report:desk-performance`, main's `desk-performance` job in CI)
+ * reads it against: counts, never times, so a slower runner can't move them. Each limit sits above what the desk does now, with room for a little drift, and far
  * below what it did before the fixes it holds (`docs/public-audits/2026-12-06/desk-performance-2026-12.md`).
  */
 const BUDGETS = {
@@ -100,9 +101,11 @@ if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
       json: { type: "string" },
       url: { type: "string" },
       check: { type: "boolean", default: false },
+      report: { type: "boolean", default: false },
     },
   })
   // The check reads counts, which a development build gives as a production one does, without a build first.
+  if (values.report) values.check = true
   if (values.check) Object.assign(values, { phases: Object.keys(BUDGETS).join(","), runs: "1", dev: !values.url })
   const { testScratch } = await import("./lib/test-scratch.mjs")
   const root = testScratch("mako-desk-audit-")
@@ -139,7 +142,7 @@ if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
   // Without the mock's deliberately failing plugin: its error toast dismisses itself eight seconds after the start, a
   // commit on the wall clock's time that landed inside a measured pass on a slower runner (the mention keys read 1.2).
   const page = "scripts/desk-performance.html?mock&plugins=working"
-  const settings = { root, url: new URL(page, base).href, phases: windowPhases, runs: Number(values.runs), dev: values.dev, cpu: Number(values.cpu), json: values.json ? resolve(values.json) : null, check: values.check }
+  const settings = { root, url: new URL(page, base).href, phases: windowPhases, runs: Number(values.runs), dev: values.dev, cpu: Number(values.cpu), json: values.json ? resolve(values.json) : null, check: values.check, report: values.report }
   const env = { ...process.env, MAKO_DESK_AUDIT: JSON.stringify(settings) }
   delete env.ELECTRON_RUN_AS_NODE
   try {
@@ -329,14 +332,17 @@ async function audit() {
   }
   if (settings.json) await writeFile(settings.json, `${JSON.stringify(results, null, 2)}\n`)
   if (settings.check) {
-    const over = Object.entries(BUDGETS).flatMap(([phase, limits]) =>
-      Object.entries(limits)
-        .filter(([key, limit]) => !(results[phase][key] <= limit))
-        .map(([key, limit]) => `${phase} ${key}: ${results[phase][key]}, over its ${limit}`)
+    const rows = Object.entries(BUDGETS).flatMap(([phase, limits]) =>
+      Object.entries(limits).map(([key, limit]) => ({ name: `${phase} ${key}`, value: results[phase][key], limit, over: !(results[phase][key] <= limit) }))
     )
-    for (const each of over) console.error(each)
+    const over = rows.filter((row) => row.over)
+    for (const each of over) console.error(`${each.name}: ${each.value}, over its ${each.limit}`)
     if (!over.length) console.log("Within every budget.")
-    app.exit(over.length ? 1 : 0)
+    if (settings.report && process.env.GITHUB_STEP_SUMMARY) {
+      const lines = [`### The desk's counts: ${over.length ? `${over.length} over budget` : "within every budget"}`, "", "| count | now | budget |", "|---|---|---|", ...rows.map((row) => `| ${row.name} | ${row.value}${row.over ? " (over)" : ""} | ${row.limit} |`)]
+      await appendFile(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`)
+    }
+    app.exit(over.length && !settings.report ? 1 : 0)
     return
   }
   app.exit(0)

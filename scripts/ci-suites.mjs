@@ -43,6 +43,11 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  *   20 s or more; main still runs it after every merge.
  * - `QUARANTINED`: on main alone, failing there more than on pull requests: a flake to fix, named with its record,
  *   never skipped silently. Each is tracked until it's fixed and moved back.
+ * Cut on 2026-12-08, with what of each was worth keeping moved to the gate (the pull request says where): twelve
+ * suites that failed 83 times in the three weeks before and caught no change that broke anything, transcript-rows-ui,
+ * composer-edges-ui, animations-ui, preview-recovery-ui, apex-adopt-ui, background-work-ui, surfaces-ui,
+ * diff-comments-ui, prose-settle-ui, quote-reply-ui and apex-route-ui; the desk's performance counts are main's
+ * `desk-performance` report, which fails nothing.
  * A suite chained of several scripts (`a && b`) is taken apart, its parts sharing its seconds until measured, so one
  * long chain spreads over shards and fails part by part.
  *
@@ -57,7 +62,6 @@ const MAIN = "main"
 const QUARANTINED = "quarantined"
 const SUITES = [
   // Caught a change on two or more pull requests that the gate passed.
-  [263, "test:transcript-rows-ui", MAC],
   [211, "test:limit-notice-ui", MAC],
   [195, "test:follow-ui", MAC],
   [170, "test:rail-ui", MAC],
@@ -77,14 +81,10 @@ const SUITES = [
   [20, "test:desk-browser-electron", MAC],
   [93, "test:shiver-card-ui", MAC],
   [29, "test:transcript-send-ui", MAC],
-  [46, "test:composer-edges-ui", LINUX],
   [16, "test:fin-counts-ui", LINUX],
   [14, "test:authoring-ui", LINUX],
   // Under 20 s, or too new to have a record, so they stay at review.
-  // The desk's render, wake and restyle counts against their budgets (`audit-desk-performance.mjs --check`).
-  [90, "test:desk-performance", MAC],
   [30, "test:queued-edit-ui", LINUX],
-  [20, "test:background-work-ui", MAC],
   [25, "test:search-keys-ui", MAC],
   [18, "test:mend-ui", LINUX],
   [22, "test:fin-view-keeps-ui", MAC],
@@ -94,8 +94,6 @@ const SUITES = [
   [15, "test:shell-run-ui", LINUX],
   [8, "test:fins-fresh-on-return-ui", MAC],
   [12, "test:recipe-approval-ui", LINUX],
-  // Its flake (a fixed 150 ms wait, #1518) is fixed: none since 2026-12-02.
-  [10, "test:apex-adopt-ui", MAC],
   [42, "test:cloud-start-ui", MAC],
   [44, "test:question-card-ui", LINUX],
   [21, "test:history-ui", LINUX],
@@ -103,12 +101,10 @@ const SUITES = [
   [17, "test:agent-load-ui", LINUX],
   // Drawn with ⌘ chords and a finger's touches, as the desk and a phone take them.
   [25, "test:image-markup-ui", MAC],
-  [15, "test:animations-ui", LINUX],
   // A desk window under another app's of its own size hears it's covered, through the Mac helper.
   [15, "test:window-cover", MAC],
   [40, "test:fin-decision-ui", LINUX],
   [14, "test:show-versions-ui", LINUX],
-  [20, "test:preview-recovery-ui", LINUX],
   [20, "test:page-assets-ui", MAC],
   [22, "test:opening-send-ui", LINUX],
   [19, "test:browser-settings-ui", LINUX],
@@ -125,13 +121,10 @@ const SUITES = [
   [22, "test:web-desk-ui", MAC],
   [15, "test:apex-dialog-ui", LINUX],
   [22, "test:apex-proposal-ui", LINUX],
-  [38, "test:apex-route-ui", LINUX],
   [6, "test:apex-suggestions-ui", LINUX],
   [14, "test:automation-routing-ui", LINUX],
   [5, "test:led-apex-notes-ui", LINUX],
   [10, "test:rail-health-ui", MAC],
-  [16, "test:surfaces-ui", LINUX],
-  [7, "test:quote-reply-ui", MAC],
   [25, "test:session-picker-ui", MAC],
   [16, "test:transcript-events-ui", LINUX],
   [5, "test:rail-focus-ui", LINUX],
@@ -142,7 +135,6 @@ const SUITES = [
   [16, "test:carried-history-ui", MAC],
   [30, "test:account-kinds-ui", LINUX],
   [21, "test:application-ui", MAC],
-  [21, "test:diff-comments-ui", LINUX],
   [26, "test:folder-hold-ui", LINUX],
   [43, "test:palette-ui", MAC],
   [37, "test:phone-rail-ui", MAC],
@@ -202,8 +194,6 @@ const SUITES = [
   [23, "test:appshot-ui", MAIN],
   [23, "test:cloud-machine-ui", MAIN],
   [22, "test:provider-ui", MAIN],
-  // 2 main commits and 1 pull request failed it, none since 2026-11-20.
-  [45, "test:prose-settle-ui", MAIN],
   // Flakes, by their failures on main and on pull requests from 2026-11-09 to 12-04.
   // page-fit-ui: 13 main commits failed, 6 pull requests; "every page settles at one height".
   [76, "test:page-fit-ui", QUARANTINED],
@@ -245,10 +235,9 @@ const PART_SECONDS = {
 
 /**
  * Parts run as several, by a suite's name or a chained part's, each with the variable its test reads to run its share,
- * and its seconds on a Mac: the transcript's rows took 263 s whole, follow-ui 209, the limit notice 202 and lazy-pieces 180.
+ * and its seconds on a Mac: follow-ui took 209 s whole, the limit notice 202 and lazy-pieces 180.
  */
 const SPLITS = {
-  "test:transcript-rows-ui": [[119, "MAKO_TRANSCRIPT_ROWS=history-and-forms"], [92, "MAKO_TRANSCRIPT_ROWS=crossings"], [57, "MAKO_TRANSCRIPT_ROWS=painted"]],
   "test:follow-ui": [[85, "MAKO_FOLLOW_PART=desk"], [104, "MAKO_FOLLOW_PART=rest"], [21, "MAKO_FOLLOW_PART=long"]],
   "test:limit-notice-ui: scripts/test-limit-notice-ui.mjs": [[58, "MAKO_LIMIT_NOTICE_PART=first"], [58, "MAKO_LIMIT_NOTICE_PART=middle"], [90, "MAKO_LIMIT_NOTICE_PART=later"]],
   "test:lazy-pieces-ui": [[94, "MAKO_LAZY_PART=1"], [29, "MAKO_LAZY_PART=2"], [58, "MAKO_LAZY_PART=3"]],

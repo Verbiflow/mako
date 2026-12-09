@@ -1806,8 +1806,7 @@ Overview, `FinContextMenu`) lets a Fin go: one moved in, filed, linked or starte
 goes (`ThreadStore.releaseEdge`), so it's a Thread of its own in every device's list again (the host's rows drop a
 child, `childThread`, and the Apex's row its Fin), its Apex hears it left (`releasedNote`) and its turns no longer
 reach it; the router doesn't offer it as Part of that Apex again, and the toast's Undo moves it back.
-`test-apexes.ts` holds the rules, `test-apex-adopt-ui.mjs` the drag and the menu by trusted input on the mock desk,
-and `prove-apex-adopt.ts` all of it on a real host in a scratch home, OpenCode answered by the scripted model.
+`test-apexes.ts` holds the rules, and `prove-apex-adopt.ts` all of it on a real host in a scratch home, OpenCode answered by the scripted model.
 Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the folder (`<user root>/rule-layers.json`),
 the Apex's own and its Fins' (a Fin reads its Apex's Fin rules each turn, never the Apex's own); the person's rules
 for every Fin, every Thread that starts Fins and every Apex stay their own lines. Each layer is a standing line of Mako's note (`ruleLayerLines`,
@@ -1885,7 +1884,7 @@ each Apex's description, folder, whether it's working and its last three Fins' t
 addresses the draft to that Apex (its "To" chip with why beside it; × keeps it a Thread, not offered again for that
 draft), `likely` offers "Send to" with the second Apex it may be, `unsure` and `none` show nothing. The phone asks its
 Mac's router as it sends and offers the Apexes it names. `test-apex-routing.ts` (in `test:apexes`) holds the guards
-and the reading of answers, `test-apex-route-ui.mjs` the composer, and `eval-orch-tools/route-replay.ts` replays the
+and the reading of answers, `test-apex-route-note.ts` what an answer does to the draft's "To" chip and offer, and `eval-orch-tools/route-replay.ts` replays the
 prompt on recorded tasks, by hand.
 
 Where a Thread of its own belongs, and where an Apex's work went (`contracts/apex-belonging.ts`,
@@ -3468,8 +3467,7 @@ wheel in the window, the marks stand on a still frame, and the first focus
 or pointer over it moves them again. Clocks that age labels keep running in
 a covered window; only motion rests. A loading bar's glint (`Skeleton`,
 `.skeleton::after`) is on the same gate as the spinners, so a placeholder
-left on screen in a hidden window draws nothing either; `test:animations-ui`
-holds it. `npm run test:window-cover` covers a
+left on screen in a hidden window draws nothing either. `npm run test:window-cover` covers a
 window with another app's of its exact bounds and holds what the page hears.
 
 Four rules hold this together, and each has a specific failure it prevents:
@@ -3515,7 +3513,7 @@ Four rules hold this together, and each has a specific failure it prevents:
   pixel they're laid out at, and the crossing puts the scroller on a whole
   device pixel through an unread row's estimate, so a reader's text crosses
   into a window without moving: rounded, it painted a pixel lower on a 1×
-  screen (`test-transcript-rows-ui.mjs`). A window keeps two turns mounted each side
+  screen. A window keeps two turns mounted each side
   of the pane, and each of those is skipped, at the height it was laid out at,
   until it's read (`data-sized`). A row measured before stands at that size
   again, for the window's life and across a reload (`RowHeights`, twelve
@@ -3532,7 +3530,7 @@ Four rules hold this together, and each has a specific failure it prevents:
   builds elements from a tree and parses nothing. A row coming in restyles itself, never the
   page: no `group-has-[…]`, whose universal last part restyles all of `main` for
   any element added, so write `[.group:has(…)_&]:…`
-  (`test-transcript-rows-ui.mjs` counts it). Its mounted rows are also held against the
+  (`check-sibling-selectors.mjs`, in lint, refuses a `:has()` with a universal last part). Its mounted rows are also held against the
   virtualizer before each paint (`row-check.ts`), so an observer that goes quiet
   never shows, and a correction it didn't report is logged with what was found
   (`Transcript row corrected` in the host's log): the rows something changed
@@ -5095,9 +5093,10 @@ gpu`, what a shown, covered, hidden and unattended window costs the GPU
 process and the renderer, in a window on screen; counts React's
 commits and rendered components from a commit hook; and reads idle cost shown
 and hidden, the heap over five rounds of switching, and (`--phases bundle`)
-where the start set's bytes are. `npm run test:desk-performance` (`--check`, a
-Mac CI suite) holds counts, never times, to the budgets at the top of the
-script: components per streamed batch, per key and per switch and at start,
+where the start set's bytes are. `--check` holds counts, never times, to the
+budgets at the top of the script, and `npm run report:desk-performance`
+(`--report`, main's `desk-performance` job) writes each beside its budget to
+the job's summary and fails nothing: components per streamed batch, per key and per switch and at start,
 commits per key, a settled desk's wakes shown and a hidden window's, and the
 restyles of a working Apex. Raise a budget only with the measured reason in its
 comment. The December 2026 numbers and what each
@@ -5354,7 +5353,7 @@ What a turn changed has one source: the attribution journal, keyed by the reques
 
 Changes › Turn reviews any turn of the open conversation, live or reopened (`conversations/live-turn-review.ts`). Its files are the request's record; each diff is the turn's checkpoints when both were saved, else the journal's versions either side of the turn's entries, so Review on the turn line works without checkpoints, and a conversation nobody has open is read from its journal without loading it (`storedRequest`). Who wrote each changed line comes from the same walk the record counts with (`attribution/line-walk.ts`, `turn-lines.ts`), as runs per side (`mako:live-turn-writers`), drawn in the diff's annotation slot only where another writer shares a change block; "Only this thread's lines" redraws each diff with every other writer's change on both sides. "Undo this turn" (and "undo this thread") takes the scope's own lines back out of the files as they are now and puts back the lines it removed, keeping everyone else's; a stretch someone edited on top of since, or where a writer put back a line the scope removed, is left whole and named; what Git or Mako wrote is nobody's and stays. It's refused while a turn or background work runs in the checkout (the journal's open activity, on any host, and this host's own runs), and when the files changed after the preview (`token`). It writes with the move's writer (`rewriteInPlace` in `worktree-move.ts`): every version stored, the checkout kept under `refs/mako/moves/<id>` for 14 days, the plan saved in `<conversations>/undos`, each file checked and renamed into place, then read back; a failure puts every file back, and a host that dies mid-write finishes or undoes it on the next start (`resumeMove`). The index is left as it is. Rewind stays the whole-workspace restore. `scripts/test-turn-review.ts` covers it, and `scripts/turn-review-screenshots.mjs` draws it.
 
-Line comments on a diff go both ways and are the host's (`git/diff-comments.ts`, `contracts/diff-comments.ts`): one file per owner under `<data root>/diff-comments`, a conversation's (`c-<id>.json`) on the host running it, so a cloud Thread's are on its machine and reached through the conversation's routing (`diffCommentConversation`), and a folder's (`f-<hash>.json`), the person's notes on a diff with no conversation on screen, which stay on that device and are refused to a gateway caller. Each keeps the line's anchor as the Changes pane always did (the repository root, the path in it, the line and side, its code and base) with who wrote it (`by`: the person, or an agent by its harness), `resolved` and replies. They're read when a window or an agent asks, never on a turn's way; a window's change (`mako:diff-comment-write`) is settled by the ids it names, and one that changed something is written whole through a temporary file and said as `diff-comments-changed`. A window reads the comments of the Session a review names, else the conversation on screen when it works in that checkout, beside the folder's, and again as that conversation's turn settles or the host says they changed (`useCommentOwner`, `loadComments`, which follows `diff-comments-changed` from its first read, so nothing of it loads before the first paint); the notes earlier builds kept in the window's storage are adopted into their folder's list once, under their ids (`adoptKept`). An agent reads and answers them with `diff_comments` on the `mako` server: `list` (open first), `add {path, line, side, body}` on a line of a file this checkout changed, its code read from the checkout or HEAD, and `resolve {id, reply?}`. The Changes and Review panes draw an agent's comment with its harness's mark, a resolved one quieter with its replies; Add to message and the review bar still take only the person's open notes, as before. `scripts/test-diff-comments.ts` (in `test:thread-worktrees`) holds the store, the routing, the adoption and the tool, and `test-diff-comments-ui.mjs` the panes on the mock desk (`?mock&comments=review`).
+Line comments on a diff go both ways and are the host's (`git/diff-comments.ts`, `contracts/diff-comments.ts`): one file per owner under `<data root>/diff-comments`, a conversation's (`c-<id>.json`) on the host running it, so a cloud Thread's are on its machine and reached through the conversation's routing (`diffCommentConversation`), and a folder's (`f-<hash>.json`), the person's notes on a diff with no conversation on screen, which stay on that device and are refused to a gateway caller. Each keeps the line's anchor as the Changes pane always did (the repository root, the path in it, the line and side, its code and base) with who wrote it (`by`: the person, or an agent by its harness), `resolved` and replies. They're read when a window or an agent asks, never on a turn's way; a window's change (`mako:diff-comment-write`) is settled by the ids it names, and one that changed something is written whole through a temporary file and said as `diff-comments-changed`. A window reads the comments of the Session a review names, else the conversation on screen when it works in that checkout, beside the folder's, and again as that conversation's turn settles or the host says they changed (`useCommentOwner`, `loadComments`, which follows `diff-comments-changed` from its first read, so nothing of it loads before the first paint); the notes earlier builds kept in the window's storage are adopted into their folder's list once, under their ids (`adoptKept`). An agent reads and answers them with `diff_comments` on the `mako` server: `list` (open first), `add {path, line, side, body}` on a line of a file this checkout changed, its code read from the checkout or HEAD, and `resolve {id, reply?}`. The Changes and Review panes draw an agent's comment with its harness's mark, a resolved one quieter with its replies; Add to message and the review bar still take only the person's open notes, as before. `scripts/test-diff-comments.ts` (in `test:thread-worktrees`) holds the store, the routing, the adoption and the tool, and `test-review-notes.ts` that the review bar takes only the person's open notes (`noteToSend`).
 
 Changes steps through a conversation turn by turn. The turns are those that changed files in the open repository, numbered oldest first among themselves, so the scope menu, the turn's bar ("Turn 3 of 7" between Earlier and Later) and the phone's review (`web-client/review.tsx`) number a turn alike. `[` and `]` in the Review stream step, and the stream keeps the keys across the step; ⌥[ and ⌥] (`changes.earlier-turn`, `changes.later-turn`, Settings › Shortcuts) step from anywhere in the window but a field, where Option-[ types a quotation mark. From another scope, Earlier opens the last turn. The stream offers its steps through `offerTurnSteps` in `src/state/review-scope.ts` while it shows; the commands do nothing without one. The view menu's Test files folds test files (`src/lib/test-files.ts`, `isTestFile`: a test's name in its language's convention, or a folder kept for tests) out of the Files list and the Review stream alike, remembered as the `foldTestFiles` preference; one quiet line where they were counts them ("2 test files folded") with Show, and the headers still count every file. `scripts/test-test-files.ts` holds the rule; `npm run test:changes-steps-ui` drives both on `scripts/changes-steps.html` and, with `--shots <dir>`, draws them light and dark.
 
@@ -5629,7 +5628,7 @@ a millisecond, and under one a minute at rest reached GitHub.
   draws too: a phone's and an iPad's take a finger's sizes, a 36 px send and a
   44 px control row and status line, and keep their mic; a Thread's status
   line folds away while the on-screen keyboard is up and comes back as the
-  field lets go, New's never; `test:composer-edges-ui` measures each). Hairlines stay
+  field lets go, New's never). Hairlines stay
   for content (a diff's file headers, a table, an image's edge) and an input's
   focus; a button is a tint (`Action tone="tonal"`) or bare, never outlined, and
   `npm run lint` refuses a full `border` class outside the content edges
@@ -5686,7 +5685,7 @@ a millisecond, and under one a minute at rest reached GitHub.
   Apex's message) raises nothing, whatever became of it, and hides nothing of theirs: what the harness didn't take goes
   as the next turn, which is Mako's to handle. `actionNotice` picks the person's newest, and `sentByMako` tells them
   apart by Mako's header, so a row already kept stops raising it. What stands over the composer keeps to its edges, on
-  every form: `npm run test:steer-notices` and `test:composer-edges-ui` hold both.
+  every form: `npm run test:steer-notices` holds both.
 - **Every message wears who wrote it, as a square** (`message-avatar.tsx`):
   the person's own face beside their prompt, at its last line; an agent's
   fin, still, with its harness as the badge, on its reply's byline; and a
@@ -6012,10 +6011,9 @@ a restarted host or a rewritten file can't have spoiled
 (`PreviewRecovery`, `components/viewer/preview-recovery.ts`); after that it
 says so with what can be done (`PreviewFailure`): Try again, Open original
 (its own app, `mako:reveal`), Show in Finder (`mako:reveal` with `folder`),
-or Download for bytes only the transcript holds. `npm run
-test:preview-recovery-ui` plays a video an Antigravity Thread showed from
-its own folder, two hours after it was read and through an expired gateway
-URL, and presses each of a broken video's buttons.
+or Download for bytes only the transcript holds. `test-media-serving.ts`
+holds the readers: a window's signed URL never expires, the gateway's does
+and is refused once it has.
 `tsx --tsconfig tsconfig.app.json scripts/test-attachment-pipeline.ts`
 holds all of it and prints what sending a 10 MB picture costs.
 
@@ -6180,8 +6178,7 @@ asked of the device. The web app's New (a phone's sheet, a laptop browser's form
 (`startOnDevice`); a GitHub repository typed for a device it has no Thread in is found or cloned there first
 (`deviceCheckout`). What reads a Mac's own settings in the browser asks a Mac that's on (`awakeMacs`), never a machine.
 `test-account-devices.ts` and `test-web-client.ts` (the list), `test-cloud-conversations.ts` (a start on another
-device), `test-cloud-start-ui.mjs` (the desk's picker) and `test-composer-edges-ui.mjs` (the browser's and the phone's
-sheet, and a start on a machine) cover it.
+device) and `test-cloud-start-ui.mjs` (the desk's picker) cover it.
 
 A new Thread's Cloud choice says before the send what its start starts from and what stays here
 (`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2
@@ -6259,7 +6256,7 @@ leaves the first Apex's queue if it hadn't started, or that Apex is told once.
 phone the Apexes come first, Needs you, Running and Done today, each group shown
 only when it has rows (`ApexGlance`), and its + opens New Apex: Name, What it
 handles and Folder, made on the Mac through `mako:apex-create`, with no device
-field (`NewApexSheet`). `test-between-apexes.ts` and `test-surfaces-ui.mjs` hold
+field (`NewApexSheet`). `test-between-apexes.ts` holds
 them. A description an Apex proposed (`ApexProfile.proposed`) is a card under its description in the Overview,
 "Proposed by Mobile", the words it adds and drops (`wordDiff`), why, then Use this, Edit (its words in the field) and
 ×, and a row in the Inbox's Proposed with Use this (`DescriptionProposalRow`). A Fin Mako placed on another device
@@ -7702,8 +7699,7 @@ pasted code goes back, and no credential leaves the device. The desk relays it
 (`src/web-client/device-sign-in.tsx`). This Mac's install, sign-in and version
 lines stay quiet for a start elsewhere. The web app offers Sign in on <device>,
 else the nearest ready there (`withInstead`). `test-account-devices.ts` and
-`test:cloud-start-ui` (sections 8b) cover it, and `test:composer-edges-ui` the
-web app's sign-in.
+`test:cloud-start-ui` (sections 8b) cover it.
 
 Every Thread with work its remote lacks keeps a cloud checkpoint in the account
 (`@mako/protocol/device-checkpoints`, `conversations/cloud-checkpoints.ts`,
