@@ -47,6 +47,12 @@ parentPort?.on("message", (message) => {
     }
     const rows = atOnce(journalRowSteps(db, ask.withLog))
     db.exec("COMMIT")
+    // Closed before any of it goes, as a scan's is. The host may let go of the journal as soon as the answer is in and
+    // stamp its files (`LiveSources.journalStamp`); closed after the answer, this was at times the last connection,
+    // which checkpoints and removes the log, so the files changed after the stamp and the next sweep read the journal
+    // in again with nothing new (gate 24 on Linux, 2026-12-09).
+    db.close()
+    db = undefined
     // Handed over a part at a time: the host takes each in on a turn of its own, so no one message holds its loop
     // for the whole journal's worth of entries.
     if (rows?.base?.kind === "rows") {
@@ -61,6 +67,8 @@ parentPort?.on("message", (message) => {
     }
     parentPort?.postMessage({ id: ask.id, rows })
   } catch (error) {
+    try { db?.close() } catch { /* the answer says what failed */ }
+    db = undefined
     parentPort?.postMessage({ id: ask.id, error: errorMessage({ error }) })
   } finally {
     db?.close()
