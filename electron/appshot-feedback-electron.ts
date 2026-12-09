@@ -7,13 +7,12 @@ import type { AppshotFeedback, ScreenRect } from "@mako/host/contracts/appshot-s
  * a card in the corner of its display that says what was taken and where it
  * went, like the system's floating thumbnail. Neither takes focus: both are
  * shown inactive in non-activating panels, so the app the person is in stays
- * in front and keeps its key window (AGENTS.md, "Nothing fronts the user's
- * application"). A click on the card brings Mako forward; that is the person
- * asking. The card leaves on its own after three seconds, or stays while the
+ * in front and keeps its key window (docs/browser-and-computer-control.md).
+ * A click on the card brings Mako forward; that is the person asking. The card leaves on its own after three seconds, or stays while the
  * pointer rests on it.
  *
  * It isn't a notification: Mako notifies only for an answer, a question and
- * a failure (AGENTS.md, Notifications), and a capture is a receipt of a key
+ * a failure (docs/product-surface.md), and a capture is a receipt of a key
  * the person just pressed, shown where they are looking.
  *
  * It is also where Mako says, once, that another app came to the front right

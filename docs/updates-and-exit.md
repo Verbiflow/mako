@@ -1,0 +1,155 @@
+# Application updates and exit
+
+This page holds updates, quitting and restarting. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+
+## Application updates and exit
+
+`packages/host/src/application/lifecycle.ts` owns pending install/restart
+operations and the host's `Admission`, which refuses new prompts while it stops. Count native runs, live requests, queued work,
+permission waits, startup, workspace operations, and background builds. A stale
+Stop confirmation must never stop a newer turn. Ordinary Quit detaches the
+client; explicit Stop closes managed agents and holds queued prompts.
+`application/window-shutdown.ts` requires every affected window to acknowledge draft saving.
+Do not close a window with failed draft persistence or interpret a missing
+acknowledgement as consent.
+
+Settings > Updates and the command palette share the same state actions.
+Local builds use an explicitly selected trusted checkout and a private copy with
+internal workspace links. Physical copies and cleanup must use
+`physicalFiles()` (`packages/host/src/base/physical-files.ts`, Electron's
+`original-fs` under Electron), not its ASAR-aware filesystem: dependency
+archives must remain ordinary files. Exclude nested generated caches and local environment files;
+do not relax dependency-link isolation to make copying pass.
+`npm run test:checkout-copy` exercises the real Electron filesystem with an ASAR
+fixture; pass the checkout path to verify real dependencies, or `-- --app <app>`
+to check signed-bundle staging. `npm run test:settings-build -- <checkout>` runs
+the complete Settings build service against a private profile without installing
+(`-- --from upstream|checkout` picks the source; it prints each step's time).
+They preserve npm security configuration, run the update's checks, and verify
+the existing signing identity. The checks are `UPDATE_CHECKS`
+(`application/local-update-checks.ts`): `build` alone, then `test:application`
+and `test:renderer-assets` together, then `test:update-performance` alone,
+only what protects the install; lint, typecheck and the whole performance
+suite gate every change in CI instead. They run through `runUpdateChecks`, in
+the environment `updateEnvironment` builds from the few variables
+`updaterInherited` lets through, and CI's `update-checks` job (macOS,
+`scripts/ci-update-checks.ts`) runs that same function in that same
+environment: an update once failed three times on a test that broke only
+under the updater's verdict variable, which nothing at review set. Add a
+variable the updater sets there, never in a check alone. So a commit whose push
+to the default branch passed whole, `update-checks` among it, has passed all of
+this already, and an update of it (`from` upstream, clean by construction) runs
+the compile and `test:update-machine` alone (`application/local-update-ci.ts`):
+a real host and this Mac's Electron, every step of it among `checks`, about 10 s
+against 4 to 9 minutes. The performance check took 80 to 88% of `checking`, at
+load 26 once. It found two real problems: drift over a baseline (Devin's saved
+open), which `update-checks` now trips at the commit that causes it, on a quiet
+runner; and a hotspot (`startsWith` over resent output) behind a failure that
+hung on process-to-process timing, so a reading that was partly luck. The newest
+run of the commit's push decides, and GitHub says which branch is the default,
+as a local `origin/HEAD` can be stale. No answer runs every check: a run still
+going, a reading that disagrees with itself, no `gh`, a remote that isn't GitHub,
+a commit from before `test:update-machine`. A build of the checkout never asks.
+`test:settings-build -- --ci-passed` rehearses a commit CI passed. A failed build says
+whose it is (`local-update-failures.ts`: the code, the Mac, or the checkout),
+what to do next, and the failing command's last lines apart; each step's time
+is logged (`build ready`, `build failed`) and carried on the ready build. Public
+release updates remain separate from local builds. `package-mac.mjs` stamps the
+actual packaged inputs with a build ID, timestamp and source revision, and
+the uncommitted files the build took (`makoBuild.uncommitted`, below).
+The local installer prepares outside the running bundle, waits for its processes
+to exit, retains the previous app, and rolls back failed replacement verification.
+Never install over a running app or turn Stop into an automatic prompt replay.
+CLI and in-app replacement share `replacePreparedApplication`: it takes an
+exclusive per-target install lock, rechecks target identity and live processes,
+and restores the previous app when post-replacement verification fails. A lock
+left by a crashed installer requires an operator to verify the owner stopped;
+never delete it automatically. Process checks include the OS executable name,
+not just the mutable process title. Desktop relaunch strips host/profile/Node
+launch flags. Installation success and relaunch failure are distinct receipts.
+The CLI verifies the new host's build ID before reporting startup success.
+Packaged tests must check full host shutdown as well as client Quit/reopen;
+`BrowserWindow.close()` is asynchronous, so final client exit belongs to the
+last window's `closed` event.
+
+A local build never takes the checkout on trust, and Settings never changes
+it. Before anything is copied, `local-update-source.ts` fetches the remote's
+default branch (15 s, no credential prompts; offline is said and the last
+fetch is used) and reads the checkout against it. The reading's plan offers
+two builds and recommends one (`UpdateSourcePlan`): the upstream's newest
+commit, checked out clean in Mako's own clone (`upstream-copy.ts`,
+`updates/upstream.noindex`: `clone --shared`, so no history is copied, and
+`checkout --force` plus `clean -ffd` per build, so nothing untracked goes in
+while `node_modules` and the compile output carry over; the recording
+encoder is carried from the checkout, packaging checks its recipe), or the
+checkout as it is. The upstream is recommended whenever the checkout is
+behind, or has uncommitted files and no commits of its own; the checkout
+when it has its own commits on top. Settings shows the recommended one as
+Build and the other beside it. Nothing is stashed, no branch is switched or
+moved. `update:local` builds in place, so it alone fast-forwards
+(`forwardable`, `bringForward`: `fastForward` in `@mako/git`,
+`merge --ff-only --no-autostash`, refused if HEAD moved since the reading),
+after asking. A build that would carry the installed, clean revision doesn't
+run: Settings says "You're already on <rev>". The installed revision is the
+bundle's `makoBuild`; the available one is the reading's upstream. Settings ›
+Updates and `npm run update:local` read it with the same words
+(`contracts/update-source-text.ts`), and what a build brought
+(`build-changes.json`, keyed by build id) shows under the revision once that
+build runs. A checkout 21 commits behind once built and installed the
+revision already running; one 35 behind, with another session's 8
+uncommitted files, built that old code three times and failed on a test main
+had fixed. `npm run test:update-source` covers it against scratch
+repositories and a local bare remote, draws every state, and
+`test-update-behind-dirty.ts` runs Settings' builder end to end on a checkout
+behind and dirty, the checkout byte-for-byte untouched.
+
+Built as it is, the checkout goes in with every uncommitted file in it, other
+agents' work in progress included, and nobody should be surprised by that:
+each file names who changed it, from the change journal (`writers`,
+`rewindWriters`: Thread titles, "you").
+`readUncommitted` (`local-update-source.ts`, `git status -z` with renames)
+names each tracked change and untracked, non-ignored file (edited, added,
+deleted, renamed from, untracked, conflicted; the first 200 by name, the rest
+counted), and the reading carries it: Settings › Maintenance says "Includes 41
+uncommitted changes" on the offer with the files behind a disclosure, and
+`update:local` lists them before it builds. Each updater reads them again as
+the build takes its source and hands that list to packaging
+(`MAKO_BUILD_UNCOMMITTED`); `package-mac.mjs` stamps it into the bundle as
+`makoBuild.uncommitted` beside `dirty` (`buildUncommitted`; packaged by hand
+it reads the checkout itself). That stamp is the one record of what an app
+took: Settings shows it on the ready build and under the installed revision
+("Revision 9a7a5c0c with 41 uncommitted changes"), and the CLI prints it for
+the build it made and the app installed. A build from an older updater has
+`dirty` only and says just "with uncommitted changes". Nothing answers the
+install question for the person: `update:local` takes no `--yes`.
+
+Then the build's node_modules must hold what its package-lock.json lists
+(`local-update-dependencies.ts`: each lockfile entry against npm's
+`node_modules/.package-lock.json`, by version; optional and peer entries
+aside). When it doesn't, as when the upstream's lockfile moved or a pull
+changed the checkout's, Settings (phase `installing`, "Installing
+dependencies…") runs `npm install --no-audit --no-fund --no-save` in its own
+copy, never the checkout (a fresh clean copy starts from the checkout's
+node_modules, cloned), and `update:local` runs it in the checkout it builds
+in place, with the npm and Node the build uses:
+never `npm ci` (it deletes node_modules under whatever else reads it), and
+`--no-save` so package.json and package-lock.json stay as Git has them. It's
+refused while any package.json or package-lock.json has uncommitted
+changes, stopped with its process group after 10 minutes, and every failure
+ends with the command to run by hand. Every build step, in Settings and the
+CLI, runs through `runProcessGroup` (`application/process-group.ts`): its
+own process group, SIGTERM to the group then SIGKILL after 5 s, and a
+stopped step settles only once its group is empty, so a rerun never installs
+over an install still running. No dependency install script is
+approved: the build needs none of the ones npm's `allowScripts` would hold
+back, and `test-local-update-dependencies.mjs` (in `test:update-source`)
+names each and fails when one arrives or leaves.
+
+`npm run test:application` covers the lifecycle state machine, draft-close
+acknowledgements, source-copy isolation, replacement rollback and real Electron
+private-socket clients.
+Providers and installations are fixtures; these checks do not replace the user's
+app or send provider prompts. `scripts/test-application-sheet.tsx` checks the
+quit and install sheet's words, what each choice asks the host, cancellation
+and handing off to the cloud.
+`test-draft-persistence.ts` also checks failed-save exit refusal and retry routing.

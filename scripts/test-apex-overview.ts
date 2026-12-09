@@ -15,7 +15,7 @@ import { applyLiveBatch, listLive } from "../src/state/live-recovery"
 import { APEX_COMPANION, shownCompanion } from "../src/state/stage"
 
 /**
- * The Overview's promise (AGENTS.md, "The hot path"): each section is read from the roster the window holds, made once
+ * The Overview's promise (docs/hot-path.md): each section is read from the roster the window holds, made once
  * per roster, and heard through the rail's store. A token streaming in any conversation, the Apex's own included, runs
  * no section's selector; a Fin's step moving reads its own section again and leaves the others the arrays they were.
  */

@@ -1,0 +1,491 @@
+# Browser and computer control
+
+This page holds @mako/control, browsers agents drive, computer use. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+
+## Browser and computer control
+
+For the Local Control API refactor, migration and validation progress, read
+[`docs/local-control-map.md`](local-control-map.md). It records accepted decisions, completion evidence and remaining limitations.
+The public API examples live in [`docs/local-control-api.md`](local-control-api.md).
+
+`@mako/control` (`packages/control`) is the pure layer under the control
+server, like `@mako/sessions` under the catalog: no Electron, no MCP
+transport, testable against a fake driver. `program/` is the runtime that
+runs trusted async JavaScript in a `worker_threads` Worker and the artifact
+spill; `control/` is the provider-neutral target, operation and planner
+contract plus the compact page projection; `browser/` owns the pinned,
+complete CDP type mapping and pure AX working-set selectors; `computer/` turns a native
+driver's answers into something
+a model can read every turn: `projection` (one line per element, the menu
+bar out of a window state, `kind` on window records, the driver's data
+unwrapped from its MCP envelope), `steps` (`view`, `act`, `until`,
+`expect`, `windows`, built over the same actions a program calls by hand),
+`reference` (the API text rendered from the live tool catalog) and `policy`
+(the background input ladder and the keyboard verdicts).
+
+`@mako/control-runtime` (`packages/control-runtime`) owns the Node session engine,
+MCP adapter, CLI, browser connections, driver lifecycle, capture and recording. Its root
+`createControlRuntime({artifacts,browsers?,native?})` requires explicit standalone
+configuration. `/host`, `/browser` and `/session` serve the desktop and
+transport adapters; `/contracts` and `/extension` are safe schema-only imports.
+Mako imports these package exports. Keep OS permission hosts and app UI wiring in
+`electron/`; do not move engine ownership back there. `runtime/control` is the
+Linux deployment recipe, not another package implementation. Build with
+`npm run build:control-runtime`; `npm run test:control-packages` checks packed
+public imports/types, relocation, workers, cleanup and release boundaries.
+`packages/control-runtime/src/browser-tools-main.ts` is a focused regression harness,
+not a managed or runtime-recognized server.
+`packages/control/test` covers the pure layer; `docs/audits/2026-09-14/`
+holds the measurements the design rests on.
+
+Every provider receives a task-owned `mako-control` CLI and private session file.
+`ControlSessions` starts the worker; provider environments receive PATH/session
+configuration through `applyControlEnvironment`. Mako agents primarily use the
+`mako-control` MCP `js`/`js_reset` adapter from `@mako/control-runtime/mcp`. It borrows
+that same session; it never starts a CLI subprocess or a second engine. The retired
+status/help/exec tools stay removed. Keep the native driver’s private protocol. Local Control
+v2 programs use `control.app({pid})`, `control.window({pid,window_id})`,
+`control.tab(target)`, `control.openTab` and `control.claimTab`. The bound client
+in `packages/control/src/control/client.ts` owns API composition; the host owns
+routing, target validation, driver sessions and foreground checks. Public
+`control.act/observe/advanced/wait` and the separate `page` helper are retired.
+The internal driver test executor and browser regression harness are not public provider APIs.
+`control.devices()` lists the account's desktops and machines, this one first,
+each online or when last seen; `control.device(name)` is the same bound client
+for that device (`controlClient(call, {name, local})`), every call wrapped as
+`device` and forwarded by the session (`deviceControlClient`, `/device` on the
+control service) to `RemoteControl`, which sends it to that device's host over
+the account's link (`placeLink`, `mako:control-remote`). There each calling
+device and Thread has its own control session (`RemoteControlHost`, closed
+after ten minutes unused); only a desktop's call is taken, or the account's own
+for one of its cloud Threads (`accountCall`, below), and looking is served at
+any access. A Thread at full access acts (input, commands, files written,
+recordings, forwards); one below full access acts only once the person on that
+device allows the call (`remoteKind`, `DeviceTrustHost.approve`). Its card
+(Settings › Devices and that device's Inbox) shows the call as it is: what it
+runs or touches, secrets masked, its folder and the agent's `reason`, which
+`d.run`, `d.start`, `d.pull` and `d.push` must give. The person allows it once,
+for this Thread (as long as a Thread's grant lasts), always (the device's
+`actAlways`, off until chosen there, and turned off again in Settings), or not.
+A call nobody answers within 45 s answers that it waits, with the ask's ID: its
+Thread waits on `{device, ask}` (the `approval` look, polled by its wait) and
+makes the same call again once it's allowed, which an answer of once lets
+through then (by its digest; a forward's connections by their target). A
+call's steps (a job's reads, a transfer's pages and pieces, a connection's
+bytes) never ask again: each goes on only with what its own Thread opened. A
+full-access caller sends no reason, so a device before reasons reads its calls
+as ever. `shell` is a shell command,
+`files.get`/`files.put` move a file into or out of the calling Thread's data
+folder, and a finished recording's video comes back there inline (at most
+`REMOTE_FILE_BYTES`). An offline device answers at once and nothing is sent
+(`test-remote-control.ts`).
+
+A cloud Thread uses the person's devices the same way (`@mako/protocol/device-control`,
+link version 38): its machine has no device's sign-in, so on its credential it
+reads the account's devices (`machineDevicesPath`) and posts each operation to
+the account (`machineDeviceControlPath`, `machineDeviceReach`), which relays it
+to that device's host as its own call for that cloud Thread. The target's host
+answers the fast paths itself, never a control session: `d.run`/`d.start` are
+jobs (`DeviceJobs`: `exec` waits up to 20 s so a short command is one round
+trip, `exec-read` long-polls from an offset so output streams); `d.pull` and
+`d.push` move files and folders by content (`TransferStore`: content-defined
+pieces of 256 KiB to 4 MiB named by SHA-256, a manifest paged by size, only the
+pieces the receiver lacks in its store or its destination crossing, in 8 MiB
+calls four at a time, written beside their place and renamed; a repeat crosses
+nothing and a cut-short one goes on from what arrived); `d.forward` listens on
+the caller's loopback and carries each connection to the device's `host:port`
+(`Forwards`, `TunnelEnds`: `net-open` with the first bytes, a read always
+waiting, writes batched in order). The person's switch (Settings › Devices,
+`DeviceAccess`, `<user root>/devices/access.json`) is read on every call and
+refuses everything from elsewhere while off; every call but a job's or a
+transfer's or a connection's steps is written to `<user root>/devices/audit.jsonl`
+with who, which Thread, its access, what (secrets masked, `maskSecrets`), the
+outcome, the time and the size, never the bytes (`test-device-reach.ts`).
+
+A cloud Thread may copy one of a device's sign-ins when its work must run in
+the cloud (`device-secrets.ts`): `d.cookies(site)` reads one site's cookies
+(values included) and local storage from the person's browser through Mako's
+browser control on the device (a task tab on `https://<site>`, closed after),
+and `d.credential({aws}|{gh})` takes one AWS profile as `aws configure
+export-credentials` exports it, or one GitHub host's token as `gh auth token`
+prints it; nothing else of either CLI or any credential store is read. The
+device's switch and full access are required, and its audit says "copied
+cookies and local storage of <site>" or the profile or host, never a value.
+The values cross host to host (`secret-cookies`, `secret-credential`, which a
+program can't call itself) into the cloud machine's `Vault`
+(`/dev/shm/mako-vault`, 0700, files 0600): a cookie jar and a storage state, an
+AWS credentials and config file, a token file. The program hears names, counts,
+paths and env names only. A copy is deleted at its time (an hour, at most
+eight), on `d.forget`, and whenever the machine's host starts or stops; a host
+with no vault (a Mac) refuses to copy and points at `d.run` on the device
+(`test-device-copies.ts`). Where the account's cloud access gives the Thread an
+AWS role (`$MAKO_CLOUD_ACCESS/access.json` lists an `aws` target,
+`MACHINE_CLOUD_ACCESS_ENV`), `d.credential({aws})` refuses, naming the role,
+and asks the device nothing: `aws` already works there. A copy made where no
+role is set says so in its `note`, pointing at Settings › Integrations.
+
+Settings › Integrations (`cloud-access.tsx`, one account page on the
+desktop, in a laptop's browser and, laid out for a finger, in a phone's or
+iPad's Settings) keeps the account's cloud connections
+(`contracts/cloud-access.ts`): the account is an OIDC issuer, and a cloud
+(AWS, Google Cloud, Azure, Vault, or any OIDC service) trusts tokens whose
+subject names the account (`account/<a>/*`; Azure's exactly, `account/<a>`).
+A connection is every cloud Thread, Apex and Fin's unless narrowed to some
+projects or Apexes; a Thread uses the narrowest that admits it. The host
+reads, connects, changes, removes and tests them (`mako:cloud-access`,
+`-connect`, `-save`, `-remove`, `-test`), keeping nothing; a browser reaches
+the same routes through the gateway. The guided setup's trust policy,
+commands and CloudFormation template are pure text from the issuer and the
+connection's subjects (`src/lib/cloud-access-setup.ts`,
+`test-cloud-access-setup.ts`); Google's `google.subject` is the token's
+`sub_hash`, as Google caps it at 127 bytes. `scripts/cloud-access-ui-screenshots.mjs`
+draws the page from the mock bridge. An environment that issues no
+cloud logins (`issuer: null`, or a cloud without the route) says only that.
+
+MCP uses top-level await and persistent lexical bindings; first-use documentation
+comes from the worker, with `control.rewriteDocumentation()` after lost context.
+CLI exec still takes an async body with `return`; keep shared handles in `state`.
+MCP reset clears program state without closing owned targets or recordings. The worker's AsyncLocalStorage associates
+calls with their executing cell; a timer from a finished cell cannot borrow a
+new run. Ordinary script errors preserve state; timeout, cancellation and worker
+faults reset it. Programs are trusted local JavaScript, not an OS sandbox.
+
+Actions return small dispatch receipts, never implied task confirmation. Read
+with `handle.observe()` and select structured nodes with `view.get({role,name})`
+or `view.select(...)`. `handle.expect(...)` polls exact structured evidence
+without replaying input. Duplicate observed matches fail; absence requires
+complete coverage. Positive assertions describe the observed match and its
+coverage, not global uniqueness. Truncated text cannot establish exact equality.
+Returning a view emits compact lines once; `.nodes` exposes structured data and
+`.diff(previous)` returns changes without carrying old refs. Images are explicit.
+
+Refs belong to the exact target's latest observation and expire on mutation.
+Coordinates require that target's latest screenshot `view` token. Reobserve
+before the next ref-based action; never carry tokens by label or position.
+Unknown outcomes require observation and are never automatically replayed.
+Native background/foreground routing remains host-owned. Page leases,
+generations and action-scoped focus emulation remain BrowserService-owned.
+Raw driver/page access is explicit through `control.native`, `window.raw` or
+`tab.raw/cdp`; raw calls retire unified refs. Basic help and browser-only
+execution do not require native driver startup. Protocol/native schemas load
+through help only when needed. Long outputs spill whole to artifacts.
+
+A computer action resolves to the driver's data, not the MCP result: every
+model measured lost a turn to `result.structuredContent.apps` before it
+found the data, and a window state returned whole paid for the tree twice
+through the text echo. A refused action throws with the driver's message,
+so `try`/`catch` in a program is the branch. `get_window_state` omits the
+application's menu bar (118 of 180 elements on a real app were the Apple
+menu and its Recent Items; `include_menu_bar` restores them) and
+`tree_markdown`; `list_windows` records carry `kind: document | helper |
+unknown`, because Finder keeps nine untitled 30-pixel strips at layer 0
+and every model asked to list its windows counted them at every size of
+context (F11). `view(target)` reads a window as one line per element
+(~13 tokens a line against ~65 as JSON: 12,006 tokens for a real window's
+state, 838 as lines); `act(action, args)` performs one action and returns
+the lines that appeared and disappeared, re-reading every 250 ms while
+nothing has changed (a WebKit page transition outlasted one settle and
+the empty delta cost a turn), so a click and what it revealed are one
+call and one turn; its receipt also names same-application windows opened
+or closed by the action. `expect` stops a chained program with the current
+view in the error when the screen is not what it assumed. Every read is a
+new driver snapshot and only its newest tokens are valid. `token(line)`
+extracts one without hand-parsing it; never remap an older token by role or
+label because duplicate or reordered controls can silently change its target.
+
+Output is never cut. A returned or logged value at or past
+`INLINE_TEXT_BUDGET` (40 KB, about 10 K tokens; it was 200 KB, and the
+same task then cost 306 K prompt tokens against 18 K), a run's inline text
+past `INLINE_TOTAL_BUDGET`, and every image after the `INLINE_IMAGE_COUNT`th
+are written whole under the task's artifact directory
+(`MAKO_CONTROL_ARTIFACTS` or the temp directory, keyed by `MAKO_TASK_ID`)
+and the result carries a receipt with the path, size, hash and an outline
+of the value's shape; `artifacts.save(name, value)` lets a program keep
+something on purpose. What a program returns crosses the port as JSON: an
+object with an `undefined` member once failed the host's message schema as
+"invalid message" and lost the run, so the worker round-trips every output
+and names a value JSON cannot carry. `test-browser-runtime.ts`,
+`test-browser-tools.ts` and `test-computer-tools.ts` cover the surface,
+the spill, the receipts and the preflight checks inside programs.
+
+The driver is started behind the user's window. `cua-embedded.ts` once
+spawned the executable directly and the driver was the frontmost
+application for a fifth of a second every time a host started it (sampled
+at 60 ms: `Mako` → `cua-driver` → `Mako`), which is the focus theft the
+whole feature was blamed for. The bundle is now launched the way the
+driver's own CLI launches it, `/usr/bin/open -g -n -a CuaDriver.app --args
+serve …`; `open` owns no child, so the daemon's pid is discovered from its
+command line once the socket answers, recorded in
+`runtime/provider-children.json` (`trackProviderPid`) for the next host to
+reap, and signalled by pid on stop. An executable outside a bundle (a
+fixture script) is still spawned directly. `test-local-control-e2e.mjs`
+samples the frontmost pid continuously from before the driver starts and
+fails if the daemon's pid is ever seen.
+
+Keyboard input to a backgrounded Electron or Chromium renderer does not
+land. Measured 2026-09-14 with `scripts/test-local-control-e2e.mjs`
+against an Electron fixture behind the user's window: a pid-posted click
+lands and `set_value` through accessibility writes the field, but
+`hotkey`, `press_key` and `type_text` posted to the pid are dropped with
+`escalation.reason: "delivery_failed"` and the renderer's value does not
+move. The wrapper marks that result `mako_routes.status: "not-delivered"`
+and names the routes that work (`set_value`, `invoke_menu`); a combo the
+driver merely could not read back is `unverifiable`. `invoke_menu`
+activates a menu item by fronting the app for the activation and restoring
+the previous frontmost app itself, so it needs a menu bar (the fixture's
+`MAKO_FIXTURE_POLICY=regular`) and is refused without one. The ladder in
+`BACKGROUND_INPUT_LADDER` and the server instructions say this in order;
+`delivery_mode: "foreground"` is the only keyboard route into a renderer and
+is refused while the window is not frontmost.
+
+Nothing fronts the user's application unless the call says so.
+`invoke_menu`, `bring_to_front` and `delivery_mode: "foreground"` are
+refused before dispatch without `foreground: true`; a call that took the
+screen reports `fronted: {ms, pid}` and `status.frontingEvents` counts
+them, and the driver's own nudges towards the foreground
+(`escalation.target: "foreground"`) are stripped from every result so a
+model is never talked into stealing focus. A background Cmd chord is
+refused before it is posted (an application that is not frontmost does
+not dispatch menu key equivalents; `force: true` posts it anyway), and a
+shift chord the driver could not read back is `unverifiable`, never
+`not-delivered`. The semantic keyboard is `fill(token, text)` (the
+accessibility value write, read back until the line shows the text),
+`submit(token)` (the control's confirm action, else its press) and
+`routes(target)` (the verdict of every input route for a window before a
+round trip is spent on a refusal); `computer.script({language, source})`
+runs AppleScript or JXA and `computer.shell({command})` a command, both
+spilling long output like any result. An Electron or Chromium app gets a
+page route: `launch_app({bundle_id, page_route: true})` starts it in the
+background with a private DevTools port and registers it as browser
+`app:<bundle_id>`, and the `browser` object is available inside every
+computer program, so keyboard, pointer and DOM reads that never touch
+focus reach the one kind of window the pid keyboard cannot.
+
+The driver's agent cursor is quieted per session. It glides an overlay
+along a Dubins path to every new target and awaits the arrival before
+acting, and `set_agent_cursor_enabled(false)` hides the overlay without
+stopping the awaited glide; measured 2026-09-14 on driver 0.28.0 against
+Cocoa and Electron fixtures, every `click` or `set_value` on an element
+other than the last one took 2.5 s and a repeat on the same element 0.1–1.1
+s, `move_cursor` alone 1.5–2.5 s by distance. `glide_duration_ms: 1` (`0`
+is the physics default) ends the glide at once: 20 ms per move, 1.1 s per
+action, the composed `fill` + `act` 2.5 s instead of 4.2–5.1 s. The host
+sets `set_agent_cursor_motion({glide_duration_ms: 1, dwell_after_click_ms:
+0})` and hides the overlay before the first call that names a session and
+again after `start_session`, which resets it; the embedded daemon also starts
+with `--no-overlay`, so no overlay process activation or animation reaches the
+user. The second that remains is the driver's `WindowChangeDetector`, a
+one-second poll for a new window after every action whose private skip argument
+ingress strips from MCP calls; `act` overlaps its first read with it. Driver
+0.28.0/0.28.1 exposes no MCP or CLI duration control. Upstream's Rust
+`Snapshot::detect_with` can take one, but action tools call the fixed
+`detect_async()` path; test an upstreamable public duration without shortening
+focus-steal protection silently before considering a second native AX lane.
+Mako's embedded daemon runs
+with `CUA_DRIVER_RS_TELEMETRY_ENABLED=0`: the driver posts every tool call
+to PostHog by default. `test-computer-tools.ts`
+checks the two cursor calls and their order; the e2e's `fill-and-verify`
+times a `set_value` and a `click` on two elements under 2 s each.
+
+`scripts/benchmark-control-agents.ts` gives hosted models a shell and the task's
+CLI, measuring turns, tokens, wall time, exact fixture outcomes and foreground
+changes. Its internal driver executor only administers fixtures. Fresh provider
+acceptance covers the actual launch environment and command discovery.
+
+`control-session.ts` wraps the native driver (`cua-driver`, an external
+install under `/Applications/CuaDriver.app`) and repairs what the driver gets
+wrong for agents. The driver refuses an output path whose deepest existing
+parent is a symlink (`/tmp` on macOS), so `computer-paths.ts` realpaths that
+ancestor first. A driver session dies with the transport lease that created
+it and cannot be revived from another, so the wrapper mints a per-connection
+id (`mako-<task>-<nonce>`); never reuse a fixed id across reconnects. The wrapper
+remembers which pid and window produced each snapshot so an `element_token`
+alone is enough. Tokens are strictly snapshot-bound: every read invalidates
+the session's older tokens for that window, and they are never remapped by role or
+label; `fill` returns the exact newest `view` for the next action. The wrapper
+defaults `max_elements` to 300 and drops `tree_markdown`
+because Electron trees otherwise exceed a provider's tool-result limit, and
+reads a `screenshot_out_file` capture back for the preview. Rust schemas carry
+`uint32`/`double` formats that every MCP client warns about; `driver-schema.ts`
+rewrites them into ranges before compiling and before republishing.
+`VERIFIED_CUA_DRIVER_VERSION` in `cua-driver-version.ts` is the release whose
+embedded contract was checked end to end; Settings offers the driver's own
+`update --apply`, which stops running daemons, so the host restarts the embedded
+driver afterwards and tasks get a new session on their next call. The driver
+cannot scroll Electron windows in the background and foreground input contends
+with the user, so the desk itself is reached through the browser tools instead.
+
+On a person's Linux desktop (`linuxDesktop()` in `@mako/control-runtime/desktop`:
+a session they logged into, whose `XDG_SESSION_TYPE` is x11 or wayland, with
+its display; or `MAKO_DESKTOP_CONTROL=1` for a session no login manager
+started; never with `MAKO_SCREENLESS=1`) the host starts the same embedded driver
+(`cua-embedded.ts`, with `CUA_DRIVER_RS_ENABLE_WAYLAND=1` on Wayland) and grants
+task sessions as on a Mac. A display alone is no desktop: a CI job under
+`xvfb-run`, a container's Xvfb or a cloud machine's host starts no driver, and
+its computer control stays the standalone runtime's. The exception is a cloud
+machine's desktop. Its machine agent starts Xvfb, JWM and a session bus:
+- at its agents' first computer use, when the session has no driver yet;
+- or as it boots, for a Thread made with `desktop: true` (`CloudPlacement.desktop`).
+
+At first use the session asks the host (`ControlSessions`' `wantNative`). The
+host asks its agent (`desktop-start`, machine-agent protocol 15), which reads
+the Thread's Desktop switch from the gateway. The host then takes `DISPLAY` and
+`MAKO_DESKTOP_CONTROL=1` in place, with no restart, and grants the driver. The
+agent's call waits for that, and its output's first line says a desktop started.
+If the switch is off, if the machine's agent is older, or if the image has no
+desktop, the call is refused with one line saying why (`DESKTOP_OFF` names the
+switch on the Cloud chip).
+
+That host drives the desktop as above, and it stays an absent machine with nobody
+at it (`probeMachine`). Its own Chromium runs headed on that display from its
+next launch, its pages never throttled, so the browser and the apps an agent
+drives are one picture. Its preview shows the whole display through the video
+helper. The host image carries the driver (`runtime/host/Dockerfile`'s `driver`
+stage); a machine whose agents never use the computer runs no display. Without
+the desktop app,
+a window's live video is the video helper's: XComposite on X11, and on Wayland
+the monitor the person shares through the ScreenCast portal and PipeWire, asked
+once and restored from `~/.local/state/mako/portal-monitor.token` (on wlroots,
+whose portal sends nothing until the screen changes, a still screen's first
+frame is the Screenshot portal's). Recordings on a Linux desktop are Mako's own
+too (`NativeRecordings.startHelper`): the same capture into the recording's
+MP4. A window by its X id gets its pointer from the driver's action journal,
+drawn in by the helper's `composite` mode (OpenH264 decodes the recording); a
+shared monitor is recorded with the screen's own pointer in the picture. No
+Linux video goes through FFmpeg, in Mako or in the driver's Linux build. The machine browser is never saved as a
+desktop person's browser. On KDE the driver asks KWin itself, with nothing
+installed: a script per request for windows and exact activation, and KWin's
+own window capture. What KDE and GNOME ask of the person is never taken
+silently (`desktop-grants.ts`): Settings › Computer use offers "Allow window
+capture" (KWin's desktop entry for the driver) and "Install helper" (GNOME's
+Shell extension, running from the next login), each with its removal, through
+`mako:computer-permissions-request` and `-revoke`; a refusal for want of one
+names that action to the agent. `scripts/linux-control/run-desktop.sh`
+proves X11, Sway, GNOME and KDE Plasma 5.27 and 6.7 with no FFmpeg installed;
+its README holds the coverage per compositor and what each needs.
+
+Browser actions publish input-mode JSON Schemas (defaults optional, every
+field described, `$defs` kept) through `help`. Input is real:
+click moves, presses with a buttons mask and releases on its own budget; type
+checks editability and can clear and submit; press covers the keys insertText
+cannot. An attached Electron/Chromium route names one verified application
+generation as `app:<bundle>:<pid>:<nonce>`; a live id is never replaced,
+`detach` closes only that connection, and route cleanup never terminates the
+application. Observations carry element states, viewport scroll context, paging
+(`offset`/`nextOffset`) and short per-observation refs. The navigation waiter
+marks its event boundary before dispatching `Page.navigate`: the reply and the
+new document's lifecycle events can share one frame. Wheel scrolls settle on the
+compositor, so the scroll position is read after it stops moving. A malformed
+frame is dropped, never allowed to close the shared socket. An open JavaScript
+dialog blocks every action on its tab except `dialog`, `events`, `release` and
+`close`; a per-tab `auto` policy answers dialogs as they open and records the
+answer as a `mako.dialogAutoHandled` event through the connection's cursor
+sequence. Downloads use `Page.setDownloadBehavior` so they work over the
+extension transport, which has no `Browser` domain; the desk browser maps
+`Page.printToPDF` onto Electron's own printer because its debugger lacks it.
+Cookie listings omit values unless `includeValues` is set. `wait` polls inside
+the page in slices shorter than the request timeout, and `networkIdle` counts
+requests from `Network` events, so only network events the tab really emits
+belong in a fixture that tests it.
+An unchanged semantic observation refreshes its refs to the newest backend
+node ids. If the exact target disappears after an action dispatch, the outcome
+is `target-closed`/`unknown`; no other tab is selected and nothing is retried.
+
+External browsers are capability-discovered Chromium profiles, not a product
+allowlist: `browser-extension-setup.ts` recognizes bounded user-data roots from
+their standard `Local State` browser/profile records, so branded forks use the
+same extension transport. `open` defaults to a background, task-lifetime target;
+`disposition: "window"` creates a separate window and
+`lifetime: "persistent"` is the explicit opt-out. A released temporary target
+keeps its owner, takeover transfers that owner, and task-session cleanup closes
+owned tabs and windows without disconnecting the shared browser.
+`context: "isolated"` uses `Target.createBrowserContext` only on direct CDP,
+is always task-lifetime, and is disposed as one unit; extension transports
+refuse it because their debugger API has no browser-context capability.
+
+The browser with id `mako` (`desk-browser.ts`) is Mako itself: hidden 1600×1000
+windows of the desk exposed as page targets over a private loopback bridge,
+capped at four, reaped after thirty idle minutes, never counted as a client that
+keeps a profile host alive, and navigating only to the exact desk document
+(`desk-browser-policy.ts`). It exists so an agent can inspect or capture Mako
+without touching the window the user is in. Scripts run there inside the
+trusted renderer with its host bridge; it is a convenience for the user's own
+agents, not an isolation boundary, which is why the URL policy is exact.
+A web launcher publishes its exact Vite URL through
+`dev-renderer-registration.ts`; the matching host publishes its private
+endpoint through `desk-browser-registration.ts`, and another host discovers it as a distinct
+`mako-dev-<checkout>` desk carrying the exact origin and source root. Its
+hidden windows still belong to the development host—an installed host never
+loads Vite under its own preload. The host has no Electron of its own: the
+desktop attached over `/desktop` makes them, or, with none attached, the agent
+views app the host starts (`agent-views.ts`), a hidden Electron client with no
+Dock icon that leaves with its host. Renderer registrations are launcher-owned and
+survive a host runtime-directory replacement; concurrent launchers fall back
+to the newest one still alive. `test-desk-browser.ts` covers local and cross-host
+bridges with in-memory pages, `test:desk-browser-electron` drives a real
+hidden window relayed over `/desktop`, and `test-fixture-desk.mjs` covers the
+agent views app end to end.
+
+A person points Mako at an element in a web page with the element picker
+(`mako:element-pick-*`, `packages/host/src/control/element-picks.ts`). Mako
+shows no web pages, so the pick runs in a tab the control runtime reaches:
+`BrowserService.borrow` rides an agent's binding when one holds the tab (the
+extension allows one debugger per tab; the agent's refs and view token are
+untouched and only its input is refused until the pick ends) or claims the
+tab and releases it after. `startElementPick` fronts the tab (the person
+asked), draws the overlay from `@mako/control/browser`'s page functions in an
+isolated world, reads React's component and owner stack through a main-world
+probe that answers on two per-pick events, resolves the source through the
+page's own source map within two seconds, and crops through the screenshot
+path that never clips a live screencast. The overlay removes itself 45 s
+after its host stops polling. `scripts/test-element-pick.ts` drives a React 19
+page on Vite's dev server in headless Chromium.
+
+An Appshot (a window's picture and its outline, attached from the + menu or
+the Appshot shortcut) is a Mako control read, not a system of its own. The
+outline is `@mako/control/computer/outline`, a sibling of the view
+projection over the same element schema, role names and menu-bar rule; the
+capture is `captureAppshot` in `@mako/control-runtime` (`native-appshot.ts`):
+picture and tree read side by side, no window list for a known target.
+`packages/host/src/control/appshots.ts` only adds the desktop's thumbnails
+and icons to a lease on the driver broker; agents take the same capture with
+`window.appshot()` and `mako-control appshot`. A new driver daemon's first
+window picture costs about 3.6 s, so the broker warms each daemon once
+(`warmAppshots`, a 16-pixel picture of Mako's own window, skipped without
+Screen Recording) as it connects, and again when the chooser opens or the
+shortcut is turned on if that was skipped. `packages/control/test/outline.mjs`
+covers the projection and `scripts/test-appshot-live.mjs` a real capture, the
+SDK and the CLI.
+
+One process talks to the driver daemon: the host's `DriverBroker`
+(`packages/control-runtime/src/driver-broker.ts`). It speaks the daemon's
+own line protocol (`driver-daemon.ts`); no `cua-driver mcp` proxy runs. Each
+consumer holds a lease, a transport identity at the daemon, so its sessions,
+cursor, recordings and screenshot frames are its own and end with it: the
+person's Appshots in process, and each task's session from its worker over
+the broker's private socket with the grant `ControlSessions` gives it
+(`connectBrokeredDriver`); a worker never sees the daemon's socket. Calls
+go on connections of their own: one proxy read one call at a time, and a
+quick read waited 3.1 s behind a 3 s `verify_state` on the same connection.
+A task's calls stay in order; the Appshots lease lets its reads overlap.
+Element snapshots are each lease's own: Mako's driver (+25,
+`vendor/cua-driver/0003-transport-scoped-snapshots.patch`) keys them by
+retained transport and says so in `metadata.snapshot_scope`, so an Appshot's
+or another task's tree read never retires a task's tokens, and a lease's
+snapshots go when it closes. Caps (8 per app and 32 per lease, 262,144
+elements across leases) bound the daemon's memory; an evicted snapshot's
+tokens are refused as stale, never resolved. The broker reads the daemon's metadata once per
+daemon: a `contract_version` other than 0.8.x is refused before any call, and
+a daemon without `snapshot_scope` (one snapshot per window for everyone) gets
+the old guard, where the broker tells the task whose read replaced its
+snapshot (`onSuperseded`) and its refs are refused before dispatch. The
+readout says which. A daemon that dies is reconnected once for everyone and
+warmed once.
+`npm run control:driver` prints the broker's readout from a running host
+(`mako:computer-driver-connections`): the daemon, each lease, calls in
+flight, the last calls' timings and the processes on the driver's side,
+never their contents. `packages/control-runtime/test/driver-broker.mjs`
+covers it against a fake daemon, `scripts/benchmark-control-driver.mjs`
+measures the topology, and the audits are
+`docs/audits/2026-10-12/control-driver-broker.md` and
+`docs/audits/2026-10-12/driver-snapshots/README.md`.

@@ -22,5 +22,5 @@ export function deskPreviewFile(url: string): string | null {
   return `mako-file://${path}${target.search}`
 }
 
-/** Pages the agent made, CORS-enabled (AGENTS.md, "Two file readers"). */
+/** Pages the agent made, CORS-enabled (docs/architecture.md, "Two file readers"). */
 export const PAGE_SCHEME = "mako-page"

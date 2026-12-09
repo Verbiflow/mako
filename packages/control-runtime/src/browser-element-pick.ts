@@ -180,9 +180,8 @@ export async function startElementPick(tab: BorrowedTab, settings: ElementPickSe
   }
 
   try {
-    // The person asked for this tab, so it comes forward (AGENTS.md, "Browser
-    // and computer control": nothing fronts the user's application unless the
-    // call says so; this one is the person's own request).
+    // The person asked for this tab, so it comes forward (docs/browser-and-computer-control.md: nothing fronts
+    // the user's application unless the call says so; this one is the person's own request).
     await call("Page.bringToFront", {})
     const tree = frameTreeSchema.parse(await call("Page.getFrameTree", {}))
     contextId = worldSchema.parse(

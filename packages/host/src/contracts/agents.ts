@@ -15,7 +15,7 @@ import { CommittedFinSourceSchema, type CommittedFinSource } from "./fin-source.
 export { CHILDREN_BINDING, WAITING_ON_LIMIT, WaitingOnSchema, type WaitingOn }
 
 /**
- * The words for the tree (AGENTS.md, Glossary): a Thread another started or took is a Fin, a Thread and its Fins
+ * The words for the tree (docs/providers.md, Glossary): a Thread another started or took is a Fin, a Thread and its Fins
  * together a Shiver, as sharks are. An Apex is only one the person made to own an area (`ApexProfile`); any Thread
  * leads its Fins, which agents' words call their lead (`LEAD_WORD`), never a person-facing noun. Identifiers say
  * `apex` and `shiver`; the edge's data keeps the `lead` every build reads (`ChildRole`, a question's `on`), and the

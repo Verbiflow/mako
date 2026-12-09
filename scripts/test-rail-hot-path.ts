@@ -12,7 +12,7 @@ import { applyLiveBatch, hydrateLiveSummaries, listLive } from "../src/state/liv
 import { threadLiveKey } from "../src/state/thread-status"
 
 /**
- * The hot path's promise for the rail (AGENTS.md, "The hot path"): a streamed batch of a conversation the window
+ * The hot path's promise for the rail (docs/hot-path.md): a streamed batch of a conversation the window
  * hasn't opened wakes no rail reader and builds nothing again, a batch that moves a fact a row shows reads that one
  * conversation again, and a list of conversations (boot, a reconnect) is one change to the store however long it is.
  */

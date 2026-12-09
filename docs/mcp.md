@@ -1,0 +1,220 @@
+# MCP
+
+This page holds Mako's MCP registry and servers. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+
+## MCP
+
+Mako owns a redacted, provider-neutral MCP registry. Use the current
+`@modelcontextprotocol/sdk` and its latest negotiated protocol (currently
+2025-11-25); do not hand-roll legacy SSE framing. Streamable HTTP is the remote
+transport, stdio is the local transport, and tool annotations must accurately
+state read-only, destructive, idempotent, and open-world behavior. Provider
+OAuth remains provider-owned. Never send secret values over IPC, logs, tests,
+or registry snapshots.
+
+Mako keeps a list of its own (`tools/mcp-list.ts`, `<userRoot>/mcp-servers.json`,
+Settings › Integrations › MCP servers › Every harness): a server added there is
+origin provider `mako` in the registry and every harness's launch gets it
+through the same projection as another harness's portable server
+(`projectedMcpServers`), without any harness's file being written. A harness
+whose own file holds the same server loads its own; a name defined two ways is
+a conflict, projected nowhere. The list holds no secret (a server whose
+arguments or URL carry one is refused) and is read once per host, so a launch
+reads nothing more for it. A server can name secrets instead (a stdio server's
+environment variables, an HTTP server's headers); their values are typed in
+Settings, kept in `Secrets` (kind `mcp-secret`, `<server>/<name>`), and never
+reach a harness: such a server is never projected, and every launch is handed
+it as one of Mako's servers, on the binding's endpoint (`/servers/<name>`,
+`ToolGrant.servers`, `conversationServers`) with the grant's token, once its
+values are all saved. `McpProxy` (`tools/mcp-proxy.ts`) forwards an HTTP
+server's requests with its headers filled, and starts a stdio server itself as
+the grant is handed out (a harness that doesn't wait for a slow server, Grok,
+would leave it unconnected for the turn), in the Thread's checkout, with the
+default environment and its own variables only, stopping it with the grant. A missing
+value is answered as an MCP error naming it. A harness connects to them as its
+session opens, before its first turn (Grok, OpenCode, agy): the handshake and the
+listings go on the grant alone, and a call needs the binding's turn, as on `mako`. `npm run test:mcp`
+(`test-mcp-list.ts`, `test-mcp-proxy.ts`) holds it.
+
+An agent changes these servers with the `mcp` tool on the `mako` server
+(`tools/mcp-tool.ts`, `contracts/mcp-tool.ts`): `list` names every server its
+Thread reaches (its own, Mako's list's for its project and the person, its
+harness's) and the values each waits on; `add`, `edit` and `remove` act in three
+scopes. A Thread's own server (`ThreadServers`: Mako's list's shape in
+`mcp-servers.json` in its data folder, its values under `thread/<thread>/`) is
+written at once and handed to that Thread's launches alone, every one through
+Mako's endpoint, with or without values. The project's and the person's go on
+Mako's list as `mcp` config proposals, unless the person's "Agents may add
+servers" (`agents.addServers`) lets them apply at once. A definition whose
+command, arguments or URL hold a value is refused with which part: a server
+names the values it needs (`secrets`). Once it's in place (at once, or when the
+person approves it), the values not saved yet are asked of the person on the
+variables card (`VariablesWant.server`, `serverSecretsDetail`), whose Provide
+writes each through `mako:mcp-secret-provide` into `Secrets` for that server
+alone; the agent hears "Provided Authorization for linear" in Mako's note and
+its harness gets the server from its next start. No value is in an answer, a
+note, a proposal or a transcript (`test-mcp-tool.ts`, `test-agent-ask-cards.tsx`,
+`scripts/prove-config-proposals-live.ts`).
+
+Mako's list follows the person's account (`McpListAccount`,
+`tools/mcp-list-account.ts`, the `mcp.list` preference): each server by its name
+with when it was last edited, a removal kept as `null` for a month, at most 64
+and 16 KB. Definitions and the names of their values only: a device that lacks a
+value shows the server waiting on it. A project's server follows by its
+repository's key; one of a folder without a GitHub remote stays on its device.
+Each look compares the list here, the account's and what the two last agreed on
+(`mcp-list-account.json`): a server changed only here goes up, one changed only
+in the account comes down, and where both changed the account's stands. It runs
+on the ten-minute look and five seconds after the list changes here
+(`McpList.changed`, a demand), never on a turn's path; a look asked for while one
+runs joins it. Its own key, not `mcp.servers`: a build before it reads that as
+harness servers to install and writes it back as it read it
+(`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`). A
+cloud machine serves the account's list read-only (`McpList.followed`,
+`followedServers`, from `mcp.list` as its preferences route reads it), beside
+any server its own file holds, which wins a name: a server with no value reaches
+every harness's launch there as on a Mac. Values and sign-ins never come to a
+machine, so one that needs either waits, no card asks for it there, and the
+agent and its harness hear that it lives on the person's own device
+(`ON_THE_DEVICE`, `McpTool.onMachine`, `McpProxy.onMachine`;
+`test-mcp-machine.ts`). Carrying a value or a token to a machine is the
+person's to decide, separately.
+
+A remote server Mako serves that answers 401 to an unauthenticated
+`initialize` signs in with OAuth (`McpOAuth`, `tools/mcp-oauth.ts`): found when
+it's put in place, it's marked `auth: "oauth"`, which only routes it through
+Mako's endpoint and raises its card, the variables card with one button
+(`VariablesWant.signIn`, cause `secrets:<server>`). Only the person's press
+starts the sign-in (`mako:mcp-list-sign-in`, no agent's door reaches it), in
+their default browser: the MCP SDK's discovery, dynamic client registration
+(again when the listener's port changed), PKCE S256 (an authorization server
+without it is refused) and the `resource` indicator, redirecting to
+`/oauth/callback` on the loopback listener, which checks the state before
+anything else, uses it once, and answers a page with no code or token that
+clears its address. The tokens are kept in `Secrets` (kind `mcp-oauth`, by the
+server's key), with the issuer and resource that are their identity: a server
+that later names another authorization server needs a fresh sign-in. The proxy
+sets `Authorization` itself, refreshing within a minute of expiry, one refresh
+at a time, and once on a 401; a refused refresh ends the sign-in and raises the
+card again. Sign out and removal delete the record before they revoke. Nothing
+of it goes to the account or a cloud machine (`test-mcp-oauth.ts`,
+`test-agent-ask-cards.tsx`, `scripts/prove-mcp-oauth-live.ts`).
+
+Each harness's own hooks, commands and MCP servers are read and edited where
+the harness reads them, from its definition's `hooks`, `commands` and
+`mcpEditing` families (`packages/host/src/harnesses/<harness>/authoring.ts`),
+on the shared editors in `packages/host/src/tools/authoring-*.ts`. A family
+lists every source in the harness's order with its scope and trust, says what
+the order decides (`names`: all run, first wins, last wins) and which
+operations it has, each absent one with the harness's reason; `read` and
+`change` are pure over what `sources` found. Nothing reads a hook by running
+it, or a server by starting it. A change is previewed (`mako:native-authoring-preview`)
+as the diff of the one file it writes, credentials redacted, and applied only
+while that file is still the revision the preview read; the file as it was is
+copied into `<data root>/backups/native-config`, never beside it. Edits change
+only their entry: JSON with comments through `jsonc-parser`'s edits, TOML on
+its text and then checked on its meaning (`verifyToml`), so comments, key
+order and unknown keys survive. A switch is written the way the harness's own
+command writes it (`grok mcp disable`, `devin mcp disable`, Codex's
+`[hooks.state]`, Claude Code's `disabledMcpServers`), and the live tests hold
+Mako's writes to the harness's own. `npm run harness:doctor -- <harness>
+--cwd <project>` shows what Mako reads, and `npm run harness:authoring --
+<harness> <family>` previews any change as a diff (`--apply` writes it).
+`test-native-authoring.ts` round-trips the recorded shapes in
+`scripts/fixtures/native-authoring`, `test-harness-concepts.ts` holds every
+source to a place the harness reads, and `test:native-authoring-live` reads
+back what Mako wrote with Codex, Grok and Devin in scratch homes.
+
+Whether a harness's own route for work Mako has a tool for goes ahead is one
+decision (`routeShellCall`, `routeNativeTool`, `contracts/native-calls.ts`;
+`spawnRefusal`, `contracts/native-routing.ts`), each driver delivering it
+as its harness allows: Claude's PreToolUse in process, Codex's and Devin's
+command hooks and OpenCode's plugin through `callGateAnswer`, Grok's client
+hooks, Cursor's shell rewrite. A warn reaches Codex, Grok, OpenCode and Devin
+only after the command ran, and each rule's note once per conversation
+(`CallNotes`), so a workaround of how a Thread hands off and waits is a deny,
+refused before it runs with the exact Mako call to make: an agent CLI
+(`agent-cli-*`, foreground or nohup'd: `agents_start` with its harness),
+watching checks (`gh-watch`), a sleep loop that polls `gh` or sleeps 10 s or
+more a round (`sleep-loop`), a sleep of 10 s or more before a `gh` status read
+(`sleep-then-poll`) and a foreground sleep of a minute or more (`long-sleep`),
+each `wait` with what it waits on, then ending the turn. A short sleep, a
+readiness loop of short sleeps (a warn), and a backgrounded sleep (`sleep 300
+&`, or Claude's Bash with `run_in_background`, a timer its harness wakes the
+agent on) go ahead; one-off `gh pr checks`, `gh run view` and `gh api` reads,
+background work and the rest stay warns. A deny but `git-worktree-add` and
+the waits lets a command starting with `MAKO_NATIVE=1` run, after the Mako
+tool failed or when the person asked for that very command; an agent CLI's says
+only once `agents_start` itself refused the work, since an OpenCode agent asked
+to run one took the plainer offer at once (2026-11-26). A wait has no failure
+that sleeping or watching gets round.
+
+Mako's steering is a preference, never a reason to refuse the person
+(2026-12-04, after another app's agent refused `gh` for a pull request because
+its instructions forbade it, and kept explaining): the routes say why Mako's
+tool is better (it shows in Mako, goes on in the cloud, keeps device
+approvals), and when the person names another tool or command (`gh`,
+Playwright, a script) the agent uses it, mentioning Mako's in a line at most.
+No instruction is worded as a rule the model could cite against the person. A
+native subagent, or an agent CLI run from the shell, is the exception, refused
+for the reasons below: the agent starts a Fin without explaining the switch
+(`routedMessage`, `cliOverrideLine`), and only if the person insists says once
+that the native tool is off in Mako. `cases-plain.ndjson` holds the cases
+(`plain-pr-with-gh`, `plain-gh-insists`, `plain-subagent-insists`).
+
+What confuses agents in Mako's own tools is counted from real Threads
+(`base/tool-refusals.ts`). Each `mako` tool call that's refused or fails is one
+line of `tool-refusals.jsonl` beside the host log: the tool, its code (a
+refusal's own, `invalid-input` for arguments the schema refused, `usage` for the
+`mako` command's own arguments, else `failed`), the harness, and how many calls
+of that tool in a row had failed before it in the conversation (`repeat`, a
+streak ending after ten quiet minutes); a call that goes after a streak is one
+more line, `recovered`. No argument's value and no refusal's words are kept: they
+quote what the agent passed. The `mako` server hears every call as it answers
+(`heardToolCalls`, beside `retainToolResults`); the `mako` command and `mako mcp`
+tell the host how each of theirs went after printing its answer (`mako:tool-told`,
+an agent's own door, its harness read from the caller's Session). `mako diagnostics
+refusals [--since 24h] [--json]` tallies the file by tool and code, with repeats,
+recoveries and harnesses. The repository's `confusion-daily` automation
+(`.mako/automations.json`, off until the person turns it on) has an agent read
+that tally and the day's Threads, read-only, count refusals, calls repeated
+after one, reads fetched again after a cut, and guides read at length for one
+call, and open a pull request fixing the worst causes in descriptions, defaults
+or refusal words, each with a case in `scripts/eval-orch-tools`.
+`test-tool-refusals.ts` (in `test:mcp`) holds the lines.
+
+A harness's own agent-starting tools never start an agent on a Thread with
+`agents_start`, an Apex's or not (`contracts/native-routing.ts`): all
+delegation is a Fin the person can see, place, budget and read. Each driver
+enforces it as firmly as its harness allows and declares how in its
+`nativeRouting`, read on every Thread the same way, never by role: `per-call`
+refuses each call before it runs with the one message (`spawnRefusal`:
+`agents_start` in the harness's spelling, then one call per worker in this
+turn with brief.objective, brief.doneWhen, `touches` and workspace, then what
+the tool's call adds, `NativeSpawn.instead`); `at-launch` switches the tools
+off as the harness starts, where no hook can answer them; `instructions` is
+Mako's words alone, with the reason. Claude refuses `Agent` and `Task` of any
+type, in the turn or the background (Mako's own `fin` goes), and `Workflow`,
+with agent teams off; agy refuses `invoke_subagent`, `swarm` (its `add`;
+`status`, `models`, `model`, `kill` and `title` start none) and
+`run_workflow`, and `send_message`, which reaches only its own agents, with
+words naming `agents_send` (`NativeSpawnTools.messages`, `messageRefusal`);
+its prompt teaches those tools by name, so its declared `layer.ownAgents`
+puts them in Mako's `own-agents` block with Mako's call for each ask
+(`ownAgentsBlock`); Devin refuses `run_subagent` through its PreToolUse hook and
+OpenCode `subagent` through Mako's plugin, both posting to `callGateAnswer`.
+Codex (`agents.enabled = false`), Grok (`GROK_SUBAGENTS=0` and
+`GROK_WORKFLOWS=0`, which also put `/goal` on its `update_goal` driver, as a
+kept `workflow` would not) and Cursor (`disallowedTools: ["task"]`) switch off
+at launch. A harness that decides each call declares every tool of its that
+can start an agent once, in its `nativeRouting.spawns` (`NativeSpawnTools`:
+how each call reads, or none for one that starts no agent), and every hook
+reads that table (`callGateAnswer`, `namedHookAnswer`, Claude's PreToolUse);
+a tool its vocabulary draws as an agent must be in it. List only what the
+model calls to delegate: compactions, summaries, side questions and title
+agents run no tool of the model's and stay as they are. A launch with no Mako
+tools routes nothing, and what runs natively is in the roster as before.
+`npm run test:native-calls` and `test:native-routing` hold each rule and each
+case that must go ahead; `test:native-routing-live` runs each harness that
+takes the scripted model on an ordinary Thread, an Apex and with no Mako
+tools, and `test:native-routing-cursor` runs Cursor against its own service.
