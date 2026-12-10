@@ -1100,7 +1100,12 @@ of the loop, where Node reads an exit: a loop held while the process exited (a
 Mac waking from sleep runs every due timer at once) once read as a process still
 running, and its Thread refused every message until the host restarted
 (2026-12-09, 12-10; `endProviderProcess`, `test-provider-process.ts`,
-`test-close-again.ts`, `test-execution-admission.ts`).
+`test-close-again.ts`, `test-execution-admission.ts`). Codex's close resolves
+once its app-server is gone even when Codex never confirmed the turn's
+interrupt within the shutdown grace, or exited mid-close, and rejects only when
+the process outlives SIGKILL, keeping the session for the next close
+(`test-codex-shutdown.ts`, over `fixtures/fake-codex-app-server.mjs`, a fake
+app-server whose interrupt, SIGTERM and stdin handling each test chooses).
 While a provider rests warm, a job has its harness's held credential reads
 checked every 2.5 s (`keepAccountsFresh`, `CredentialRevisions.refresh`): on
 Claude, the Keychain item's last-written stamp, read from its attributes by
