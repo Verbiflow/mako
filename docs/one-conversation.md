@@ -1,7 +1,13 @@
 # A Thread is one conversation
 
-Status: the store's split is built and tested, and off (`ThreadStoreOptions.oneConversation`). The windows still draw
-Sessions as tabs. This page is the design for the whole change and says what landed first.
+Status: on. Every host opens its store with `ThreadStoreOptions.oneConversation`, so the first open after the update
+splits each plain Thread that holds several Sessions, keeping a copy of the store first. Apexes keep their
+conversations (below, "Who owns Fins"). This page is the design for the whole change and says what landed and what's
+left.
+
+The ownership rule came from a second incident, on 2026-12-09: in one of the person's Threads, a fork and a `+`
+tab shared one worktree, and the Fins one of them started showed, and woke, in the other. Every Fin hung off the
+Thread, and `frontOf` woke whichever Session the person last wrote in.
 
 The person accepted the proposal on 2026-11-03 (`capy-ux.md`, decisions 1, 2, 5 and 6): "To the user this is a much
 more understandable thing." It answers the incident of 2026-11-01, when "Please continue" went to a Cursor fork idle
@@ -23,6 +29,37 @@ A Thread is one conversation with one agent at a time, in one place.
 - **The workbench's tabs hold what's open across Threads**: Threads, Fins and files, each Thread tab wearing its live
   mark. No Session tabs.
 - **The place is a chip in the Thread header**: the branch and worktree, its changes, its pull request.
+
+## Who owns Fins
+
+Decided on 2026-12-09.
+
+- **A plain Thread is one conversation, and it owns the Fins it started.** Asking it for its running Fins returns only
+  its own, and that holds for display, wakes, digests, waits and every `agents_*` call.
+- **An Apex is one identity, not one conversation.** It owns its whole Fin tree, and any conversation of the Apex sees
+  all of it: the person is talking to one agent who manages the work.
+  - At most one conversation of an Apex is live: its newest (`liveSession`, by the Session's creation). Starting a
+    new conversation in an Apex (`+`, a fresh context) hands the tree to it (`handTree` rewrites each edge's
+    `parentSession`). Earlier ones are read-only history and are never woken; wakes and reports go to the live one.
+  - So `+` in an Apex is a new conversation of the same Apex, and `+` on a plain Thread is a new Thread in the same
+    place.
+- **A fork** of a plain Thread or an Apex is a new plain Thread with no Fins. The original keeps them; the fork's
+  header says "Forked from …" (`threadOrigin`) and opens the original, where its Fins live. A fork never inherits
+  leadership.
+- **Plain Thread → Apex:** its Fins become the Apex's tree as they are; nothing moves. The tree survives later
+  conversations of the Apex.
+- **Apex → plain Thread** (`dropApex`): the tree stays with the live conversation, which keeps the Thread. Each earlier
+  conversation becomes a Thread of its own beside it, recorded as a split (`splitApex`), with no Fins.
+- **Filing a Thread under an Apex:** it becomes a Fin, a lead Fin when it leads Fins of its own, and its Fins come along
+  as its children, the Apex's grandchildren.
+- **The split of an older store:** a plain Thread splits by each edge's `parentSession`; an Apex isn't split, its
+  newest conversation becomes the live one and takes its tree. A Fin whose starting Session isn't one of its Thread's
+  stays with the Thread that kept its id; the split's stamp and its log line list them (`unplaced`).
+- **A Fin at work during the split** keeps running; its next report goes to its new owner, once.
+- **A lead Fin** follows the plain-Thread rule for its own subtree.
+
+`test:fin-ownership` (the store), `test:orch-front-door` (wakes, listing and sends on the agents' engine, and a Fin at
+work through the split) and `test:apexes` (filing) hold each case.
 
 ## What the person's store holds today
 
@@ -215,6 +252,13 @@ type OpenTab =
 - **What it replaces.** `session-tabs.tsx`, `threadSessionTabs`, the Draft tab and `lastViewed`. A Thread is opened, not
   one of its Sessions, so the incident can't happen: the tab you type into is the conversation the rail row is.
 
+## An Apex keeps its conversations
+
+A plain Thread is one conversation and owns the Fins it started. An Apex is one identity: `+` on it starts a new
+conversation of the same Apex, and that one leads its Fins from then on (`ThreadGroup.live`, the newest). Every
+conversation of an Apex sees its whole Fin tree, but only the live one is written to: an earlier one is history, never
+woken. So an Apex is the one Thread that still has several Session tabs, and the rail's fold stays for it.
+
 ## What landed first, and what's left
 
 Landed with this page:
@@ -227,19 +271,65 @@ Landed with this page:
 - `scripts/test-thread-split-migration.ts` (`npm run test:thread-split`, in `test:thread-store` and CI's orchestration
   job). `MAKO_SPLIT_REAL_COPY=<a copy>` adds a real store's copy to it.
 
-`oneConversation` is read from `MAKO_ONE_CONVERSATION=1` and only on an isolated host, so no host on the person's
-own data can split until the windows are ready.
+`oneConversation` is on for every host; `MAKO_ONE_CONVERSATION=0` turns it off for the way back.
 
-Left, in this order, each its own pull request behind the same switch, turned on by the last:
+Landed on 2026-12-09, with the ownership rule above:
 
-1. **The host's last pieces.** A `threadSplits` method for windows; passing the place's owner on when it moves away
-   (above); `forksOf` naming a harness's own forks for the crumb; `live-forks.ts` dropping `thread: "new"`.
-2. **The windows read one conversation per Thread.** `rowThread` stops consulting groups; the rail stops folding
-   (`foldThreads`, `FoldGlyph`, `MarkStack`, `SessionCount` go; `thread-row.tsx` and `active-threads.tsx` only lose
-   their fold branches); the notifications drop `threadSiblings`. `test-rail-calm.ts` and `test:workspace-ui` cover it.
-3. **New Thread here.** `+` and Cmd+T start a draft in the place; forks open their own tab; Option-click goes;
-   `carryDrafts` runs once over `mako.thread-session-drafts.v1` with the host's splits.
+- The split leaves Apexes whole and hands each one's tree to its newest conversation; `createSession` on an Apex adds
+  a conversation that takes the tree; `dropApex` splits an Apex of several conversations by `splitApex`; a move's
+  fork takes the Fins its parent started.
+- `Agents.frontOf` wakes a plain Thread's Fin's starting Session and an Apex's live one, never the Session the person
+  last wrote in.
+- `mako:thread-origin` (`contracts/thread-origins.ts`) says where a Thread came from, for its header; an Apex's group
+  names its live conversation (`ThreadGroup.live`).
+- Filing a Thread that leads Fins under an Apex makes it a lead Fin.
+- `scripts/prove-one-conversation-migration.ts` runs the migration on a copy of a real store in a scratch home and
+  reports Threads, Sessions and Fin edges before and after. On a copy of the person's store on 2026-12-09: 5,539
+  Threads became 5,679; 5,679 Sessions and 384 Fin edges were unchanged in number; the 117 Threads of more than one
+  Session became 0, the split making 140 Threads and moving 109 Fin edges; no Fin was unplaced; a second open changed
+  nothing.
+- `scripts/prove-fin-ownership.ts` replays the incident on a real host of the build in a scratch home, each Fin started
+  by an agent's own `agents_start` (a real OpenCode on the scripted model). With `MAKO_ONE_CONVERSATION=0` a Thread, its
+  fork and a `+` tab share one Thread and every tab lists all three Fins; restarted with the split, each is a Thread of
+  its own in the same worktree listing only the Fins it started, and a second open changes nothing. It also proves a
+  fork after the split, a Thread with a Fin made an Apex then given `+`, and an older store's Apex of two
+  conversations, which stays whole with its newest conversation leading. `--hold` pauses between phases so a desk on
+  the same scratch home can show each state, the split included while the desk stays open.
+
+Landed next, in the windows (step 3 below, and the Apex rule):
+
+- **`+` and Cmd+T** (`newSessionInThread`, `startInThread` in `src/state/thread-sessions.ts`). On a plain Thread they
+  read "New Thread here" and start a draft beside it; its first send asks `threadCreateSession` and starts in the
+  Thread the host returns, which opens with a row of its own while the source stays as it was. The draft keeps that
+  Thread (`SessionDraft.placed`), so a retry after a failed start lands in the same one. On an Apex they read "New
+  conversation"; the new conversation leads the Apex.
+- **An Apex's earlier conversations** (`apexHistory`): their tabs say they're history, and the composer gives way to one
+  line, "An earlier conversation of this Apex. Its Fins went on with the newest.", with Open the newest
+  (`src/components/stage/apex-history.tsx`).
+- **Forks** pass no Option-click choice any more: every fork control makes a Thread of its own in the parent's place
+  (the host decides), and it opens.
+- **The crumb** over a Thread that came from another: "Forked from …", "Split from …" or "Opened beside …", which
+  opens the source, where its Fins stay (`src/components/stage/thread-origin.tsx`, `src/state/thread-origins.ts`).
+- **The web client and phone**: `addSession` returns the Thread the host placed it in and the sheet opens it; its words
+  are "New Thread here" (an Apex's, "New conversation"); "Fork from here" on a reply opens the fork's own Thread once
+  it's listed; the same crumb sits under the Thread's bar (`src/web-client/thread-origin.tsx`).
+- **The mock desk** (`?mock`) answers `threadOrigin`, makes a new Thread from `threadCreateSession` unless the Thread is
+  an Apex (`?mock&app=apex` shows one), and gives each fork its own Thread.
+
+Not in this step: the rail still folds (only an Apex has several Sessions once split, so it folds nothing else), the
+workbench's cross-Thread tab strip (step 4) and the place chip (step 5). `carryDrafts` over
+`mako.thread-session-drafts.v1` waits on the host's `threadSplits` method (step 1).
+
+Left, each its own pull request:
+
+1. **The host's last pieces.** A `threadSplits` method for windows, so `carryDrafts` can run once over
+   `mako.thread-session-drafts.v1`; passing the place's owner on when it moves away (above); `forksOf` naming a
+   harness's own forks for the crumb; `live-forks.ts` dropping `thread: "new"`.
+2. **The notifications drop `threadSiblings`.** The rail's fold stays: an Apex keeps its conversations, so it is the
+   one row that folds.
+3. **The phone and split panes read an Apex's earlier conversations as history**, as the desk's main composer does.
 4. **The workbench's tabs** as above, replacing `session-tabs.tsx`, with the live mark from the rail's.
 5. **The place chip** in the header, reading `placeOf`'s worktree.
-6. **Turn it on.** `oneConversation` defaults on for every host (the isolation check goes); the Product surface
-   (`docs/product-surface.md`) is rewritten to match; `ThreadGroup` and `threadGroups` retire once no window reads them.
+6. **`ThreadGroup` and `threadGroups`** narrow to Apexes once no window reads them for anything else.
+7. **`scripts/test-packaged-thread-sessions.mjs`**, the installed-app evidence run by hand, still expects `+` and a fork
+   to join their Thread as tabs; it reads them as Threads beside it once rewritten.

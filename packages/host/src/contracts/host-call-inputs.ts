@@ -5158,6 +5158,7 @@ const inputs = {
       z.object({ device: z.string(), name: z.string().optional() }),
     ]),
   "mako:thread-open": () => z.tuple([z.string()]),
+  "mako:thread-origin": () => z.tuple([z.string()]),
   "mako:thread-original": () => z.tuple([z.string(), z.string()]),
   "mako:thread-owner-resolve": () => z.tuple([z.string()]),
   "mako:thread-page": () =>
@@ -6080,6 +6081,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:thread-move", "conversations"],
   ["mako:thread-move-check", "conversations"],
   ["mako:thread-open", "threads"],
+  ["mako:thread-origin", "threads"],
   ["mako:thread-original", "threads"],
   ["mako:thread-owner-resolve", "conversations"],
   ["mako:thread-page", "threads"],

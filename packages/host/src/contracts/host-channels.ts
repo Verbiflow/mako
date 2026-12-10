@@ -620,6 +620,7 @@ export const HOST_CHANNELS = [
   "mako:thread-move",
   "mako:thread-move-check",
   "mako:thread-open",
+  "mako:thread-origin",
   "mako:thread-original",
   "mako:thread-owner-resolve",
   "mako:thread-page",

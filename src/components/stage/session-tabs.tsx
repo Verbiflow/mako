@@ -8,7 +8,9 @@ import { presenceThreadStatus } from "@/lib/thread-fold"
 import type { ThreadRef } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import {
+  apexHistory,
   closeDraftTab,
+  draftWords,
   newSessionInThread,
   onScreenTab,
   sessionPromptedAt,
@@ -16,6 +18,7 @@ import {
   sessionTabTitle,
   stripTabTitle,
   useMinute,
+  useThreadIsApex,
   type OnScreen,
   type SessionTab,
 } from "@/state/thread-sessions"
@@ -129,9 +132,12 @@ function SessionTabButton({
   alone,
   menu,
   titles,
+  history,
 }: {
   tab: SessionTab
   thread?: string
+  /** An Apex's earlier conversation: read-only, its Fins gone on with the newest (`apexHistory`). */
+  history: boolean
   paneId: string
   selected: boolean
   arrived: boolean
@@ -151,6 +157,7 @@ function SessionTabButton({
   // Its Thread's handle, last in the tab's tooltip, as its rail row's tip says it.
   const project = useWorktrees((state) => (tab.kind === "session" ? handleProject(tab.ref ?? { cwd: tab.presence?.cwd }, state.folderMap) : undefined))
   const handle = tab.kind === "session" ? handleOfThread(thread, project) : undefined
+  const words = draftWords(useThreadIsApex(thread))
   const harness =
     tab.kind === "draft"
       ? selected ? composerHarness : tab.draft.harness
@@ -183,7 +190,8 @@ function SessionTabButton({
         tabIndex={selected ? 0 : -1}
         data-tab-id={selected ? AGENT_TAB_ID : undefined}
         data-session-tab={tab.id}
-        title={tab.kind === "draft" ? `New session in this Thread${selected ? "" : ", not sent yet"}` : [title, worked?.detail, handle].filter(Boolean).join("\n")}
+        data-history={history || undefined}
+        title={tab.kind === "draft" ? `${words.tab}${selected ? "" : ", not sent yet"}` : [title, history ? "An earlier conversation, read-only" : undefined, worked?.detail, handle].filter(Boolean).join("\n")}
         data-thread-handle={handle}
         onPointerDown={(event) => {
           if (thread && menu) pressTab(event, { tab, thread, title }, event.currentTarget)
@@ -209,8 +217,8 @@ function SessionTabButton({
         {close ? (
           <button
             type="button"
-            aria-label={tab.kind === "draft" ? "Close new tab" : `Archive ${title}`}
-            title={tab.kind === "draft" ? "Close. Unsent text is kept for the next new tab." : "Archive this session. Restore it from Archived."}
+            aria-label={tab.kind === "draft" ? `Close ${words.tab}` : `Archive ${title}`}
+            title={tab.kind === "draft" ? "Close. Unsent text is kept for next time." : "Archive this session. Restore it from Archived."}
             onClick={close}
             className={cn(
               "pressable -mr-0.5 flex size-5 shrink-0 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground",
@@ -231,8 +239,8 @@ function SessionTabButton({
 }
 
 /**
- * The agent slot of the workbench strip for a Thread: one tab per Session,
- * the new tab last, then `+`. A tab that joins while you watch slides in
+ * The agent slot of the workbench strip for a Thread: one tab per Session (after the split only an Apex has several,
+ * its earlier ones history), the draft last, then `+`. A tab that joins while you watch slides in
  * from the `+` side. Mount one list per Thread, so switching Threads paints
  * the strip still.
  */
@@ -257,6 +265,8 @@ export function SessionTabList({
   const alone = sessions === 1
   const closable = !routed && sessions > 1
   const titles = useMemo(() => new Map(tabs.flatMap((tab) => (tab.kind === "session" ? [[tab.id, sessionTabTitle(tab)] as const] : []))), [tabs])
+  const group = useThreadGroups((state) => (here.thread ? state.groups[here.thread] : undefined))
+  const apex = useThreadIsApex(here.thread)
   return (
     <>
       {tabs.map((tab) => (
@@ -271,17 +281,18 @@ export function SessionTabList({
           alone={alone}
           menu={!routed}
           titles={titles}
+          history={tab.kind === "session" && apexHistory(group, tab.id, apex)}
         />
       ))}
-      <AddSessionButton />
+      <AddSessionButton apex={apex} />
     </>
   )
 }
 
-/** The strip's `+`: a new Session in this Thread. */
-function AddSessionButton() {
+/** The strip's `+`: a new Thread in this Thread's place, or on an Apex a new conversation of it (`draftWords`). */
+function AddSessionButton({ apex }: { apex: boolean }) {
   return (
-    <IconAction label="New session" keys={formatChord("mod+t")} size="xs" data-add-session="new" className="shrink-0" onClick={() => { newSessionInThread() }}>
+    <IconAction label={draftWords(apex).tab} keys={formatChord("mod+t")} size="xs" data-add-session="new" className="shrink-0" onClick={() => { newSessionInThread() }}>
       <PlusIcon />
     </IconAction>
   )

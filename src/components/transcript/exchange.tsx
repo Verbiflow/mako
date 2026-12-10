@@ -1547,8 +1547,8 @@ function ForkButton({ exchange }: { exchange: ExchangeData }) {
         <button
           type="button"
           data-transcript-action="fork"
-          title="Fork after this answer into a new tab in this Thread. Option-click forks into a new Thread."
-          onClick={(event) => void acp.fork(liveAnswer, event.altKey ? "new" : "parent", scopedLiveAcp(acpStore.get(), scope))}
+          title="Fork after this answer into a new Thread in this place. Its Fins stay here."
+          onClick={() => void acp.fork(liveAnswer, "parent", scopedLiveAcp(acpStore.get(), scope))}
           className="pressable flex items-center gap-1 px-1 hover:text-foreground"
         >
           <GitForkIcon className="size-3" /> Fork
@@ -1561,7 +1561,7 @@ function ForkButton({ exchange }: { exchange: ExchangeData }) {
       <button
         type="button"
         data-transcript-action="fork"
-        title="Fork from this completed answer into a new tab"
+        title="Fork from this completed answer into a new Thread"
         onClick={() => void actions.fork(nativeEntry, "at")}
         className="pressable flex items-center gap-1 px-1 hover:text-foreground"
       >
@@ -1578,7 +1578,7 @@ function ForkButton({ exchange }: { exchange: ExchangeData }) {
       <PopoverTrigger asChild>
         <button
           type="button"
-          title="Fork from this answer into a new tab in this Thread, any agent. Option-click an agent to fork into a new Thread."
+          title="Fork from this answer into a new Thread in this place, with any agent"
           className="pressable flex items-center gap-1 px-1 hover:text-foreground"
         >
           <GitForkIcon className="size-3" />
@@ -1598,9 +1598,9 @@ function ForkButton({ exchange }: { exchange: ExchangeData }) {
           <button
             key={target}
             type="button"
-            onClick={(event) => {
+            onClick={() => {
               setOpen(false)
-              void threads.forkAt(viewing, anchor, target, event.altKey ? "new" : "parent")
+              void threads.forkAt(viewing, anchor, target)
             }}
             className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-ui text-foreground/90 transition-colors duration-100 hover:bg-fill-hover"
           >
