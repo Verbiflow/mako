@@ -61,7 +61,7 @@ import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../cont
 import { FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
-import { handTree, isApex, keepPreSplitCopy, liveSession, SPLIT_TABLES, splitApex, splitThreads } from "./thread-split.js"
+import { handTree, isApex, keepPreSplitCopy, liveSession, SPLIT_TABLES, splitApex, splitThreads, type Statements } from "./thread-split.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
 
 /**
@@ -1337,7 +1337,7 @@ export class ThreadStore {
           id: head.thread_id,
           sessions: members.map((member) => groupMember(member.session_id, member.origin, member.started !== 0, member.parent_session)),
           // An Apex's newest conversation leads it; the others are history (`liveSession`).
-          ...(this.oneConversation && isApex(this.db, head.thread_id) && { live: liveSession(this.db, head.thread_id) }),
+          ...(this.oneConversation && isApex(this.prepared, head.thread_id) && { live: liveSession(this.prepared, head.thread_id) }),
         })
       if (group) found.push({ first: Math.min(...members.map((member) => member.added_at)), id: head.thread_id, group })
     }
@@ -2665,7 +2665,7 @@ export class ThreadStore {
         const started = Boolean(this.sql("SELECT 1 AS found FROM journals WHERE session_id = ? UNION ALL SELECT 1 FROM sources WHERE session_id = ? LIMIT 1").get(session, session))
         return groupMember(session, row.origin, started, row.parent_session)
       }),
-      ...(this.oneConversation && isApex(this.db, thread.id) && { live: liveSession(this.db, thread.id) }),
+      ...(this.oneConversation && isApex(this.prepared, thread.id) && { live: liveSession(this.prepared, thread.id) }),
     })
   }
 
@@ -3051,7 +3051,7 @@ export class ThreadStore {
     return this.write(() => {
       const dropped = this.sql("DELETE FROM apexes WHERE thread_id = ?").run(thread).changes > 0
       if (dropped && this.oneConversation) {
-        const made = splitApex(this.db, thread, this.now())
+        const made = splitApex(this.prepared, thread, this.now())
         if (made.length) hostLog("threads", "an Apex made a Thread again keeps its newest conversation; its earlier ones are Threads beside it", { thread, made: made.length })
       }
       return dropped
@@ -3062,7 +3062,7 @@ export class ThreadStore {
   liveSession(thread: string): SessionId | undefined {
     this.syncVersion()
     const id = this.thread(ThreadIdSchema.parse(thread))?.id
-    const live = id ? liveSession(this.db, id) : undefined
+    const live = id ? liveSession(this.prepared, id) : undefined
     return live ? SessionIdSchema.parse(live) : undefined
   }
 
@@ -3520,7 +3520,7 @@ export class ThreadStore {
       const away = this.awayOwner(thread.sessions)
       // A Thread that runs elsewhere stays whole: the machine running it is told of its new Session in that same Thread,
       // and a Thread minted beside it here would be one it never heard of.
-      const apex = isApex(this.db, thread.id)
+      const apex = isApex(this.prepared, thread.id)
       if (this.oneConversation && sameOwner(away, this.self) && !apex) {
         // A second conversation is a Thread of its own, beside this one.
         const session = this.mintBeside(thread.id, "new", "new", null, input.actor, away, input.session)
@@ -3529,7 +3529,7 @@ export class ThreadStore {
       const session = this.mintSession("new", null, input.actor, away, input.session)
       this.addMember(thread.id, session, input.actor)
       // An Apex started afresh: its new conversation leads every Fin, and its earlier ones are history.
-      if (this.oneConversation && apex) handTree(this.db, thread.id, session)
+      if (this.oneConversation && apex) handTree(this.prepared, thread.id, session)
       this.sql("UPDATE threads SET revision = revision + 1 WHERE id = ?").run(thread.id)
       return { thread: thread.id, session: SessionIdSchema.parse(session) }
     }, PlacementSchema))
@@ -4475,10 +4475,10 @@ export class ThreadStore {
     if (this.oneConversation && ancestry.move) {
       // An Apex is never split: its conversation that went on is its newest, last in order, as every reader of an Apex
       // takes its live one. A plain Thread's goes first, so it keeps the Thread when the archived source splits off.
-      if (isApex(this.db, home)) this.sql("UPDATE memberships SET position = (SELECT max(position) + 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
+      if (isApex(this.prepared, home)) this.sql("UPDATE memberships SET position = (SELECT max(position) + 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
       else this.sql("UPDATE memberships SET position = (SELECT min(position) - 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
       // The Fins its parent started go on with it, so they don't leave with the archived source at the next split.
-      if (parent) handTree(this.db, home, session, parent)
+      if (parent) handTree(this.prepared, home, session, parent)
     }
     this.sql("UPDATE threads SET revision = revision + 1 WHERE id = ?").run(home)
     return session
@@ -4853,6 +4853,9 @@ export class ThreadStore {
     const found = this.sql("SELECT session_id FROM native_claims WHERE device_id = ? AND harness = ? AND native_id = ?").get(this.deviceId, harness, nativeId)
     return found ? SessionRowSchema.parse(found).session_id : undefined
   }
+
+  /** The store's statements for the split's helpers (`thread-split.ts`), through `sql` so what's held forgets their writes. */
+  private readonly prepared: Statements = { prepare: (text) => this.sql(text) }
 
   private sql(text: string): StatementSync {
     let statement = this.statements.get(text)

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { existsSync, renameSync, rmSync } from "node:fs"
-import type { DatabaseSync } from "node:sqlite"
+import type { DatabaseSync, StatementSync } from "node:sqlite"
 import { z } from "zod"
 import type { Actor } from "../contracts/thread-identity.js"
 import type { ExecutionOwner } from "../contracts/thread-execution.js"
@@ -99,7 +99,7 @@ function apexesWhole(db: DatabaseSync): string[] {
 }
 
 /** A store from before Apexes had a table of their own has none. */
-function hasApexes(db: DatabaseSync): boolean {
+function hasApexes(db: Statements): boolean {
   return db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'apexes'").get() !== undefined
 }
 
@@ -230,11 +230,19 @@ export function splitThreads(db: DatabaseSync, options: SplitOptions): SplitCoun
   return counts
 }
 
+/**
+ * What the helpers an open store calls need of its connection: statements prepared through the store's own `sql`, so
+ * what it holds in memory forgets what they write, or the connection itself while the store opens.
+ */
+export interface Statements {
+  prepare(text: string): StatementSync
+}
+
 const ApexRowSchema = z.lazy(() => z.object({ found: z.number() }))
 const LiveRowSchema = z.lazy(() => z.object({ session_id: z.string() }))
 
 /** Whether `thread` is a deliberate Apex (`apexes`): one identity over its conversations, never split. */
-export function isApex(db: DatabaseSync, thread: string): boolean {
+export function isApex(db: Statements, thread: string): boolean {
   return hasApexes(db) && ApexRowSchema.safeParse(db.prepare("SELECT 1 AS found FROM apexes WHERE thread_id = ?").get(thread)).success
 }
 
@@ -242,7 +250,7 @@ export function isApex(db: DatabaseSync, thread: string): boolean {
  * The conversation that speaks for a Thread: its newest Session. A plain Thread has one; an Apex gains one each time
  * the person starts it afresh, and only the newest is woken, hears reports and leads its Fins. Earlier ones are history.
  */
-export function liveSession(db: DatabaseSync, thread: string): string | undefined {
+export function liveSession(db: Statements, thread: string): string | undefined {
   const row = db.prepare(`SELECT m.session_id FROM memberships m JOIN sessions s ON s.id = m.session_id WHERE m.thread_id = ?
     ORDER BY s.created_at DESC, m.position DESC, m.session_id DESC LIMIT 1`).get(thread)
   return row ? LiveRowSchema.parse(row).session_id : undefined
@@ -254,7 +262,7 @@ export function liveSession(db: DatabaseSync, thread: string): string | undefine
  * that went on in another worktree. With `from`, only the Fins that Session started. Changes nothing when they already
  * do. The number of edges it changed.
  */
-export function handTree(db: DatabaseSync, thread: string, session: string, from?: string): number {
+export function handTree(db: Statements, thread: string, session: string, from?: string): number {
   if (from !== undefined)
     return Number(db.prepare(`UPDATE thread_parents SET record = json_set(record, '$.parentSession', ?)
       WHERE parent_thread = ? AND json_extract(record, '$.parentSession') = ?`).run(session, thread, from).changes)
@@ -267,7 +275,7 @@ export function handTree(db: DatabaseSync, thread: string, session: string, from
  * Fin, and each earlier one becomes a Thread of its own in the same place, as a split makes it (`thread_splits`, so
  * `undoThreadSplits` can put it back), with no Fins. In the caller's transaction. The Threads it made.
  */
-export function splitApex(db: DatabaseSync, thread: string, now: number): string[] {
+export function splitApex(db: Statements, thread: string, now: number): string[] {
   const live = liveSession(db, thread)
   if (!live) return []
   handTree(db, thread, live)
