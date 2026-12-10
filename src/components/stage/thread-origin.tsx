@@ -1,13 +1,13 @@
 import { CornerLeftUpIcon, GitForkIcon, SplitIcon } from "lucide-react"
 import type { ThreadOrigin } from "@mako/host/contracts/thread-origins"
 import { useApexView } from "@/state/apex-fins"
-import { useThreadName, useThreadOrigin } from "@/state/thread-origins"
+import { ORIGIN_WORDS, useThreadName, useThreadOrigin } from "@/state/thread-origins"
 import { openThreadById, useOnScreen } from "@/state/thread-sessions"
 
 const WHY = {
-  fork: { words: "Forked from", Icon: GitForkIcon },
-  split: { words: "Split from", Icon: SplitIcon },
-  new: { words: "Opened beside", Icon: CornerLeftUpIcon },
+  fork: { words: ORIGIN_WORDS.fork, Icon: GitForkIcon },
+  split: { words: ORIGIN_WORDS.split, Icon: SplitIcon },
+  new: { words: ORIGIN_WORDS.new, Icon: CornerLeftUpIcon },
 } satisfies Record<ThreadOrigin["why"], { words: string; Icon: typeof GitForkIcon }>
 
 /**
