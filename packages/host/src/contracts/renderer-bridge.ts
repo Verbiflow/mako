@@ -38,6 +38,7 @@ import type {
 import type { ThreadGroup } from "./thread-groups.js"
 import type { SetupAct, SetupActOutcome, SetupView } from "./setup.js"
 import type { ThreadPurpose } from "./thread-purposes.js"
+import type { ThreadOrigin } from "./thread-origins.js"
 import type { ThreadMarkChange, ThreadMarkEntry } from "./thread-marks.js"
 import type { ThreadTitleEntry } from "./thread-titles.js"
 import type { ProjectAppSetup } from "./project-app.js"
@@ -225,6 +226,7 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<ThreadArchiveSnapshot>("mako:thread-archives"),
     threadGroups: () => invokeTrustedHost<ThreadGroup[]>("mako:thread-groups"),
     threadPurposes: () => invokeTrustedHost<ThreadPurpose[]>("mako:thread-purposes"),
+    threadOrigin: (thread: string) => invokeTrustedHost<ThreadOrigin | null>("mako:thread-origin", thread),
     threadTitles: () => invokeTrustedHost<ThreadTitleEntry[]>("mako:thread-titles"),
     /** `title: null` drops the Thread's name, its own or a generated one: the row shows its first Session's title. */
     renameThread: (operationId: string, thread: string, title: string | null, original?: string) =>
@@ -1305,6 +1307,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     deleteAutomation: (project: string, id: string) => invokeTrustedHost<AutomationProjectReading>("mako:automations-delete", project, id),
     setAutomationEnabled: (project: string, id: string, enabled: boolean, approve?: string) => invokeTrustedHost<AutomationProjectReading>("mako:automations-enabled", project, id, enabled, approve),
     runAutomation: (project: string, id: string, clientKey: string, approve?: string) => invokeTrustedHost<AutomationRunNowResult>("mako:automations-run-now", project, id, clientKey, approve),
+    /** An occurrence waiting for its preferred device, run now on this one or in the cloud. */
+    runWaitingAutomation: (project: string, id: string, occurrence: string, place: "here" | "cloud") => invokeTrustedHost<AutomationRunNowResult>("mako:automations-run-waiting", project, id, occurrence, place),
     decideAutomationProposal: (proposal: string, approve: boolean) => invokeTrustedHost<AutomationProposal>("mako:automations-decide", proposal, approve),
     /** An agent's skill proposal as its card shows it; null once the host keeps no such proposal. */
     configProposal: (of: Exclude<ProposalKind, "automation">, proposal: string) => invokeTrustedHost<ConfigProposalView | null>("mako:config-proposal", of, proposal),

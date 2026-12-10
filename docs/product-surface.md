@@ -27,20 +27,23 @@ work, then the one they last sent a message to), the same rule a phone and a
 browser open it by. It was the Thread's first Session once, which on
 2026-11-01 was a fork untouched for twenty days; when the person last worked
 is their last message, never a journal's write, so a Session read on another
-device never looks newest. `+` and Cmd+T open the Thread's
-new tab; nothing is created until its first message is sent, an empty new
-tab disappears when you leave it, and one holding unsent text stays as a
-Draft tab, its text kept per Thread (`src/state/thread-sessions.ts`). An
-untitled Session's tab shows its agent's name, never a shared placeholder. A fork
-joins its parent's Thread as a tab unless Option-click asks for a new one.
+device never looks newest. `+` and Cmd+T start a draft: on a plain Thread
+"New Thread here", a new Thread in its place that opens on its first send; on
+an Apex "New conversation", which leads the Apex from then on while its earlier
+conversations turn read-only. Nothing is created until the first message is
+sent, an empty draft disappears when you leave it, and one holding unsent text
+stays as a Draft tab, its text kept per Thread (`src/state/thread-sessions.ts`).
+An untitled Session's tab shows its agent's name, never a shared placeholder. A
+fork is a Thread of its own in its parent's place, opened under a "Forked from
+…" crumb; how the host files it is the host's (`docs/one-conversation.md`).
 Moves are per Thread; no control offers to move one Session.
 
-This is changing: a Thread becomes one conversation (`docs/one-conversation.md`).
-The Thread store's split of every multi-Session Thread, forks and `+` as
-Threads beside their source, and shared places (`thread_places`, `placeOf`)
-are built behind `ThreadStoreOptions.oneConversation`, off except on an
-isolated host with `MAKO_ONE_CONVERSATION=1`; the windows' half is listed
-there. `npm run test:thread-split` covers the split.
+A Thread is one conversation (`docs/one-conversation.md`): the host splits
+every plain Thread an older build gave several Sessions, so forks and `+` are
+Threads beside their source, sharing its place (`thread_places`, `placeOf`),
+and each keeps the Fins it started. Only an Apex keeps several conversations,
+its newest leading its Fins. `npm run test:thread-split` covers the split and
+who owns Fins.
 
 The composer groups file attachments, screenshots, references, skills, and MCP
 settings under one + popover. `composer.controls` contributions render inside

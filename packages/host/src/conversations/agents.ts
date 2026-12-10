@@ -8075,7 +8075,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // What waits on the person for something no answer of its Apex's gives (needs-you: its subagent waiting on them,
     // say) is theirs.
     const on = !ask ? "person" : !why ? "lead" : ask.kind === "approval" ? "approval" : "person"
-    return { question: why ? `${line} (yours to answer: ${why})` : line, on, ...(ask && { ask }) }
+    return { question: why ? `${closed(line)} ${theirsLine(ask, why)}` : line, on, ...(ask && { ask }) }
   }
 
   /**
@@ -10627,11 +10627,22 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * Where a Thread hears its children: the Session the person last wrote in,
-   * which is the one speaking as its Apex; before any, the one that started
-   * them. One Session answers, so two never act as the Apex at once.
+   * Where a Thread hears its children (`docs/one-conversation.md`, "Who owns Fins"). A plain Thread is one conversation
+   * and owns the Fins it started: they report to the Session that started them, never to another tab of an older build's
+   * Thread. An Apex is one identity over its conversations: its newest leads the whole tree, and earlier ones are
+   * history, never woken. Before either is known, the Session the person last wrote in. One Session answers, so two
+   * never act as the Apex at once.
    */
   private frontOf(thread: string, started: string): string | undefined {
+    const store = this.store()
+    if (store?.apex(thread)) {
+      const live = store.liveSession(thread)
+      const conversation = live && this.conversationOfSession(live)
+      if (conversation) return conversation
+    } else {
+      const own = this.conversationOfSession(started)
+      if (own) return own
+    }
     let front: { conversation: string; at: number } | undefined
     for (const conversation of this.conversationsOfThread(thread)) {
       const asked = this.deps.live.held(conversation)?.requests.filter((request) => (!request.actor || request.actor.kind === "person") && request.createdAt !== undefined).at(-1)
@@ -11081,6 +11092,22 @@ function sameWords(a: string, b: string): boolean {
 /** What only the person answers, whatever its Apex's access: a proposal approved where it's shown, a value they type. */
 function personOnly(ask: FinAsk | undefined): boolean {
   return Boolean(ask?.review || ask?.provide)
+}
+
+/** A line ended as a sentence, so another can follow it: "Approve: npm test" becomes "Approve: npm test." */
+function closed(line: string): string {
+  const trimmed = line.trimEnd()
+  return /[.?!:]$/.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
+/**
+ * Why an ask is the person's, said to them in a plain sentence after its line: "Only you can approve this." for what no
+ * Apex gives, else whose it would have been and why it isn't ("It's yours to answer, since the Thread that started it
+ * isn't on full access."). It once read "(yours to answer: only the person gives it)", which the person found clumsy.
+ */
+function theirsLine(ask: FinAsk | undefined, why: string): string {
+  if (personOnly(ask)) return ask?.review ? "Only you can approve this." : "Only you can provide this."
+  return `It's yours to answer, since ${why}.`
 }
 
 /** A harness's ask as a Fin's: an approval's options, or its one open question's. */

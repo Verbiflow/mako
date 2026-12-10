@@ -4,6 +4,8 @@ import { approvalWords, childStateOf } from "@mako/host/contracts/children"
 import { planQuestion } from "@mako/host/contracts/apexes"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { ConfigProposalCard } from "@/components/inbox/config-proposal"
+import { reviewProposal } from "@/components/composer/review-proposal"
+import type { AskReview, ProposalKind } from "@mako/host/contracts/config-proposals"
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { AskSend } from "@/components/composer/ask-stepper"
@@ -167,6 +169,8 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
           </div>
         ) : item.kind === "cause" ? (
           <CauseAsk item={item} />
+        ) : item.kind === "fin" && item.ask.ask.kind === "approval" && item.ask.ask.review ? (
+          <FinProposalAsk item={item} review={item.ask.ask.review} sending={sending} send={(answer) => settle(answerFin(item.apex.conversation, item.ask, answer))} />
         ) : item.kind === "fin" && item.ask.ask.provide ? (
           <div data-ask-answers className="flex min-w-0 flex-col pt-1 pl-7">
             <VariablesAsk provide={item.ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => answerFin(item.apex.conversation, item.ask, { allow })} />
@@ -257,6 +261,22 @@ function FinAnswers({ item, sending, send }: { item: FinInboxItem; sending: bool
   if (item.ask.limit?.waiting) return <LimitAnswers item={item} />
   if (item.ask.ask.kind === "approval") {
     const words = approvalWords(item.ask.ask)
+    // A proposal is never approved from its ask: an automation's leads to its page; any other kind's card is this one.
+    const review = item.ask.ask.review
+    if (review)
+      return (
+        <>
+          {review.of === "automation" ? (
+            <Choice n={1} answer="review" primary disabled={false} onClick={() => reviewProposal(review)}>
+              {words.allow}
+            </Choice>
+          ) : null}
+          <Choice n={review.of === "automation" ? 2 : 1} answer="refuse" disabled={sending} onClick={() => send({ allow: false })}>
+            <XIcon className="size-3" />
+            {words.refuse}
+          </Choice>
+        </>
+      )
     return (
       <>
         <Choice n={1} answer="allow" primary disabled={sending} onClick={() => send({ allow: true })}>
@@ -338,30 +358,42 @@ function QuestionAnswers({ questions, sending, send }: { questions: NonNullable<
  * (`decide`, which settles its ask too). Until the proposal is read, the ask's own answers.
  */
 function ProposalAsk({ item, sending, setSending }: { item: AgentAskInboxItem; sending: boolean; setSending: (held: boolean) => void }) {
-  const ask = item.ask.want.kind === "proposal" ? item.ask.want : undefined
-  if (ask && ask.of !== "automation") {
-    const fallback = <AskChoices card={agentAskCard(item.conversation, item.ask, harnessLabel(item.harness))} sending={sending} setSending={setSending} />
+  const want = item.ask.want.kind === "proposal" ? item.ask.want : undefined
+  const choices = <AskChoices card={agentAskCard(item.conversation, item.ask, harnessLabel(item.harness))} sending={sending} setSending={setSending} />
+  if (!want) return choices
+  return <ProposalChange of={want.of} proposal={want.proposal} fallback={choices} open={<OpenHint onOpen={() => openInboxItem(item)} />} />
+}
+
+/**
+ * A Fin's proposal, which its Apex passed to the person: its change, decided here as on its own Thread's card; its
+ * Decline until the change is read.
+ */
+function FinProposalAsk({ item, review, sending, send }: { item: FinInboxItem; review: AskReview; sending: boolean; send: (answer: FinAnswer) => void }) {
+  const fallback = <FinAnswers item={item} sending={sending} send={send} />
+  return <ProposalChange of={review.of} proposal={review.proposal} fallback={fallback} open={<OpenHint onOpen={() => openInboxItem(item)} />} />
+}
+
+/** A proposal's change where it's decided: another kind's card, or an automation's diff from the proposal Automations holds. */
+function ProposalChange({ of, proposal: id, fallback, open }: { of: ProposalKind; proposal: string; fallback: ReactNode; open: ReactNode }) {
+  if (of !== "automation")
     return (
       <div data-ask-answers className="flex min-w-0 flex-col pt-1 pl-7" onClick={(event) => event.stopPropagation()}>
-        <ConfigProposalCard of={ask.of} proposal={ask.proposal} fallback={fallback} actions={<OpenHint onOpen={() => openInboxItem(item)} />} />
+        <ConfigProposalCard of={of} proposal={id} fallback={fallback} actions={open} />
       </div>
     )
-  }
-  return <AutomationProposalAsk item={item} sending={sending} setSending={setSending} />
+  return <AutomationProposalChange proposal={id} fallback={fallback} open={open} />
 }
 
 /** An automation proposal's card: its diff, read from the proposal Automations holds, decided as there. */
-function AutomationProposalAsk({ item, sending, setSending }: { item: AgentAskInboxItem; sending: boolean; setSending: (held: boolean) => void }) {
-  const want = item.ask.want.kind === "proposal" && item.ask.want.of === "automation" ? item.ask.want : undefined
-  const proposal = useAutomations((state) => (want ? proposalById(state, want.proposal) : undefined))
+function AutomationProposalChange({ proposal: id, fallback, open }: { proposal: string; fallback: ReactNode; open: ReactNode }) {
+  const proposal = useAutomations((state) => proposalById(state, id))
   useEffect(() => {
-    if (want && !proposal) void automations.load(true)
-  }, [want, proposal])
-  const open = <OpenHint onOpen={() => openInboxItem(item)} />
+    if (!proposal) void automations.load(true)
+  }, [proposal])
   if (!proposal)
     return (
       <div data-ask-answers className="flex min-w-0 flex-wrap items-center gap-1.5 pt-1 pl-7">
-        <AskChoices card={agentAskCard(item.conversation, item.ask, harnessLabel(item.harness))} sending={sending} setSending={setSending} />
+        {fallback}
         {open}
       </div>
     )

@@ -3,7 +3,7 @@ import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRun
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
-import { AUTOMATIONS_PATH, CloudClaimSchema, CloudHookSchema, CloudRunsSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
+import { AUTOMATIONS_PATH, AUTOMATIONS_RUNS_VERSION, CloudClaimSchema, CloudHookSchema, CloudRunSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
 import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadDesktopPath, ThreadDesktopSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadDesktop, type ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
@@ -249,6 +249,8 @@ export type DeviceCode = {
 const DevicesSchema = z.lazy(() => z.object({ devices: z.array(CloudDeviceSchema), current: z.string() }))
 /** Where on GitHub its person gives the cloud access to a repository: a GitHub page, or nothing. */
 /** What the account says of its registrations: only why one no longer fires (a GitHub trigger whose access went) is read here. */
+/** A page of the account's runs, each read alone (`CloudRunSchema`) so one this build can't read isn't the page's end. */
+const RunsPageSchema = z.lazy(() => z.object({ runs: z.array(z.unknown()).max(5000), next: z.number().int().nonnegative() }))
 const AutomationIssuesSchema = z.lazy(() => z.object({ automations: z.array(z.object({ project: z.string(), id: z.string(), issue: z.string().max(1000).optional() }).loose()).max(1000) }).loose())
 const InstallSchema = z.url({ protocol: /^https$/, hostname: /^github\.com$/ }).optional().catch(undefined)
 /** Read leniently: a state this build doesn't know reads as the cloud not saying. */
@@ -1080,9 +1082,14 @@ export class CloudAccounts {
     await this.#call("automations.unregister", "DELETE", `${AUTOMATIONS_PATH}/${encodeURIComponent(id)}?project=${encodeURIComponent(project)}`, undefined, false, [404])
   }
 
-  /** The account's automation runs changed after `after`, oldest change first. */
+  /**
+   * The account's automation runs changed after `after`, oldest change first, as this build reads them
+   * (`AUTOMATIONS_RUNS_VERSION`). A run this build can't read (a status from a later account) is passed over, never
+   * the whole page.
+   */
   async automationRuns(after: number): Promise<{ runs: CloudRun[]; next: number }> {
-    return CloudRunsSchema.parse(await (await this.#call("automations.runs", "GET", `${AUTOMATIONS_PATH}/runs?after=${after}`)).json())
+    const page = RunsPageSchema.parse(await (await this.#call("automations.runs", "GET", `${AUTOMATIONS_PATH}/runs?after=${after}&v=${AUTOMATIONS_RUNS_VERSION}`)).json())
+    return { runs: page.runs.flatMap((run) => CloudRunSchema.safeParse(run).data ?? []), next: page.next }
   }
 
   /** Claims an occurrence before this Mac runs it: this Mac's (200), or the run that holds it (409). */

@@ -21,6 +21,11 @@ export const ThreadGroupSchema = z.lazy(() => z.object({
       })
     )
     .min(2),
+  /**
+   * An Apex's conversation that leads it now, its newest; the others are history, never woken. Only an Apex keeps
+   * several conversations once a Thread is one conversation (`docs/one-conversation.md`).
+   */
+  live: SessionIdSchema.optional(),
 }))
 export type ThreadGroup = z.infer<typeof ThreadGroupSchema>
 

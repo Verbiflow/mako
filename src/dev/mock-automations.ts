@@ -81,7 +81,7 @@ const TRIAGE = definition({
     boundaries: ["Don't touch the release branch", "No new dependencies"],
     output: "Each failure, its cause, and the pull request that fixes it",
   },
-  start: { harness: "claude", model: "claude-opus-5-5", reasoning: "high", access: "edits", place: "here", workspace: { base: "main", branch: "auto/{automation}/{date}" } },
+  start: { harness: "claude", model: "claude-opus-5-5", reasoning: "high", access: "edits", place: "device:Studio", whenAway: ["devices", "cloud", "wait"], workspace: { base: "main", branch: "auto/{automation}/{date}" } },
   triggers: [{ kind: "schedule", cron: "0 7 * * 1-5", timezone: "Europe/London" }],
   gate: { command: "gh run list --branch main --status failure --limit 20 --json databaseId --jq 'if length > 0 then {key: (map(.databaseId) | join(\",\")), failures: length} else halt_error(1) end'", timeoutS: 60 },
   limits: { overlap: "skip", maxRunsPerDay: 2, timeoutMin: 90, tokenBudget: 2_000_000 },
@@ -240,6 +240,8 @@ function seedRuns() {
   return {
     [`${mako}\u0000nightly-ci-triage`]: [
       run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: NOW - 22 * MINUTE }, status: "fired", at: NOW - 22 * MINUTE, startedAt: NOW - 21 * MINUTE, gate: { key: "11873,11871", context: { failures: 2, runs: [11873, 11871] } }, thread: { conversation: t.triageRunning.conversation, request: "r1", branch: "auto/nightly-ci-triage/2026-11-19" } }),
+      // The account keeps this one waiting for Studio; the last three ran here or in the cloud while it was away, or missed.
+      run(mako, "nightly-ci-triage", { occurrence: "waiting", cause: { kind: "schedule", at: NOW - 40 * MINUTE }, status: "queued", at: NOW - 40 * MINUTE, cloud: { seq: 41 }, placed: { step: "wait", preferred: "Studio", until: NOW + 11 * HOUR + 50 * MINUTE, graceMs: 12 * HOUR } }),
       run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: morning(1) }, status: "completed", at: morning(1), startedAt: morning(1) + MINUTE, endedAt: morning(1) + 38 * MINUTE, gate: { key: "11840", context: { failures: 1, runs: [11840] } }, thread: { conversation: t.triageDone.conversation, request: "r2", branch: "auto/nightly-ci-triage/2026-11-18" }, result: { status: "done", summary: "One failure: test-inbox-ui timed out waiting for the rail after #1031 renamed a selector. Fixed the selector and opened a PR; the suite passes locally three times.", pullRequest: "https://github.com/Verbiflow/mako/pull/1042" } }),
       run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: morning(2) }, status: "completed", at: morning(2), startedAt: morning(2) + MINUTE, endedAt: morning(2) + 64 * MINUTE, gate: { key: "11802,11799,11797" }, thread: { conversation: t.triageBlocked.conversation, request: "r3" }, result: { status: "blocked", summary: "Two of three failures are GitHub's: the macOS runners ran out of disk. The third needs a decision on whether Grok 4.3 stays in the matrix." } }),
       run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: morning(3) }, status: "gate-skipped", at: morning(3), why: "The gate found no failed runs on main." }),
@@ -247,6 +249,9 @@ function seedRuns() {
       run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: morning(5) }, status: "gate-skipped", at: morning(5), why: "The gate found no failed runs on main." }),
       run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: morning(6), catchUp: true }, status: "skipped", at: morning(6) + 3 * HOUR, why: "Its gate key 11702 already ran on Friday.", gate: { key: "11702" } }),
       run(mako, "nightly-ci-triage", { cause: { kind: "person" }, status: "failed-to-start", at: morning(7) + 5 * HOUR, why: "Claude Code had no room: the account's five-hour limit resets at 14:20." }),
+      run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: morning(8) }, status: "completed", at: morning(8), startedAt: morning(8) + MINUTE, endedAt: morning(8) + 20 * MINUTE, thread: { conversation: t.triageDone.conversation, request: "r2b" }, placed: { step: "devices", preferred: "Studio", reason: "offline", where: "Ada's MacBook Pro" }, result: { status: "done", summary: "One flaky timeout in test-rail; retried it green and noted the run." } }),
+      run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: morning(9) }, status: "completed", at: morning(9), endedAt: morning(9) + 25 * MINUTE, cloud: { seq: 30, thread: "cloud-thread-30" }, thread: { conversation: "cloud-30", thread: "cloud-thread-30", request: "r-cloud-30", place: "cloud" }, placed: { step: "cloud", preferred: "Studio", reason: "no-device", where: "cloud" }, result: { status: "done", summary: "No failures were ours: GitHub's macOS runners ran out of disk." } }),
+      run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: morning(10) }, status: "missed", at: morning(10) + 12 * HOUR, cloud: { seq: 22 }, placed: { step: "missed", preferred: "Studio", graceMs: 12 * HOUR } }),
     ],
     [`${mako}\u0000weekly-deps`]: [
       run(mako, "weekly-deps", { cause: { kind: "schedule", at: morning(3) - HOUR }, status: "failed", at: morning(3) - HOUR, startedAt: morning(3) - HOUR, endedAt: morning(3) + HOUR, why: "Stopped after 120 minutes, its timeout.", thread: { conversation: t.depsFailed.conversation, request: "r4", branch: "deps/2026-11-16" } }),
@@ -272,7 +277,7 @@ function seedRuns() {
       ] } }, thread: { conversation: t.looseEnds.conversation, request: "r20" }, report: { decision: "notify", outcome: "findings", title: "Three loose ends this morning", summary: "Continue the auth refactor; remove the merged flaky worktree.", at: morning(1) + 95 * MINUTE }, usage: { tokens: 38_400 } }),
       run(USER_AUTOMATIONS, "loose-ends", { cause: { kind: "schedule", at: morning(2) + 92 * MINUTE }, status: "completed", at: morning(2) + 92 * MINUTE, startedAt: morning(2) + 92 * MINUTE, endedAt: morning(2) + 94 * MINUTE, gate: { key: "loose-ends:9a0b" }, thread: { conversation: t.looseEnds.conversation, request: "r21" }, report: { decision: "silent", outcome: "no-findings", title: "Nothing new left behind", summary: "Everything it found was already reported yesterday.", at: morning(2) + 94 * MINUTE }, usage: { tokens: 41_900 } }),
       run(USER_AUTOMATIONS, "loose-ends", { cause: { kind: "schedule", at: morning(3) + 92 * MINUTE }, status: "gate-skipped", at: morning(3) + 92 * MINUTE, why: "The gate found nothing." }),
-      run(USER_AUTOMATIONS, "loose-ends", { cause: { kind: "schedule", at: morning(4) + 92 * MINUTE }, status: "skipped", missed: true, at: morning(4) + 92 * MINUTE, why: "Missed: this Mac was asleep or Mako was closed for more than 12 hours past it." }),
+      run(USER_AUTOMATIONS, "loose-ends", { cause: { kind: "schedule", at: morning(4) + 92 * MINUTE }, status: "missed", at: morning(4) + 92 * MINUTE, why: "Missed: this Mac was asleep or Mako was closed for more than 12 hours past it." }),
     ],
     [`${USER_AUTOMATIONS}\u0000agent-friction`]: [
       run(USER_AUTOMATIONS, "agent-friction", { cause: { kind: "schedule", at: morning(2) + 2 * HOUR }, status: "gate-skipped", at: morning(2) + 2 * HOUR, why: "2 refused calls and 1 correction: below the bar." }),
@@ -481,6 +486,15 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
         delete rest.paused
         locals.set(id, { ...rest, enabled, failures: enabled ? 0 : rest.failures, ...(enabled && { enabledAt: Date.now() }), ...(enabled && current && { approved: automationFingerprint(current), approvedDefinition: json(current) }) })
         return changed(project)
+      },
+      runWaitingAutomation: async (project: string, id: string, occurrence: string, place: "here" | "cloud"): Promise<AutomationRunNowResult> => {
+        const held = runs[key(project, id)] ?? []
+        const waiting = held.find((each) => each.occurrence === occurrence)
+        if (!waiting || waiting.status !== "queued" || !waiting.cloud) return waiting && !waiting.cloud ? { run: waiting } : { refused: "That run isn't waiting any more." }
+        const started: AutomationRun = { ...waiting, cloud: undefined, placed: undefined, status: "fired", startedAt: Date.now(), thread: { conversation: RUN_THREADS.byHand.conversation, request: `r-${occurrence}`, ...(place === "cloud" && { place: "cloud" }) } }
+        record(started)
+        changed(project)
+        return { run: started }
       },
       runAutomation: async (project: string, id: string, clientKey: string, approve?: string): Promise<AutomationRunNowResult> => {
         const current = (definitions[project] ?? []).find((each) => each.id === id)

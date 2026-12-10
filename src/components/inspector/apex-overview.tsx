@@ -16,8 +16,10 @@ import { ApexMark } from "@/components/ui/apex-mark"
 import { useTickingText } from "@/components/ui/second-clock"
 import { ShiverElapsed } from "@/components/viewer/shiver-card"
 import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
+import { reviewProposal } from "@/components/composer/review-proposal"
 import { useFinAnswer } from "@/components/viewer/use-fin-answer"
 import { FinRowActions } from "@/components/viewer/fin-row-actions"
+import { HOVER_ROW, ROW_ON_SHELL } from "@/components/ui/row-actions"
 import { FinContextMenu } from "@/components/apexes/fin-menu"
 import { waitsOutside } from "@/lib/shiver-rows"
 import { useHarnessIdentity } from "@/lib/harness-label"
@@ -260,7 +262,8 @@ const FinSection = memo(function FinSection({
 /**
  * One Fin, two lines: its mark, its name and how long it has stood as it does, then what it's doing, waits on or
  * ended with, in one muted line. One that needs the person says its question there and offers its answers under it.
- * Opening it is the row; writing to it or stopping it shows beside under the pointer or focus. Memoized on its entry,
+ * Opening it is the row; writing to it or stopping it stands inside its fill at its end, over its time, under the
+ * pointer or focus. Memoized on its entry,
  * which the roster keeps while it's unchanged.
  */
 const FinRow = memo(function FinRow({
@@ -301,8 +304,8 @@ const FinRow = memo(function FinRow({
   ].filter(Boolean).join(" · ")
   const exit = useExit<HTMLDivElement>(`overview-fin:${group}:${agent.nativeId}`)
   return (
-    <div ref={exit} className={cn("contain-turn group/fin relative", nested && "ml-5")}>
-      <FinRowActions agent={agent} conversation={conversation} always={quiet} className="absolute top-1 right-1 z-[1] bg-shell" />
+    <div ref={exit} className={cn("contain-turn relative", nested && "ml-5")}>
+      <div data-selected={lit || undefined} className={cn(HOVER_ROW, ROW_ON_SHELL, "flex")}>
       <FinContextMenu agent={agent} apex={{ conversation }} apexTitle={apexTitle} nested={nested}>
         <button
           type="button"
@@ -312,7 +315,7 @@ const FinRow = memo(function FinRow({
           aria-current={lit || undefined}
           title={tip}
           onClick={() => onOpen?.(agent)}
-          className={cn("pressable flex w-full items-start gap-2 px-2 py-1.5 text-left transition-colors duration-100 hover:bg-fill-hover", lit && "bg-fill-selected")}
+          className="pressable flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left"
         >
           <span className="flex h-5 w-[1.125rem] shrink-0 items-center justify-center">
             <FinMark agent={agent} state={state} read cut={lit ? "var(--raised)" : "var(--shell)"} />
@@ -321,7 +324,7 @@ const FinRow = memo(function FinRow({
             <span className="flex h-5 min-w-0 items-center gap-2">
               <span className={cn("min-w-0 flex-1 truncate text-ui", needs ? "font-medium text-foreground" : group === "done" ? "text-foreground/70" : "text-foreground")}>{agent.title}</span>
               {where ? <span data-fin-place={where} className="shrink-0 text-label text-faint">{where}</span> : null}
-              {ticking ? null : <ShiverElapsed agent={agent} className="text-label text-faint" />}
+              {ticking ? null : <ShiverElapsed agent={agent} end={!quiet} className="text-label text-faint" />}
             </span>
             <span className={cn("truncate text-label", needs ? "text-foreground/90" : "text-muted-foreground")}>{line}</span>
             <FinMovedLine agent={agent} />
@@ -334,6 +337,8 @@ const FinRow = memo(function FinRow({
           </span>
         </button>
       </FinContextMenu>
+      <FinRowActions agent={agent} conversation={conversation} always={quiet} />
+      </div>
       {needs && ask.ask && conversation ? <FinAnswers agent={agent} conversation={conversation} apexTitle={apexTitle} /> : null}
       {agent.role === LEAD_ROLE && agent.child ? <FinsOfFin thread={agent.child.thread} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} /> : null}
     </div>
@@ -345,7 +350,7 @@ function FinAnswers({ agent, conversation, apexTitle }: { agent: NativeAgent; co
   const { sent, send } = useFinAnswer(agent, conversation)
   const ask = openAsk(childStateOf(agent))?.ask
   if (!ask) return null
-  return <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} typed className="pt-0.5 pr-2 pb-2 pl-[2.125rem]" />
+  return <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} typed onReview={reviewProposal} className="pt-0.5 pr-2 pb-2 pl-[2.125rem]" />
 }
 
 /** A Fin that leads Fins of its own: they fold under it, closed until asked, counted as its badge counts them. */

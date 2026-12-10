@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Action, Blank, IconAction } from "@/components/ui/kit"
 import { Collapse } from "@/components/ui/collapse"
+import { HOVER_ROW, ROW_ON_POPOVER, RowActions } from "@/components/ui/row-actions"
 import { FileIcon } from "@/components/ui/file-icon"
 import { LineCounts, StatusLetter } from "@/components/inspector/change-marks"
 import { PathLabel } from "@/components/ui/path-label"
@@ -109,14 +110,15 @@ function WorkspaceGitLog({
         // Unpushed commits are the ones still under your control.
         const unpushed = index < ahead
         return (
-          <div key={commit.hash} className="group/commit relative">
-            {index < commits.length - 1 ? <span aria-hidden className="pointer-events-none absolute top-[17px] bottom-0 left-[13.5px] w-px bg-foreground/[0.09]" /> : null}
+          <div key={commit.hash} className="relative">
+            {index < commits.length - 1 ? <span aria-hidden className="pointer-events-none absolute top-[17px] bottom-0 left-[13.5px] z-[1] w-px bg-foreground/[0.09]" /> : null}
+            <div className={cn(HOVER_ROW, ROW_ON_POPOVER)}>
             <button
               type="button"
               aria-expanded={expanded}
               onClick={() => toggle(commit.hash)}
               title={`${commit.subject}\n${commit.shortHash} · ${commit.author} · ${new Date(commit.date).toLocaleString()}`}
-              className="pressable flex w-full items-start gap-2.5 py-1.5 pr-9 pl-2 text-left transition-colors duration-100 hover:bg-fill-hover [contain-intrinsic-size:auto_42px] [content-visibility:auto]"
+              className="pressable flex w-full items-start gap-2.5 py-1.5 pr-9 pl-2 text-left [contain-intrinsic-size:auto_42px] [content-visibility:auto]"
             >
               <span aria-hidden className="relative flex h-[18px] w-3 shrink-0 items-center justify-center">
                 <span className={cn(
@@ -137,11 +139,13 @@ function WorkspaceGitLog({
               </span>
             </button>
             {onPickCommit ? (
-              <IconAction label="Open the commit in the center" size="xs" onClick={() => onPickCommit(commit.hash, commit.subject)}
-                className="absolute top-1.5 right-1.5 text-faint opacity-0 group-hover/commit:opacity-100 focus-visible:opacity-100">
-                <Maximize2Icon />
-              </IconAction>
+              <RowActions className="pr-1.5">
+                <IconAction label="Open the commit in the center" size="xs" onClick={() => onPickCommit(commit.hash, commit.subject)} className="text-faint">
+                  <Maximize2Icon />
+                </IconAction>
+              </RowActions>
             ) : null}
+            </div>
             <Collapse open={expanded}>
               <div className="pt-0.5 pb-1.5 pl-[26px]">
                 {commitFiles === undefined ? (

@@ -233,7 +233,7 @@ await test("the 7-day strip: done, quiet, failed and missed by day; older runs d
     { ...base, occurrence: "1", status: "completed", at: now - HOUR, thread: { conversation: "c1", request: "r" } },
     { ...base, occurrence: "2", status: "completed", at: now - 2 * HOUR, thread: { conversation: "c2", request: "r" }, report: { decision: "silent", outcome: "no-findings", title: "t", summary: "s", at: now } },
     { ...base, occurrence: "3", status: "failed", at: now - DAY, thread: { conversation: "c3", request: "r" } },
-    { ...base, occurrence: "4", status: "skipped", missed: true, at: now - 2 * DAY },
+    { ...base, occurrence: "4", status: "missed", at: now - 2 * DAY },
     { ...base, occurrence: "5", status: "gate-skipped", at: now - 3 * DAY },
     { ...base, occurrence: "6", status: "completed", at: now - 9 * DAY, thread: { conversation: "c6", request: "r" } },
   ]

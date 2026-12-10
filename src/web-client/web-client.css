@@ -383,7 +383,7 @@
   .web-fab {
     @apply relative flex size-[50px] shrink-0 items-center justify-center bg-popover text-foreground;
     box-shadow:
-      var(--elevation-floating),
+      var(--elevation-raised),
       inset 0 1px 0 0 var(--glass-rim);
     transition:
       transform 220ms var(--ease-out),
@@ -420,7 +420,7 @@
   }
   .web-install {
     @apply self-stretch bg-raised ring-1 ring-hairline;
-    box-shadow: var(--elevation-floating);
+    box-shadow: var(--elevation-raised);
     animation: web-rise 240ms var(--ease-out) both;
   }
   .web-step {
@@ -475,9 +475,7 @@
     bottom: 0;
     max-height: calc(var(--app-height, 100dvh) - env(safe-area-inset-top) - 12px);
     border-radius: 0;
-    box-shadow:
-      0 -0.5px 0 var(--glass-rim),
-      0 -16px 48px -16px rgb(0 0 0 / 0.45);
+    box-shadow: var(--elevation-sheet);
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
   }
@@ -493,7 +491,7 @@
   .web-sheet[data-form="viewer"] {
     background: var(--popover);
     border-radius: 0;
-    box-shadow: var(--elevation-overlay);
+    box-shadow: var(--elevation-floating);
     padding: 6px 0;
   }
   .web-sheet[data-form="pop"],
@@ -593,6 +591,16 @@
   }
   .web-choice:disabled {
     @apply opacity-45;
+  }
+
+  /* Under the Thread's bar: the Thread it was forked from, split from or opened beside (`OriginCrumb`). */
+  .web-origin-crumb {
+    @apply flex h-7 min-w-0 items-center gap-1 px-1.5;
+  }
+  @media (hover: hover) {
+    button.web-origin-crumb:hover {
+      @apply bg-fill-hover text-foreground;
+    }
   }
 
   /* The Session the composer sends to, under the Thread's bar; pressed, all of them (`SessionSwitcher`). */
@@ -840,7 +848,7 @@
   -webkit-backdrop-filter: blur(20px) saturate(1.8);
   backdrop-filter: blur(20px) saturate(1.8);
   box-shadow:
-    var(--elevation-floating),
+    var(--elevation-raised),
     inset 0 0 0 0.5px var(--hairline),
     inset 0 0.5px 0 0 var(--glass-rim);
 }
@@ -929,6 +937,8 @@
   overflow: hidden;
   border-radius: 0;
   background: var(--raised);
+  /* Raised over the conversation as the desk's ask card is (`.raised-panel`), so it parts from the page and the composer. */
+  box-shadow: var(--elevation-raised);
   animation: web-rise 220ms var(--ease-out) both;
 }
 /* In the Inbox the card lies in the page: no float, no rise, as tall as it needs. */
@@ -1079,7 +1089,7 @@
 /* A message the host refused while the field held other words, with Retry. */
 .web-unsent {
   @apply flex items-center gap-2 bg-raised py-1 pr-1 pl-3.5;
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  box-shadow: var(--elevation-raised);
 }
 .web-unsent-action {
   @apply h-9 px-3 text-label font-medium;

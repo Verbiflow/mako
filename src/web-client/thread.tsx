@@ -17,7 +17,7 @@ import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
 import { Composer } from "./composer"
 import { threadDraftKey } from "./drafts"
-import { webHarnessLabel } from "./labels"
+import { addingWords, webHarnessLabel } from "./labels"
 import { MoveSheet, ThreadMove } from "./move-card"
 import { ContinueOffer, ContinueSheet } from "./continue-cloud"
 import { startContinue, useContinueChoice } from "./continue-actions"
@@ -26,6 +26,9 @@ import { moveKept, startMove, type MoveMac } from "./move-actions"
 import type { MoveWay } from "./move-progress"
 import { askBringBack, listedMove, useBringBackAsked, useMoves } from "./moves"
 import { StartSheet, type AddingTo } from "./new-thread"
+import { OriginCrumb } from "./thread-origin"
+import { useIsWebApex } from "./apexes"
+import { startedFromHere } from "./started"
 import { PreviewSheet, ServerCard } from "./preview"
 import { appKey, appShownAs, askPreview, loopbackTarget, useApps, useThreadApp } from "./previews"
 import { useForm } from "./route"
@@ -53,7 +56,7 @@ import { TranscriptLoading } from "./transcript-loading"
 import { CodeLine, CodeSlowLine } from "./code-unavailable"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 
-export function ThreadScreen({ threadId, sessionId, onBack, onSession, wide }: { threadId: string; sessionId?: string; onBack: () => void; onSession: (session: string) => void; wide: boolean }) {
+export function ThreadScreen({ threadId, sessionId, onBack, onSession, onOpenThread, wide }: { threadId: string; sessionId?: string; onBack: () => void; onSession: (session: string) => void; onOpenThread: (thread: string) => void; wide: boolean }) {
   const thread = useThread(threadId)
   const phase = useAccountList((state) => state.phase)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -64,14 +67,15 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, wide }: {
   // The Session it opened on, when the address names none: kept while the screen is open, so a Session that stops
   // waiting or working doesn't hand the screen to another tab under the person's thumb.
   const [openedOn, setOpenedOn] = useState<string | undefined>(undefined)
+  const apex = useIsWebApex(threadId)
   // One of its Fins opened from a chip under its bar, back to it by the bar's back button.
   const [child, setChild] = useState<{ apex: string; agent: NativeAgent; own?: WebSession } | null>(null)
   if (child && child.apex !== threadId) setChild(null)
   useEffect(() => heading.current?.focus({ preventScroll: true }), [threadId])
   const client = useWebClient()
-  // A branch made from a reply here opens as this Thread's new tab once its owner lists it.
+  // A fork made from a reply here opens as its own Thread once its owner lists it.
   const listedSessions = useMemo(() => thread?.sessions.map((each) => ({ conversation: each.row.conversation, session: each.row.session })) ?? [], [thread])
-  useBranchOpening(listedSessions, onSession)
+  useBranchOpening(listedSessions, onSession, onOpenThread, thread?.id)
   // A Thread on screen is seen: its notices go from this device and every other (`WebPush.seen`), now and each time the
   // page comes back to the front on it (a notification tapped while it was open lands here without a new route). By its
   // Mako Thread ID, which the notices are kept by, whichever ID the route named it by.
@@ -102,7 +106,7 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, wide }: {
   const session = thread.sessions.find((each) => each.row.session === (sessionId ?? openedOn)) ?? openingSession(thread)
   if (sessionId === undefined && openedOn !== session.row.session && !thread.sessions.some((each) => each.row.session === openedOn)) setOpenedOn(session.row.session)
   const owner = ownerOf(session)
-  const addingTo: AddingTo | undefined = session.row.folder && !thread.archived && !session.quietSince ? { thread: thread.id, folder: session.row.folder, owner, where: session.where === CLOUD_WHERE ? "Cloud" : session.where } : undefined
+  const addingTo: AddingTo | undefined = session.row.folder && !thread.archived && !session.quietSince ? { thread: thread.id, folder: session.row.folder, owner, where: session.where === CLOUD_WHERE ? "Cloud" : session.where, ...(apex && { apex: true as const }) } : undefined
   const opened = child ? child.own ?? childSession(session, child.agent) : undefined
   const openChild = (agent: NativeAgent) => {
     if (!agent.child?.conversation) return
@@ -144,6 +148,7 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, wide }: {
             )
           }
         />
+        <OriginCrumb thread={thread} session={session} onOpen={onOpenThread} />
         {thread.sessions.length > 1 ? <SessionSwitcher thread={thread} current={session} wide={wide} onSession={onSession} onAdd={addingTo ? () => setAdding(true) : undefined} /> : null}
         {thread.archived ? null : <PhoneApexDigest thread={thread} session={session} onOpenFin={openChild} />}
         {thread.archived ? null : <PhoneApexQuiet thread={thread} />}
@@ -156,9 +161,16 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, wide }: {
           open={adding}
           adding={addingTo}
           onDismiss={() => setAdding(false)}
-          onStarted={(started) => {
+          onStarted={(started, where) => {
             setAdding(false)
-            // The new Session opens once its owner lists it; until then the Thread stays on the one it was on.
+            // A plain Thread's `+` made a Thread of its own beside this one: it opens, saying where it starts until its
+            // owner lists it. An Apex's new conversation opens once its owner lists it; until then the Thread stays on
+            // the one it was on.
+            if (started.threadId !== thread.id) {
+              startedFromHere(started.threadId, where)
+              onOpenThread(started.threadId)
+              return
+            }
             const listed = thread.sessions.find((each) => each.row.conversation === started.conversationId)
             if (listed) onSession(listed.row.session)
           }}
@@ -335,6 +347,7 @@ export function ThreadActions({ thread, session, onArchived, onAdd, desk = false
   // In a laptop's browser, the desktop's own menu: its rows and glyphs at the desk's size, under the strip's `…`.
   const item = desk ? undefined : "min-h-11 gap-2.5 px-3 text-ui"
   const glyph = desk ? "size-3.5" : "size-4 text-muted-foreground"
+  const apexWords = useIsWebApex(thread.id) ? (true as const) : undefined
   const client = useWebClient()
   const devices = useAccountList((state) => state.devices)
   const moving = useMoves((state) => state.moves.has(thread.id)) || listedMove(thread) !== undefined
@@ -397,7 +410,7 @@ export function ThreadActions({ thread, session, onArchived, onAdd, desk = false
           {onAdd ? (
             <MenuItem onSelect={onAdd} className={item}>
               <PlusIcon className={glyph} />
-              Add a Session
+              {addingWords({ apex: apexWords })}
             </MenuItem>
           ) : null}
           {!session.quietSince ? (
@@ -530,7 +543,7 @@ function SessionSwitcher({ thread, current, wide, onSession, onAdd }: { thread: 
         </span>
       </button>
       {onAdd ? (
-        <button type="button" aria-label="Add a Session" onClick={onAdd} className="web-icon-button size-9 shrink-0">
+        <button type="button" aria-label={addingWords({ apex: true })} onClick={onAdd} className="web-icon-button size-9 shrink-0">
           <PlusIcon className="size-4" />
         </button>
       ) : null}
@@ -598,7 +611,7 @@ function SessionList({ thread, current, now, onPick, onAdd }: { thread: WebThrea
         {onAdd ? (
           <button type="button" className="web-choice text-muted-foreground" onClick={onAdd}>
             <PlusIcon aria-hidden className="size-[18px] shrink-0" />
-            Add a Session
+            {addingWords({ apex: true })}
           </button>
         ) : null}
       </SheetScroll>

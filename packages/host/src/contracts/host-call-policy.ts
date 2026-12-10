@@ -100,6 +100,7 @@ const reads = [
   "mako:thread-archives",
   "mako:thread-groups",
   "mako:thread-purposes",
+  "mako:thread-origin",
   "mako:thread-titles",
   "mako:thread-app-marks",
   /** Connection-local sampling demand; replaying its generation cannot undo a newer demand. */
@@ -446,6 +447,8 @@ const replays = [
   "mako:automations-enabled",
   /** Run now is settled by the caller's key: a repeat is the same occurrence, so the same run and Thread. */
   "mako:automations-run-now",
+  /** A waiting occurrence is claimed once: a repeat finds it running, and answers with its run. */
+  "mako:automations-run-waiting",
   /** A decided proposal answers as it was decided. */
   "mako:automations-decide",
   /** A settled forwarded proposal answers as it was settled. */

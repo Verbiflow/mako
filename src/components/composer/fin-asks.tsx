@@ -1,9 +1,8 @@
 import { useMemo, useState } from "react"
 import { CheckIcon, XIcon } from "lucide-react"
 import { FIN_WORD } from "@mako/host/contracts/agents"
-import { approvalWords, childGroup, childStateOf, childWord, DONE_NEEDS_YOU } from "@mako/host/contracts/children"
+import { approvalWords, childGroup, childStateOf, childWord, DONE_NEEDS_YOU, REVIEW_THE_CHANGE } from "@mako/host/contracts/children"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
-import type { AskReview } from "@mako/host/contracts/config-proposals"
 import { FinMark } from "@/components/stage/child-tabs"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { LiveMark } from "@/components/ui/live-mark"
@@ -19,14 +18,7 @@ import { answerFin, shownFinAsks, type FinAnswer, type PersonAsk } from "@/state
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { AskCard, AskChoice } from "@/components/composer/ask-stepper"
 import { VariablesAskSlot } from "@/components/composer/variables-ask-slot"
-import { automationView, automationsStore } from "@/state/automations"
-import { openAutomations, showAutomation } from "@/state/automations-view"
-
-/** A proposal is reviewed where its change is shown: an automation's page, or the list for one not yet in the file (a create). */
-function reviewProposal({ project, target }: AskReview): void {
-  if (project && automationView(automationsStore.get(), project, target)) showAutomation(project, target)
-  else openAutomations({ kind: "list" })
-}
+import { reviewProposal } from "@/components/composer/review-proposal"
 
 /**
  * One line while the Shiver card is scrolled away and Fins need the person:
@@ -57,7 +49,7 @@ export function FinsNeedYou({
       ? "1 Fin needs you"
       : `${needs.length} Fins need you`
   return (
-    <div className={cn(!compact && "bg-surface/60")}>
+    <div className={cn(!compact && "raised-panel mx-3 mb-2")}>
       <button
         type="button"
         data-shiver-away
@@ -102,7 +94,7 @@ export function FinAsks() {
   // One that needs the person with nothing to answer here (it waits in its own terminal, say) still says on what.
   if (shown.waits)
     return (
-      <p data-own-waits className="mx-3 flex shrink-0 items-center gap-1.5 bg-surface/60 py-2.5 text-label">
+      <p data-own-waits className="raised-panel mx-3 mb-2 flex shrink-0 items-center gap-1.5 px-4 py-2.5 text-label">
         <span className="shrink-0 font-medium text-attention">Needs you</span>
         <span className="min-w-0 text-foreground">{shown.waits}</span>
       </p>
@@ -204,7 +196,7 @@ export function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
               data-fin-answer="review"
               onClick={() => reviewProposal(ask.ask.review!)}
             >
-              Review the change
+              {REVIEW_THE_CHANGE}
             </AskChoice>
             <AskChoice n={2} data-fin-answer="refuse" disabled={sending} onClick={() => send({ allow: false })}>
               <XIcon className="size-3" />

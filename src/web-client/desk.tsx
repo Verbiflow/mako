@@ -25,8 +25,8 @@ import { FinTab } from "@/components/stage/child-tabs"
 import { SessionTabList } from "@/components/stage/session-tabs"
 import { RoutedOpenContext } from "@/components/transcript/routed-open"
 import { Welcome } from "@/components/transcript/transcript"
-import { OceanScene, WindowBackdrop } from "@/components/ui/ocean-scene"
-import { useBackdropBehindWindow } from "@/state/appearance"
+import { OceanScene } from "@/components/ui/ocean-scene"
+import { WindowBackdrop } from "@/components/ui/window-backdrop"
 import { WorkbenchStrip } from "@/components/stage/stage-strip"
 import { Avatar } from "@/components/ui/avatar"
 import { IconAction, Keys } from "@/components/ui/kit"
@@ -69,7 +69,9 @@ import { CLOUD_PLACE } from "./places"
 import type { ScreenRoute, WebRoute } from "./route"
 import { routeHref } from "./route"
 import type { Started } from "./start"
-import { startingWhere } from "./started"
+import { startedFromHere, startingWhere } from "./started"
+import { OriginCrumb } from "./thread-origin"
+import { useIsWebApex } from "./apexes"
 import { archiveWithUndo } from "./archive-thread"
 import { ThreadActions, ThreadBody } from "./thread"
 import { TranscriptLoading } from "./transcript-loading"
@@ -127,7 +129,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
     setStartIn(into)
     navigate({ kind: "new", over: under }, { replace: route.kind === "new" })
   }
-  // The Thread on screen's `+`, which its pane answers with its own Add a Session.
+  // The Thread on screen's `+`, which its pane answers with its own sheet: a new Thread here, or an Apex's new conversation.
   const addSession = useRef<(() => boolean) | null>(null)
   useEffect(() => followListing(), [])
   // The desktop's composer, which a Thread here draws under its transcript: read now, before one opens.
@@ -216,7 +218,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
           {starting ? (
             <DeskStart key="new" startIn={startIn} onDismiss={back} onStarted={onStarted} />
           ) : under.kind === "thread" ? (
-            <DeskThread key={under.thread} threadId={under.thread} sessionId={under.session} addSessionRef={addSession} onArchived={back} onSession={(session) => navigate({ kind: "thread", thread: under.thread, session }, { replace: true })} />
+            <DeskThread key={under.thread} threadId={under.thread} sessionId={under.session} addSessionRef={addSession} onArchived={back} onSession={(session) => navigate({ kind: "thread", thread: under.thread, session }, { replace: true })} onOpenThread={(thread) => navigate({ kind: "thread", thread })} />
           ) : under.kind === "settings" || under.kind === "setup" ? (
             <LazyBoundary fallback={() => <ScreenFailed what="Settings" className="bg-shell" />}>
               <Suspense fallback={<ScreenLoading what="Settings" className="bg-shell" />}>
@@ -499,8 +501,9 @@ function DeskEmpty({ onNew }: { onNew: () => void }) {
  * The open Thread: the desktop's strip (its Session tabs, the desktop's own, then where it runs and its menu), then
  * the Session's transcript and composer.
  */
-function DeskThread({ threadId, sessionId, addSessionRef, onArchived, onSession }: { threadId: string; sessionId?: string; addSessionRef: React.RefObject<(() => boolean) | null>; onArchived: () => void; onSession: (session: string) => void }) {
+function DeskThread({ threadId, sessionId, addSessionRef, onArchived, onSession, onOpenThread }: { threadId: string; sessionId?: string; addSessionRef: React.RefObject<(() => boolean) | null>; onArchived: () => void; onSession: (session: string) => void; onOpenThread: (thread: string) => void }) {
   const thread = useThread(threadId)
+  const apex = useIsWebApex(threadId)
   const phase = useAccountList((state) => state.phase)
   const client = useWebClient()
   const [adding, setAdding] = useState(false)
@@ -517,7 +520,7 @@ function DeskThread({ threadId, sessionId, addSessionRef, onArchived, onSession 
   }, [client, seenThread])
   const session = thread ? (thread.sessions.find((each) => each.row.session === (sessionId ?? openedOn)) ?? openingSession(thread)) : undefined
   if (thread && session && sessionId === undefined && openedOn !== session.row.session && !thread.sessions.some((each) => each.row.session === openedOn)) setOpenedOn(session.row.session)
-  const addingTo: AddingTo | undefined = thread && session?.row.folder && !thread.archived && !session.quietSince ? { thread: thread.id, folder: session.row.folder, owner: ownerOf(session), where: session.where === CLOUD_WHERE ? "Cloud" : session.where } : undefined
+  const addingTo: AddingTo | undefined = thread && session?.row.folder && !thread.archived && !session.quietSince ? { thread: thread.id, folder: session.row.folder, owner: ownerOf(session), where: session.where === CLOUD_WHERE ? "Cloud" : session.where, ...(apex && { apex: true as const }) } : undefined
   const canAdd = addingTo !== undefined
   useEffect(() => {
     addSessionRef.current = canAdd
@@ -586,6 +589,7 @@ function DeskThread({ threadId, sessionId, addSessionRef, onArchived, onSession 
         {tabs.length ? <SessionTabList tabs={tabs} here={{ thread: thread.id, session: session.row.session }} paneId="main" agentActive={!opened} /> : null}
         {child && opened ? <FinTab agent={child} onClose={closeDeskFin} /> : null}
       </WorkbenchStrip>
+      {opened ? null : <OriginCrumb thread={thread} session={session} onOpen={onOpenThread} />}
       {/* Its Mac off, Agents has no live conversation to open on: the Apex's digest, from the account's list, stands here. */}
       {session.quietSince && !opened && !thread.archived ? <PhoneApexDigest thread={thread} session={session} onOpenFin={openChild} /> : null}
       <div data-slide-anchor="center" className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -600,8 +604,14 @@ function DeskThread({ threadId, sessionId, addSessionRef, onArchived, onSession 
           open={adding}
           adding={addingTo}
           onDismiss={() => setAdding(false)}
-          onStarted={(started) => {
+          onStarted={(started, where) => {
             setAdding(false)
+            // A plain Thread's `+` made a Thread of its own beside this one, which opens.
+            if (started.threadId !== thread.id) {
+              startedFromHere(started.threadId, where)
+              onOpenThread(started.threadId)
+              return
+            }
             const listed = thread.sessions.find((each) => each.row.conversation === started.conversationId)
             if (listed) onSession(listed.row.session)
           }}
@@ -613,7 +623,6 @@ function DeskThread({ threadId, sessionId, addSessionRef, onArchived, onSession 
 
 /** New, as the desk's new thread: a tab of its own, the opening screen, and the composer tiled across the foot of the pane. */
 function DeskStart({ startIn, onDismiss, onStarted }: { startIn: StartIn | undefined; onDismiss: () => void; onStarted: (started: Started, where: string) => void }) {
-  const behindWindow = useBackdropBehindWindow()
   // Escape leaves, unless a choice of the start's is open over it: that one closes first.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -640,7 +649,7 @@ function DeskStart({ startIn, onDismiss, onStarted }: { startIn: StartIn | undef
       {/* The desktop's opening screen, its pane's own: the engraving under the headline and the composer, whose chips
           say where it runs and in what. */}
       <div data-slide-anchor="center" className="agent-surface relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
-        {behindWindow ? null : <OceanScene />}
+        <OceanScene />
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Welcome />
         </div>

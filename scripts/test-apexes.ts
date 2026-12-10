@@ -367,6 +367,19 @@ try {
   const twice = accepted(await service.gather(docs.thread, [plain.thread], false, "person"))
   assert.equal(twice.stayed[0]!.why, "“Fix the login crash” already works for Mobile. A Thread works for one Apex: hand it over from there.")
 
+  // A Thread that leads Fins of its own is filed as a lead Fin: its Fins come with it, as the Apex's grandchildren.
+  const leading = thread("codex", folder, "Checkout rewrite")
+  const leadingSession = store.journalPlacement(leading.conversation)!.session
+  const grandchild = thread("claude", folder, "Checkout tests")
+  store.keepEdge({
+    child: ThreadIdSchema.parse(grandchild.thread), parent: ThreadIdSchema.parse(leading.thread), parentSession: leadingSession, name: "tests", role: "worker", origin: "started",
+    asked: { brief: { objective: "Write the checkout tests." } }, op: `start:${leading.thread}:tests`, startedBy: { kind: "agent", session: leadingSession }, createdAt: clock++,
+  })
+  const filed = accepted(await service.gather(mobile.thread, [leading.thread], false, "person"))
+  assert.deepEqual(filed.moved.map((each) => each.thread), [leading.thread], "a Thread leading Fins is filed")
+  assert.equal(store.edges().of(leading.thread)?.role, "lead", "as a lead Fin")
+  assert.equal(store.edges().of(grandchild.thread)?.parent, leading.thread, "its Fins stay its own, the Apex's grandchildren")
+
   // Handed to another Apex: a move.
   const handed = await service.hand(mobile.thread, plain.thread, "Docs", false)
   assert.ok(!("refused" in handed))
@@ -473,8 +486,9 @@ try {
   assert.equal(store.apex(far.thread)?.name, "Other folder work")
   assert.equal(store.apex(far.thread)?.from, "thread")
   const demoted = service.demote(mobile.thread)
-  assert.deepEqual(accepted(demoted).released, [wide.thread])
+  assert.deepEqual(accepted(demoted).released, [wide.thread, leading.thread])
   assert.equal(store.edges().of(wide.thread), undefined, "a Thread moved in goes back to being its own")
+  assert.equal(store.edges().of(grandchild.thread)?.parent, leading.thread, "with its own Fins")
   assert.equal(store.apex(mobile.thread), undefined)
   assert.ok(existsSync(join(root, "user", "apexes", mobile.thread, "PLAN.md")), "its files stay")
   assert.equal(service.turnLines(mobile.conversation).length, 0, "a Thread again, it reads no plan")

@@ -2241,6 +2241,13 @@ const inputs = {
   "mako:automations-run-now": () =>
     z.tuple([z.string(), z.string(), z.string(), z.string().optional()]),
   "mako:automations-run-of": () => z.tuple([z.string()]),
+  "mako:automations-run-waiting": () =>
+    z.tuple([
+      z.string(),
+      z.string(),
+      z.string(),
+      z.union([z.literal("cloud"), z.literal("here")]),
+    ]),
   "mako:automations-runs": () =>
     z.tuple([z.string(), z.string().optional(), z.number().optional()]),
   "mako:automations-save": () =>
@@ -5174,6 +5181,7 @@ const inputs = {
       z.object({ device: z.string(), name: z.string().optional() }),
     ]),
   "mako:thread-open": () => z.tuple([z.string()]),
+  "mako:thread-origin": () => z.tuple([z.string()]),
   "mako:thread-original": () => z.tuple([z.string(), z.string()]),
   "mako:thread-owner-resolve": () => z.tuple([z.string()]),
   "mako:thread-page": () =>
@@ -5603,6 +5611,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:automations-run", "conversations"],
   ["mako:automations-run-now", "workspaces"],
   ["mako:automations-run-of", "workspaces"],
+  ["mako:automations-run-waiting", "workspaces"],
   ["mako:automations-runs", "workspaces"],
   ["mako:automations-save", "workspaces"],
   ["mako:automations-templates", "workspaces"],
@@ -6096,6 +6105,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:thread-move", "conversations"],
   ["mako:thread-move-check", "conversations"],
   ["mako:thread-open", "threads"],
+  ["mako:thread-origin", "threads"],
   ["mako:thread-original", "threads"],
   ["mako:thread-owner-resolve", "conversations"],
   ["mako:thread-page", "threads"],
