@@ -30,7 +30,7 @@ export function ProposedPlanCard({ plan, streaming }: { plan: ProposedPlan; stre
         <div className="relative bg-raised">
           <div
             className={cn(
-              "absolute top-2 right-2 z-10 flex items-center gap-0.5 bg-raised p-0.5",
+              "raised-panel absolute top-2 right-2 z-10 flex items-center gap-0.5 p-0.5",
               "opacity-0 transition-opacity duration-150 group-hover/plan:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100"
             )}
           >

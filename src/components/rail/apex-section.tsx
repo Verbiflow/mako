@@ -242,7 +242,7 @@ function ApexDragLayer() {
         ? createPortal(
             <>
               {drag.line ? <span aria-hidden data-apex-drop-line className="pointer-events-none fixed z-50 h-0.5 bg-foreground/45" style={drag.line} /> : null}
-              <span aria-hidden data-apex-drag-ghost className="card-floating pointer-events-none fixed z-50 flex h-8 items-center gap-2 px-2 text-ui text-foreground" style={{ top: drag.y + 8, left: rail.left + 20, width: rail.width - 28 }}>
+              <span aria-hidden data-apex-drag-ghost className="raised-panel pointer-events-none fixed z-50 flex h-8 items-center gap-2 px-2 text-ui text-foreground" style={{ top: drag.y + 8, left: rail.left + 20, width: rail.width - 28 }}>
                 <ApexAvatar project={drag.project} size={20} />
                 <span className="truncate">{drag.title}</span>
               </span>
