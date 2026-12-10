@@ -1,4 +1,4 @@
-import { ConversationControlSchema, compactionPending } from "@mako/host/contracts/conversation-control"
+import { ConversationControlSchema, compactionPending, compareNativeCheckpoint } from "@mako/host/contracts/conversation-control"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { Git } from "@mako/git"
 import { ProviderFailureError, providerTextEvidence } from "@mako/host/contracts/provider-failure"
@@ -2756,6 +2756,95 @@ async function restartContinued() {
   console.log("PASS: after Mako restarts, a turn its exit cut short continues if the person chose so, naming what stopped, at most three times in five minutes; a handoff keeps the same list")
 }
 
+/**
+ * A turn Mako's exit cuts short is Mako's own after the restart. Its harness's process writes its record as it goes
+ * down, after the turn settled here, so the record has moved past what this host read. The exit takes no coverage
+ * checkpoint while the conversation closes: one taken then covered the cut turn, and the next host read the record's
+ * move as the session continued outside Mako (2026-12-10). The reconnect says the move was the interrupted turn's.
+ */
+async function quitCutTurnStaysMakos() {
+  const root = mkdtempSync(join(tmpdir(), "mako-live-quit-record-"))
+  const id = randomUUID()
+  const record = join(root, "native-quit")
+  writeFileSync(record, "opened\n")
+  const emitters: Array<(event: LiveDriverEvent) => void> = []
+  const prompts: string[] = []
+  const session = (bindingId: string, patch: Partial<LiveSessionState> = {}): LiveSessionState => ({
+    id: bindingId, nativeId: "native-quit", nativePath: record, harness: "test-provider", cwd: root,
+    status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [], ...patch,
+  })
+  const driver: ProviderLiveDriver = {
+    ...fixtureCapabilities,
+    resume: fixtureResume(),
+    provider: "test-provider",
+    available: () => true,
+    start: async (_cwd, options) => {
+      if (options.emit) emitters.push(options.emit)
+      return session(options.conversationId)
+    },
+    prompt: async (bindingId, text, _attachments, _settings, dispatch) => {
+      prompts.push(text)
+      writeFileSync(record, `${readFileSync(record, "utf8")}prompt ${text}\n`)
+      dispatch.report({ kind: "submitted", source: "transport-call" })
+      emitters.at(-1)?.({ type: "live-session", session: session(bindingId, { status: "running" }) })
+      dispatch.report({ kind: "accepted", source: "native-echo" })
+      // The first turn ends, and its end is the checkpoint; the second is still running when Mako quits.
+      if (text === "first") setTimeout(() => {
+        writeFileSync(record, `${readFileSync(record, "utf8")}reply\n`)
+        emitters.at(-1)?.({ type: "live-session", session: session(bindingId, { status: "ready" }) })
+      }, 5)
+    },
+    permission: async () => {},
+    cancel: async () => {},
+    // The process, told to go, writes the turn's end into its record on its way out, as Claude's does.
+    close: async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 20))
+      writeFileSync(record, `${readFileSync(record, "utf8")}interrupted\n`)
+    },
+    setMode: async () => {},
+  }
+  const checkpoint = async (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex")
+  const open = () => new LiveConversations({
+    appPath: root, root: join(root, "journals"), driver: () => driver, history: async () => null,
+    emit: () => {}, autoContinueDelayMs: 20, checkpoint,
+    resumeVerdict: async (binding) => ({ kind: "resumable", record: compareNativeCheckpoint(binding.checkpoint, await checkpoint(record)) }),
+  })
+  const reconnected: HostLogLine[] = []
+  const stopHearing = followHostLog((line) => { if (line.scope === "transfer" && /past checkpoint|outside Mako/.test(line.message)) reconnected.push(line) })
+  let owner = open()
+  try {
+    await owner.start("test-provider", root, { conversationId: id })
+    owner.submit(id, randomUUID(), "first")
+    await waitFor(() => owner.snapshot(id)?.requests[0]?.status === "completed", "the first turn did not end")
+    await waitFor(() => owner.snapshot(id)?.control?.bindings[0]?.checkpoint !== undefined, "the first turn's end took no checkpoint")
+    const quiet = owner.snapshot(id)!.control!.bindings[0]!
+    const cut = randomUUID()
+    owner.submit(id, cut, "second")
+    await waitFor(() => owner.snapshot(id)?.requests[1]?.status === "dispatching", "the second turn was not dispatched")
+    // As the lifecycle stops for a quit, restart or install: every conversation closes for the exit, then the host stops.
+    await owner.closeForExit()
+    await owner.stop()
+
+    owner = open()
+    const binding = owner.snapshot(id)!.control!.bindings[0]!
+    const prompt = owner.snapshot(id)!.blocks.findIndex((block) => block.type === "user" && block.requestId === cut)
+    assert.ok(prompt >= 0, "the cut turn's prompt is in the transcript")
+    assert.deepEqual([binding.checkpoint, binding.coveredBlocks], [quiet.checkpoint, quiet.coveredBlocks], "the exit took no checkpoint: the last quiet turn's stands")
+    assert.ok(binding.coveredBlocks <= prompt, "so the cut turn is past what the checkpoint covers")
+    assert.notEqual(binding.checkpoint, await checkpoint(record), "the record moved after the exit's last reading of it")
+    assert.equal(owner.snapshot(id)!.requests[1]?.interruption?.reason, "host-quit")
+    owner.continueRestarted()
+    await waitFor(() => prompts.length === 3, "the continuation was not sent after the restart")
+    await waitFor(() => reconnected.length > 0, "the reconnect said nothing of the record's move")
+    assert.deepEqual(reconnected.map((line) => [line.message, line.fields?.cause]), [["reconnected past checkpoint", "interrupted turn"]], "the record's move is the cut turn's, never a session continued outside Mako")
+  } finally {
+    stopHearing()
+    await owner.stop()
+    rmSync(root, { recursive: true, force: true })
+  }
+  console.log("PASS: a turn Mako's exit cut short reads as its own after the restart, though its harness wrote its record on the way out")
+}
+
 /** What the fixture driver does when the host cancels or closes it, set per case. */
 interface DriverHooks {
   cancel?: () => void
@@ -3215,6 +3304,7 @@ await hibernatesAndWakesExactlyOnce("changed-store")
 await compactsAfterHibernation()
 await turnEndBatchSaysItsWorkEnded()
 await resumesAfterQuitInFirstTurn()
+await quitCutTurnStaysMakos()
 await backgroundWorkKeepsProviderResident()
 await boundsWarmProviders()
 await prewarmOverlapsTyping()
