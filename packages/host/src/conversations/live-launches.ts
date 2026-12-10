@@ -325,15 +325,18 @@ export class LiveLaunches {
         if (resident.generation !== generation) {
           try {
             await driver.close(id)
-            await revokeTools(dependencies, id, conversation)
-            resident.opening = false
-            resident.driver = null
-            this.access.noteWork(resident)
           } catch (error) {
-            resident.driver = driver
-            resident.connections.set(id, { driver, session })
-            throw error
+            // One its admission closes again until it's gone is let go as a closed one is (`AdmittedLiveDriver.lingering`).
+            if (!driver.lingering?.(id)) {
+              resident.driver = driver
+              resident.connections.set(id, { driver, session })
+              throw error
+            }
           }
+          await revokeTools(dependencies, id, conversation)
+          resident.opening = false
+          resident.driver = null
+          this.access.noteWork(resident)
           return
         }
         // The driver reports its session under the binding it runs (a relaunched one isn't the conversation's own);
@@ -373,9 +376,13 @@ export class LiveLaunches {
           () => false
         )
         await revokeTools(dependencies, id, conversation)
-        resident.opening = !closed
-        resident.driver = closed ? null : driver
-        if (closed) resident.connections.clear()
+        // A process whose close failed is let go as a closed one is, its hold kept: its admission closes it again until
+        // it's gone, and the next start of this binding waits for that (`AdmittedLiveDriver.lingering`). Held on to, the conversation
+        // stayed opening for good, and every message queued silently behind it.
+        const letGo = closed || Boolean(driver.lingering?.(id))
+        resident.opening = !letGo
+        resident.driver = letGo ? null : driver
+        if (letGo) resident.connections.clear()
         const requests = this.access.failedStart(resident, { error }, options.resume !== undefined)
         // A message that goes again by itself leaves the session to reopen then, not failed.
         const waits = retriesBegun(resident.snapshot.requests, requests) || folderHeld(resident.snapshot.requests, requests)
@@ -385,7 +392,7 @@ export class LiveLaunches {
           session: {
             ...resident.snapshot.session,
             status: waits ? "ready" : "failed",
-            connection: closed ? "disconnected" : "connected",
+            connection: letGo ? "disconnected" : "connected",
             error: waits ? undefined : errorMessage({ error }),
             failureEvidence: waits ? undefined : failureEvidenceOf({ error }),
           },

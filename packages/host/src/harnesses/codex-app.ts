@@ -806,18 +806,23 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
             deadline = setTimeout(() => reject(new Error("Codex Close cleanup was not confirmed before the shutdown deadline")), SHUTDOWN_GRACE_MS)
           }),
         ])
+      } catch (error) {
+        // A close is done once its process is gone, which ending it below confirms or refuses. A cancel not confirmed in
+        // time, or a transport that ended under it, ends with that process: rethrown, it failed a close whose process was
+        // gone, and the binding refused input until a close went again (2026-12-10).
+        hostWarn("codex", "a session closed without its turn's cleanup confirmed; ending its process ends that work", { session: id, error: errorMessage({ error }) })
       } finally {
         clearTimeout(deadline)
-        updateState(live, { status: "closed" })
-        live.stream?.closed()
-        disposeLive(live, new Error("Codex session closed"))
-        // One that outlives this rejects the close and stays in `sessions`, for the next close to try again. Its pipes
-        // close once it exits (`spawnProviderProcess`).
-        await closeProviderProcess(live.child)
-        await live.processClosed
-        await live.approvals.close()
-        if (sessions.get(id) === live) sessions.delete(id)
       }
+      updateState(live, { status: "closed" })
+      live.stream?.closed()
+      disposeLive(live, new Error("Codex session closed"))
+      // One that outlives this rejects the close and stays in `sessions`, for the next close to try again. Its pipes
+      // close once it exits (`spawnProviderProcess`).
+      await closeProviderProcess(live.child)
+      await live.processClosed
+      await live.approvals.close()
+      if (sessions.get(id) === live) sessions.delete(id)
     })
     closingSessions.set(id, operation)
     try {

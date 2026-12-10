@@ -1,5 +1,8 @@
 import { traceProviderLaunch } from "./provider-launch.js"
+import { outlivedProcess } from "./provider-process.js"
 import { unwatchedWork, type HostWork } from "../base/event-loop.js"
+import { errorMessage, type FailureBoundary } from "../base/error-message.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import { ExecutionIdentityMismatch, type AccountLaunch, type HarnessAccounts } from "./accounts.js"
 import type { UsageAmendment } from "./account-usage-readings.js"
 import { confirmAccount, type ExecutionContext } from "../contracts/execution-context.js"
@@ -31,13 +34,32 @@ export function accountAdmission(accounts: HarnessAccounts): AccountAdmission {
   }
 }
 
+/** The first wait before a close that failed goes again by itself, doubling up to `CLOSE_AGAIN_MAX_MS`. */
+const CLOSE_AGAIN_MS = 15_000
+const CLOSE_AGAIN_MAX_MS = 5 * 60_000
+
+/**
+ * A binding whose close failed: its process may still be alive and write its session, so its owner takes no input and
+ * nothing else starts under the binding. It is closed again when Node sees the process exit, on a doubling backoff, and
+ * at once when a start of the binding waits for it, until a close confirms it gone.
+ */
+interface Lingering {
+  /** Settles once a close confirms the process gone and the binding is free. Never rejects. */
+  gone: Promise<void>
+  settle: () => void
+  attempts: number
+  timer?: ReturnType<typeof setTimeout>
+  /** Starts waiting for the process to be gone; an explicit close of the binding turns them away. */
+  waiting: Set<(error: Error) => void>
+}
+
 interface Owner {
   /** The account the conversation runs on instead of the selected one, read at launch and before each input. */
   pinned?: () => string | undefined
   opening: Promise<LiveSessionState>
   launch?: AccountLaunch
   closing?: Promise<void>
-  cleanupFailed?: boolean
+  lingering?: Lingering
   opened?: boolean
   /** Read beside startup so confirming identity adds no launch latency. */
   expected?: Promise<string | undefined>
@@ -63,23 +85,84 @@ function confirmed(owner: Owner, session: LiveSessionState): LiveSessionState {
  * This owns startup/close races and warm-input admission, not native auth or
  * external-CLI exclusion. No checks run on streamed tokens. The launch
  * account stays held while its owner exists, so removing it waits for the
- * process; an owner whose cleanup failed may still have one and keeps it. */
+ * process; an owner whose cleanup failed may still have one and keeps it.
+ *
+ * This is the one place that knows a binding's process may still be alive
+ * after a close of it failed (`lingering`), whichever path asked for the
+ * close: it closes that process again by itself until it is gone, a start of
+ * the binding waits for that instead of being refused, and the conversation
+ * reads it here rather than keeping its own copy (2026-12-10: a close judged
+ * a process still running while the host's loop was held, and its Thread
+ * refused every message until the host restarted). */
 export function withExecutionAdmission(driver: ProviderLiveDriver, admission: AccountAdmission, work: HostWork = unwatchedWork, floor?: RuntimeFloor): AdmittedLiveDriver {
   const owners = new Map<string, Owner>()
   const release = (id: string, owner: Owner): void => {
     if (owners.get(id) !== owner) return
     owners.delete(id)
     owner.launch?.hold?.release()
+    const lingering = owner.lingering
+    if (!lingering) return
+    owner.lingering = undefined
+    clearTimeout(lingering.timer)
+    hostLog("provider", "a provider process whose close failed is gone; its binding is free", { harness: driver.provider, binding: id, attempts: lingering.attempts })
+    lingering.settle()
   }
   const current = (id: string, owner: Owner): void => {
-    if (owners.get(id) !== owner || owner.closing || owner.cleanupFailed)
+    if (owners.get(id) !== owner || owner.closing || owner.lingering)
       throw new Error("The agent execution owner changed or is closing. No input was dispatched.")
+  }
+  /** A close of `owner`'s process failed: it is kept, and closed again when its process exits and on the backoff. */
+  const linger = (id: string, owner: Owner, failure: FailureBoundary): void => {
+    if (owners.get(id) !== owner) return
+    let lingering = owner.lingering
+    if (!lingering) {
+      let settle = () => {}
+      const gone = new Promise<void>((resolve) => { settle = resolve })
+      lingering = { gone, settle, attempts: 0, waiting: new Set() }
+      owner.lingering = lingering
+    }
+    lingering.attempts += 1
+    clearTimeout(lingering.timer)
+    lingering.timer = setTimeout(() => closeAgain(id, owner), Math.min(CLOSE_AGAIN_MS * 2 ** (lingering.attempts - 1), CLOSE_AGAIN_MAX_MS))
+    lingering.timer.unref?.()
+    hostWarn("provider", "a provider process didn't confirm it closed; Mako closes it again by itself", { harness: driver.provider, binding: id, attempt: lingering.attempts, error: errorMessage(failure) })
+    // After this failure has settled, which an exit already seen would otherwise race.
+    void outlivedProcess(failure)?.exited.then(() => setImmediate(() => closeAgain(id, owner)))
+  }
+  const closeAgain = (id: string, owner: Owner): void => {
+    if (owners.get(id) === owner && owner.lingering) void closeOwner(id, owner).catch(() => undefined)
   }
   const start = (cwd: string, options: ProviderStartOptions): Promise<LiveSessionState> => {
     const id = options.conversationId
-    if (owners.has(id)) return Promise.reject(new Error("This binding already has an execution owner."))
+    const previous = owners.get(id)
+    const lingering = previous?.lingering
+    if (previous && lingering) {
+      // Its earlier process may still write the session, so nothing starts beside it: that one is closed again now, and
+      // this start goes once a close confirms it gone. A Close of the binding meanwhile turns the start away.
+      hostLog("provider", "a start waits for its binding's earlier process to close", { harness: driver.provider, binding: id })
+      return new Promise<void>((resolve, reject) => {
+        const turnAway = (error: Error) => {
+          lingering.waiting.delete(turnAway)
+          reject(error)
+        }
+        lingering.waiting.add(turnAway)
+        void lingering.gone.then(() => {
+          lingering.waiting.delete(turnAway)
+          resolve()
+        })
+        closeAgain(id, previous)
+      }).then(() => start(cwd, options))
+    }
+    if (previous) return Promise.reject(new Error("This binding already has an execution owner."))
     const emit = (event: LiveDriverEvent) =>
       options.emit(event.type === "live-session" && owners.get(id) === owner ? { ...event, session: confirmed(owner, event.session) } : event)
+    // A start that fails ends what it began. A cleanup that fails keeps the owner, which closes it again by itself
+    // (`linger`): the start fails for its own reason, never for that, so what waited for it is judged by its reason.
+    const cleanUp = async (): Promise<void> => {
+      if (owner.closing) return
+      try { await driver.close(id) }
+      catch (cleanup) { linger(id, owner, { error: cleanup }) }
+    }
     const owner: Owner = { pinned: options.pinnedAccount, opening: Promise.resolve().then(() => traceProviderLaunch(driver.provider, id, async (trace) => {
       // An installation already read as below its harness's oldest version starts nothing.
       const tooOld = floor && await trace.step("runtime-discovery", () => floor.before(driver.provider))
@@ -112,13 +195,7 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
       } catch (error) {
         // A rejected handshake may already own a child. Release only after
         // cleanup succeeds; a concurrent Close owns and drains its own path.
-        if (!owner.closing) {
-          try { await driver.close(id) }
-          catch (cleanup) {
-            owner.cleanupFailed = true
-            throw new AggregateError([error, cleanup], "Agent startup failed and its process could not close.", { cause: cleanup })
-          }
-        }
+        await cleanUp()
         throw error
       }
       owner.opened = true
@@ -127,33 +204,25 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
       // A runtime that reports a version below its harness's oldest, which no reading had, is not kept.
       const reported = floor?.refusal(driver.provider, session.executionContext)
       if (reported) {
-        if (!owner.closing) {
-          try { await driver.close(id) }
-          catch (cleanup) { owner.cleanupFailed = true; throw cleanup }
-        }
+        await cleanUp()
         throw new Error(reported)
       }
       try {
         await admission.assertCurrent(driver.provider, launch, options.pinnedAccount?.())
         current(id, owner)
       } catch (error) {
-        if (!owner.closing) {
-          try { await driver.close(id) }
-          catch (cleanup) { owner.cleanupFailed = true; throw cleanup }
-        }
+        await cleanUp()
         throw error
       }
       return confirmed(owner, session)
     }, work)) }
     owners.set(id, owner)
     void owner.opening.catch(() => {
-      if (!owner.closing && !owner.cleanupFailed) release(id, owner)
+      if (!owner.closing && !owner.lingering) release(id, owner)
     })
     return owner.opening
   }
-  const close = (id: string): Promise<void> => {
-    const owner = owners.get(id)
-    if (!owner) return Promise.resolve().then(() => driver.close(id))
+  const closeOwner = (id: string, owner: Owner): Promise<void> => {
     if (owner.closing) return owner.closing
     const closing = Promise.resolve().then(async () => {
       // Let provider-owned cancellation interrupt an initialized startup, then
@@ -169,14 +238,22 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
         if (earlyFailure) throw new AggregateError([earlyFailure.error, error], "Agent startup and final cleanup failed.", { cause: error })
         throw error
       }
-      // Drain even when early cancellation failed. Keep the failed owner for
-      // an explicit cleanup retry; never lose a process that starts afterward.
+      // Drain even when early cancellation failed. Keep the failed owner, closed
+      // again by itself; never lose a process that starts afterward.
       if (earlyFailure) throw earlyFailure.error
       release(id, owner)
-    }).catch(error => { owner.cleanupFailed = true; throw error })
+    }).catch(error => { linger(id, owner, { error }); throw error })
       .finally(() => { if (owner.closing === closing) owner.closing = undefined })
     owner.closing = closing
     return closing
+  }
+  const close = (id: string): Promise<void> => {
+    const owner = owners.get(id)
+    if (!owner) return Promise.resolve().then(() => driver.close(id))
+    // A Close asked of the binding is no longer waited out by a start behind its earlier process.
+    for (const turnAway of owner.lingering?.waiting ?? [])
+      turnAway(new Error("The conversation closed before its earlier process finished closing. Nothing was started."))
+    return closeOwner(id, owner)
   }
   const ready = async (id: string): Promise<Owner> => {
     const owner = owners.get(id)
@@ -196,6 +273,12 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
   const compaction = driver.compaction
   return {
     ...driver, start, close,
+    lingering: (id) => {
+      const owner = owners.get(id)
+      if (!owner?.lingering) return undefined
+      closeAgain(id, owner)
+      return owner.lingering.gone
+    },
     runtimeOldest: () => floor?.oldest(driver.provider),
     // What it finds decides nothing: the prompt's own admission reads again as it is sent, and refuses there.
     admitAhead: (id) => { void ready(id).catch(() => undefined) },

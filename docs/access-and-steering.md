@@ -1077,19 +1077,30 @@ in starts with the Thread's values its launch read (`Resident.startedWith`);
 past the window, in another folder or title, or after its worktree was made
 again, it reads them again. The resume verdict and the tools' grant are asked
 at every wake.
-A close that can't prove its process gone (`ProviderProcessOutlivedError`)
-leaves the provider where it was: its execution owner takes no input, and
-nothing starts in its place while the process may still write the session.
-That close is never where the Thread stays. It goes again when Node sees the
-process exit, when a message comes or the person writes (`drain`, `prewarm`),
-and on a backoff from 15 s to five minutes (`LiveHibernation.closeAgain`), as a
-hibernation that lets what never reached the provider wait; once it succeeds,
-the provider wakes for what is queued. "Outlived" itself is judged a grace
-after SIGKILL was actually sent, by the clock, and after one poll of the loop,
-where Node reads an exit: a loop held while the process exited (a Mac waking
-from sleep runs every due timer at once) once read as a process still running,
-and its Thread refused every message until the host restarted
-(`endProviderProcess`, `test-provider-process.ts`, `test-close-again.ts`).
+A close that fails is never where a Thread stays, whatever asked for it: a
+hibernation, a wake or first start that failed and ended its process, the
+person's Close or Stop, an update's exit, an account change, a switch retiring
+its source. Execution admission is the one place that knows a binding's process
+may still be alive after a close of it failed (`AdmittedLiveDriver.lingering`):
+its owner takes no input, nothing else starts under that binding, and admission
+closes the process again by itself when Node sees it exit and on a backoff from
+15 s to five minutes, until a close confirms it gone and frees the binding. The
+conversation reads that fact there and keeps no copy of its own: it lets go of
+such a process as of one that closed (`letGoLingering`), so it rests on its
+native session, never refusing input or failing a message for the close. The
+next message, Resume, retry or wake starts the binding again, and that start
+waits for the process to be gone (each such ask closes it again at once); a
+Close of the conversation turns a waiting start away. A switch whose source
+won't close completes on its destination, which runs its own session; an
+update's exit waits for lingering processes within its deadline, since the next
+host knows nothing of them. A failed start rejects with its own reason, not its
+cleanup's, so what waited for it is judged by that reason. "Outlived" itself is
+judged a grace after SIGKILL was actually sent, by the clock, and after one poll
+of the loop, where Node reads an exit: a loop held while the process exited (a
+Mac waking from sleep runs every due timer at once) once read as a process still
+running, and its Thread refused every message until the host restarted
+(2026-12-09, 12-10; `endProviderProcess`, `test-provider-process.ts`,
+`test-close-again.ts`, `test-execution-admission.ts`).
 While a provider rests warm, a job has its harness's held credential reads
 checked every 2.5 s (`keepAccountsFresh`, `CredentialRevisions.refresh`): on
 Claude, the Keychain item's last-written stamp, read from its attributes by
