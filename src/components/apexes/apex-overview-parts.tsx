@@ -3,7 +3,7 @@ import { CheckIcon, ChevronRightIcon, MessageCircleQuestionIcon, PencilLineIcon,
 import { PlanQuestionAnswers } from "@/components/apexes/plan-question"
 import { DescriptionCount, DescriptionField } from "@/components/apexes/description-field"
 import { FIN_WORD } from "@mako/host/contracts/agents"
-import { betweenStateWords, betweenTime, DIGEST_HEADINGS, descriptionRefusal, RULE_LAYER_CHARS, parsePlan, planQuestion, type ApexDigest, type ApexEntry, type Plan, type ApexRulesReading, type DigestItem, type RuleLayer, type RulePart } from "@mako/host/contracts/apexes"
+import { betweenStateWords, betweenTime, DIGEST_HEADINGS, descriptionRefusal, RULE_LAYER_CHARS, parsePlan, planQuestion, type ApexEntry, type Plan, type ApexRulesReading, type DigestItem, type RuleLayer, type RulePart } from "@mako/host/contracts/apexes"
 import type { Memory } from "@mako/host/contracts/memory"
 import { capitalized, stoodFor } from "@mako/host/contracts/children"
 import { ROLE_READERS, type RoleRules } from "@mako/host/contracts/fin-tuning"
@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
 import { useRailAcp, threadChildren } from "@/state/acp-state"
 import { dismissProposedDescription, takeProposedDescription } from "@/state/apexes"
 import { wordDiff, wordChange } from "@/lib/word-diff"
-import { checkPlan, forgetMemory, loadBetween, readPlan, readRules, savePlan, saveRule, updateApex, useApexElsewhere, useApexes, useBetween, type ApexElsewhere } from "@/state/apexes"
+import { checkPlan, forgetMemory, loadBetween, markSeen, readPlan, readRules, savePlan, saveRule, updateApex, useApexDigest, useApexElsewhere, useApexes, useBetween, useSeenSince, type ApexElsewhere } from "@/state/apexes"
 import { acp } from "@/state/acp"
 import { useAcpConversation } from "@/state/acp-state"
 import { planEmptyLine, shownPlan, toggleOverviewFold, toggleOverviewOpened, useOverviewFolds, foldKey } from "@/state/apex-overview"
@@ -253,8 +253,9 @@ function finWords(text: string) {
  * What finished since the person last read the Overview, newest first. Read is when they leave it: what they saw here
  * isn't new the next time.
  */
-/** `digest`: the Overview's, read once for New and for the sections a Fin in New is left out of (`useApexNews`). */
-export function NewSection({ apex, digest, onOpen }: { apex: ApexEntry; digest: ApexDigest; onOpen?: (agent: NativeAgent) => void }) {
+export function NewSection({ apex, onOpen }: { apex: ApexEntry; onOpen?: (agent: NativeAgent) => void }) {
+  const since = useSeenSince(apex.thread, apex.seenAt, markSeen)
+  const digest = useApexDigest(apex, since)
   const fins = useRailAcp((state) => threadChildren(state, apex.thread))
   const key = foldKey(apex.thread, "new")
   const folded = useOverviewFolds((state) => Boolean(state.folded[key]))

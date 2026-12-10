@@ -245,10 +245,7 @@ Apex is one identity over its conversations: any of them sees the whole tree, bu
 Fin to the Session that started it, an Apex's to its live one. A fork is a plain Thread with no Fins. A Thread made an
 Apex keeps its Fins where they are; an Apex made a plain Thread keeps them in its live conversation, and its earlier
 ones become Threads beside it (`splitApex`). A Thread that leads Fins of its own files under an Apex as a lead Fin, its
-Fins coming along as the Apex's grandchildren. A `+` or fork on a Fin is that Fin's sibling, under the same parent
-(`placeBesideFin`). Mako's own check-in ("Waiting for the Shiver") stays only on the conversation that leads Fins, so
-an Apex's earlier conversation is never woken by it. `test:fin-ownership`, `test:orch-front-door` and `test:apexes`
-hold it.
+Fins coming along as the Apex's grandchildren. `test:fin-ownership`, `test:orch-front-door` and `test:apexes` hold it.
 
 ### Plan mode
 

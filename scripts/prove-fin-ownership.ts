@@ -33,10 +33,6 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * - Case 1: a fork made after the split is a Thread of its own with no Fins, whose origin names its source.
  * - Case 2: a plain Thread with a Fin made an Apex keeps its Fin; `+` on it adds a conversation of the same Apex,
  *   which lists the Fin and hears it; the earlier conversation is history and isn't woken.
- * - Beside a Fin: a fork the person made of a Fin before the split (a tab of the Fin's Thread then) is a Thread of its
- *   own after it, under the Fin's parent and never a row at the top of the list; so is a `+` on a Fin after the split.
- * - Mako's check-in ("Waiting for the Shiver") is left only where a conversation leads Fins: not on an Apex's earlier
- *   conversation, nor on the Thread the split left with none.
  *
  *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-fin-ownership.ts --root <empty folder> [--opencode 2.2.3]
  *     [--hold] [--keep]
@@ -98,9 +94,9 @@ const model = await scriptedModel({
 await mkdir(join(home, ".config", "opencode"), { recursive: true })
 await writeFile(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", enabled_providers: ["anthropic"], provider: { anthropic: { options: { baseURL: `${model.url}/v1`, apiKey: "fin-ownership-proof" } } } }, null, 2))
 
-const project = join(home, "projects", "renderer-port")
+const project = join(home, "projects", "3js-migration")
 await mkdir(project, { recursive: true })
-await writeFile(join(project, "README.md"), "A proof's project: a renderer port.\n")
+await writeFile(join(project, "README.md"), "A proof's project: a 3JS migration.\n")
 await run("git", ["-C", project, "init", "-q", "-b", "main"], { env: { ...scratch.env } })
 await run("git", ["-C", project, "add", "-A"], { env: { ...scratch.env } })
 await run("git", ["-C", project, "-c", "user.name=proof", "-c", "user.email=proof@example.invalid", "commit", "-qm", "start"], { env: { ...scratch.env } })
@@ -203,7 +199,6 @@ const Snapshot = z.object({
   session: z.object({ cwd: z.string() }).loose().optional(),
   requests: z.array(z.object({ id: z.string(), status: z.string() }).loose()).default([]),
   nativeAgents: z.object({ agents: z.array(z.object({ child: z.object({ thread: z.string() }).loose().optional() }).loose()) }).loose().optional(),
-  turnWait: z.object({ description: z.string() }).loose().optional(),
 }).loose()
 const snapshot = async (id: string) => Snapshot.parse(await call("mako:live-snapshot", [id]))
 interface Conversation { conversation: string; thread: string; session: string; cwd: string; request: string }
@@ -293,32 +288,7 @@ const groupOf = async (thread: string) => Groups.parse(await call("mako:thread-g
 const Origin = z.object({ thread: z.string(), why: z.string(), from: z.string() }).loose().nullable()
 const originOf = async (thread: string) => Origin.parse(await call("mako:thread-origin", [thread]))
 const Placement = z.object({ thread: z.string(), session: z.string() }).loose()
-const ThreadRows = z.object({ threads: z.array(z.object({ threadId: z.string().optional(), parent: z.object({ thread: z.string() }).loose().optional() }).loose()) }).loose()
-/** A Thread's own row in the list, and the parent it's listed under: a Fin's row is under its parent, or not listed. */
-async function rowOf(thread: string): Promise<{ listed: boolean; parent?: string }> {
-  const row = ThreadRows.parse(await call("mako:threads", [])).threads.find((each) => each.threadId === thread)
-  return row ? { listed: true, ...(row.parent && { parent: row.parent.thread }) } : { listed: false }
-}
-/** Whether a Fin's Thread sits under `parent`: its edge names it, and the list never shows it as a row of its own. */
-async function under(thread: string, parent: Conversation): Promise<{ ok: boolean; found: unknown }> {
-  const listed = await finsOf(parent)
-  const row = await rowOf(thread)
-  return { ok: listed.listed.includes(thread) && (!row.listed || row.parent === parent.thread), found: { listed, row } }
-}
-const shiverWait = async (of: Conversation) => ((await snapshot(of.conversation)).turnWait?.description ?? "").includes("Shiver")
-/** A Fin's own conversation as one to fork from: its Thread, Session, folder and last finished turn. */
-async function finConversation(fin: { thread: string; conversation?: string }): Promise<Conversation> {
-  if (!fin.conversation) throw new Error(`the Fin ${fin.thread} has no conversation here`)
-  const conversation = fin.conversation
-  let shot = await snapshot(conversation)
-  await until(async () => {
-    shot = await snapshot(conversation)
-    return shot.requests.some((each) => each.status === "completed") && Boolean(shot.session)
-  }, 3 * 60_000)
-  const request = shot.requests.filter((each) => each.status === "completed").at(-1)?.id
-  if (!request || !shot.threadId || !shot.sessionId || !shot.session) throw new Error(`the Fin ${fin.thread} never finished a turn: ${JSON.stringify(shot.requests)}`)
-  return { conversation, thread: shot.threadId, session: shot.sessionId, cwd: shot.session.cwd, request }
-}
+const ThreadRows = z.object({ threads: z.array(z.object({ threadId: z.string().optional() }).loose()) }).loose()
 const threadCount = async () => new Set(ThreadRows.parse(await call("mako:threads", [])).threads.flatMap((row) => row.threadId ?? [])).size
 
 async function runProof() {
@@ -326,7 +296,7 @@ async function runProof() {
   note("BEFORE: MAKO_ONE_CONVERSATION=0, as builds before")
   await startHost(false)
   await call("mako:open-tab", [{ cwd: project }])
-  const t = await start(project, "Renderer port", { worktree: true })
+  const t = await start(project, "3JS migration", { worktree: true })
   check("the Thread works in a worktree of its own", t.cwd !== project && t.cwd.length > 0, t.cwd)
   const forked = await fork(t, "fork")
   check("the fork joins the Thread as a tab", forked.thread === t.thread, forked)
@@ -344,12 +314,6 @@ async function runProof() {
     const seen = await shows(of, all)
     check(`before: ${name} lists all three Fins (the leak)`, seen.ok, seen.found)
   }
-  // The person forks a Fin: an older build makes the fork a tab of the Fin's Thread.
-  const forkAConversation = await finConversation(forkA)
-  const finForked = await fork(forkAConversation, "fin fork")
-  check("before: a fork of a Fin joins the Fin's Thread as a tab", finForked.thread === forkA.thread, finForked)
-  const shiverBefore = await Promise.all([t, forked, plus].map(shiverWait))
-  note(`before: Mako's check-in armed on the Thread, the fork, the +: ${JSON.stringify(shiverBefore)}`)
   // Case 5's older store: an Apex an older build gave a second conversation with `+`, its Fin still on the first.
   const apexOld = await start(project, "Apex old")
   const apexFin = await startFin(apexOld, "apex-fin")
@@ -358,8 +322,6 @@ async function runProof() {
   const apexPlacement = Placement.parse(await call("mako:thread-create-session", [randomUUID(), apexOld.thread]))
   const apexNew = await start(project, "Apex new", { session: apexPlacement.session })
   check("before: + on the Apex adds a second conversation to it", apexNew.thread === apexOld.thread && (await groupOf(apexOld.thread))?.sessions.length === 2, await groupOf(apexOld.thread))
-  const apexShiverBefore = await shiverWait(apexOld)
-  note(`before: Mako's check-in armed on the Apex's first conversation: ${apexShiverBefore}`)
   await hold("before")
   await stopHost()
 
@@ -380,10 +342,8 @@ async function runProof() {
   check("the + Thread says where it came from", plusOrigin?.from === t.thread, plusOrigin)
   const tShows = await shows(tAfter, [])
   check("after: the Thread lists no Fins", tShows.ok, tShows.found)
-  // The fork the person made of a Fin before the split is a Thread beside that Fin now, listed with the fork's Fins.
-  const finForkAfter = await settledShot(finForked)
-  const forkShows = await shows(forkAfter, [forkA.thread, forkB.thread, finForkAfter.thread])
-  check("after: the fork's Thread lists exactly its two Fins, and the Thread beside one of them", forkShows.ok, forkShows.found)
+  const forkShows = await shows(forkAfter, [forkA.thread, forkB.thread])
+  check("after: the fork's Thread lists exactly its two Fins", forkShows.ok, forkShows.found)
   const plusShows = await shows(plusAfter, [plusFin.thread])
   check("after: the + Thread lists exactly its one Fin", plusShows.ok, plusShows.found)
   // Case 5: the split leaves the Apex whole; its newest conversation leads, lists the Fin and alone hears it.
@@ -396,19 +356,6 @@ async function runProof() {
   const apexListed = await shows(apexNewAfter, [apexFin.thread])
   check("the newest conversation lists the Fin", apexListed.ok, apexListed.found)
   await wakesOnly(apexFin, word("APEXNEW"), word("APEXOLD"), "APEXREPORT")
-
-  note("BESIDE A FIN, and Mako's check-in, after the split")
-  check("the fork of the Fin is a Thread of its own", finForkAfter.thread !== forkA.thread, finForkAfter)
-  const finForkUnder = await under(finForkAfter.thread, forkAfter)
-  check("beside the Fin, under the fork that started it: never a row at the top of the list", finForkUnder.ok, finForkUnder.found)
-  check("the earlier conversation of the Apex doesn't wait for the Shiver", !(await shiverWait(apexOldAfter)), (await snapshot(apexOld.conversation)).turnWait)
-  check("nor does the Thread the split left with no Fins", !(await shiverWait(tAfter)), (await snapshot(t.conversation)).turnWait)
-  // `+` on a Fin after the split: a Thread beside it under the same parent.
-  const besidePlacement = Placement.parse(await call("mako:thread-create-session", [randomUUID(), forkB.thread]))
-  check("+ on a Fin is a Thread of its own", besidePlacement.thread !== forkB.thread, besidePlacement)
-  const besideFin = await start(t.cwd, "beside fin", { session: besidePlacement.session })
-  const besideUnder = await under(besideFin.thread, forkAfter)
-  check("under the Fin's parent, never at the top of the list", besideUnder.ok, besideUnder.found)
   await hold("split", true)
   const counted = await threadCount()
   await stopHost()
@@ -418,7 +365,7 @@ async function runProof() {
   const again = await Promise.all([t, forked, plus].map(settledShot))
   check("a second open keeps the same three Threads", same(again.map((each) => each.thread), [tAfter.thread, forkAfter.thread, plusAfter.thread]), again.map((each) => each.thread))
   check("and the same number of Threads", (await threadCount()) === counted, { before: counted, now: await threadCount() })
-  const steady = await Promise.all([shows(again[0]!, []), shows(again[1]!, [forkA.thread, forkB.thread, finForkAfter.thread, besideFin.thread]), shows(again[2]!, [plusFin.thread])])
+  const steady = await Promise.all([shows(again[0]!, []), shows(again[1]!, [forkA.thread, forkB.thread]), shows(again[2]!, [plusFin.thread])])
   check("and the same Fins in each", steady.every((each) => each.ok), steady.map((each) => each.found))
 
   // Case 1: a fork after the split is a Thread of its own with no Fins.
@@ -430,21 +377,19 @@ async function runProof() {
   check("its origin is {why: fork, from: its source}", reforkOrigin?.why === "fork" && reforkOrigin.from === forkAfter.thread, reforkOrigin)
   const reforkShows = await shows(refork, [])
   check("it lists no Fins", reforkShows.ok, reforkShows.found)
-  const sourceShows = await shows(forkAfter, [forkA.thread, forkB.thread, finForkAfter.thread, besideFin.thread])
-  check("its source keeps its two, and the two Threads beside them", sourceShows.ok, sourceShows.found)
+  const sourceShows = await shows(forkAfter, [forkA.thread, forkB.thread])
+  check("its source keeps its two", sourceShows.ok, sourceShows.found)
 
   // Case 2: the + Thread, which leads one Fin, made an Apex; + on it is a new conversation of the same Apex.
   note("CASE 2: promote the + Thread to an Apex, then + on it")
-  const promoted = Promoted.safeParse(await call("mako:apex-promote", [plusAfter.conversation, { name: "Plus area", description: "The + conversation's area." }]))
+  const promoted = Promoted.safeParse(await call("mako:apex-promote", [plusAfter.conversation, { name: "3JS plus", description: "The + conversation's area." }]))
   check("the + Thread is made an Apex, the same Thread", promoted.success && promoted.data.apex.thread === plusAfter.thread, promoted)
   const promotedShows = await shows(plusAfter, [plusFin.thread])
   check("its Fin stays, now the Apex's", promotedShows.ok, promotedShows.found)
-  note(`Mako's check-in armed on the + conversation before + on its Apex: ${await shiverWait(plusAfter)}`)
   const second = Placement.parse(await call("mako:thread-create-session", [randomUUID(), plusAfter.thread]))
   check("+ on the Apex adds a conversation of the same Apex", second.thread === plusAfter.thread, second)
   const newer = await start(t.cwd, "newer", { session: second.session })
   check("the new conversation is the Apex's", newer.thread === plusAfter.thread, newer)
-  check("the earlier conversation doesn't wait for the Shiver any more", !(await shiverWait(plusAfter)), (await snapshot(plusAfter.conversation)).turnWait)
   const group = await groupOf(plusAfter.thread)
   check("the Apex's newest conversation leads it", group?.live === newer.session && group.sessions.length === 2, group)
   const newerShows = await shows(newer, [plusFin.thread])

@@ -2,7 +2,6 @@ import { toast } from "sonner"
 import { useEffect, useMemo, useState } from "react"
 import {
   apexDigest,
-  newFins,
   parsePlan,
   type ApexChange,
   type ApexCreateInput,
@@ -220,24 +219,6 @@ export function useApexDigest(apex: ApexEntry | undefined, seenAt = apex?.seenAt
   const fins = useRailAcp((state) => (apex ? threadChildren(state, apex.thread) : NONE))
   const plan = useApexes((state) => (apex ? state.plans[apex.thread] : undefined))
   return useMemo(() => apexDigest(fins, plan, seenAt), [fins, plan, seenAt])
-}
-
-/**
- * What an Apex's Overview counts as new while it's open (`useSeenSince`), and the Fins that New shows: a Fin that
- * finished since the person last looked is drawn there alone, and joins Done or Failed once it's been read, so one Fin
- * is never two rows of the same Overview.
- */
-export interface ApexNews {
-  digest: ApexDigest
-  /** The Fins New draws, by Thread (`newFins`). */
-  fresh: ReadonlySet<string>
-}
-
-export function useApexNews(apex: ApexEntry | undefined): ApexNews {
-  const since = useSeenSince(apex?.thread, apex?.seenAt, markSeen)
-  const digest = useApexDigest(apex, since)
-  const fresh = useMemo(() => newFins(digest), [digest])
-  return { digest, fresh }
 }
 
 /** How long a digest is open before what's new in it counts as read. */

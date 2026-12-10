@@ -26,7 +26,7 @@ const { renderToStaticMarkup } = await import("react-dom/server")
 const { EMPTY_FOLD, foldThreads, foldedThreadState, presenceThreadStatus, sameFoldedThreadState, sessionRunning, sessionStateText } = await import("../src/lib/thread-fold")
 const { apexHistory, draftWords, sessionTabTitle, stripTabTitle, threadSessionTabs } = await import("../src/state/thread-sessions")
 const { apexesStore } = await import("../src/state/apexes")
-const { carrySplitDrafts, discardSessionDraft, leaveSessionDraft, putSessionDraft, rowThread, sessionDraftKey, threadGroupsStore } = await import("../src/state/thread-groups")
+const { discardSessionDraft, leaveSessionDraft, putSessionDraft, rowThread, sessionDraftKey, threadGroupsStore } = await import("../src/state/thread-groups")
 const { threadArchiveKey } = await import("@mako/host/contracts/thread-lifecycle")
 const { rememberDraft } = await import("../src/state/drafts")
 const { SessionTabList } = await import("../src/components/stage/session-tabs")
@@ -208,48 +208,6 @@ assert.deepEqual(threadGroupsStore.get().drafts[thread], draft, "one holding tex
 assert.equal(threadGroupsStore.get().open, null)
 assert.ok(saved.get("mako.thread-session-drafts.v1")?.includes(draft.id), "and survives a restart")
 assert.equal(sessionDraftKey(draft), sessionDraftKey({ ...draft, id: randomUUID() }), "its text is kept per Thread, not per tab")
-
-/* A tab opened beside a Thread keeps its access --------------------------------- */
-
-{
-  const { NextSessionModePicker } = await import("../src/components/composer/live-controls")
-  const { accessChoicesStore } = await import("../src/state/access-choices")
-  const ask = { id: "default", name: "Default", access: "ask" as const }
-  const full = { id: "bypassPermissions", name: "Bypass permissions", access: "full" as const }
-  const ladder = fixtureHarnesses.map((each) => (each.provider === "claude" || each.provider === "codex" ? { ...each, modes: [ask, full] } : each))
-  threadsStore.set({ descriptors: ladder, composerHarness: "claude", viewing: null, opening: null })
-  accessChoicesStore.set({ modes: { claude: ask.id } })
-  const picker = () => renderToStaticMarkup(<TooltipProvider><NextSessionModePicker /></TooltipProvider>)
-  const beside = { ...draft, id: randomUUID(), access: { harness: "claude", mode: full.id } }
-  putSessionDraft(beside, true)
-  assert.ok(picker().includes("Access: Full access"), "the tab shows the access the Thread it was opened beside ran under, not the default for new conversations")
-  rememberDraft(sessionDraftKey(beside) ?? "", "carry on beside it")
-  leaveSessionDraft()
-  assert.ok(saved.get("mako.thread-session-drafts.v1")?.includes(`"mode":"${full.id}"`), "and keeps it across a restart")
-  threadsStore.set({ composerHarness: "claude" })
-  putSessionDraft({ ...beside, access: { harness: "codex", mode: full.id } }, true)
-  assert.ok(picker().includes("Access: Ask before acting"), "another harness's mode isn't carried: the person's choice stands")
-  discardSessionDraft(thread)
-  threadsStore.set({ descriptors: fixtureHarnesses })
-}
-
-/* A draft kept from before the split goes with its Session ------------------------- */
-
-{
-  const madeBySplit = randomUUID()
-  const kept = { ...draft, id: randomUUID(), session: third }
-  putSessionDraft(kept, true)
-  carrySplitDrafts([{ thread: madeBySplit, from: thread, session: third }])
-  const after = threadGroupsStore.get()
-  assert.equal(after.drafts[thread], undefined, "it leaves the Thread that kept its id")
-  assert.equal(after.drafts[madeBySplit]?.id, kept.id, "for the Thread the split made of its Session")
-  assert.equal(sessionDraftKey(after.drafts[madeBySplit]), `thread-session:${thread}`, "keeping its text's key")
-  assert.equal(after.open, madeBySplit, "and the tab on screen follows it")
-  carrySplitDrafts([{ thread: madeBySplit, from: thread, session: third }])
-  assert.equal(threadGroupsStore.get().drafts[madeBySplit]?.id, kept.id, "a second carry moves nothing")
-  discardSessionDraft(madeBySplit)
-  threadGroupsStore.set({ open: null })
-}
 
 /* Strip ----------------------------------------------------------------------- */
 

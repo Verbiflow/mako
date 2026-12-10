@@ -2286,20 +2286,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (edge) void this.end(edge, `${STARTED_IT} stopped it`)
   }
 
-  /**
-   * A Thread's Sessions changed: an Apex's `+` made its newest conversation the one that leads, so Mako's check-in
-   * ("Waiting for the Shiver") armed on an earlier one ends rather than wake history. The store's open does the same
-   * for a check-in a split or an earlier build left (`retireStaleCheckIns`).
-   */
-  sessionsChanged(thread: string): void {
-    const store = this.store()
-    if (!store) return
-    for (const conversation of this.conversationsOfThread(thread)) {
-      const armed = store.armedTurnWaitOf(conversation)
-      if (armed?.armedBy === "mako" && !this.showsFins(conversation)) this.turnWaits.cancel(armed.id, "replaced")
-    }
-  }
-
   /** Its edge is its entry now, written as its start goes on: the row it was is out of the line, and every Apex behind it hears its place move at once. */
   edgeWritten(): void {
     this.queueRefresh()

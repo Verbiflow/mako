@@ -6,8 +6,6 @@ import { cn } from "@/lib/utils"
 import { ACCESS_TIERS, accessTierInfo } from "@mako/host/contracts/access"
 import type { LiveSessionMode } from "@/lib/types"
 import { useAccessChoices } from "@/state/access-choices"
-import { openSessionDraft, useThreadGroups } from "@/state/thread-groups"
-import { chooseDraftAccess } from "@/state/thread-sessions"
 import {
   chooseProviderMode,
   chooseThreadMode,
@@ -165,16 +163,12 @@ export function NextSessionModePicker({
   const saved = useAccessChoices((choices) =>
     savedProviderMode(choices.modes, modes, harness)
   )
-  // A tab opened beside a Thread starts where that Thread runs (`SessionDraft.access`), until a pick here.
-  const draft = useThreadGroups(openSessionDraft)
-  const besideDraft = !viewing && draft ? draft : undefined
-  const carried = besideDraft?.access?.harness === harness && modes.some((mode) => mode.id === besideDraft.access?.mode) ? besideDraft.access.mode : null
   if (!modes.length) return null
   const thread = viewing?.harness === harness ? viewing : undefined
   return (
     <AccessPicker
       modes={modes}
-      current={planned ?? remembered ?? carried ?? saved ?? null}
+      current={planned ?? remembered ?? saved ?? null}
       unresolvedLabel="Native default"
       unresolvedDetail="The agent uses its native configuration. Choose an access level to override it; the effective level appears after connection."
       harness={harness}
@@ -182,7 +176,6 @@ export function NextSessionModePicker({
       onSelect={(value) => {
         onChoose?.()
         if (thread) chooseThreadMode(thread, value)
-        else if (besideDraft) chooseDraftAccess(besideDraft, harness, value)
         else chooseProviderMode(harness, value)
       }}
     />

@@ -231,7 +231,6 @@ export class LiveThreads {
     if (!threads) return
     try {
       this.dependencies.emit({ type: "thread-group", change: { thread, group: threads.group(ThreadIdSchema.parse(thread)) ?? null } })
-      this.dependencies.agents?.()?.sessionsChanged?.(thread)
     } catch (error) {
       hostWarn("threads", "a Thread's tabs could not be announced", { thread, error: errorMessage({ error }) })
     }

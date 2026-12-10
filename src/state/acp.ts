@@ -115,12 +115,6 @@ export type ForkAnswer =
 
 /** What a conversation starts with in place of a first message. */
 export type StartFirst = { goal: StartGoal } | { review: ReviewTarget }
-/** Where a new conversation starts in a Thread (a `+` tab's Session), and the mode it starts under when one was carried. */
-export interface StartPlacement {
-  thread: string
-  session: string
-  modeId?: string
-}
 
 /**
  * A title Mako chose rather than read from the prompt stays the Thread's
@@ -481,8 +475,7 @@ export const acp = {
     attachments: PromptAttachment[] = [],
     displayPrompt = prompt,
     threadPath?: string,
-    /** The Thread and Session it starts in, and the mode it starts under when the Thread beside it named one. */
-    placement?: StartPlacement,
+    placement?: { thread: string; session: string },
     /** Start in a new worktree of `cwd`'s repository; only a new Thread asks. */
     worktree = false,
     /** Where that worktree starts, when the person chose. */
@@ -515,7 +508,6 @@ export const acp = {
       worktree,
     })
     const options: AcpStartOptions = title ? { title, placeholderTitle: true } : {}
-    if (placement?.modeId) options.modeId = placement.modeId
     if (worktree) options.worktree = true
     if (worktree && worktreeStart) options.worktreeStart = worktreeStart
     if (cloud) options.cloud = runPlaceStore.get().bring ? { bring: true } : {}
@@ -574,7 +566,7 @@ export const acp = {
   },
 
   /** A new conversation that starts with a goal or a review in place of a first message; `placement` puts it in a `+` tab's Thread. */
-  async startWith(harness: string, cwd: string, first: StartFirst, placement?: StartPlacement): Promise<boolean> {
+  async startWith(harness: string, cwd: string, first: StartFirst, placement?: { thread: string; session: string }): Promise<boolean> {
     if (!hasBridge()) return false
     const worktree = !placement && prefsStore.get().newThreadsInWorktree
     const chosen = worktree ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
@@ -591,7 +583,6 @@ export const acp = {
       ...("goal" in first && { goal: startingGoal(first.goal, goalKeeper(harness), now) }),
     })
     const options: AcpStartOptions = { ...first }
-    if (placement?.modeId) options.modeId = placement.modeId
     // A goal's start is named from its objective, cut short, as a first prompt names one; a review's is Mako's name for it.
     if (title) Object.assign(options, { title }, "goal" in first && { placeholderTitle: true })
     if (worktree) options.worktree = true

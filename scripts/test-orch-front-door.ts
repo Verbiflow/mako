@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { SHIVER_WAIT } from "@mako/host/contracts/turn-waits"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -459,14 +458,10 @@ async function apexNewestConversationLeads(): Promise<void> {
     kids = [started.conversation!]
     assert.ok(!("refused" in world.apexes.promote(first.conversation, { name: "Builds" }, "person")), "made an Apex")
     const thread = ThreadIdSchema.parse(world.store.journalPlacement(first.conversation)!.thread)
-    // Mako's check-in, as the first conversation's turn ending with its Fin at work arms it.
-    const checkIn = randomUUID()
-    world.store.armTurnWait({ id: checkIn, thread, conversation: first.conversation, description: SHIVER_WAIT, items: [], returnWhen: "any", endsBy: Date.now() + 3_600_000, createdAt: Date.now(), met: {}, state: "armed", armedBy: "mako" })
     const placed = world.store.createSession({ operationId: randomUUID(), thread, actor: world.store.person() })
     assert.equal(placed.thread, thread, "+ on an Apex is a new conversation of the same Apex")
     const second = randomUUID()
     await world.live.start("cursor", world.root, { conversationId: second, session: placed.session })
-    assert.equal(world.store.turnWait(checkIn)?.state, "cancelled", "the earlier conversation stops waiting for the Shiver it no longer leads")
     assert.equal(world.store.liveSession(thread), placed.session, "the newest conversation leads it")
     assert.equal(world.store.edges().of(ThreadIdSchema.parse(world.store.journalPlacement(started.conversation!)!.thread))?.parentSession, placed.session, "and holds its tree")
     world.say(second, "Is the build green yet?")
@@ -481,7 +476,6 @@ async function apexNewestConversationLeads(): Promise<void> {
     const wokeFirst = promptsOf(world, first.conversation).filter((prompt) => spoken(prompt.text).startsWith(FROM_AGENTS))
     const wokeSecond = promptsOf(world, second).filter((prompt) => spoken(prompt.text).startsWith(FROM_AGENTS))
     assert.equal(wokeFirst.length, 0, "the earlier conversation is history: never woken, even where the person wrote last")
-    assert.notEqual(world.store.armedTurnWaitOf(first.conversation)?.armedBy, "mako", "and its turns arm no check-in again")
     assert.ok(wokeSecond.length >= 1, "the report wakes the live conversation")
   } finally {
     await world.close()

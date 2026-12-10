@@ -7,7 +7,7 @@ import type { PromptAttachment, ThreadRef } from "@/lib/types"
 import { harnessLabel } from "@/lib/harness-label"
 import { getMako } from "@/lib/bridge"
 import { foldRowSession, type FoldRow } from "@/lib/thread-fold"
-import { acp, acpForThread, acpStore, activeAcp, useAcp, type AcpState, type StartFirst } from "@/state/acp"
+import { acp, acpStore, activeAcp, useAcp, type AcpState, type StartFirst } from "@/state/acp"
 import { sameAcpPresence, selectAcpPresence, type AcpPresence } from "@/state/acp-presence"
 import { currentDescriptor, sayUnavailable } from "@/state/new-thread-start"
 import { prefsStore } from "@/state/prefs"
@@ -428,33 +428,14 @@ export function newSessionInThread(): boolean {
   }
   const { drafts, groups } = threadGroupsStore.get()
   const empty = groups[here.thread]?.sessions.find((session) => !session.started)
-  const access = accessOnScreen()
   showDraft(drafts[here.thread] ?? {
     id: crypto.randomUUID(),
     thread: here.thread,
     cwd: here.cwd ?? "",
     title: here.title ?? "this Thread",
     session: empty?.id,
-    ...(access && { access }),
   })
   return true
-}
-
-/**
- * The mode the conversation on screen runs under, live or as its row last recorded it, with its harness: what a Thread
- * opened beside it starts in (`SessionDraft.access`).
- */
-function accessOnScreen(): SessionDraft["access"] {
-  const { opening, viewing } = threadsStore.get()
-  const ref = opening?.ref ?? viewing?.ref
-  const live = ref ? acpForThread(acpStore.get(), ref) : activeAcp(acpStore.get())
-  if (live?.kind === "live" && live.session.currentMode) return { harness: live.harness, mode: live.session.currentMode }
-  return ref?.accessMode ? { harness: ref.harness, mode: ref.accessMode } : undefined
-}
-
-/** A pick in an open draft's access picker: the draft starts there, whatever the Thread it was opened beside ran under. */
-export function chooseDraftAccess(draft: SessionDraft, harness: string, mode: string): void {
-  putSessionDraft({ ...draft, access: { harness, mode } }, false)
 }
 
 /**
@@ -553,12 +534,9 @@ export async function startInThread(
     : await getMako().threadCreateSession(draft.id, draft.thread)
   const placed: SessionDraft = { ...draft, session: placement.session, harness, ...(placement.thread !== draft.thread && { placed: placement.thread }) }
   putSessionDraft(placed, false)
-  // It starts where the Thread it was opened beside runs (its access, or plan mode), with that Thread's harness.
-  const mode = draft.access?.harness === harness ? draft.access.mode : undefined
-  const where = { ...placement, ...(mode && { modeId: mode }) }
   const started = "prompt" in first
-    ? await acp.startFresh(harness, draft.cwd, first.prompt, first.attachments, first.prompt, undefined, where)
-    : await acp.startWith(harness, draft.cwd, first, where)
+    ? await acp.startFresh(harness, draft.cwd, first.prompt, first.attachments, first.prompt, undefined, placement)
+    : await acp.startWith(harness, draft.cwd, first, placement)
   if (started) discardSessionDraft(draft.thread)
   else if (!activeAcp(acpStore.get()) && !viewSlot(threadsStore.get())) showDraft(placed)
   else putSessionDraft(placed, false)
