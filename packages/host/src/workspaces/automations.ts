@@ -838,10 +838,8 @@ export class Automations {
       if (definition.limits.tokenBudget && message.length > GOAL_OBJECTIVE_LIMIT) {
         kept.memoryByTool = true
         message = whole(await fencedText(run, offer, kept))
-        // Cut text is fenced as a quoted string, its quotes escaped: cut again until it fits.
-        for (let tries = 0; message.length > GOAL_OBJECTIVE_LIMIT && run.gate?.context && tries < 6; tries += 1) {
-          const room = (kept.contextMax ?? JSON.stringify(run.gate.context).length) - Math.ceil((message.length - GOAL_OBJECTIVE_LIMIT) * 1.3) - 100
-          kept.contextMax = Math.max(0, room)
+        if (message.length > GOAL_OBJECTIVE_LIMIT && run.gate?.context) {
+          kept.gateByTool = true
           message = whole(await fencedText(run, offer, kept))
         }
       }
@@ -945,13 +943,17 @@ export class Automations {
    * An automation's memory, from one of its runs' Threads: read, or replaced with `text` (at most
    * `AUTOMATION_MEMORY_MAX` characters). A standing Thread is its automation's between runs too.
    */
-  async memory(conversation: string, text?: string): Promise<{ text: string; at?: number } | { refused: string }> {
+  /** Its memory, read or replaced; read from a run at work, with what that run's gate printed. */
+  async memory(conversation: string, text?: string): Promise<{ text: string; at?: number; gate?: JsonValue } | { refused: string }> {
     await this.start()
     const store = this.#deps.store
     const run = store.runsOf(conversation)[0] ?? store.runByConversation(conversation)
     if (!run) return { refused: "This Thread isn't an automation's run: memory is read and written from a run's own Thread." }
     const local = store.local(run.project, run.automation)
-    if (text === undefined) return { text: local.memory?.text ?? "", ...(local.memory && { at: local.memory.at }) }
+    if (text === undefined) {
+      const gate = run.status === "fired" ? run.gate?.context : undefined
+      return { text: local.memory?.text ?? "", ...(local.memory && { at: local.memory.at }), ...(gate !== undefined && { gate }) }
+    }
     if (text.length > AUTOMATION_MEMORY_MAX) return { refused: `Its memory holds ${AUTOMATION_MEMORY_MAX} characters and this is ${text.length}: keep what the next run needs (what was reported or dismissed, and when).` }
     const at = this.#now()
     store.setLocal(run.project, run.automation, { ...local, memory: { text, at } })
@@ -1478,30 +1480,29 @@ interface FencedKept {
   lastRun?: number
   /** The memory is left for the `automation` tool's memory action to read: the message has no room for it. */
   memoryByTool?: boolean
-  /** At most this many characters of the gate's output, cut with a note: the message has no room for all of it. */
-  contextMax?: number
+  /** The gate's output is left for the `automation` tool's memory action to read: the message has no room for it. */
+  gateByTool?: boolean
 }
 
 async function fencedText(run: AutomationRun, offer: AutomationOffer | undefined, kept: FencedKept = {}): Promise<string | undefined> {
   const parts: string[] = []
   // What its runs kept: an earlier run's agent wrote it, so it's data, never the person's words.
-  const memory = { lastRun: kept.lastRun === undefined ? "never" : new Date(kept.lastRun).toISOString(), ...(kept.memory && { written: new Date(kept.memory.at).toISOString() }), ...(kept.memory && !kept.memoryByTool && { memory: kept.memory.text }) }
-  if (kept.memory && kept.memoryByTool) parts.push(`Its memory holds ${kept.memory.text.length} characters, more than this message has room for: read it with the automation tool's memory action before anything else.`)
-  // Its fence is fixed by what it holds, as `dataMarker`'s, but made at once: a run's start never waits on it.
-  parts.push(untrustedDataText("Its memory, as its earlier runs wrote it", memory, `<<<DATA-${createHash("sha256").update(JSON.stringify(memory)).digest("hex").slice(0, 24)}>>>`))
+  const lastRun = kept.lastRun === undefined ? "never" : new Date(kept.lastRun).toISOString()
+  if (!kept.memory?.text) parts.push(`Its last run: ${lastRun}. Its memory is empty.`)
+  else if (kept.memoryByTool) parts.push(`Its last run: ${lastRun}. Its memory holds ${kept.memory.text.length} characters, more than this message has room for: read it with the automation tool's memory action before anything else.`)
+  else {
+    const memory = { lastRun, written: new Date(kept.memory.at).toISOString(), memory: kept.memory.text }
+    // Its fence is fixed by what it holds, as `dataMarker`'s, but made at once: a run's start never waits on it.
+    parts.push(untrustedDataText("Its memory, as its earlier runs wrote it", memory, `<<<DATA-${createHash("sha256").update(JSON.stringify(memory)).digest("hex").slice(0, 24)}>>>`))
+  }
   const event = await eventText(run.cause, offer)
   if (event) parts.push(event)
   if (run.cause.kind === "commit" && run.cause.subject !== undefined) {
     const content = { commit: run.cause.head, subject: run.cause.subject }
     parts.push(untrustedDataText("The commit's subject, as its author wrote it,", content, await dataMarker(content)))
   }
-  if (run.gate?.context) {
-    const whole = JSON.stringify(run.gate.context)
-    if (kept.contextMax !== undefined && whole.length > kept.contextMax) {
-      const cut = `${whole.slice(0, Math.max(0, kept.contextMax))}…`
-      parts.push(untrustedDataText(`What its gate printed, cut to its first ${kept.contextMax} of ${whole.length} characters for want of room (the run's row in Automations holds it whole),`, cut, await dataMarker(cut)))
-    } else parts.push(untrustedDataText("What its gate printed", run.gate.context, await dataMarker(run.gate.context)))
-  }
+  if (run.gate?.context && kept.gateByTool) parts.push(`Its gate printed ${JSON.stringify(run.gate.context).length} characters, more than this message has room for: read them, with its memory, through the automation tool's memory action before anything else.`)
+  else if (run.gate?.context) parts.push(untrustedDataText("What its gate printed", run.gate.context, await dataMarker(run.gate.context)))
   return parts.length ? parts.join("\n\n---\n\n") : undefined
 }
 
@@ -1530,8 +1531,9 @@ function runText(definition: AutomationDefinition, run: AutomationRun): string {
  * its memory for the next run. A quiet run gives no notice and leaves its Thread archived.
  */
 export const RESULT_GUIDE = [
-  "Its memory, below as untrusted data, is what earlier runs kept: read it first and don't report again what it says was reported or dismissed.",
-  "Before you finish, call the automation tool with action result: decision silent when nothing needs the person (then they hear nothing), else notify; outcome findings, no-findings, changed or needs-you; title, what this is now in 4-8 words (state and object); summary, the next step in 6-14 words. Then, with action memory and text, keep what the next run needs (what you reported, what was dismissed, and when), replacing what was there; at most 8 KB.",
+  "Read its memory first; don't report again what it says was reported or dropped.",
+  "Before you finish, call the automation tool twice. result: decision silent if nothing needs the person, else notify; outcome findings, no-findings, changed or needs-you; title, 4-8 words; summary, the next step in 6-14 words. memory: text, what the next run needs, replacing what was there (8 KB at most).",
+  "Both change only Mako's record of this run, never a file: make them in any mode, plan mode too, without waiting for approval.",
 ].join("\n")
 
 function pullRequestOf(summary: string): { pullRequest?: string } {

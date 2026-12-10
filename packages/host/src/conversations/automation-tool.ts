@@ -8,6 +8,7 @@ import type { AgentAskWant } from "../contracts/agent-asks.js"
 import { approvedDefinitionOf, AUTOMATION_DEFINITION_GUIDE, AutomationRunReportSchema, automationDiff, isApproved, triggerWords, type AutomationCause, type AutomationRunReport, type AutomationProjectReading, type AutomationProposal, type AutomationRun, type AutomationRunNowResult } from "../contracts/automations.js"
 import type { ProposalChange } from "../contracts/config-proposals.js"
 import type { JsonValue } from "../contracts/json.js"
+import { dataMarker, untrustedDataText } from "@mako/protocol/automations-cloud"
 import { AFTER_ACT, type AutomationActInput, type AutomationActResult } from "../contracts/thread-tools.js"
 import type { AgentAskGate } from "./agent-ask-gate.js"
 import { OnceByKey } from "./once-by-key.js"
@@ -26,7 +27,7 @@ export interface AutomationToolApi {
   /** A run's agent's result, kept on the run at work in its Thread. */
   report?(conversation: string, report: Omit<AutomationRunReport, "at">): Promise<{ run: AutomationRun } | { refused: string }>
   /** An automation's memory, read or replaced from one of its runs' Threads. */
-  memory?(conversation: string, text?: string): Promise<{ text: string; at?: number } | { refused: string }>
+  memory?(conversation: string, text?: string): Promise<{ text: string; at?: number; gate?: JsonValue } | { refused: string }>
 }
 
 export interface AutomationToolDeps {
@@ -128,7 +129,9 @@ export class AutomationTool {
     if (!automations.memory) return { refused: "unavailable", why: "This host keeps no automation memory." }
     const kept = await automations.memory(own, input.text)
     if ("refused" in kept) return { refused: input.text !== undefined && kept.refused.startsWith("Its memory holds") ? "invalid" : "no-thread", why: kept.refused }
-    return { outcome: "memory", text: kept.text, ...(kept.at !== undefined && { at: new Date(kept.at).toISOString() }) }
+    // What a gate printed came from outside the person's words: fenced as untrusted, as a run's message fences it.
+    const gate = kept.gate !== undefined ? untrustedDataText("What its gate printed", kept.gate, await dataMarker(kept.gate)) : undefined
+    return { outcome: "memory", text: kept.text, ...(kept.at !== undefined && { at: new Date(kept.at).toISOString() }), ...(gate && { gate }) }
   }
 
   async #propose(automations: AutomationToolApi, caller: AgentCaller, own: string | undefined, project: string, change: ProposalChange, input: AutomationActInput): Promise<AutomationActResult> {

@@ -193,7 +193,7 @@ export type AutomationActResult =
   /** result: kept on the run; it settles when this turn ends. */
   | { outcome: "reported"; decision: "notify" | "silent"; next: string }
   /** memory: what's kept now, and when it was written. */
-  | { outcome: "memory"; text: string; at?: string }
+  | { outcome: "memory"; text: string; at?: string; gate?: string }
   | { refused: "unavailable" | "no-thread" | "no-automation" | "no-project" | "invalid" | "failed"; why: string }
 
 /**
@@ -400,7 +400,7 @@ export const AUTOMATION_TOOL: ThreadToolDefinition = {
       outcome: "result: findings, no-findings, changed or needs-you.",
       title: "result: what it is now, 4-8 words.",
       summary: "result: the next step, 6-14 words.",
-      text: "memory: replaces what the next run reads (8 KB); absent reads it.",
+      text: "memory: replaces what the next run reads (8 KB); absent reads it, with the run's gate output.",
       clientKey: "Same key, same action.",
     },
     objects: ["definition"],

@@ -276,6 +276,47 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
   return { key: `loose-ends:${key}`, items: sorted, remembered: items.length - kept.length, unread }
 }
 
+/** An item as the gate prints it: what a run reads, and a worktree or pull request where its button needs one. */
+export interface PrintedLooseEnd {
+  key: string
+  kind: LooseEndKind
+  title?: string
+  conversation?: string
+  detail: string
+  worktree?: string
+  branch?: string
+  pull?: { url: string; number: number }
+}
+
+export interface PrintedLooseEnds {
+  key: string
+  items: PrintedLooseEnd[]
+  remembered?: number
+  unread?: string[]
+}
+
+/**
+ * What `mako diagnostics loose-ends --json` and the Loose ends gate print: a run's message holds it whole, within its
+ * goal's limit, for the few items a morning finds; Automations draws each item's buttons from its kind.
+ */
+export function printedLooseEnds(reading: LooseEndsReading): PrintedLooseEnds {
+  const items = reading.items.map((item): PrintedLooseEnd => {
+    const printed: PrintedLooseEnd = { key: item.key, kind: item.kind, detail: item.detail }
+    if (item.title) printed.title = item.title
+    if (item.conversation) printed.conversation = item.conversation
+    if (item.actions.includes("remove-worktree") && item.worktree) {
+      printed.worktree = item.worktree
+      if (item.branch) printed.branch = item.branch
+    }
+    if (item.pull) printed.pull = item.pull
+    return printed
+  })
+  const printed: PrintedLooseEnds = { key: reading.key, items }
+  if (reading.remembered) printed.remembered = reading.remembered
+  if (reading.unread.length) printed.unread = reading.unread
+  return printed
+}
+
 /** The text form: a line an item. */
 export function looseEndsText(reading: LooseEndsReading): string {
   if (!reading.items.length) return `No loose ends${reading.remembered ? ` (${reading.remembered} already reported or dismissed)` : ""}.`

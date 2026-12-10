@@ -11,18 +11,28 @@ const ItemSchema = z.object({
   worktree: z.string().optional(),
   branch: z.string().optional(),
   detail: z.string(),
-  actions: z.array(z.string()).default([]),
+  actions: z.array(z.string()).optional(),
   pull: z.object({ url: z.string(), number: z.number() }).optional(),
 })
 const ItemsSchema = z.object({ items: z.array(z.unknown()) })
 
 /** The items a loose-ends gate found, read from the run's gate context; anything else there reads as none. */
-function looseEndItems(run: AutomationRun): Array<z.infer<typeof ItemSchema>> {
+/** What Mako can do about each kind in one press; the gate prints the kind, not its buttons. */
+const ACTIONS: Record<string, readonly string[]> = {
+  "unsaved-work": ["continue", "archive"],
+  "fin-stopped": ["continue", "archive"],
+  unanswered: ["continue"],
+  "turn-failed": ["continue", "archive"],
+  "pull-request": ["continue", "open-pull"],
+  "merged-worktree": ["remove-worktree", "archive"],
+}
+
+function looseEndItems(run: AutomationRun): Array<Omit<z.infer<typeof ItemSchema>, "actions"> & { actions: readonly string[] }> {
   const parsed = ItemsSchema.safeParse(run.gate?.context)
   if (!parsed.success) return []
   return parsed.data.items.flatMap((item) => {
     const one = ItemSchema.safeParse(item)
-    return one.success ? [one.data] : []
+    return one.success ? [{ ...one.data, actions: one.data.actions ?? ACTIONS[one.data.kind] ?? [] }] : []
   })
 }
 
