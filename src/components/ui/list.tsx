@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefO
 import { ChevronDownIcon, SearchIcon } from "lucide-react"
 import { Collapse } from "@/components/ui/collapse"
 import { Keys } from "@/components/ui/kit"
-import { HOVER_ROW, RowActions } from "@/components/ui/row-actions"
 import { cn } from "@/lib/utils"
 
 /*
@@ -193,7 +192,10 @@ export function ListRow({
       data-selected={selected || undefined}
       aria-current={selected || undefined}
       tabIndex={selected ? 0 : -1}
-      className={cn(HOVER_ROW, "group/row flex h-10 min-w-0 cursor-default items-center gap-2.5 px-2 outline-none", className)}
+      className={cn(
+        "group/row relative flex h-10 min-w-0 cursor-default items-center gap-2.5 px-2 outline-none transition-colors duration-100 hover:bg-fill-hover data-[selected]:bg-fill-selected",
+        className
+      )}
       {...props}
     >
       {children}
@@ -201,15 +203,20 @@ export function ListRow({
   )
 }
 
-/**
- * The row's last cell: its age at rest, its actions in the same place under the pointer or the keyboard, so nothing
- * shifts (`RowActions`, the one way a row shows its actions).
- */
+/** The row's last cell: its age at rest, its actions in the same place under the pointer or the keyboard, so nothing shifts. */
 export function RowEnd({ age, actions, className }: { age: ReactNode; actions?: ReactNode; className?: string }) {
   return (
     <span className={cn("relative flex shrink-0 items-center justify-end", className)}>
-      <span data-row-end={actions ? true : undefined} className="flex items-center justify-end">{age}</span>
-      {actions ? <RowActions onClick={(event) => event.stopPropagation()}>{actions}</RowActions> : null}
+      <span className={cn("flex items-center justify-end", actions && "group-hover/row:opacity-0 group-data-[selected]/row:opacity-0")}>{age}</span>
+      {actions ? (
+        <span
+          data-row-actions
+          onClick={(event) => event.stopPropagation()}
+          className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-data-[selected]/row:pointer-events-auto group-data-[selected]/row:opacity-100"
+        >
+          {actions}
+        </span>
+      ) : null}
     </span>
   )
 }

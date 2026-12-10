@@ -1,6 +1,6 @@
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { childStateOf, endedUnfinished } from "@mako/host/contracts/children"
-import { RowActions } from "@/components/ui/row-actions"
+import { cn } from "@/lib/utils"
 import { acp } from "@/state/acp"
 import { address, addresseeOf } from "@/state/apex-fins"
 import { doThisFirst } from "@/state/pause-all"
@@ -8,15 +8,15 @@ import { offersDoFirst } from "@/lib/pause-all-words"
 
 /**
  * What the person can do with one Fin, from any row that lists it (the Shiver card, the side rail): write to it, which
- * also resumes one stopped or failed, or stop it. Opening it is the row itself. Inside the row's fill at its right end
- * while the row (`HOVER_ROW`) is hovered or focused, and always, in its line (`always`), when the row is itself a
- * question for the person, such as a quiet Fin.
+ * also resumes one stopped or failed, or stop it. Opening it is the row itself. Shown while the row is hovered or
+ * focused, and always (`always`) when the row is itself a question for the person, such as a quiet Fin.
  */
-export function FinRowActions({ agent, conversation, always = false }: {
+export function FinRowActions({ agent, conversation, always = false, className }: {
   agent: NativeAgent
   /** The Apex's conversation: its composer is the one addressed, and its host stops the Fin. */
   conversation: string | undefined
   always?: boolean
+  className?: string
 }) {
   const addressee = addresseeOf(agent)
   const state = childStateOf(agent)
@@ -28,7 +28,14 @@ export function FinRowActions({ agent, conversation, always = false }: {
   if (!canMessage && !canStop && !canFirst) return null
   const hint = message === "Message" ? `Write to ${agent.title} from this composer` : `Write to ${agent.title}: your message ${message === "Retry" ? "tries again from where it failed" : message === "Continue" ? "sends it on from where it ended" : "resumes it"}`
   return (
-    <RowActions data-fin-actions={agent.child?.thread} always={always} className="shrink-0 pr-1">
+    <span
+      data-fin-actions={agent.child?.thread}
+      className={cn(
+        "flex shrink-0 items-center",
+        !always && "pointer-events-none opacity-0 group-hover/fin:pointer-events-auto group-hover/fin:opacity-100 group-focus-within/fin:pointer-events-auto group-focus-within/fin:opacity-100",
+        className
+      )}
+    >
       {canMessage ? (
         <button
           type="button"
@@ -70,6 +77,6 @@ export function FinRowActions({ agent, conversation, always = false }: {
           Stop
         </button>
       ) : null}
-    </RowActions>
+    </span>
   )
 }

@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from "react"
 import { FinRowActions } from "@/components/viewer/fin-row-actions"
-import { HOVER_ROW } from "@/components/ui/row-actions"
 import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
 import { reviewProposal } from "@/components/composer/review-proposal"
 import { useFinAnswer } from "@/components/viewer/use-fin-answer"
@@ -190,12 +189,9 @@ export const NeedsRow = memo(function NeedsRow({
  */
 export const ShiverElapsed = memo(function ShiverElapsed({
   agent,
-  end = false,
   className,
 }: {
   agent: NativeAgent
-  /** The row's trailing slot, which its actions take under the pointer (`data-row-end`). */
-  end?: boolean
   className?: string
 }) {
   const since = agent.since
@@ -204,7 +200,7 @@ export const ShiverElapsed = memo(function ShiverElapsed({
   )
   const { time, title } = timeWords(childStateOf(agent), stood)
   if (!time) return null
-  return <span title={title} data-row-end={end || undefined} className={cn("tabular shrink-0", className)}>{time}</span>
+  return <span title={title} className={cn("tabular shrink-0", className)}>{time}</span>
 })
 
 /** Working, queued, failed or done: one line, its mark, title, current line and time. */
@@ -238,8 +234,6 @@ export const ShiverLineRow = memo(function ShiverLineRow({
   // card's own), so the glyph only ever has a failure's line to read on real data today.
   const pr =
     (group === "done" || group === "failed") && /\bPR\b/.test(line ?? "")
-  // With actions the fill is the whole row's (`HOVER_ROW`), so it spans them too; alone (the web's, a phone's) the button lights itself.
-  const acts = Boolean(conversation && !compact)
   const row = (
     <button
       type="button"
@@ -252,8 +246,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
       title={openable ? undefined : NOT_OPENABLE}
       onClick={() => onOpen(agent)}
       className={cn(
-        "pressable group flex w-full items-center gap-2 px-1.5 text-left",
-        !acts && "hover:bg-fill-hover",
+        "pressable group flex w-full items-center gap-2 px-1.5 text-left hover:bg-fill-hover",
         compact ? "min-h-8 py-1.5 pointer-coarse:min-h-11" : "h-8",
         !openable && "cursor-default opacity-60 hover:bg-transparent",
       )}
@@ -308,17 +301,15 @@ export const ShiverLineRow = memo(function ShiverLineRow({
       {ticking ? null : (
         <ShiverElapsed
           agent={agent}
-          end={acts && !quiet}
           className="min-w-8 shrink-0 text-right text-label text-faint"
         />
       )}
     </button>
   )
-  if (!acts) return row
-  // Opening it is the row; writing to it or stopping it stands inside the row's fill at its end, over its time, under
-  // the pointer or focus, and always, in its line, for a quiet Fin.
+  if (!conversation || compact) return row
+  // Opening it is the row; writing to it or stopping it sits beside, on hover, and always for a quiet Fin.
   return (
-    <div data-quiet-row={quiet || undefined} data-flat={openable ? undefined : true} className={cn(HOVER_ROW, "flex items-center")}>
+    <div data-quiet-row={quiet || undefined} className="group/fin flex items-center">
       <div className="min-w-0 flex-1">{row}</div>
       <FinRowActions agent={agent} conversation={conversation} always={quiet} />
     </div>

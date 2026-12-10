@@ -118,8 +118,7 @@ assert.match(text(quiet), /^Offline outbox retry Quiet 18m · last step: Running
 assert.match(quiet, /data-live-mark="quiet"/, "its mark is still, not working")
 const actions = (html: string) => [...html.matchAll(/data-fin-action="(\w+)"/g)].map((action) => action[1])
 assert.deepEqual(actions(quiet), ["message", "first", "stop"], "Message, Do this first and Stop beside opening it")
-// Shown under the pointer, inside the row's own fill (`.hover-row`), unless the row keeps them in its line (`data-always`).
-const hidden = (html: string) => /class="hover-row\b/.test(html) && /data-always="true"[^>]*data-fin-actions/.test(html) === false
+const hidden = (html: string) => /data-fin-actions="[^"]*" class="[^"]*\bopacity-0\b/.test(html)
 assert.equal(hidden(quiet), false, "shown without hover")
 // Every other row can be written to or stopped too, on hover.
 for (const agent of children.filter((each) => childGroup(childStateOf(each)) !== "needs")) {

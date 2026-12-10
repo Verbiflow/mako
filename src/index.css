@@ -1816,64 +1816,6 @@ diffs-container {
 }
 
 /*
- * Every other row whose actions show under the pointer does the same (`HOVER_ROW` and `RowActions`,
- * `ui/row-actions.tsx`): the row is one fill from edge to edge, and its actions stand inside it at its right end,
- * vertically centred, over its trailing slot (`[data-row-end]`, a time), on the row's own paint. Nothing moves to
- * make room. They fade in quickly and leave at once, so walking down a list never shows two rows' actions. The fill
- * (`--row-fill`) is the row's, not its button's, so the pointer on an action keeps the row lit. In `components`, so a
- * row's own utilities still win.
- */
-@layer components {
-  .hover-row {
-    --row-fill: transparent;
-    --row-under: var(--surface);
-    position: relative;
-    background-color: var(--row-fill);
-    transition: background-color 100ms var(--ease-out);
-  }
-  .hover-row:is(:hover, :focus-visible, :has(:focus-visible), :has([data-state="open"])) {
-    --row-fill: var(--fill-hover);
-  }
-  .hover-row[data-selected] {
-    --row-fill: var(--fill-selected);
-  }
-  .hover-row[data-flat] {
-    --row-fill: transparent;
-  }
-  .row-actions {
-    position: absolute;
-    inset-block: 0;
-    right: 0;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    padding-left: 16px;
-    background:
-      linear-gradient(to right, transparent, var(--row-fill) 14px),
-      linear-gradient(to right, transparent, var(--row-under) 14px);
-    opacity: 0;
-    pointer-events: none;
-  }
-  .hover-row:is(:hover, :focus-visible, :has(:focus-visible), :has([data-state="open"]), [data-selected]) .row-actions {
-    opacity: 1;
-    pointer-events: auto;
-    transition: opacity var(--duration-tooltip) var(--ease-out);
-  }
-  .hover-row:is(:hover, :focus-visible, :has(:focus-visible), :has([data-state="open"]), [data-selected]) [data-row-end] {
-    visibility: hidden;
-  }
-  /* A row that is itself a question for the person (a quiet Fin) keeps its actions in its line, always. */
-  .row-actions[data-always] {
-    position: static;
-    padding-left: 0;
-    background: none;
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
-/*
  * The composer: one square box a tone up from its pane, floated by a soft shadow and never outlined, the same in a
  * new Thread and an existing one. Typing in it lifts its fill a breath, and its send is an arrow alone until there is
  * something to send, when a sea square grows in behind it. Both are an opacity (and the square's scale) on a layer of
