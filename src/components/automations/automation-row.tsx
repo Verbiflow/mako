@@ -109,7 +109,7 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
             <span className="truncate">{owner}</span>
           </span>
         ) : null}
-        {showProject ? (
+        {showProject && !isUserAutomations(project) ? (
           <span className={cn(ROW_META, "hidden max-w-32 shrink-0 @xl/list:block")} title={project}>
             {projectName(project)}
           </span>

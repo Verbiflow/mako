@@ -8,7 +8,9 @@ import {
   automationFingerprint,
   isApproved,
   automationClientKey,
+  automationWeek,
   cloudTriggerWaiting,
+  USER_AUTOMATIONS,
   triggerFiresHere,
   type AutomationDefinition,
   type AutomationDefinitionInput,
@@ -54,6 +56,7 @@ export const RUN_THREADS = {
   sentry: { conversation: "a7000000-0007-4000-8000-0000000000a7", title: "Sentry: TypeError in checkout", harness: "claude" },
   proposer: { conversation: "a7000000-0009-4000-8000-0000000000a9", title: "Speed up the nightly triage", harness: "claude" },
   byHand: { conversation: "a7000000-0010-4000-8000-0000000000b0", title: "Run by hand", harness: "claude" },
+  looseEnds: { conversation: "a7000000-0011-4000-8000-0000000000b1", title: "Loose ends", harness: "claude" },
 } as const
 
 const JSON_VALUE = z.json()
@@ -185,7 +188,35 @@ const DEFINITIONS = {
       result: "report",
     }),
   ],
+  // The person's own, the two Mako ships and turns on for everyone among them (`automation-defaults.ts` on the host).
+  [USER_AUTOMATIONS]: [
+    definition({
+      id: "loose-ends",
+      name: "Loose ends",
+      prompt: { objective: "Each weekday morning, say what was left behind on this device: Threads with unsaved work, Fins that stopped, asks nobody answered, turns that failed, and worktrees whose branch merged.", output: "At most five one-line items, each with its Thread." },
+      start: { access: "chat", place: "here", whenAway: "queue" },
+      triggers: [{ kind: "schedule", cron: "32 8 * * 1-5", timezone: "Europe/Berlin" }],
+      gate: { command: "mako diagnostics loose-ends --json", timeoutS: 60 },
+      limits: { overlap: "skip", timeoutMin: 15, maxRunsPerDay: 1, tokenBudget: 60_000 },
+      thread: "standing",
+      result: "report",
+    }),
+    definition({
+      id: "agent-friction",
+      name: "Agent friction",
+      prompt: { objective: "Each Monday, find the mistakes agents repeated last week and propose at most three of the smallest fixes." },
+      start: { access: "chat", place: "here", whenAway: "queue" },
+      triggers: [{ kind: "schedule", cron: "0 9 * * 1", timezone: "Europe/Berlin" }],
+      gate: { command: "mako diagnostics friction --since 7d --json", timeoutS: 120 },
+      limits: { overlap: "skip", timeoutMin: 30, maxRunsPerDay: 1, tokenBudget: 150_000 },
+      thread: "standing",
+      result: "report",
+    }),
+  ],
 } satisfies Record<string, AutomationDefinition[]>
+
+/** The ones Mako ships: on by itself, turned off rather than deleted. */
+const SHIPPED = new Set(["loose-ends", "agent-friction"])
 
 function slot(at: number): string {
   return `${new Date(at).toISOString().slice(0, 16)}Z`
@@ -233,6 +264,19 @@ function seedRuns() {
       run(mako, "schema-doc", { cause: { kind: "commit", head: "c0ffee1234", subject: "Queue a second commit" }, status: "queued", at: NOW - 2 * MINUTE }),
     ],
     [`${mako}\u0000flaky-tests`]: [],
+    [`${USER_AUTOMATIONS}\u0000loose-ends`]: [
+      run(USER_AUTOMATIONS, "loose-ends", { cause: { kind: "schedule", at: morning(1) + 92 * MINUTE }, status: "completed", at: morning(1) + 92 * MINUTE, startedAt: morning(1) + 92 * MINUTE, endedAt: morning(1) + 95 * MINUTE, gate: { key: "loose-ends:4f1c09a2b7d3e811", context: { key: "loose-ends:4f1c09a2b7d3e811", items: [
+        { key: "unsaved-work:/Users/someone/.mako/worktrees/mako/auth", kind: "unsaved-work", title: "Auth refactor", conversation: t.docsCheck.conversation, worktree: "/Users/someone/.mako/worktrees/mako/auth", branch: "auth/refactor", since: NOW - 3 * DAY, detail: "3 uncommitted changes on auth/refactor, quiet 3 days", actions: ["continue", "archive"] },
+        { key: "merged-worktree:/Users/someone/.mako/worktrees/mako/flaky", kind: "merged-worktree", title: "Fix the flaky test", conversation: t.releaseNotes.conversation, worktree: "/Users/someone/.mako/worktrees/mako/flaky", branch: "fix/flaky", since: NOW - 2 * DAY, detail: "fix/flaky merged; its worktree is still here", actions: ["remove-worktree", "archive"] },
+        { key: "fin-stopped:t3:1", kind: "fin-stopped", title: "Upgrade the bundler", conversation: t.sentry.conversation, since: NOW - 2 * DAY, detail: "Fin bundler ended blocked: the lockfile needs a decision.", actions: ["continue", "archive"] },
+      ] } }, thread: { conversation: t.looseEnds.conversation, request: "r20" }, report: { decision: "notify", outcome: "findings", title: "Three loose ends this morning", summary: "Continue the auth refactor; remove the merged flaky worktree.", at: morning(1) + 95 * MINUTE }, usage: { tokens: 38_400 } }),
+      run(USER_AUTOMATIONS, "loose-ends", { cause: { kind: "schedule", at: morning(2) + 92 * MINUTE }, status: "completed", at: morning(2) + 92 * MINUTE, startedAt: morning(2) + 92 * MINUTE, endedAt: morning(2) + 94 * MINUTE, gate: { key: "loose-ends:9a0b" }, thread: { conversation: t.looseEnds.conversation, request: "r21" }, report: { decision: "silent", outcome: "no-findings", title: "Nothing new left behind", summary: "Everything it found was already reported yesterday.", at: morning(2) + 94 * MINUTE }, usage: { tokens: 41_900 } }),
+      run(USER_AUTOMATIONS, "loose-ends", { cause: { kind: "schedule", at: morning(3) + 92 * MINUTE }, status: "gate-skipped", at: morning(3) + 92 * MINUTE, why: "The gate found nothing." }),
+      run(USER_AUTOMATIONS, "loose-ends", { cause: { kind: "schedule", at: morning(4) + 92 * MINUTE }, status: "skipped", missed: true, at: morning(4) + 92 * MINUTE, why: "Missed: this Mac was asleep or Mako was closed for more than 12 hours past it." }),
+    ],
+    [`${USER_AUTOMATIONS}\u0000agent-friction`]: [
+      run(USER_AUTOMATIONS, "agent-friction", { cause: { kind: "schedule", at: morning(2) + 2 * HOUR }, status: "gate-skipped", at: morning(2) + 2 * HOUR, why: "2 refused calls and 1 correction: below the bar." }),
+    ],
     [`${site}\u0000broken-links`]: [
       run(site, "broken-links", { cause: { kind: "schedule", at: NOW - 18 * DAY }, status: "completed", at: NOW - 18 * DAY, thread: { conversation: t.docsCheck.conversation, request: "r9" }, result: { status: "done", summary: "Three links 404'd after the pricing move; fixed.", pullRequest: "https://github.com/Verbiflow/site/pull/88" } }),
     ],
@@ -255,6 +299,8 @@ const LOCALS = {
   "release-notes": local({ enabled: true, cloudRegistered: true }),
   "schema-doc": local({ enabled: true }),
   "flaky-tests": local({ enabled: false }),
+  "loose-ends": local({ enabled: true, enabledAt: NOW - 30 * DAY }),
+  "agent-friction": local({ enabled: true, enabledAt: NOW - 30 * DAY }),
   "check-failed-fix": local({ enabled: true }),
   "broken-links": local({ enabled: true, paused: { kind: "changed", reason: "Paused because .mako/automations.json changed after you turned it on (a pull brought a new prompt). Read it, then turn it on again.", at: NOW - 6 * HOUR } }),
   "sentry-triage": local({ enabled: true, cloudRegistered: true }),
@@ -336,7 +382,11 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
     const local = locals.get(each.id) ?? { enabled: false, failures: 0 }
     const active = held.find((entry) => entry.status === "fired" || entry.status === "queued")
     const issues = each.triggers.flatMap((trigger) => (trigger.kind === "unsupported" ? [trigger.why] : []))
-    return { project, definition: each, local, standing: standingOf(each, local, active), ...(held[0] && { lastRun: held[0] }), ...(active && { activeRun: active }), fingerprint: automationFingerprint(each), issues }
+    const shown: AutomationView = { project, definition: each, local, standing: standingOf(each, local, active), fingerprint: automationFingerprint(each), issues, week: automationWeek(held, Date.now()) }
+    if (held[0]) shown.lastRun = held[0]
+    if (active) shown.activeRun = active
+    if (project === USER_AUTOMATIONS && SHIPPED.has(each.id)) shown.shipped = true
+    return shown
   }
   const reading = (project: string): AutomationProjectReading => ({
     project,
@@ -415,6 +465,11 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
         return changed(project)
       },
       deleteAutomation: async (project: string, id: string): Promise<AutomationProjectReading> => {
+        // As the host does: a shipped default is turned off, never deleted, so a later start doesn't bring it back on.
+        if (project === USER_AUTOMATIONS && SHIPPED.has(id)) {
+          locals.set(id, { ...(locals.get(id) ?? { failures: 0 }), enabled: false })
+          return changed(project)
+        }
         definitions[project] = (definitions[project] ?? []).filter((each) => each.id !== id)
         return changed(project)
       },
@@ -522,6 +577,7 @@ export function automationSnapshots(): LiveSnapshot[] {
     snapshot(t.docsCheck, 5, "Check docs/schema.md after 4be81c2.", "Added gate_key to automation_runs in the doc."),
     snapshot(t.sentry, 6, "Investigate Sentry issue 5523.", "Caused by 9f1e2d0. Which words should checkout say without a plan?"),
     snapshot(t.byHand, 8, "Run the automation now.", "Nothing to fix this time."),
+    snapshot(t.looseEnds, 9, "Loose ends: what was left behind on this device this morning.", "Three loose ends this morning:\n- Auth refactor: 3 uncommitted changes, quiet 3 days. Continue it.\n- Fix the flaky test: merged; remove its worktree.\n- Upgrade the bundler: its Fin stopped blocked on the lockfile."),
     snapshot(t.proposer, 7, "The nightly triage takes too long. Can it be faster without missing failures?", "Sonnet matched Opus on the last five runs in a third of the time. I proposed the change; it's waiting for you in Automations.", [
       { id: PROPOSAL_ASK, at: NOW - 35 * MINUTE, want: { kind: "proposal", proposal: "p-triage-faster", of: "automation", change: "update", target: "nightly-ci-triage", name: "Nightly CI triage", cwd: CWD } },
       ...mockConfigProposals().wants.map((want, index) => ({ id: Object.values(PROPOSAL_ASKS)[index]!, at: NOW - (12 - index) * MINUTE, want })),
