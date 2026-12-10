@@ -121,7 +121,7 @@ export function fixChecksMessage(pull: string, head: string, failed: readonly st
  */
 export const FIX_CHECKS: ShippedDefault = {
   id: "fix-checks",
-  intro: "Mako turned on Fix failing checks for you. When checks fail on a pull request one of your Threads opened, that Thread is told to fix them; this runs only when that Thread is gone, in the pull request's checkout, within 400k tokens, at most twice a pull request a day. Green and pending checks wake nothing. Turn it off from the line above or in Automations.",
+  intro: "Mako turned on Fix failing checks for you. When checks fail on a pull request one of your Threads opened, here, on another device or in the cloud, that Thread is told to fix them; this runs only when that Thread is gone, once, in the pull request's branch, within 400k tokens, at most twice a pull request a day. Green and pending checks wake nothing. Turn it off from the line above or in Automations.",
   definition: () => AutomationDefinitionSchema.parse({
     id: "fix-checks",
     name: "Fix failing checks",

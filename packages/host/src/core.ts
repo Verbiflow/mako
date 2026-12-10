@@ -20,7 +20,7 @@ import { sessionAccessTier } from "./contracts/access.js"
 import { closedFinished, listedUnderApex } from "./contracts/agents.js"
 import type { LiveStartOptions } from "./contracts/live-conversations.js"
 import { FinTargetSchema } from "./contracts/fin-tuning.js"
-import type { CloudRunStart, CloudRunStarted } from "@mako/protocol/automations-cloud"
+import { machinePullsPath, type CloudRun, type CloudRunStart, type CloudRunStarted } from "@mako/protocol/automations-cloud"
 import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
 import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions, type ThreadReturnOutcome } from "./contracts/cloud-threads.js"
@@ -53,6 +53,7 @@ import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { ToolRefusals } from "./base/tool-refusals.js"
 import { errorMessage } from "./base/error-message.js"
+import type { PullRequest } from "./contracts/git-workspace-search.js"
 import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, readPlaceHarnesses, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
@@ -62,9 +63,9 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, PullChecks, PULL_CHECKS_EVERY_MS, readLooseEnds, printedLooseEnds, readFriction, automationUsageOf } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository, readLooseEnds, printedLooseEnds, readFriction, automationUsageOf } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
-import { isUserAutomations } from "./contracts/automations.js"
+import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
 import { LiveHistory } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
@@ -3135,7 +3136,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       ...planned.options,
       ...(workspace && {
         worktree: true,
-        ...(branch ? { worktreeStart: { kind: "branch" as const, branch } } : workspace.base ? { worktreeStart: { kind: "from" as const, ref: workspace.base } } : {}),
+        // A pull request's head branch, fetched and tracking the remote's when only the remote has it.
+        ...(checkout?.worktree && checkout.pull ? { worktreeStart: { kind: "pull" as const, number: checkout.pull, branch: checkout.branch, cross: false } } : branch ? { worktreeStart: { kind: "branch" as const, branch } } : workspace.base ? { worktreeStart: { kind: "from" as const, ref: workspace.base } } : {}),
       }),
       ...(start.place === "cloud" && { cloud: {} }),
       ...(bound && { apiRun: bound }),
@@ -3201,19 +3203,64 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(late.runLogs && { logs: late.runLogs }),
   }))
   late.automations = workspaceAutomations
-  // Fix failing checks: the person's own device watches the pull requests its Threads opened, from what the worktree
-  // summaries already read of GitHub, and tells the Thread that opened one when its checks fail, or runs it when that
-  // Thread is gone (`PullChecks`). Never a cloud machine's host or the fixture desk.
+  // Fix failing checks: the person's own device watches the pull requests their Threads opened: its own Threads', from
+  // what the worktree summaries already read of GitHub, and, linked to their account, every other one the account's set
+  // names. It tells the Thread that opened one when its checks fail, or runs it when that Thread is gone, each failed
+  // head claimed in the account first (`PullChecks`). Never a cloud machine's host or the fixture desk.
   const threadWorktrees = workspaces.worktrees
+  const newestConversation = (thread: string) => {
+    const id = ThreadIdSchema.safeParse(thread)
+    const record = id.success ? threads.store?.thread(id.data) : undefined
+    return record?.sessions.flatMap((session) => threads.store?.conversationsOf(session).slice(-1) ?? []).at(-1)
+  }
+  // A pull request a Thread here opened or pushed to, as the account's set hears of it: its head is what was pushed.
+  const reportOpenedPull = async (conversationId: string, pull: PullRequest, root: string): Promise<void> => {
+    const repository = pullRepository(pull.url)
+    if (!repository || pull.state !== "open") return
+    const head = (await git.output(root, ["rev-parse", "HEAD"]).catch(() => "")).trim()
+    const thread = threads.store?.journalPlacement(conversationId)?.thread
+    const report = reportOf(repository, { number: pull.number, title: pull.title, url: pull.url, branch: pull.head, state: pull.draft ? "draft" : "open", head, checks: null }, thread, conversationId)
+    if (!report) return
+    const linked = machineLink
+    if (config.machineAgentFd === undefined || !linked) {
+      pullChecks?.opened(report)
+      return
+    }
+    const response = await fetch(new URL(machinePullsPath(linked.machine), linked.gatewayUrl), {
+      method: "PUT",
+      headers: { authorization: `Bearer ${linked.credential}`, "content-type": "application/json" },
+      body: JSON.stringify({ pulls: [report] }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    })
+    // An account from before the set (404) keeps none: the person's devices watch only their own.
+    if (!response.ok && response.status !== 404) throw new Error(`The account answered ${response.status}`)
+    hostLog("automations", "reported an opened pull request to the account", { pull: `${repository}#${pull.number}`, status: response.status })
+  }
+  // A checkout of a pull request's repository a new worktree can be made from: one this device has, else a clone.
+  const pullCheckout = async (repository: string): Promise<string | undefined> => {
+    const checkouts = late.conversations?.checkouts
+    if (!checkouts) return undefined
+    const found = await checkouts.find(`https://github.com/${repository}.git`)
+    if ("refused" in found) hostWarn("automations", "a pull request's repository couldn't be checked out here", { repository, why: found.refused })
+    return "folder" in found ? found.folder : undefined
+  }
   const pullChecks = userAutomations && threadWorktrees ? new PullChecks({
     pulls: () => threadWorktrees.pullsHeld(),
     refresh: () => void threadWorktrees.summaries().catch(() => undefined),
     read: (target) => readPull({ ...(target.repository && { repository: target.repository }), number: target.number, cwd: target.cwd }, undefined, pullRequiredChecks),
     automation: () => workspaceAutomations.pullChecks(),
-    thread: (thread) => {
+    conversation: newestConversation,
+    thread: (thread, reported) => {
       const id = ThreadIdSchema.safeParse(thread)
       const record = id.success ? threads.store?.thread(id.data) : undefined
-      const conversation = record?.sessions.flatMap((session) => threads.store?.conversationsOf(session).slice(-1) ?? []).at(-1)
+      const held = newestConversation(thread)
+      // A Thread this host doesn't hold: the conversation its own host reported, while the account lists it.
+      if (!record && reported && cloudConversations?.has(reported) && !live.session(reported)) {
+        const listed = cloudConversations.summaries().find((summary) => summary.session.id === reported)
+        return listed?.session.status === "running" || listed?.session.status === "starting" ? { kind: "working" } : { kind: "idle", conversation: reported }
+      }
+      const conversation = held
       if (!record || !conversation || late.archivedHere?.(conversation)) return { kind: "gone" }
       // Another place's: the account's list says whether its turn runs.
       if (cloudConversations?.has(conversation) && !live.session(conversation)) {
@@ -3236,11 +3283,28 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     run: (definition, failure) => workspaceAutomations.pullChecksFailed(definition, failure),
     exists: (folder) => stat(folder).then(() => true, () => false),
+    checkout: (repository) => pullCheckout(repository),
+    // Linked, and Fix failing checks registered with the account: the account's set and its claims. Otherwise this
+    // device's own Threads' pull requests alone, as before the account held them.
+    account: () => {
+      const api = late.cloud?.accountHeard?.() ? late.cloud.automations : undefined
+      if (!api?.pulls || !api.reportPulls || !api.claimPull || automationStore.local(USER_AUTOMATIONS, FIX_CHECKS.id).cloudRegistered !== true) return undefined
+      const { pulls, reportPulls, claimPull } = api
+      return {
+        pulls: () => pulls(),
+        report: (reported) => reportPulls(reported),
+        claim: async (claim) => {
+          const answer = await claimPull(claim)
+          return answer.ok ? { claimed: true } : { held: answer.why }
+        },
+      }
+    },
+    readFolder: automationsFolder,
     requestId: (key) => namedUuid(`pull-checks\n${key}`),
     path: join(automationsFolder, "pull-checks.json"),
     now: () => Date.now(),
   }) : undefined
-  if (pullChecks) shell.jobs.every("watch the checks of pull requests this device's Threads opened", PULL_CHECKS_EVERY_MS, () => pullChecks.tick(), { firstAfterMs: 60_000 })
+  if (pullChecks) shell.jobs.every("watch the checks of pull requests the person's Threads opened", PULL_CHECKS_EVERY_MS, () => pullChecks.tick(), { firstAfterMs: 60_000 })
   // A routed run the person moves follows its new message, or starts as a Thread of its own.
   if (late.conversations?.automationRoutes) late.conversations.automationRoutes.runs = workspaceAutomations
   if (!fixtureDesk && config.machineAgentFd === undefined) {
@@ -3260,6 +3324,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return { ...(id && { id }), name }
       },
       demand: automationsLinked,
+      ...(pullChecks && { pullOffered: (run: CloudRun) => pullChecks.offered(run) }),
       // The project's stable key: its GitHub repository and the folder in it, never this Mac's path.
       repository: async (project) => {
         const url = githubRepositoryUrl(await git.output(project, ["remote", "get-url", "origin"]).catch(() => ""))
@@ -3331,6 +3396,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     jobs: shell.jobs,
     person: shell.machineGitHubPerson,
     pullRequestsAs: config.machineAgentFd === undefined ? undefined : () => machinePullRequestsAs(),
+    // Each pull request a Thread opens is reported to the person's account, from wherever it runs, so Fix failing checks
+    // watches it on every device and in the cloud: this device's watch reports it, a cloud machine with its credential.
+    pullOpened: (conversationId, pull, root) => void reportOpenedPull(conversationId, pull, root).catch((error: Error) => hostWarn("automations", "an opened pull request couldn't be reported to the account", { error: error.message })),
     variables: { projects: projectVariables, asks: variableAsks, onMachine: config.machineAgentFd !== undefined },
     // One lander at a time on a base across the account, on a machine's credential or this device's sign-in; this
     // host's own lease where the account holds none.
