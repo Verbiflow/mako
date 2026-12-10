@@ -107,10 +107,7 @@ try {
   // The real CLI, failing: one message, exit 1, nothing unhandled.
   const refused = spawnSync(process.execPath, [join(project, "scripts/update-local.mjs"), "--unknown"], { encoding: "utf8" })
   assert.equal(refused.status, 1)
-  // Node's own deprecation notices aren't the CLI's words: Node 26 names `module.register()` (DEP0205) on every run,
-  // and the updater's checks, which run on it, failed here on every revision (2026-12-10).
-  const said = refused.stderr.split("\n").filter((line) => !/^\(node:\d+\) \[DEP\d+\] DeprecationWarning:|^\(Use `node --trace-deprecation/.test(line))
-  assert.equal(said.join("\n").trim(), "Use npm run update:local, optionally with -- --check or -- --help.")
+  assert.equal(refused.stderr.trim(), "Use npm run update:local, optionally with -- --check or -- --help.")
 
   // Ctrl+C (or the install's time limit) during npm: npm's install script, in npm's group, is stopped with it, and
   // the step settles only once it's gone, so nothing is still writing when a rerun starts.
