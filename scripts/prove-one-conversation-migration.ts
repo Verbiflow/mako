@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { z } from "zod"
 import { openThreadStore } from "@mako/host/threads/store"
 import { preSplitCopyPath, SPLIT_STAMP } from "@mako/host/threads/thread-split"
 
@@ -37,8 +38,14 @@ interface Counts {
   edgesUnderMultiSession: number
 }
 
-function count(db: DatabaseSync, query: string): number {
-  return Number((db.prepare(query).get() as { n: number }).n)
+const CountRowSchema = z.object({ n: z.number() })
+const PlacedRowSchema = z.object({ thread_id: z.string(), origin: z.string() })
+const SessionRowSchema = z.object({ session_id: z.string() })
+const StampRowSchema = z.object({ value: z.string() })
+const StampSchema = z.object({ threads: z.number(), made: z.number(), edges: z.number(), unplaced: z.array(z.string()).optional() })
+
+function count(db: DatabaseSync, query: string, ...values: string[]): number {
+  return CountRowSchema.parse(db.prepare(query).get(...values)).n
 }
 
 function counts(file: string): Counts {
@@ -79,9 +86,9 @@ function follow(file: string, sessions: readonly string[]): Placed[] {
   const db = new DatabaseSync(file, { readOnly: true })
   try {
     return sessions.map((session) => {
-      const row = db.prepare("SELECT m.thread_id, s.origin FROM memberships m JOIN sessions s ON s.id = m.session_id WHERE m.session_id = ?").get(session) as { thread_id: string; origin: string }
-      const fins = count(db, `SELECT count(*) AS n FROM thread_parents WHERE parent_thread = '${row.thread_id}' AND json_extract(record, '$.parentSession') = '${session}'`)
-      const open = count(db, `SELECT count(*) AS n FROM thread_parents WHERE parent_thread = '${row.thread_id}' AND json_extract(record, '$.parentSession') = '${session}' AND closed_at IS NULL`)
+      const row = PlacedRowSchema.parse(db.prepare("SELECT m.thread_id, s.origin FROM memberships m JOIN sessions s ON s.id = m.session_id WHERE m.session_id = ?").get(session))
+      const fins = count(db, "SELECT count(*) AS n FROM thread_parents WHERE parent_thread = ? AND json_extract(record, '$.parentSession') = ?", row.thread_id, session)
+      const open = count(db, "SELECT count(*) AS n FROM thread_parents WHERE parent_thread = ? AND json_extract(record, '$.parentSession') = ? AND closed_at IS NULL", row.thread_id, session)
       return { session, origin: row.origin, thread: row.thread_id, fins, open }
     })
   } finally {
@@ -92,7 +99,7 @@ function follow(file: string, sessions: readonly string[]): Placed[] {
 function sessionsOf(file: string, thread: string): string[] {
   const db = new DatabaseSync(file, { readOnly: true })
   try {
-    return db.prepare("SELECT session_id FROM memberships WHERE thread_id = ? ORDER BY position, session_id").all(thread).map((row) => String((row as { session_id: string }).session_id))
+    return db.prepare("SELECT session_id FROM memberships WHERE thread_id = ? ORDER BY position, session_id").all(thread).map((row) => SessionRowSchema.parse(row).session_id)
   } finally {
     db.close()
   }
@@ -109,7 +116,7 @@ const elapsed = performance.now() - started
 assert.equal(first.problem, undefined, first.problem)
 first.store.close()
 const stampDb = new DatabaseSync(path, { readOnly: true })
-const stamp = (stampDb.prepare("SELECT value FROM store_meta WHERE key = ?").get(SPLIT_STAMP) as { value: string } | undefined)?.value
+const stampRow = stampDb.prepare("SELECT value FROM store_meta WHERE key = ?").get(SPLIT_STAMP)
 stampDb.close()
 
 const after = counts(path)
@@ -126,7 +133,7 @@ assert.equal(digest(path), afterDigest, "a second open changes nothing")
 assert.equal(after.sessions, before.sessions, "no Session was added or lost")
 assert.equal(after.edges, before.edges, "no Fin edge was added or lost")
 
-const stamped = stamp ? JSON.parse(stamp) as { threads: number; made: number; edges: number; unplaced?: string[] } : undefined
+const stamped = stampRow ? StampSchema.parse(JSON.parse(StampRowSchema.parse(stampRow).value)) : undefined
 const lines = [
   "# One-conversation migration on a store copy",
   "",

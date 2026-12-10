@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { ThreadIdSchema, type SessionId, type ThreadId } from "@mako/host/contracts/thread-identity"
+import type { SessionId, ThreadId } from "@mako/host/contracts/thread-identity"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { splitThreadId } from "@mako/host/threads/thread-split"
 
@@ -38,20 +38,27 @@ function journal(input: Partial<JournalFacts> & Pick<JournalFacts, "harness">): 
   return { conversationId: randomUUID(), createdAt: clock++, bindings: [{ provider: input.harness, nativeId: native, path: `/natives/${input.harness}/${native}.jsonl` }], ...input }
 }
 
-function startThread(store: ThreadStore, harness = "claude"): { thread: ThreadId; session: SessionId; conversation: string } {
+/** A conversation and where the store placed it. */
+interface Placed {
+  thread: ThreadId
+  session: SessionId
+  conversation: string
+}
+
+function startThread(store: ThreadStore, harness = "claude"): Placed {
   const facts = journal({ harness })
   const placed = store.registerJournal(facts, store.person())
   return { thread: placed.thread, session: placed.session, conversation: facts.conversationId }
 }
 
-function plus(store: ThreadStore, thread: ThreadId, harness = "codex"): { thread: ThreadId; session: SessionId; conversation: string } {
+function plus(store: ThreadStore, thread: ThreadId, harness = "codex"): Placed {
   const created = store.createSession({ operationId: randomUUID(), thread, actor: store.person() })
   const facts = journal({ harness, session: created.session })
   const placed = store.registerJournal(facts, store.person())
   return { thread: placed.thread, session: placed.session, conversation: facts.conversationId }
 }
 
-function fork(store: ThreadStore, parentConversation: string): { thread: ThreadId; session: SessionId; conversation: string } {
+function fork(store: ThreadStore, parentConversation: string): Placed {
   const facts = journal({ harness: "claude", ancestry: { parentId: parentConversation, placement: "parent-thread" } })
   const placed = store.registerJournal(facts, store.person())
   return { thread: placed.thread, session: placed.session, conversation: facts.conversationId }
