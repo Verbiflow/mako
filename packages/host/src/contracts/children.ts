@@ -1,6 +1,5 @@
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import { z } from "zod"
-import { localWords } from "@mako/protocol/computer-words"
 import { LISTED_AFTER, LISTED_FINS, LISTED_WAITING_ON, type ListedFin, type ListedFinState } from "@mako/protocol/thread-listing"
 import { LEAD_ROLE, LEAD_WORD, APEX_WORD, ASKS_STARTED_IT, entryState, FIN_WORD, finsWord, SHIVER_WORD, STARTED_IT, UNFINISHED_WORDS, waitingStateWords, type Brief, type ChildRole, type ChildState, type DecisionPacket } from "./agents.js"
 import type { Block } from "./conversation-session.js"
@@ -517,28 +516,10 @@ export function openAsk(state: ChildState): OpenAsk | undefined {
   return undefined
 }
 
-/**
- * A proposal's first answer (`FinAsk.review`): the way to where its change is shown, in an allow's place, since it's
- * never approved from its ask.
- */
-export const REVIEW_THE_CHANGE = "Review the change"
-
-/** Where a proposal is approved, said where no way there is offered (the web app's cards). */
-export const REVIEW_ON_MAC = localWords("Approve it in Automations or the Inbox on your Mac, where its change is shown.")
-
-/** Words that keep things as they are, which never stand in an allow's place. */
-const KEEPS = /^(decline|refuse|reject|deny|not now|keep|leave|cancel|no)\b/i
-
-/**
- * An approval's two answers as every surface says them: a harness's "Allow once" and "Refuse", a named ask's own, or a
- * proposal's way to its change and its Decline. A named ask's last option keeps things as they are and its first,
- * beside it, allows: a proposal's one option (Decline) is its keep, never its allow.
- */
-export function approvalWords(ask: Pick<FinAsk, "named" | "options" | "review">) {
-  const options = ask.named ? (ask.options ?? []) : []
-  const keep = options.at(-1)
-  const allow = options.length > 1 && !KEEPS.test(options[0]!.label.trim()) ? options[0] : undefined
-  return { allow: ask.review ? REVIEW_THE_CHANGE : (allow?.label ?? "Allow once"), refuse: keep?.label ?? "Refuse" }
+/** An approval's two answers as every surface says them: a harness's "Allow once" and "Refuse", or a named ask's own. */
+export function approvalWords(ask: Pick<FinAsk, "named" | "options">) {
+  const [allow, refuse] = ask.named ? (ask.options ?? []) : []
+  return { allow: allow?.label ?? "Allow once", refuse: refuse?.label ?? "Refuse" }
 }
 
 /** How a done Fin's decision for the person reads, before its question: "Done · needs you: Merge #371?". */

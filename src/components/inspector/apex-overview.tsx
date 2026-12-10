@@ -16,7 +16,6 @@ import { ApexMark } from "@/components/ui/apex-mark"
 import { useTickingText } from "@/components/ui/second-clock"
 import { ShiverElapsed } from "@/components/viewer/shiver-card"
 import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
-import { reviewProposal } from "@/components/composer/review-proposal"
 import { useFinAnswer } from "@/components/viewer/use-fin-answer"
 import { FinRowActions } from "@/components/viewer/fin-row-actions"
 import { FinContextMenu } from "@/components/apexes/fin-menu"
@@ -346,7 +345,7 @@ function FinAnswers({ agent, conversation, apexTitle }: { agent: NativeAgent; co
   const { sent, send } = useFinAnswer(agent, conversation)
   const ask = openAsk(childStateOf(agent))?.ask
   if (!ask) return null
-  return <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} typed onReview={reviewProposal} className="pt-0.5 pr-2 pb-2 pl-[2.125rem]" />
+  return <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} typed className="pt-0.5 pr-2 pb-2 pl-[2.125rem]" />
 }
 
 /** A Fin that leads Fins of its own: they fold under it, closed until asked, counted as its badge counts them. */
