@@ -10,7 +10,7 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  */
 export const CODEX_VERSIONS: HarnessVersions = {
   oldest: "0.142.0",
-  tested: "0.174.0",
+  tested: "0.176.0",
   interchangeable: {
     from: "0.165.0",
     through: "0.174.0",
@@ -18,7 +18,7 @@ export const CODEX_VERSIONS: HarnessVersions = {
   },
   feed: { npm: "@openai/codex" },
   checked: {
-    on: "2026-12-04",
+    on: "2026-12-10",
     how: "0.174.0: 27 live/store flows against the scripted model (recorded on Linux, verified sealed on macOS), 26 native tools across 33 model/plan/Apex configurations (exec's and web__run's descriptions lose the web tool's special cases), self-report and 85 officially generated input types (an image generation's imageMetadata and a moderation's promptWellbeingResults added, neither read by Mako). Oldest retained from sealed --native checks: 0.142.0 through 0.145.0 run all 21 scenarios with the known differences (0.142.0's kept as pairs), and every called method is in 0.142.0's protocol; 0.141.0 and older keep no item ids in rollouts, so a streamed reply has no record to join and draws twice live",
   },
 }
