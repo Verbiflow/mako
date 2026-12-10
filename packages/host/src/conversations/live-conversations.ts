@@ -617,6 +617,11 @@ export class LiveConversations {
     return this.records.nativeIds(id)
   }
 
+  /** The first message the conversation sent that wasn't taken back, never reading the conversation in. */
+  firstRequest(id: string): LiveRequest | undefined {
+    return this.records.firstRequest(id)
+  }
+
   /** What memory holds of the conversation now; `undefined` for one only on disk, which this never reads in. */
   held(id: string): LiveSnapshot | undefined {
     return this.records.get(id)?.snapshot
