@@ -199,8 +199,11 @@ runs in the cloud or on another device takes it there through `mako:live-prompt`
 Thread at work isn't interrupted: it's asked on a later tick. Only when that Thread is gone (deleted, archived, or no
 longer a conversation this host knows) does the automation run (`Automations.pullChecksFailed`): an `event` cause, one
 occurrence per head, in the pull request's checkout (`AutomationRun.checkout`): its worktree as it is when it's still
-there, else a new worktree of its repository on its branch. The run is edits access, a new Thread, overlap skip, at most
-six runs a day, 45 minutes and a 400k token budget. Its place is `here` with the away order `["devices", "cloud",
+there, else a new worktree of its repository on its branch. The run is auto access (at edits a harness asks before
+each command, and a fix runs the check and pushes with nobody there to answer), a new Thread, overlap skip, at most six
+runs a day, 45 minutes and a 400k token budget. A measured run fixing a one-line break in a one-file repository spent
+about 50k tokens, cache writes included; a real repository's instructions, failed job logs and test runs take several
+times that, and the budget leaves room for it. Its place is `here` with the away order `["devices", "cloud",
 "wait"]`: the device that saw the failure is online, so its first step takes it; the order is what the account would
 walk for a device-held occurrence. Messages and runs together are at most two a pull request in a day
 (`ATTEMPTS_A_DAY`); handled heads and attempts are kept in `<dataRoot>/automations/pull-checks.json`. Turned off, it

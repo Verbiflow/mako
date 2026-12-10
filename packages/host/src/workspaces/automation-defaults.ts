@@ -115,7 +115,7 @@ export function fixChecksMessage(pull: string, head: string, failed: readonly st
 /**
  * Fix failing checks: when a pull request one of this device's Threads opened has its head's checks settle with a
  * failure, the Thread that opened it is told (`fixChecksMessage`); only when that Thread is gone does this run, in the
- * pull request's checkout, at edits access. The trigger is the gate: the checks are read from what the worktree
+ * pull request's checkout, at auto access. The trigger is the gate: the checks are read from what the worktree
  * summaries already read of GitHub, so green and pending cost nothing, and a person without GitHub access never
  * hears of it. At most two attempts a pull request a day, one per head (`PullChecks`).
  */
@@ -135,9 +135,13 @@ export const FIX_CHECKS: ShippedDefault = {
       boundaries: ["Don't widen the change: fix only what made the check fail.", "Never loosen, skip or delete a check, a test or a lint rule to make it pass.", "Push only to the pull request's own branch; never force-push."],
       output: "One line: what failed and why, and the commit you pushed or the rerun you asked for.",
     },
-    start: { access: "edits", place: "here", whenAway: ["devices", "cloud", "wait"] },
+    // Auto, not edits: a fix runs the check and pushes, and at edits a harness asks before each command, which nobody
+    // answers on an unattended run. Auto lets the harness's own review approve them; the boundaries hold the rest.
+    start: { access: "auto", place: "here", whenAway: ["devices", "cloud", "wait"] },
     thread: "new",
     triggers: [{ kind: "pull-checks" }],
+    // A measured fix of a one-line break in a one-file repository spent about 50k tokens; a real repository's logs,
+    // instructions and test runs take several times that.
     limits: { overlap: "skip", maxRunsPerDay: 6, timeoutMin: 45, tokenBudget: 400_000 },
     result: "act",
   }),

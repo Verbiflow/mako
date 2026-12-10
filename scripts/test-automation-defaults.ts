@@ -308,14 +308,14 @@ await test("a fresh profile has Loose ends, Agent friction and Fix failing check
   assert.deepEqual(file.edits, {})
 })
 
-await test("Fix failing checks: on, edits in the pull request's checkout, one run per head, held to its cap, off hears nothing", async () => {
+await test("Fix failing checks: on, auto in the pull request's checkout, one run per head, held to its cap, off hears nothing", async () => {
   const folder = join(scratch, "fix-checks")
   const user = new UserAutomations(folder, { timezone: () => "UTC" })
   const world = makeWorld(folder, [], { user })
   const definition = await world.automations.pullChecks()
   assert.ok(definition, "on for a fresh profile, approved by the release")
   assert.equal(definition.id, "fix-checks")
-  assert.equal(definition.start.access, "edits")
+  assert.equal(definition.start.access, "auto", "it runs the check and pushes with nobody there to answer an ask")
   assert.deepEqual(definition.start.whenAway, ["devices", "cloud", "wait"])
   assert.deepEqual(definition.triggers, [{ kind: "pull-checks" }])
   assert.equal(definition.gate, undefined, "the check state is its gate")
