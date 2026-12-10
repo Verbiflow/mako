@@ -175,7 +175,10 @@ const states = async (conversation: string) => new Map(((await snapshot(conversa
 const heardAt = async (conversation: string, fin: string, since: number) =>
   (await snapshot(conversation)).requests.filter((request) => request.dispatchedAt !== undefined && request.dispatchedAt >= since && request.text.includes(`"${fin}"`)).sort((left, right) => left.dispatchedAt! - right.dispatchedAt!)[0]
 
-/** When a Fin's result landed: the first moment its state reads ended (polled each 250 ms), or after `since` for a second pass. */
+/**
+ * When a Fin's row first reads ended (polled each 250 ms), after `since` for a second pass. Its harness turn ends a few
+ * seconds after its report, so a result sent at once reaches the Apex before this: its latency here is negative.
+ */
 async function reportedAt(conversation: string, fin: string, since: number, ms = 3 * 60_000): Promise<number | undefined> {
   let at: number | undefined
   await until(async () => {
@@ -205,7 +208,7 @@ async function runProof() {
       check(`${fin} reported`, false)
       return undefined
     }
-    mark(`${fin} reported`, at)
+    mark(`${fin}'s row reads ended`, at)
     const heard = await until(async () => (await heardAt(apex, fin, since)) !== undefined, 6 * 60_000)
     const turn = await heardAt(apex, fin, since)
     if (!heard || !turn) {
@@ -213,13 +216,13 @@ async function runProof() {
       return undefined
     }
     mark(`the Apex's turn carrying ${fin} began`, turn.dispatchedAt!)
-    latencies[name] = Math.max(0, turn.dispatchedAt! - at)
+    latencies[name] = turn.dispatchedAt! - at
     return turn.text
   }
   const held = async (fin: string, since: number) => {
     const at = await reportedAt(apex, fin, since)
     if (at === undefined) return false
-    mark(`${fin} reported`, at)
+    mark(`${fin}'s row reads ended`, at)
     await pause(15_000)
     const heard = await heardAt(apex, fin, since)
     const queued = (await snapshot(apex)).requests.some((request) => request.status === "held" && request.digest !== undefined && request.text.includes(`"${fin}"`))
