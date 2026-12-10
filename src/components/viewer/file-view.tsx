@@ -320,7 +320,7 @@ function MediaPreview({ file }: { file: FileContents }) {
           src={viewerFileUrl(file.previewUrl)}
           alt={file.path}
           draggable={false}
-          className="max-h-full max-w-full object-contain shadow-[var(--elevation-card)]"
+          className="max-h-full max-w-full object-contain shadow-[var(--elevation-surface)]"
         />
       </div>
     )
@@ -359,7 +359,7 @@ function MediaPreview({ file }: { file: FileContents }) {
           src={file.thumbnailUrl}
           alt={`Preview of ${file.path}`}
           draggable={false}
-          className="max-w-full object-contain shadow-[var(--elevation-card)]"
+          className="max-w-full object-contain shadow-[var(--elevation-surface)]"
         />
       </div>
     )
