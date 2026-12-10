@@ -12,7 +12,7 @@ import { section as appearance } from "@/components/settings/sections/appearance
 import { section as keyboard } from "@/components/settings/sections/keyboard"
 import { section as account } from "@/components/settings/sections/account"
 import { generalPage, integrationsPage, maintenancePage, modelsPage, projectsPage, rulesPage } from "@/components/settings/sections/pages"
-import { WindowBackdrop } from "@/components/ui/ocean-scene"
+import { WindowBackdrop } from "@/components/ui/window-backdrop"
 
 const SECTIONS: readonly SettingsSection[] = [
   agents,
