@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import {
   FIT,
+  PINCH_OPEN_DISTANCE,
+  PINCH_OPEN_GAP_MS,
+  PinchOpen,
   ZoomPan,
   clampView,
   isZoomed,
@@ -436,6 +439,58 @@ function wheel(deltaY: number, clientX: number, clientY: number, ctrlKey: boolea
   assert.equal(page.zoom.pointerDown(page.pointer(1, "touch", 0, 0)), false)
   assert.equal(page.zoom.key("+"), true, "a key is still the picture's, so the window behind it never zooms")
   assert.deepEqual(page.zoom.view, FIT)
+}
+
+// A pinch out on a thumbnail opens the viewer once it has gone far enough (`PinchOpen`): a trackpad's many small
+// deltas add up, a pause between two wheels by their own stamps starts afresh, and a busy page handing them over late
+// doesn't matter, since only their stamps are read.
+{
+  const page = 800
+  // A trackpad's pinch: a wheel every 8 ms, 3 px each.
+  const trackpad = (pinch: PinchOpen, from: number, count: number, deltaY = -3, every = 8) =>
+    Array.from({ length: count }, (_, at) => pinch.wheel(deltaY, 0, from + at * every, page))
+  {
+    const pinch = new PinchOpen()
+    const opened = trackpad(pinch, 1000, 12)
+    const first = opened.indexOf(true)
+    assert.equal(first, Math.floor(PINCH_OPEN_DISTANCE / 3), `small deltas add up past ${PINCH_OPEN_DISTANCE} px, then open: ${opened}`)
+    assert.equal(opened.filter(Boolean).length, 1, "and open once, the pinch going on afterwards starting afresh")
+  }
+  {
+    const pinch = new PinchOpen()
+    assert.equal(pinch.wheel(-PINCH_OPEN_DISTANCE, 0, 0, page), false, "exactly the distance isn't past it")
+    assert.equal(pinch.wheel(-1, 0, 8, page), true, "a pixel more is")
+  }
+  {
+    const pinch = new PinchOpen()
+    // Six wheels 8 ms apart: 18 px, the last stamped at 40 ms.
+    assert.deepEqual(trackpad(pinch, 0, 6), [false, false, false, false, false, false], "18 px: not yet")
+    const afresh = 40 + PINCH_OPEN_GAP_MS + 1
+    assert.deepEqual(trackpad(pinch, afresh, 6), [false, false, false, false, false, false], "a pause past the gap by their stamps starts afresh")
+    assert.equal(trackpad(pinch, afresh + 40 + PINCH_OPEN_GAP_MS, 4).includes(true), true, "a pause of exactly the gap carries on")
+  }
+  {
+    // A renderer busy for 600 ms: twelve wheels the trackpad made 8 ms apart arrive together. Only their stamps count.
+    const pinch = new PinchOpen()
+    const stamps = Array.from({ length: 12 }, (_, at) => 5000 + at * 8)
+    assert.equal(stamps.map((stamp) => pinch.wheel(-3, 0, stamp, page)).includes(true), true, "a late, bunched pinch still opens")
+  }
+  {
+    const pinch = new PinchOpen()
+    trackpad(pinch, 0, 6)
+    assert.equal(trackpad(pinch, 48, 6, 3).includes(true), false, "a pinch in takes back what the pinch out gathered")
+    assert.equal(trackpad(pinch, 96, 8).includes(true), false, "so the pinch out starts again from nothing")
+    assert.equal(pinch.wheel(-2, 1, 200, page), true, "wheels in lines count 16 px a line")
+    assert.equal(new PinchOpen().wheel(-0.05, 2, 0, page), true, "and in pages, the page's height")
+    assert.equal(new PinchOpen().wheel(40, 0, 0, page), false, "a pinch in never opens")
+  }
+  {
+    const pinch = new PinchOpen()
+    trackpad(pinch, 1000, 6)
+    assert.equal(pinch.wheel(-10, 0, 500, page), false, "a stamp from before the last (a new time origin) starts afresh")
+    assert.equal(pinch.gesture(1.1), false)
+    assert.equal(pinch.gesture(1.3), true, "Safari's pinch opens past 1.2")
+  }
 }
 
 assert.equal(isZoomed({ scale: 1.0005, x: 0, y: 0 }), false, "a rounding error isn't a zoom")

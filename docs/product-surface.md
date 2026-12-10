@@ -240,7 +240,11 @@ never zooms the page or the window: the wheel and the keys are prevented
 only when the picture used them. A new picture or a closed viewer starts
 fitted. A pinch out on a picture that opens the lightbox (a transcript
 thumbnail, a reply card's picture, a share page's) opens it
-(`usePinchToOpen`). `scripts/test-zoom-pan.ts` and
+(`usePinchToOpen`, `PinchOpen`): a trackpad's small wheels add up until
+they pass 24 px, and a pause of more than 240 ms between two of them starts
+a new pinch. The pause is read from the wheels' own stamps, not a timer, so
+a busy page that hands them over late still opens.
+`scripts/test-zoom-pan.ts` and
 `npm run test:image-zoom-ui` hold it.
 A preview that fails to load (a picture, video, sound, PDF or Office file,
 inline or in the lightbox) is read again once by whoever read it, for a URL

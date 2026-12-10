@@ -143,9 +143,12 @@ async function check() {
     const y = rect.height <= box.height + tolerance || (rect.y <= box.y + tolerance && rect.y + rect.height >= box.y + box.height - tolerance)
     return x && y
   }
-  const wheel = async (point, deltaY, { ctrl = false, deltaX = 0, times = 1 } = {}) => {
-    for (let at = 0; at < times; at++)
-      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: point.x, y: point.y, deltaX, deltaY, modifiers: ctrl ? 2 : 0 })
+  /** Wheels at `point`; `stamps`, in ms since the epoch, say when each was made, as a trackpad's hardware stamps it. */
+  const wheel = async (point, deltaY, { ctrl = false, deltaX = 0, times = 1, stamps } = {}) => {
+    for (let at = 0; at < times; at++) {
+      const timestamp = stamps ? stamps[at] / 1000 : undefined
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: point.x, y: point.y, deltaX, deltaY, modifiers: ctrl ? 2 : 0, timestamp })
+    }
   }
   const key = async (key, code, keyCode, modifiers = 0) => {
     await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers })
@@ -154,18 +157,25 @@ async function check() {
   const META = process.platform === "darwin" ? 4 : 2
   const opened = () => until(`Boolean(document.querySelector(${JSON.stringify(PICTURE)})?.naturalWidth)`, "the lightbox's picture")
   /**
-   * A pinch out on a thumbnail at `point`, which opens the lightbox: one ⌃-wheel notch, as a mouse sends it, so it
-   * opens however slowly a busy runner hands the page its events. If it doesn't, the error says which wheels the page
-   * saw and what they landed on.
+   * A pinch out on a thumbnail at `point`, which opens the lightbox. A trackpad's (`trackpad`) is eight small ⌃-wheels
+   * stamped 8 ms apart, as Chromium hands over a real pinch, which open only once they add up; a mouse's is one ⌃-wheel
+   * notch. Either opens however late a busy runner hands the page its wheels, since the page tells pinches apart by the
+   * wheels' own stamps. The wheels the page saw, how late it handled each after it was made, and what they landed on
+   * go to the log, and into the error if it doesn't open.
    */
-  const pinchOpen = async (point) => {
-    await evaluate(`window.__zoomWheels = [], addEventListener("wheel", (event) => window.__zoomWheels.push({ at: Math.round(event.timeStamp), ctrl: event.ctrlKey, deltaY: event.deltaY, mode: event.deltaMode, on: event.target.closest?.("button")?.getAttribute("aria-label") ?? event.target.tagName, prevented: event.defaultPrevented }), true), true`)
-    await wheel(point, -40, { ctrl: true })
+  const pinchOpen = async (point, { trackpad = false } = {}) => {
+    await evaluate(`window.__zoomWheels = [], addEventListener("wheel", (event) => window.__zoomWheels.push({ stamp: Math.round(event.timeStamp), late: Math.round(performance.now() - event.timeStamp), ctrl: event.ctrlKey, deltaY: event.deltaY, mode: event.deltaMode, on: event.target.closest?.("button")?.getAttribute("aria-label") ?? event.target.tagName, prevented: event.defaultPrevented }), true), true`)
+    if (trackpad) {
+      const start = Date.now()
+      await wheel(point, -4, { ctrl: true, times: 8, stamps: Array.from({ length: 8 }, (_, at) => start + at * 8) })
+    } else await wheel(point, -40, { ctrl: true })
+    const seen = async () => JSON.stringify(await evaluate("window.__zoomWheels"))
     try {
       await opened()
     } catch (error) {
-      throw new Error(`${error.message}; the page saw these wheels: ${JSON.stringify(await evaluate("window.__zoomWheels"))}`, { cause: error })
+      throw new Error(`${error.message}; the page saw these wheels: ${await seen()}`, { cause: error })
     }
+    console.log(`A ${trackpad ? "trackpad" : "mouse"} pinch opened the lightbox; the page saw these wheels: ${await seen()}`)
   }
   const LONE = "[data-inline-media=image] button"
 
@@ -176,8 +186,8 @@ async function check() {
     const inline = await middleOf(LONE)
     // A picture drawn lazily loads once it's near the screen.
     await until(`Boolean(document.elementFromPoint(${inline.x}, ${inline.y})?.closest(${JSON.stringify(LONE)})?.querySelector("img")?.naturalWidth)`, "the screenshot loaded")
-    // A pinch out on it opens the lightbox; the window never zooms.
-    await pinchOpen(inline)
+    // A trackpad's pinch out on it opens the lightbox; the window never zooms.
+    await pinchOpen(inline, { trackpad: true })
     assert.equal(page.getZoomFactor(), 1, "the window's zoom never moved")
     await resting("fit")
     let state = await picture()
@@ -254,7 +264,7 @@ async function check() {
     await resting("fit")
 
     // Two pictures `show` showed together: an arrow on a zoomed one pans it, on a fitted one steps to the next, which
-    // starts fitted. A pinch on a grid's tile opens it too.
+    // starts fitted. A mouse's ⌃-wheel on a grid's tile opens it too.
     await load("/scripts/media-shelf-browser.html?scene=show", 1280, 860)
     const TILE = "[data-media-tile] button"
     await until(`Boolean(document.querySelector(${JSON.stringify(TILE)}))`, "the shown pictures' tiles")
