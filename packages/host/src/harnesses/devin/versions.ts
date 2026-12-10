@@ -16,7 +16,7 @@ import { scriptInstall } from "../update-source.js"
  * of a version.
  */
 export const DEVIN_VERSIONS: HarnessVersions = {
-  tested: "3000.16.16",
+  tested: "3000.17.16",
   interchangeable: {
     from: "3000.13.4",
     through: "3000.16.16",
@@ -24,7 +24,7 @@ export const DEVIN_VERSIONS: HarnessVersions = {
   },
   feed: { manifest: "https://static.devin.ai/cli/current/manifest.json" },
   checked: {
-    on: "2026-12-04",
+    on: "2026-12-10",
     how: "the version every record names: the vocabulary, native-tools/devin-3000.16.16.json, the decode pairs and devin-concepts.json",
   },
   // Its setup script's layout: the build under `_versions`, `current` and `~/.local/bin/devin` linked to it, and the
