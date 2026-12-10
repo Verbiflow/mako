@@ -62,7 +62,7 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, PullChecks, PULL_CHECKS_EVERY_MS, readLooseEnds, printedLooseEnds, readFriction, automationUsageOf } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, PullChecks, PULL_CHECKS_EVERY_MS, readLooseEnds, printedLooseEnds, ghLooseEndsGitHub, readFriction, automationUsageOf } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
@@ -2930,6 +2930,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     archive: async (conversation) => {
       await methods.invoke("mako:thread-archive", [{ id: randomUUID(), target: { kind: "live", id: conversation }, archived: true }])
     },
+    fold: async (conversation, since, request) => live.foldQuiet(conversation, since, request),
     claims: () => automationCloud?.claims,
     // The name `device:<name>` matches: the one this device has in the account, else this Mac's own.
     deviceName: async () => (await late.cloud?.deviceName?.().catch(() => undefined)) ?? (await describeThisDevice(environment.version)).name,
@@ -2959,7 +2960,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
             return session?.nativeId ? threadToken(session.harness, session.nativeId).slice(1) : undefined
           }
           if (command.includes("loose-ends")) {
-            const reading = await readLooseEnds({ userRoot: environment.userRoot, dataRoot: environment.dataRoot, now })
+            // GitHub is read for what waits on the Threads' own pull requests, within its day's budget and conditionally.
+            const ownPulls = workspaces.worktrees ? new Set(workspaces.worktrees.pullsHeld().map((each) => each.worktree)) : undefined
+            const reading = await readLooseEnds({ userRoot: environment.userRoot, dataRoot: environment.dataRoot, now, github: ghLooseEndsGitHub(), ...(ownPulls && { ownPulls }) })
             return { exit: reading.items.length ? 0 : 1, stdout: JSON.stringify(printedLooseEnds(reading, refOf)), stderr: "" }
           }
           const reading = await readFriction(environment.dataRoot, now - 7 * 24 * 3_600_000, now)

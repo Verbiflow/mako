@@ -48,6 +48,7 @@ interface World {
   starts: AutomationLaunch[]
   threads: Map<string, AutomationThreadReading>
   archived: string[]
+  folded: Array<{ conversation: string; since: number; request: string }>
   gates: string[]
   usage: Map<string, AutomationRunUsage>
   clock: { now: number }
@@ -59,6 +60,7 @@ function makeWorld(state: string, open: string[], options: { clock?: { now: numb
   const starts: AutomationLaunch[] = []
   const threads = new Map<string, AutomationThreadReading>()
   const archived: string[] = []
+  const folded: Array<{ conversation: string; since: number; request: string }> = []
   const gates: string[] = []
   const usage = new Map<string, AutomationRunUsage>()
   let gate: (project: string, command: string) => GateOutcome = () => ({ exit: 0, stdout: "", stderr: "" })
@@ -94,11 +96,12 @@ function makeWorld(state: string, open: string[], options: { clock?: { now: numb
     asks: { raise: (conversation, want) => askGate.ask(conversation, want).id, settle: (conversation, ask) => void live.settle(conversation, ask) },
     usageOf: (conversation) => usage.get(conversation),
     archive: async (conversation) => void archived.push(conversation),
+    fold: async (conversation, since, request) => folded.push({ conversation, since, request }),
     now: () => clock.now,
     ...(options.user && { user: options.user }),
   })
   const tool = new AutomationTool({ conversationOf: (session) => session, tier: () => "full", folderOf: () => open[0], automations: () => automations, gate: askGate })
-  return { automations, tool, starts, threads, archived, gates, usage, clock, setGate: (outcome) => void (gate = outcome) }
+  return { automations, tool, starts, threads, archived, folded, gates, usage, clock, setGate: (outcome) => void (gate = outcome) }
 }
 
 let projects = 0
@@ -154,7 +157,7 @@ await test("a run's agent ends it silent: recorded quiet, its own Thread archive
   assert.equal(view.week?.days.at(-1)?.done, 0)
 })
 
-await test("a notify result is kept and the Thread stays; a standing Thread is never archived", async () => {
+await test("a notify result is kept and the Thread stays; a standing Thread is never archived, a quiet run folded out of it", async () => {
   const folder = await project([{ id: "n", name: "N", prompt: brief }, { id: "s", name: "S", prompt: brief, thread: "standing" }])
   const world = makeWorld(join(scratch, "notify"), [folder])
   await turnOn(world, folder, "n")
@@ -169,6 +172,14 @@ await test("a notify result is kept and the Thread stays; a standing Thread is n
   const quiet = await end(world, standing, "")
   assert.ok(runQuiet(quiet))
   assert.deepEqual(world.archived, [], "a standing Thread is the automation's, kept")
+  assert.deepEqual(world.folded, [{ conversation: standing.thread!.conversation, since: standing.startedAt, request: standing.thread!.request }], "its quiet exchange is folded out of the standing Thread, from the run's start")
+  assert.equal(quiet.folded, true)
+  // A notify run in the standing Thread posts as it always did: nothing folded.
+  const told = await runOnce(world, folder, "s", "k2")
+  await world.tool.act({ kind: "agent", session: told.thread!.conversation }, { action: "result", decision: "notify", outcome: "findings", title: "One loose end found today", summary: "Continue the auth Thread to finish its tests." })
+  const shown = await end(world, told)
+  assert.equal(shown.folded, undefined)
+  assert.equal(world.folded.length, 1, "only the quiet run was folded")
 })
 
 await test("result is refused outside a run, and for words that aren't a result", async () => {
