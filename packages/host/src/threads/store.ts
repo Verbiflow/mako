@@ -689,6 +689,8 @@ CREATE TABLE IF NOT EXISTS thread_api_runs (
   thread_id TEXT PRIMARY KEY, record TEXT NOT NULL, created_at INTEGER NOT NULL);
 `
 const LooseRecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
+const SplitOriginRowSchema = z.lazy(() => z.object({ from_thread: z.string(), from_title: z.string().nullable() }))
+const PlaceOriginRowSchema = z.lazy(() => z.object({ why: z.string(), place_thread: z.string() }))
 const AtRowSchema = z.lazy(() => z.object({ at: z.number() }))
 const MarkRowSchema = z.lazy(() => z.object({
   thread_id: z.string(),
@@ -3076,19 +3078,21 @@ export class ThreadStore {
     const session = record.sessions[0]
     const parent = session ? this.sessionRow(session).parent_session : null
     const forked = parent ? this.placeSession(parent).thread : undefined
-    if (forked && forked !== record.id) return { thread: record.id, why: "fork", from: forked, ...(this.alive(forked) ? {} : { gone: true as const }) }
+    if (forked && forked !== record.id) {
+      const origin: ThreadOrigin = { thread: record.id, why: "fork", from: forked }
+      if (!this.thread(forked)) origin.gone = true
+      return origin
+    }
     if (split) {
-      const row = z.object({ from_thread: z.string(), from_title: z.string().nullable() }).parse(split)
-      const from = this.thread(ThreadIdSchema.parse(row.from_thread))?.id ?? ThreadIdSchema.parse(row.from_thread)
-      return { thread: record.id, why: "split", from, ...(row.from_title !== null && { fromTitle: row.from_title }) }
+      const row = SplitOriginRowSchema.parse(split)
+      const named = ThreadIdSchema.parse(row.from_thread)
+      const origin: ThreadOrigin = { thread: record.id, why: "split", from: this.thread(named)?.id ?? named }
+      if (row.from_title !== null) origin.fromTitle = row.from_title
+      return origin
     }
     if (!placed) return undefined
-    const row = z.object({ why: z.string(), place_thread: z.string() }).parse(placed)
+    const row = PlaceOriginRowSchema.parse(placed)
     return { thread: record.id, why: row.why === "fork" ? "fork" : "new", from: this.placeOf(ThreadIdSchema.parse(row.place_thread)) }
-  }
-
-  private alive(thread: ThreadId): boolean {
-    return this.thread(thread) !== undefined
   }
 
   /**
@@ -4469,7 +4473,10 @@ export class ThreadStore {
     // It goes on as the Thread, and its archived source splits off at the next open: the Session first in order keeps
     // the Thread, with its name, purpose and Fins.
     if (this.oneConversation && ancestry.move) {
-      this.sql("UPDATE memberships SET position = (SELECT min(position) - 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
+      // An Apex is never split: its conversation that went on is its newest, last in order, as every reader of an Apex
+      // takes its live one. A plain Thread's goes first, so it keeps the Thread when the archived source splits off.
+      if (isApex(this.db, home)) this.sql("UPDATE memberships SET position = (SELECT max(position) + 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
+      else this.sql("UPDATE memberships SET position = (SELECT min(position) - 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
       // The Fins its parent started go on with it, so they don't leave with the archived source at the next split.
       if (parent) handTree(this.db, home, session, parent)
     }

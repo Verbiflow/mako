@@ -19,8 +19,8 @@ import { AgentsWorld, type Script } from "./lib/agents-world.ts"
  * at its next step or after its turn, as its harness takes a message; a
  * repeat is the same message; the person can move one to another Fin, or
  * write to one straight from the Apex's conversation with no turn of the
- * Apex's; and a Thread's Fins are heard by the Session the person last
- * wrote in.
+ * Apex's; and a Fin is heard by the conversation that owns it: the plain
+ * Thread's conversation that started it, or an Apex's newest conversation.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-orch-front-door-"))
 const APEX_LINE = "You lead these Fins"
@@ -328,7 +328,6 @@ async function addressedFromTheApex(): Promise<void> {
   }
 }
 
-/** A Thread with two Sessions: its children's reports wake the Session the person last wrote in, and that one routes. */
 /** A result a Session waited for, while the person wrote in another of the Thread's Sessions, wakes neither: the Thread heard it in the answer. */
 async function waitedResultWakesNoSession(): Promise<void> {
   const apexes = new Set<string>()
@@ -370,11 +369,18 @@ async function waitedResultWakesNoSession(): Promise<void> {
   }
 }
 
-async function frontSessionHears(): Promise<void> {
+/**
+ * Who owns Fins (`docs/one-conversation.md`). A plain Thread is one conversation and owns the Fins it started. A Thread
+ * an older build gave two Sessions still routes each Fin to the Session that started it, never the one the person
+ * last wrote in; and once Threads are one conversation, `+` opens a Thread of its own, which neither sees nor wakes
+ * the other's Fins.
+ */
+async function finsStayWithTheirConversation(oneConversation: boolean): Promise<void> {
   let kids: string[] = []
   let gate: Promise<void> | undefined
   const world = new AgentsWorld({
-    root: join(root, "sessions"),
+    root: join(root, `plain-${oneConversation}`),
+    oneConversation,
     script: async (turn) => {
       if (kids.includes(turn.conversation)) {
         await gate
@@ -394,18 +400,130 @@ async function frontSessionHears(): Promise<void> {
     const placed = world.store.createSession({ operationId: randomUUID(), thread, actor: world.store.person() })
     const second = randomUUID()
     await world.live.start("cursor", world.root, { conversationId: second, session: placed.session })
-    assert.equal(world.store.journalPlacement(second)?.thread, thread, "one Thread, two Sessions")
+    if (oneConversation) {
+      assert.notEqual(world.store.journalPlacement(second)?.thread, thread, "+ on a plain Thread is a Thread of its own")
+      assert.equal(world.store.placeOf(ThreadIdSchema.parse(world.store.journalPlacement(second)!.thread)), thread, "in the same place")
+    } else assert.equal(world.store.journalPlacement(second)?.thread, thread, "an older build's Thread of two Sessions")
     world.say(second, "Is the build green yet?")
-    await until("the second Session's turn", () => promptsOf(world, second).length === 1)
-    assert.ok(promptsOf(world, second)[0]!.text.includes("- fin:build · Codex"), "the Session the person writes in hears its Thread's Fins")
-    const sent = await world.agents.send(world.caller(second), { to: "build", forward: true, clientKey: "s" })
-    assert.ok(!("refused" in sent), "and routes to them: children are the Thread's")
+    await until("the second conversation's turn", () => promptsOf(world, second).length === 1)
+    if (oneConversation) {
+      assert.ok(!promptsOf(world, second)[0]!.text.includes("fin:build"), "the new Thread doesn't hear the other's Fins")
+      assert.ok("refused" in await world.agents.send(world.caller(second), { to: "build", forward: true, clientKey: "s" }), "and can't act on them")
+      const listed = await world.agents.list(world.caller(second), {})
+      assert.ok(!JSON.stringify(listed).includes("build"), "nor list them")
+    }
     open()
     await world.settle()
     const wokeFirst = promptsOf(world, first.conversation).filter((prompt) => spoken(prompt.text).startsWith(FROM_AGENTS))
     const wokeSecond = promptsOf(world, second).filter((prompt) => spoken(prompt.text).startsWith(FROM_AGENTS))
-    assert.equal(wokeFirst.length, 0, "the Session the person left hears nothing")
-    assert.ok(wokeSecond.length >= 1, "the report wakes the Session the person last wrote in")
+    assert.ok(wokeFirst.length >= 1, "the report wakes the conversation that started the Fin")
+    assert.equal(wokeSecond.length, 0, "and never the other, even where the person wrote last")
+  } finally {
+    await world.close()
+  }
+}
+
+async function plainThreadOfTwoSessions(): Promise<void> {
+  await finsStayWithTheirConversation(false)
+}
+
+async function plusIsAThreadOfItsOwn(): Promise<void> {
+  await finsStayWithTheirConversation(true)
+}
+
+/**
+ * An Apex is one identity over its conversations: `+` is a new conversation of the same Apex, which leads the whole
+ * tree; the earlier one is history, never woken, even when the person last wrote there.
+ */
+async function apexNewestConversationLeads(): Promise<void> {
+  let kids: string[] = []
+  let gate: Promise<void> | undefined
+  const world = new AgentsWorld({
+    root: join(root, "apex-live"),
+    oneConversation: true,
+    script: async (turn) => {
+      if (kids.includes(turn.conversation)) {
+        await gate
+        return "Done: the build is green."
+      }
+      return "ok"
+    },
+  })
+  try {
+    const first = await world.apex("claude")
+    let open!: () => void
+    gate = new Promise((resolve) => (open = resolve))
+    const started = await world.agents.start(first.caller, { brief: { objective: "Get the build green." }, harness: "codex", name: "build", clientKey: "b", cwd: world.root })
+    assert.ok(!("refused" in started) && started.conversation)
+    kids = [started.conversation!]
+    assert.ok(!("refused" in world.apexes.promote(first.conversation, { name: "Builds" }, "person")), "made an Apex")
+    const thread = ThreadIdSchema.parse(world.store.journalPlacement(first.conversation)!.thread)
+    const placed = world.store.createSession({ operationId: randomUUID(), thread, actor: world.store.person() })
+    assert.equal(placed.thread, thread, "+ on an Apex is a new conversation of the same Apex")
+    const second = randomUUID()
+    await world.live.start("cursor", world.root, { conversationId: second, session: placed.session })
+    assert.equal(world.store.liveSession(thread), placed.session, "the newest conversation leads it")
+    assert.equal(world.store.edges().of(ThreadIdSchema.parse(world.store.journalPlacement(started.conversation!)!.thread))?.parentSession, placed.session, "and holds its tree")
+    world.say(second, "Is the build green yet?")
+    await until("the new conversation's turn", () => promptsOf(world, second).length === 1)
+    assert.ok(promptsOf(world, second)[0]!.text.includes("- fin:build · Codex"), "the new conversation sees the whole tree")
+    assert.ok(!("refused" in await world.agents.send(world.caller(second), { to: "build", text: "Main moved.", clientKey: "s" })), "and acts on it")
+    const earlier = promptsOf(world, first.conversation).length
+    world.say(first.conversation, "Anything?")
+    await until("the earlier conversation's turn", () => promptsOf(world, first.conversation).length > earlier)
+    open()
+    await world.settle()
+    const wokeFirst = promptsOf(world, first.conversation).filter((prompt) => spoken(prompt.text).startsWith(FROM_AGENTS))
+    const wokeSecond = promptsOf(world, second).filter((prompt) => spoken(prompt.text).startsWith(FROM_AGENTS))
+    assert.equal(wokeFirst.length, 0, "the earlier conversation is history: never woken, even where the person wrote last")
+    assert.ok(wokeSecond.length >= 1, "the report wakes the live conversation")
+  } finally {
+    await world.close()
+  }
+}
+
+/**
+ * A Fin at work while its Thread is split (an older build's two Sessions, then a host that splits them): it keeps
+ * running, and its report reaches the conversation that started it, in that conversation's new Thread, once.
+ */
+async function runningFinFollowsTheSplit(): Promise<void> {
+  let kids: string[] = []
+  let gate: Promise<void> | undefined
+  const world = new AgentsWorld({
+    root: join(root, "split-running"),
+    script: async (turn) => {
+      if (kids.includes(turn.conversation)) {
+        await gate
+        await turn.world.agents.report(turn.caller, { status: "done", summary: "Green after the split.", clientKey: "after" })
+        return "Reported."
+      }
+      return "ok"
+    },
+  })
+  try {
+    const first = await world.apex("claude")
+    const thread = ThreadIdSchema.parse(world.store.journalPlacement(first.conversation)!.thread)
+    const placed = world.store.createSession({ operationId: randomUUID(), thread, actor: world.store.person() })
+    const second = randomUUID()
+    await world.live.start("cursor", world.root, { conversationId: second, session: placed.session })
+    let open!: () => void
+    gate = new Promise((resolve) => (open = resolve))
+    const started = await world.agents.start(world.caller(second), { brief: { objective: "Get the build green." }, harness: "codex", name: "build", clientKey: "b", cwd: world.root })
+    assert.ok(!("refused" in started) && started.conversation)
+    kids = [started.conversation!]
+    const child = world.store.journalPlacement(started.conversation!)!.thread
+    assert.equal(world.store.edges().of(child)?.parent, thread, "an older build hangs it off the Thread")
+    world.options.oneConversation = true
+    await world.restart()
+    const split = world.store.journalPlacement(second)!.thread
+    assert.notEqual(split, thread, "the second conversation is a Thread of its own")
+    assert.equal(world.store.edges().of(child)?.parent, split, "and its Fin went with it")
+    open()
+    await world.settle()
+    const reported = (conversation: string) => promptsOf(world, conversation).filter((prompt) => spoken(prompt.text).startsWith(FROM_AGENTS) && prompt.text.includes("Green after the split."))
+    assert.equal(reported(first.conversation).length, 0, "the Thread that kept its id hears nothing of it")
+    assert.equal(reported(second).length, 1, "the conversation that started it hears its report once")
+    assert.equal(world.store.undeliveredReports().length, 0)
   } finally {
     await world.close()
   }
@@ -515,7 +633,7 @@ async function routingGuidanceCadence(): Promise<void> {
 try {
   noteListing()
   routedCalls()
-  for (const test of [forwardsToTheRightChild, repeatsStopsAndOwnWords, steerOrQueue, onlyThePersonsTurnsOfAnApex, directTalkAndRedirect, addressedFromTheApex, frontSessionHears, waitedResultWakesNoSession, routingGuidanceCadence]) {
+  for (const test of [forwardsToTheRightChild, repeatsStopsAndOwnWords, steerOrQueue, onlyThePersonsTurnsOfAnApex, directTalkAndRedirect, addressedFromTheApex, plainThreadOfTwoSessions, plusIsAThreadOfItsOwn, apexNewestConversationLeads, runningFinFollowsTheSplit, waitedResultWakesNoSession, routingGuidanceCadence]) {
     await test()
     console.log(`ok ${test.name}`)
   }
