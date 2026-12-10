@@ -8,7 +8,6 @@ import type { AgentAskWant } from "../contracts/agent-asks.js"
 import type { ReportStatus } from "../contracts/agents.js"
 import { lastCronAtOrBefore, nextCron, parseCron } from "../contracts/automation-cron.js"
 import {
-  AUTOMATION_CATCH_UP_GRACE_MS,
   AUTOMATION_PAUSE_AFTER_FAILURES,
   AUTOMATION_QUEUE_LIMIT,
   AutomationDefinitionSchema,
@@ -16,7 +15,12 @@ import {
   automationClientKey,
   automationDiff,
   automationFingerprint,
+  automationGrace,
   automationOwner,
+  awayOrderOf,
+  newAwayOrder,
+  placeDevice,
+  placeIsSelf,
   beforeFingerprint,
   apexNamedBy,
   branchFor,
@@ -116,9 +120,14 @@ export interface AutomationClaims {
   record(project: string, run: CloudRun): AutomationRun
 }
 
-/** An occurrence the cloud account offered this Mac: its event, which the run's agent reads only fenced as untrusted. */
+/**
+ * An occurrence the cloud account offered this Mac (for its preferred place, or as a fallback when that was away), or
+ * one waiting for it that the person runs now: its event, which the run's agent reads only fenced as untrusted, and
+ * where the person said to run it (`place`: this device, or the cloud). Offered, it runs here, whatever place it names.
+ */
 export interface AutomationOffer {
   event?: unknown
+  place?: "here" | "cloud"
 }
 
 /** Nothing started: no Thread exists for the run. Anything else thrown leaves that uncertain, so the run stays fired. */
@@ -169,6 +178,8 @@ export interface AutomationsDeps {
   legacyLaunches?: string
   /** The cloud account's claims, once this Mac is signed in to one (`AutomationCloud`). */
   claims?(): AutomationClaims | undefined
+  /** This device's name, as the person named it: what `device:<name>` matches. */
+  deviceName?(): Promise<string | undefined>
   /** A project's automations changed (an edit, on or off, a decision): what the cloud registers follows. */
   changed?(project: string): void
   /**
@@ -338,7 +349,6 @@ export class Automations {
     const live = definition.triggers.filter((trigger) => triggerLive(trigger, local.cloudRegistered))
     const issues = [
       ...definition.triggers.flatMap((trigger) => trigger.kind === "unsupported" ? [`A trigger can't be read here: ${trigger.why}.`] : triggerFiresInCloud(trigger) ? [cloudTriggerWaiting(trigger, local.cloudRegistered)].filter((why) => why !== undefined) : []),
-      ...(definition.start.place.startsWith("device:") ? ["A run on another device starts with the cloud slice; until then it can't start."] : []),
       ...(local.cloudIssue ? [`The cloud account didn't take it: ${local.cloudIssue}`] : []),
     ]
     // On, and never approved or changed since: it runs nothing, and reads paused until the person approves what it says.
@@ -458,6 +468,7 @@ export class Automations {
           ...(source.reasoning && { reasoning: source.reasoning }),
           access: source.access ?? "edits",
           place: "here",
+          whenAway: newAwayOrder(),
           ...(source.branch && { workspace: { branch: `${id}/{date}` } }),
         },
         triggers: [{ kind: "manual" }],
@@ -545,6 +556,30 @@ export class Automations {
     }
     const occurrence = `now-${createHash("sha256").update(clientKey).digest("hex").slice(0, 16)}`
     return { run: await this.fire(project, definition, cause, occurrence) }
+  }
+
+  /**
+   * The person's Run here now or Run in the cloud now on an occurrence the account keeps waiting for its preferred
+   * device: claimed from the account as an offer is, then run on this device or started in the cloud. Only the approved
+   * definition runs, and only an occurrence still waiting.
+   */
+  async runWaiting(project: string, id: string, occurrence: string, place: "here" | "cloud"): Promise<AutomationRunNowResult> {
+    await this.start()
+    const definition = await this.#definition(project, id)
+    if (!definition) return { refused: `No automation in ${project} has the id ${id}.` }
+    const local = this.#local(project, definition)
+    if (!isApproved(local, automationFingerprint(definition))) return { refused: `${definition.name} ${approvedDefinitionOf(local) === undefined ? "hasn't been approved yet" : "changed since you approved it"}: review it, then run it.` }
+    const kept = this.#deps.store.run(project, id, occurrence)
+    // A repeat finds the run this device started for it.
+    if (kept && !kept.cloud) return { run: kept }
+    if (kept?.status !== "queued") return { refused: "That run isn't waiting any more." }
+    if (place === "cloud" && !this.#cloudAllowed(definition)) return { refused: `${definition.name}'s order doesn't allow the cloud.` }
+    return { run: await this.fire(project, definition, kept.cause, occurrence, { place }) }
+  }
+
+  /** Whether a definition may run in the cloud: its place is the cloud, or its order reaches it. */
+  #cloudAllowed(definition: AutomationDefinition): boolean {
+    return definition.start.place === "cloud" || awayOrderOf(definition.start).includes("cloud")
   }
 
   async #write(project: string, change: (definitions: AutomationDefinition[]) => AutomationDefinition[]): Promise<void> {
@@ -723,9 +758,12 @@ export class Automations {
     const template = definition.start.workspace?.branch
     const timezone = definition.triggers.find((trigger): trigger is ScheduleTrigger => trigger.kind === "schedule")?.timezone
     const branch = template ? branchFor(template, { id: definition.id, occurrence: base.occurrence, at: base.cause.kind === "schedule" ? base.cause.at : now, ...(timezone && { timezone }) }) : undefined
-    if (definition.start.place.startsWith("device:")) return this.#failedToStart(base, "A run on another device starts with the cloud slice. Set its place to here or cloud.")
+    // Offered, it runs here, whatever its place says: the account picked this device, as preferred or as a fallback. A
+    // place that names a device (this one, or another the person pressed Run now for here) runs here too; only the
+    // cloud's place, or the person's Run in the cloud now, starts it there.
+    const cloud = offer?.place === "cloud" || (offer === undefined && definition.start.place === "cloud")
     // Kept before its Thread starts: a host that stops between the two starts the same Thread again (`#recover`).
-    const run: AutomationRun = { ...base, status: "fired", startedAt: now, thread: { conversation: conversationId, request: requestId, ...(branch && { branch }), ...(definition.start.place !== "here" && { place: definition.start.place }) } }
+    const run: AutomationRun = { ...base, status: "fired", startedAt: now, thread: { conversation: conversationId, request: requestId, ...(branch && { branch }), ...(cloud && { place: "cloud" }) } }
     await this.#record(run)
     return this.#startThread(project, definition, run, offer)
   }
@@ -922,13 +960,17 @@ export class Automations {
     }
   }
 
-  /** Fires the latest slot due since the last tick: late (asleep, closed) within the grace window, once. */
+  /**
+   * Fires the latest slot due since the last tick: late (asleep, closed) within its grace (`automationGrace`, by its
+   * cadence), once. A schedule whose preferred place is another device by name is that device's: this one runs a slot
+   * of it only when the account offers it (`offered`), so it never races the device it names.
+   */
   async #schedule(project: string, definition: AutomationDefinition, local: AutomationLocal, now: number): Promise<void> {
     const schedules = definition.triggers.filter((trigger): trigger is ScheduleTrigger => trigger.kind === "schedule")
     if (!schedules.length) return
     const store = this.#deps.store
     const through = Math.max(local.scheduledThrough ?? local.enabledAt ?? now, local.enabledAt ?? 0)
-    const graceStart = Math.max(through, now - AUTOMATION_CATCH_UP_GRACE_MS)
+    const graceStart = Math.max(through, now - automationGrace(definition, now))
     let latest: number | undefined
     for (const trigger of schedules) {
       const parsed = parseCron(trigger.cron)
@@ -949,8 +991,16 @@ export class Automations {
       if (missedOld) hostLog("automations", "schedule missed past its grace window; not run", { automation: definition.id })
       return
     }
+    if (!(await this.#placedHere(definition))) return
     const late = now - latest > 2 * 60_000
     await this.fire(project, definition, { kind: "schedule", at: latest, ...(late && { catchUp: true }) }, slotName(latest))
+  }
+
+  /** Whether this device fires its own schedule: its place isn't another device by name. */
+  async #placedHere(definition: AutomationDefinition): Promise<boolean> {
+    const device = placeDevice(definition.start.place)
+    if (device === undefined) return true
+    return placeIsSelf(definition.start.place, await this.#deps.deviceName?.().catch(() => undefined))
   }
 
   #nextRun(definition: AutomationDefinition, after: number): number | undefined {
@@ -1093,7 +1143,10 @@ export class Automations {
     if (change === "create" || change === "update") {
       if (change === "create" && current) return { refused: "invalid", why: `${id} exists already: propose an update to it.` }
       if (change === "update" && !current) return { refused: "no-automation", why: `No automation in ${project} has the id ${id}: list gives each one's id.` }
-      const merged = { ...(current && JsonObjectSchema.parse(JsonSchema.parse(JSON.parse(JSON.stringify(current))))), ...given, id }
+      // A create says its away order, the new default when the agent gave none; an update keeps what the file says.
+      const start = given && JsonObjectSchema.safeParse(given.start ?? {}).data
+      const created = change === "create" && start ? { start: { ...start, whenAway: start.whenAway ?? newAwayOrder() } } : {}
+      const merged = { ...(current && JsonObjectSchema.parse(JsonSchema.parse(JSON.parse(JSON.stringify(current))))), ...given, ...created, id }
       const parsed = AutomationDefinitionSchema.safeParse(merged)
       if (!parsed.success) return { refused: "invalid", why: parsed.error.issues.slice(0, 4).map((issue) => `${issue.path.join(".") || "definition"}: ${issue.message}`).join("; ") }
       after = parsed.data
@@ -1351,6 +1404,7 @@ export function declareAutomationMethods(methods: MethodTable, automations: Auto
   methods.handle("mako:automations-delete", (project: string, id: string) => automations.remove(project, id))
   methods.handle("mako:automations-enabled", (project: string, id: string, enabled: boolean, approve?: string) => automations.setEnabled(project, id, enabled, approve))
   methods.handle("mako:automations-run-now", (project: string, id: string, clientKey: string, approve?: string) => automations.runNow(project, id, clientKey, { kind: "person" }, approve))
+  methods.handle("mako:automations-run-waiting", (project: string, id: string, occurrence: string, place: "here" | "cloud") => automations.runWaiting(project, id, occurrence, place === "cloud" ? "cloud" : "here"))
   methods.handle("mako:automations-decide", (proposal: string, approve: boolean) => automations.decide(proposal, approve, "view"))
   methods.handle("mako:automations-draft", (conversationId: string) => automations.draft(conversationId))
   methods.handle("mako:automations-templates", () => automations.templates())

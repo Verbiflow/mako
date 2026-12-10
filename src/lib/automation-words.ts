@@ -3,6 +3,7 @@ import { z } from "zod"
 import {
   AutomationTriggerSchema,
   automationBriefText,
+  awayOrderOf,
   cloudTriggerWaiting,
   triggerFiresInCloud,
   triggerLive as contractTriggerLive,
@@ -20,6 +21,7 @@ import {
 import { ACCESS_TIERS } from "@mako/host/contracts/access"
 import type { Brief } from "@mako/host/contracts/agents"
 import { localWords } from "@mako/protocol/computer-words"
+import { placementWords } from "@/lib/automation-placement-words"
 
 /**
  * An automation in words: each trigger as a sentence ("Every weekday at 9:00 in Europe/London", "When a release is
@@ -474,7 +476,7 @@ export function startFacts(start: AutomationStart, harnessLabel: (id: string) =>
   if (start.reasoning) facts.push(["Reasoning", start.reasoning])
   if (start.rule) facts.push(["Rule", `Rule ${start.rule}`])
   facts.push(["Access", accessWords(start.access)], ["Runs on", placeWords(start.place)])
-  if (start.place !== "cloud") facts.push([localWords("If this Mac is off"), WHEN_AWAY_WORDS[start.whenAway]])
+  if (start.place !== "cloud") facts.push([AWAY_FACT, awayWords(start)])
   facts.push(["Worktree", start.workspace ? [start.workspace.branch ? `branch ${start.workspace.branch}` : "a new branch", start.workspace.base ? `from ${start.workspace.base}` : undefined].filter(Boolean).join(" ") : "The project folder"])
   return facts
 }
@@ -517,7 +519,12 @@ export interface RunStatusWords {
 export function runStatus(run: AutomationRun): RunStatusWords {
   switch (run.status) {
     case "queued":
-      return { label: "Queued", tone: "faint" }
+      // The account's, waiting for its preferred device: amber with its deadline, never a failure.
+      return run.cloud ? { label: "Waiting", tone: "caution" } : { label: "Queued", tone: "faint" }
+    case "missed":
+      return { label: "Missed", tone: "caution" }
+    case "elsewhere":
+      return { label: "Elsewhere", tone: "faint" }
     case "fired":
       return { label: "Running", tone: "working" }
     case "skipped":
@@ -566,14 +573,25 @@ export function runWhenWords(run: AutomationRun): string | undefined {
   return run.runWhen.verdict === "run" ? `Checked “only if”: ${run.runWhen.reason}` : `Skipped by “only if”: ${run.runWhen.reason}`
 }
 
-export const WHEN_AWAY_WORDS = {
-  queue: localWords("Run when this Mac is back"),
-  cloud: "Run in the cloud",
-  skip: "Skip it",
-} as const
+/** The fact that says a start's away order (`startFacts`), which the page's Runs on line says instead. */
+export const AWAY_FACT = "If it's away"
+const AWAY_STEP_WORDS = { devices: "another device", cloud: "the cloud", wait: "wait for it" } as const
+
+/** A start's away order as a fact: "Another device, then the cloud, then wait for it"; "Skip it" for none. */
+export function awayWords(start: Pick<AutomationStart, "whenAway">): string {
+  const order = awayOrderOf(start)
+  if (!order.length) return "Skip it"
+  const words = order.map((step) => AWAY_STEP_WORDS[step]).join(", then ")
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
 
 /** The line a run's row says under its status: the result's summary, or why it didn't run. */
 export function runLine(run: AutomationRun): string | undefined {
+  // Where the account placed it is what a waiting, missed or elsewhere run has to say.
+  if (PLACED_STATUSES.has(run.status)) {
+    const placed = placementWords(run)
+    if (placed) return placed
+  }
   if (run.result?.summary) return run.result.summary
   if (run.status === "skipped" && run.runWhen?.verdict === "skip") return `Not worth a run: ${run.runWhen.reason}`
   if (run.why) return run.why
@@ -582,6 +600,9 @@ export function runLine(run: AutomationRun): string | undefined {
   if (run.status === "queued") return "Starts when the run before it ends"
   return undefined
 }
+
+/** The statuses whose row line is where the account placed it (`placementWords`), not a result. */
+export const PLACED_STATUSES: ReadonlySet<AutomationRun["status"]> = new Set(["queued", "missed", "elsewhere"])
 
 /** A run's newest moment: when it ended, started or was recorded. */
 export function runAt(run: AutomationRun): number {
@@ -653,6 +674,12 @@ function zoneParts(at: number, zone: string) {
 export function zoneDate(at: number, zone: string): string {
   const parts = zoneParts(at, zone)
   return `${parts.weekday} ${parts.day} ${parts.monthName}, ${parts.clock}`
+}
+
+/** A run's time in a few words, in its schedule's timezone: "Mon 9:00". */
+export function zoneWeekdayClock(at: number, zone: string): string {
+  const parts = zoneParts(at, zone)
+  return `${parts.weekday} ${parts.clock}`
 }
 
 /** The same moment on this Mac's clock, when it reads differently there: "11:00 PM Sun your time"; else undefined. */

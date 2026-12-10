@@ -6,7 +6,8 @@ import { NextRuns } from "@/components/automations/trigger-fields"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { Action, Keys, Toggle } from "@/components/ui/kit"
-import { limitFacts, nextRunOf, nextRunTitle, zoneDate, projectName, RESULT_WORDS, standingNote, startFacts, toWords, triggerWaits, triggerWithCondition } from "@/lib/automation-words"
+import { RunsOnLine } from "@/components/automations/automation-placement"
+import { AWAY_FACT, limitFacts, nextRunOf, nextRunTitle, zoneDate, projectName, RESULT_WORDS, standingNote, startFacts, toWords, triggerWaits, triggerWithCondition } from "@/lib/automation-words"
 import { useApexNamed } from "@/state/apexes"
 import { automationOwner } from "@mako/host/contracts/automations"
 import { useHarnessIdentity } from "@/lib/harness-label"
@@ -139,10 +140,12 @@ export function AutomationPage({ project, id }: { project: string; id: string })
                   )
                 })}
               </ul>
+              <RunsOnLine view={view} />
             </Part>
             <Part title="What it starts">
               <Facts facts={[
-                ...startFacts(definition.start, harnessLabel),
+                // Where it runs is its Runs on line's, under its triggers.
+                ...startFacts(definition.start, harnessLabel).filter(([label]) => label !== "Runs on" && label !== AWAY_FACT),
                 ...goesTo(definition.to, owner),
                 ["Thread", owner ? (definition.thread === "standing" ? `${owner}'s own Thread` : `A Fin of ${owner} each run`) : definition.thread === "standing" ? "One standing Thread" : "A new Thread each run"],
                 ["Leaves", RESULT_WORDS[definition.result].label],
@@ -172,7 +175,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
           </div>
 
           <Part title="Runs" wide>
-            <AutomationRuns project={project} id={id} harness={definition.start.harness} />
+            <AutomationRuns project={project} id={id} harness={definition.start.harness} definition={definition} />
           </Part>
 
           {decided.length ? (

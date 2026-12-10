@@ -5,12 +5,17 @@ import { ArrowLeftIcon, GitBranchIcon, ShareIcon, LaptopIcon } from "lucide-reac
 import { ACCESS_TIERS, type AccessTier } from "@mako/host/contracts/access"
 import {
   AutomationDefinitionSchema,
+  automationGrace,
+  awayOrderOf,
   branchFor,
+  newAwayOrder,
   type AutomationDefinitionInput,
+  type AutomationStart,
   type AutomationResult,
   type AutomationTrigger,
 } from "@mako/host/contracts/automations"
 import { TriggerList } from "@/components/automations/trigger-fields"
+import type { AwayStep } from "@mako/protocol/automations-cloud"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { Action, FIELD, Keys, Segmented, Toggle } from "@/components/ui/kit"
 import { formatChord } from "@/extend/commands"
@@ -27,8 +32,9 @@ import {
   RESULT_WORDS,
   scheduleOccurrenceOf,
   triggerSentence,
-  WHEN_AWAY_WORDS,
 } from "@/lib/automation-words"
+import { placeName } from "@/lib/automation-placement-words"
+import { PlacementFields } from "@/components/automations/automation-placement"
 import { goesToChoices, goesToOwner, projectApexes, threadChoices } from "@/lib/automation-goes-to"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
@@ -67,9 +73,12 @@ interface Draft {
   reasoning: string
   rule?: number
   access: AccessTier
-  place: "here" | "cloud" | "device"
-  device: string
-  whenAway: "cloud" | "queue" | "skip"
+  /** `here`, `cloud` or `device:<name>`, picked from the person's devices (`PlacementFields`). */
+  place: string
+  /** Where a run goes when its place is away, in order. */
+  away: AwayStep[]
+  /** What the file said, kept while the order is the same so an older definition's fingerprint stays. */
+  whenAway: AutomationStart["whenAway"] | undefined
   worktree: boolean
   base: string
   branch: string
@@ -111,9 +120,10 @@ function draftOf(project: string, seed: Partial<AutomationDefinitionInput>, id: 
     reasoning: start.reasoning ?? "",
     ...(start.rule !== undefined && { rule: start.rule }),
     access: start.access ?? "edits",
-    place: place === "here" || place === "cloud" ? place : "device",
-    device: place.startsWith("device:") ? place.slice("device:".length) : "",
-    whenAway: start.whenAway ?? "queue",
+    place,
+    // A new automation (no file entry yet) tries another device and the cloud before it waits.
+    away: start.whenAway !== undefined ? awayOrderOf({ whenAway: start.whenAway }) : newAwayOrder(),
+    whenAway: start.whenAway,
     worktree: start.workspace !== undefined,
     base: start.workspace?.base ?? "",
     branch: start.workspace?.branch ?? "",
@@ -157,8 +167,8 @@ function definitionOf(draft: Draft) {
       ...(draft.reasoning && { reasoning: draft.reasoning }),
       ...(draft.rule !== undefined && { rule: draft.rule }),
       access: draft.access,
-      place: draft.place === "device" ? `device:${draft.device.trim()}` : draft.place,
-      whenAway: draft.whenAway,
+      place: draft.place,
+      whenAway: draft.whenAway !== undefined && sameOrder(awayOrderOf({ whenAway: draft.whenAway }), draft.away) ? draft.whenAway : draft.away,
       ...(draft.worktree && { workspace: { ...(draft.base.trim() && { base: draft.base.trim() }), ...(draft.branch.trim() && { branch: draft.branch.trim() }) } }),
     },
     thread: draft.thread,
@@ -175,10 +185,16 @@ function definitionOf(draft: Draft) {
   }
 }
 
-/** Problems by field: `name`, `id`, `objective`, `trigger:<n>`, `triggers`, `device`, `gate`, `limits.<key>`, … */
-/** Whether a run of `draft` may go to the cloud: it runs there, or a cloud trigger sends it there while this Mac is off. */
+function sameOrder(a: readonly AwayStep[], b: readonly AwayStep[]): boolean {
+  return a.length === b.length && a.every((step, index) => step === b[index])
+}
+
+/**
+ * Whether a run of `draft` only ever goes to the cloud: its place is there, or a cloud trigger's only step when this
+ * device is away is the cloud. A cloud step after other devices is passed over for a harness the cloud doesn't run.
+ */
 function goesToCloud(draft: Draft): boolean {
-  return draft.place === "cloud" || (draft.whenAway === "cloud" && draft.triggers.some((trigger) => CLOUD_TRIGGERS.has(trigger.kind)))
+  return draft.place === "cloud" || (sameOrder(draft.away, ["cloud"]) && draft.triggers.some((trigger) => CLOUD_TRIGGERS.has(trigger.kind)))
 }
 const CLOUD_TRIGGERS: ReadonlySet<string> = new Set(["github", "slack", "linear", "sentry", "webhook"])
 
@@ -194,7 +210,7 @@ function problemsOf(draft: Draft, taken: ReadonlySet<string>, notInCloud: (harne
       const key =
         head === "prompt" ? String(second ?? "objective")
         : head === "triggers" && /^\d+$/.test(String(second)) ? `trigger:${String(second)}`
-        : head === "start" && second === "place" ? "device"
+        : head === "start" && (second === "place" || second === "whenAway") ? "place"
         : head === "start" && second === "workspace" ? `workspace.${String(third ?? "branch")}`
         : head === "limits" ? `limits.${String(second)}`
         : head === "gate" ? (second === "timeoutS" ? "gate.timeout" : "gate")
@@ -206,7 +222,6 @@ function problemsOf(draft: Draft, taken: ReadonlySet<string>, notInCloud: (harne
   if (!draft.objective.trim()) problems.set("objective", "Say what each run should do.")
   if (draft.id && taken.has(draft.id)) problems.set("id", "Another automation in this project has this id.")
   if (!draft.triggers.length) problems.set("triggers", "Add at least one trigger; “Only by Run now” is one.")
-  if (draft.place === "device" && !draft.device.trim()) problems.set("device", "Name the device it runs on.")
   if (draft.gate && !draft.gateCommand.trim()) problems.set("gate", "Write the command, or turn the gate off.")
   draft.triggers.forEach((trigger, index) => {
     if (trigger.kind === "github" && !/^[\w.-]+\/[\w.-]+$/.test(trigger.repo)) problems.set(`trigger:${index}`, "Name the repository as owner/repo.")
@@ -423,7 +438,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
           </Block>
 
           <Block title="What it starts" help="The harness, model and access its Thread starts with, and where.">
-            <StartFields now={now} draft={draft} set={set} problem={shownProblem("device")} cloudless={problems.get("harness")} />
+            <StartFields now={now} draft={draft} set={set} problem={shownProblem("place")} cloudless={problems.get("harness")} />
           </Block>
 
           <Block title="Goes to" help="Who owns its runs. An Apex hears each run's outcome; a failure wakes it.">
@@ -535,7 +550,7 @@ function Summary({ draft }: { draft: Draft }) {
   const first = draft.triggers.find((trigger) => trigger.kind !== "manual")
   const when = first ? lowerFirstWord(triggerSentence(first)) : "only when you press Run now"
   const harness = draft.harness ? harnessLabel(draft.harness) : "your first harness with room"
-  const where = draft.place === "cloud" ? "in the cloud" : draft.place === "device" ? `on ${draft.device || "another device"}` : localWords("on this Mac")
+  const where = draft.place === "cloud" ? "in the cloud" : `on ${placeName(draft.place, undefined)}`
   const leaves = { "pull-request": "opens a pull request", report: "reports back in its Thread", act: "makes its changes directly" }[draft.result]
   const next = first?.kind === "schedule" ? nextRuns(first.cron, first.timezone, 1)[0] : undefined
   const more = draft.triggers.filter((trigger) => trigger.kind !== "manual").length - 1
@@ -621,32 +636,20 @@ function StartFields({ now, draft, set, problem, cloudless }: { now: number; dra
         </select>
       </Labeled>
       {draft.access === "full" ? <p className="-mt-1 text-label text-caution">Nothing waits for approval on full access. Give it its own worktree.</p> : null}
-      <Labeled label="Runs on">
-        <div className="flex flex-wrap items-center gap-2">
-          <Segmented
-            label="Runs on"
-            value={draft.place}
-            onChange={(value) => set("place", value)}
-            options={[
-              { value: "here", label: localWords("This Mac") },
-              { value: "cloud", label: "Cloud" },
-              { value: "device", label: "Another device" },
-            ]}
+      <Labeled label="Runs on" hint="Its preferred place, then where a run goes when that's away. Every device you turn it on registers it with your account.">
+        <div data-field-problem="place" className="w-full sm:w-80">
+          <PlacementFields
+            place={draft.place}
+            away={draft.away}
+            grace={automationGrace({ triggers: draft.triggers }, now)}
+            onChange={(place, away) => {
+              set("place", place)
+              set("away", away)
+            }}
           />
-          {draft.place === "device" ? <input aria-label="Device name" data-field-problem="device" className={cn(FIELD, "h-7 w-48")} placeholder="Studio" value={draft.device} onChange={(event) => set("device", event.target.value)} /> : null}
         </div>
-        <Problem field="device" text={problem} />
+        <Problem field="place" text={problem} />
       </Labeled>
-      {draft.place !== "cloud" && draft.triggers.some((trigger) => CLOUD_TRIGGERS.has(trigger.kind)) ? (
-        <Labeled label={localWords("If this Mac is off when a cloud trigger fires")} hint={localWords("Schedules and commits fire on this Mac; GitHub, Slack, Linear, Sentry and webhooks fire in your cloud account.")}>
-          <Segmented
-            label={localWords("If this Mac is off")}
-            value={draft.whenAway}
-            onChange={(value) => set("whenAway", value)}
-            options={entriesOf(WHEN_AWAY_WORDS).map(([value, label]) => ({ value, label }))}
-          />
-        </Labeled>
-      ) : null}
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2.5">
           <Toggle label="Its own worktree" on={draft.worktree} onChange={() => set("worktree", !draft.worktree)} />
