@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
 import { AutomationTool } from "@mako/host/conversations/automation-tool"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
+import { GOAL_OBJECTIVE_LIMIT } from "@mako/host/contracts/live-goals"
 import { AUTOMATION_MEMORY_MAX, AutomationDefinitionSchema, automationWeek, runQuiet, USER_AUTOMATIONS, type AutomationDefinitionInput, type AutomationRun, type AutomationRunUsage } from "@mako/host/contracts/automations"
 import { AGENT_FRICTION, installJitter, LOOSE_ENDS, shippedWidens, type ShippedDefault } from "@mako/host/workspaces/automation-defaults"
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
@@ -233,6 +234,25 @@ await test("the 7-day strip: done, quiet, failed and missed by day; older runs d
   const totals = week.days.reduce((sum, day) => ({ done: sum.done + day.done, quiet: sum.quiet + day.quiet, failed: sum.failed + day.failed, missed: sum.missed + day.missed }), { done: 0, quiet: 0, failed: 0, missed: 0 })
   assert.deepEqual(totals, { done: 1, quiet: 1, failed: 1, missed: 1 })
   assert.equal(week.runs, 3, "runs whose Thread started in the week")
+})
+
+await test("a budgeted run's message fits its goal's limit: memory read by tool, the gate's output cut, said so", async () => {
+  const folder = await project([{ id: "big", name: "Big", prompt: brief, gate: { command: "true", timeoutS: 30 }, limits: { tokenBudget: 60_000 } }])
+  const world = makeWorld(join(scratch, "big"), [folder])
+  await turnOn(world, folder, "big")
+  const items = Array.from({ length: 60 }, (_, index) => ({ key: `unsaved-work:thread-${index}`, detail: `"${index}" uncommitted changes, quiet ${index} days`.repeat(3) }))
+  world.setGate(() => ({ exit: 0, stdout: JSON.stringify({ key: "k", items }), stderr: "" }))
+  const first = await runOnce(world, folder, "big", "k1")
+  await world.tool.act({ kind: "agent", session: first.thread!.conversation }, { action: "memory", text: "Reported thread-1.\n".repeat(400), clientKey: "m" })
+  await end(world, first)
+  world.clock.now += HOUR
+  world.setGate(() => ({ exit: 0, stdout: JSON.stringify({ key: "k2", items }), stderr: "" }))
+  await runOnce(world, folder, "big", "k2")
+  const text = world.starts.at(-1)!.text
+  assert.ok(text.length <= GOAL_OBJECTIVE_LIMIT, `${text.length} characters`)
+  assert.match(text, /read it with the automation tool's memory action before anything else/)
+  assert.match(text, /cut to its first \d+ of \d+ characters/)
+  assert.match(text, /Look for something\./, "its brief stays whole")
 })
 
 /* ------------------------------------------------------------------ the shipped defaults */

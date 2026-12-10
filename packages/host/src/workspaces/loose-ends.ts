@@ -25,7 +25,7 @@ import { USER_AUTOMATIONS } from "../contracts/automations.js"
 export type LooseEndKind = "unsaved-work" | "fin-stopped" | "unanswered" | "turn-failed" | "pull-request" | "merged-worktree"
 
 export interface LooseEnd {
-  /** Stable across reads: `<kind>:<thread or path>[:<detail>]`. */
+  /** Stable across reads, short enough for a run's memory to list: `<kind>:<thread>[:<detail>]`. */
   key: string
   kind: LooseEndKind
   /** The Thread it's in, and its title as last named. */
@@ -74,7 +74,8 @@ const SETTLE_MS = HOUR
 /** Journals not written in this long are history, not loose ends. */
 const RECENT_MS = 14 * DAY
 const PULL_AGE_MS = 3 * DAY
-const ITEMS_MAX = 40
+/** More than a run reports (five): it picks from these; the rest wait for a later morning. */
+const ITEMS_MAX = 12
 
 const ThreadRow = z.lazy(() => z.object({ id: z.string(), title: z.string().nullable() }))
 const JournalRow = z.lazy(() => z.object({ conversation_id: z.string(), thread_id: z.string() }))
@@ -200,16 +201,16 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
       const thread = about(worktree.thread_id)
       const pull = held?.pull ?? null
       if (held && (held.landing.kind === "merged" || pull?.state === "merged") && idle > HOUR) {
-        items.push({ key: `merged-worktree:${worktree.path}`, kind: "merged-worktree", ...thread, worktree: worktree.path, branch: worktree.branch, since: active, detail: `${worktree.branch} merged; its worktree is still here`, actions: ["remove-worktree", "archive"] })
+        items.push({ key: `merged-worktree:${worktree.thread_id}`, kind: "merged-worktree", ...thread, worktree: worktree.path, branch: worktree.branch, since: active, detail: `${worktree.branch} merged; its worktree is still here`, actions: ["remove-worktree", "archive"] })
         continue
       }
       if (pull && (pull.state === "open" || pull.state === "draft") && pull.checks === "failed" && now - worktree.created_at > PULL_AGE_MS) {
-        items.push({ key: `pull-request:${pull.url}`, kind: "pull-request", ...thread, worktree: worktree.path, branch: worktree.branch, since: worktree.created_at, detail: `Pull request #${pull.number} has failing checks, open ${Math.floor((now - worktree.created_at) / DAY)} days`, actions: ["continue", "open-pull"], pull: { url: pull.url, number: pull.number } })
+        items.push({ key: `pull-request:${pull.number}:${worktree.thread_id}`, kind: "pull-request", ...thread, worktree: worktree.path, branch: worktree.branch, since: worktree.created_at, detail: `Pull request #${pull.number} has failing checks, open ${Math.floor((now - worktree.created_at) / DAY)} days`, actions: ["continue", "open-pull"], pull: { url: pull.url, number: pull.number } })
         continue
       }
       if (held && idle > IDLE_MS && (held.changes > 0 || (held.ahead > 0 && !pull))) {
         const what = held.changes > 0 ? `${held.changes} uncommitted change${held.changes === 1 ? "" : "s"}` : `${held.ahead} commit${held.ahead === 1 ? "" : "s"} in no pull request`
-        items.push({ key: `unsaved-work:${worktree.path}`, kind: "unsaved-work", ...thread, worktree: worktree.path, branch: worktree.branch, since: active, detail: `${what} on ${worktree.branch}, quiet ${Math.floor(idle / DAY)} days`, actions: ["continue", "archive"] })
+        items.push({ key: `unsaved-work:${worktree.thread_id}`, kind: "unsaved-work", ...thread, worktree: worktree.path, branch: worktree.branch, since: active, detail: `${what} on ${worktree.branch}, quiet ${Math.floor(idle / DAY)} days`, actions: ["continue", "archive"] })
       }
     }
 

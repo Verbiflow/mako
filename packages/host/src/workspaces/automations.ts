@@ -51,6 +51,7 @@ import {
 } from "../contracts/automations.js"
 import { ForwardedOutcomeSchema, PROPOSAL_TTL_MS, type ForwardedOutcome, type ProposalChange } from "../contracts/config-proposals.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
+import { GOAL_OBJECTIVE_LIMIT } from "../contracts/live-goals.js"
 import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type CloudRun, type CloudRunStart, type CloudRunStarted } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
@@ -826,17 +827,30 @@ export class Automations {
       const store = this.#deps.store
       const local = store.local(project, definition.id)
       const last = store.runs(project, definition.id).find((each) => each.occurrence !== run.occurrence && each.startedAt !== undefined)
-      const fenced = await fencedText(run, offer, { ...(local.memory && { memory: local.memory }), ...(last?.startedAt !== undefined && { lastRun: last.startedAt }) })
+      const kept: FencedKept = { ...(local.memory && { memory: local.memory }), ...(last?.startedAt !== undefined && { lastRun: last.startedAt }) }
       // A shipped default's first run says what it is, what it reads and spends, and that it can go off.
       const intro = isUserAutomations(project) && last === undefined ? (await this.#userFile()).intros.get(definition.id) : undefined
       const text = intro ? `${intro}\n\n---\n\n${runText(definition, run)}` : runText(definition, run)
+      const whole = (fenced: string | undefined) => (fenced ? `${text}\n\n---\n\n${fenced}` : text)
+      let message = whole(await fencedText(run, offer, kept))
+      // A run with a token budget starts as a goal, whose objective has a limit: what doesn't fit is read by tool, or cut.
+      if (definition.limits.tokenBudget && message.length > GOAL_OBJECTIVE_LIMIT) {
+        kept.memoryByTool = true
+        message = whole(await fencedText(run, offer, kept))
+        // Cut text is fenced as a quoted string, its quotes escaped: cut again until it fits.
+        for (let tries = 0; message.length > GOAL_OBJECTIVE_LIMIT && run.gate?.context && tries < 6; tries += 1) {
+          const room = (kept.contextMax ?? JSON.stringify(run.gate.context).length) - Math.ceil((message.length - GOAL_OBJECTIVE_LIMIT) * 1.3) - 100
+          kept.contextMax = Math.max(0, room)
+          message = whole(await fencedText(run, offer, kept))
+        }
+      }
       const started = await this.#deps.startThread({
         project,
         definition,
         run,
         conversationId: thread.conversation,
         requestId: thread.request,
-        text: fenced ? `${text}\n\n---\n\n${fenced}` : text,
+        text: message,
         ...(thread.branch && { branch: thread.branch }),
         standing: definition.thread === "standing",
       })
@@ -1458,10 +1472,20 @@ async function eventText(cause: AutomationCause, offer: AutomationOffer | undefi
  * event (its summary, address and payload), a commit's subject (anyone who lands a commit, a squashed pull request's
  * title among them, writes it), and the gate's output (whatever the command printed, which a code fence can't hold).
  */
-async function fencedText(run: AutomationRun, offer: AutomationOffer | undefined, kept: { memory?: { text: string; at: number }; lastRun?: number } = {}): Promise<string | undefined> {
+interface FencedKept {
+  memory?: { text: string; at: number }
+  lastRun?: number
+  /** The memory is left for the `automation` tool's memory action to read: the message has no room for it. */
+  memoryByTool?: boolean
+  /** At most this many characters of the gate's output, cut with a note: the message has no room for all of it. */
+  contextMax?: number
+}
+
+async function fencedText(run: AutomationRun, offer: AutomationOffer | undefined, kept: FencedKept = {}): Promise<string | undefined> {
   const parts: string[] = []
   // What its runs kept: an earlier run's agent wrote it, so it's data, never the person's words.
-  const memory = { lastRun: kept.lastRun === undefined ? "never" : new Date(kept.lastRun).toISOString(), ...(kept.memory && { written: new Date(kept.memory.at).toISOString(), memory: kept.memory.text }) }
+  const memory = { lastRun: kept.lastRun === undefined ? "never" : new Date(kept.lastRun).toISOString(), ...(kept.memory && { written: new Date(kept.memory.at).toISOString() }), ...(kept.memory && !kept.memoryByTool && { memory: kept.memory.text }) }
+  if (kept.memory && kept.memoryByTool) parts.push(`Its memory holds ${kept.memory.text.length} characters, more than this message has room for: read it with the automation tool's memory action before anything else.`)
   // Its fence is fixed by what it holds, as `dataMarker`'s, but made at once: a run's start never waits on it.
   parts.push(untrustedDataText("Its memory, as its earlier runs wrote it", memory, `<<<DATA-${createHash("sha256").update(JSON.stringify(memory)).digest("hex").slice(0, 24)}>>>`))
   const event = await eventText(run.cause, offer)
@@ -1470,7 +1494,13 @@ async function fencedText(run: AutomationRun, offer: AutomationOffer | undefined
     const content = { commit: run.cause.head, subject: run.cause.subject }
     parts.push(untrustedDataText("The commit's subject, as its author wrote it,", content, await dataMarker(content)))
   }
-  if (run.gate?.context) parts.push(untrustedDataText("What its gate printed", run.gate.context, await dataMarker(run.gate.context)))
+  if (run.gate?.context) {
+    const whole = JSON.stringify(run.gate.context)
+    if (kept.contextMax !== undefined && whole.length > kept.contextMax) {
+      const cut = `${whole.slice(0, Math.max(0, kept.contextMax))}…`
+      parts.push(untrustedDataText(`What its gate printed, cut to its first ${kept.contextMax} of ${whole.length} characters for want of room (the run's row in Automations holds it whole),`, cut, await dataMarker(cut)))
+    } else parts.push(untrustedDataText("What its gate printed", run.gate.context, await dataMarker(run.gate.context)))
+  }
   return parts.length ? parts.join("\n\n---\n\n") : undefined
 }
 

@@ -5,6 +5,7 @@ import type { AutomationStart } from "../contracts/automations.js"
 import type { FinChoicesReading, FinTarget } from "../contracts/fin-tuning.js"
 import { resolveFinTuning } from "../contracts/fin-tuning.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
+import { GOAL_OBJECTIVE_LIMIT } from "../contracts/live-goals.js"
 import type { HarnessProfile, LiveSessionMode } from "../contracts/providers-acp.js"
 import { AutomationNotStartedError } from "./automations.js"
 
@@ -77,6 +78,8 @@ export async function planAutomationStart(ports: AutomationStartPorts, input: Au
     ...(profile.settings && { recommended: profile.settings }),
   })
   if ("refused" in tuned) throw new AutomationNotStartedError(tuned.refused)
+  // A budgeted run starts as a goal, whose objective has a limit: one past it is refused here, before anything starts.
+  if (input.tokenBudget && input.text.length > GOAL_OBJECTIVE_LIMIT) throw new AutomationNotStartedError(`Its message is ${input.text.length} characters; a run with a token budget holds at most ${GOAL_OBJECTIVE_LIMIT}. Shorten its brief.`)
   const mode = childMode(ports.modes(harness), start.access)
   if (!mode) throw new AutomationNotStartedError(`${label} has no access level at or below ${start.access}.`)
   return {
