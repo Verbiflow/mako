@@ -228,6 +228,7 @@ const ALLOWED: readonly string[] = [
   "mako:appearance-get",
   "mako:appearance-set",
   "mako:automations-act",
+  "mako:automations-run",
   "mako:apex-act",
   "mako:memory-save",
   "mako:skill-act",

@@ -29,6 +29,7 @@ import { asks, requestWaiting, type Waiting } from "@mako/host/contracts/notific
 import { bareCommand } from "@mako/sessions/tool-identity"
 import { askWords, finAskWaiting, rosterChildren } from "@mako/host/contracts/children"
 import { personAsks } from "@/state/fin-asks"
+import { automationsStore } from "@/state/automations"
 
 export function updateLive(
   id: string,
@@ -192,7 +193,8 @@ function noteLiveOutcome(
     session.status === "ready" &&
     queued.length === 0 &&
     !/(?:cancel|interrupt|abort)/i.test(session.lastStop ?? "") &&
-    !quietWake(conversation)
+    !quietWake(conversation) &&
+    !quietRun(conversation.key)
   )
     noteOutcome({
       kind: "finished",
@@ -213,6 +215,16 @@ function quietWake(conversation: LiveAcpConversation): boolean {
   if (prompt?.type !== "user" || !prompt.requestId) return false
   const request = conversation.requests?.find((each) => each.id === prompt.requestId)
   return Boolean(request?.digest) && !lastReplyText(conversation.blocks).trim()
+}
+
+/**
+ * An automation's run whose agent ended it silent: nothing found, nothing to tell. It's recorded quiet in Automations
+ * and never announced; a run that failed still is, above.
+ */
+function quietRun(key: string): boolean {
+  const run = automationsStore.get().byConversation[key]
+  // Only the run's own turn: the person's later turns in a standing Thread are theirs, and announced.
+  return run?.report?.decision === "silent" && (run.status === "fired" || Date.now() - (run.endedAt ?? 0) < 60_000)
 }
 
 /**

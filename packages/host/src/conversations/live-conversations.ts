@@ -458,7 +458,7 @@ export class LiveConversations {
     this.forks = new LiveForks(access)
     this.autoContinue = new LiveAutoContinue(access)
     this.goals = new LiveGoals(access, {
-      submit: (id, message) => this.submit(id, randomUUID(), message.text, [], message.tuning, undefined, message.displayText, message.actor, { goal: message.goal, verbatim: message.verbatim }),
+      submit: (id, message) => this.submit(id, randomUUID(), message.text, [], message.tuning, undefined, message.displayText, message.actor, { goal: message.goal, verbatim: message.verbatim, ...(message.grants && { grants: message.grants }) }),
       stop: (id) => this.cancelTurn(id, "goal-budget"),
     })
     this.sideQuestions = new LiveSideQuestions(access)
@@ -1066,7 +1066,7 @@ export class LiveConversations {
     const actor = by ?? (options.parent && !options.resume ? ActorSchema.parse(options.parent.startedBy) : undefined)
     const state = await this.launches.start(provider, cwd, options, actor, purpose)
     if (options.initialRequest) this.firstMessage(options, actor)
-    if (options.goal !== undefined) this.goals.begin(options.conversationId, options.goal, { actor: this.threads.actor(actor), tuning: options.tuning })
+    if (options.goal !== undefined) this.goals.begin(options.conversationId, options.goal, { actor: this.threads.actor(actor), tuning: options.tuning, ...(options.goalGrants?.length && { grants: options.goalGrants }) })
     if (options.review !== undefined) this.review(options.conversationId, options.review, options.tuning, actor)
     return state
   }

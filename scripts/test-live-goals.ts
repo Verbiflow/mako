@@ -123,7 +123,7 @@ function goalHost(goals: GoalsCapability, turns: (text: string, index: number) =
       running = undefined
       owner.observe({ type: "live-session", session: state("ready") })
     },
-    start: (goal?: StartGoal) => owner.start("test-provider", root, { conversationId: id, goal }),
+    start: (goal?: StartGoal, goalGrants?: string[]) => owner.start("test-provider", root, { conversationId: id, goal, ...(goalGrants && { goalGrants }) }),
     cleanup: async () => {
       await owner.stop()
       rmSync(root, { recursive: true, force: true })
@@ -370,8 +370,9 @@ async function stopPausesACallGoalFirst() {
 async function aConversationStartsWithAGoal() {
   const host = goalHost(MAKO, () => ({ text: "Done.\nGoal: complete — the parser tests pass" }))
   try {
-    await host.start({ objective: OBJECTIVE, tokenBudget: 80_000 })
+    await host.start({ objective: OBJECTIVE, tokenBudget: 80_000 }, ["thread:test-provider:other-session"])
     await waitFor(() => host.goal()?.status === "complete", "the goal a conversation started with never ran")
+    assert.deepEqual(host.requests()[0]?.grants, ["thread:test-provider:other-session"], "what the start grants, its goal's message carries, as a first message would")
     assert.equal(host.goal()?.tokenBudget, 80_000, "a goal a conversation starts with keeps its budget")
     assert.deepEqual(host.sent, [goalStartPrompt(OBJECTIVE)], "the goal is the conversation's first message")
     assert.equal(host.requests()[0]?.displayText, `/goal ${OBJECTIVE}`)
