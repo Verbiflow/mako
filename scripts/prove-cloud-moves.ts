@@ -322,7 +322,7 @@ const OutcomeSchema = z.discriminatedUnion("kind", [
 const LandedSchema = z.object({ merged: z.array(z.string()), conflicts: z.array(z.string()), mine: z.string().optional(), outside: z.object({ placed: z.array(z.string()), removed: z.array(z.string()), waiting: z.array(z.string()), kept: z.string().optional() }) })
 const ReturnOutcomeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("back"), landed: LandedSchema.optional() }),
-  z.object({ kind: z.literal("stayed"), reason: z.string(), missing: z.object({ folder: z.string(), project: z.string().optional() }).optional() }),
+  z.object({ kind: z.literal("stayed"), reason: z.string(), outdated: z.object({ harness: z.string(), installed: z.string().nullable(), offer: z.object({ kind: z.string() }).loose() }).loose().optional(), missing: z.object({ folder: z.string(), project: z.string().optional() }).optional() }),
   z.object({ kind: z.literal("unsettled"), reason: z.string(), waitsOn: z.string().optional() }),
 ])
 const ReturnTimingsSchema = z.object({ phase: z.string(), timings: z.record(z.string(), z.number()), sessions: z.array(z.object({ conversationId: z.string(), begun: z.boolean().optional() }).loose()).default([]) }).loose()
@@ -738,8 +738,12 @@ async function handOffProof(harness: string, project: string): Promise<Proved> {
   // 4. Back with what the turn wrote there.
   await timed("back with its work", async () => {
     const outcome = ReturnOutcomeSchema.parse(await call("mako:thread-return", [id, randomUUID()]))
-    // This Mac's harness older than the machine's, which wrote the continued turn, keeps nothing: it comes back and goes
-    // on from Mako's transcript here.
+    // This Mac's harness older than the machine's, which wrote the continued turn: the way back stays, offering the
+    // update, and the Thread goes on in the cloud whole.
+    if (outcome.kind === "stayed" && outcome.outdated) {
+      if ((await snapshot(id)).elsewhere === undefined) throw new Error("it stayed, but the conversation reads as this Mac's")
+      return `stayed, rightly: ${outcome.reason.slice(0, 200)}; offered ${outcome.outdated.offer.kind} for ${outcome.outdated.harness} ${outcome.outdated.installed ?? "not installed"}`
+    }
     if (outcome.kind !== "back") throw new Error(`${outcome.kind}: ${outcome.reason}`)
     const written = (await readFile(join(folder, "handoff-proof.txt"), "utf8").catch(() => "")).trim()
     if (written !== token) throw new Error(`handoff-proof.txt holds ${JSON.stringify(written.slice(0, 80))}`)

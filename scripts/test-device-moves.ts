@@ -66,11 +66,6 @@ type Device = {
   followed: string[]
   /** Set to make the next arrival fail here before its claim: its records can't be read. */
   failArrival?: string
-  /**
-   * The newest Codex that wrote what arrives here, when this device's own build is older and outside the span its Mako
-   * measured: the records arrive kept, not written into Codex's store (`receiveRecords`' `keepOutdated`).
-   */
-  newerWriter?: string
   installed: Set<string>
   /** Harnesses installed here and not signed in. */
   signedOut: Set<string>
@@ -127,16 +122,16 @@ const device = (name: string): Device => {
       warm: async () => {},
       receive: async (_link, sessions) => {
         if (made.failArrival) throw new Error(made.failArrival)
-        const pulled = { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 }
-        const wrote = made.newerWriter
-        return sessions.map((session): ReceivedRecords => wrote
-          ? { harness: session.harness, nativeId: session.nativeId, pulled, restored: { kind: "outdated", wrote: { version: wrote, source: "record" }, installed: "0.159.3" }, kept: join(root, name, "kept", session.nativeId) }
-          : { harness: session.harness, nativeId: session.nativeId, pulled, restored: { kind: "restored", path: join(root, name, session.harness, session.nativeId), files: 1, rows: 0, ms: 1 } })
+        return sessions.map((session): ReceivedRecords => ({
+        harness: session.harness, nativeId: session.nativeId,
+        pulled: { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 },
+        restored: { kind: "restored", path: join(root, name, session.harness, session.nativeId), files: 1, rows: 0, ms: 1 },
+      }))
       },
       stage: async () => [],
       installed: () => null,
       open: async (session) => {
-        made.opened.push(`${session.harness} ${session.nativeId} in ${session.folder}${session.transcript ? ", from Mako's transcript" : ""}`)
+        made.opened.push(`${session.harness} ${session.nativeId} in ${session.folder}`)
         made.sessions.set(session.conversationId, { harness: session.harness, nativeId: session.nativeId, nativePath: session.path, cwd: session.folder, currentMode: null })
       },
       take,
@@ -395,32 +390,6 @@ try {
     assert.equal(mac.store.execution(placed.session)?.state, "here", "nothing released by any of it")
   }
 
-  // Harness builds that differ between the devices never keep a Thread or add a step: build-box's Codex is older than
-  // the studio's that wrote the session, outside the span either Mako measured, so the session arrives kept and goes on
-  // from Mako's transcript there; and the same the other way, the studio's Codex older than build-box's.
-  {
-    const to = { device: linux.id, name: linux.name }
-    const moves = mover(mac, (cid) => (cid === conversation ? checkout : undefined))
-    assert.deepEqual(await moves.check(conversation, to), { kind: "ready" }, "nothing weighs a version before it moves")
-    linux.newerWriter = "0.164.0"
-    const steps: ThreadMoveStep[] = []
-    const outcome = await mover(mac, (cid) => (cid === conversation ? checkout : undefined), steps).move(conversation, move(), undefined, { to })
-    assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
-    assert.deepEqual(steps.map((step) => step.kind), ["packing", "handing-over", "resuming", "moved"], "the same steps as any move")
-    const here = join(root, "build-box", "worktrees", "fix")
-    assert.equal(linux.opened.at(-1), `codex n-1 in ${here}, from Mako's transcript`, "taken over the kept records, to go on from the transcript")
-    assert.equal(linux.store.execution(placed.session)?.state, "here", "build-box runs it")
-    linux.newerWriter = undefined
-    linux.sessions.set(conversation, { harness: "codex", nativeId: "n-1", nativePath: join(root, "build-box", "kept", "n-1"), cwd: here, currentMode: null })
-
-    mac.newerWriter = "0.170.0"
-    const back = await mover(linux, (cid) => (cid === conversation ? here : undefined)).move(conversation, move(), undefined, { to: { device: mac.id, name: mac.name } })
-    assert.equal(back.kind, "moved", JSON.stringify(back))
-    assert.equal(mac.opened.at(-1), `codex n-1 in ${checkout}, from Mako's transcript`, "back on the studio, from the transcript too")
-    assert.equal(mac.store.execution(placed.session)?.state, "here")
-    mac.newerWriter = undefined
-  }
-
   // A Thread started on a device and a Thread moved there at the same moment, both in a project it has no clone of:
   // its one checkout finder clones it once, and both work in that clone.
   {
@@ -480,7 +449,6 @@ try {
     assert.equal(readFileSync(join(thread, "web", "page.html"), "utf8"), "<p>changed again on build-box</p>\n", "back into the project worktree it left on the studio")
     assert.equal(mac.store.execution(shopPlaced.session)?.state, "here")
   }
-
   console.log("device moves: ok")
 } finally {
   server.close()

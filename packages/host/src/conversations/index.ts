@@ -157,7 +157,7 @@ export { CloudReturns } from "./cloud-returns.js"
 export { CloudFollow } from "./cloud-follow.js"
 export { CloudWorktrees } from "./cloud-worktrees.js"
 export { CloudArchives } from "./cloud-archives.js"
-export { HarnessSkewLog, skewText } from "./harness-skew.js"
+export { HarnessCheck, skewText } from "./harness-check.js"
 export { installedReading } from "./kept-resume.js"
 export { openMachineTracker, type MachineTracker } from "./machine-tracker.js"
 export type { MoveArrivalDeps } from "./move-arrival.js"
@@ -1396,8 +1396,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   /** Where no person's Mac moves Threads to the cloud (a cloud machine, the fixture desk); on a Mac, `CloudMoves` answers first. */
   const moveNowhere: (conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget) => ThreadMoveOutcome = () => ({ kind: "kept-here", reason: "This Mako doesn't move Threads to the cloud." })
   methods.handle("mako:thread-move", moveNowhere)
-  /** Where no person's Mac moves Threads to the cloud, nothing is weighed and the move itself says why it stays; on a Mac, `CloudMoves.harnessCheck` answers first. */
-  const weighNothing: (conversationId: string) => ThreadHarnessCheck = () => ({ kind: "moves" })
+  /** Where no person's Mac moves Threads to the cloud, nothing is weighed; on a Mac, `HarnessCheck` answers first. */
+  const weighNothing: (conversationId: string) => ThreadHarnessCheck = () => ({ kind: "unknown", reason: "This Mako doesn't move Threads to the cloud." })
   methods.handle("mako:thread-harness-check", weighNothing)
   /** Where no person's Mac continues another device's Threads in the cloud; on a Mac, `CloudContinues` answers first. */
   const continueNowhere: (conversationId: string, op: string) => ThreadContinueOutcome = () => ({ kind: "failed", reason: "This Mako doesn't continue Threads in the cloud." })

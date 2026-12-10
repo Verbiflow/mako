@@ -14,11 +14,15 @@ import { atSize, capturedPage, navigate, press, withMotion } from "./lib/test-wi
  * through sending ahead, handing over and resuming; once moved the chip says
  * Cloud, and offers Bring back to this Mac, whose strip walks through packing
  * and bringing it here until the chip says Local again. A busy Thread stays
- * here and says why. One press moves it and one brings it back: no harness
- * version adds a step either way. A way back whose project isn't on this Mac
- * stays in the cloud and offers the folder the project moved to; one left
- * unsettled says whether it waits on the cloud or this Mac, and asks again.
- * Screenshots of each, dark and light, stay in the printed directory.
+ * here and says why. This Mac's harnesses weighed against the cloud's before
+ * either way: one older than the cloud's offers "Update Codex to 0.164.0, then
+ * move" or "Move anyway", its update's progress and failure above the
+ * composer; one the cloud can't resume refuses the move in the popover; and a
+ * way back waiting on Devin.app's update turns ready as the window is focused
+ * again. A way back whose project isn't on this Mac stays in the cloud and
+ * offers the folder the project moved to; one left unsettled says whether it
+ * waits on the cloud or this Mac, and asks again. Screenshots of each, dark
+ * and light, stay in the printed directory.
  */
 
 if (process.versions.electron) {
@@ -1164,23 +1168,25 @@ async function checkWindow() {
   await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
   await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
 
-  // 6. One press moves it and one brings it back, whatever this Mac's harness builds are beside the cloud's: no
-  // versions, no update and no second choice in either popover, and the device list beside the cloud isn't held.
-  await startThread("")
+  // 6. The way back stays when Codex here is older than the cloud's: one choice updates it and brings the Thread back.
+  await startThread("&return=outdated")
   await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
   await click('[data-run-place="local"]')
   await until(`document.querySelector('[data-thread-move-offer]') !== null`, "the move offer")
-  assert.equal(await evaluate(`document.querySelector('[data-thread-move-offer]').tagName`), "BUTTON", "the offer is the move itself")
-  assert.equal(await evaluate(`document.querySelector('[data-thread-move-offer]').disabled`), false)
-  assert.doesNotMatch(await evaluate(`document.querySelector('[data-slot="popover-content"]').innerText`), /older than|newer than|Move anyway|Hand off anyway|harnesses first/, "nothing about versions")
   await click('[data-thread-move-offer]')
   await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved")
   await click('[data-run-place="cloud"]')
   await until(`document.querySelector('[data-thread-return-offer]') !== null`, "the return offer")
-  assert.equal(await evaluate(`document.querySelector('[data-thread-return-offer]').tagName`), "BUTTON", "the offer is the way back itself")
-  assert.doesNotMatch(await evaluate(`document.querySelector('[data-slot="popover-content"]').innerText`), /older than|newer than|Bring back anyway|then bring it back/, "nothing about versions on the way back")
   await click('[data-thread-return-offer]')
-  await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back")
+  await until(`document.querySelector('[data-thread-return="outdated"]') !== null`, "the outdated notice")
+  assert.match(await evaluate(`document.querySelector('[data-thread-return="outdated"]').innerText`), /stayed in the cloud[\s\S]*0\.163\.0[\s\S]*Update Codex and bring it back/)
+  assert.ok(await evaluate(`document.querySelector('[data-run-place="cloud"]') !== null`), "the Thread stays in the cloud meanwhile")
+  await both("return-outdated", ['[data-thread-return]', '[data-run-place]'])
+  await clickText('[data-thread-return="outdated"]', "Update Codex and bring it back")
+  await until(`document.querySelector('[data-harness-update="updating"]')?.innerText.includes('Updating Codex')`, "updating")
+  await both("return-updating", ['[data-harness-update]'])
+  await until(`document.querySelector('[data-thread-return="packing"]') !== null`, "bringing it back after the update")
+  await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back after the update")
 
   const escape = async () => {
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
@@ -1188,6 +1194,80 @@ async function checkWindow() {
   }
   const popover = '[data-slot="popover-content"]'
   const text = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`)
+
+  // 8. Codex here older than the cloud's: said before the move, with the one choice that updates it, then moves.
+  await startThread("&harnesses=behind")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-harness-behind="move"]') !== null`, "the harnesses behind the cloud's")
+  assert.match(await text('[data-harness-behind]'), /Codex here is older than the cloud's[\s\S]*comes back only after Codex here is 0\.164\.0 or newer[\s\S]*Codex 0\.159\.3 here, 0\.164\.0 in the cloud[\s\S]*Update Codex to 0\.164\.0, then move[\s\S]*Move anyway/)
+  assert.equal(await evaluate(`document.querySelector('[data-thread-move-offer]').tagName`), "DIV", "the move is said, its choices under it")
+  await both("harness-skew-move-behind", [popover])
+  await click("[data-harness-update-then]")
+  await until(`document.querySelector('[data-harness-update="updating"]') !== null`, "updating before the move")
+  assert.match(await text('[data-harness-update]'), /Updating Codex[\s\S]*Then it moves to the cloud/)
+  assert.ok(await evaluate(`document.querySelector('[data-run-place="local"]') !== null`), "it's on this Mac while Codex updates")
+  await both("harness-skew-updating", ['[data-harness-update]'])
+  await until(`document.querySelector('[data-thread-move="packing"]') !== null`, "the move after the update")
+  await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved after the update")
+  await click('[data-run-place="cloud"]')
+  await until(`document.querySelector('[data-thread-return-offer]') !== null`, "the return offer")
+  assert.equal(await evaluate(`document.querySelector('[data-harness-behind]')`), null, "updated, nothing holds the way back")
+  await escape()
+
+  // 9. Several behind: Mako updates Codex and OpenCode; Devin is Devin.app's and Grok needs a newer Mako, each said. Moved
+  // anyway, the Cloud chip says the same before the way back.
+  await startThread("&harnesses=several")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-harness-behind="move"]') !== null`, "several harnesses behind")
+  assert.equal(await evaluate(`document.querySelectorAll('[data-harness-behind-row]').length`), 4)
+  assert.match(await text('[data-harness-behind]'), /Harnesses here are older than the cloud's[\s\S]*Update it through the Devin app; Mako checks again when you come back to this window[\s\S]*A newer Mako brings Grok 1\.0\.70: update Mako first[\s\S]*Update Codex and OpenCode, then move[\s\S]*Check again[\s\S]*Move anyway/)
+  await both("harness-skew-move-several", [popover])
+  await click("[data-harness-anyway]")
+  await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved anyway")
+  await click('[data-run-place="cloud"]')
+  await until(`document.querySelector('[data-harness-behind="back"]') !== null`, "the way back's harnesses")
+  assert.match(await text('[data-harness-behind]'), /It comes back once Codex, OpenCode, Devin and Grok here are as new as the cloud's[\s\S]*Update Codex and OpenCode, then bring it back[\s\S]*Bring back anyway/)
+  await both("harness-skew-back-several", [popover])
+  await escape()
+
+  // 10. An update that fails says which and why, above the composer; the Thread stays, and can still move anyway.
+  await startThread("&harnesses=failing")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-harness-update-then]') !== null`, "the update offer")
+  await click("[data-harness-update-then]")
+  await until(`document.querySelector('[data-harness-update="failed"]') !== null`, "the failed update")
+  assert.match(await text('[data-harness-update]'), /Codex wasn't updated[\s\S]*It needs permission to change the folder it's installed in\./)
+  assert.doesNotMatch(await text('[data-harness-update]'), /EACCES|npm error/, "npm's own output is the log's")
+  assert.ok(await evaluate(`document.querySelector('[data-run-place="local"]') !== null`), "it stays on this Mac")
+  await both("harness-skew-update-failed", ['[data-harness-update]'])
+  await clickText('[data-harness-update]', "Move anyway")
+  await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved anyway after the failed update")
+
+  // 10b. An update that finished without moving the binary Mako runs: the strip names where it went and what Mako runs.
+  await startThread("&harnesses=elsewhere")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-harness-update-then]') !== null`, "the update offer")
+  await click("[data-harness-update-then]")
+  await until(`document.querySelector('[data-harness-update="failed"]') !== null`, "the update that landed elsewhere")
+  assert.match(await text('[data-harness-update]'), /Codex wasn't updated[\s\S]*npm installed Codex 0\.164\.0 into \/opt\/homebrew, but Mako runs \/Users\/you\/\.nvm\/versions\/node\/v24\.19\.0\/bin\/codex, still 0\.159\.3\./)
+  assert.ok(await evaluate(`document.querySelector('[data-run-place="local"]') !== null`), "it stays on this Mac")
+  await both("harness-update-elsewhere", ['[data-harness-update]'])
+  await clickText('[data-harness-update]', "Move anyway")
+  await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved anyway after the update that landed elsewhere")
+
+  // 11. A Session a newer Codex wrote here than the cloud runs: the move is refused in the popover, with when it can go.
+  await startThread("&harnesses=ahead")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-thread-move-offer]')?.innerText.includes("can't pick up there yet")`, "the refusal")
+  assert.equal(await evaluate(`document.querySelector('[data-thread-move-offer]').disabled`), true)
+  assert.match(await text('[data-thread-move-offer]'), /The cloud runs Codex 0\.164\.0, older than the 0\.165\.0 that wrote this Thread here[\s\S]*once the cloud runs 0\.165\.0 or newer/)
+  await both("harness-skew-ahead", [popover])
+  await escape()
 
   // 11b. An Apex with a Fin that hasn't ended: the popover says why it stays in place of the offer, which can't be
   // pressed, from the roster the window holds; as its last Fin ends the offer is back, with the popover still open.
@@ -1211,6 +1291,28 @@ async function checkWindow() {
   assert.equal(await evaluate(`window.moveCalls.length`), 0, "nothing was asked of the host meanwhile")
   assert.equal(await evaluate(`document.querySelector('[data-thread-move-failed]')`), null, "and no notice was raised")
   await escape()
+
+  // 12. Devin, which Devin.app updates: the way back stays and says what to do; updated there, the window weighs it
+  // again as it's focused, and one choice brings the Thread back.
+  await startThread("&harnesses=devin&return=outdated-devin")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-harness-anyway]') !== null`, "Devin behind the cloud's")
+  assert.equal(await evaluate(`document.querySelector('[data-harness-update-then]')`), null, "Mako can't update Devin.app's Devin")
+  await click("[data-harness-anyway]")
+  await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "moved")
+  await click('[data-run-place="cloud"]')
+  await until(`document.querySelector('[data-harness-behind="back"]') !== null`, "the way back's Devin")
+  await click("[data-harness-anyway]")
+  await until(`document.querySelector('[data-thread-return="outdated"]') !== null`, "the way back stayed")
+  assert.match(await text('[data-thread-return="outdated"]'), /stayed in the cloud[\s\S]*Update Devin through the Devin app, then bring it back[\s\S]*Check again/)
+  await both("harness-skew-return-devin", ['[data-thread-return]'])
+  await evaluate(`import('/src/dev/mock-bridge.ts').then((mock) => { mock.mockHarnessesHere.set('devin', '3000.11.205'); window.dispatchEvent(new Event('focus')); return true })`)
+  await until(`document.querySelector('[data-thread-return="ready"]') !== null`, "ready once Devin.app updated it")
+  assert.match(await text('[data-thread-return="ready"]'), /Ready to come back[\s\S]*Devin here is as new as the cloud's now/)
+  await both("harness-skew-return-ready", ['[data-thread-return]'])
+  await clickText('[data-thread-return="ready"]', "Bring it back")
+  await until(`document.querySelector('[data-run-place="local"]') !== null && !document.querySelector('[data-thread-return]')`, "back after Devin.app's update")
 
   // 13. The project the Thread's worktree was made from isn't on this Mac: the way back is refused before the cloud is
   // asked, the strip says so and offers the folder it moved to; chosen, the Thread comes back.
@@ -1443,7 +1545,7 @@ async function checkWindow() {
   await clickText(choice, "Hand off")
   await until(`document.querySelector(${JSON.stringify(`${choice} [aria-pressed="true"]`)})?.innerText.includes('Hand off')`, "sleeping or quitting hands off")
   await both("handoff-settings-changed", ['[data-handoff-settings]'])
-  console.log("Thread move UI: offered from a worktree Thread's Local chip, three steps above the composer, Cloud once moved; brought back from its Cloud chip in two steps, Local once back; a confirmed refusal retained after its toast, explicitly retried under a new operation; an early returned private-repository refusal retained and dismissed; a lost reply kept unconfirmed and checked under the same operation; a failed handoff retried with its intent intact; a Thread at work handed off with its turn paused, and one with only background work; one press to move and one to bring back, whatever this Mac's harness builds; a way back whose project isn't here refused before the cloud is asked and brought into the folder the project moved to; an unsettled way back saying who it waits on and settled by asking again; a Thread in the project folder moved in one step onto its own branch first, saying what came and what stayed, its worktree changed here stopping the follow, and its way back merged, saying what conflicts, what couldn't be written back, and opening the cloud's copy of what the person changed outside it; and the handoff settings")
+  console.log("Thread move UI: offered from a worktree Thread's Local chip, three steps above the composer, Cloud once moved; brought back from its Cloud chip in two steps, Local once back; a confirmed refusal retained after its toast, explicitly retried under a new operation; an early returned private-repository refusal retained and dismissed; a lost reply kept unconfirmed and checked under the same operation; a failed handoff retried with its intent intact; a Thread at work handed off with its turn paused, and one with only background work; an outdated way back updated and brought back in one choice; a way back whose project isn't here refused before the cloud is asked and brought into the folder the project moved to; an unsettled way back saying who it waits on and settled by asking again; a Thread in the project folder moved in one step onto its own branch first, saying what came and what stayed, its worktree changed here stopping the follow, and its way back merged, saying what conflicts, what couldn't be written back, and opening the cloud's copy of what the person changed outside it; harnesses here older than the cloud's said before the move with the update that settles them, its progress and its failure, a Session the cloud can't resume refused before anything moves, and a way back waiting on Devin.app ready once it's updated; and the handoff settings")
   clearTimeout(watchdog)
   app.exit(0)
 }

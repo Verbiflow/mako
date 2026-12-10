@@ -2090,15 +2090,22 @@ Devin.app) and Cursor (the bundled SDK) are proven on recorded stores
 install a laptop's versions: every machine starts from one image, whose
 harnesses are exactly the `tested` of the Mako revision it was built from,
 and the cloud says which (`GET /v1/cloud/harnesses`,
-`CloudAccount.cloudHarnesses`). No move weighs a Session's version
-against it, either way or to another device: a Session the destination's
-build can't read goes on there from Mako's transcript, and the chips offer
-no update and no second choice before a move or a way back
-(`docs/pinned-harness-builds.md`). The Mac only logs, beside a move to the
-cloud and never waited on, each harness whose build here isn't the image's
-(`HarnessSkewLog`). `scripts/test-harness-skew.ts` covers the log,
-`scripts/test-cloud-moves.ts` and `scripts/test-device-moves.ts` a Thread
-on older and newer builds moving with nothing in its way, and
+`CloudAccount.cloudHarnesses`). Before a Thread moves either way, the Mac
+weighs its Sessions against that record with the same gate
+(`HarnessCheck`, `mako:thread-harness-check`): a Session whose writer here
+is newer than the cloud's version is refused before anything is made, not
+as it arrives; a harness here older than the cloud's is said in the Local
+chip's popover with "Update Codex, then move" (or "Move anyway", the way
+back then waiting for the update), and in the Cloud chip's with "Update
+Codex and bring it back". Mako's update installs this Mako's `tested`, so
+when that's older than the cloud's, the offer is a newer Mako. An offer
+Mako can't run (another app's install, a command) says what to do and is
+weighed again when the window is focused or on "Check again". Every weighing
+takes the harnesses' installed readings again first (`RuntimeUpdates.reread`:
+a `stat`, a spawn only for a binary that changed, no registry), so one
+updated a moment ago, in Mako or a terminal, counts. `scripts/test-harness-check.ts`
+covers the weighing, `scripts/test-harness-update-flow.ts` the one step
+(update then move or bring back) over the host's own readings, and
 `test:moves-ui` the window. `tsx scripts/records.ts
 archive` shows migrated, kept and pending (`--migrate` runs a pass), and
 `npm run bench:archive-migration` measures it on a clone of this Mac's

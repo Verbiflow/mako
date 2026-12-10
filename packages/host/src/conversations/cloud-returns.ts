@@ -126,11 +126,7 @@ const ReturnPlanSchema = z.lazy(() => z.object({
   note: z.string().optional(),
   told: z.array(z.string()).optional(),
   reason: z.string().optional(),
-  /**
-   * Why it stayed, as a build before 2026-12-10 refused a return a harness here was older than the one that wrote its
-   * sessions there: still read from a plan it left, so the plan parses, and said by nothing. No return stays for a
-   * version now: such a session goes on here from Mako's transcript.
-   */
+  /** Why it stayed, as an earlier build refused a return a harness here was older than the one that wrote its sessions there. */
   outdated: OutdatedRestoreSchema.optional(),
   /** Why it stayed, when its project wasn't on this Mac: where its worktree is, and the project it was made from. */
   missing: ReturnProjectMissingSchema.optional(),
@@ -280,6 +276,28 @@ export class CloudReturns {
   returning(cloudThread: string): Promise<void> | undefined {
     const running = this.#returning.get(cloudThread)
     return running ? Promise.all(running).then(() => undefined) : undefined
+  }
+
+  /**
+   * The harnesses the Thread of `conversationId` runs in the cloud, each Session's, those begun there included: what
+   * bringing it back weighs against this Mac's (`HarnessCheck`). Undefined when it doesn't run in the cloud.
+   */
+  async harnessesAway(conversationId: string): Promise<string[] | undefined> {
+    const threads = this.#options.threads()
+    const placed = threads?.journalPlacement(conversationId)
+    if (!threads || !placed) return undefined
+    const owners = new Set<string>()
+    for (const { session } of threads.threadSessions(placed.thread)) {
+      const execution = threads.execution(session)
+      if (execution?.state !== "elsewhere" || execution.owner.kind !== "cloud") return undefined
+      owners.add(execution.owner.runtime)
+    }
+    const [runtime] = owners
+    if (owners.size !== 1 || !runtime) return undefined
+    const forward = await this.#forward(placed.thread, RuntimeIdSchema.parse(runtime)).catch(() => undefined)
+    if (!forward) return undefined
+    const begunThere = this.#options.cloud.threadConversations(forward.cloudThread)
+    return [...new Set([...forward.sessions.map((session) => session.harness), ...begunThere.map((begun) => begun.harness)])]
   }
 
   /**
@@ -1352,10 +1370,10 @@ export function landedNote(landed: ReturnLanded, waiting: string): string | unde
   return lines.length ? lines.join(" ") : undefined
 }
 
-/** How a return that stayed answers, from its plan: why, and what lets it come (the project's folder). */
+/** How a return that stayed answers, from its plan: why, and what lets it come (an update, the project's folder). */
 function stayedOutcome(plan: ReturnPlan): Extract<ThreadReturnOutcome, { kind: "stayed" }> {
-  const { missing } = plan
-  return { kind: "stayed", reason: plan.reason ?? "It stayed in the cloud.", ...missing && { missing } }
+  const { outdated, missing } = plan
+  return { kind: "stayed", reason: plan.reason ?? "It stayed in the cloud.", ...outdated && { outdated }, ...missing && { missing } }
 }
 
 /** A cloud call whose answer this Mac didn't get: what's unsettled waits on the cloud, not on anything here. */
