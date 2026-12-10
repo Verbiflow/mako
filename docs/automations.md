@@ -53,6 +53,19 @@ brief. A cloud machine's report of a decision is never one: the Mac decides. The
 a bad one passed over and the file copied aside first.
 `npm run test:automations` holds all of it.
 
+A definition reads as a filled-in form wherever it's shown, never as code (`AutomationFormView`,
+`src/components/automations/automation-form-view.tsx`, from `automationForm` in `src/lib/automation-form.ts`): a
+proposal's card in Automations and the Inbox, the review before turning on, Run now or a save, and an automation's page.
+The prompt is prose, with Done when, Boundaries and Output as headings over real lists; each trigger is a sentence, a
+schedule in the person's own time ("Every day at 2:30 AM your time", the zone as written beside it, and nothing about
+zones when it's theirs); the settings are labelled values under Runs with, Thread, Limits and Result; the gate's
+command waits under Details, the only monospace. A change (an update, or a file that changed since it was approved) is
+the same form with only what changed marked in place: a quiet bar and tint on the field, paragraph, list item or trigger,
+what it was struck under it, and every section that didn't change folded to a line. The person, on 2026-12-09, of the
+line diff with `+` gutters and chip-boxed values it replaced: "It almost reads like code." The editor uses the same
+section titles and labels (`FORM_SECTIONS`, `FORM_LABELS`), so reading and editing look like one form.
+`npm run test:automation-form` holds the words and the marks, `npm run test:automations-ui` the form on each surface.
+
 ## Where a run happens
 
 Every place is equal: this Mac, another Mac, a Linux machine and the cloud. A definition names a **preferred place**
@@ -90,7 +103,7 @@ is passed over, never the page. Each run keeps where the account put it and why 
 and, where the order allows the cloud, Run in the cloud now (`mako:automations-run-waiting`): claimed from the account
 like an offer, then run on this device or started in the cloud.
 
-On the automation's page, under its triggers, one line says it: "Runs on Studio · else another device · else the cloud
+On the automation's page, at the end of When it runs, one line says it: "Runs on Studio · else another device · else the cloud
 · else waits up to 12 h", and where the next run would go now, "Next: Mon 9:00 on Studio" (`automation-placement-words.ts`).
 The line is a control: its popover, anchored to it with no dim, picks the place from the person's devices (live, online
 first) and the cloud, and switches each step; the editor's Runs on is the same picker. Each run row says where it ran

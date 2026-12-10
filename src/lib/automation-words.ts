@@ -467,29 +467,6 @@ export function overlapWords(overlap: AutomationLimits["overlap"]): string {
   return overlap === "queue" ? "Queue behind the run that's going" : "Skip while a run is going"
 }
 
-/** Start settings as label and value pairs, in the order the editor shows them. */
-export function startFacts(start: AutomationStart, harnessLabel: (id: string) => string): Array<[string, string]> {
-  const facts: Array<[string, string]> = [
-    ["Harness", start.harness ? harnessLabel(start.harness) : "Your first harness with room"],
-    ["Model", start.model ?? "Its default"],
-  ]
-  if (start.reasoning) facts.push(["Reasoning", start.reasoning])
-  if (start.rule) facts.push(["Rule", `Rule ${start.rule}`])
-  facts.push(["Access", accessWords(start.access)], ["Runs on", placeWords(start.place)])
-  if (start.place !== "cloud") facts.push([AWAY_FACT, awayWords(start)])
-  facts.push(["Worktree", start.workspace ? [start.workspace.branch ? `branch ${start.workspace.branch}` : "a new branch", start.workspace.base ? `from ${start.workspace.base}` : undefined].filter(Boolean).join(" ") : "The project folder"])
-  return facts
-}
-
-export function limitFacts(limits: AutomationLimits): Array<[string, string]> {
-  return [
-    ["Overlap", overlapWords(limits.overlap)],
-    ["Runs a day", limits.maxRunsPerDay ? `At most ${limits.maxRunsPerDay}` : "No cap"],
-    ["Timeout", `${limits.timeoutMin} min`],
-    ["Token budget", limits.tokenBudget ? `${compactNumber(limits.tokenBudget)} tokens` : "None"],
-  ]
-}
-
 export function compactNumber(value: number): string {
   if (value >= 1_000_000) return `${trimZero(value / 1_000_000)}M`
   if (value >= 1_000) return `${trimZero(value / 1_000)}K`
@@ -573,12 +550,10 @@ export function runWhenWords(run: AutomationRun): string | undefined {
   return run.runWhen.verdict === "run" ? `Checked “only if”: ${run.runWhen.reason}` : `Skipped by “only if”: ${run.runWhen.reason}`
 }
 
-/** The fact that says a start's away order (`startFacts`), which the page's Runs on line says instead. */
-export const AWAY_FACT = "If it's away"
 const AWAY_STEP_WORDS = { devices: "another device", cloud: "the cloud", wait: "wait for it" } as const
 
-/** A start's away order as a fact: "Another device, then the cloud, then wait for it"; "Skip it" for none. */
-export function awayWords(start: Pick<AutomationStart, "whenAway">): string {
+/** What a start does when its place is off, as the read form says it (`automation-form.ts`): "Another device, then the cloud, then wait for it"; "Skip it" for none. */
+export function whenAwayWords(start: Pick<AutomationStart, "whenAway">): string {
   const order = awayOrderOf(start)
   if (!order.length) return "Skip it"
   const words = order.map((step) => AWAY_STEP_WORDS[step]).join(", then ")

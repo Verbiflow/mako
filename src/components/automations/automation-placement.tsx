@@ -110,7 +110,7 @@ export function RunsOnLine({ view }: { view: AutomationView }) {
   const devices = signedIn ? choices.filter((choice) => choice.kind !== "cloud").map((choice) => ({ name: choice.name, online: choice.online, self: choice.self })) : undefined
   const away = awayOrderOf(definition.start)
   return (
-    <div data-runs-on className="flex flex-col gap-0.5">
+    <div data-runs-on className="mt-1 flex flex-col gap-0.5 px-2">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
