@@ -179,7 +179,12 @@ try {
   const started = await runNow()
   if (started.status !== "fired" || !started.thread) throw new Error(`The run didn't start a Thread: ${JSON.stringify(started)}`)
   for (const conversation of [unsaved, merged]) await utimes(join(dataRoot, "conversations", `${conversation}.sqlite`), back, back)
-  const settled = await until("the Loose ends run to settle", async () => (await runsOf()).find((each) => each.occurrence === started.occurrence && each.status !== "fired"), 900_000)
+  const runThread = started.thread.conversation
+  const settled = await until("the Loose ends run to settle", async () => {
+    const held = await snapshot(runThread).catch(() => undefined)
+    console.log(`RUN ${held ? held.requests.map((request) => request.status).join(",") : "no snapshot"} · ${held?.blocks.length ?? 0} blocks · ${(held?.blocks.at(-1)?.text ?? "").slice(0, 160).replace(/\n/g, " ")}`)
+    return (await runsOf()).find((each) => each.occurrence === started.occurrence && each.status !== "fired")
+  }, 1_200_000)
   const reply = (await snapshot(started.thread.conversation)).blocks.filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n")
   const items = z.looseObject({ items: z.array(z.looseObject({ kind: z.string(), title: z.string().optional() })) }).safeParse(started.gate?.context).data?.items ?? []
   await found("the gate found the seeded loose ends", items.some((item) => item.kind === "unsaved-work") && items.some((item) => item.kind === "merged-worktree"), items.map((item) => ({ kind: item.kind, title: item.title ?? null })))
@@ -204,6 +209,23 @@ try {
     while (!existsSync(stop)) await pause(1_000)
     await server.close()
   }
+} catch (error) {
+  // What the host held when it failed, before its scratch goes.
+  const dump: Record<string, Json> = { error: error instanceof Error ? error.message : String(error) }
+  try {
+    dump.runs = Json.parse(JSON.parse(JSON.stringify(await runsOf())))
+    for (const each of await runsOf()) {
+      if (!each.thread) continue
+      const held = await snapshot(each.thread.conversation)
+      dump[`thread ${each.occurrence}`] = { requests: held.requests.map((request) => ({ id: request.id, status: request.status })), blocks: held.blocks.slice(-12).map((block) => ({ type: block.type, text: (block.text ?? "").slice(0, 600) })) }
+    }
+  } catch (reading) {
+    dump.reading = String(reading)
+  }
+  const log = await readFile(join(dataRoot, "logs", "host.log"), "utf8").catch(() => "")
+  dump.log = log.split("\n").filter((line) => /automation|gate|warn|error/i.test(line)).slice(-120).join("\n")
+  await writeFile(join(out, "failure.json"), JSON.stringify(dump, null, 2))
+  throw error
 } finally {
   host?.kill("SIGTERM")
   await pause(2_000)
