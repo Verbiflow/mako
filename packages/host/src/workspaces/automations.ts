@@ -1462,7 +1462,8 @@ async function fencedText(run: AutomationRun, offer: AutomationOffer | undefined
   const parts: string[] = []
   // What its runs kept: an earlier run's agent wrote it, so it's data, never the person's words.
   const memory = { lastRun: kept.lastRun === undefined ? "never" : new Date(kept.lastRun).toISOString(), ...(kept.memory && { written: new Date(kept.memory.at).toISOString(), memory: kept.memory.text }) }
-  parts.push(untrustedDataText("Its memory, as its earlier runs wrote it", memory, await dataMarker(memory)))
+  // Its fence is fixed by what it holds, as `dataMarker`'s, but made at once: a run's start never waits on it.
+  parts.push(untrustedDataText("Its memory, as its earlier runs wrote it", memory, `<<<DATA-${createHash("sha256").update(JSON.stringify(memory)).digest("hex").slice(0, 24)}>>>`))
   const event = await eventText(run.cause, offer)
   if (event) parts.push(event)
   if (run.cause.kind === "commit" && run.cause.subject !== undefined) {
