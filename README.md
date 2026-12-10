@@ -86,7 +86,7 @@ Share a Thread as a live, read-only link: anyone with the link, or only the peop
 the agent works, on a phone or in any browser, with keys and home-folder paths hidden. Stop sharing and anyone
 watching is cut off at once.
 
-<p align="center"><img src="docs/images/share.png" width="680" alt="The Share panel with a link for two people, beside the shared Thread on a phone" /></p>
+<p align="center"><img src="docs/images/share.png" width="720" alt="The Share panel with a link for two people, beside the shared Thread on a phone" /></p>
 
 ## API and MCP
 

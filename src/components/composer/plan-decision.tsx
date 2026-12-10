@@ -42,7 +42,7 @@ export function PlanDecisionBar({ decision }: { decision: PlanDecision }) {
       role="region"
       aria-label="Plan waiting for a decision"
       data-plan-decision={approval ? "approval" : "build"}
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-raised/40 px-4 py-2"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 raised-panel mb-2 px-4 py-2"
     >
       <div className="flex min-w-0 flex-1 basis-72 items-center gap-1.5 text-ui">
         <IconAction label="Open the plan in a tab" size="xs" onClick={() => openPlanTab(source, plan)}>

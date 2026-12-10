@@ -181,7 +181,7 @@ function NoticeStack({ entries }: { entries: readonly Entry[] }) {
       aria-label="Notices"
       data-composer-notices={entries.length}
       data-expanded={expanded || undefined}
-      className="relative shrink-0 px-3 pt-2"
+      className="relative shrink-0 px-3 pb-2"
       onPointerEnter={() => {
         clearTimeout(fold.current)
         setOpen(true)
@@ -221,7 +221,7 @@ function NoticeStack({ entries }: { entries: readonly Entry[] }) {
           className={cn("absolute inset-x-6 top-[3px] h-3 transition-colors duration-150", LIPS[next.notice.tone])}
         />
       ) : null}
-      <div className={cn("relative bg-raised", ARRIVE)}>
+      <div className={cn("raised-panel relative", ARRIVE)}>
         {row(front, "front")}
       </div>
     </div>
