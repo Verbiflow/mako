@@ -671,14 +671,6 @@ export type AdmittedLiveDriver = Omit<ProviderLiveDriver, "start"> & {
    * meanwhile, and its own admission, still made as it is sent, finds them held or under way. Never throws.
    */
   admitAhead?(id: string): void
-  /**
-   * A close of the binding's process failed, so it may still be alive and write its session: settles once a later close
-   * confirms it gone, which admission tries by itself (on its exit and on a backoff), for a start of the binding, which
-   * waits for it, and whenever this is asked, since something waits on the answer. Undefined when nothing of the binding
-   * lingers. The binding's owner takes no input meanwhile, so a conversation lets go of such a process rather than send
-   * to it.
-   */
-  lingering?(id: string): Promise<void> | undefined
 }
 
 export interface ProviderSteerInput {

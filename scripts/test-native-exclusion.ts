@@ -76,15 +76,9 @@ assert.equal(dispatched, 1)
 cleanupFailure = true
 await assert.rejects(async () => guarded.close("owner-a"), /cleanup failed/)
 assert.equal(releases, 0, "uncertain cleanup must retain the native exclusion lease")
-// A start of the binding waits for that cleanup rather than starting beside it, and a Close turns it away.
-const waiting = assert.rejects(guarded.start("/fixture", options), /closed before its earlier process finished closing/)
-// Asked again for the start, which waits: that cleanup fails too, and the lease stays.
-for (let waited = 0; closes < 2 && waited < 200; waited += 1) await new Promise((resolve) => setTimeout(resolve, 5))
-assert.equal(closes, 2, "the start closed it again")
-assert.equal(releases, 0, "its cleanup tried again and still failed: the lease stays")
+await assert.rejects(guarded.start("/fixture", options), /execution owner/)
 cleanupFailure = false
 await Promise.all([guarded.close("owner-a"), guarded.close("owner-a")])
-await waiting
 assert.equal(releases, 1, "concurrent close shares one cleanup and release")
 
 const acquiring = Promise.withResolvers<void>()

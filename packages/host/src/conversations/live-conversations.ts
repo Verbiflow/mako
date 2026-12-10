@@ -374,7 +374,7 @@ export class LiveConversations {
       nativeRewound: (resident, run) => this.sources.nativeRewound(resident, run),
       canHibernate: (resident, preparing, recoverAccount) => this.hibernation.canHibernate(resident, preparing, recoverAccount),
       hibernate: (resident, reason) => this.hibernation.hibernate(resident, reason),
-      goOn: (resident) => this.release(resident),
+      closeAgain: (resident, wake) => this.hibernation.closeAgain(resident, wake),
       scheduleHibernation: (resident, enforceWarmLimit) => this.hibernation.scheduleHibernation(resident, enforceWarmLimit),
       clearHibernationTimer: (resident, clearSince) => this.hibernation.clearHibernationTimer(resident, clearSince),
       reopen: (resident) => this.hibernation.reopen(resident),
@@ -1332,16 +1332,9 @@ export class LiveConversations {
    * message, since nothing would ever send it.
    */
   private reopenClosed(resident: Resident): void {
+    if (resident.closing || resident.driver) throw new Error("This conversation is still closing. Send again in a moment.")
     const binding = activeBinding(resident)
     if (!binding?.nativeId) throw new Error("This conversation was closed before it started a session. Start a new conversation to carry on.")
-    // A Close still under way finishes first, and the message waits for it: refused, the person had to send it again.
-    const closing = resident.closing && launched(binding) ? resident.closeOperation : undefined
-    if (closing) {
-      const after = () => { if (resident.snapshot.requests.some((request) => request.status === "queued")) this.release(resident) }
-      void closing.then(after, after)
-      return
-    }
-    if (resident.closing || resident.driver) throw new Error("This conversation is still closing. Send again in a moment.")
     // A session whose records were never located opens through a transfer instead, which finds them or hands a new
     // session of its harness the conversation (`LiveTransfers.perform`): a wake could only fail.
     const replacing = this.compactions.reopen(resident)

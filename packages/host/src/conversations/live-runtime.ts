@@ -156,6 +156,12 @@ export interface Resident {
   /** Intentional transport teardown; prompts accepted during it wake afterwards. */
   hibernating?: Promise<void>
   /**
+   * Its provider's close failed (a process not yet seen to exit), so its owner takes no input and nothing starts in its
+   * place while that process may still write the session. The close goes again when the process exits, when a message
+   * comes, and on a backoff (`LiveHibernation.closeAgain`); `timer` is the backoff's.
+   */
+  closeFailed?: { attempts: number; timer?: ReturnType<typeof setTimeout> }
+  /**
    * The Thread's values its provider last started with, and what they were read for. A wake starts with them again,
    * unread, only while `until` hasn't passed: the end of the idle window the provider was hibernated inside (the warm
    * pool's limit or memory pressure closed it), when the process the wake replaces would still be running on them.
@@ -688,11 +694,8 @@ export interface LiveAccess {
   nativeRewound(resident: Resident, run: string): void
   canHibernate(resident: Resident, preparing?: boolean, recoverAccount?: boolean): boolean
   hibernate(resident: Resident, reason: string): Promise<void>
-  /**
-   * What waits goes on, as a message asked for again would: a sleeping conversation wakes, one whose first start
-   * failed starts again, else the queue drains (`LiveConversations.release`).
-   */
-  goOn(resident: Resident): void
+  /** Closes again a provider whose close failed, then wakes it for what waits (`LiveHibernation.closeAgain`). */
+  closeAgain(resident: Resident, wake?: boolean): void
   scheduleHibernation(resident: Resident, enforceWarmLimit?: boolean): void
   clearHibernationTimer(resident: Resident, clearSince?: boolean): void
   /** Reconnect an idle conversation whose native session can resume, as a follow-up would. */
@@ -805,31 +808,6 @@ export function residentOf(snapshot: LiveSnapshot, journal: LiveJournal, state: 
 }
 
 /** Withdraw what a binding's agent could call in Mako; a failure is logged and never blocks the close. */
-/**
- * Lets go of the conversation's processes whose close failed (`AdmittedLiveDriver.lingering`), and answers the bindings
- * it let go. Execution admission keeps closing such a process until it's gone and takes no input for it meanwhile, so a
- * conversation that held on to one would refuse every message it was sent (2026-12-10, until the host restarted).
- * Without it the conversation rests on its native session: the next message wakes it, and that start waits until the
- * process is gone, so two never write one session. A driver that reports nothing lingering keeps what it has.
- */
-export function letGoLingering(resident: Resident): string[] {
-  const active = conversationControl(resident).activeBindingId
-  const lingering = (driver: AdmittedLiveDriver, bindingId: string) => Boolean(driver.lingering?.(bindingId))
-  const gone = [...resident.connections].filter(([bindingId, connection]) => lingering(connection.driver, bindingId)).map(([bindingId]) => bindingId)
-  const opening = resident.driver && !resident.connections.has(active) && lingering(resident.driver, active)
-  if (opening) gone.push(active)
-  for (const bindingId of gone) {
-    resident.connections.delete(bindingId)
-    // What the process still says is no longer the conversation's; a start of the binding listens afresh.
-    resident.bindingGenerations.set(bindingId, (resident.bindingGenerations.get(bindingId) ?? 0) + 1)
-  }
-  if (!gone.includes(active)) return gone
-  resident.driver = null
-  resident.opening = false
-  resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, connection: "disconnected" } }
-  return gone
-}
-
 export async function revokeTools(dependencies: Pick<Dependencies, "revokeTools" | "suspendTools">, bindingId: string, conversationId: string, suspend = false): Promise<void> {
   try {
     await (suspend && dependencies.suspendTools ? dependencies.suspendTools(bindingId, conversationId) : dependencies.revokeTools?.(bindingId, conversationId))

@@ -1,5 +1,6 @@
 import { classifyStartFailure, failureEvidenceOf, HostFailureError } from "../contracts/provider-failure.js"
 import { errorMessage } from "../base/error-message.js"
+import type { FailureBoundary } from "../contracts/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { resumable, type ProviderBinding } from "../contracts/conversation-control.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
@@ -10,7 +11,7 @@ import { disconnectNativeAgents, isActiveNativeAgent, isBusyProviderWork } from 
 import type { ConversationMemory, ProviderResidencyEntry, ProviderResidencySnapshot } from "../contracts/provider-residency.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { signInPause } from "../contracts/sign-in-hold.js"
-import { resumes, restorableTotals, verifyRecoveredSession } from "../harnesses/index.js"
+import { outlivedProcess, resumes, restorableTotals, verifyRecoveredSession } from "../harnesses/index.js"
 import { knownApprovalOccurrences } from "./live-approvals.js"
 import { nativeStart } from "./live-launches.js"
 import { releaseHold } from "./live-ledger.js"
@@ -22,6 +23,11 @@ import { WARM_FLOOR } from "./warm-limit.js"
 import { liveStep, stagedCall, stagedWait } from "../base/live-steps.js"
 
 export const PROVIDER_IDLE_MS = 10 * 60_000
+/** The first wait before a failed close goes again by itself, doubling up to `CLOSE_AGAIN_MAX_MS`. */
+const CLOSE_AGAIN_MS = 15_000
+const CLOSE_AGAIN_MAX_MS = 5 * 60_000
+/** The reason a failed close goes again under: input that never reached the provider waits through it, as for an account change. */
+const CLOSE_AGAIN = "close-again"
 /** The idle providers kept warm where the host gives no number of its own (`Dependencies.warmLimit`): the rule's floor. */
 export const PROVIDER_WARM_LIMIT = WARM_FLOOR
 
@@ -141,6 +147,11 @@ export class LiveHibernation {
     const resident = this.access.load(id)
     if (!resident || resident.closing || resident.retireWhenIdle || resident.snapshot.session.status === "closed") return "unchanged"
     if (signInPause(resident.snapshot.requests)) return "unchanged"
+    // One whose close failed is closed again first, and woken once that succeeds.
+    if (resident.closeFailed && !resident.hibernating) {
+      this.closeAgain(resident, true)
+      return "waking"
+    }
     if (resident.hibernating || (!resident.driver && this.reopens(resident))) {
       if (!resident.waking) hostLog("residency", "prewarm waking", { conversation: id, harness: resident.snapshot.session.harness })
       void this.wake(resident, ahead)
@@ -356,7 +367,9 @@ export class LiveHibernation {
           conversation: resident.snapshot.session.id,
           harness: resident.snapshot.session.harness,
           error: errorMessage({ error }),
+          ...resident.closeFailed && { closeAttempts: resident.closeFailed.attempts },
         })
+        if (resident.closeFailed) this.closeAgainLater(resident, { error })
       })
       .finally(() => {
         if (resident.hibernating === operation) {
@@ -375,7 +388,7 @@ export class LiveHibernation {
   ): Promise<void> {
     // Input that never reached the provider waits through these, for the provider that starts next (on the new account,
     // folder or values).
-    const recoverAccount = reason === "account-change" || reason === "folder-removed" || reason === "environment"
+    const recoverAccount = reason === "account-change" || reason === "folder-removed" || reason === "environment" || reason === CLOSE_AGAIN
     if (!this.canHibernate(resident, false, recoverAccount)) return
     const binding = activeBinding(resident)
     if (!binding?.nativeId || !binding.path) return
@@ -394,26 +407,21 @@ export class LiveHibernation {
     )
       return
     const retiringGeneration = ++resident.generation
-    const connections = [...resident.connections]
-    const connectionIds = connections.map(([bindingId]) => bindingId)
-    const closes = await Promise.allSettled(connections.map(([bindingId, connection]) => Promise.resolve().then(() => connection.driver.close(bindingId))))
-    // A process whose close failed hibernates as a closed one does: its admission closes it again until it's gone, and
-    // the wake that follows waits for that (`AdmittedLiveDriver.lingering`). Only one nothing closes again keeps the provider as it was.
-    const kept = closes.find((result, index) => {
-      const [bindingId, connection] = connections[index]!
-      return result.status === "rejected" && !connection.driver.lingering?.(bindingId)
-    })
-    if (kept?.status === "rejected") {
+    const connectionIds = [...resident.connections.keys()]
+    try {
+      await Promise.all(
+        [...resident.connections].map(([bindingId, connection]) =>
+          connection.driver.close(bindingId)
+        )
+      )
+    } catch (error) {
       if (resident.generation === retiringGeneration)
         resident.generation = generation
-      throw kept.reason
+      // Its owner now refuses input until a close succeeds: that close is tried again (`closeAgainLater`), never left.
+      resident.closeFailed ??= { attempts: 0 }
+      throw error
     }
-    if (closes.some((result) => result.status === "rejected"))
-      hostWarn("residency", "a provider whose close failed hibernates; Mako closes its process again by itself", {
-        conversation: resident.snapshot.session.id,
-        harness: resident.snapshot.session.harness,
-        reason,
-      })
+    this.forgetCloseFailure(resident)
     if (resident.generation !== retiringGeneration) return
     await Promise.all(
       connectionIds.map((bindingId) =>
@@ -445,6 +453,55 @@ export class LiveHibernation {
       harness: resident.snapshot.session.harness,
       nativeId: binding.nativeId,
       reason,
+    })
+  }
+
+  /**
+   * A provider whose close failed is closed again: when Node sees its process exit, and on a doubling backoff besides,
+   * so it never waits for a restart of the host. Until a close succeeds its owner takes no input, and nothing starts in
+   * its place while the process may still write its session (2026-12-09: a close judged a process still running while
+   * the loop was held, and its Thread refused every message until the host restarted).
+   */
+  private closeAgainLater(resident: Resident, failure?: FailureBoundary): void {
+    const failed = resident.closeFailed
+    if (!failed) return
+    failed.attempts += 1
+    clearTimeout(failed.timer)
+    failed.timer = setTimeout(() => this.closeAgain(resident), Math.min(CLOSE_AGAIN_MS * 2 ** (failed.attempts - 1), CLOSE_AGAIN_MAX_MS))
+    failed.timer.unref?.()
+    // After the failed hibernation has settled, which an exit already seen would otherwise race.
+    void (failure && outlivedProcess(failure))?.exited.then(() => setImmediate(() => this.closeAgain(resident)))
+  }
+
+  private forgetCloseFailure(resident: Resident): void {
+    if (!resident.closeFailed) return
+    clearTimeout(resident.closeFailed.timer)
+    resident.closeFailed = undefined
+  }
+
+  /**
+   * Closes again the provider whose close failed (`Resident.closeFailed`), as a hibernation that lets what never reached
+   * it wait for the next start; once it's closed, wakes it for what is queued, or when `wake` asks (the person is
+   * writing). Asked by its process's exit, its backoff, a message on its way (`LiveDispatch.drain`) and `prewarm`.
+   */
+  closeAgain(resident: Resident, wake = false): void {
+    const failed = resident.closeFailed
+    if (!failed || resident.hibernating) return
+    if (!resident.driver || resident.closing || resident.snapshot.session.status === "closed") return this.forgetCloseFailure(resident)
+    clearTimeout(failed.timer)
+    failed.timer = undefined
+    hostLog("residency", "closing again a provider whose close failed", { conversation: resident.snapshot.session.id, harness: resident.snapshot.session.harness, attempt: failed.attempts + 1 })
+    void this.hibernate(resident, CLOSE_AGAIN).then(() => {
+      if (resident.closeFailed) {
+        // Nothing tried it (what it's doing now holds the hibernation back): the backoff tries again.
+        if (resident.closeFailed === failed && !failed.timer) this.closeAgainLater(resident)
+        return
+      }
+      if (resident.closing || resident.snapshot.session.status === "closed") return
+      if (!resident.driver && resident.snapshot.session.connection === "hibernated" &&
+        (wake || resident.snapshot.requests.some((request) => request.status === "queued")))
+        void this.wake(resident)
+      else this.access.drain(resident)
     })
   }
 
@@ -484,13 +541,7 @@ export class LiveHibernation {
   }
 
   wake(resident: Resident, ahead = false): Promise<void> {
-    if (resident.waking) {
-      // A wake whose start waits for its binding's earlier process to close (`AdmittedLiveDriver.lingering`): asked
-      // again now (the person typing, a message on its way), that process is closed again at once.
-      const binding = activeBinding(resident)
-      if (binding) void this.access.dependencies.driver(binding.provider)?.lingering?.(binding.id)
-      return resident.waking
-    }
+    if (resident.waking) return resident.waking
     const hibernating = resident.hibernating
     const conversation = resident.snapshot.session.id
     liveStep(conversation, "wake", "begin")
@@ -778,11 +829,7 @@ export class LiveHibernation {
           binding.nativeId,
           resident.snapshot.session.id
         )
-      // A process whose close failed is let go as a closed one is, its hold kept: its admission closes it again until
-      // it's gone, and the next wake's start waits for that (`AdmittedLiveDriver.lingering`). Held on to, the conversation stayed
-      // opening for good: nothing drained, switched or woke it (2026-12-10).
-      const letGo = closed || Boolean(driver.lingering?.(binding.id))
-      if (!letGo) {
+      if (!closed) {
         resident.driver = driver
         resident.opening = true
         if (startedSession)
@@ -793,7 +840,7 @@ export class LiveHibernation {
       }
       if (resident.generation !== generation) return
       const message = errorMessage({ error })
-      if (letGo) {
+      if (closed) {
         resident.driver = null
         resident.connections.delete(binding.id)
         resident.opening = false
@@ -802,7 +849,7 @@ export class LiveHibernation {
       // Its harness said it has no such session (agy's "Session not found"): nothing reopens it, so the queue goes on in a
       // new session handed the whole conversation, through the session's own reconnect, which now reads it as lost.
       const first = resident.snapshot.requests.find((request) => request.status === "queued")
-      if (letGo && first && this.access.stopMark(resident.snapshot.session.id) === stop &&
+      if (closed && first && this.access.stopMark(resident.snapshot.session.id) === stop &&
         classifyStartFailure(message, true, failureEvidenceOf({ error })) === "session-lost" && markSessionLost(resident)) {
         resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, connection: "hibernated", status: "ready", error: undefined, failureEvidence: undefined } }
         this.access.flush(resident)
@@ -824,10 +871,10 @@ export class LiveHibernation {
         ...resident.snapshot,
         session: {
           ...resident.snapshot.session,
-          connection: letGo ? (waits ? "hibernated" : "disconnected") : "connected",
-          nativeId: letGo ? binding.nativeId : resident.snapshot.session.nativeId,
-          nativePath: letGo ? binding.path : resident.snapshot.session.nativePath,
-          executionContext: letGo ? binding.executionContext : resident.snapshot.session.executionContext,
+          connection: closed ? (waits ? "hibernated" : "disconnected") : "connected",
+          nativeId: closed ? binding.nativeId : resident.snapshot.session.nativeId,
+          nativePath: closed ? binding.path : resident.snapshot.session.nativePath,
+          executionContext: closed ? binding.executionContext : resident.snapshot.session.executionContext,
           status: waits ? "ready" : "failed",
           error: waits ? undefined : message,
           failureEvidence: waits ? undefined : failureEvidenceOf({ error }),

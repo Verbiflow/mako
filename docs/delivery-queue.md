@@ -234,10 +234,6 @@ the renderer never guesses a quota from unmarked or legacy error prose.
 | Move: close fails | `failed`, `removed` | every row back where it was, no pending context |
 | Move: restart or crash before commit | `failed`, `removed` | every row where it was |
 
-"Close fails" here is a source whose close failed and that nothing closes again. A source whose execution admission
-keeps closing it (`AdmittedLiveDriver.lingering`, every registered harness) doesn't take a switch back: the switch
-completes as if the close had succeeded, and a later start of the source's binding waits for its process to be gone.
-
 ## Confirmed compaction failure
 
 A native failed compact receipt and its host-owned `compactionRecovery` episode

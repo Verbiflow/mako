@@ -202,22 +202,14 @@ try {
       await input("explicit input after cancellation")
       assert.equal(opens, 6)
 
-      // A close that fails as the account changes doesn't fail the message ("account changed"): the session lets go
-      // of that process, which its admission closes again, and the message waits for the reopen, which waits in turn
-      // for the process to be gone. Nothing opens beside it meanwhile.
       cleanupFails = true
       revision = "private-credential-five"
       const failedClose = randomUUID()
-      owner.submit(id, failedClose, "wait out a failed close")
-      await delay(50)
-      assert.equal(owner.snapshot(id)?.requests.find(request => request.id === failedClose)?.status, "queued", "the message waits, never failed")
+      owner.submit(id, failedClose, "retain a failed owner")
+      await until(() => owner.snapshot(id)?.requests.find(request => request.id === failedClose)?.status === "failed")
       assert.equal(opens, 6, "failed child cleanup cannot create a replacement")
       assert.equal(sends, 10)
       cleanupFails = false
-      // Another message is a reason to close it again at once: both go on the one reopen.
-      await input("sent while it waited")
-      assert.equal(owner.snapshot(id)?.requests.find(request => request.id === failedClose)?.status, "completed")
-      assert.equal(opens, 7, "the account change reopens once")
 
       // An agent signed in as someone else refuses input before sending. The
       // conversation stays usable and its process retires, so the next
@@ -241,5 +233,5 @@ try {
       expected = undefined
     } finally { cleanupFails = false; await owner.stop(); unregister() }
   }
-  console.log("Warm accounts: six/future registry descriptors, selection and same-name rotation, one reopen/dispatch, stable prompt identity, running/queued preservation, background work waiting then switching by itself, cancellation during retirement, accepted/uncertain no-replay, a failed close waited out rather than failing the message, and wrong-identity refusal (not sent, session kept, process retired) verified. Native transports simulated.")
+  console.log("Warm accounts: six/future registry descriptors, selection and same-name rotation, one reopen/dispatch, stable prompt identity, running/queued preservation, background work waiting then switching by itself, cancellation during retirement, accepted/uncertain no-replay, cleanup retention and wrong-identity refusal (not sent, session kept, process retired) verified. Native transports simulated.")
 } finally { mock.restoreAll(); syncBuiltinESMExports(); await rm(root, { recursive: true, force: true }) }

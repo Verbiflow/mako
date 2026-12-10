@@ -28,7 +28,7 @@ import { heardBy, standingLines } from "./control-cadence.js"
 import type { LiveActions } from "./live-actions.js"
 import type { LiveCheckpoints } from "./live-checkpoints.js"
 import { contextPrompt } from "./live-context.js"
-import { activeBinding, letGoLingering, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
+import { activeBinding, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
 import type { LiveTransfers } from "./live-transfers.js"
@@ -237,8 +237,8 @@ async function briefInTranscript(snapshot: LiveSnapshot, control: ConversationCo
 }
 
 type DispatchAccess = Pick<LiveAccess,
-  "dependencies" | "epoch" | "admission" | "control" | "flush" | "noteWork" | "storageFailed" | "moves" | "switchAccount" |
-  "canHibernate" | "hibernate" | "goOn" | "wake" | "accountSwitchWait" | "signInHold" | "homeFromRemovedWorktree" | "readBase">
+  "dependencies" | "epoch" | "admission" | "control" | "flush" | "storageFailed" | "moves" | "switchAccount" |
+  "canHibernate" | "hibernate" | "closeAgain" | "wake" | "accountSwitchWait" | "signInHold" | "homeFromRemovedWorktree" | "readBase">
 
 /** The parts that can hold a conversation's next prompt back, or carry it. */
 export interface DispatchParts {
@@ -397,22 +397,18 @@ export class LiveDispatch {
     if (!this.access.moves.executes(resident)) return
     // Nor while this Mac checks with its account after it was away: its Session may have continued in the cloud.
     if (this.access.moves.ownerCheck(resident, true) !== undefined) return this.holdForOwner(resident)
-    if (resident.waking) {
-      // A wake whose start waits for its binding's earlier process to close (`AdmittedLiveDriver.lingering`): a message
-      // waiting for it is a reason to close that process again at once.
-      const binding = activeBinding(resident)
-      if (binding && resident.snapshot.requests.some((request) => request.status === "queued"))
-        void dependencies.driver(binding.provider)?.lingering?.(binding.id)
-      return
-    }
     if (
       resident.rewinding ||
       resident.closing ||
-      resident.hibernating
+      resident.hibernating ||
+      resident.waking
     )
       return
     // Nor while a transfer is under way: once committed, its source may still be closing, and nothing goes on it.
     if (resident.transferring) return
+    // Nor to a provider whose close failed: its owner takes nothing until it's closed, and a message is a reason to close
+    // it again now, then wake it for the message (`LiveHibernation.closeAgain`).
+    if (resident.closeFailed) return this.access.closeAgain(resident)
     // A switch waits for what was queued before it, as a switch asked for behind another waits for that one's message.
     // A quiet one goes first: what's queued is for its destination.
     const transfer = transfers.pending(resident)
@@ -432,15 +428,6 @@ export class LiveDispatch {
       return
     const queued = nextQueued(resident.snapshot)
     if (!queued) return
-    // Never to a process whose close failed, which takes no input: the conversation lets go of it and goes on as a
-    // message to a sleeping one does, its start waiting until that process is gone (`letGoLingering`).
-    const lingering = letGoLingering(resident)
-    if (lingering.length) {
-      for (const bindingId of lingering) void revokeTools(dependencies, bindingId, resident.snapshot.session.id)
-      this.access.noteWork(resident)
-      this.access.flush(resident)
-      if (!resident.driver) return this.access.goOn(resident)
-    }
     // A switch's own message goes on its destination, once the switch has committed.
     if (queued.id === transfer?.input.id) return
     if (queued.digest && this.overBudget(resident, queued)) return
