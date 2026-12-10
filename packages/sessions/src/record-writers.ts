@@ -247,7 +247,7 @@ export type InstalledReading = z.infer<typeof InstalledReadingSchema>
  * - An install whose version can't be read blocks nothing.
  */
 export type RestoreGate =
-  | { kind: "same-or-newer"; wrote?: RecordWriter; installed: string; why: "writer" | "range" | "install predates the session" | "interchangeable" }
+  | { kind: "same-or-newer"; wrote?: RecordWriter; installed: string; why: "writer" | "range" | "install predates the session" | "interchangeable" | "only Mako's launches wrote it since" | "no newer install of the person's" }
   | { kind: "older"; wrote: RecordWriter; installed: string; line?: string; reader?: string }
   /** `installed` null: the program the records are of (`line`) isn't installed here. */
   | { kind: "unproven"; installed: string | null; line?: string; reader?: string; upTo?: string; evidence: "range" | "unknown" }
@@ -297,6 +297,76 @@ function interchange(reading: InstalledReading, newest: string, oldest = newest)
   if (!span) return false
   const within = (version: string) => compareVersions(version, span.from) >= 0 && compareVersions(version, span.through) <= 0
   return within(reading.version) && within(newest) && within(oldest)
+}
+
+/**
+ * Writes to a session's native records that none of Mako's launches made, as the session catalog finds them
+ * (`SessionCatalog.foreignWrites`): the session's newest native write came after Mako's last launch of it ended, or
+ * Mako never ran it. Each launch's stream ends with its process (`{ "ended": true }`), so a write after that is another
+ * program's: in practice the person's own CLI in a terminal, sharing the harness's home with Mako's copy.
+ */
+export const ForeignWritesSchema = z.lazy(() => z.object({
+  /** When Mako's last launch of the session ended (its stream's last write), or null when no launch of Mako's ran it. */
+  after: z.number().nullable(),
+  /** The session's newest native write, as its harness's store says. */
+  last: z.number(),
+  /** What the harness leaves beside its store about which builds wrote the session (logs, installs, release dates), read as the resume asks. */
+  evidence: WriterEvidenceSchema.optional(),
+}))
+export type ForeignWrites = z.infer<typeof ForeignWritesSchema>
+
+/** One of the person's own installs of a harness, beside Mako's copy: its version, and when its binary was put there where known. */
+export interface TheirInstall {
+  version: string
+  since?: number
+}
+
+/**
+ * Whether Mako's own build of a harness (`docs/pinned-harness-builds.md`) may resume a session in place, in its
+ * harness's own store, natively: the one rule for every harness. Mako's build is older than the person's CLI whenever
+ * the vendor shipped since Mako's release, and the two share the harness's home, so a session the person went on with
+ * in a terminal may be in a format Mako's build can't read. Resumed natively anyway, the older build could misread it
+ * or write it back in its own, older shape. Refused, the conversation goes on in a new native session handed Mako's
+ * transcript, and the session file is never touched.
+ *
+ * - A writer the records or Mako's launches name that's newer than `installed`, outside the harness's measured span
+ *   (`restoreGate`): refused.
+ * - No writes but Mako's launches since the last one ended (`foreign` null): resumed, since Mako's launches name their
+ *   build.
+ * - Writes Mako didn't make: the harness's evidence names who made them (a log naming the session and each process's
+ *   version, the only install there was) or bounds them (the newest release by the last write), and is weighed as
+ *   `restoreGate` weighs it. A named newer build is refused; named or bounded no newer, resumed.
+ * - Otherwise, only an install of the person's newer than `installed` (outside the span), in place before the last
+ *   write, could have written something Mako's build can't read: with none, resumed; with one, refused, as written by
+ *   something up to the newest such install. An updater replaces a build with a newer one, so the writes before an
+ *   install arrived were an older build's.
+ * - An install whose version can't be read blocks nothing.
+ */
+export function ownResumeGate(writers: SessionWriters | null | undefined, foreign: ForeignWrites | null | undefined, installed: string | InstalledReading | null | undefined, theirs: readonly TheirInstall[] = []): RestoreGate {
+  const known = restoreGate(writers, installed)
+  if (known.kind === "older" || known.kind === "unknown") return known
+  const reading = GivenInstallSchema.parse(installed ?? null)!
+  const wrote = newestWriter(writers) ?? undefined
+  const passed = (why: "only Mako's launches wrote it since" | "no newer install of the person's"): RestoreGate => ({ kind: "same-or-newer", ...wrote && { wrote }, installed: reading.version, why })
+  if (!foreign) return passed("only Mako's launches wrote it since")
+  const evidence = foreign.evidence
+  // Evidence of another program's records (`cursor-agent`'s) is that program's to weigh, where it's imported (`restoringResume`).
+  if (evidence && evidence.line === undefined && evidence.source !== "unknown") {
+    const named = restoreGate({ record: [], observed: [], evidence }, reading)
+    if (named.kind === "older") return named
+    if (named.kind === "same-or-newer" && named.why !== "install predates the session") return named
+  }
+  const newer = theirs
+    .filter((install) => statedVersion(install.version) !== null && compareVersions(install.version, reading.version) > 0 && !interchange(reading, install.version))
+    .filter((install) => install.since === undefined || install.since <= foreign.last)
+    .map((install) => install.version)
+    .sort(compareVersions)
+  const newest = newer.at(-1)
+  if (newest === undefined) return passed("no newer install of the person's")
+  // Both bound the writer: the newest release by the last write, and the newest install that could have run.
+  const range = evidence?.source === "range" && evidence.line === undefined ? evidence.upTo : undefined
+  const upTo = range !== undefined && compareVersions(range, newest) < 0 ? range : newest
+  return { kind: "unproven", installed: reading.version, upTo, evidence: range !== undefined ? "range" : "unknown" }
 }
 
 /** A span of versions a harness proved read each other's sessions (`HarnessVersions.interchangeable`). */

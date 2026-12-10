@@ -15,7 +15,7 @@ import { compareVersions, parseVersion } from "../contracts/runtime-version.js"
 import { runtimeVersions, type HarnessVersions } from "../contracts/harness-versions.js"
 import { errorMessage } from "../base/error-message.js"
 import type { RuntimeUpdateOffer } from "../contracts/restore-plan.js"
-import { joinSpans, type InstalledReading, type InterchangeableSpan } from "@mako/sessions/record-writers"
+import { joinSpans, type InstalledReading, type InterchangeableSpan, type TheirInstall } from "@mako/sessions/record-writers"
 import { JsonObjectSchema, JsonValueSchema, jsonStoreAccess, unknownFields, type JsonObject } from "@mako/sessions/store-format"
 import { environmentForExecutable, resolveExecutable } from "../base/executable.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -450,9 +450,20 @@ export class RuntimeUpdates {
     // Mako's own copy runs its sessions (or will, once its download lands): the only build they see, which Mako's next release moves.
     const copy = this.builds?.version(harness)
     const running = this.updates[runtime.key]?.binary
-    if (copy !== undefined && !runtime.versions?.bundled && (running === undefined || isPinnedBuild(running, this.options.env?.() ?? process.env)))
-      return { harness, version: copy, sole: true, offer: { kind: "owner", owner: "Mako" }, ...this.span(harness, runtime.versions) }
+    const env = this.options.env?.() ?? process.env
     const installed = sources.filter((source) => this.updates[source.key]?.installed && this.updates[source.key]?.binary)
+    // Every install the host read that isn't Mako's copy, with when its binary was put there while that reading holds.
+    // Another program whose stores the bundled build imports (`cursor-agent`) is numbered its own way and weighed as its
+    // own line where it's imported (`lines`), never as a newer build of this one.
+    const theirs = installed.flatMap((source): TheirInstall[] => {
+      const info = this.updates[source.key]!
+      if (!info.installed || !info.binary || isPinnedBuild(info.binary, env)) return []
+      if (runtime.versions?.bundled?.imports !== undefined && basename(info.binary) === runtime.versions.bundled.imports) return []
+      const signature = this.signatures.get(source.key)
+      return [{ version: info.installed, ...signature && signature.binary === info.binary && signature.installed === info.installed && { since: signature.mtimeMs } }]
+    })
+    if (copy !== undefined && !runtime.versions?.bundled && (running === undefined || isPinnedBuild(running, env)))
+      return { harness, version: copy, sole: true, offer: { kind: "owner", owner: "Mako" }, ...this.span(harness, runtime.versions), ...theirs.length && { theirs } }
     // When the binary a version was read off was put there (its mtime, as the reading's signature holds it while unchanged), and whether it's the only install.
     const reading = (key: string): InstalledReading | null => {
       const info = this.updates[key]
@@ -474,7 +485,7 @@ export class RuntimeUpdates {
         const day = new Date(bundled.released).toISOString().slice(0, 10).replaceAll("-", ".")
         lines[bundled.imports] = { version: day, reader: `Mako's ${bundled.package} ${bundled.version}, published ${day}` }
       }
-      return { harness, version: runtime.versions.tested, offer: { kind: "owner", owner: "Mako" }, ...Object.keys(lines).length && { lines }, ...this.span(harness, runtime.versions) }
+      return { harness, version: runtime.versions.tested, offer: { kind: "owner", owner: "Mako" }, ...Object.keys(lines).length && { lines }, ...this.span(harness, runtime.versions), ...theirs.length && { theirs } }
     }
     const info = this.updates[runtime.key]
     const own = reading(runtime.key)
@@ -1295,6 +1306,11 @@ export interface RestoreRuntime {
   lines?: Record<string, InstalledReading>
   /** Versions whose records this one reads alike (`HarnessVersions.interchangeable`). */
   interchangeable?: { from: string; through: string }
+  /**
+   * The person's own installs of the harness beside the build Mako runs, each with when its binary was put there:
+   * what could have written a session after Mako's last launch of it (`ownResumeGate`).
+   */
+  theirs?: TheirInstall[]
   offer: RuntimeUpdateOffer
 }
 

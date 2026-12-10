@@ -16,7 +16,7 @@ import type {
 } from "./format.js"
 import { ChildTranscriptsSchema, type ChildTranscripts } from "./children.js"
 import { KeptRestoreSchema, type KeptRestore } from "./kept-restore.js"
-import { InstalledReadingSchema, type InstalledReading } from "./record-writers.js"
+import { ForeignWritesSchema, InstalledReadingSchema, type ForeignWrites, type InstalledReading } from "./record-writers.js"
 
 export { LineAssembler } from "./line-assembler.js"
 
@@ -71,6 +71,8 @@ export type DaemonRequestFrame =
   | { id: number; op: "hold"; path: string }
   /** `installed`: the version of the harness here, which the restore gate compares with the records' writers (`restoreGate`). */
   | { id: number; op: "restore"; path: string; installed?: string | InstalledReading | null }
+  /** Writes to the session no launch of Mako's made, for the rule Mako's own build resumes it in place by (`SessionCatalog.foreignWrites`). */
+  | { id: number; op: "foreign"; path: string }
   /** `reloads`: the client takes a `reload` event, where a follow would otherwise read a large session whole in the daemon. */
   | { id: number; op: "follow"; path: string; fromByte: number; reloads?: true }
   | { id: number; op: "unfollow"; path?: string }
@@ -111,6 +113,7 @@ export type DaemonResponseFrame =
         | EntryOriginal
         | ChildTranscripts
         | KeptRestore
+        | ForeignWrites
         | SentRecords[]
         | ReceivedRecords[]
         | StagedRecords[]
@@ -190,6 +193,11 @@ interface RestorePending extends PendingBase {
   resolve: (restored: KeptRestore) => void
 }
 
+interface ForeignPending extends PendingBase {
+  kind: "foreign"
+  resolve: (foreign: ForeignWrites | null) => void
+}
+
 interface SendRecordsPending extends PendingBase {
   kind: "send-records"
   resolve: (sent: SentRecords[]) => void
@@ -240,6 +248,7 @@ export type PendingRequest =
   | ChildrenPending
   | HoldPending
   | RestorePending
+  | ForeignPending
   | SendRecordsPending
   | ReceiveRecordsPending
   | StageRecordsPending
@@ -259,6 +268,7 @@ export type ParsedDaemonResponse =
   | { kind: "children"; pending: ChildrenPending; result: ChildTranscripts | null }
   | { kind: "hold"; pending: HoldPending; result: boolean }
   | { kind: "restore"; pending: RestorePending; result: KeptRestore }
+  | { kind: "foreign"; pending: ForeignPending; result: ForeignWrites | null }
   | { kind: "send-records"; pending: SendRecordsPending; result: SentRecords[] }
   | { kind: "receive-records"; pending: ReceiveRecordsPending; result: ReceivedRecords[] }
   | { kind: "stage-records"; pending: StageRecordsPending; result: StagedRecords[] }
@@ -356,7 +366,7 @@ const CopyPageRequest = z.lazy(() => z.object({ link: RecordsLinkSchema, harness
 
 /** Every op this build reads: one outside it is another build's (`refusedRequest`). */
 const DAEMON_OPS = {
-  ping: true, list: true, open: true, page: true, entry: true, original: true, children: true, hold: true, restore: true,
+  ping: true, list: true, open: true, page: true, entry: true, original: true, children: true, hold: true, restore: true, foreign: true,
   follow: true, unfollow: true, retire: true, records: true, copies: true, originals: true, "sync-scope": true,
   "sync-status": true, "verify-held": true, "cold-records": true, "send-records": true, "receive-records": true,
   "stage-records": true, "copy-page": true,
@@ -391,7 +401,7 @@ export function daemonWireSurface() {
     requests: Object.fromEntries(REQUEST_ARGUMENTS),
     answers: {
       ThreadRefSchema, EntrySchema, EntryOriginalSchema, ChildTranscriptsSchema, KeptRestoreSchema, SentRecordsList, ReceivedRecordsList,
-      StagedRecordsList, CopyPageSchema, CatalogSyncStatusSchema, HeldVerdictList, ColdOutcomeList, UnreadRecordList, InstalledReadingSchema,
+      StagedRecordsList, CopyPageSchema, CatalogSyncStatusSchema, HeldVerdictList, ColdOutcomeList, UnreadRecordList, InstalledReadingSchema, ForeignWritesSchema,
     },
     events: { LinkFormSchema },
     limits: { SYNC_SCOPE_MOST, HELD_QUERY_MOST },
@@ -436,7 +446,8 @@ export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
       return path && entry ? { id, op, path, entry } : null
     }
     case "children":
-    case "hold": {
+    case "hold":
+    case "foreign": {
       const path = readString(record, "path")
       return path ? { id, op, path } : null
     }
@@ -563,6 +574,10 @@ export function parseDaemonResponse(
     case "restore": {
       const result = KeptRestoreSchema.safeParse(record.result)
       return result.success ? { kind: "restore", pending, result: result.data } : null
+    }
+    case "foreign": {
+      const result = ForeignWritesSchema.nullable().safeParse(record.result)
+      return result.success ? { kind: "foreign", pending, result: result.data } : null
     }
     case "send-records": {
       const result = SentRecordsList.safeParse(record.result)
