@@ -1,6 +1,7 @@
 import { useEffect } from "react"
 import { bindFeedback } from "@/state/feedback"
 import { bindNotifications } from "@/state/notifications-desk"
+import { bindThreadWatched } from "@/state/thread-watched"
 import { bindWindowCover } from "@/state/window-cover"
 import { AppShell } from "@/components/shell/app-shell"
 import { showNotificationToast } from "@/components/notifications/notification-toast"
@@ -22,6 +23,7 @@ export function App() {
   useEffect(bindFeedback, [])
   useEffect(bindDeskNotifications, [])
   useEffect(bindWindowCover, [])
+  useEffect(bindThreadWatched, [])
   return (
     <>
       <AppShell />

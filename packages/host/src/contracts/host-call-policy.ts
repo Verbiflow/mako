@@ -109,6 +109,8 @@ const reads = [
   /** Connection-local too: whether the window shows, said again whenever it changes and on every new stream. */
   "mako:window-shown",
   "mako:conversation-app-demand",
+  /** A window's word that it shows a conversation: said again each minute, and a repeat holds the same look. */
+  "mako:thread-watched",
   "mako:conversation-app",
   /** Reads the app's processes and files; what it records of them only moves its own read point forward. */
   "mako:thread-app-probe",
