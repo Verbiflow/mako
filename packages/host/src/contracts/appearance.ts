@@ -6,10 +6,9 @@ import { z } from "zod"
  * wears it is the `appearance` preference, and the person's saved palettes are `appearance.saved`
  * (`contracts/preferences.ts`), so the choice follows them to every window and device.
  *
- * Mako's own palette is no override at all: chosen, the page carries none of its tokens, so its colours and its start
- * are exactly `index.css`'s. Another is one stylesheet (`themeCss`) that sets these tokens on the root, written in one
+ * Mako's own palette is no override at all: chosen, the page carries no theme stylesheet, so its look and its start
+ * are exactly what they were. Another is one stylesheet (`themeCss`) that sets these tokens on the root, written in one
  * go; every other token in `index.css` that is a tint of these (`--fill-hover`, `--sea-soft`, `--on-sea`…) follows.
- * The same stylesheet clears the chrome for glass (`SIDEBARS`), one rule.
  *
  * Colours are `#rrggbb` (or `#rgb`) or `oklch(L C H)`, nothing else, so a theme an agent writes can't carry any other
  * CSS into the page. Each is checked for contrast as WCAG AA reads it (`themeProblems`).
@@ -109,41 +108,37 @@ export function appearanceBackground(appearance: { background?: string } | null 
 }
 
 /**
- * How the window's chrome (the title bar, the rail and the right sidebar) sits on the look, the one choice there is:
- * `glass`, the default, where the background shows through the chrome, frosted (`WindowBackdrop`), and `solid`, the
- * chrome one flat colour, the shell, as it was before glass. Glass is worn solid where it can't hold (`sidebarWorn`):
- * the system's Reduce transparency, or a palette whose text wouldn't read on it at the background's brightest
- * (`glassHolds`).
- *
- * `tinted` was a third choice, the shell washed with a breath of the accent, which read as transparency and wasn't:
- * a value another device still writes reads as glass, which is what the person who chose it was after.
+ * How the window's chrome (the title bar and the rail, the shell plane) sits on the look: `solid`, today's; `tinted`,
+ * the shell taking a breath of the palette's accent; or `glass`: the background moves from behind an empty Thread to
+ * behind the whole window, the rail a frosted pane over it (a translucent shell with the background blurred through)
+ * and the workbench a nearly opaque one, so behind the transcript it stays calm. Glass is worn as tinted, and tinted as
+ * solid where it can't hold (`sidebarWorn`): the system's Reduce transparency, a palette whose text wouldn't read on it
+ * (`glassHolds`), or a window that can't blur.
  */
-export const SIDEBARS = ["glass", "solid"] as const
+export const SIDEBARS = ["solid", "tinted", "glass"] as const
 export type SidebarLook = (typeof SIDEBARS)[number]
-/** What a stored `sidebar` may say: the two looks, and the retired `tinted` an older build may still write. */
-const SidebarSchema = z.lazy(() => z.enum([...SIDEBARS, "tinted"]))
+const SidebarSchema = z.lazy(() => z.enum(SIDEBARS))
 
-/** The sidebar look `appearance` names: glass for none, for the retired `tinted`, or for one this build doesn't know. */
+/** The sidebar look `appearance` names: today's solid one for none, or one this build doesn't know. */
 export function appearanceSidebar(appearance: { sidebar?: string } | null | undefined): SidebarLook {
-  return appearance?.sidebar === "solid" ? "solid" : "glass"
+  return SIDEBARS.find((sidebar) => sidebar === appearance?.sidebar) ?? "solid"
 }
 
-/** The look a window wears of `sidebar`: glass only where it holds (`glassAllowed`), else solid. */
+/** The look a window wears of `sidebar`: glass only where it holds (`glassAllowed`), else tinted. */
 export function sidebarWorn(sidebar: SidebarLook, glassAllowed: boolean): SidebarLook {
-  return sidebar === "glass" && !glassAllowed ? "solid" : sidebar
+  return sidebar === "glass" && !glassAllowed ? "tinted" : sidebar
 }
 
 /**
- * The themes the person picks from in one go: a palette with the background that suits it, the chrome glass. Mako's
- * comes first and is the default, today's palette and engraving. The background and the chrome can each be changed
- * on their own after (Settings › Appearance › Customize).
+ * The looks the person picks from in one go: a palette with the background and the sidebar that suit it. Mako's is
+ * today's look and the default; each part can be changed on its own after (Settings › Appearance › Customize).
  */
 export const LOOKS = [
-  { name: MAKO_THEME_NAME, theme: MAKO_THEME_NAME, background: "engraving", sidebar: "glass" },
+  { name: MAKO_THEME_NAME, theme: MAKO_THEME_NAME, background: "engraving", sidebar: "solid" },
   { name: "Abyss", theme: "Abyss", background: "tide", sidebar: "glass" },
-  { name: "Kelp", theme: "Kelp", background: "swell", sidebar: "glass" },
-  { name: "Driftwood", theme: "Driftwood", background: "engraving", sidebar: "glass" },
-  { name: "Ink", theme: "Ink", background: "still", sidebar: "glass" },
+  { name: "Kelp", theme: "Kelp", background: "swell", sidebar: "tinted" },
+  { name: "Driftwood", theme: "Driftwood", background: "engraving", sidebar: "solid" },
+  { name: "Ink", theme: "Ink", background: "still", sidebar: "solid" },
   { name: "Dusk", theme: "Dusk", background: "aurora", sidebar: "glass" },
 ] as const satisfies readonly { name: string; theme: string; background: BackgroundId; sidebar: SidebarLook }[]
 export type Look = (typeof LOOKS)[number]
@@ -367,50 +362,54 @@ function modeCss(mode: ThemeMode, dark: boolean): string {
   return tokens.map(([name, value]) => `${name}:${value}`).join(";")
 }
 
+/** How much of the accent a tinted shell takes: a breath, so the chrome reads as the palette's without a hue of its own. */
+export const TINT = 0.06
+/** How much of the shell a glass rail keeps over the background, and of the surface the workbench keeps. */
+export const GLASS = { rail: 0.7, workbench: 0.8, blur: 24 } as const
 /**
- * What glass chrome is laid on (`WindowBackdrop`, `.window-backdrop` in `index.css`): a still, frosted copy of the
- * background, each part of it a colour laid at most `alpha` over the shell. In the dark mode the haze is the palette's
- * text (or its accent, the lighter) at `haze`, and the glows its accent's hue, deep and saturated (`glow`); in the light
- * mode every part is the accent's hue pale and clear (`ink`), so light glass tints more than it darkens. Colour costs no
- * contrast, only lightness does. `glassHolds` checks the chrome's text against the shell under each.
+ * The most a background lightens (dark) or darkens (light) the shell under a glass rail: the scene's own strength
+ * behind the whole window (`--ocean-opacity` there, 0.5 and 0.4), as if its brightest line filled the rail before the
+ * blur averages it away.
  */
-export const GLASS = {
-  dark: { haze: 0.2, glow: { lightness: 0.55, chroma: 0.14, alpha: 0.4 } },
-  light: { ink: { lightness: 0.86, chroma: 0.08, alpha: 0.5 } },
-} as const
-
-/** The accent's hue at another lightness and chroma, as `oklch(from var(--sea) L C h)` paints it. */
-function accentAt(accent: Lab, { lightness, chroma }: { lightness: number; chroma: number }): Lab {
-  const hue = Math.atan2(accent[2], accent[1])
-  return [lightness, chroma * Math.cos(hue), chroma * Math.sin(hue)]
-}
+const BACKGROUND_REACH = { dark: 0.5, light: 0.4 } as const
 
 /**
- * Whether `theme`'s chrome text still reads on glass at its worst: the shell under each part of the backdrop at full
- * strength (`GLASS`). The text and the muted text must hold 4.5:1 there, the faint text 3:1. Every built-in holds; a
- * palette an agent made that doesn't is worn solid.
+ * Whether `theme`'s text still reads on a glass rail at its worst: the shell at `GLASS.rail` over the shell the
+ * background lit to its full reach, white in the dark mode and black in the light. Every built-in holds; a palette an
+ * agent made that doesn't is worn tinted.
  */
 export function glassHolds(theme: Theme): boolean {
   return (["dark", "light"] as const).every((name) => {
-    const mode = resolved(theme[name])
-    const grounds = name === "dark"
-      ? [
-          mix(luminance(mode.accent) > luminance(mode.text) ? mode.accent : mode.text, GLASS.dark.haze, mode.background),
-          mix(accentAt(mode.accent, GLASS.dark.glow), GLASS.dark.glow.alpha, mode.background),
-        ]
-      : [mix(accentAt(mode.accent, GLASS.light.ink), GLASS.light.ink.alpha, mode.background)]
-    return grounds.every((ground) => contrast(mode.text, ground) >= CONTRAST.text && contrast(mode.muted, ground) >= CONTRAST.muted && contrast(mode.faint, ground) >= CONTRAST.faint)
+    const mode = theme[name]
+    const shell = toOklab(mode.background)
+    const lit = mix(name === "dark" ? toOklab("#ffffff") : toOklab("#000000"), BACKGROUND_REACH[name], shell)
+    const rail = mix(shell, GLASS.rail, lit)
+    // The workbench over the same lit shell: the transcript's text on it.
+    const workbench = mix(toOklab(mode.surface), GLASS.workbench, lit)
+    const muted = mode.muted ? toOklab(mode.muted) : mix(toOklab(mode.text), DERIVED.muted, toOklab(mode.surface))
+    return [rail, workbench].every((ground) => contrast(toOklab(mode.text), ground) >= CONTRAST.text && contrast(muted, ground) >= CONTRAST.muted)
   })
+}
+/** The chrome's planes for each mode as `sidebar` wears them: nothing for solid, a shell washed by the accent for tinted. */
+function sidebarCss(theme: Theme, sidebar: SidebarLook): [string, string] {
+  if (sidebar === "solid") return ["", ""]
+  const tint = (mode: ThemeMode) => `--shell:color-mix(in oklab, ${mode.background} ${round((1 - TINT) * 100)}%, ${mode.accent})`
+  return [tint(theme.dark), tint(theme.light)]
 }
 
 /**
  * The stylesheet that wears `theme` (Mako's own for none) with its chrome as `sidebar`: the palette's tokens on the
- * root for each mode, and for glass, the chrome's planes clear, so the background behind the whole window
- * (`WindowBackdrop`) shows through them. Empty for Mako's own palette with solid chrome: that look writes nothing.
+ * root for each mode, and a tinted shell. Empty for Mako's own, solid: today's look writes nothing.
  */
-export function themeCss(theme: Theme | undefined, sidebar: SidebarLook = "glass"): string {
-  const dark = theme ? modeCss(theme.dark, true) : ""
-  const light = theme ? modeCss(theme.light, false) : ""
-  const glass = sidebar === "glass" ? "[data-chrome]{background-color:transparent}" : ""
+export function themeCss(theme: Theme | undefined, sidebar: SidebarLook = "solid"): string {
+  if (!theme && sidebar === "solid") return ""
+  const [darkChrome, lightChrome] = sidebarCss(theme ?? builtInTheme(MAKO_THEME_NAME)!, sidebar === "glass" ? "solid" : sidebar)
+  const join = (...parts: string[]) => parts.filter(Boolean).join(";")
+  const dark = join(theme ? modeCss(theme.dark, true) : "", darkChrome)
+  const light = join(theme ? modeCss(theme.light, false) : "", lightChrome)
+  // The rail frosted over the background behind the window (`WindowBackdrop`), and the workbench all but opaque.
+  const blur = `blur(${GLASS.blur}px) saturate(1.2)`
+  // An empty Thread's workbench is clear, so its background shows as fully as it did behind the pane alone.
+  const glass = sidebar === "glass" ? `[data-rail]{background-color:color-mix(in oklab, var(--shell) ${GLASS.rail * 100}%, transparent);-webkit-backdrop-filter:${blur};backdrop-filter:${blur}}[data-workbench]{background-color:color-mix(in oklab, var(--surface) ${GLASS.workbench * 100}%, transparent)}[data-workbench]:has([data-empty-transcript]){background-color:transparent}` : ""
   return `${dark ? `:root:not(.light){${dark}}` : ""}${light ? `:root.light{${light}}` : ""}${glass}`
 }

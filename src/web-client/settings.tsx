@@ -28,7 +28,7 @@ import type { PushStanding, QuietHours } from "./push"
 import { install, onIos, useInstallWay } from "./install"
 import { IosInstallSheet } from "./install-card"
 import { usePalette, useTheme, type WebTheme } from "./theme"
-import { ThemePicker } from "@/components/settings/theme-picker"
+import { LookPicker } from "@/components/settings/theme-picker"
 import { setPref, usePrefs } from "@/state/prefs"
 import { Group, Row, Switch } from "./settings-rows"
 import { Fins } from "./fins"
@@ -447,13 +447,8 @@ export function Appearance() {
   const form = useForm()
   return (
     <>
-      <Group title="Theme">
-        <div className="p-3">
-          <ThemePicker appearance={palette.appearance} saved={palette.saved} onChoose={palette.choose} onSave={palette.save} onUndo={palette.undo} sidebarShown={form !== "phone"} />
-        </div>
-      </Group>
-      <Group title="Mode">
-        <div role="radiogroup" aria-label="Mode" className="grid grid-cols-3 gap-1 p-1.5">
+      <Group title="Appearance">
+        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-1 p-1.5">
           {THEMES.map((each) => (
             <button
               key={each.value}
@@ -466,6 +461,11 @@ export function Appearance() {
               {each.label}
             </button>
           ))}
+        </div>
+      </Group>
+      <Group title="Look">
+        <div className="p-3">
+          <LookPicker appearance={palette.appearance} saved={palette.saved} onChoose={palette.choose} onSave={palette.save} onUndo={palette.undo} sidebarShown={form !== "phone"} />
         </div>
       </Group>
     </>

@@ -12,9 +12,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * A palette chosen in one window is worn by every window at once: two desk windows on the mock desk (whose mock
  * windows announce a preference to each other, as the host announces it to every window), Settings › Appearance in
  * the first, a press on a palette's tile, and the root's tokens change in both. Pointing at a tile shows it in its own
- * window only, and leaving puts the choice back. Glass shows the still backdrop through a clear title bar, Reduce
- * transparency decides only the default, and Customize's Solid and Reset do what they say. Screenshots of the picker,
- * dark and light, and of glass and Customize, go to `MAKO_UI_SHOTS` (else the printed scratch folder).
+ * window only, and leaving puts the choice back. Screenshots of the picker, dark and light, go to `MAKO_UI_SHOTS`
+ * (else the printed scratch folder).
  */
 
 if (process.versions.electron) {
@@ -83,21 +82,21 @@ async function checkWindows() {
   await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ theme: 'dark' }), true))")
   const mako = await shell(first)
   assert.equal(await shell(second), mako, "both start on Mako's own palette")
-  assert.doesNotMatch(await evaluate(first, "document.getElementById('mako-theme')?.textContent ?? ''"), /--/, "which puts none of its tokens on the page")
+  assert.equal(await evaluate(first, "document.getElementById('mako-theme')?.textContent ?? ''"), "", "which puts no stylesheet on the page")
 
   await evaluate(first, "window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'appearance#palette' })), true")
-  await until(first, "document.querySelector('[data-theme-option=\"Abyss\"]') !== null", "the palette picker draws")
+  await until(first, "document.querySelector('[data-look-option=\"Abyss\"]') !== null", "the palette picker draws")
 
   // Pointed at: shown in its own window only, and put back once the pointer leaves.
-  await first.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...(await evaluate(first, "(() => { const box = document.querySelector('[data-theme-option=\"Kelp\"]').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + 10 } })()")) })
+  await first.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...(await evaluate(first, "(() => { const box = document.querySelector('[data-look-option=\"Kelp\"]').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + 10 } })()")) })
   await until(first, `getComputedStyle(document.documentElement).getPropertyValue('--shell').trim() !== ${JSON.stringify(mako)}`, "a preview on the pointer")
   assert.equal(await shell(second), mako, "a preview is the window's own")
   await first.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 })
   await until(first, `getComputedStyle(document.documentElement).getPropertyValue('--shell').trim() === ${JSON.stringify(mako)}`, "the preview ends")
   console.log("PASS: pointing at a palette shows it in its own window, and leaving puts the choice back")
 
-  await press(first.webContents, '[data-theme-option="Abyss"]')
-  await until(first, "document.querySelector('[data-theme-option=\"Abyss\"]')?.getAttribute('aria-selected') === 'true'", "Abyss is chosen")
+  await press(first.webContents, '[data-look-option="Abyss"]')
+  await until(first, "document.querySelector('[data-look-option=\"Abyss\"]')?.getAttribute('aria-selected') === 'true'", "Abyss is chosen")
   const abyss = await shell(first)
   assert.notEqual(abyss, mako, "the first window wears Abyss")
   await until(second, `getComputedStyle(document.documentElement).getPropertyValue('--shell').trim() === ${JSON.stringify(abyss)}`, "the second window wears it too")
@@ -111,42 +110,21 @@ async function checkWindows() {
   await until(first, "document.documentElement.classList.contains('light') && [...document.querySelectorAll('[role=dialog] button[aria-pressed=true]')].some((button) => button.textContent === 'Light')", "the light mode")
   await capture(first, "appearance-light.png")
 
-  // Back to Mako's own: the palette's tokens go from both, its glass chrome stays.
-  await press(first.webContents, '[data-theme-option="Mako"]')
-  await until(second, "!(document.getElementById('mako-theme')?.textContent ?? '').includes('--shell')", "Mako's own again in the second window")
-  assert.equal(await evaluate(second, "document.getElementById('mako-theme')?.textContent"), "[data-chrome]{background-color:transparent}", "glass, the one rule left")
-  console.log("PASS: Mako's own palette takes the palette's tokens away in both windows")
+  // Back to Mako's own: the stylesheet goes from both.
+  await press(first.webContents, '[data-look-option="Mako"]')
+  await until(second, "(document.getElementById('mako-theme')?.textContent ?? '') === ''", "Mako's own again in the second window")
+  console.log("PASS: Mako's own palette takes the stylesheet away in both windows")
 
-  // Glass: the background frosted behind the whole window, the title bar and the sidebars clear over it.
+  // Glass: the background behind the whole window, the rail frosted over it; under Reduce transparency, tinted.
   const transparency = (value) => first.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value }] })
-  const titleBar = "getComputedStyle(document.querySelector('[data-window-shell] header[data-chrome]')).backgroundColor"
   await transparency("no-preference")
-  await evaluate(first, "window.dispatchEvent(new CustomEvent('mako:close-settings')), true")
   await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ appearance: { theme: 'Dusk', background: 'aurora', sidebar: 'glass' } }), true))")
-  await until(first, "document.querySelector('[data-window-shell] > .window-backdrop[data-background=\"aurora\"]') !== null", "the background behind the whole window")
-  assert.equal(await evaluate(first, titleBar), "rgba(0, 0, 0, 0)", "the title bar is clear over it")
-  assert.equal(await evaluate(first, "document.getAnimations().filter((animation) => animation.effect?.target?.closest?.('.window-backdrop')).length"), 0, "and nothing in it moves")
-  await capture(first, "appearance-glass-dark.png")
-  // Reduce transparency sets only the default: a choice of glass stands, and none chosen is solid.
+  await until(first, "document.querySelector('[data-window-shell] > .ocean-scene[data-behind-window]') !== null", "the background behind the whole window")
+  assert.match(await evaluate(first, "getComputedStyle(document.querySelector('[data-rail]')).backdropFilter"), /blur/, "the rail is frosted")
   await transparency("reduce")
-  assert.ok(await evaluate(first, "document.querySelector('.window-backdrop') !== null"), "glass the person chose stays under Reduce transparency")
-  await evaluate(first, "import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ appearance: { theme: 'Dusk', background: 'aurora' } }), true))")
-  await until(first, "document.querySelector('.window-backdrop') === null", "none chosen: solid under Reduce transparency")
-  assert.notEqual(await evaluate(first, titleBar), "rgba(0, 0, 0, 0)", "the title bar its own colour again")
-  await transparency("no-preference")
-  await until(first, "document.querySelector('.window-backdrop') !== null", "none chosen: glass otherwise")
-  // Customize: solid chrome is one press, and the theme's own comes back with Reset.
-  await evaluate(first, "window.dispatchEvent(new CustomEvent('mako:settings', { detail: 'appearance' })), true")
-  await until(first, "document.querySelector('[data-theme-customize]') !== null", "Customize draws")
-  await press(first.webContents, "[data-theme-customize]")
-  await until(first, "[...document.querySelectorAll('[role=group][aria-label=\"Sidebars and title bar\"] button')].length === 2", "the chrome's two looks")
-  await evaluate(first, "[...document.querySelectorAll('[role=group][aria-label=\"Sidebars and title bar\"] button')].find((button) => button.textContent === 'Solid').click(), true")
-  await until(first, "document.querySelector('.window-backdrop') === null", "solid chrome")
-  await until(first, "[...document.querySelectorAll('button')].some((button) => button.textContent === 'Reset to Dusk’s own')", "Reset is offered")
-  await capture(first, "appearance-customize.png")
-  await evaluate(first, "[...document.querySelectorAll('button')].find((button) => button.textContent === 'Reset to Dusk’s own').click(), true")
-  await until(first, "document.querySelector('.window-backdrop') !== null", "Dusk's own glass back")
-  console.log("PASS: glass shows the background through the chrome, stays when chosen under Reduce transparency, and Customize's Solid and Reset work")
+  await until(first, "document.querySelector('.ocean-scene[data-behind-window]') === null", "Reduce transparency wears it tinted")
+  assert.equal(await evaluate(first, "getComputedStyle(document.querySelector('[data-rail]')).backdropFilter"), "none", "no blur while transparency is reduced")
+  console.log("PASS: glass puts the background behind the window under a frosted rail, and Reduce transparency wears it tinted")
   guard.done()
   app.exit(0)
 }

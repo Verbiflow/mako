@@ -121,8 +121,6 @@ export function Divider({
       aria-valuemax={max}
       aria-valuenow={size}
       onPointerDown={onPointerDown}
-      // Chrome: clear over the background with glass (`themeCss`).
-      data-chrome
       onDoubleClick={() => {
         onResize(min)
         onCommit(min)

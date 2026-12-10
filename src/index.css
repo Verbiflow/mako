@@ -2814,89 +2814,18 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 /*
- * What glass chrome shows (`WindowBackdrop`): the background behind the whole window, frosted and still, in the window's
- * own stacking context, over the shell's colour and under everything else. The title bar, the rail and the right
- * sidebar are clear over it (`[data-chrome]`); the workbench and the panes are opaque.
- *
- * How far each part moves the shell is held under what the chrome's text can bear (`GLASS` in
- * `contracts/appearance.ts`, which `glassHolds` checks): in the dark mode, the haze in a colour no lighter than the
- * text at 20%, and the glows in a deep, saturated accent (`--glass-glow`) at 40%, which lifts the shell no more; in the
- * light mode, everything in a pale accent (`--glass-ink`) at 50%, so light glass tints more than it darkens. Colour
- * costs no contrast, only lightness does, so the glows carry the palette's hue at full strength.
- *
- * The frost is drawn in, never computed: the engraving is a 192-pixel density map of itself, stretched, and the rest
- * are gradients. Nothing here animates, so it's painted once per change of look.
+ * Behind the whole window (a glass sidebar's, `WindowBackdrop`): under the title bar, the rail and the workbench, in
+ * the window's own isolated stacking context so it sits over the shell's colour and under everything else. The
+ * workbench, all but opaque over it (`GLASS.workbench`), keeps it calm behind the transcript.
  */
-.window-backdrop {
-  --glass-glow: oklch(from var(--sea) 0.55 0.14 h);
-  --glass-glow-turned: oklch(from var(--glass-glow) l c calc(h + 40));
-  --glass-paper: color-mix(in oklab, var(--foreground) 82%, oklch(0.75 0.06 70));
-  --glass-moon: color-mix(in oklab, var(--foreground) 70%, oklch(0.8 0.03 250));
-  position: absolute;
-  inset: 0;
+.ocean-scene[data-behind-window] {
+  /* Stronger than behind an empty Thread alone: the rail's glass and the workbench dim it again (`glassHolds`). */
+  --ocean-opacity: 0.5;
   z-index: -1;
-  overflow: hidden;
-  pointer-events: none;
-  contain: strict;
+  mask-image: linear-gradient(to bottom, transparent, black 40%);
 }
-.light .window-backdrop {
-  --glass-ink: oklch(from var(--sea) 0.86 0.08 h);
-  --glass-glow: var(--glass-ink);
-}
-.window-backdrop > span {
-  position: absolute;
-  inset: 0;
-  opacity: 0.4;
-}
-.window-backdrop > .window-backdrop-art:is([data-haze]) {
-  opacity: 0.2;
-}
-.light .window-backdrop > span {
-  opacity: 0.5;
-}
-
-/* Light in the sky over the title bar and the top of the sidebars, the palette's own hue. */
-.window-backdrop-sky {
-  background:
-    radial-gradient(60% 70% at 10% 0%, var(--glass-glow), transparent 75%),
-    radial-gradient(50% 55% at 92% 0%, color-mix(in oklab, var(--glass-glow) 70%, transparent), transparent 72%);
-}
-.window-backdrop[data-background="aurora"] .window-backdrop-sky {
-  display: none;
-}
-
-/* The engraving's sea, frosted: the waves under the foot of the rail and the sidebars, the fin among them. */
-.window-backdrop-art[data-haze] {
-  background: var(--glass-paper);
-  mask: url("/artwork/mako-ocean-haze.webp") center bottom / cover no-repeat;
-}
-.window-backdrop[data-background="moonlit"] .window-backdrop-art {
-  background: var(--glass-moon);
-}
-.window-backdrop[data-background="tide"] .window-backdrop-art {
-  background: var(--sea);
-}
-.light .window-backdrop .window-backdrop-art[data-haze] {
-  background: var(--glass-ink);
-}
-
-/* A glow of the accent rising from the foot of the window, as Still's and Swell's panes have. */
-.window-backdrop:is([data-background="still"], [data-background="swell"]) .window-backdrop-art {
-  background: radial-gradient(120% 65% at 50% 108%, var(--glass-glow), transparent 72%);
-}
-.window-backdrop[data-background="swell"] .window-backdrop-art {
-  background:
-    radial-gradient(60% 18% at 28% 86%, var(--glass-glow), transparent 70%),
-    radial-gradient(60% 18% at 74% 95%, var(--glass-glow), transparent 70%),
-    radial-gradient(120% 65% at 50% 108%, color-mix(in oklab, var(--glass-glow) 70%, transparent), transparent 72%);
-}
-
-/* Aurora's bands where an aurora is, in the sky: across the title bar and the top of the sidebars, held still. */
-.window-backdrop[data-background="aurora"] .window-backdrop-art {
-  background:
-    radial-gradient(50% 34% at 20% 6%, var(--glass-glow), transparent 72%),
-    radial-gradient(44% 30% at 60% 12%, var(--glass-glow-turned), transparent 72%),
-    radial-gradient(40% 28% at 94% 2%, var(--glass-glow), transparent 72%);
+.light .ocean-scene[data-behind-window] {
+  --ocean-opacity: 0.4;
 }
 
 /* The scene belongs to the whole agent pane and fades out where the

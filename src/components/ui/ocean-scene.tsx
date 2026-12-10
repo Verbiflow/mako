@@ -43,14 +43,18 @@ function readBattery(): Promise<Battery | undefined> {
  * engraving, recoloured, a glow, or a background of its own. Whatever moves in one runs only on the compositor, in
  * 30 steps a second (`motion-steps.ts`), and only while the window is in front, in use, uncovered and on screen, the
  * composer doesn't have focus, nothing is scrolling or being typed, motion isn't reduced and the battery isn't low and
- * draining.
+ * draining. Behind the whole window (`WindowBackdrop`, a glass sidebar's), it's the same scene under the rail and the
+ * workbench.
  */
 export function OceanScene({
   tone,
   animated,
+  behindWindow = false,
 }: {
   tone?: OceanTone
   animated?: boolean
+  /** Behind the whole window, rail included, rather than an empty Thread. */
+  behindWindow?: boolean
 }) {
   const chosen = useBackground((state) => state.background)
   const background: BackgroundId = tone === "moon" ? "moonlit" : tone === "tide" ? "tide" : tone === "ink" ? "engraving" : chosen
@@ -163,10 +167,16 @@ export function OceanScene({
     }
   }, [motion])
   return (
-    <div ref={scene} className="ocean-scene" data-background={background} aria-hidden="true">
+    <div ref={scene} className="ocean-scene" data-background={background} data-behind-window={behindWindow || undefined} aria-hidden="true">
       <Layers background={background} />
     </div>
   )
+}
+
+/** The background behind the whole window, while the sidebar is glass; an empty Thread draws none of its own then. */
+export function WindowBackdrop() {
+  const behind = useBackground((state) => state.window)
+  return behind ? <OceanScene behindWindow /> : null
 }
 
 function Layers({ background }: { background: BackgroundId }) {
