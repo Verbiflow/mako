@@ -3,6 +3,7 @@ import type { ThreadStore } from "./store.js"
 import type { ThreadGroup } from "../contracts/thread-groups.js"
 import type { ThreadPurpose } from "../contracts/thread-purposes.js"
 import type { ThreadOrigin } from "../contracts/thread-origins.js"
+import type { ThreadSplit } from "../contracts/thread-splits.js"
 import { SessionIdSchema, ThreadIdSchema, type ThreadPlacement } from "../contracts/thread-identity.js"
 
 /**
@@ -29,6 +30,8 @@ export function declareThreadGroupMethods(methods: MethodTable, store: ThreadSto
   methods.handle("mako:thread-purposes", (): ThreadPurpose[] => store?.purposes() ?? [])
   // A Thread's header names where it came from (a fork's source, the Thread it was opened beside), where its Fins stay.
   methods.handle("mako:thread-origin", (thread: string): ThreadOrigin | null => store?.threadOrigin(ThreadIdSchema.parse(thread)) ?? null)
+  // The Threads the split made, for a window to carry its new-tab drafts to them once (`carryDrafts`).
+  methods.handle("mako:thread-splits", (): ThreadSplit[] => store?.threadSplits() ?? [])
   // `session`: the ID a device gave a `+` tab in a Thread that moved to this cloud machine, so both name it alike.
   methods.handle("mako:thread-create-session", (operationId: string, thread: string, session?: string): ThreadPlacement => {
     if (!store) throw new Error("This Mako couldn't open its Thread store, so it can't add a session to a Thread.")

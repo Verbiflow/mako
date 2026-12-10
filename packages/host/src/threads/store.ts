@@ -61,7 +61,7 @@ import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../cont
 import { FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
-import { handTree, isApex, keepPreSplitCopy, liveSession, SPLIT_TABLES, splitApex, splitThreads, type Statements } from "./thread-split.js"
+import { handTree, isApex, keepPreSplitCopy, liveSession, placeBesideFin, placeBesideFins, retireStaleCheckIns, SPLIT_TABLES, splitApex, splitThreads, type Statements } from "./thread-split.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
 
 /**
@@ -2777,6 +2777,8 @@ export class ThreadStore {
     this.sql(`INSERT INTO thread_places (thread_id, place_thread, why, created_at) VALUES (?, ?, ?, ?)
       ON CONFLICT (thread_id) DO UPDATE SET place_thread = excluded.place_thread, why = excluded.why, created_at = excluded.created_at`)
       .run(thread, this.placeOf(ThreadIdSchema.parse(source)), why, this.now())
+    // Beside a Fin, it's a sibling under the same parent, never a Thread at the top of the rail.
+    placeBesideFin(this.prepared, thread, source, actor, this.now())
     return session
   }
 
@@ -4669,6 +4671,11 @@ export class ThreadStore {
       const counts = splitThreads(this.db, { self, now: this.now(), actor, ...(this.afterSplitThread && { afterThread: this.afterSplitThread }) })
       const { unplaced, ...counted } = counts
       if (counts.threads || counts.deferred) hostLog("threads", "split Threads into one conversation each", { ...counted, unplaced: unplaced.length, ...(unplaced.length && { unplacedFins: unplaced.join(" ") }) })
+      // Repairs for stores an earlier build split: Threads beside a Fin take their sibling edge, and Mako's check-in
+      // leaves conversations that no longer lead Fins. Both find nothing to do the second time.
+      const beside = placeBesideFins(this.db, actor, this.now())
+      const retired = retireStaleCheckIns(this.db, this.now())
+      if (beside || retired.length) hostLog("threads", "repaired Threads after the split", { beside, retired: retired.length })
     }
     this.db.prepare("INSERT OR IGNORE INTO store_migrations (version, applied_at) VALUES (?, ?)").run(THREAD_STORE_MIGRATION, this.now())
   }

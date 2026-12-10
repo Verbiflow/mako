@@ -9,6 +9,8 @@ import {
   PLAN_SECTIONS,
   RULES_BUDGET_CHARS,
   apexDigest,
+  newFins,
+  withoutNew,
   apexDescription,
   apexNoteLine,
   gatherNeedsConfirm,
@@ -103,6 +105,10 @@ try {
   const digest = apexDigest([asking, working, done, apexAsk], written, undefined)
   assert.deepEqual(digest.needs.map((item) => item.line), ["Ship the fix behind a flag?", "Merge word for acme/app#12"], "Needs you: the person's asks, then the plan's waiting lines")
   assert.deepEqual(digest.new.map((item) => item.fin?.name), ["docs"])
+  // New draws a finished Fin alone: the Overview's Done leaves it out until it's been read.
+  assert.deepEqual([...newFins(digest)], [done.child!.thread])
+  assert.deepEqual(withoutNew([asking, working, done, apexAsk], newFins(digest)).map((agent) => agent.child?.name), ["login", "icons", "tests"], "one Fin is never two rows")
+  assert.equal(withoutNew([done], newFins(apexDigest([done], undefined, clock + 100))).length, 1, "read, it's back in Done")
   assert.deepEqual(digest.progress.map((item) => item.fin?.name).sort(), ["icons", "tests"], "a question for the Apex is still in progress for the person")
   const answered = apexDigest([{ ...asking, child: { ...asking.child!, state: { kind: "working" } } }, working, done], checked, clock + 100)
   assert.deepEqual(answered.needs, [], "answered and checked, nothing needs the person: the digest can't drift")

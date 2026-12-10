@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { SHIVER_WAIT } from "@mako/host/contracts/turn-waits"
 import type { SessionId, ThreadId } from "@mako/host/contracts/thread-identity"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { splitThreadId } from "@mako/host/threads/thread-split"
@@ -19,6 +21,9 @@ import { splitThreadId } from "@mako/host/threads/thread-split"
  *    shape of the incident: a fork with 27 Fins and a `+` with 4), an Apex stays whole with its newest
  *    conversation leading, and a Fin whose starting Session isn't the Thread's stays with the Thread that kept its id.
  * 7. A lead Fin (a Fin with Fins of its own) that held two Sessions splits by the same plain-Thread rule.
+ *
+ * And what a Thread opened beside a Fin is (its sibling, under the same parent), and that Mako's check-in leaves a
+ * conversation that no longer leads Fins: both for a store an earlier build split, as a repair on open.
  *
  * Cases 4 (filing a Thread that leads Fins) and 6 (a Fin at work during the split) run on the agents' engine, in
  * `test:apexes` and `test:orch-front-door`.
@@ -234,12 +239,114 @@ function leadFinSplits(): void {
   assert.equal(store.edges().of(own)?.parent, lead.thread, "the Fins its first conversation started stay")
   const split = store.sessionPlacement(second.session)!.thread
   assert.equal(store.edges().of(theirs)?.parent, split, "the other conversation's Fins follow it")
-  assert.equal(store.edges().of(split), undefined, "which isn't itself a Fin of the Apex")
+  const beside = store.edges().of(split)
+  assert.equal(beside?.parent, apex.thread, "and sits beside the lead under its Apex, never at the top of the rail")
+  assert.equal(beside?.role, "worker", "a sibling, not a second lead")
+  assert.deepEqual(childrenOf(store, split), ["theirs"])
   store.close()
 }
 
+/**
+ * A Thread opened beside a Fin, with `+` or a fork, is that Fin's sibling: an edge under the same parent and starting
+ * Session, open, so it sits where the Fin does in the rail and its parent hears it like any Fin.
+ */
+function besideAFin(): void {
+  const store = open("beside", true)
+  const parent = startThread(store)
+  const api = fin(store, parent.thread, parent.session, "api")
+  const apiConversation = store.conversationsOf(store.thread(api)!.sessions[0]!)[0]!
+  const added = plus(store, api)
+  assert.notEqual(added.thread, api, "+ on a Fin is a Thread of its own")
+  const edge = store.edges().of(added.thread)
+  assert.equal(edge?.parent, parent.thread, "under the Fin's parent")
+  assert.equal(edge?.parentSession, parent.session, "and the Session that started the Fin")
+  assert.equal(edge?.origin, "attached")
+  assert.equal(edge?.closedAt, undefined, "open: someone is about to work in it")
+  assert.equal(edge?.name, "api-2", "named after the Fin, as no other of the parent's")
+  const forked = fork(store, apiConversation)
+  assert.equal(store.edges().of(forked.thread)?.parent, parent.thread, "a fork of a Fin sits beside it too")
+  assert.equal(store.edges().of(forked.thread)?.name, "api-3")
+  assert.deepEqual(childrenOf(store, parent.thread), ["api", "api-2", "api-3"])
+  const top = plus(store, parent.thread)
+  assert.equal(store.edges().of(top.thread), undefined, "+ beside a Thread that's no Fin stays a Thread of its own")
+  store.close()
+}
+
+/**
+ * The split of an older store where the person forked a Fin into its Thread: the fork becomes a Thread of its own,
+ * beside the Fin under the same parent and closed as finished. A store an earlier build split without that edge gets
+ * it on its next open, and a third open changes nothing.
+ */
+function splitFinGetsSiblings(): void {
+  const old = open("fin-fork", false)
+  const parent = startThread(old)
+  const api = fin(old, parent.thread, parent.session, "api")
+  const apiConversation = old.conversationsOf(old.thread(api)!.sessions[0]!)[0]!
+  const forked = fork(old, apiConversation)
+  assert.equal(forked.thread, api, "an older build put the fork in the Fin's Thread")
+  old.close()
+  const store = open("fin-fork", true)
+  const split = store.sessionPlacement(forked.session)!.thread
+  assert.notEqual(split, api)
+  const edge = store.edges().of(split)
+  assert.equal(edge?.parent, parent.thread, "the fork sits beside the Fin")
+  assert.ok(edge?.closedAt !== undefined, "closed as finished: nobody is at work in it")
+  assert.equal(store.edges().of(api)?.parent, parent.thread, "the Fin keeps its own edge")
+  store.close()
+  // As an earlier build left it: split, with no sibling edge.
+  const raw = new DatabaseSync(join(root, "fin-fork.sqlite"))
+  raw.prepare("DELETE FROM thread_parents WHERE child_thread = ?").run(split)
+  raw.close()
+  const repaired = open("fin-fork", true)
+  assert.equal(repaired.edges().of(split)?.parent, parent.thread, "the next open repairs it")
+  const count = repaired.edges().children(parent.thread).length
+  repaired.close()
+  const again = open("fin-fork", true)
+  assert.equal(again.edges().children(parent.thread).length, count, "and the one after changes nothing")
+  again.close()
+}
+
+function checkIn(store: ThreadStore, at: Placed): string {
+  const id = randomUUID()
+  store.armTurnWait({ id, thread: at.thread, conversation: at.conversation, description: SHIVER_WAIT, items: [], returnWhen: "any", endsBy: clock + 3_600_000, createdAt: clock++, met: {}, state: "armed", armedBy: "mako" })
+  return id
+}
+
+/**
+ * Mako's check-in ("Waiting for the Shiver") stays only on a conversation that leads Fins: the open after a split ends
+ * the one an older build armed on an Apex's earlier conversation and on a Thread the split left with no Fins, keeps
+ * the live conversation's, and names the Thread a moved conversation is in now.
+ */
+function staleCheckInsEnd(): void {
+  const old = open("check-ins", false)
+  const started = startThread(old)
+  const forked = fork(old, started.conversation)
+  fin(old, started.thread, forked.session, "web")
+  const apex = startThread(old)
+  fin(old, apex.thread, apex.session, "ios")
+  const apexSecond = plus(old, apex.thread)
+  makeApex(old, apex.thread, "Mobile")
+  const startedWait = checkIn(old, started)
+  const forkWait = checkIn(old, forked)
+  const earlierWait = checkIn(old, apex)
+  const liveWait = checkIn(old, apexSecond)
+  old.close()
+  const store = open("check-ins", true)
+  assert.equal(store.turnWait(startedWait)?.state, "cancelled", "the Thread the split left with no Fins doesn't wait for them")
+  assert.equal(store.turnWait(startedWait)?.cancelled?.by, "replaced")
+  assert.equal(store.turnWait(earlierWait)?.state, "cancelled", "an Apex's earlier conversation is history and isn't woken")
+  assert.equal(store.turnWait(liveWait)?.state, "armed", "the Apex's live conversation keeps its check-in")
+  assert.equal(store.turnWait(forkWait)?.state, "armed", "the fork that started the Fin keeps its check-in")
+  assert.equal(store.turnWait(forkWait)?.thread, store.sessionPlacement(forked.session)!.thread, "naming the Thread it's in now")
+  store.close()
+  const again = open("check-ins", true)
+  assert.equal(again.turnWait(liveWait)?.state, "armed", "a second open changes nothing")
+  assert.equal(again.turnWait(forkWait)?.state, "armed")
+  again.close()
+}
+
 try {
-  for (const test of [forksStartWithNoFins, plusOnPlainAndApex, plainBecomesApex, apexBecomesPlain, migrationOfAnOlderStore, leadFinSplits]) {
+  for (const test of [forksStartWithNoFins, plusOnPlainAndApex, plainBecomesApex, apexBecomesPlain, migrationOfAnOlderStore, leadFinSplits, besideAFin, splitFinGetsSiblings, staleCheckInsEnd]) {
     test()
     console.log(`ok ${test.name}`)
   }

@@ -4,6 +4,8 @@ import type { DatabaseSync, StatementSync } from "node:sqlite"
 import { z } from "zod"
 import type { Actor } from "../contracts/thread-identity.js"
 import type { ExecutionOwner } from "../contracts/thread-execution.js"
+import { FINISHED_CLOSE, ThreadParentSchema, type ThreadParent } from "../contracts/agents.js"
+import { TurnWaitSchema } from "../contracts/turn-waits.js"
 
 /**
  * A Thread is one conversation (`docs/one-conversation.md`). Builds before it let a Thread hold several Sessions as
@@ -303,6 +305,112 @@ export function splitApex(db: Statements, thread: string, now: number): string[]
   return made
 }
 
+const BesideRowSchema = z.lazy(() => z.object({ thread: z.string(), source: z.string().nullable() }))
+const EdgeRecordSchema = z.lazy(() => z.object({ record: z.string() }))
+const NameRowSchema = z.lazy(() => z.object({ found: z.number() }))
+const ArmedRowSchema = z.lazy(() => z.object({ id: z.string(), record: z.string(), session_id: z.string(), thread_id: z.string() }))
+
+/**
+ * The Fin edge a Thread made beside `source` takes after: `source`'s own, or, for a Thread a split made, the edge of
+ * whichever Thread of the same split holds it (the edge follows its run). Only an edge on this device: one whose Apex
+ * runs elsewhere, or a placed Fin's, isn't this store's to copy.
+ */
+function edgeBeside(db: Statements, source: string): ThreadParent | undefined {
+  const rows = db.prepare(`SELECT record FROM thread_parents WHERE child_thread = ?
+    UNION ALL SELECT p.record FROM thread_parents p JOIN thread_splits s ON s.thread_id = p.child_thread WHERE s.from_thread = ?`).all(source, source)
+  for (const row of rows) {
+    const edge = ThreadParentSchema.safeParse(JSON.parse(EdgeRecordSchema.parse(row).record))
+    if (edge.success && edge.data.remote === undefined && edge.data.placed === undefined) return edge.data
+  }
+  return undefined
+}
+
+/** `name`, or the first `name-2`, `name-3`… none of `parent`'s Fins has. */
+function freeName(db: Statements, parent: string, name: string): string {
+  const base = name.slice(0, 70)
+  const taken = (candidate: string) => NameRowSchema.safeParse(db.prepare("SELECT 1 AS found FROM thread_parents WHERE parent_thread = ? AND name = ?").get(parent, candidate)).success
+  if (!taken(base)) return base
+  for (let index = 2; ; index += 1) if (!taken(`${base}-${index}`)) return `${base}-${index}`
+}
+
+/**
+ * A Thread opened beside a Fin (a `+`, a fork, or a Session a split took out of a Fin's Thread) is a sibling of that
+ * Fin: it gets an edge under the same parent and starting Session, so it sits where its source does and never at the
+ * top of the rail. `closed`: written by the startup repair, for a Thread nobody is at work in, it reads as finished,
+ * and a message opens it as it opens any Fin closed so. Writes nothing when `thread` has an edge already, or `source`
+ * is no Fin here. The edge written.
+ */
+export function placeBesideFin(db: Statements, thread: string, source: string, actor: Actor, now: number, closed = false): ThreadParent | undefined {
+  if (thread === source || db.prepare("SELECT 1 FROM thread_parents WHERE child_thread = ?").get(thread)) return undefined
+  const beside = edgeBeside(db, source)
+  if (!beside || beside.parent === thread) return undefined
+  const edge = ThreadParentSchema.parse({
+    child: thread,
+    parent: beside.parent,
+    parentSession: beside.parentSession,
+    name: freeName(db, beside.parent, beside.name),
+    role: "worker",
+    origin: "attached",
+    asked: { brief: { objective: `Opened beside ${beside.name}.` } },
+    op: `beside:${thread}`,
+    startedBy: actor,
+    createdAt: now,
+    ...(closed && { closedAt: now, closedReason: FINISHED_CLOSE }),
+  })
+  db.prepare(`INSERT INTO thread_parents (child_thread, parent_thread, name, op, run_harness, run_native_id, record, created_at, closed_at)
+    VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?) ON CONFLICT DO NOTHING`)
+    .run(edge.child, edge.parent, edge.name, edge.op, JSON.stringify(edge), edge.createdAt, edge.closedAt ?? null)
+  db.prepare("UPDATE threads SET revision = revision + 1 WHERE id IN (?, ?)").run(edge.child, edge.parent)
+  return edge
+}
+
+/**
+ * The startup repair for Threads the split, a fork or a `+` made beside a Fin before they took its edge
+ * (`placeBesideFin`): each gets its sibling edge, closed as finished. Idempotent: a Thread with an edge is skipped. The
+ * number of edges written.
+ */
+export function placeBesideFins(db: Statements, actor: Actor, now: number): number {
+  const rows = db.prepare(`SELECT thread, source FROM (
+      SELECT s.thread_id AS thread, s.from_thread AS source, s.split_at AS at FROM thread_splits s
+      UNION ALL SELECT p.thread_id, (SELECT src.thread_id FROM memberships m JOIN sessions se ON se.id = m.session_id
+        JOIN memberships src ON src.session_id = se.parent_session WHERE m.thread_id = p.thread_id LIMIT 1), p.created_at
+        FROM thread_places p WHERE p.why = 'fork'
+      UNION ALL SELECT p.thread_id, p.place_thread, p.created_at FROM thread_places p WHERE p.why = 'new')
+    WHERE NOT EXISTS (SELECT 1 FROM thread_parents e WHERE e.child_thread = thread)
+      AND EXISTS (SELECT 1 FROM threads t WHERE t.id = thread AND t.merged_into IS NULL)
+    ORDER BY at, thread`).all().map((row) => BesideRowSchema.parse(row))
+  let written = 0
+  for (const row of rows) if (row.source && placeBesideFin(db, row.thread, row.source, actor, now, true)) written += 1
+  return written
+}
+
+/**
+ * Mako's own check-in (`armedBy: mako`, "Waiting for the Shiver") belongs to the conversation that leads Fins: a
+ * Thread's newest Session, while the Thread has Fins or was started as a lead. One armed on a conversation that no
+ * longer does (an Apex's earlier conversation once `+` handed its tree on, or a Session a split took away from the
+ * Fins it showed) would wake history, so it ends (`replaced`). Any armed wait names the Thread its conversation is in
+ * now. Idempotent. The waits it ended.
+ */
+export function retireStaleCheckIns(db: Statements, now: number): string[] {
+  const rows = db.prepare(`SELECT w.id, w.record, j.session_id, m.thread_id FROM turn_waits w
+    JOIN journals j ON j.conversation_id = w.conversation JOIN memberships m ON m.session_id = j.session_id
+    WHERE w.state = 'armed'`).all().map((row) => ArmedRowSchema.parse(row))
+  const ended: string[] = []
+  for (const row of rows) {
+    const wait = TurnWaitSchema.safeParse(JSON.parse(row.record))
+    if (!wait.success) continue
+    const leads = Boolean(db.prepare("SELECT 1 FROM thread_parents WHERE parent_thread = ? LIMIT 1").get(row.thread_id))
+      || Boolean(db.prepare("SELECT 1 FROM thread_parents WHERE child_thread = ? AND json_extract(record, '$.role') = 'lead'").get(row.thread_id))
+    if (wait.data.armedBy === "mako" && (!leads || liveSession(db, row.thread_id) !== row.session_id)) {
+      const cancelled = TurnWaitSchema.parse({ ...wait.data, thread: row.thread_id, state: "cancelled", cancelled: { at: now, by: "replaced" } })
+      db.prepare("UPDATE turn_waits SET state = 'cancelled', record = ? WHERE id = ?").run(JSON.stringify(cancelled), row.id)
+      ended.push(row.id)
+    } else if (wait.data.thread !== row.thread_id)
+      db.prepare("UPDATE turn_waits SET record = ? WHERE id = ?").run(JSON.stringify({ ...wait.data, thread: row.thread_id }), row.id)
+  }
+  return ended
+}
+
 export interface UndoCounts {
   /** Sessions back in the Thread they were split from. */
   rejoined: number
@@ -327,6 +435,8 @@ export function undoThreadSplits(db: DatabaseSync): UndoCounts {
   const rechild = db.prepare("UPDATE thread_parents SET child_thread = ?, record = json_set(record, '$.child', ?) WHERE child_thread = ?")
   const rereport = db.prepare("UPDATE thread_reports SET child_thread = ?, record = json_set(record, '$.child', ?) WHERE child_thread = ?")
   const merge = db.prepare("UPDATE threads SET merged_into = ?, revision = revision + 1 WHERE id = ?")
+  // A sibling's edge (`placeBesideFin`) means nothing once its Thread is whole again: the Fin's own edge comes back.
+  const unbeside = db.prepare("DELETE FROM thread_parents WHERE child_thread IN (?, ?) AND op = 'beside:' || child_thread")
   const unplace = db.prepare("DELETE FROM thread_places WHERE thread_id = ?")
   const replace = db.prepare("UPDATE thread_places SET place_thread = ? WHERE place_thread = ?")
   const forget = db.prepare("DELETE FROM thread_splits WHERE thread_id = ?")
@@ -342,6 +452,7 @@ export function undoThreadSplits(db: DatabaseSync): UndoCounts {
     db.exec("SAVEPOINT rejoin")
     try {
       move.run(row.from_thread, row.position, row.session_id)
+      unbeside.run(row.thread_id, row.from_thread)
       reparent.run(row.from_thread, row.from_thread, row.thread_id)
       rechild.run(row.from_thread, row.from_thread, row.thread_id)
       rereport.run(row.from_thread, row.from_thread, row.thread_id)
