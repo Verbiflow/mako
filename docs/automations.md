@@ -208,6 +208,27 @@ times that, and the budget leaves room for it. Its place is `here` with the away
 walk for a device-held occurrence. Messages and runs together are at most two a pull request in a day
 (`ATTEMPTS_A_DAY`); handled heads and attempts are kept in `<dataRoot>/automations/pull-checks.json`. Turned off, it
 reads nothing and tells no Thread. For an hour after a fix went out, while the head hasn't moved, Pull requests says
-"Fixing checks" on the pull request (`BoardPull.fixing`, from `PullChecks.fixing`). Pull requests a cloud Thread opened
-that never had a worktree on this device aren't watched yet. `test-pull-checks.ts` and the Fix failing checks case in
-`test-automation-defaults.ts` hold it.
+"Fixing checks" on the pull request (`BoardPull.fixing`, from `PullChecks.fixing`).
+
+Signed in to a cloud account, it covers every pull request any of the person's Threads opened, wherever it ran and
+whether or not its Thread or worktree is still there. Fix failing checks is registered with the account under the
+person's own key (`USER_AUTOMATIONS`), with no repository: each run brings its pull request's repository and head
+branch. Each host reports the pull requests its Threads open when `pull_request_open` opens them: a device through
+`PullChecks.opened`, along with what its summaries hold every 15 minutes or when it changes, and a cloud Thread's host
+through its machine's `pulls` route (`machinePullsPath`). Every device reads that set (`PULLS_PATH`) each tick and
+watches the ones that aren't its own with the same reader: one a host said failed at once, the rest only once their
+record is ten minutes old (an hour once its checks passed), at most 30 reads an hour, and what it read goes back to the
+account as `seen`. A remote head that's green or pending keeps nothing and wakes nothing.
+
+Exactly one place handles each failed head. Before telling a Thread or starting a run, a linked device claims the head
+from the account (`PullClaimSchema`), keyed by the pull request and its head (`pullChecksOccurrence`, the same id this
+device's own runs use): the account's ledger writes one row per head in one transaction, so a second device's claim is
+refused and it does nothing. The device whose Thread opened the pull request is preferred while it's online; the two
+attempts a day are counted across every place, so a head another device or the cloud already tried twice is capped
+here too. With no worktree of the pull request on this device, the run starts in a new worktree on its head branch,
+fetched from the remote (`AutomationRun.checkout.pull`, a `pull` worktree start), in this device's checkout of the
+repository, cloned if it has none. When no device that runs Fix failing checks is online, the account reads the set
+itself, with conditional reads and an hourly budget, and claims a failed head for the away order: another device as
+it comes back (offered to it, `pullOffered`), the cloud on the pull request's repository and head branch, or a wait. A
+device with no account link watches only its own pull requests, as above. `test-pull-checks.ts`,
+`test-automations-cloud.ts` and the Fix failing checks case in `test-automation-defaults.ts` hold it.
