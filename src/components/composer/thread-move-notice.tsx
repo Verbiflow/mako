@@ -1,15 +1,9 @@
 import { useEffect } from "react"
-import type { ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
 import type { ReturnProjectMissing, ThreadMoveStep, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
-import type { OutdatedRestore } from "@mako/host/contracts/restore-plan"
-import type { ComposerNotice, ComposerNoticeAction } from "@/extend/notices"
-import { HarnessIcon } from "@/components/ui/provider-icon"
-import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
-import { returnNotice } from "@/lib/restore-plan"
+import type { ComposerNotice } from "@/extend/notices"
 import { MoveSteps as Steps } from "./move-steps"
 import { activeAcp, useAcp } from "@/state/acp"
-import { application } from "@/state/application"
-import { askReturnAgain, bringBack, fixFailedMove, giveMoveAccess, bringBackFromChosenProject, checkHarnesses, checkMoveAgain, dismissCheckoutStayed, dismissFailedMove, dismissFollowStopped, loadAwayHeld, runHereAnyway, dismissHarnessUpdate, dismissMissingProject, dismissOutdatedReturn, moveToCloud, retryFailedMove, updateThen, useCloudMoves, whileAwaySentence, type HarnessUpdating } from "@/state/cloud-moves"
+import { askReturnAgain, bringBack, fixFailedMove, giveMoveAccess, bringBackFromChosenProject, checkMoveAgain, dismissCheckoutStayed, dismissFailedMove, dismissFollowStopped, loadAwayHeld, runHereAnyway, dismissMissingProject, retryFailedMove, useCloudMoves, whileAwaySentence } from "@/state/cloud-moves"
 import { localWords } from "@mako/protocol/computer-words"
 import { cloudStepWords, comingBackWords, MOVE_WORDS, moveHere, returnStepWords, stillOnWords } from "@/lib/move-words"
 
@@ -64,12 +58,10 @@ function returnDetail(step: ThreadReturnStep): string {
  * and offers to ask again now.
  */
 export function useThreadMoveNotice(): ComposerNotice | null {
-  useHarnessIdentity()
   const key = useAcp((state) => activeAcp(state)?.key)
   const moving = useCloudMoves((state) => (key ? state.moving[key] : undefined))
   const failed = useCloudMoves((state) => (key ? state.failedMoves[key] : undefined))
   const returning = useCloudMoves((state) => (key ? state.returning[key] : undefined))
-  const outdated = useCloudMoves((state) => (key ? state.outdated[key] : undefined))
   const missing = useCloudMoves((state) => (key ? state.missing[key] : undefined))
   const stopped = useCloudMoves((state) => (key ? state.followStopped[key] : undefined))
   const held = useCloudMoves((state) => (key ? state.awayHeld[key] === true : false))
@@ -78,18 +70,7 @@ export function useThreadMoveNotice(): ComposerNotice | null {
   useEffect(() => {
     void loadAwayHeld()
   }, [])
-  const updating = useCloudMoves((state) => (key ? state.updating[key] : undefined))
-  const check = useCloudMoves((state) => (key ? state.harnesses[key] : undefined))
-  // A harness the person updates outside Mako (another app's, a command) is weighed again as they come back to the window.
-  const waitsElsewhere = Boolean(outdated) || (check?.kind === "known" && check.behind.some((behind) => behind.offer.kind !== "update"))
-  useEffect(() => {
-    if (!key || !waitsElsewhere) return
-    const again = () => void checkHarnesses(key)
-    window.addEventListener("focus", again)
-    return () => window.removeEventListener("focus", again)
-  }, [key, waitsElsewhere])
   if (!key) return null
-  if (updating && !moving && !returning) return harnessUpdate(key, updating)
   if (moving) {
     const unsettled = moving.step.kind === "unsettled"
     const handOff = moving.handOff === true
@@ -139,8 +120,7 @@ export function useThreadMoveNotice(): ComposerNotice | null {
       data: { "data-thread-move": "kept-here", "data-thread-move-failed": true, "data-thread-move-access": failed.access ? true : undefined, "data-thread-move-fix": failed.fix ? "install" : undefined },
     }
     if (missing) return missingProject(key, missing)
-    if (stopped) return followStoppedNotice(key, stopped)
-    return outdated ? outdatedReturn(key, outdated, check) : null
+    return stopped ? followStoppedNotice(key, stopped) : null
   }
   const step = returning.step
   if (step.kind === "unsettled") {
@@ -250,107 +230,5 @@ function missingProject(conversationId: string, entry: { missing: ReturnProjectM
     onDismiss: () => dismissMissingProject(conversationId),
     dismissLabel: "Keep in the cloud",
     data: { "data-thread-return": "missing-project" },
-  }
-}
-
-/** Updating each harness before the Thread moves or comes back, then the move's or the way back's own first step. */
-function updateSteps(updating: HarnessUpdating) {
-  return [
-    ...updating.harnesses.map((harness) => ({ kind: harness, words: `Updating ${harnessLabel(harness)}` })),
-    updating.after === "move" ? { kind: "move", words: updating.handOff ? MOVE_WORDS.handingOff : MOVE_WORDS.moving } : { kind: "back", words: "Bringing it back" },
-  ]
-}
-
-/**
- * The one choice that updates this Mac's harnesses before a Thread moves or comes back: each update as it runs, then
- * the move's own steps. One that fails says which and why; the Thread stays where it is, and the person tries again,
- * moves anyway, or puts it away.
- */
-function harnessUpdate(conversationId: string, updating: HarnessUpdating): ComposerNotice {
-  const steps = updateSteps(updating)
-  const failed = updating.failed
-  const label = harnessLabel(failed?.harness ?? updating.harnesses[updating.at] ?? "")
-  const where = updating.after === "move" ? localWords("It's still on this Mac.") : "It's still in the cloud, where it goes on."
-  if (failed) {
-    const retry: ComposerNoticeAction = { label: "Try again", primary: true, onClick: () => void updateThen(conversationId, updating.after, updating.handOff) }
-    const anyway: ComposerNoticeAction = { label: updating.handOff ? "Hand off anyway" : "Move anyway", onClick: () => {
-      dismissHarnessUpdate(conversationId)
-      void moveToCloud(conversationId, updating.handOff)
-    } }
-    return {
-      id: "thread-move",
-      tone: "danger",
-      icon: <HarnessIcon harness={failed.harness} />,
-      title: `${label} wasn't updated`,
-      description: failed.reason,
-      detail: <p>{`${failed.reason} ${where}`}</p>,
-      actions: updating.after === "move" ? [retry, anyway] : [retry],
-      onDismiss: () => dismissHarnessUpdate(conversationId),
-      data: { "data-harness-update": "failed" },
-    }
-  }
-  return {
-    id: "thread-move",
-    tone: "progress",
-    icon: <HarnessIcon harness={updating.harnesses[updating.at] ?? ""} />,
-    title: `Updating ${label}`,
-    description: updating.after === "move" ? (updating.handOff ? "Then it hands off to the cloud" : "Then it moves to the cloud") : localWords("Then it comes back to this Mac"),
-    detail: (
-      <>
-        <p>{`Mako updates ${label} to the version the cloud runs, so the Thread can come back. ${where}`}</p>
-        <Steps steps={steps} at={updating.at} />
-      </>
-    ),
-    data: { "data-harness-update": "updating" },
-  }
-}
-
-/**
- * A way back that stayed because a harness here is older than the one that wrote the Thread's sessions in the cloud:
- * which versions, and the one choice that settles it, updating the harness and bringing the Thread back. It stays
- * until that's done or the person puts it away; the Thread goes on in the cloud meanwhile.
- */
-function outdatedReturn(conversationId: string, entry: { outdated: OutdatedRestore }, check: ThreadHarnessCheck | undefined): ComposerNotice {
-  const label = harnessLabel(entry.outdated.harness)
-  const words = returnNotice(label, entry.outdated)
-  const offer = entry.outdated.offer
-  // Weighed again since it stayed (an update elsewhere, seen as the window was focused): nothing here is older now.
-  if (check?.kind === "known" && !check.behind.length && offer.kind !== "update") {
-    return {
-      id: "thread-move",
-      tone: "info",
-      icon: <HarnessIcon harness={entry.outdated.harness} />,
-      title: "Ready to come back",
-      description: `${label} here is as new as the cloud's now.`,
-      actions: [{ label: "Bring it back", primary: true, onClick: () => {
-        dismissOutdatedReturn(conversationId)
-        void bringBack(conversationId)
-      } }],
-      onDismiss: () => dismissOutdatedReturn(conversationId),
-      data: { "data-thread-return": "ready" },
-    }
-  }
-  const action: ComposerNoticeAction | undefined =
-    offer.kind === "update"
-      ? { label: `Update ${label} and bring it back`, primary: true, onClick: () => void updateThen(conversationId, "back") }
-      : offer.kind === "owner" && offer.owner === "Mako"
-        ? { label: "Open Updates", onClick: () => application.openUpdates() }
-        : offer.kind === "manual" && offer.command
-          ? { label: "Copy command", onClick: () => void navigator.clipboard.writeText(offer.command ?? "") }
-          : undefined
-  // Updated outside Mako: weighed again as the window is focused, or now.
-  const again: ComposerNoticeAction | undefined = offer.kind === "update" ? undefined : { label: "Check again", onClick: () => void checkHarnesses(conversationId) }
-  const elsewhere = offer.kind === "update" ? "" : " Mako checks again when you come back to this window."
-  return {
-    id: "thread-move",
-    tone: "caution",
-    icon: <HarnessIcon harness={entry.outdated.harness} />,
-    title: "It stayed in the cloud",
-    // What to do leads where Mako can't do it; the versions lead where its update can.
-    description: offer.kind === "update" ? words.line : words.detail,
-    detail: <p>{`${words.line} ${words.detail}${elsewhere}`}</p>,
-    actions: [action, again].filter((each) => each !== undefined),
-    onDismiss: () => dismissOutdatedReturn(conversationId),
-    data: { "data-thread-return": "outdated" },
   }
 }

@@ -11,12 +11,11 @@ import { activeLiveAcp, useAcp } from "@/state/acp"
 import { cloudAccount, cloudAccountStore, useCloudAccount } from "@/state/cloud-account"
 import { decideCarriedFiles, readCarriedFiles, useCarriedFiles } from "@/state/carried-files"
 import { carriedFilesToAsk, carriedQuestionWords } from "@/lib/carried-files-words"
-import { bringBack, checkHarnesses, CLOUD_WHERE, moveToCloud, treeKept, updateThen, useCloudMoves, type MoveTo } from "@/state/cloud-moves"
+import { bringBack, checkHarnesses, CLOUD_WHERE, moveToCloud, treeKept, useCloudMoves, type MoveTo } from "@/state/cloud-moves"
 import { PlaceMark } from "@/components/ui/place-mark"
 import { runPlace } from "@mako/host/contracts/account-devices"
 import { CodePiece } from "@/components/ui/code-piece"
 import { cloudMachineCode, threadMovePlacesCode } from "@/desk/pieces"
-import { HarnessesBehind } from "./harnesses-behind"
 import { cloudStartCode } from "@/desk/pieces"
 import { shallowEqual } from "@/state/store"
 import { useSession } from "@/state/session"
@@ -199,8 +198,8 @@ function ThreadRunPlace({ thread }: { thread: string }) {
   const check = useCloudMoves((state) => (live ? state.harnesses[live.key] : undefined))
   const [open, setOpen] = useOpenWithPlaces()
   const [now, setNow] = useState(() => Date.now())
-  /** The carried-files question, asked before the move it was asked for: with this Mac's harnesses updated first, or without. */
-  const [asking, setAsking] = useState<"move" | "update" | false>(false)
+  /** The carried-files question, asked before the move it was asked for. */
+  const [asking, setAsking] = useState(false)
   const carried = useCarriedFiles((state) => (worktree ? state.byFolder[worktree] : undefined))
   const carriedBusy = useCarriedFiles((state) => (worktree ? state.busy[worktree] : undefined))
   // A cloud Thread's machine is read as its chip draws, its code with it, so the popover opens with its lines in place.
@@ -214,9 +213,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
     void import("@/state/cloud-machine-controls").then(({ readMachine, readMachineSetup }) => Promise.all([readMachine(cloudKey), readMachineSetup(cloudFolder)])).catch(() => undefined)
   }, [cloudKey, cloudFolder])
   if (!live) return null
-  const known = check?.kind === "known" ? check : undefined
   if (live.elsewhere) {
-    const behind = known?.behind ?? []
     const back = () => {
       setOpen(false)
       void bringBack(live.key)
@@ -232,13 +229,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
     const via = live.via ? `via ${live.via}` : undefined
     const runsOn = `${machine ? `Runs on ${machine}` : "Runs on a cloud machine"}${via ? `, ${via}` : ""}`
     return (
-      <Popover
-        open={open}
-        onOpenChange={(next) => {
-          setOpen(next)
-          if (next) void checkHarnesses(live.key)
-        }}
-      >
+      <Popover open={open} onOpenChange={(next) => setOpen(next)}>
         <PopoverTrigger asChild>
           <button type="button" data-run-place={machine ? "machine" : "cloud"} disabled={returning} aria-label={returning ? localWords("Coming back to this Mac") : localWords(`${runsOn}. Bring it back to this Mac`)} title={returning ? localWords("Coming back to this Mac") : machine ? runsOn : `Runs on a cloud machine, at the same folder${via ? `, ${via}` : ""}`} className={cn(triggerClass, "text-foreground")}>
             {returning ? <Spinner className="size-3 shrink-0" /> : machine ? <ServerIcon className="size-3 shrink-0" /> : <CloudIcon className="size-3 shrink-0" />}
@@ -252,22 +243,9 @@ function ThreadRunPlace({ thread }: { thread: string }) {
             ) : null}
           </button>
         </PopoverTrigger>
-        <PopoverContent side="top" align="start" sideOffset={8} className={cn("p-1", behind.length || !machine ? "w-96" : "w-80")}>
+        <PopoverContent side="top" align="start" sideOffset={8} className={cn("p-1", machine ? "w-80" : "w-96")}>
           <p className="px-2 py-1.5 text-label text-faint">Where this thread runs</p>
-          <OfferRow data={{ "data-thread-return-offer": true }} icon={<CloudDownloadIcon className="mt-0.5 size-3 shrink-0" />} title={localWords("Bring back to this Mac")} detail={why} disabled={live.running} onClick={behind.length ? undefined : back} />
-          {behind.length ? (
-            <HarnessesBehind
-              behind={behind}
-              way="back"
-              disabled={live.running}
-              onUpdate={() => {
-                setOpen(false)
-                void updateThen(live.key, "back")
-              }}
-              onAnyway={back}
-              onCheckAgain={() => void checkHarnesses(live.key)}
-            />
-          ) : null}
+          <OfferRow data={{ "data-thread-return-offer": true }} icon={<CloudDownloadIcon className="mt-0.5 size-3 shrink-0" />} title={localWords("Bring back to this Mac")} detail={why} disabled={live.running} onClick={back} />
           {machine ? null : <CodePiece code={cloudMachineCode} what="Its machine">{({ CloudMachineSection }) => <CloudMachineSection conversation={live.key} folder={live.cwd} />}</CodePiece>}
         </PopoverContent>
       </Popover>
@@ -281,28 +259,25 @@ function ThreadRunPlace({ thread }: { thread: string }) {
   // of the offer, with the switch to the nearest harness that runs there, taken by the next message.
   const harnessKept = check?.kind === "harness" ? check : undefined
   const instead = harnessKept?.instead
-  // The cloud can't resume a Session a newer harness here wrote: said here, before anything is made (`ThreadHarnessCheck`).
+  // Never its harnesses' versions: a Session the destination's build can't read goes on there from Mako's transcript.
   const blocked = kept ?? harnessKept?.refusal ?? (!live.started
     ? "Send a first message before it moves."
     : !inWorktree && (live.running || live.background)
       ? localWords("It works in the project folder, so it goes onto its own branch first, once this turn ends. Move it then; the project folder stays on this Mac.")
-      : known?.refusal)
-  // This Mac's harnesses older than the cloud's: the way back will need them updated, said before it goes.
-  const behind = blocked === undefined ? known?.behind ?? [] : []
+      : undefined)
   // At work, it's handed off: its turn pauses, goes along, and continues in the cloud; what it left running in the
   // background stops, and the agent is told there what stopped.
   const handOff = live.running || live.background
-  const move = (update: boolean) => {
+  const move = () => {
     setOpen(false)
     setAsking(false)
-    if (update) void updateThen(live.key, "move", handOff)
-    else void moveToCloud(live.key, handOff)
+    void moveToCloud(live.key, handOff)
   }
   // The project's files Git leaves out go too once the person says so, asked here the first time, once per project.
   const unasked = carriedFilesToAsk(carried)
-  const start = (update: boolean) => {
-    if (unasked) setAsking(update ? "update" : "move")
-    else move(update)
+  const start = () => {
+    if (unasked) setAsking(true)
+    else move()
   }
   return (
     <Popover
@@ -325,10 +300,10 @@ function ThreadRunPlace({ thread }: { thread: string }) {
           </span>
         </button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" sideOffset={8} className={cn("p-1", behind.length && !asking ? "w-96" : "w-80")}>
+      <PopoverContent side="top" align="start" sideOffset={8} className="w-80 p-1">
         {asking && unasked ? (
           <CarriedFilesQuestion view={unasked} busy={carriedBusy} onAnswer={async (allowed) => {
-            if (await decideCarriedFiles(unasked.project, allowed)) move(asking === "update")
+            if (await decideCarriedFiles(unasked.project, allowed)) move()
           }} />
         ) : (
         <>
@@ -341,7 +316,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
               conversation={live.key}
               open={open}
               now={now}
-              blocked={blocked ?? (behind.length ? localWords("Update this Mac's harnesses first, as for the cloud.") : undefined)}
+              blocked={blocked}
               onMove={(to) => {
                 setOpen(false)
                 void moveToCloud(live.key, handOff, to)
@@ -362,7 +337,7 @@ function ThreadRunPlace({ thread }: { thread: string }) {
               ? localWords("What it left running in the background stops, and its worktree and every session go to a cloud machine at the same folder, where it's told what stopped. Your Mac can close.")
               : localWords("Its worktree and every session go to a cloud machine, at the same folder, and pick up where they left off. Your Mac can close."))}
           disabled={blocked !== undefined}
-          onClick={behind.length ? undefined : () => start(false)}
+          onClick={start}
         />
         {instead ? (
           <OfferRow
@@ -376,9 +351,6 @@ function ThreadRunPlace({ thread }: { thread: string }) {
             }}
           />
         ) : null}
-        {behind.length ? (
-          <HarnessesBehind behind={behind} way="move" handOff={handOff} onUpdate={() => start(true)} onAnyway={() => start(false)} onCheckAgain={() => void checkHarnesses(live.key)} />
-        ) : null}
         </>
         )}
       </PopoverContent>
@@ -386,24 +358,15 @@ function ThreadRunPlace({ thread }: { thread: string }) {
   )
 }
 
-/**
- * A place the Thread can go, as the chip's popover offers it: pressed to go, or, with this Mac's harnesses to weigh
- * first (`HarnessesBehind`), only said, its choices under it.
- */
-function OfferRow({ data, icon, title, detail, disabled, onClick }: { data: Record<`data-${string}`, boolean | undefined>; icon: ReactNode; title: string; detail: string; disabled?: boolean; onClick?: () => void }) {
-  const body = (
-    <>
+/** A place the Thread can go, as the chip's popover offers it: one press moves it. */
+function OfferRow({ data, icon, title, detail, disabled, onClick }: { data: Record<`data-${string}`, boolean | undefined>; icon: ReactNode; title: string; detail: string; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" {...data} disabled={disabled} onClick={onClick} className="pressable flex w-full items-start gap-2 px-2 py-1.5 text-left hover:bg-fill-hover disabled:pointer-events-none disabled:opacity-60">
       {icon}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-ui">{title}</span>
         <span className="text-label text-faint">{detail}</span>
       </span>
-    </>
-  )
-  if (!onClick) return <div {...data} aria-disabled={disabled || undefined} className={cn("flex w-full items-start gap-2 px-2 py-1.5", disabled && "opacity-60")}>{body}</div>
-  return (
-    <button type="button" {...data} disabled={disabled} onClick={onClick} className="pressable flex w-full items-start gap-2 px-2 py-1.5 text-left hover:bg-fill-hover disabled:pointer-events-none disabled:opacity-60">
-      {body}
     </button>
   )
 }

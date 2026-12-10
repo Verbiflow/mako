@@ -67,7 +67,7 @@ import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import { turnFailedEvent } from "@mako/sessions/events"
 import type { RecordRef } from "@mako/sessions/entries"
 import type { RestorePlan } from "@mako/host/contracts/restore-plan"
-import type { HarnessBehind, ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
+import type { ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
 import type { UnreadReport } from "@mako/host/contracts/unread-records"
 import type { StoreFormats } from "@mako/host/contracts/store-formats"
 import type { FileEventsSample, FileEventsService } from "@mako/host/contracts/file-events-service"
@@ -259,15 +259,14 @@ interface MockConversationSettings { value: ConversationSettings }
 const mockCommitAttribution = { value: { on: true } }
 const mockConversationSettings: MockConversationSettings = { value: { continueAfterRestart: false } }
 /**
- * `?return=outdated`: the first way back stays, Codex here being older than the one that wrote it in the cloud;
- * `?return=outdated-devin`: Devin's, which Devin.app updates. `?return=project-gone`: the way back is refused before
+ * `?return=project-gone`: the way back is refused before
  * the cloud is asked, the project the worktree was made from gone from this Mac, until the folder it moved to is
  * chosen (the folder chooser answers `MOCK_MOVED_PROJECT`). `?return=unsettled-cloud` and `?return=unsettled-here`: the
  * first way back is left unsettled, waiting on the cloud's answer or on this Mac's own work; asked again, it comes.
  * `?return=merged`: the person changed its worktree here meanwhile, so it comes back merged, one file in conflict and
  * one outside the worktree the person changed meanwhile, whose cloud copy is kept for them to compare.
  */
-const mockReturnOutdated = { value: new URLSearchParams(globalThis.location?.search).get("return") ?? "" }
+const mockReturnScene = { value: new URLSearchParams(globalThis.location?.search).get("return") ?? "" }
 /** Where the fixture's project moved to, as the person chooses it in the folder chooser. */
 /** The limit a Thread's own account is out on in the accounts scene, as the host names it. */
 const MOCK_LIMIT_WINDOW = limitWindowName({ windowMinutes: 300 })
@@ -305,42 +304,10 @@ function mockContinueCheckpoint(since: number): Pick<ContinueOffer & { offer: tr
   if (scene === "older") return { checkpoint: { ...taken(12 * 60_000), changed: 1, unpushed: 4, left: 2, leftWhy: ["secret", "too-large"], running: false } }
   return {}
 }
-/**
- * `?harnesses=`: this Mac's harnesses against a cloud on Codex 0.164.0, OpenCode 2.1.4, Devin 3000.11.205 and Grok
- * 1.0.70, as production met them. `behind`: Codex here is older, and Mako updates it; `several`: Codex and OpenCode
- * by Mako's update, Devin through Devin.app and Grok only by a newer Mako; `devin`: Devin alone; `failing`: Codex's
- * update fails; `ahead`: a Session a newer Codex wrote here, which the cloud can't resume. Without it, the fixture's
- * cloud doesn't say what it runs.
- */
-const mockHarnessScene = new URLSearchParams(globalThis.location?.search).get("harnesses")
 /** `?move=access`: whether the fixture's GitHub App has been given the private repository yet. */
 let mockGitHubLinked = false
 let mockDeviceAskedAt = 0
 let mockAccessGranted = false
-const MOCK_CLOUD_HARNESSES = new Map([["codex", "0.164.0"], ["opencode", "2.1.4"], ["devin", "3000.11.205"], ["grok", "1.0.70"]])
-/** This Mac's versions in the scene: an update takes one to the cloud's; a test sets Devin's as Devin.app would. */
-export const mockHarnessesHere = new Map([["codex", "0.159.3"], ["opencode", "2.0.1"], ["devin", "3000.10.23"], ["grok", "1.0.46"]])
-const MOCK_HARNESS_OFFERS = new Map<string, Pick<HarnessBehind, "offer" | "to">>([
-  ["codex", { offer: { kind: "update", runtimeId: "codex", label: "Update with npm" }, to: "0.164.0" }],
-  ["opencode", { offer: { kind: "update", runtimeId: "opencode", label: "Update with npm" }, to: "2.1.4" }],
-  ["devin", { offer: { kind: "owner", owner: "Devin" } }],
-  ["grok", { offer: { kind: "owner", owner: "Mako" } }],
-])
-
-function mockHarnessCheck(): ThreadHarnessCheck {
-  if (!mockHarnessScene) return { kind: "unknown", reason: "The cloud doesn't say which harness versions its machines run." }
-  const image = "mako-machine-c3918df7b6f3"
-  if (mockHarnessScene === "ahead")
-    return { kind: "known", image, ahead: [{ harness: "codex", wrote: "0.165.0", cloud: "0.164.0" }], behind: [], refusal: "The cloud runs Codex 0.164.0, older than the 0.165.0 that wrote this Thread here, so it can't pick up there yet. It can move once the cloud runs 0.165.0 or newer." }
-  const harnesses = mockHarnessScene === "several" ? ["codex", "opencode", "devin", "grok"] : mockHarnessScene === "devin" ? ["devin"] : ["codex"]
-  const behind = harnesses.flatMap((harness): HarnessBehind[] => {
-    const here = mockHarnessesHere.get(harness) ?? ""
-    const cloud = MOCK_CLOUD_HARNESSES.get(harness) ?? ""
-    const offer = MOCK_HARNESS_OFFERS.get(harness)
-    return here === cloud || !offer ? [] : [{ harness, here, cloud, ...offer }]
-  })
-  return { kind: "known", image, ahead: [], behind }
-}
 const MOCK_PROVIDERS: UtilityProviderInfo[] = [
   { id: "google", name: "Google", description: "Gemini with a Google AI Studio API key" },
   { id: "openai", name: "OpenAI", description: "GPT models with an OpenAI API key" },
@@ -2629,19 +2596,6 @@ export function installMockBridge() {
     // An update goes to the tested version, so the reading comes back at it.
     runHarnessUpdate: async (provider: string) => {
       await new Promise((resolve) => setTimeout(resolve, 1_200))
-      const cloud = mockHarnessScene ? MOCK_CLOUD_HARNESSES.get(provider) : undefined
-      if (cloud) {
-        const from = mockHarnessesHere.get(provider)
-        const reading = { provider, binary: `/Users/you/.nvm/versions/node/v24.19.0/bin/${provider}`, channel: "npm" as const, checkedAt: Date.now() }
-        // npm refused to write its global folder (EACCES): the host words it (`updateFailureWords`) and logs npm's own.
-        if (mockHarnessScene === "failing")
-          return { ...reading, installed: from, result: { at: Date.now() - 1_200, outcome: "failed" as const, from, message: "It needs permission to change the folder it's installed in." } }
-        // The updater finished, but the binary Mako runs didn't move: the host names where the update went and what Mako runs.
-        if (mockHarnessScene === "elsewhere")
-          return { ...reading, installed: from, result: { at: Date.now() - 1_200, outcome: "failed" as const, from, message: `npm installed Codex ${cloud} into /opt/homebrew, but Mako runs ${reading.binary}, still ${from}.` } }
-        mockHarnessesHere.set(provider, cloud)
-        return { ...reading, installed: cloud, result: { at: Date.now() - 1_200, outcome: "updated" as const, from, to: cloud }, versions: { tested: cloud, standing: "tested" as const } }
-      }
       return {
         provider,
         binary: `/Users/you/.nvm/versions/node/v24.19.0/bin/${provider}`,
@@ -3693,8 +3647,8 @@ export function installMockBridge() {
       step({ kind: "continued", cloudThread: MOCK_CONTINUE_CLOUD_THREAD })
       return { kind: "continued", cloudThread: MOCK_CONTINUE_CLOUD_THREAD }
     },
-    /** What this Mac's harnesses mean against the fixture cloud's, by the `?harnesses=` scene. */
-    threadHarnessCheck: async (): Promise<ThreadHarnessCheck> => mockHarnessCheck(),
+    /** Nothing keeps the fixture's Threads here: a version never does. */
+    threadHarnessCheck: async (): Promise<ThreadHarnessCheck> => ({ kind: "moves" }),
     /** A fixture has no agents at work, so none to hand to the cloud. */
     handOffCandidates: async (): Promise<HandOffCandidate[]> => [],
     handOff: async (handOff: string): Promise<HandOffResult[]> => {
@@ -3746,7 +3700,7 @@ export function installMockBridge() {
     /** A fixture's way back: its steps a moment apart, as a real one takes them. */
     threadReturn: async (conversationId: string, move: string, options?: ThreadReturnOptions) => {
       const step = (next: ThreadReturnStep) => emit({ type: "thread-return-step", conversationId, move, step: next })
-      if (mockReturnOutdated.value === "project-gone") {
+      if (mockReturnScene.value === "project-gone") {
         // Refused before the cloud is asked anything, until the person chooses where the project is now.
         if (options?.project !== MOCK_MOVED_PROJECT) {
           const reason = "Its project, /Users/you/Projects/billing-api, isn't on this Mac anymore: it was moved or deleted. It goes on in the cloud."
@@ -3754,38 +3708,24 @@ export function installMockBridge() {
           step({ kind: "stayed", reason, missing })
           return { kind: "stayed" as const, reason, missing }
         }
-        mockReturnOutdated.value = ""
+        mockReturnScene.value = ""
       }
       for (const next of [{ kind: "packing" }, { kind: "bringing" }] as const) {
         step(next)
         await waitMovePhase()
       }
-      if (mockReturnOutdated.value === "outdated") {
-        mockReturnOutdated.value = ""
-        const reason = "Codex 0.163.0 wrote its sessions in the cloud, and this Mac has 0.159.3."
-        const outdated = { harness: "codex", wrote: { version: "0.163.0", source: "record" as const }, installed: "0.159.3", offer: { kind: "update" as const, runtimeId: "codex", label: "Update with npm" } }
-        step({ kind: "stayed", reason, outdated })
-        return { kind: "stayed" as const, reason, outdated }
-      }
-      if (mockReturnOutdated.value === "unsettled-cloud" || mockReturnOutdated.value === "unsettled-here") {
-        const waitsOn = mockReturnOutdated.value === "unsettled-cloud" ? "cloud" as const : "here" as const
-        mockReturnOutdated.value = ""
+      if (mockReturnScene.value === "unsettled-cloud" || mockReturnScene.value === "unsettled-here") {
+        const waitsOn = mockReturnScene.value === "unsettled-cloud" ? "cloud" as const : "here" as const
+        mockReturnScene.value = ""
         const reason = waitsOn === "cloud"
           ? "Mako couldn't hear the cloud: The network connection was lost. The cloud let the Thread go and this Mac hasn't taken it, so it runs nowhere until Mako hears. Ask again, or Mako asks when it next starts."
           : "This Mac couldn't finish taking the Thread: database is locked. The cloud let it go, so it runs nowhere until this Mac does. Ask again, or Mako asks when it next starts."
         step({ kind: "unsettled", reason, waitsOn })
         return { kind: "unsettled" as const, reason, waitsOn }
       }
-      if (mockReturnOutdated.value === "outdated-devin") {
-        mockReturnOutdated.value = ""
-        const reason = "Devin 3000.11.205 wrote its sessions in the cloud, and this Mac has 3000.10.23."
-        const outdated = { harness: "devin", wrote: { version: "3000.11.205", source: "record" as const }, installed: "3000.10.23", offer: { kind: "owner" as const, owner: "Devin" } }
-        step({ kind: "stayed", reason, outdated })
-        return { kind: "stayed" as const, reason, outdated }
-      }
-      if (mockReturnOutdated.value === "merged") {
+      if (mockReturnScene.value === "merged") {
         // The person changed its worktree and a file outside it while it was away: merged, one conflict, one waiting.
-        mockReturnOutdated.value = ""
+        mockReturnScene.value = ""
         const landed = { merged: ["src/webhooks/retry.ts", "notes/todo.md"], conflicts: ["src/webhooks/retry.ts"], outside: { placed: ["/tmp/billing-replay.sh"], removed: [], waiting: ["/Users/you/.config/billing/state.json"], failed: [{ path: "/Users/you/bin/billing-sync", why: "permission denied" }], kept: "/Users/you/.mako/cloud/outside/thread-billing" } }
         step({ kind: "back", conversations: [conversationId], landed })
         return { kind: "back" as const, landed }
@@ -4204,7 +4144,7 @@ export function installMockBridge() {
       return { ...mockTelemetry }
     },
     // Where the fixture's project moved to, for the way back and for a message waiting on its folder alike.
-    pickFolder: async () => (mockReturnOutdated.value === "project-gone" || [...liveSnapshots.values()].some((snapshot) => snapshot.requests.some((request) => request.folder)) ? MOCK_MOVED_PROJECT : null),
+    pickFolder: async () => (mockReturnScene.value === "project-gone" || [...liveSnapshots.values()].some((snapshot) => snapshot.requests.some((request) => request.folder)) ? MOCK_MOVED_PROJECT : null),
     ...projects,
     externalEditors: async () => [
       { id: "zed", label: "Zed", available: true },
