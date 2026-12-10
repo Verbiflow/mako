@@ -17,7 +17,7 @@
  *     costs one positional read of only the appended bytes per flush.
  */
 
-import type { ForeignWrites, InstalledReading } from "./record-writers.js"
+import type { InstalledReading } from "./record-writers.js"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "./unread-index.js"
 import { observedInstall } from "./record-observed.js"
 import { existsSync, mkdirSync, realpathSync, statSync, watch, watchFile, unwatchFile, type Stats } from "node:fs"
@@ -81,7 +81,7 @@ import { recordsOverHttp } from "@mako/protocol/records-http"
 import { GatewayHttpError } from "@mako/protocol/gateway-http"
 import type { RecordRemote } from "@mako/protocol/records"
 import { readOriginal, type EntryOriginal } from "./record-original.js"
-import { STREAMS_ROOT, streamOwner, streamsOf, streamsRoot } from "./record-streams.js"
+import { STREAMS_ROOT, streamOwner, streamsRoot } from "./record-streams.js"
 import { FolderWatches, type RootWatch } from "./root-watch.js"
 
 /** How often the originals look for what was captured since, in any process: a Session at work goes this soon after. */
@@ -137,12 +137,6 @@ const PREVIEW_WINDOWS = [2, 8, 24].map((mb) => mb * 1024 * 1024)
 const WATCH_DEBOUNCE_MS = 24
 /** How long a missing root's watch on a busy folder rests after hearing a write that wasn't the root (`awaitRoot`). */
 const AWAIT_REST_MS = 5_000
-/**
- * How long after Mako's last launch of a session ended its harness's store may still show that launch's write: a
- * stream's last line and the harness's last write land within moments of each other as a process exits. The person's own
- * CLI, run after Mako's process is gone, writes later than this unless its last write came within seconds of that.
- */
-const FOREIGN_SLACK_MS = 30_000
 const POLL_FILES_MS = 1000
 /** How often a followed session's files are looked at, besides directory events (`observeFollow`). */
 const OBSERVE_MS = 500
@@ -1067,33 +1061,6 @@ export class SessionCatalog {
    * version of the harness here: an older one than the newest that wrote the
    * records gets nothing written (`outdated`, `restoreGate`).
    */
-  /**
-   * Writes to the session at `path` that none of Mako's launches made (`ForeignWrites`), for the rule Mako's own build
-   * resumes a session in place by (`ownResumeGate`), or null when there are none: its newest native write is no later
-   * than Mako's last launch of it ended. A launch's stream is written until its process is gone, so that end is the
-   * newest stream's mtime, live or as the record store last captured it. Writes after it are another program's, and
-   * the harness's evidence of which builds wrote the session is read now (`SessionProvider.writerEvidence`), since the
-   * backfill's pass looks only at sessions nothing named a writer of.
-   */
-  async foreignWrites(asked: string): Promise<ForeignWrites | null> {
-    const path = this.listedPath(asked)
-    const ref = this.byPath.get(path)?.ref
-    const provider = this.ownerOf(path)
-    if (!ref || !provider) return null
-    const native = await nativeFileOf(provider, path)
-    if (!native) return null
-    const store = this.recordWriter ?? this.recordStore
-    const live = this.streams ? await streamsOf(this.streams, ref.harness, ref.nativeId) : []
-    const ends = [store?.streamsWritten(ref.harness, ref.nativeId) ?? null, ...await Promise.all(live.map(async (file) => (await stat(file).catch(() => null))?.mtimeMs ?? null))]
-      .filter((at): at is number => at !== null)
-    const after = ends.length ? Math.max(...ends) : null
-    if (after !== null && native.mtimeMs <= after + FOREIGN_SLACK_MS) return null
-    // What the reader learns of logs that no longer change is kept beside the store's other evidence, by a catalog that writes.
-    const reader = new WriterEvidenceReader({ home: this.recordsHome, readings: this.runtimeReadings, cache: this.recordsFolder ? join(this.recordsFolder, "evidence") : null })
-    const evidence = await reader.evidence(provider, path).catch(() => null)
-    return { after, last: native.mtimeMs, ...evidence && { evidence } }
-  }
-
   restoreKept(asked: string, installed?: string | InstalledReading | null): Promise<KeptRestore> {
     const path = this.listedPath(asked)
     const key = `${path}\0${JSON.stringify(installed ?? null)}`

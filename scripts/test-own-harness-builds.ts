@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, statSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
 import { testScratch } from "./lib/test-scratch.mjs"
 import { join } from "node:path"
@@ -162,9 +162,5 @@ const scratch = testScratch("mako-own-builds-")
   assert.equal(after.fake?.update, undefined, "Mako's copy moves only with Mako")
   assert.equal(runtimeRowView(after.fake!).detail, "Installed")
   assert.match(runtimeRowView(after.fake!, Date.now() + 60 * 60_000).detail, /Mako’s own copy/)
-  // A resume on Mako's copy weighs what else could have written a session since Mako's last launch: the person's install, never Mako's copy.
-  const weighed = updates.restoreRuntime("fake")
-  assert.deepEqual(weighed.theirs?.map((install) => install.version), ["1.0.0"], "the person's install is among what a resume weighs, Mako's copy isn't")
-  assert.ok(weighed.theirs?.every((install) => install.since === undefined || install.since === statSync(own).mtimeMs), "with when its binary was put there, while that reading holds")
   console.log("own harness builds: downloads held to their sha256, resolvers, Settings rows, restores, prefetch and collection")
 }

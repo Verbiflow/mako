@@ -280,7 +280,6 @@ test("an ended Thread's Cursor agent leaves the SDK's store once Mako's records 
       installed: () => ({ version: null, offer: { kind: "manual" } }),
       restore: (path, installed) => catalog.restoreKept(path, installed),
       writers: () => null,
-      foreign: (path) => catalog.foreignWrites(path),
       label: () => "Cursor",
     })
     const plan = await createContinuationPlanner({

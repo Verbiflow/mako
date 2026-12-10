@@ -435,7 +435,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     installed: (harness) => harnesses.updates.restoreRuntime(harness),
     restore: (path, installed) => catalog.restoreKept(path, installed),
     writers: (path) => catalog.recordWriters(path),
-    foreign: (path) => catalog.foreignWrites(path),
     label: (harness) => harnessLabel(host, harness),
   })
   const assessResume = resumingUnder(memory ?? undefined, restoring)

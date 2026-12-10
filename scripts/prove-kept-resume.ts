@@ -79,7 +79,6 @@ for (const harness of chosen) {
         return restored
       },
       writers: (at) => recordWritersAt(join(scratchRoot, "records"), at)?.writers ?? null,
-      foreign: (at) => catalog.foreignWrites(at),
       label: (name) => name,
     })
     const plan = await createContinuationPlanner({

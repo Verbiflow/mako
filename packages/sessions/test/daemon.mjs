@@ -96,7 +96,6 @@ const catalog = {
   },
   onEvent: () => () => {},
   stop: () => {},
-  foreignWrites: async (path) => (path === thread.ref.path ? { after: 1_796_115_602_000, last: 1_796_119_200_000, evidence: { source: "log", versions: ["1.0.110"], why: "its log", at: 1_796_119_300_000 } } : null),
   scopeSync: (scope) => {
     syncScoped = scope
   },
@@ -120,8 +119,6 @@ assert.equal(refreshed.script, process.argv[1], "a daemon names the script it ru
 assert.equal(refreshed.runtime, process.execPath)
 assert.deepEqual(await client.list(), catalog.list(), "every ref field crosses the wire")
 assert.deepEqual(await client.open(thread.ref.path), thread)
-assert.deepEqual(await client.foreignWrites(thread.ref.path), { after: 1_796_115_602_000, last: 1_796_119_200_000, evidence: { source: "log", versions: ["1.0.110"], why: "its log", at: 1_796_119_300_000 } }, "writes no launch of Mako's made cross the wire, with their evidence")
-assert.equal(await client.foreignWrites("/elsewhere"), null, "and none, as null")
 assert.deepEqual(await client.page(thread.ref.path), page)
 assert.deepEqual(pageOptions, { toolOutputChars: undefined, maxChars: undefined, preview: undefined })
 await client.page(thread.ref.path, undefined, undefined, { stale: true })

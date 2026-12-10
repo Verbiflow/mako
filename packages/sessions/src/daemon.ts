@@ -29,7 +29,7 @@ import { connectFamily, drawFamilyPipe, exclusiveFileLock, isPipeFamily, makoLoc
 import type { ReceivedRecords, ReceivingSession, RecordsLink, SentRecords, StagedRecords } from "./record-sync.js"
 import type { CopyPage } from "./reading-copies.js"
 import type { CatalogSyncStatus, ColdOutcome, HeldQuery, HeldVerdict, SyncScope } from "./scoped-uploads.js"
-import type { ForeignWrites, InstalledReading } from "./record-writers.js"
+import type { InstalledReading } from "./record-writers.js"
 import {
   createConnection,
   createServer,
@@ -90,7 +90,7 @@ export function daemonSocketPath(): string {
  * without it forever. Clients that see an older daemon retire it and let a
  * fresh one take the socket.
  */
-export const PROTOCOL_VERSION = 35
+export const PROTOCOL_VERSION = 34
 /**
  * The resident memory past which a host retires its sync daemon: a daemon whose own guard (`MemoryGuard`, which sheds
  * its uploads first and retires itself at a lower mark only once they've drained) couldn't bring it down.
@@ -474,9 +474,6 @@ function catalogService(
           case "restore":
             reply({ id: frame.id, ok: true, result: await catalog.restoreKept(frame.path, frame.installed) })
             return
-          case "foreign":
-            reply({ id: frame.id, ok: true, result: await catalog.foreignWrites(frame.path) })
-            return
           case "follow": {
             const mine = follows.get(link)
             mine?.get(frame.path)?.()
@@ -723,8 +720,6 @@ export interface DaemonClient {
   hold(path: string): Promise<boolean>
   /** Puts a session its harness deleted back into the harness's store (`SessionCatalog.restoreKept`), when `installed` may read its records. */
   restoreKept(path: string, installed?: string | InstalledReading | null): Promise<KeptRestore>
-  /** Writes to the session no launch of Mako's made (`SessionCatalog.foreignWrites`). */
-  foreignWrites(path: string): Promise<ForeignWrites | null>
   follow(path: string, fromByte: number): Promise<void>
   unfollow(path?: string): Promise<void>
   /** Ask the daemon to exit — used to replace an older vintage. */
@@ -884,9 +879,6 @@ async function connectDaemonLink(
           response.pending.resolve(response.result)
           break
         case "restore":
-          response.pending.resolve(response.result)
-          break
-        case "foreign":
           response.pending.resolve(response.result)
           break
         case "send-records":
@@ -1076,15 +1068,6 @@ async function connectDaemonLink(
       send({ id, op: "hold", path })
     })
 
-  // Reads a log or two beside the harness's store, as the backfill's evidence pass does.
-  const requestForeign = (path: string): Promise<ForeignWrites | null> =>
-    new Promise((resolve, reject) => {
-      const id = nextId++
-      const timer = requestTimer(id, reject, Math.max(timeoutMs, 30_000))
-      pending.set(id, { kind: "foreign", resolve, reject, timer })
-      send({ id, op: "foreign", path })
-    })
-
   // A restore writes the session whole, as a hold reads it whole.
   const requestRestore = (path: string, installed?: string | InstalledReading | null): Promise<KeptRestore> =>
     new Promise((resolve, reject) => {
@@ -1178,7 +1161,6 @@ async function connectDaemonLink(
       children: requestChildren,
       hold: requestHold,
       restoreKept: requestRestore,
-      foreignWrites: requestForeign,
       follow: (path, fromByte) =>
         requestAck((id) => ({ id, op: "follow", path, fromByte, reloads: true })),
       unfollow: (path) => requestAck((id) => ({ id, op: "unfollow", path })),

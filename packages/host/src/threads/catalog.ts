@@ -16,7 +16,7 @@ import { contextFreeTitle, makoViews, threadIdentity, VIEWER_PAGE, type KeptRest
 import { makoRecords } from "@mako/sessions/record-streams"
 import { recordWritersAt } from "@mako/sessions/record-store"
 import { throughLinks } from "@mako/sessions/linked-paths"
-import type { ForeignWrites, InstalledReading, SessionWriters } from "@mako/sessions/record-writers"
+import type { InstalledReading, SessionWriters } from "@mako/sessions/record-writers"
 import type { LinkForm, ReceivedRecords, ReceivingSession, RecordsLink, SentRecords, StagedRecords } from "@mako/sessions/record-sync"
 import type { CopyPage } from "@mako/sessions/reading-copies"
 import { HELD_QUERY_MOST, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncScope } from "@mako/sessions/scoped-uploads"
@@ -333,12 +333,6 @@ export interface ThreadCatalog {
    * older than the newest version that wrote them (`restoreGate`).
    */
   restoreKept(path: string, installed?: InstalledReading | null): Promise<KeptRestore>
-  /**
-   * Writes to the session at `path` that no launch of Mako's made, with what its harness leaves of who made them
-   * (`SessionCatalog.foreignWrites`), or null when there are none: what Mako's own build weighs before it resumes the
-   * session in place (`ownResumeGate`).
-   */
-  foreignWrites(path: string): Promise<ForeignWrites | null>
   /**
    * On a cloud machine: the record store kept in step with its Thread's records at the gateway, each capture pushed
    * as it lands (`SessionCatalog.syncRecords`); null stops. Kept across a restart of the catalog's reader.
@@ -674,7 +668,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   let syncScope: SyncScope | null = null
 
   async function awaitCatalogReady(): Promise<{
-    source: Pick<SessionCatalog, "page" | "open" | "entry" | "original" | "children" | "hold" | "restoreKept" | "foreignWrites" | "syncRecords" | "syncCopies" | "syncOriginals" | "scopeSync" | "syncStatus" | "verifyHeld" | "evictCold" | "copyPage" | "sendRecords" | "receiveRecords" | "stageRecords">
+    source: Pick<SessionCatalog, "page" | "open" | "entry" | "original" | "children" | "hold" | "restoreKept" | "syncRecords" | "syncCopies" | "syncOriginals" | "scopeSync" | "syncStatus" | "verifyHeld" | "evictCold" | "copyPage" | "sendRecords" | "receiveRecords" | "stageRecords">
     signal: AbortSignal
   }> {
     const signal = catalogLifetime?.signal
@@ -1640,12 +1634,6 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return source.restoreKept(path, installed)
   }
 
-  async function foreignWrites(path: string): Promise<ForeignWrites | null> {
-    const { source, signal } = await awaitCatalogReady()
-    signal.throwIfAborted()
-    return source.foreignWrites(path)
-  }
-
   function recordWriters(path: string): SessionWriters | null {
     try {
       const records = makoRecords(deps.userRoot)
@@ -1935,7 +1923,6 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     page: pageThread,
     hold: holdThread,
     restoreKept,
-    foreignWrites,
     syncRecords,
     syncCopies,
     syncOriginals,
