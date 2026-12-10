@@ -3,7 +3,9 @@ import assert from "node:assert/strict"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { AgentAsk, AgentAskWant, VariablesProvide } from "@mako/host/contracts/agent-asks"
 import type { FinAsk, NativeAgent } from "@mako/host/contracts/native-agents"
-import { approvalWords } from "@mako/host/contracts/children"
+import { approvalWords, REVIEW_ON_MAC, REVIEW_THE_CHANGE } from "@mako/host/contracts/children"
+import { PROPOSAL_KINDS, ProposalChangeSchema } from "@mako/host/contracts/config-proposals"
+import { LiveAsks } from "../packages/host/src/conversations/live-asks"
 import { serverSecretsDetail, serverSignInDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
 import type { FinInboxItem } from "../src/state/inbox"
 
@@ -14,6 +16,9 @@ import type { FinInboxItem } from "../src/state/inbox"
  *   reaching the conversation's host; a refused answer leaves the ask answerable; the Inbox, which can't bring a Thread
  *   back, says where to;
  * - a Fin's ask through its Apex reads in its own words ("Move to the cloud", "Keep here"), never as a command's approval;
+ * - a Fin's proposal of any kind (one option, Decline, and where its change is shown) reads Review the change and
+ *   Decline on the Shiver card, the Overview, the web digest and the Inbox, never Decline beside Refuse; and no named
+ *   ask of any kind puts its keep's words in its allow's place;
  * - values asked for: a secure field each, Provide waiting for every value, each written as Settings writes it (by the
  *   repository on the account, a server's to that server alone) before the allow; Not now writes nothing; a server that
  *   signs in has one button and no field; two Threads waiting on one value are one Inbox row, answered once.
@@ -70,6 +75,7 @@ const { answerFin, personAsks } = await import("../src/state/fin-asks")
 const { byCause, answerCause } = await import("../src/components/inbox/inbox-causes")
 const { VariablesAsk } = await import("../src/components/composer/variables-ask")
 const { AskRow } = await import("../src/components/inbox/inbox-rows")
+const { FinAnswerButtons } = await import("../src/components/viewer/fin-answer-buttons")
 
 const CONVERSATION = "c-apex"
 let count = 0
@@ -230,6 +236,73 @@ const inboxItem = (agent: NativeAgent): FinInboxItem => {
   assert.deepEqual(responds.at(-1), { apex: CONVERSATION, fin: "f-dictation", allow: true }, "its answer reaches the Apex's host as an allow")
 }
 
+// 6b. A Fin's proposal through its Apex: approved only where its change is shown, so its ask carries one option, Decline,
+// and where that is (`review`). Every surface reads it as Review the change and Decline, never Decline beside Refuse,
+// whose first button declined while looking like the allow.
+{
+  const automation = { kind: "approval", id: "p-fin", named: true, options: [{ label: "Decline" }], review: { of: "automation", target: "fix-drift", proposal: "prop-1", project: "/Users/you/mako" } } satisfies Partial<FinAsk>
+  assert.deepEqual(approvalWords(automation), { allow: REVIEW_THE_CHANGE, refuse: "Decline" }, "a proposal's first answer leads to its change")
+  assert.deepEqual(approvalWords({ named: true, options: [{ label: "Decline" }] }), { allow: "Allow once", refuse: "Decline" }, "a named ask's one option is its keep, never its allow")
+  assert.deepEqual(approvalWords({ named: true, options: [{ label: "Not now" }, { label: "Decline" }] }).allow, "Allow once", "a keep's words never stand in an allow's place")
+  const agent = fin("f-drift", "Harness versions follow everywhere", automation, "Wants to add the automation Fix drift on red harness bumps (yours to answer: only the person gives it)")
+  const reviewed: unknown[] = []
+  const sent: unknown[] = []
+  // The Shiver card and the Overview: Review the change opens where the change is shown, and sends nothing.
+  const card = html(<FinAnswerButtons agent={agent} ask={automation} apexTitle="Mobile polish" sent={undefined} send={(answer) => sent.push(answer)} hint onReview={(review) => reviewed.push(review)} />)
+  assert.deepEqual(answersOf(card, "data-fin-answer"), [["review", REVIEW_THE_CHANGE], ["refuse", "Decline"]], "the Shiver card: Review the change, then Decline")
+  assert.doesNotMatch(text(card), /Refuse|Allow once/)
+  // The web digest has no way to the change: it says where it is, and declines.
+  const web = html(<FinAnswerButtons agent={agent} ask={automation} apexTitle="Mobile polish" sent={undefined} send={() => {}} typed />)
+  assert.deepEqual(answersOf(web, "data-fin-answer"), [["refuse", "Decline"]], "the web digest: Decline alone")
+  assert.ok(text(web).includes(REVIEW_ON_MAC), "and where the change is approved")
+  // The Inbox: the change itself once read; until then, Review the change and Decline.
+  for (const of of PROPOSAL_KINDS) {
+    const item = inboxItem(fin(`f-${of}`, "Harness versions follow everywhere", { ...automation, id: `p-${of}`, review: { ...automation.review, of } }, "Wants to add it"))
+    const row = html(<AskRow item={item} selected onSelect={() => {}} />)
+    const shown = answersOf(row, "data-inbox-answer")
+    assert.deepEqual(shown, of === "automation" ? [["review", REVIEW_THE_CHANGE], ["refuse", "Decline"]] : [["refuse", "Decline"]], `the Inbox's ${of} proposal`)
+    assert.doesNotMatch(text(row), /Refuse|Allow once/, `the Inbox's ${of} proposal says no Refuse`)
+  }
+  assert.deepEqual([reviewed, sent], [[], []])
+}
+
+// 6c. Every ask Mako's tools raise, as a Fin's Apex and the person read it (`LiveAsks.pending`): a proposal's first
+// answer is Review the change, every other's its own allow; never two answers in the same words, nor a keep's first.
+{
+  // SAFETY: each want is in its kind's shape as `AgentAskWantSchema` holds it, its setting's narrowed by name.
+  const wants = [
+    { kind: "move", move: "m", handsOff: false },
+    { kind: "move", move: "m", handsOff: true, to: { device: "d", name: "build-box" } },
+    { kind: "back" },
+    { kind: "rename", op: "o", title: "New" },
+    { kind: "archive", op: "o" },
+    { kind: "restore", op: "o" },
+    { kind: "file", op: "o", apex: "a", name: "Mobile polish" },
+    { kind: "unfile", op: "o" },
+    { kind: "setting", setting: { name: "continue-after-restart", value: true } },
+    { kind: "harness", action: "install", harness: "codex" },
+    { kind: "harness", action: "update", harness: "codex" },
+    ...(["run", "on", "off"] as const).map((action) => ({ kind: "automation", action, id: "a" })),
+    { kind: "variables", names: ["KEY"], why: "", scope: "project", cwd: "/p" },
+    ...PROPOSAL_KINDS.flatMap((of) => ProposalChangeSchema.options.map((change) => ({ kind: "proposal", proposal: "p", of, change, target: "t", cwd: "/p" }))),
+  ] as AgentAskWant[]
+  for (const asked of wants) {
+    // SAFETY: an ask as the host keeps it: its id, when it came and what it wants; `pending` reads nothing else.
+    const raised = { id: "q", at: 0, want: asked } as AgentAsk
+    // SAFETY: the host's access as `LiveAsks` reads an ask: its conversation's open asks, nothing else.
+    const live = new LiveAsks({ load: () => ({}), control: () => ({ asks: [raised] }) } as never)
+    const pending = live.pending("c")!
+    // As a Fin's ask carries it to its Apex (`nativeAsk`).
+    const finAsk = { kind: "approval" as const, id: "q", options: pending.kind === "approval" ? pending.options.map((option) => ({ label: option.name })) : [], ...(pending.named && { named: true as const }), ...(pending.review && { review: pending.review }) }
+    const words = approvalWords(finAsk)
+    const label = `${asked.kind}${"of" in asked ? `:${asked.of}:${asked.change}` : ""}${"action" in asked ? `:${asked.action}` : ""}`
+    assert.notEqual(words.allow.toLowerCase(), words.refuse.toLowerCase(), `${label}: two answers, two meanings`)
+    assert.doesNotMatch(words.allow, /^(decline|refuse|not now|keep|leave)/i, `${label}: no keep's words first`)
+    if (asked.kind === "proposal") assert.deepEqual(words, { allow: REVIEW_THE_CHANGE, refuse: "Decline" }, `${label}: Review the change, then Decline`)
+    else assert.equal(words.allow, pending.kind === "approval" ? pending.options[0]!.name : "", `${label}: its own allow`)
+  }
+}
+
 // 7. Two Fins waiting on one value are one Inbox row: typed once, written once, then each Fin's ask allowed.
 {
   const speech: VariablesProvide = { names: ["SPEECH_API_KEY"], scope: "project", cwd: "/Users/you/mako" }
@@ -261,4 +334,4 @@ const inboxItem = (agent: NativeAgent): FinInboxItem => {
   assert.match(serverRow.question, /^2 Threads wait on it/)
 }
 
-console.log("Agent ask cards: moves and returns in their words, refused answers free the card, values provided before the allow, a server's to it alone, a Fin's ask in its own words, one row per cause")
+console.log("Agent ask cards: moves and returns in their words, refused answers free the card, values provided before the allow, a server's to it alone, a Fin's ask in its own words, a Fin's proposal as Review the change and Decline, one row per cause")
