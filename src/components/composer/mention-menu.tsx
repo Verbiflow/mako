@@ -535,7 +535,7 @@ export function MentionMenu({
       aria-label={title}
       data-mention-menu={kind}
       data-loading={loading ? "" : undefined}
-      className="animate-enter absolute bottom-full left-0 z-20 mb-1.5 w-full overflow-hidden bg-popover shadow-(--elevation-overlay)"
+      className="animate-enter absolute bottom-full left-0 z-20 mb-1.5 w-full overflow-hidden bg-popover shadow-(--elevation-floating)"
     >
       <div className="flex h-8 items-center gap-2 px-3">
         {capabilities ? (
