@@ -11,7 +11,7 @@ import { Git } from "@mako/git"
 import { z } from "zod"
 import { MAKO_PINS, pinnedBy } from "@mako/sessions/record-pins"
 import { outdatedOf, outdatedText, restoreGate, type WriterEvidence } from "@mako/sessions/record-writers"
-import { carriedBecause, outdatedLine, restoreNotice, returnNotice, updateResolves } from "../src/lib/restore-plan.ts"
+import { carriedBecause, outdatedLine, restoreNotice, updateResolves } from "../src/lib/restore-plan.ts"
 import { unreadRowWords, unreadSummary } from "../src/lib/unread-records.ts"
 import { registeredHarnessIds } from "./registered-harnesses.ts"
 
@@ -60,8 +60,7 @@ try {
   await app.load()
   const offer = app.restoreRuntime("devin").offer
   assert.deepEqual(offer, { kind: "owner", owner: "Devin" }, "Devin.app updates its own Devin")
-  const back = returnNotice("Devin", { harness: "devin", installed: "3000.10.23", wrote: { version: "3000.11.205", source: "observed" }, offer })
-  assert.equal(`${back.line} ${back.detail}`, "Devin 3000.11.205 wrote its latest turns in the cloud; this Mac has 3000.10.23. Update Devin through the Devin app, then bring it back. Until then it goes on in the cloud.")
+  assert.equal(restoreNotice("Devin", { harness: "devin", installed: "3000.10.23", wrote: { version: "3000.11.205", source: "observed" }, offer }).detail, "Update Devin through the Devin app to resume it here, or reply now to go on from its transcript.")
 } finally {
   await rm(root, { recursive: true, force: true })
 }
@@ -124,7 +123,6 @@ assert.equal(outdatedLine("Devin", lacking), "A newer Devin wrote this session; 
 assert.equal(restoreNotice("Devin", lacking).detail, "Update Devin through the Devin app to resume it here, or reply now to go on from its transcript.")
 assert.equal(updateResolves(lacking), true)
 assert.equal(carriedBecause("Devin", lacking), "Devin 3000.10.23 here is older than the one that wrote it")
-assert.equal(returnNotice("Devin", lacking).line, "A newer Devin wrote its latest turns in the cloud; this Mac has 3000.10.23.")
 assert.equal(outdatedText("Devin", lacking), "Devin's store here has no tool_call_state.source_node_ids, which this session's records hold: a newer Devin wrote it, and this Mac has Devin 3000.10.23.")
 const imported = { harness: "cursor", installed: "2026.09.03", line: "cursor-agent", reader: "Mako's @cursor/sdk 1.0.31, published 2026.09.03", offer: { kind: "owner" as const, owner: "Mako" } }
 assert.equal(outdatedLine("Cursor", { ...imported, wrote: { version: "2026.10.14-0f9edde", source: "install" } }), "cursor-agent 2026.10.14-0f9edde wrote this session; Mako's @cursor/sdk 1.0.31, published 2026.09.03, may not read it.")
