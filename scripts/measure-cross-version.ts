@@ -182,7 +182,7 @@ try {
     const ref = { harness, nativeId: id, path }
     const verdict = await restoringResume({
       assess: async () => ({ kind: "resumable", record: "same" }), ref: (at) => (at === path ? ref : undefined), heldElsewhere: () => null,
-      installed: () => installed, restore: async () => ({ kind: "refused", reason: "not asked" }), writers: () => store.writers(harness, id), label: () => harness,
+      installed: () => installed, restore: async () => ({ kind: "refused", reason: "not asked" }), writers: () => store.writers(harness, id), foreign: async () => null, label: () => harness,
     })({ id, provider: harness, nativeId: id, path, coveredBlocks: 0, includesBase: false })
     note(null, `Mako's own ${harness} ${readerVersion} (span ${declared ? `${declared.from}–${declared.through}` : "none"}) ${verdict.kind === "closed" ? `goes on from Mako's transcript: ${verdict.reason}` : `resumes it natively (${verdict.kind})`}`)
   }
