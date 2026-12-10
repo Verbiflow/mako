@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react"
-import { ComposerOrHistory } from "@/components/stage/apex-history"
+import { Composer } from "@/components/composer/composer"
 import { Transcript } from "@/components/transcript/transcript"
 import { ThreadViewer } from "@/components/viewer/thread-viewer"
 import { AcpPanel } from "@/components/viewer/acp-panel"
@@ -47,7 +47,6 @@ import { Action, Blank } from "@/components/ui/kit"
 import { PaneNotice } from "@/components/stage/pane-notice"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { ChildBreadcrumb } from "@/components/stage/child-view"
-import { ThreadOriginCrumb } from "@/components/stage/thread-origin"
 import { SideRail } from "@/components/stage/side-rail"
 import { useStageLayoutWatch } from "@/components/stage/use-stage-layout-watch"
 import type { TabStage } from "@/state/stage"
@@ -320,7 +319,6 @@ const AgentSurface = memo(function AgentSurface({ session, composer, paneId }: A
   return (
     <main data-slide-anchor="center" className="agent-surface relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {composer ? <ChildBreadcrumb /> : null}
-      {composer ? <ThreadOriginCrumb /> : null}
       {composer ? <AutomationRunLine /> : null}
       <ConversationScopeContext.Provider value={scope}>
         <TranscriptPaneContext value={paneId ?? null}>
@@ -332,7 +330,7 @@ const AgentSurface = memo(function AgentSurface({ session, composer, paneId }: A
       </ConversationScopeContext.Provider>
       {composer ? (
         <>
-          <ComposerOrHistory />
+          <Composer />
           <SearchView />
           <InboxView />
           <AutomationsView />

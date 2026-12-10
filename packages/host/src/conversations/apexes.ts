@@ -814,9 +814,7 @@ export class Apexes {
       if (!found.conversation) { refuse(found.elsewhere ? "other-device" : "not-open", { ...(found.elsewhere && { device: found.elsewhere }) }); continue }
       if (found.elsewhere) { refuse("other-device", { device: found.elsewhere }); continue }
       if (this.deps.archived?.(found.conversation)) { refuse("archived"); continue }
-      // A Thread that leads Fins of its own comes in as a lead Fin, its Fins still its own (`docs/one-conversation.md`).
-      if (store.apex(found.thread)) { refuse("is-apex"); continue }
-      const leads = store.edges().children(found.thread).some((child) => child.closedAt === undefined)
+      if (store.apex(found.thread) || store.edges().children(found.thread).some((child) => child.closedAt === undefined)) { refuse("is-apex"); continue }
       const folder = this.folderOf(found.conversation)
       const otherFolder = Boolean(apexFolder && folder && !sameFolder(folder, apexFolder))
       const tier = sessionAccessTier(this.deps.live.session(found.conversation))
@@ -834,7 +832,7 @@ export class Apexes {
         parent: ThreadIdSchema.parse(apexThread),
         parentSession: apexPlacement.session,
         name,
-        role: leads ? "lead" : "worker",
+        role: "worker",
         origin: "attached",
         asked: { brief: { objective: `${title}: a Thread the person moved into ${apex.name}. Its own conversation is its brief.` }, ...(lowered && { access: lowered }) },
         op: `gather:${apexThread}:${found.thread}`,

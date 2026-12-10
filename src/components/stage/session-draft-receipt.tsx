@@ -5,16 +5,15 @@ import type { ThreadRef } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { draftText, rememberDraft, useDrafts } from "@/state/drafts"
 import { sessionDraftKey, type SessionDraft } from "@/state/thread-groups"
-import { draftWords, sessionTabTitle, useThreadIsApex, useThreadTabs } from "@/state/thread-sessions"
+import { sessionTabTitle, useThreadTabs } from "@/state/thread-sessions"
 import { threadsStore, useThreads } from "@/state/threads"
 
-/** The draft before its first message: the Thread it starts beside, or the Apex it's a conversation of, and that nothing runs yet. */
+/** The new tab before its first message: which Thread it joins, and that nothing runs yet. */
 export function SessionDraftReceipt({ draft }: { draft: SessionDraft }) {
-  const words = draftWords(useThreadIsApex(draft.thread))
   return (
     <div className="animate-enter flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
-      <p className="max-w-md truncate text-title font-medium text-foreground">{words.heading(draft.title)}</p>
-      <p className="text-ui text-muted-foreground">{words.detail}</p>
+      <p className="max-w-md truncate text-title font-medium text-foreground">New session in {draft.title}</p>
+      <p className="text-ui text-muted-foreground">Pick an agent below. Nothing starts until you send.</p>
       <ThreadTranscripts draft={draft} />
     </div>
   )

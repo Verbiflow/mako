@@ -100,7 +100,6 @@ const reads = [
   "mako:thread-archives",
   "mako:thread-groups",
   "mako:thread-purposes",
-  "mako:thread-origin",
   "mako:thread-titles",
   "mako:thread-app-marks",
   /** Connection-local sampling demand; replaying its generation cannot undo a newer demand. */

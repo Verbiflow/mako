@@ -239,7 +239,6 @@ export function WebApp() {
           wide={wide}
           onBack={back}
           onSession={(session) => navigate({ kind: "thread", thread: under.thread, session }, { replace: true })}
-          onOpenThread={(thread) => open({ kind: "thread", thread })}
         />
       ) : (
         <ThreadShell title={shownThread?.title} onBack={wide ? undefined : back} failed={threadFailed} slow={threadSlow} retry={readThread} />

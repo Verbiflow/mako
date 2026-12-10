@@ -12,12 +12,3 @@ export function useThread(id: string): WebThread | undefined {
   }, [list, id])
 }
 
-
-/** The Thread a conversation is listed in, once its owner lists it: a fork made from here is a Thread of its own. */
-export function useThreadOfConversation(conversation: string | undefined): string | undefined {
-  const list = useAccountList((state) => (conversation ? state : undefined))
-  return useMemo(() => {
-    if (!conversation || !list) return undefined
-    return threadById(foldThreads(list), (thread) => thread.sessions.some((session) => session.row.conversation === conversation))?.id
-  }, [list, conversation])
-}

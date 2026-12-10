@@ -113,8 +113,6 @@ export interface WorldLaunch {
 
 export interface WorldOptions {
   root: string
-  /** Whether the store is one conversation per Thread (`ThreadStoreOptions.oneConversation`); a test may switch it before `restart`. */
-  oneConversation?: boolean
   /** Whether a conversation's next request waits before it runs (`LiveDependencies.ownerCheck`), as the host's `ownerHold` says. */
   ownerCheck?: ConstructorParameters<typeof LiveConversations>[0]["ownerCheck"]
   script: Script
@@ -386,7 +384,7 @@ export class AgentsWorld {
 
   /** Opens the host: the store, the conversations and the engine, and what the last host left. */
   open(): void {
-    this.store = new ThreadStore(join(this.root, "threads.sqlite"), { now: () => Date.now(), ...(this.options.oneConversation && { oneConversation: true }) })
+    this.store = new ThreadStore(join(this.root, "threads.sqlite"), { now: () => Date.now() })
     this.jobs = this.options.noRoomWatch ? new WithoutRoomWatch() : new HostJobs()
     const admission = this.options.accounts ? this.admission() : undefined
     const drivers = new Map<string, AdmittedLiveDriver>(STARTABLE.map((harness) => {

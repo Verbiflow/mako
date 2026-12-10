@@ -32,9 +32,7 @@ import type { PlanBuilds } from "@mako/host/contracts/plan-builds"
 import type { AccessChoices } from "@mako/host/contracts/access-choices"
 import { readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
 import { CLOUD_SPEND_DEFAULT_CENTS, type FinChoicesReading } from "@mako/host/contracts/fin-tuning"
-import { SessionIdSchema, ThreadIdSchema, type ThreadId, type ThreadPlacement } from "@mako/host/contracts/thread-identity"
-import type { ThreadOrigin } from "@mako/host/contracts/thread-origins"
-import type { ThreadGroup } from "@mako/host/contracts/thread-groups"
+import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import type { ProjectSettingsChange, ProjectSettingsView } from "@mako/host/contracts/project-settings"
 import { worktreeSlug, type ThreadWorktree, type WorktreeStart, type WorktreeReview, type WorktreeStartPoint, type WorktreeSummary, type WorktreeUpdate } from "@mako/host/contracts/thread-worktrees"
 import { RAIL_PURPOSES, RAIL_RUNS, RAIL_SUMMARIES, RAIL_THREAD_GROUPS, RAIL_WORKTREES, railInventory, railRef, railSuiteRemoval } from "./mock-rail-worktrees"
@@ -782,12 +780,6 @@ export function installMockBridge() {
   }
   /** `?app=slow-start`: a start the host takes 26 s to accept, as a cloud Thread's might, with its steps, to see the wait. */
   const slowStart = scene === "slow-start"
-  /** `+` drafts' placements by operation, each Session's Thread, and where each Thread came from (`threadOrigin`). */
-  const placements = new Map<string, ThreadPlacement>()
-  const sessionThreads = new Map<string, ThreadId>()
-  const origins = new Map<string, ThreadOrigin>()
-  /** An Apex's conversations once `+` gave it a second, its newest live. */
-  const apexGroups = new Map<string, ThreadGroup>()
   /** Every shared store in this build's own format. */
   const ownStores: StoreFormats = {
     stores: [
@@ -1244,7 +1236,7 @@ export function installMockBridge() {
       stop: null,
       external: false,
     }),
-    threadGroups: async () => [...(scene === "rail" ? RAIL_THREAD_GROUPS : []), ...apexGroups.values()],
+    threadGroups: async () => (scene === "rail" ? RAIL_THREAD_GROUPS : []),
     threadPurposes: async () => [...purposes],
     threadTitles: async () => [...titles.values()],
     threadMarks: async () => [...marks.values()],
@@ -1507,30 +1499,9 @@ export function installMockBridge() {
       return { claimed: true, build }
     },
     releasePlanBuild: async () => {},
-    // As the host's store with `oneConversation`: `+` on a plain Thread makes a new Thread in its place, and on an Apex
-    // a new conversation of it that leads its Fins from then on (`ThreadGroup.live`). Replayed by operation, as a
-    // receipt is.
-    threadCreateSession: async (operationId: string, thread: string) => {
-      const made = placements.get(operationId)
-      if (made) return made
-      const apex = (await window.mako?.apexes())?.some((entry) => entry.thread === thread) === true
-      const session = SessionIdSchema.parse(crypto.randomUUID())
-      const placement = { thread: apex ? ThreadIdSchema.parse(thread) : ThreadIdSchema.parse(crypto.randomUUID()), session }
-      placements.set(operationId, placement)
-      sessionThreads.set(session, placement.thread)
-      if (!apex) origins.set(placement.thread, { thread: placement.thread, why: "new", from: ThreadIdSchema.parse(thread) })
-      else {
-        const first = [...liveSnapshots.values()].find((snapshot) => snapshot.threadId === thread && snapshot.sessionId)?.sessionId
-        const before = apexGroups.get(thread)?.sessions ?? (first ? [{ id: SessionIdSchema.parse(first), origin: "started" as const, started: true }] : [])
-        const group: ThreadGroup = { id: placement.thread, sessions: [...before, { id: session, origin: "new", started: false }], live: session }
-        if (group.sessions.length > 1) {
-          apexGroups.set(thread, group)
-          emit({ type: "thread-group", change: { thread, group } })
-        }
-      }
-      return placement
+    threadCreateSession: async () => {
+      throw new Error("The mock desk has no Thread store, so it can't add a session to a Thread.")
     },
-    threadOrigin: async (thread: string) => origins.get(thread) ?? null,
     archiveThread: async (command) => {
       const { threadArchiveKey } =
         await import("@mako/host/contracts/thread-lifecycle")
@@ -2769,17 +2740,7 @@ export function installMockBridge() {
         beginSetup(session.id, options.title ?? "Set up", harness, working.cwd)
         return snapshot
       }
-      // A `+` draft's Session starts in the Thread its placement named: a new one beside a plain Thread, or the Apex.
-      const placed = options.session ? sessionThreads.get(options.session) : undefined
-      const thread = placed ?? ThreadIdSchema.parse(crypto.randomUUID())
-      if (placed && options.session) {
-        const group = apexGroups.get(placed)
-        if (group) {
-          const started: ThreadGroup = { ...group, sessions: group.sessions.map((member) => (member.id === options.session ? { ...member, started: true } : member)) }
-          apexGroups.set(placed, started)
-          emit({ type: "thread-group", change: { thread: placed, group: started } })
-        }
-      }
+      const thread = ThreadIdSchema.parse(crypto.randomUUID())
       if (making && options.worktree && !options.resume && !options.session) {
         const made = await makeWorktree(options.conversationId, cwd, thread, options.title ?? options.initialRequest?.text, options.worktreeStart)
         if (made) session.cwd = made.path
@@ -2792,9 +2753,8 @@ export function installMockBridge() {
         session: reply?.permission ? { ...session, status: "running" } : session,
         revision: 0,
         createdAt: Date.now(),
-        // The host files every session under a Thread; the mock stamps one so a new Thread can open beside it.
+        // The host files every session under a Thread; the mock stamps one so a new tab can open beside it.
         threadId: thread,
-        sessionId: options.session ?? SessionIdSchema.parse(crypto.randomUUID()),
         threadPath: options.threadPath,
         base,
         permissions: reply?.permission ? [reply.permission] : [],
@@ -2931,12 +2891,8 @@ export function installMockBridge() {
     liveFork: async (id: string, input: ForkInput) => {
       const parent = liveSnapshots.get(id)
       if (!parent) throw new Error("Missing mock source")
-      // A fork is a Thread of its own in its parent's place, its header naming the parent (`threadOrigin`).
-      const forked = ThreadIdSchema.parse(crypto.randomUUID())
-      if (parent.threadId && !input.move) origins.set(forked, { thread: forked, why: "fork", from: ThreadIdSchema.parse(parent.threadId) })
       const fork: LiveSnapshot = {
         ...parent,
-        ...(!input.move && { threadId: forked, sessionId: SessionIdSchema.parse(crypto.randomUUID()) }),
         session: {
           ...parent.session,
           id: input.id,

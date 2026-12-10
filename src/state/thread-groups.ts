@@ -7,9 +7,8 @@ import { acpStore } from "@/state/acp-state"
 import { createHook, createStore } from "@/state/store"
 
 /**
- * A draft started from a Thread's `+` (`docs/one-conversation.md`): on a plain Thread, a new Thread in its place; on an
- * Apex, a new conversation of it. Nothing is made until the first send. A Thread has at most one, and it stays while it
- * holds unsent text.
+ * A Thread's new tab: a Session it will get when the tab's first message is
+ * sent. A Thread has at most one, and it stays while it holds unsent text.
  */
 export interface SessionDraft {
   /** The operation ID that creates the tab's Session. */
@@ -20,8 +19,6 @@ export interface SessionDraft {
   title: string
   /** The Session created for the tab, once a send has asked for it. */
   session?: string
-  /** The Thread that Session is in, when it isn't `thread`: a plain Thread's `+` makes a new Thread beside it. */
-  placed?: string
   /** The agent picked in the tab, when one was. */
   harness?: string
   /** Where its text is kept, when it came from a Thread that joined this one. */
@@ -34,7 +31,6 @@ const SessionDraftSchema = z.object({
   cwd: z.string(),
   title: z.string(),
   session: z.string().uuid().optional(),
-  placed: z.string().uuid().optional(),
   harness: z.string().optional(),
   key: z.string().optional(),
 })

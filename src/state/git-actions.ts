@@ -43,9 +43,9 @@ export type GitHandoff = "here" | "new"
 export async function handGitAction(action: GitAction, where: GitHandoff): Promise<void> {
   const prompt = gitActionPrompt(forShownRepository(action))
   if (where === "new") {
-    if (!newSessionInThread()) throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
+    if (!newSessionInThread()) throw new Error("This conversation isn't in a Thread, so there's no Thread to add a session to.")
     const key = sessionDraftKey(openSessionDraft(threadGroupsStore.get()))
-    if (!key) throw new Error("The draft beside this Thread didn't open.")
+    if (!key) throw new Error("The new session's tab did not open.")
     const current = draftText(key)
     if (!current.includes(prompt)) rememberDraft(key, current.trim() ? `${current}\n\n${prompt}` : prompt)
     window.dispatchEvent(new CustomEvent("mako:focus-composer"))

@@ -169,10 +169,10 @@ export function FinishSheet({ open, conversation, row, harness, mode, running, o
       <div className="rv-finish-foot">
         <div role="radiogroup" aria-label="Send to" className="rv-scopes rv-scopes-inline">
           <button type="button" role="radio" aria-checked={where === "here"} className="rv-scope" onClick={() => setWhere("here")}>
-            This Thread
+            This Session
           </button>
           <button type="button" role="radio" aria-checked={where === "new"} disabled={!canStartNew} className="rv-scope" onClick={() => setWhere("new")}>
-            A new Thread here
+            A new Session
           </button>
         </div>
         {failure ? (

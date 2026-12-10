@@ -252,11 +252,6 @@ export function useWebApex(client: WebClient, deviceId: string | undefined, thre
   return useMemo(() => webApexOf({ byDevice, listed: listed ? { [thread]: listed } : {} }, deviceId, thread), [byDevice, listed, deviceId, thread])
 }
 
-/** Whether a Thread is an Apex, as the account lists it or its Mac said: its `+` is a new conversation of it. */
-export function useIsWebApex(thread: string): boolean {
-  return useWebApexes((state) => state.listed[thread] !== undefined || Object.values(state.byDevice).some((apexes) => apexes.some((apex) => apex.thread === thread)))
-}
-
 /** Every Apex on every Mac this page has read, and every one the account lists. */
 export function useEveryWebApex(): readonly (ApexEntry & { deviceId: string })[] {
   const byDevice = useWebApexes((state) => state.byDevice)

@@ -50,7 +50,6 @@ import {
   type SessionExecution,
 } from "../contracts/thread-execution.js"
 import { ThreadGroupSchema, type ThreadGroup } from "../contracts/thread-groups.js"
-import type { ThreadOrigin } from "../contracts/thread-origins.js"
 import type { RetiredWorktree, ThreadWorktree } from "../contracts/thread-worktrees.js"
 import type { ThreadPurpose, ThreadPurposeKind } from "../contracts/thread-purposes.js"
 import type { ThreadTitleEntry } from "../contracts/thread-titles.js"
@@ -61,7 +60,7 @@ import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../cont
 import { FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
-import { handTree, isApex, keepPreSplitCopy, liveSession, SPLIT_TABLES, splitApex, splitThreads, type Statements } from "./thread-split.js"
+import { keepPreSplitCopy, SPLIT_TABLES, splitThreads } from "./thread-split.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
 
 /**
@@ -689,8 +688,6 @@ CREATE TABLE IF NOT EXISTS thread_api_runs (
   thread_id TEXT PRIMARY KEY, record TEXT NOT NULL, created_at INTEGER NOT NULL);
 `
 const LooseRecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
-const SplitOriginRowSchema = z.lazy(() => z.object({ from_thread: z.string(), from_title: z.string().nullable() }))
-const PlaceOriginRowSchema = z.lazy(() => z.object({ why: z.string(), place_thread: z.string() }))
 const AtRowSchema = z.lazy(() => z.object({ at: z.number() }))
 const MarkRowSchema = z.lazy(() => z.object({
   thread_id: z.string(),
@@ -1333,12 +1330,7 @@ export class ThreadStore {
       start = end
       const group = head.merged_into
         ? this.group(ThreadIdSchema.parse(head.thread_id))
-        : ThreadGroupSchema.parse({
-          id: head.thread_id,
-          sessions: members.map((member) => groupMember(member.session_id, member.origin, member.started !== 0, member.parent_session)),
-          // An Apex's newest conversation leads it; the others are history (`liveSession`).
-          ...(this.oneConversation && isApex(this.prepared, head.thread_id) && { live: liveSession(this.prepared, head.thread_id) }),
-        })
+        : ThreadGroupSchema.parse({ id: head.thread_id, sessions: members.map((member) => groupMember(member.session_id, member.origin, member.started !== 0, member.parent_session)) })
       if (group) found.push({ first: Math.min(...members.map((member) => member.added_at)), id: head.thread_id, group })
     }
     const groups = found.sort((left, right) => left.first - right.first || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)).map(({ group }) => group)
@@ -2665,7 +2657,6 @@ export class ThreadStore {
         const started = Boolean(this.sql("SELECT 1 AS found FROM journals WHERE session_id = ? UNION ALL SELECT 1 FROM sources WHERE session_id = ? LIMIT 1").get(session, session))
         return groupMember(session, row.origin, started, row.parent_session)
       }),
-      ...(this.oneConversation && isApex(this.prepared, thread.id) && { live: liveSession(this.prepared, thread.id) }),
     })
   }
 
@@ -3042,57 +3033,9 @@ export class ThreadStore {
     })
   }
 
-  /**
-   * Back to a Thread: its profile goes; its history, its Fins and its files stay. A plain Thread is one conversation
-   * (`oneConversation`), so an Apex that held several gives each earlier one a Thread of its own beside it, and its
-   * newest keeps the Thread and every Fin (`splitApex`).
-   */
+  /** Back to a Thread: its profile goes; its history, its Fins and its files stay. */
   dropApex(thread: string): boolean {
-    return this.write(() => {
-      const dropped = this.sql("DELETE FROM apexes WHERE thread_id = ?").run(thread).changes > 0
-      if (dropped && this.oneConversation) {
-        const made = splitApex(this.prepared, thread, this.now())
-        if (made.length) hostLog("threads", "an Apex made a Thread again keeps its newest conversation; its earlier ones are Threads beside it", { thread, made: made.length })
-      }
-      return dropped
-    })
-  }
-
-  /** The conversation that speaks for a Thread and leads its Fins: its newest Session (`liveSession`). */
-  liveSession(thread: string): SessionId | undefined {
-    this.syncVersion()
-    const id = this.thread(ThreadIdSchema.parse(thread))?.id
-    const live = id ? liveSession(this.prepared, id) : undefined
-    return live ? SessionIdSchema.parse(live) : undefined
-  }
-
-  /**
-   * Where a Thread came from, for its header: the Thread it was forked from (its Session's parent's Thread), the one it
-   * was split from, or the one beside which it was opened. Undefined for a Thread that started on its own.
-   */
-  threadOrigin(thread: ThreadId): ThreadOrigin | undefined {
-    const record = this.thread(thread)
-    if (!record) return undefined
-    const placed = this.sql("SELECT why, place_thread FROM thread_places WHERE thread_id = ?").get(record.id)
-    const split = this.sql("SELECT from_thread, from_title FROM thread_splits WHERE thread_id = ?").get(record.id)
-    const session = record.sessions[0]
-    const parent = session ? this.sessionRow(session).parent_session : null
-    const forked = parent ? this.placeSession(parent).thread : undefined
-    if (forked && forked !== record.id) {
-      const origin: ThreadOrigin = { thread: record.id, why: "fork", from: forked }
-      if (!this.thread(forked)) origin.gone = true
-      return origin
-    }
-    if (split) {
-      const row = SplitOriginRowSchema.parse(split)
-      const named = ThreadIdSchema.parse(row.from_thread)
-      const origin: ThreadOrigin = { thread: record.id, why: "split", from: this.thread(named)?.id ?? named }
-      if (row.from_title !== null) origin.fromTitle = row.from_title
-      return origin
-    }
-    if (!placed) return undefined
-    const row = PlaceOriginRowSchema.parse(placed)
-    return { thread: record.id, why: row.why === "fork" ? "fork" : "new", from: this.placeOf(ThreadIdSchema.parse(row.place_thread)) }
+    return this.write(() => this.sql("DELETE FROM apexes WHERE thread_id = ?").run(thread).changes > 0)
   }
 
   /**
@@ -3520,16 +3463,13 @@ export class ThreadStore {
       const away = this.awayOwner(thread.sessions)
       // A Thread that runs elsewhere stays whole: the machine running it is told of its new Session in that same Thread,
       // and a Thread minted beside it here would be one it never heard of.
-      const apex = isApex(this.prepared, thread.id)
-      if (this.oneConversation && sameOwner(away, this.self) && !apex) {
+      if (this.oneConversation && sameOwner(away, this.self)) {
         // A second conversation is a Thread of its own, beside this one.
         const session = this.mintBeside(thread.id, "new", "new", null, input.actor, away, input.session)
         return this.placeSession(session)
       }
       const session = this.mintSession("new", null, input.actor, away, input.session)
       this.addMember(thread.id, session, input.actor)
-      // An Apex started afresh: its new conversation leads every Fin, and its earlier ones are history.
-      if (this.oneConversation && apex) handTree(this.prepared, thread.id, session)
       this.sql("UPDATE threads SET revision = revision + 1 WHERE id = ?").run(thread.id)
       return { thread: thread.id, session: SessionIdSchema.parse(session) }
     }, PlacementSchema))
@@ -4472,14 +4412,8 @@ export class ThreadStore {
     this.addMember(home, session, actor)
     // It goes on as the Thread, and its archived source splits off at the next open: the Session first in order keeps
     // the Thread, with its name, purpose and Fins.
-    if (this.oneConversation && ancestry.move) {
-      // An Apex is never split: its conversation that went on is its newest, last in order, as every reader of an Apex
-      // takes its live one. A plain Thread's goes first, so it keeps the Thread when the archived source splits off.
-      if (isApex(this.prepared, home)) this.sql("UPDATE memberships SET position = (SELECT max(position) + 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
-      else this.sql("UPDATE memberships SET position = (SELECT min(position) - 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
-      // The Fins its parent started go on with it, so they don't leave with the archived source at the next split.
-      if (parent) handTree(this.prepared, home, session, parent)
-    }
+    if (this.oneConversation && ancestry.move)
+      this.sql("UPDATE memberships SET position = (SELECT min(position) - 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
     this.sql("UPDATE threads SET revision = revision + 1 WHERE id = ?").run(home)
     return session
   }
@@ -4667,8 +4601,7 @@ export class ThreadStore {
     if (this.oneConversation) {
       const self = ExecutionOwnerSchema.parse(JSON.parse(z.string().parse(this.meta("self"))))
       const counts = splitThreads(this.db, { self, now: this.now(), actor, ...(this.afterSplitThread && { afterThread: this.afterSplitThread }) })
-      const { unplaced, ...counted } = counts
-      if (counts.threads || counts.deferred) hostLog("threads", "split Threads into one conversation each", { ...counted, unplaced: unplaced.length, ...(unplaced.length && { unplacedFins: unplaced.join(" ") }) })
+      if (counts.threads || counts.deferred) hostLog("threads", "split Threads into one conversation each", { ...counts })
     }
     this.db.prepare("INSERT OR IGNORE INTO store_migrations (version, applied_at) VALUES (?, ?)").run(THREAD_STORE_MIGRATION, this.now())
   }
@@ -4853,9 +4786,6 @@ export class ThreadStore {
     const found = this.sql("SELECT session_id FROM native_claims WHERE device_id = ? AND harness = ? AND native_id = ?").get(this.deviceId, harness, nativeId)
     return found ? SessionRowSchema.parse(found).session_id : undefined
   }
-
-  /** The store's statements for the split's helpers (`thread-split.ts`), through `sql` so what's held forgets their writes. */
-  private readonly prepared: Statements = { prepare: (text) => this.sql(text) }
 
   private sql(text: string): StatementSync {
     let statement = this.statements.get(text)

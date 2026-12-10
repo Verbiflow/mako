@@ -24,8 +24,7 @@ Object.assign(globalThis, {
 
 const { renderToStaticMarkup } = await import("react-dom/server")
 const { EMPTY_FOLD, foldThreads, foldedThreadState, presenceThreadStatus, sameFoldedThreadState, sessionRunning, sessionStateText } = await import("../src/lib/thread-fold")
-const { apexHistory, draftWords, sessionTabTitle, stripTabTitle, threadSessionTabs } = await import("../src/state/thread-sessions")
-const { apexesStore } = await import("../src/state/apexes")
+const { sessionTabTitle, stripTabTitle, threadSessionTabs } = await import("../src/state/thread-sessions")
 const { discardSessionDraft, leaveSessionDraft, putSessionDraft, rowThread, sessionDraftKey, threadGroupsStore } = await import("../src/state/thread-groups")
 const { threadArchiveKey } = await import("@mako/host/contracts/thread-lifecycle")
 const { rememberDraft } = await import("../src/state/drafts")
@@ -231,12 +230,11 @@ assert.match(strip, /aria-selected="true"[^>]*data-tab-id="agent"[^>]*data-sessi
 assert.equal((strip.match(/role="tab"/g) ?? []).length, 3)
 assert.match(strip, />Fix rail flicker</)
 assert.match(strip, />Draft</, "a new tab off screen reads as a draft")
-assert.match(strip, /aria-label="New Thread here"[^>]*data-add-session="new"/, "a plain Thread's + makes a new Thread in its place, and says so")
+assert.match(strip, /aria-label="New session"[^>]*data-add-session="new"/, "the + says what it does")
 assert.doesNotMatch(strip, /aria-haspopup="menu"/, "and opens a new tab directly: Sessions from elsewhere never join a Thread")
 assert.doesNotMatch(strip, /data-new/, "tabs painted with their strip do not animate")
 assert.match(strip, /aria-label="Archive Codex"/, "a Session tab archives that Session alone")
-assert.match(strip, /aria-label="Close New Thread here"/)
-assert.doesNotMatch(strip, /data-history/, "a plain Thread has no history tabs")
+assert.match(strip, /aria-label="Close new tab"/)
 
 const alone = renderToStaticMarkup(
   <TooltipProvider>
@@ -258,35 +256,6 @@ const renamed = renderToStaticMarkup(
 )
 assert.match(renamed, />Greeter</, "the lone tab takes the Thread's new name")
 assert.doesNotMatch(renamed, />Fix rail flicker</)
-
-/* An Apex: one identity, its newest conversation live, the rest history ---- */
-
-// A plain Thread is one conversation: `+` makes a Thread beside it. An Apex keeps its conversations, and `+` starts a
-// new one that leads its Fins from then on (`docs/one-conversation.md`).
-assert.equal(draftWords(false).tab, "New Thread here")
-assert.equal(draftWords(true).tab, "New conversation")
-const live = { ...group, live: SessionIdSchema.parse(second) }
-assert.equal(apexHistory(live, first, true), true, "an Apex's earlier conversation is history")
-assert.equal(apexHistory(live, second, true), false, "its newest is live")
-assert.equal(apexHistory(live, first, false), false, "a Thread that isn't an Apex has no history")
-assert.equal(apexHistory(group, first, true), false, "nor does an Apex whose host names no live conversation")
-assert.equal(apexHistory(live, undefined, true), false, "nor a draft")
-// SAFETY: `threadIsApex` reads only whether the Thread has an entry; the rest of an Apex's profile is never read here.
-apexesStore.set((state) => ({ ...state, byThread: { [thread]: { thread, name: "Greeter", createdAt: 1, from: "new", by: "person" } as never } }))
-threadGroupsStore.set({ groups: { [thread]: live } })
-assert.equal(sessionTabTitle({ kind: "draft", id: draft.id, draft }), "New conversation", "an Apex's draft is a new conversation of it")
-const apexStrip = renderToStaticMarkup(
-  <TooltipProvider>
-    <div role="tablist">
-      <SessionTabList tabs={tabs} here={{ thread, session: second }} paneId="main" agentActive />
-    </div>
-  </TooltipProvider>
-)
-assert.match(apexStrip, /aria-label="New conversation"[^>]*data-add-session="new"/, "an Apex's + starts a new conversation of it")
-assert.match(apexStrip, new RegExp(`data-session-tab="${first}"[^>]*data-history="true"`), "its earlier conversation's tab is history")
-assert.doesNotMatch(apexStrip, new RegExp(`data-session-tab="${second}"[^>]*data-history`), "its live one isn't")
-threadGroupsStore.set({ groups: {} })
-apexesStore.set((state) => ({ ...state, byThread: {} }))
 
 discardSessionDraft(thread)
 assert.equal(threadGroupsStore.get().drafts[thread], undefined)
