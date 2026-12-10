@@ -2,6 +2,7 @@ import { useState } from "react"
 import { formatBytes } from "@/lib/format"
 import { binarySizes } from "@/lib/git-binary"
 import { cn } from "@/lib/utils"
+import { ZoomImage } from "@/components/viewer/zoom-surface"
 import type { GitBinarySide, GitDiff } from "@/lib/types"
 
 /** Light and dark squares behind an image, so transparent pixels read as transparent. */
@@ -57,18 +58,21 @@ function ImageSide({ label, side }: { label: string; side: GitBinarySide | null 
         <span className="font-medium text-muted-foreground">{label}</span>
         {side ? <span className="tabular">{[size ? `${size.width} × ${size.height}` : null, formatBytes(side.bytes)].filter(Boolean).join(" · ")}</span> : null}
       </span>
-      <div className={cn("flex min-h-24 items-center justify-center overflow-hidden ring-1 ring-hairline", side?.image && CHECKER)}>
-        {side?.image ? (
-          <img
-            src={side.image}
-            alt={`${label}: ${size ? `${size.width} by ${size.height}` : "image"}`}
-            onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
-            className="max-h-[60vh] max-w-full object-contain [image-rendering:auto]"
-          />
-        ) : (
+      {side?.image ? (
+        // Pinch, ⌘+ or a double-click zooms it in place to compare the two closely; a finger scrolls the page until then.
+        <ZoomImage
+          flow
+          src={side.image}
+          alt={`${label}: ${size ? `${size.width} by ${size.height}` : "image"}`}
+          onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+          className={cn("flex min-h-24 items-center justify-center ring-1 ring-hairline", CHECKER)}
+          imageClassName="max-h-[60vh] max-w-full object-contain [image-rendering:auto]"
+        />
+      ) : (
+        <div className="flex min-h-24 items-center justify-center overflow-hidden ring-1 ring-hairline">
           <span className="px-3 py-6 text-label text-faint">{side ? "Too large to show" : label === "Before" ? "Added" : "Deleted"}</span>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }
