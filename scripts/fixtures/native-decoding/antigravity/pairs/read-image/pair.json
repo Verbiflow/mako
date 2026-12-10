@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.26"
+    "version": "1.5.28"
   },
   "about": "Open swatch.png with your file read tool and tell me its colour. Don't run commands. A file read whose result is an image, then the answer.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/0e59014a-01ae-4bf9-b11c-8042de2805c1.db",
+      "path": ".gemini/mako-antigravity-key/conversations/a4658426-b5c4-4780-91a7-50ed1be7d5fb.db",
       "known": []
     }
   ]
