@@ -639,6 +639,7 @@ export const HOST_CHANNELS = [
   "mako:thread-titles",
   "mako:thread-titles-import",
   "mako:thread-unfollow",
+  "mako:thread-watched",
   "mako:threads",
   "mako:threads-act",
   "mako:threads-move",

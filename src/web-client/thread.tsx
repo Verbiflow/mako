@@ -52,6 +52,7 @@ import { FinOfApexContext, OpenChildContext, childSession, placedSessionOf } fro
 import { PhoneFinCount } from "./apex-fins"
 import { transcriptChunk } from "./chunks"
 import { useOpenConversation } from "./open-conversation"
+import { useThreadWatched } from "./thread-watched"
 import { TranscriptLoading } from "./transcript-loading"
 import { CodeLine, CodeSlowLine } from "./code-unavailable"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -203,6 +204,8 @@ export function ThreadBody({ thread, session, desk = false, openedBy = "person",
   // Opened here, as the screen mounts, while the transcript's code below may still be on its way: the read doesn't wait for it.
   useOpenConversation(session, !thread.archived && !noCopy)
   useThreadApp(client, session.row.conversation, owner, session.row.folder, live)
+  // The person watching it here: its Apex's Fins' results reach it at once meanwhile (`ThreadViewers`).
+  useThreadWatched(client, session.row.conversation, owner, live)
   // The renderer's live conversation (its transcript, approvals and questions, the desktop's own code), its own chunk.
   const transcript = transcriptChunk.use()
   const transcriptFailed = transcriptChunk.useFailed()
