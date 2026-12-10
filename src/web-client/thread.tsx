@@ -106,7 +106,7 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, onOpenThr
   const session = thread.sessions.find((each) => each.row.session === (sessionId ?? openedOn)) ?? openingSession(thread)
   if (sessionId === undefined && openedOn !== session.row.session && !thread.sessions.some((each) => each.row.session === openedOn)) setOpenedOn(session.row.session)
   const owner = ownerOf(session)
-  const addingTo: AddingTo | undefined = session.row.folder && !thread.archived && !session.quietSince ? { thread: thread.id, folder: session.row.folder, owner, where: session.where === CLOUD_WHERE ? "Cloud" : session.where, conversation: session.row.conversation, harness: session.row.harness, ...(apex && { apex: true as const }) } : undefined
+  const addingTo: AddingTo | undefined = session.row.folder && !thread.archived && !session.quietSince ? { thread: thread.id, folder: session.row.folder, owner, where: session.where === CLOUD_WHERE ? "Cloud" : session.where, ...(apex && { apex: true as const }) } : undefined
   const opened = child ? child.own ?? childSession(session, child.agent) : undefined
   const openChild = (agent: NativeAgent) => {
     if (!agent.child?.conversation) return

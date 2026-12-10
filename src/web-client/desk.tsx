@@ -520,7 +520,7 @@ function DeskThread({ threadId, sessionId, addSessionRef, onArchived, onSession,
   }, [client, seenThread])
   const session = thread ? (thread.sessions.find((each) => each.row.session === (sessionId ?? openedOn)) ?? openingSession(thread)) : undefined
   if (thread && session && sessionId === undefined && openedOn !== session.row.session && !thread.sessions.some((each) => each.row.session === openedOn)) setOpenedOn(session.row.session)
-  const addingTo: AddingTo | undefined = thread && session?.row.folder && !thread.archived && !session.quietSince ? { thread: thread.id, folder: session.row.folder, owner: ownerOf(session), where: session.where === CLOUD_WHERE ? "Cloud" : session.where, conversation: session.row.conversation, harness: session.row.harness, ...(apex && { apex: true as const }) } : undefined
+  const addingTo: AddingTo | undefined = thread && session?.row.folder && !thread.archived && !session.quietSince ? { thread: thread.id, folder: session.row.folder, owner: ownerOf(session), where: session.where === CLOUD_WHERE ? "Cloud" : session.where, ...(apex && { apex: true as const }) } : undefined
   const canAdd = addingTo !== undefined
   useEffect(() => {
     addSessionRef.current = canAdd

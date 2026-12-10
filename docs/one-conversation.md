@@ -68,16 +68,9 @@ Decided on 2026-12-09.
   (`retireStaleCheckIns`), so history is never woken by it.
 - **"New Thread here" and an Apex's new conversation keep the mode** the Thread on screen ran under, its access or
   plan mode (`SessionDraft.access`), for that Thread's harness; the tab's access picker shows it, and a pick there
-  replaces it. Another harness starts at the person's choice for it. The web app's `+` sheet does the same: it starts
-  on the Thread's harness in the mode its conversation runs in now (`startAccess` in `src/web-client/access.ts`), and a
-  level picked in the sheet is for that start alone, never the account's choice for every device.
-- **"Opened beside …" names the Thread `+` was pressed on.** The new Thread works in the place's owner's worktree
-  (`thread_places.place_thread`), which may be another Thread beside the owner; `thread_places.from_thread` keeps the
-  Thread it was opened from, for its header (`threadOrigin`). The column came after migration 7, so a store gets it at
-  its next open (`keepPlaceSources`); a row from before it names the owner, as it did then.
+  replaces it. Another harness starts at the person's choice for it.
 
-`test:fin-ownership` (the store, the Threads beside a Fin, the check-in's repair, and the crumb naming the Thread `+`
-was pressed on), `scripts/test-web-client.ts` (the web `+` sheet's carried access), `test:orch-front-door` (wakes,
+`test:fin-ownership` (the store, the Threads beside a Fin and the check-in's repair), `test:orch-front-door` (wakes,
 listing and sends on the agents' engine, a Fin at work through the split, and an Apex's `+` ending the earlier
 conversation's check-in), `test:apexes` (filing, and an Overview drawing a finished Fin once) and `test:thread-tabs`
 (the carried mode, and drafts carried over the split) hold each case.
@@ -352,14 +345,12 @@ Landed on 2026-12-10, from what the real-app proof turned up:
   over `carryDrafts`).
 - `undoThreadSplits` drops the sibling edges it made before a Thread is whole again.
 
-Landed after that: the web app's `+` sheet carries the Thread's harness and mode, and "Opened beside …" names the
-Thread `+` was pressed on rather than the place's owner (`thread_places.from_thread`), as above.
-
 Left, each its own pull request:
 
 1. **The host's last pieces.** Passing the place's owner on when it moves away (above): a move carries the owner's
    `thread_worktrees` row today, and the siblings keep naming it; `forksOf` naming a harness's own forks for the
-   crumb; `live-forks.ts` dropping `thread: "new"`.
+   crumb; `live-forks.ts` dropping `thread: "new"`. The web app's `+` sheet still starts at the person's access choice,
+   not the source Thread's mode.
 2. **The notifications drop `threadSiblings`.** The rail's fold stays: an Apex keeps its conversations, so it is the
    one row that folds.
 3. **The phone and split panes read an Apex's earlier conversations as history**, as the desk's main composer does.

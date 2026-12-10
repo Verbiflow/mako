@@ -24,7 +24,7 @@ import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-g
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
 import { shouldOffer } from "../src/web-client/install"
 import { HeldPreviews, type Picked } from "../src/web-client/attachments"
-import { accessInEffect, chooseAccess, orderedModes, readAccessChoices, startAccess, type Ladder } from "../src/web-client/access"
+import { accessInEffect, chooseAccess, orderedModes, readAccessChoices, type Ladder } from "../src/web-client/access"
 import { AccessChoosingSchema, type AccessChoices } from "@mako/protocol/access-choices"
 import { delayedStatusDeadline, stepDelayedStatus, type DelayedStatus } from "../src/web-client/delayed-status"
 import { returnKind } from "../src/web-client/resume"
@@ -425,16 +425,6 @@ test("a start runs in the access the person chose for its harness, the one their
   assert.deepEqual(accessInEffect("cursor", {}, cursor), { tier: "full", label: "Full access" })
   assert.equal(accessInEffect("claude", { claude: { mode: "plan" } }, claude).label, "Read-only")
   assert.deepEqual(orderedModes(claude.modes).map((mode) => mode.id), ["plan", "default", "bypassPermissions"])
-
-  // A Thread's `+` starts in the mode its conversation runs in, as the desk's New Thread here does, over the account's
-  // choice; on another harness, or with a mode the harness no longer offers, the account's choice decides.
-  const asked = { claude: { mode: "default", access: "ask" } }
-  const carried = { harness: "claude", mode: "bypassPermissions", access: "full" as const }
-  assert.deepEqual(startAccess("claude", carried, asked, claude), { mode: "bypassPermissions", tier: "full", label: "Full access", detail: "Bypass permissions" })
-  assert.deepEqual(startAccess("claude", carried, asked, undefined), { mode: "bypassPermissions", tier: "full", label: "Full access" }, "no ladder yet: the tier it carries")
-  assert.equal(startAccess("codex", carried, { codex: { mode: "read-only" } }, undefined).mode, "read-only")
-  assert.equal(startAccess("claude", { harness: "claude", mode: "gone" }, asked, claude).mode, "default")
-  assert.equal(startAccess("claude", { harness: "claude" }, asked, claude).mode, "default", "a conversation not on screen carries no mode")
 
   // Read and changed in the account: one harness's choice sent, all of them answered.
   const sent: Array<{ method: string; path: string; body?: unknown }> = []
