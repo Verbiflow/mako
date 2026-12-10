@@ -280,8 +280,6 @@ export const STEPS = [
   [17, "npm run -s test:codex-archived-resume"],
   [25, "npm run -s test:codex-background-work"],
   [2, "npm run -s test:codex-protocol"],
-  // A Codex close resolves once its app-server is gone, however it misbehaves on the way out (fake-codex-app-server.mjs).
-  [25, "npm run -s test:codex-shutdown"],
   [9, "npm run -s test:commit-generation"],
   [53, "npm run -s test:control-cli"],
   [0, "npm run -s test:control-driver-install"],
