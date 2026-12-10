@@ -5,12 +5,17 @@ import { ArrowLeftIcon, GitBranchIcon, ShareIcon, LaptopIcon } from "lucide-reac
 import { ACCESS_TIERS, type AccessTier } from "@mako/host/contracts/access"
 import {
   AutomationDefinitionSchema,
+  automationGrace,
+  awayOrderOf,
   branchFor,
+  newAwayOrder,
   type AutomationDefinitionInput,
+  type AutomationStart,
   type AutomationResult,
   type AutomationTrigger,
 } from "@mako/host/contracts/automations"
 import { TriggerList } from "@/components/automations/trigger-fields"
+import type { AwayStep } from "@mako/protocol/automations-cloud"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { Action, FIELD, Keys, Segmented, Toggle } from "@/components/ui/kit"
 import { formatChord } from "@/extend/commands"
@@ -27,8 +32,10 @@ import {
   RESULT_WORDS,
   scheduleOccurrenceOf,
   triggerSentence,
-  WHEN_AWAY_WORDS,
 } from "@/lib/automation-words"
+import { placeName } from "@/lib/automation-placement-words"
+import { PlacementFields } from "@/components/automations/automation-placement"
+import { FORM_LABELS, FORM_SECTIONS } from "@/lib/automation-form"
 import { goesToChoices, goesToOwner, projectApexes, threadChoices } from "@/lib/automation-goes-to"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
@@ -67,9 +74,12 @@ interface Draft {
   reasoning: string
   rule?: number
   access: AccessTier
-  place: "here" | "cloud" | "device"
-  device: string
-  whenAway: "cloud" | "queue" | "skip"
+  /** `here`, `cloud` or `device:<name>`, picked from the person's devices (`PlacementFields`). */
+  place: string
+  /** Where a run goes when its place is away, in order. */
+  away: AwayStep[]
+  /** What the file said, kept while the order is the same so an older definition's fingerprint stays. */
+  whenAway: AutomationStart["whenAway"] | undefined
   worktree: boolean
   base: string
   branch: string
@@ -111,9 +121,10 @@ function draftOf(project: string, seed: Partial<AutomationDefinitionInput>, id: 
     reasoning: start.reasoning ?? "",
     ...(start.rule !== undefined && { rule: start.rule }),
     access: start.access ?? "edits",
-    place: place === "here" || place === "cloud" ? place : "device",
-    device: place.startsWith("device:") ? place.slice("device:".length) : "",
-    whenAway: start.whenAway ?? "queue",
+    place,
+    // A new automation (no file entry yet) tries another device and the cloud before it waits.
+    away: start.whenAway !== undefined ? awayOrderOf({ whenAway: start.whenAway }) : newAwayOrder(),
+    whenAway: start.whenAway,
     worktree: start.workspace !== undefined,
     base: start.workspace?.base ?? "",
     branch: start.workspace?.branch ?? "",
@@ -157,8 +168,8 @@ function definitionOf(draft: Draft) {
       ...(draft.reasoning && { reasoning: draft.reasoning }),
       ...(draft.rule !== undefined && { rule: draft.rule }),
       access: draft.access,
-      place: draft.place === "device" ? `device:${draft.device.trim()}` : draft.place,
-      whenAway: draft.whenAway,
+      place: draft.place,
+      whenAway: draft.whenAway !== undefined && sameOrder(awayOrderOf({ whenAway: draft.whenAway }), draft.away) ? draft.whenAway : draft.away,
       ...(draft.worktree && { workspace: { ...(draft.base.trim() && { base: draft.base.trim() }), ...(draft.branch.trim() && { branch: draft.branch.trim() }) } }),
     },
     thread: draft.thread,
@@ -175,10 +186,16 @@ function definitionOf(draft: Draft) {
   }
 }
 
-/** Problems by field: `name`, `id`, `objective`, `trigger:<n>`, `triggers`, `device`, `gate`, `limits.<key>`, … */
-/** Whether a run of `draft` may go to the cloud: it runs there, or a cloud trigger sends it there while this Mac is off. */
+function sameOrder(a: readonly AwayStep[], b: readonly AwayStep[]): boolean {
+  return a.length === b.length && a.every((step, index) => step === b[index])
+}
+
+/**
+ * Whether a run of `draft` only ever goes to the cloud: its place is there, or a cloud trigger's only step when this
+ * device is away is the cloud. A cloud step after other devices is passed over for a harness the cloud doesn't run.
+ */
 function goesToCloud(draft: Draft): boolean {
-  return draft.place === "cloud" || (draft.whenAway === "cloud" && draft.triggers.some((trigger) => CLOUD_TRIGGERS.has(trigger.kind)))
+  return draft.place === "cloud" || (sameOrder(draft.away, ["cloud"]) && draft.triggers.some((trigger) => CLOUD_TRIGGERS.has(trigger.kind)))
 }
 const CLOUD_TRIGGERS: ReadonlySet<string> = new Set(["github", "slack", "linear", "sentry", "webhook"])
 
@@ -194,7 +211,7 @@ function problemsOf(draft: Draft, taken: ReadonlySet<string>, notInCloud: (harne
       const key =
         head === "prompt" ? String(second ?? "objective")
         : head === "triggers" && /^\d+$/.test(String(second)) ? `trigger:${String(second)}`
-        : head === "start" && second === "place" ? "device"
+        : head === "start" && (second === "place" || second === "whenAway") ? "place"
         : head === "start" && second === "workspace" ? `workspace.${String(third ?? "branch")}`
         : head === "limits" ? `limits.${String(second)}`
         : head === "gate" ? (second === "timeoutS" ? "gate.timeout" : "gate")
@@ -206,7 +223,6 @@ function problemsOf(draft: Draft, taken: ReadonlySet<string>, notInCloud: (harne
   if (!draft.objective.trim()) problems.set("objective", "Say what each run should do.")
   if (draft.id && taken.has(draft.id)) problems.set("id", "Another automation in this project has this id.")
   if (!draft.triggers.length) problems.set("triggers", "Add at least one trigger; “Only by Run now” is one.")
-  if (draft.place === "device" && !draft.device.trim()) problems.set("device", "Name the device it runs on.")
   if (draft.gate && !draft.gateCommand.trim()) problems.set("gate", "Write the command, or turn the gate off.")
   draft.triggers.forEach((trigger, index) => {
     if (trigger.kind === "github" && !/^[\w.-]+\/[\w.-]+$/.test(trigger.repo)) problems.set(`trigger:${index}`, "Name the repository as owner/repo.")
@@ -390,7 +406,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             {route.id && draft.id !== route.id ? <p className="text-label text-caution">{localWords("Renaming the id starts its run history and its on/off afresh on every Mac.")}</p> : null}
           </Block>
 
-          <Block title="What each run does" help="The brief its agent gets, as an Apex would start a Fin.">
+          <Block title={FORM_SECTIONS.prompt} help="The brief its agent gets, as an Apex would start a Fin.">
             <Labeled label="Objective">
               <textarea
                 aria-label="Objective"
@@ -405,46 +421,76 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               <Problem field="objective" text={shownProblem("objective")} />
             </Labeled>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Labeled label="Done when" hint="One a line">
+              <Labeled label={FORM_LABELS.doneWhen} hint="One a line">
                 <textarea aria-label="Done when" className={TEXTAREA} placeholder={"Every failure has a cause\nThe fix's tests pass"} value={draft.doneWhen} onChange={(event) => set("doneWhen", event.target.value)} />
               </Labeled>
-              <Labeled label="Boundaries" hint="One a line">
+              <Labeled label={FORM_LABELS.boundaries} hint="One a line">
                 <textarea aria-label="Boundaries" className={TEXTAREA} placeholder={"Don't touch the release branch\nNo new dependencies"} value={draft.boundaries} onChange={(event) => set("boundaries", event.target.value)} />
               </Labeled>
             </div>
-            <Labeled label="Its report says">
+            <Labeled label={FORM_LABELS.output} hint="What its report says">
               <input aria-label="Output" className={cn(FIELD, "w-full")} placeholder="Each failure, its cause, and the pull request that fixes it" value={draft.output} onChange={(event) => set("output", event.target.value)} />
             </Labeled>
           </Block>
 
-          <Block title="When it runs" help="Any of these starts a run. Run now always works, whatever's here.">
+          <Block title={FORM_SECTIONS.triggers} help="Any of these starts a run. Run now always works, whatever's here.">
             <TriggerList triggers={draft.triggers} cloudRegistered={cloudRegistered} problems={triggerProblems} onChange={(next) => set("triggers", next)} />
             <Problem field="triggers" text={shownProblem("triggers") ?? (tried ? problems.get("triggers") : undefined)} />
           </Block>
 
-          <Block title="What it starts" help="The harness, model and access its Thread starts with, and where.">
-            <StartFields now={now} draft={draft} set={set} problem={shownProblem("device")} cloudless={problems.get("harness")} />
+          <Block title={FORM_SECTIONS.start} help="The harness, model and access its Thread starts with, and where.">
+            <StartFields now={now} draft={draft} set={set} problem={shownProblem("place")} cloudless={problems.get("harness")} />
           </Block>
 
-          <Block title="Goes to" help="Who owns its runs. An Apex hears each run's outcome; a failure wakes it.">
+          <Block title={FORM_SECTIONS.thread} help="Who owns its runs, and the Thread each one works in. An Apex hears each run's outcome; a failure wakes it.">
+            <Group label={FORM_LABELS.to}>
+              <Choice
+                name="to"
+                value={draft.to}
+                onChange={(value) => set("to", value)}
+                options={goesToChoices(apexes, draft.to)}
+              />
+            </Group>
+            <Group label={FORM_LABELS.thread}>
+              <Choice
+                name="thread"
+                value={draft.thread}
+                onChange={(value) => set("thread", value)}
+                options={threadChoices(owner)}
+              />
+            </Group>
+          </Block>
+
+          <Block title={FORM_SECTIONS.limits}>
+            <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+              <Labeled label={FORM_LABELS.overlap}>
+                <Segmented
+                  label={FORM_LABELS.overlap}
+                  value={draft.overlap}
+                  onChange={(value) => set("overlap", value)}
+                  options={[
+                    { value: "skip", label: "Skip" },
+                    { value: "queue", label: "Queue" },
+                  ]}
+                />
+              </Labeled>
+              <NumberField label={FORM_LABELS.maxRunsPerDay} placeholder="No limit" value={draft.maxRunsPerDay} onChange={(value) => set("maxRunsPerDay", value)} problem={shownProblem("limits.maxRunsPerDay") ?? (tried ? problems.get("limits.maxRunsPerDay") : undefined)} field="limits.maxRunsPerDay" min={1} max={96} />
+              <NumberField label={FORM_LABELS.timeout} unit="minutes" value={draft.timeoutMin} onChange={(value) => set("timeoutMin", value)} problem={tried || touched["limits.timeoutMin"] ? problems.get("limits.timeoutMin") : undefined} field="limits.timeoutMin" min={1} max={1440} onBlur={() => touch("limits.timeoutMin")} />
+              <NumberField label={FORM_LABELS.tokenBudget} placeholder="No budget" unit="tokens" value={draft.tokenBudget} onChange={(value) => set("tokenBudget", value)} problem={tried ? problems.get("limits.tokenBudget") : undefined} field="limits.tokenBudget" min={10000} step={10000} />
+            </div>
+          </Block>
+
+          <Block title={FORM_SECTIONS.result}>
             <Choice
-              name="to"
-              value={draft.to}
-              onChange={(value) => set("to", value)}
-              options={goesToChoices(apexes, draft.to)}
+              name="result"
+              value={draft.result}
+              onChange={(value) => set("result", value)}
+              options={entriesOf(RESULT_WORDS).map(([value, words]) => ({ value, label: words.label, detail: words.detail }))}
             />
+            {draft.result === "pull-request" && !draft.worktree ? <p className="text-label text-caution">A pull request needs a branch of its own: turn on “Its own worktree” above.</p> : null}
           </Block>
 
-          <Block title="Thread">
-            <Choice
-              name="thread"
-              value={draft.thread}
-              onChange={(value) => set("thread", value)}
-              options={threadChoices(owner)}
-            />
-          </Block>
-
-          <Block title="Gate" help="A cheap command run first in the project folder: exit 0 runs, exit 1 skips quietly, anything else fails. A JSON object it prints is the run's context; its key stops a repeat.">
+          <Block title={FORM_SECTIONS.details} help="A gate: a cheap command run first in the project folder: exit 0 runs, exit 1 skips quietly, anything else fails. A JSON object it prints is the run's context; its key stops a repeat.">
             <div className="flex items-center gap-2.5">
               <Toggle label="Check first with a command" on={draft.gate} onChange={() => set("gate", !draft.gate)} />
               <span className="text-ui text-foreground">Check first with a command</span>
@@ -452,7 +498,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             {draft.gate ? (
               <div className="flex flex-col gap-2">
                 <input
-                  aria-label="Gate command"
+                  aria-label={FORM_LABELS.gate}
                   data-gate-command
                   className={cn(FIELD, "w-full font-mono text-label")}
                   spellCheck={false}
@@ -463,42 +509,13 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
                 />
                 <Problem field="gate" text={shownProblem("gate")} />
                 <label className="flex items-center gap-2 text-label text-muted-foreground">
-                  Gives up after
+                  {FORM_LABELS.gateTimeout}
                   <input aria-label="Gate timeout in seconds" type="number" min={1} max={900} className={cn(FIELD, "h-7 w-20 tabular")} value={draft.gateTimeout} onChange={(event) => set("gateTimeout", event.target.value)} />
                   seconds
                 </label>
                 <Problem field="gate.timeout" text={problems.get("gate.timeout")} />
               </div>
             ) : null}
-          </Block>
-
-          <Block title="Limits">
-            <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-              <Labeled label="While a run is going">
-                <Segmented
-                  label="While a run is going"
-                  value={draft.overlap}
-                  onChange={(value) => set("overlap", value)}
-                  options={[
-                    { value: "skip", label: "Skip" },
-                    { value: "queue", label: "Queue" },
-                  ]}
-                />
-              </Labeled>
-              <NumberField label="Runs a day, at most" placeholder="No cap" value={draft.maxRunsPerDay} onChange={(value) => set("maxRunsPerDay", value)} problem={shownProblem("limits.maxRunsPerDay") ?? (tried ? problems.get("limits.maxRunsPerDay") : undefined)} field="limits.maxRunsPerDay" min={1} max={96} />
-              <NumberField label="Stop a run after" unit="minutes" value={draft.timeoutMin} onChange={(value) => set("timeoutMin", value)} problem={tried || touched["limits.timeoutMin"] ? problems.get("limits.timeoutMin") : undefined} field="limits.timeoutMin" min={1} max={1440} onBlur={() => touch("limits.timeoutMin")} />
-              <NumberField label="Tokens a run may spend" placeholder="No budget" unit="tokens" value={draft.tokenBudget} onChange={(value) => set("tokenBudget", value)} problem={tried ? problems.get("limits.tokenBudget") : undefined} field="limits.tokenBudget" min={10000} step={10000} />
-            </div>
-          </Block>
-
-          <Block title="What a run leaves">
-            <Choice
-              name="result"
-              value={draft.result}
-              onChange={(value) => set("result", value)}
-              options={entriesOf(RESULT_WORDS).map(([value, words]) => ({ value, label: words.label, detail: words.detail }))}
-            />
-            {draft.result === "pull-request" && !draft.worktree ? <p className="text-label text-caution">A pull request needs a branch of its own: turn on “Its own worktree” above.</p> : null}
           </Block>
         </form>
       </div>
@@ -535,7 +552,7 @@ function Summary({ draft }: { draft: Draft }) {
   const first = draft.triggers.find((trigger) => trigger.kind !== "manual")
   const when = first ? lowerFirstWord(triggerSentence(first)) : "only when you press Run now"
   const harness = draft.harness ? harnessLabel(draft.harness) : "your first harness with room"
-  const where = draft.place === "cloud" ? "in the cloud" : draft.place === "device" ? `on ${draft.device || "another device"}` : localWords("on this Mac")
+  const where = draft.place === "cloud" ? "in the cloud" : `on ${placeName(draft.place, undefined)}`
   const leaves = { "pull-request": "opens a pull request", report: "reports back in its Thread", act: "makes its changes directly" }[draft.result]
   const next = first?.kind === "schedule" ? nextRuns(first.cron, first.timezone, 1)[0] : undefined
   const more = draft.triggers.filter((trigger) => trigger.kind !== "manual").length - 1
@@ -621,32 +638,20 @@ function StartFields({ now, draft, set, problem, cloudless }: { now: number; dra
         </select>
       </Labeled>
       {draft.access === "full" ? <p className="-mt-1 text-label text-caution">Nothing waits for approval on full access. Give it its own worktree.</p> : null}
-      <Labeled label="Runs on">
-        <div className="flex flex-wrap items-center gap-2">
-          <Segmented
-            label="Runs on"
-            value={draft.place}
-            onChange={(value) => set("place", value)}
-            options={[
-              { value: "here", label: localWords("This Mac") },
-              { value: "cloud", label: "Cloud" },
-              { value: "device", label: "Another device" },
-            ]}
+      <Labeled label={FORM_LABELS.place} hint="Its preferred place, then where a run goes when that's away. Every device you turn it on registers it with your account.">
+        <div data-field-problem="place" className="w-full sm:w-80">
+          <PlacementFields
+            place={draft.place}
+            away={draft.away}
+            grace={automationGrace({ triggers: draft.triggers }, now)}
+            onChange={(place, away) => {
+              set("place", place)
+              set("away", away)
+            }}
           />
-          {draft.place === "device" ? <input aria-label="Device name" data-field-problem="device" className={cn(FIELD, "h-7 w-48")} placeholder="Studio" value={draft.device} onChange={(event) => set("device", event.target.value)} /> : null}
         </div>
-        <Problem field="device" text={problem} />
+        <Problem field="place" text={problem} />
       </Labeled>
-      {draft.place !== "cloud" && draft.triggers.some((trigger) => CLOUD_TRIGGERS.has(trigger.kind)) ? (
-        <Labeled label={localWords("If this Mac is off when a cloud trigger fires")} hint={localWords("Schedules and commits fire on this Mac; GitHub, Slack, Linear, Sentry and webhooks fire in your cloud account.")}>
-          <Segmented
-            label={localWords("If this Mac is off")}
-            value={draft.whenAway}
-            onChange={(value) => set("whenAway", value)}
-            options={entriesOf(WHEN_AWAY_WORDS).map(([value, label]) => ({ value, label }))}
-          />
-        </Labeled>
-      ) : null}
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2.5">
           <Toggle label="Its own worktree" on={draft.worktree} onChange={() => set("worktree", !draft.worktree)} />
@@ -683,6 +688,16 @@ function Block({ title, help, children }: { title: string; help?: string; childr
       </div>
       {children}
     </section>
+  )
+}
+
+/** A labelled group of choices: a field's heading over controls that carry their own labels. */
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex min-w-0 flex-col gap-1">
+      <span className="text-label text-muted-foreground">{label}</span>
+      {children}
+    </div>
   )
 }
 

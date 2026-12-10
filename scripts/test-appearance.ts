@@ -42,9 +42,11 @@ test("Mako's palette is index.css's tokens, and wearing it writes nothing", () =
   for (const [mode, text] of [["dark", root], ["light", light]] as const) {
     for (const [field, name] of names) assert.equal(mako[mode][field], token(text, name), `${mode} ${field} is index.css's --${name}`)
   }
-  assert.equal(themeCss(appearanceTheme({ theme: MAKO_THEME })), "", "chosen, Mako's own is no stylesheet")
-  assert.equal(themeCss(appearanceTheme(undefined)), "", "nor is none chosen")
-  assert.equal(themeCss(appearanceTheme({ theme: "mako" })), "", "by any case")
+  // Mako's own palette sets no tokens: with solid chrome its look writes nothing, and glass is the one chrome rule.
+  assert.equal(themeCss(appearanceTheme({ theme: MAKO_THEME }), "solid"), "", "chosen, Mako's own is no stylesheet")
+  assert.equal(themeCss(appearanceTheme(undefined), "solid"), "", "nor is none chosen")
+  assert.equal(themeCss(appearanceTheme({ theme: "mako" }), "solid"), "", "by any case")
+  assert.doesNotMatch(themeCss(appearanceTheme({ theme: MAKO_THEME }), "glass"), /--/, "and with glass, still no token")
 })
 
 test("every built-in reads at WCAG AA in both modes, and its stylesheet sets the tokens for each", () => {
@@ -193,6 +195,9 @@ test("an agent's appearance_set is the person's appearance preference, heard by 
   assert.equal((await call("mako:appearance-set", { look: "dusk", clientKey: "k8" })).outcome, "set")
   assert.deepEqual([store.value("appearance")?.theme, store.value("appearance")?.background, store.value("appearance")?.sidebar], ["Dusk", "aurora", "glass"])
   assert.equal((await call("mako:appearance-set", { sidebar: "frosted", clientKey: "k9" })).refused, "invalid")
+  assert.equal((await call("mako:appearance-set", { sidebar: "tinted", clientKey: "k10" })).refused, "invalid", "tinted is retired: glass or solid")
+  assert.equal((await call("mako:appearance-set", { sidebar: "solid", clientKey: "k11" })).outcome, "set")
+  assert.equal(store.value("appearance")?.sidebar, "solid")
 
   // The person's own choice in Settings: an ordinary later edit, naming no Thread, which the agent's next change replaces as its "before".
   await store.set("appearance", { theme: MAKO_THEME })
@@ -212,27 +217,32 @@ test("appearance_set refuses what it can't wear", async () => {
   assert.equal(store.value("appearance"), undefined, "nothing was changed")
 })
 
-test("a look sets palette, background and sidebar together, and Mako's own, solid, is still no stylesheet", () => {
-  assert.equal(LOOKS[0].name, MAKO_THEME, "Mako's own look comes first")
-  assert.deepEqual([LOOKS[0].background, LOOKS[0].sidebar], ["engraving", "solid"], "and is today's: the engraving, a solid sidebar")
+test("a theme sets palette, background and glass chrome together; solid Mako's own is still no stylesheet", () => {
+  assert.equal(LOOKS[0].name, MAKO_THEME, "Mako's own theme comes first")
+  assert.deepEqual([LOOKS[0].background, LOOKS[0].sidebar], ["engraving", "glass"], "today's engraving, the chrome glass")
   for (const look of LOOKS) {
     assert.ok(builtInTheme(look.theme), `${look.name} names a built-in palette`)
     assert.ok(BACKGROUNDS.some((background) => background.id === look.background), `${look.name} names a background`)
+    assert.equal(look.sidebar, "glass", `${look.name} shows its background through the chrome`)
   }
-  assert.equal(themeCss(undefined, "solid"), "", "today's look writes nothing")
-  assert.match(themeCss(undefined, "tinted"), /^:root:not\(\.light\)\{--shell:color-mix\(in oklab, oklch\(0\.175 0\.009 50\) 94%, oklch\(0\.74 0\.08 245\)\)\}:root\.light\{--shell:/, "tinted Mako sets the shell alone")
-  assert.match(themeCss(abyss, "tinted"), /--accent:var\(--raised\);--shell:color-mix\(in oklab, oklch\(0\.175 0\.018 250\) 94%, oklch\(0\.74 0\.085 222\)\)\}/, "a palette's tinted shell follows its tokens")
-  assert.equal(appearanceSidebar({ sidebar: "frosted" }), "solid", "a sidebar this build doesn't know reads as solid")
-  const glass = themeCss(abyss, "glass")
-  assert.match(glass, /\[data-rail\]\{background-color:color-mix\(in oklab, var\(--shell\) 70%, transparent\);-webkit-backdrop-filter:blur\(24px\) saturate\(1\.2\);backdrop-filter:blur\(24px\) saturate\(1\.2\)\}/, "a glass rail is frosted over the window's background")
-  assert.match(glass, /\[data-workbench\]\{background-color:color-mix\(in oklab, var\(--surface\) 80%, transparent\)\}/, "and the workbench keeps it calm behind the transcript")
-  assert.match(glass, /\[data-workbench\]:has\(\[data-empty-transcript\]\)\{background-color:transparent\}$/, "and clear over an empty Thread")
-  assert.equal(sidebarWorn("glass", false), "tinted", "glass that can't hold is worn tinted")
+  assert.equal(themeCss(undefined, "solid"), "", "Mako's palette with solid chrome writes nothing")
+  assert.equal(themeCss(undefined, "glass"), "[data-chrome]{background-color:transparent}", "glass is one rule: the chrome's planes clear")
+  assert.match(themeCss(abyss, "glass"), /--accent:var\(--raised\)\}\[data-chrome\]\{background-color:transparent\}$/, "after a palette's tokens")
+  assert.doesNotMatch(themeCss(abyss, "solid"), /data-chrome/)
+
+  // The retired `tinted`, still written by an older build, parses and reads as glass; anything else unknown reads as glass too.
+  assert.equal(readPreference("appearance", { theme: "Kelp", sidebar: "tinted" })?.sidebar, "tinted", "an older build's value still parses")
+  assert.equal(appearanceSidebar({ sidebar: "tinted" }), "glass", "and is worn as glass, which its chooser was after")
+  assert.equal(appearanceSidebar({ sidebar: "frosted" }), "glass")
+  assert.equal(appearanceSidebar({ sidebar: "solid" }), "solid")
+  assert.equal(appearanceSidebar(undefined), "glass", "glass by default")
+
+  assert.equal(sidebarWorn("glass", false), "solid", "glass that can't hold is worn solid")
   assert.equal(sidebarWorn("glass", true), "glass")
-  for (const theme of BUILT_IN_THEMES) assert.ok(glassHolds(theme), `${theme.name}'s text reads on a glass rail at its worst`)
-  const faint: Theme = { ...abyss, dark: { ...abyss.dark, muted: "oklch(0.6 0.01 250)" } }
-  assert.equal(glassHolds(faint), false, "a palette whose muted text wouldn't read on glass is worn tinted")
-  assert.equal(appearanceSidebar(undefined), "solid")
+  for (const theme of BUILT_IN_THEMES) assert.ok(glassHolds(theme), `${theme.name}'s chrome text reads on glass at its worst, dark and light`)
+  const faint: Theme = { ...abyss, light: { ...abyss.light, faint: "oklch(0.64 0.004 250)" } }
+  assert.equal(themeProblems(faint).length, 0, "a palette that reads on its own planes")
+  assert.equal(glassHolds(faint), false, "but whose faint text wouldn't on light glass is worn solid")
 })
 
 test("a page an agent shows wears the theme's tokens, first in its head, and its tool names them", () => {

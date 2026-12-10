@@ -2616,7 +2616,7 @@ export function ConversationTimeline({
               onClick={() => scrollToEnd("smooth")}
               aria-hidden={!showJump}
               tabIndex={showJump ? 0 : -1}
-              className="pressable flex h-7 items-center gap-1.5 rounded-full bg-raised px-3 text-ui whitespace-nowrap text-muted-foreground shadow-(--elevation-floating)"
+              className="pressable flex h-7 items-center gap-1.5 rounded-full bg-raised px-3 text-ui whitespace-nowrap text-muted-foreground shadow-(--elevation-raised)"
             >
               <ArrowDownIcon className="size-3" />
               Jump to latest

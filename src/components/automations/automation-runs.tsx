@@ -1,10 +1,12 @@
 import { memo, useEffect, useState } from "react"
 import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon, KeyRoundIcon } from "lucide-react"
-import type { AutomationRun } from "@mako/host/contracts/automations"
+import type { AutomationDefinition, AutomationRun } from "@mako/host/contracts/automations"
+import { WaitingRunActions } from "@/components/automations/automation-placement"
+import { placementWords } from "@/lib/automation-placement-words"
 import { LiveMark } from "@/components/ui/live-mark"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { Skeleton } from "@/components/ui/skeleton"
-import { causeWords, foldSkips, runAt, runLine, runStatus, runWhenWords, whenAgo, type RunEntry, type RunTone } from "@/lib/automation-words"
+import { causeWords, foldSkips, PLACED_STATUSES, runAt, runLine, runStatus, runWhenWords, whenAgo, type RunEntry, type RunTone } from "@/lib/automation-words"
 import { cn } from "@/lib/utils"
 import { automations, openRunThread, runsKey, useAutomations } from "@/state/automations"
 import { desktop } from "@/state/desktop"
@@ -14,7 +16,7 @@ import { desktop } from "@/state/desktop"
  * status, what started it, its gate's key and context, its result and pull request, and its Thread to open. Skips in
  * a row fold into one line that opens to show each.
  */
-export function AutomationRuns({ project, id, harness }: { project: string; id: string; harness?: string }) {
+export function AutomationRuns({ project, id, harness, definition }: { project: string; id: string; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
   const runs = useAutomations((state) => state.runs[runsKey(project, id)])
   useEffect(() => {
     void automations.loadRuns(project, id)
@@ -26,7 +28,7 @@ export function AutomationRuns({ project, id, harness }: { project: string; id: 
     <ol data-automation-runs={runs.length} className="-mx-2 flex flex-col">
       {foldSkips(runs).map((entry) => (
         <li key={entry.kind === "run" ? entry.run.occurrence : `skips:${entry.runs[0]!.occurrence}`}>
-          {entry.kind === "run" ? <RunRow run={entry.run} harness={harness} /> : <SkipFold entry={entry} harness={harness} />}
+          {entry.kind === "run" ? <RunRow run={entry.run} harness={harness} definition={definition} /> : <SkipFold entry={entry} harness={harness} />}
         </li>
       ))}
     </ol>
@@ -46,10 +48,12 @@ function runMark(tone: RunTone): "working" | "failed" | "needs" | "idle" | "queu
   return tone === "working" ? "working" : tone === "negative" ? "failed" : tone === "attention" ? "needs" : tone === "faint" ? "queued" : "idle"
 }
 
-const RunRow = memo(function RunRow({ run, harness }: { run: AutomationRun; harness?: string }) {
+const RunRow = memo(function RunRow({ run, harness, definition }: { run: AutomationRun; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
   const [open, setOpen] = useState(false)
   const status = runStatus(run)
   const line = runLine(run)
+  // A run that ran here or in the cloud after its preferred place couldn't take it says so above its result.
+  const placed = PLACED_STATUSES.has(run.status) ? undefined : placementWords(run)
   const checked = run.runWhen?.verdict === "run" ? runWhenWords(run) : undefined
   const eventUrl = run.cause.kind === "event" ? run.cause.url : undefined
   const thread = run.thread
@@ -83,8 +87,10 @@ const RunRow = memo(function RunRow({ run, harness }: { run: AutomationRun; harn
               {whenAgo(runAt(run))}
             </span>
           </div>
+          {placed ? <p data-run-placed className="text-label text-muted-foreground">{placed}</p> : null}
           {line ? <p data-run-line className={cn("text-label leading-relaxed", status.tone === "negative" ? "text-negative/90" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
           <div className="flex min-w-0 flex-wrap items-center gap-1 pt-0.5">
+            <WaitingRunActions run={run} definition={definition} />
             {thread ? (
               <button type="button" data-run-thread={thread.conversation} onClick={() => void openRunThread(run)} className="pressable flex h-6 items-center gap-1 px-1.5 text-label text-muted-foreground hover:bg-fill-selected hover:text-foreground">
                 Open Thread

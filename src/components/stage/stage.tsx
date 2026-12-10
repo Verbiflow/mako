@@ -251,6 +251,7 @@ export function Stage() {
             ) : null}
             <div
               ref={companionRef}
+              data-chrome
               style={coveredNow ? undefined : { width: shownWidth }}
               className={cn(
                 "companion-panel relative flex min-h-0 flex-col overflow-hidden bg-shell",

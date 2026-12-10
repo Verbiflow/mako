@@ -371,8 +371,8 @@ async function open(query = "", { ready = true, shown = false, profile = "", wal
   // Counting what renders from the page's first commit: the start's own components, in a load that isn't timed.
   if (walk) await send("Page.addScriptToEvaluateOnNewDocument", { source: "window.__perf.walk = true" })
   await send("Performance.enable", { timeDomain: "threadTicks" })
-  // A Mac set to Reduce transparency wears glass as tinted (`glassAllowed`): `MAKO_DESK_AUDIT_TRANSPARENCY=allow` reads
-  // the page as one on a Mac that isn't, so glass is what's measured.
+  // A Mac set to Reduce transparency wears solid chrome where no look was chosen (`sidebarInEffect`):
+  // `MAKO_DESK_AUDIT_TRANSPARENCY=allow` reads the page as one on a Mac that isn't, so the default glass is measured.
   if (process.env.MAKO_DESK_AUDIT_TRANSPARENCY === "allow") await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "no-preference" }] })
   if (settings.cpu > 1) await send("Emulation.setCPUThrottlingRate", { rate: settings.cpu })
   const evaluate = (code) => page.executeJavaScript(code)
@@ -898,7 +898,7 @@ const PHASES = {
     for (const id of process.env.MAKO_DESK_AUDIT_BACKGROUNDS?.split(",") ?? ["still", "engraving", "moonlit", "tide", "aurora", "swell"]) {
       const desk = await open("&events", { shown: true, ready: false, url: quiet })
       await desk.until("Boolean(document.querySelector('[data-rail-threads-heading], [data-exchange]'))", "the desk")
-      // `MAKO_DESK_AUDIT_SIDEBAR=glass`: each background behind the whole window, under a glass rail.
+      // `MAKO_DESK_AUDIT_SIDEBAR=glass`: each background frosted behind the whole window too, under clear chrome.
       const sidebar = process.env.MAKO_DESK_AUDIT_SIDEBAR ?? "solid"
       await desk.evaluate(`window.__deskPerf().then(({ prefsStore }) => (prefsStore.set({ theme: 'dark', appearance: { theme: 'Mako', background: ${JSON.stringify(id)}, sidebar: ${JSON.stringify(sidebar)} } }), true))`)
       const params = { key: "n", code: "KeyN", windowsVirtualKeyCode: 78, modifiers: 4 }

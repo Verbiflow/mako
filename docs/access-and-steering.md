@@ -188,23 +188,37 @@ colour transition held for that frame (`withoutTransitions`): one restyle, no
 layout and no React render (`npm run audit:desk -- --phases appearance`). The
 mode and the stylesheet are also kept in `mako.theme-early`, which `index.html`
 puts on the root before the first paint. Whatever draws colours of its own (the
-terminals) hears `mako:theme-painted` and recolours in place. Settings ›
-Appearance is one row of looks (`LOOKS`, `theme-picker.tsx`): each card a
-palette with the background and the sidebar that suit it, set in one click, and
-Mako's own first, today's look and the default; hover or focus previews it on the
-whole window. A folded Customize changes the background or the sidebar on its
-own: solid (today's), tinted (the shell washed with 6% of the accent) or glass.
-Glass moves the background from behind an empty Thread to behind the whole
-window (`WindowBackdrop`, in the window's own stacking context): the rail is a
-frosted pane over it (the shell at 70% with the background blurred through,
-`[data-rail]`) and the workbench mostly opaque (80%, `[data-workbench]`), so
-behind the transcript it stays calm and dimmed; over an empty Thread the workbench
-is clear, and the background shows as it did behind that pane alone. Glass is worn tinted where it can't hold
-(`sidebarWorn`): under Reduce transparency, where the window can't blur, or for a
-palette whose text wouldn't read on the rail or the workbench at the
-background's brightest (`glassHolds`; every built-in does). The phone has no rail: its background stays
-an empty Thread's. There are no sliders and no tokens for the person; an agent's
-own palette shows as a card.
+terminals) hears `mako:theme-painted` and recolours in place.
+
+Settings › Appearance has one model. **Theme** is a row of cards (`LOOKS`,
+`theme-picker.tsx`), each a palette with the background that suits it and glass
+chrome, set in one click; Mako's own comes first, today's palette and engraving,
+and is the default. Hover or focus previews a card on the whole window. One folded
+**Customize <theme>** changes the chosen theme's background, or its sidebars and
+title bar, Glass or Solid; the card then shows the change and says "customized",
+and **Reset to <theme>'s own** puts the card back. **Mode** is dark, light or
+auto. There are no sliders and no tokens for the person; an agent's own palette
+shows as a card.
+
+Glass is how the person sees the background through the chrome. Mako's window is
+opaque, as Capy's is (no vibrancy, which would show the desktop, not the
+background): behind the whole window lies a still, frosted copy of the background
+(`WindowBackdrop`, `.window-backdrop`), and the title bar, the rail and the right
+sidebar are clear over it (`[data-chrome]`, one rule in `themeCss`). The workbench
+and panes stay opaque, so the transcript is never read over it, and an empty
+Thread keeps its own moving scene. The frost is drawn in, never computed: the
+engraving is a 192-pixel density map of itself (`mako-ocean-haze.webp`) stretched
+over the window, and the other backgrounds are gradients, so there's no
+`backdrop-filter`, nothing in it moves, and it's painted once per change of look.
+How strongly each part shows is held under what the chrome's text can bear
+(`GLASS`, `glassHolds`): dark glass lifts the shell at most as far as 20% of the
+text's colour, or 40% of a deep, saturated accent, and light glass tints with a
+pale, clear accent instead of darkening, since colour costs no contrast and
+lightness does. Every built-in holds; an agent's palette that doesn't is worn
+solid. macOS's Reduce transparency sets only the default (solid where no theme was
+chosen): this glass isn't see-through, and a Mac with it on otherwise never showed
+glass at all. The retired `tinted` chrome, which read as transparency and wasn't,
+reads as glass. The phone has no sidebars: its Customize is the background alone.
 
 An agent reads and changes it with the in-Thread `mako` server's
 `appearance_get` and `appearance_set` (`AppearanceTool`), offered to Threads and

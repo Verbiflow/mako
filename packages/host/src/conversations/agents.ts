@@ -8075,7 +8075,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // What waits on the person for something no answer of its Apex's gives (needs-you: its subagent waiting on them,
     // say) is theirs.
     const on = !ask ? "person" : !why ? "lead" : ask.kind === "approval" ? "approval" : "person"
-    return { question: why ? `${line} (yours to answer: ${why})` : line, on, ...(ask && { ask }) }
+    return { question: why ? `${closed(line)} ${theirsLine(ask, why)}` : line, on, ...(ask && { ask }) }
   }
 
   /**
@@ -11092,6 +11092,22 @@ function sameWords(a: string, b: string): boolean {
 /** What only the person answers, whatever its Apex's access: a proposal approved where it's shown, a value they type. */
 function personOnly(ask: FinAsk | undefined): boolean {
   return Boolean(ask?.review || ask?.provide)
+}
+
+/** A line ended as a sentence, so another can follow it: "Approve: npm test" becomes "Approve: npm test." */
+function closed(line: string): string {
+  const trimmed = line.trimEnd()
+  return /[.?!:]$/.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
+/**
+ * Why an ask is the person's, said to them in a plain sentence after its line: "Only you can approve this." for what no
+ * Apex gives, else whose it would have been and why it isn't ("It's yours to answer, since the Thread that started it
+ * isn't on full access."). It once read "(yours to answer: only the person gives it)", which the person found clumsy.
+ */
+function theirsLine(ask: FinAsk | undefined, why: string): string {
+  if (personOnly(ask)) return ask?.review ? "Only you can approve this." : "Only you can provide this."
+  return `It's yours to answer, since ${why}.`
 }
 
 /** A harness's ask as a Fin's: an approval's options, or its one open question's. */

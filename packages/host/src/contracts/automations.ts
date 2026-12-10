@@ -4,7 +4,7 @@ import { sha256Hex } from "./sha256.js"
 import { PROPOSAL_FIELDS } from "./config-proposals.js"
 import { BriefSchema, PlaceSchema, ReportStatusSchema, type Brief } from "./agents.js"
 import { knownTimezone, parseCron } from "./automation-cron.js"
-import { automationClientKey, scheduleOccurrence } from "@mako/protocol/automations-cloud"
+import { AwayOrderSchema, WhenAwayWordSchema, automationClientKey, automationGraceMs, awayOrder, DEFAULT_AWAY_ORDER, PLACEMENT_REASONS, PLACEMENT_STEPS, scheduleOccurrence, type AwayStep } from "@mako/protocol/automations-cloud"
 import type { JsonValue } from "./json.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { ROUTE_LEVELS } from "./routing.js"
@@ -177,18 +177,55 @@ export const AutomationStartSchema = z.lazy(() => z.object({
   /** The number of the person's rule for Fins it follows (Settings › Models). */
   rule: z.number().int().positive().max(64).optional(),
   access: z.enum(ACCESS_TIER_NAMES).default("edits"),
-  /** `here` (this Mac), `cloud`, or `device:<name>`. `cloud` always runs in the cloud. */
+  /**
+   * The preferred place: `here` (the device that turned it on), `device:<name>` (a device of the person's by its
+   * name), or `cloud`. Every place is equal: the account offers each occurrence there first.
+   */
   place: PlaceSchema.default("here"),
   /**
-   * What the cloud does when a trigger fires there while this Mac is off: `cloud` starts it as a cloud Fin, `queue`
-   * (the default) hands it to the Mac when it's back (one catch-up within `AUTOMATION_CATCH_UP_GRACE_MS`), `skip`
-   * records it skipped.
+   * Where an occurrence goes when its preferred place can't take it, in order (`@mako/protocol/automations-cloud`'s
+   * `AwayStep`): another online device of the person's (`devices`), the cloud (`cloud`), then waiting for the preferred
+   * device within a grace that scales with its cadence (`wait`, `automationGrace`); past it, missed. Or its first word:
+   * `queue` (`["wait"]`), `cloud` (`["cloud"]`), `skip` (`[]`). Absent from a file, `queue`, as before the list, so an
+   * older definition keeps its fingerprint; a new one writes `DEFAULT_AWAY_ORDER` (`newAwayOrder`).
    */
-  whenAway: z.enum(["cloud", "queue", "skip"]).default("queue"),
+  whenAway: z.union([WhenAwayWordSchema, AwayOrderSchema]).default("queue"),
   /** Its own worktree: on `branch` if it exists, else a new branch from `base`. Absent: the project folder. */
   workspace: z.object({ base: z.string().min(1).max(200).optional(), branch: z.string().min(1).max(200).optional() }).optional(),
 }))
 export type AutomationStart = z.infer<typeof AutomationStartSchema>
+
+/** A start's away order, from either way its file writes it. */
+export function awayOrderOf(start: Pick<AutomationStart, "whenAway">): AwayStep[] {
+  return awayOrder(start.whenAway)
+}
+
+/**
+ * A new automation's away order, written out so the account tries another device and the cloud before it waits. A
+ * definition read from a file without one keeps `queue`, as before the order.
+ */
+export function newAwayOrder(): AwayStep[] {
+  return [...DEFAULT_AWAY_ORDER]
+}
+
+/** The device a place names (`device:<name>`), or undefined for `here` and `cloud`. */
+export function placeDevice(place: string): string | undefined {
+  return place.startsWith("device:") ? place.slice("device:".length) : undefined
+}
+
+/** Whether `place` names this device, called `self`: `here`, or `device:<its name>` (case aside). */
+export function placeIsSelf(place: string, self: string | undefined): boolean {
+  const device = placeDevice(place)
+  return place === "here" || (device !== undefined && self !== undefined && device.trim().toLowerCase() === self.trim().toLowerCase())
+}
+
+/**
+ * How late a missed occurrence may still start, by how often it runs (`automationGraceMs`): 30 minutes hourly or more
+ * often, 12 hours up to daily, 24 hours weekly or rarer. A Mac's catch-up after sleep and the account's wait both use it.
+ */
+export function automationGrace(definition: Pick<AutomationDefinition, "triggers">, at: number): number {
+  return automationGraceMs(definition.triggers, at)
+}
 
 /** A cheap deterministic check before a run: exit 0 runs, exit 1 skips, anything else fails. */
 export const AutomationGateSchema = z.lazy(() => z.object({
@@ -245,7 +282,7 @@ export const AutomationDefinitionSchema = z.object({
   name: z.string().trim().min(1).max(120),
   /** `agents_start`'s brief: objective, doneWhen, boundaries, output. */
   prompt: BriefSchema,
-  start: AutomationStartSchema.default({ access: "edits", place: "here", whenAway: "queue" }),
+  start: AutomationStartSchema.default({ access: "edits", place: "here", whenAway: "queue" as const }),
   thread: AutomationThreadSchema.default("new"),
   to: AutomationToSchema.default("new"),
   triggers: z.array(AutomationTriggerSchema).max(8).default([{ kind: "manual" }]),
@@ -261,7 +298,7 @@ export type AutomationDefinition = z.infer<typeof AutomationDefinitionSchema>
  */
 export const AUTOMATION_DEFINITION_GUIDE = [
   "id: lowercase letters, digits, . _ -, at most 80; name: up to 120 characters; prompt: {objective, doneWhen?: [..], boundaries?: [..], output?: what its report carries}",
-  "start?: {harness?: claude|codex|cursor|grok|opencode|devin, model?, reasoning?, rule?: n, access = edits (plan|chat|ask|edits|auto|full|deny), place = here (here|cloud|device:<name>), whenAway = queue (queue|cloud|skip), workspace?: {base?, branch?, may hold {date} {time} {automation} {run}}}",
+  "start?: {harness?: claude|codex|cursor|grok|opencode|devin, model?, reasoning?, rule?: n, access = edits (plan|chat|ask|edits|auto|full|deny), place = here (here|cloud|device:<name>), whenAway = [devices, cloud, wait] for a create (an ordered list of devices|cloud|wait: where a run goes when its place is away; [wait] for one that reads this device's own history), workspace?: {base?, branch?, may hold {date} {time} {automation} {run}}}",
   "thread = new (new|standing)",
   "to = new (new: a Thread of its own each run | apex:<handle>: that Apex owns it; standing, each run is a task in its Thread; new, a Fin of it | route: each run goes to the Apex that handles it, for events that vary)",
   "triggers = [{kind: manual}], up to 8: {kind: schedule, cron: five fields, timezone = UTC} | {kind: commit, branch?} | {kind: manual} | {kind: github, event: release|push|pull_request|check_failed|issue_comment|issues|workflow_run, repo: owner/name} | {kind: slack, event: message|mention|reaction, channels?} | {kind: linear, event: issue_created|issue_updated|comment, team?} | {kind: sentry, event: issue_created|issue_regressed|alert, project?} | {kind: webhook, secret: its name, coalesce?: {windowS}}; all but manual take runWhen?: one sentence an event must meet, and the cloud's (github on) filters?: {field: value or [values]}",
@@ -338,7 +375,10 @@ export type AutomationLocal = z.infer<typeof AutomationLocalSchema>
 
 /** Turns on after three failed runs in a row. */
 export const AUTOMATION_PAUSE_AFTER_FAILURES = 3
-/** A schedule missed while the Mac slept or Mako was closed runs once on waking, if it was due within this long. */
+/**
+ * A daily schedule's grace: one missed while the Mac slept or Mako was closed runs once on waking, if it was due within
+ * this long. Each automation's own is `automationGrace`, by its cadence.
+ */
 export const AUTOMATION_CATCH_UP_GRACE_MS = 12 * 60 * 60_000
 /** Queued runs past this many are recorded skipped. */
 export const AUTOMATION_QUEUE_LIMIT = 3
@@ -351,10 +391,12 @@ export const AUTOMATION_RUNS_KEPT = 100
 
 /**
  * How a run stands. `fired` while its Thread works; `completed` or `failed` once that Thread's turn ends, with its
- * result; `queued` until the run before it ends (`overlap: queue`). `skipped` (another run was going, the daily cap,
- * `runWhen`), `gate-skipped` (the gate's exit 1 or its key already ran) and `failed-to-start` never had a Thread.
+ * result; `queued` until the run before it ends (`overlap: queue`), or, the account's, while it waits for its preferred
+ * device. `skipped` (another run was going, the daily cap, `runWhen`), `gate-skipped` (the gate's exit 1 or its key
+ * already ran) and `failed-to-start` never had a Thread. `elsewhere`: another of the person's devices took it (its
+ * `placed` says which and why). `missed`: it waited for its preferred device past its grace.
  */
-export const AutomationRunStatusSchema = z.enum(["queued", "fired", "skipped", "gate-skipped", "failed-to-start", "completed", "failed"])
+export const AutomationRunStatusSchema = z.enum(["queued", "fired", "skipped", "gate-skipped", "failed-to-start", "completed", "failed", "elsewhere", "missed"])
 export type AutomationRunStatus = z.infer<typeof AutomationRunStatusSchema>
 
 /** What started a run. */
@@ -432,6 +474,18 @@ export const AutomationRunSchema = z.lazy(() => z.object({
    * its cloud Thread once made. Its record follows the account's (`AutomationCloud`'s runs feed), not this Mac's clock.
    */
   cloud: z.object({ seq: z.number().int().nonnegative(), thread: z.string().max(200).optional() }).optional(),
+  /**
+   * Where the account placed it and why (`@mako/protocol/automations-cloud`'s `Placement`): `where` the place that took
+   * it by name (a device's, or `cloud`), absent while it waits.
+   */
+  placed: z.object({
+    step: z.enum(PLACEMENT_STEPS),
+    preferred: z.string().max(120),
+    reason: z.enum(PLACEMENT_REASONS).optional().catch(undefined),
+    until: z.number().optional(),
+    graceMs: z.number().int().nonnegative().optional(),
+    where: z.string().max(120).optional(),
+  }).optional(),
 }))
 export type AutomationRun = z.infer<typeof AutomationRunSchema>
 
@@ -618,6 +672,7 @@ export interface AutomationDraft {
  * | `delete` | `(project: string, id: string)` | `AutomationProjectReading` |
  * | `enabled` | `(project: string, id: string, enabled: boolean, approve?: string)` | `AutomationProjectReading`; on again after a change needs `approve`, the current fingerprint, once the person saw the change |
  * | `run-now` | `(project: string, id: string, clientKey: string, approve?: string)` | `AutomationRunNowResult`; a repeat of `clientKey` is the same run; an unapproved definition runs only with `approve`, which approves it |
+ * | `run-waiting` | `(project: string, id: string, occurrence: string, place: "here" \| "cloud")` | `AutomationRunNowResult`: an occurrence the account keeps waiting for its preferred device, claimed and run on this one or in the cloud |
  * | `decide` | `(proposal: string, approve: boolean)` | `AutomationProposal` as decided |
  * | `draft` | `(conversationId: string)` | `AutomationDraft` |
  * | `templates` | `()` | `AutomationTemplate[]` |
@@ -636,6 +691,7 @@ export const AUTOMATION_CALLS = {
   delete: "mako:automations-delete",
   enabled: "mako:automations-enabled",
   runNow: "mako:automations-run-now",
+  runWaiting: "mako:automations-run-waiting",
   decide: "mako:automations-decide",
   draft: "mako:automations-draft",
   templates: "mako:automations-templates",

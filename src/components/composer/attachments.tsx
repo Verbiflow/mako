@@ -114,7 +114,7 @@ function RemoveButton({
       aria-label={`Remove ${label}`}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onRemove}
-      className="pressable absolute -top-1.5 -right-1.5 flex size-5 scale-90 items-center justify-center rounded-full bg-popover text-muted-foreground opacity-0 shadow-[var(--elevation-floating)] transition-[opacity,scale,color] duration-150 group-hover:scale-100 group-hover:opacity-100 hover:text-foreground focus-visible:scale-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-ring"
+      className="pressable absolute -top-1.5 -right-1.5 flex size-5 scale-90 items-center justify-center rounded-full bg-popover text-muted-foreground opacity-0 shadow-[var(--elevation-raised)] transition-[opacity,scale,color] duration-150 group-hover:scale-100 group-hover:opacity-100 hover:text-foreground focus-visible:scale-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-ring"
     >
       <XIcon className="size-3" />
     </button>

@@ -49,7 +49,7 @@ export function AssetPreviewCollection<T extends PreviewAsset>({ items, render, 
           <FileIcon path={item.name} mimeType={item.mimeType} className="size-4 shrink-0" />
           <span className="max-w-52 truncate text-label font-medium">{item.caption ?? item.name}</span>
         </button>
-        {onRemove ? <button type="button" aria-label={`Remove ${item.name}`} onClick={() => onRemove(item.id)} className="asset-surface pressable absolute -right-1 -top-1 grid size-5 place-items-center bg-popover shadow-(--elevation-card) text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"><XIcon className="size-3" /></button> : null}
+        {onRemove ? <button type="button" aria-label={`Remove ${item.name}`} onClick={() => onRemove(item.id)} className="asset-surface pressable absolute -right-1 -top-1 grid size-5 place-items-center bg-popover shadow-(--elevation-surface) text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100"><XIcon className="size-3" /></button> : null}
       </div>)}
     </div>
     {asset ? <AssetPreviewContext value={owner}><div key={asset.id} className="mt-2 [&>[data-inline-file-preview]]:my-0 [&>[data-inline-document]]:my-0">{render(asset)}</div></AssetPreviewContext> : null}

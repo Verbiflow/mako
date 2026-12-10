@@ -1,5 +1,5 @@
 import { useId, useState } from "react"
-import { AutomationDiff } from "@/components/automations/automation-diff"
+import { AutomationFormView, DefinitionChange } from "@/components/automations/automation-form-view"
 import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
 import { cn } from "@/lib/utils"
 import { useAutomations } from "@/state/automations"
@@ -31,8 +31,8 @@ export function AutomationReviewHost() {
             : "Its file says something else now than what you approved (a pull, an agent's edit, or an edit outside Mako). Approving runs what it says now:"}
         </p>
       </div>
-      <div className="mx-4 mt-3 min-h-0 flex-1 overflow-y-auto bg-shell/55 px-3.5 py-3">
-        {review ? <AutomationDiff proposal={{ change: "update", ...(review.before !== undefined && { before: review.before }), after: review.after }} /> : null}
+      <div className="mx-4 mt-3 min-h-0 flex-1 overflow-y-auto bg-shell/55 px-1.5 py-3">
+        {review ? (first ? <AutomationFormView after={review.after} /> : <DefinitionChange change="update" before={review.before} after={review.after} />) : null}
       </div>
       <div className="mt-1 flex justify-end gap-2 px-4 py-3">
         <button type="button" data-review-cancel="" onClick={() => live?.answer(false)} className={cn(answer, "text-foreground/85 hover:text-foreground bg-fill-hover hover:bg-fill-selected")}>

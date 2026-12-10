@@ -25,8 +25,8 @@ import { FinTab } from "@/components/stage/child-tabs"
 import { SessionTabList } from "@/components/stage/session-tabs"
 import { RoutedOpenContext } from "@/components/transcript/routed-open"
 import { Welcome } from "@/components/transcript/transcript"
-import { OceanScene, WindowBackdrop } from "@/components/ui/ocean-scene"
-import { useBackdropBehindWindow } from "@/state/appearance"
+import { OceanScene } from "@/components/ui/ocean-scene"
+import { WindowBackdrop } from "@/components/ui/window-backdrop"
 import { WorkbenchStrip } from "@/components/stage/stage-strip"
 import { Avatar } from "@/components/ui/avatar"
 import { IconAction, Keys } from "@/components/ui/kit"
@@ -623,7 +623,6 @@ function DeskThread({ threadId, sessionId, addSessionRef, onArchived, onSession,
 
 /** New, as the desk's new thread: a tab of its own, the opening screen, and the composer tiled across the foot of the pane. */
 function DeskStart({ startIn, onDismiss, onStarted }: { startIn: StartIn | undefined; onDismiss: () => void; onStarted: (started: Started, where: string) => void }) {
-  const behindWindow = useBackdropBehindWindow()
   // Escape leaves, unless a choice of the start's is open over it: that one closes first.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -650,7 +649,7 @@ function DeskStart({ startIn, onDismiss, onStarted }: { startIn: StartIn | undef
       {/* The desktop's opening screen, its pane's own: the engraving under the headline and the composer, whose chips
           say where it runs and in what. */}
       <div data-slide-anchor="center" className="agent-surface relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
-        {behindWindow ? null : <OceanScene />}
+        <OceanScene />
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Welcome />
         </div>

@@ -1549,9 +1549,9 @@ export function Composer() {
   })
 
   // The composer has no line over it. What waits on the person (asks, the
-  // queue, notices) sits flat on the conversation's surface, and the input
-  // with its control row is one framed box in the transcript's column, with
-  // where the work runs on the line under it (`composer-frame.tsx`).
+  // queue, notices) stands over it as raised panels of its width (`.raised-panel`),
+  // and the input with its control row is one framed box in the transcript's
+  // column, with where the work runs on the line under it (`composer-frame.tsx`).
   return (
     <div data-composer inert={!draftReady} aria-busy={!draftReady} className={cn("flex min-h-(--composer-rest) shrink-0 flex-col", expanded ? "max-h-[80dvh]" : "max-h-[55dvh]")}>
       <div className={COMPOSER_COLUMN}>
@@ -1587,7 +1587,9 @@ export function Composer() {
             <PlanDecisionBar key={planDecision.plan.id} decision={planDecision} />
           </div>
         ) : null}
-        <StillRecipeApprovalCard folder={cwd} />
+        <div data-composer-row className="mx-3">
+          <StillRecipeApprovalCard folder={cwd} />
+        </div>
         <ComposerNotices meta={meta} draftKey={draftKey} />
 
         <input
