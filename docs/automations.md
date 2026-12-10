@@ -133,7 +133,9 @@ note names its paused ones (`Automations.pausedFor`). `test-automation-routes.ts
 A run's agent ends it with a result through the `automation_run` tool (`AUTOMATION_RUN_TOOL`, `mako:automations-run`,
 `action: "result"`, `AutomationRunReportSchema`). The tool writes only Mako's record of the calling run, so it is marked
 read-only: a harness at plan access, which asks before any other write, runs it unasked, and an unattended run isn't left
-waiting on a card nobody answers. The broader `automation` tool keeps its own approval for every change it would make.
+waiting on a card nobody answers. Only a Thread a run works in lists it (`onlyInRuns`), so it costs no other Thread's
+tool budget; its words are plain strings the host checks, for the same reason. The broader `automation` tool keeps its
+own approval for every change it would make.
 `decision` notify or silent, `outcome` findings, no-findings, changed or needs-you, a 4-8 word `title` and a 6-14 word
 `summary` saying the next step. The run's message tells it how (`RESULT_GUIDE`). A silent result makes the run quiet
 (`runQuiet`): it never raises a notice or counts in the Inbox (`quietRun` in `acp-live.ts`), and a run in a new Thread of

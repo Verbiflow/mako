@@ -2220,22 +2220,12 @@ const inputs = {
     z.tuple([
       sharedInput1(),
       z.object({
-        action: z.union([z.literal("result"), z.literal("memory")]),
-        decision: z
-          .union([z.literal("silent"), z.literal("notify")])
-          .optional(),
-        outcome: z
-          .union([
-            z.literal("findings"),
-            z.literal("changed"),
-            z.literal("no-findings"),
-            z.literal("needs-you"),
-          ])
-          .optional(),
+        action: z.string(),
+        decision: z.string().optional(),
+        outcome: z.string().optional(),
         title: z.string().optional(),
         summary: z.string().optional(),
         text: z.string().optional(),
-        clientKey: z.string(),
       }),
     ]),
   "mako:automations-run-now": () =>

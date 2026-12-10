@@ -238,5 +238,7 @@ export function declareAutomationToolMethods(methods: MethodTable, tool: () => P
   methods.handle("mako:automations-act", (caller: AgentCaller, input: AutomationActInput) =>
     caller.kind === "person" && machineCall() ? { refused: "no-thread" as const, why: NOT_THE_PERSON } : tool()?.act(caller, input) ?? { refused: "unavailable", why: "This host has no automations." })
   methods.handle("mako:automations-run", (caller: AgentCaller, input: AutomationRunInput) =>
-    caller.kind === "person" && machineCall() ? { refused: "no-thread" as const, why: NOT_THE_PERSON } : tool()?.act(caller, input) ?? { refused: "unavailable", why: "This host has no automations." })
+    caller.kind === "person" && machineCall() ? { refused: "no-thread" as const, why: NOT_THE_PERSON }
+      : !isRunInput(input) ? { refused: "invalid" as const, why: "action is result or memory." }
+      : tool()?.act(caller, input) ?? { refused: "unavailable", why: "This host has no automations." })
 }

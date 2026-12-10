@@ -169,21 +169,23 @@ export interface AutomationActInput {
   clientKey: string
 }
 
-/** `automation_run`: a run's own record, from its own Thread, which names the run. */
+/**
+ * `automation_run`: a run's own record, from its own Thread, which names the run. Its words are plain strings, checked
+ * by the host (`AutomationRunReportSchema`), so the tool's listing stays small on every Thread that carries it.
+ */
 export interface AutomationRunInput {
-  action: "result" | "memory"
-  /** result: whether the person hears of it; `silent` when nothing needs them. */
-  decision?: "notify" | "silent"
-  /** result: what the run came to. */
-  outcome?: "findings" | "no-findings" | "changed" | "needs-you"
+  /** result or memory. */
+  action: string
+  /** result: whether the person hears of it, notify or silent; `silent` when nothing needs them. */
+  decision?: string
+  /** result: what the run came to: findings, no-findings, changed or needs-you. */
+  outcome?: string
   /** result: what it is now, state and object, four to eight words. */
   title?: string
   /** result: the next step, six to fourteen words. */
   summary?: string
   /** memory: what the next run should know, replacing what was kept (8 KB at most); absent reads it. */
   text?: string
-  /** The caller's own key for this: a repeat with it is the same action. */
-  clientKey: string
 }
 
 export type AutomationActResult =
@@ -249,6 +251,8 @@ export interface ThreadToolDefinition {
    * person's own look is changed where they ask for it, and a Fin's listing is the fullest one a tool budget holds.
    */
   notForFins?: true
+  /** Listed only to a Thread an automation's run works in: no other Thread has a run to end, so none carries it. */
+  onlyInRuns?: true
   mcp: {
     name: string
     description: string
@@ -394,9 +398,8 @@ export const AUTOMATION_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "automation",
-    description: "The person's automations, prompts Mako runs as Threads on a trigger or Run now; call it when the person asks, or as an Apex for a routine of your area you keep repeating. list (with a definition guide), get, runs and proposal read. disable and run_now act on full access, else once allowed. create, update, delete and enable propose: the person decides, you hear later, so go on. to says where runs go: an Apex's create goes to itself unless it names another; route suits events that vary, never a schedule. In an automation's run: result ends it (silent when nothing needs the person), memory reads or replaces what the next run knows.",
+    description: "The person's automations: prompts Mako runs as Threads on a trigger or Run now. Use when the person asks, or as an Apex for a routine you keep repeating. list (with a definition guide), get, runs, proposal read; disable and run_now act on full access, else once allowed; create, update, delete, enable propose for the person to decide. to: where runs go (an Apex's own unless named); route suits varying events, not schedules.",
     fields: {
-      action: "list, get, runs, proposal, create, update, delete, enable, disable, run_now.",
       id: "The automation, as list names it.",
       proposal: "proposal: its id, to read how it stands.",
       limit: "runs: how many, newest first (10).",
@@ -419,17 +422,17 @@ export const AUTOMATION_RUN_TOOL: ThreadToolDefinition = {
   channel: "mako:automations-run",
   replay: "never",
   filled: [],
+  onlyInRuns: true,
   mcp: {
     name: "automation_run",
-    description: "In an automation's run, from its own Thread: end it with its result, and keep what the next run needs as its memory. It changes nothing but Mako's record of this run, so call it in any mode, plan mode too.",
+    description: "In an automation's run: result ends it; memory keeps notes for the next run. Only Mako's record changes.",
     fields: {
       action: "result or memory.",
-      decision: "result: notify, or silent when nothing needs the person.",
-      outcome: "result: findings, no-findings, changed or needs-you.",
-      title: "result: what it is now, 4-8 words.",
-      summary: "result: the next step, 6-14 words.",
-      text: "memory: replaces what the next run reads (8 KB); absent reads it, with the run's gate output.",
-      clientKey: "Same key, same action.",
+      decision: "notify, or silent if nothing needs the person.",
+      outcome: "findings, no-findings, changed or needs-you.",
+      title: "4-8 words.",
+      summary: "The next step, 6-14 words.",
+      text: "memory: replaces it (8 KB); absent reads it and the gate's output.",
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },

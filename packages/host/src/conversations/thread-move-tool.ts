@@ -301,11 +301,12 @@ export function threadToolText(answer: ThreadMoveAnswer): string {
  * Every Thread tool on a `mako` server, each projected from its definition. A Fin is listed `apex` too: its role is
  * read once, as its server is built, and a Fin that starts Fins of its own later keeps a plan and rules from its first
  * (`Apexes.keeperOf`), which it writes with `apex`. Until then its notes calls are refused, saying why, as making an
- * Apex always is for a Fin.
+ * Apex always is for a Fin. `inRun`: an automation's run works in this Thread, which alone lists `automation_run`.
  */
-export function registerThreadTools(server: McpServer, door: ThreadToolDoor, role?: AgentToolRole): void {
+export function registerThreadTools(server: McpServer, door: ThreadToolDoor, role?: AgentToolRole, inRun = false): void {
   for (const tool of THREAD_TOOLS) {
     if (tool.notForFins && (role === "fin" || role === "fin-lead")) continue
+    if (tool.onlyInRuns && !inRun) continue
     const { mcp } = tool
     server.registerTool(mcp.name, { description: mcp.description, inputSchema: threadToolSchema(tool), annotations: mcp.annotations, ...toolMeta(mcp.name) }, async (input) => {
       try {
