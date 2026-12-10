@@ -128,7 +128,7 @@ for (const { provider, absent } of harnesses) {
 // driver answers itself, the run ahead and warm-up that load the code and the calls with nothing to do before a session.
 const SESSION_CODE_OWN = ["startPrefetch", "hostWarmup", "sessionCode", "stop", "projectFilesUnread", "renewBy"]
 /** What admission adds to every driver as the host hands it out (`withExecutionAdmission`), which the loaded one isn't. */
-const ADMISSION_OWN: readonly Exclude<keyof AdmittedLiveDriver, keyof ProviderLiveDriver>[] = ["admitAhead", "runtimeOldest"]
+const ADMISSION_OWN: readonly Exclude<keyof AdmittedLiveDriver, keyof ProviderLiveDriver>[] = ["admitAhead", "runtimeOldest", "lingering"]
 /** A driver as the host reads it, each call as a mark: what two drivers declare and answer, compared whole. */
 const described = (driver: LoadedLiveDriver): string => JSON.stringify(
   Object.fromEntries(Object.entries(driver).filter(([key]) => !SESSION_CODE_OWN.includes(key) && !ADMISSION_OWN.some((own) => own === key))),
