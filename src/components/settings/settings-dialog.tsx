@@ -12,6 +12,7 @@ import { section as appearance } from "@/components/settings/sections/appearance
 import { section as keyboard } from "@/components/settings/sections/keyboard"
 import { section as account } from "@/components/settings/sections/account"
 import { generalPage, integrationsPage, maintenancePage, modelsPage, projectsPage, rulesPage } from "@/components/settings/sections/pages"
+import { WindowBackdrop } from "@/components/ui/ocean-scene"
 
 const SECTIONS: readonly SettingsSection[] = [
   agents,
@@ -91,12 +92,15 @@ export function SettingsDialog({
             }
           }}
           className={cn(
-            "fixed inset-0 z-40 flex flex-col bg-shell text-foreground outline-hidden",
+            "fixed inset-0 z-40 isolate flex flex-col bg-shell text-foreground outline-hidden",
             "data-open:animate-in data-open:fade-in-0 data-open:duration-150",
             "data-closed:animate-out data-closed:fade-out-0 data-closed:duration-100"
           )}
         >
           <DialogPrimitive.Title className="sr-only">Settings</DialogPrimitive.Title>
+          {/* Settings is a window of its own over the desk: glass shows the background here too, so a theme chosen
+              below is seen whole as it's chosen. */}
+          <WindowBackdrop />
           <header className="drag-region window-controls-clear flex h-[38px] shrink-0 items-center">
             <div className="window-inset flex h-full w-64 shrink-0 items-center pr-2">
               <DialogPrimitive.Close className="pressable no-drag flex h-7 items-center gap-1.5 px-2 text-ui text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground">

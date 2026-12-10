@@ -43,18 +43,14 @@ function readBattery(): Promise<Battery | undefined> {
  * engraving, recoloured, a glow, or a background of its own. Whatever moves in one runs only on the compositor, in
  * 30 steps a second (`motion-steps.ts`), and only while the window is in front, in use, uncovered and on screen, the
  * composer doesn't have focus, nothing is scrolling or being typed, motion isn't reduced and the battery isn't low and
- * draining. Behind the whole window (`WindowBackdrop`, a glass sidebar's), it's the same scene under the rail and the
- * workbench.
+ * draining.
  */
 export function OceanScene({
   tone,
   animated,
-  behindWindow = false,
 }: {
   tone?: OceanTone
   animated?: boolean
-  /** Behind the whole window, rail included, rather than an empty Thread. */
-  behindWindow?: boolean
 }) {
   const chosen = useBackground((state) => state.background)
   const background: BackgroundId = tone === "moon" ? "moonlit" : tone === "tide" ? "tide" : tone === "ink" ? "engraving" : chosen
@@ -167,16 +163,31 @@ export function OceanScene({
     }
   }, [motion])
   return (
-    <div ref={scene} className="ocean-scene" data-background={background} data-behind-window={behindWindow || undefined} aria-hidden="true">
+    <div ref={scene} className="ocean-scene" data-background={background} aria-hidden="true">
       <Layers background={background} />
     </div>
   )
 }
 
-/** The background behind the whole window, while the sidebar is glass; an empty Thread draws none of its own then. */
+/**
+ * What glass chrome shows through it: the background behind the whole window, frosted and still. It's drawn frosted
+ * rather than blurred live (no `backdrop-filter`): the engraving is a 192-pixel density map of itself
+ * (`mako-ocean-haze.webp`) stretched over the window, and the other backgrounds are gradients already soft. Nothing in
+ * it moves, so it's painted once, on a change of look, and never again; the moving scene stays an empty Thread's,
+ * under the workbench, where it rests as it always has. The title bar, the rail and the right sidebar are clear over
+ * it (`[data-chrome]`, `themeCss`); the workbench stays opaque, so the transcript is never read over it.
+ */
+/** The backgrounds made of the engraving, frosted into its haze behind the window; the rest are glows. */
+const HAZED: ReadonlySet<BackgroundId> = new Set(["engraving", "moonlit", "tide"])
+
 export function WindowBackdrop() {
-  const behind = useBackground((state) => state.window)
-  return behind ? <OceanScene behindWindow /> : null
+  const { background, glass } = useBackground((state) => state)
+  return glass ? (
+    <div className="window-backdrop" data-background={background} aria-hidden="true">
+      <span className="window-backdrop-sky" />
+      <span className="window-backdrop-art" data-haze={HAZED.has(background) || undefined} />
+    </div>
+  ) : null
 }
 
 function Layers({ background }: { background: BackgroundId }) {
