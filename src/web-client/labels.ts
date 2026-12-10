@@ -17,3 +17,8 @@ export const WEB_HARNESSES: readonly string[] = harnessFaces.map((face) => face.
 export function webDefaultHarness(available?: readonly string[]): string {
   return defaultHarness(harnessOrder(webPreference("harnessOrder") ?? [], WEB_HARNESSES), available) ?? WEB_HARNESSES[0]!
 }
+
+/** What a Thread's `+` makes, in the words its menu and sheet say: on an Apex a new conversation of it, else a new Thread in its place. */
+export function addingWords(adding: { apex?: true }): string {
+  return adding.apex ? "New conversation" : "New Thread here"
+}

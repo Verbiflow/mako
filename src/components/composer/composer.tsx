@@ -112,7 +112,7 @@ import { SuggestionKey } from "@/components/composer/suggestion-key"
 import { noteComposing } from "@/state/prewarm"
 import { openSessionDraft, sessionDraftKey, threadGroupsStore, useThreadGroups } from "@/state/thread-groups"
 import { asksBeforeSend, forgetAsking, receiveCarried, switchToNewest } from "@/state/stale-send"
-import { currentOnScreen, startInThread } from "@/state/thread-sessions"
+import { currentOnScreen, startInThread, useThreadIsApex } from "@/state/thread-sessions"
 import { startNewThread } from "@/state/new-thread-start"
 import { useTabDrag } from "@/state/tab-drag"
 import { readGoalLine } from "@/state/goals"
@@ -285,6 +285,8 @@ export function Composer() {
   const [confirmingRoute, setConfirmingRoute] = useState(false)
   const liveDraftKey = useAcp((state) => activeAcp(state)?.draftKey)
   const newSessionKey = useThreadGroups((state) => sessionDraftKey(openSessionDraft(state)))
+  // A draft from an Apex's `+` is a new conversation of it; from a plain Thread's, a new Thread beside it.
+  const draftOnApex = useThreadIsApex(useThreadGroups((state) => openSessionDraft(state)?.thread))
   // The composer's own draft. A queued message being edited here has a draft of its own (`queued-edit.ts`), which the
   // field works on instead while this one waits, exactly as it was.
   const ownDraftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? projectDraftKey(workspaceCwd)
@@ -1505,7 +1507,7 @@ export function Composer() {
             fins: finsHere ? FIN_WORD : null,
           })
         : newSessionKey
-          ? `Start a ${harnessTitle(newHarness)} session in this Thread`
+          ? draftOnApex ? `Start a new conversation of this Apex with ${harnessTitle(newHarness)}` : `Start a new Thread here with ${harnessTitle(newHarness)}`
           : "Ask anything"
 
   /** The field's text as an edit of the draft: typed, deleted, pasted or composed. */

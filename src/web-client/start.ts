@@ -7,6 +7,7 @@ import type { LiveSnapshot, LiveStartOptions } from "@mako/host/contracts/live-c
 import type { HarnessProfile, PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import type { ThreadWorktrees } from "@mako/host/contracts/thread-worktrees"
+import type { ThreadPlacement } from "@mako/host/contracts/thread-identity"
 import type { SessionModel } from "@mako/sessions/settings"
 import { z } from "zod"
 import { errorMessage } from "@mako/host/contracts/error-message"
@@ -255,17 +256,17 @@ export async function ownerCall<Result>(gateway: HostCalling, webDeviceId: strin
 }
 
 /**
- * Adds a Session to a Thread, as the desk's `+` tab does: an empty Session made in the Thread on its owner
- * (`mako:thread-create-session`), then the harness started in it in the Thread's folder, in the person's mode for it,
- * with the first message.
+ * The desk's `+` from here: on the Thread's owner (`mako:thread-create-session`) a new Thread in its place, or on an
+ * Apex a new conversation of it, then the harness started in it in the Thread's folder, in the person's mode for it,
+ * with the first message. `threadId` is the Thread the host placed it in, which a plain Thread's `+` makes anew.
  */
 export function addSession(gateway: Gateway, webDeviceId: string, owner: Owner, start: Loadout & { thread: string; folder: string; message: FirstMessage }): Promise<Started> {
   return whileBusy(
     (async () => {
-      const placement = await ownerCall<{ session: string }>(gateway, webDeviceId, owner, "mako:thread-create-session", [crypto.randomUUID(), start.thread])
+      const placement = await ownerCall<ThreadPlacement>(gateway, webDeviceId, owner, "mako:thread-create-session", [crypto.randomUUID(), start.thread])
       const conversationId = crypto.randomUUID()
       await ownerCall<Json>(gateway, webDeviceId, owner, "mako:live-start", [start.harness, start.folder, startOptions(conversationId, start.message, start, { session: placement.session })], { history: true })
-      return { conversationId, threadId: start.thread }
+      return { conversationId, threadId: placement.thread }
     })()
   )
 }

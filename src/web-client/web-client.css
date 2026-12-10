@@ -595,6 +595,16 @@
     @apply opacity-45;
   }
 
+  /* Under the Thread's bar: the Thread it was forked from, split from or opened beside (`OriginCrumb`). */
+  .web-origin-crumb {
+    @apply flex h-7 min-w-0 items-center gap-1 px-1.5;
+  }
+  @media (hover: hover) {
+    button.web-origin-crumb:hover {
+      @apply bg-fill-hover text-foreground;
+    }
+  }
+
   /* The Session the composer sends to, under the Thread's bar; pressed, all of them (`SessionSwitcher`). */
   .web-session-current {
     @apply flex h-9 min-w-0 flex-1 items-center gap-2 px-2 text-label;

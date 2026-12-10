@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react"
 import { toast } from "sonner"
 import type { CompactReply } from "@/components/transcript/compact-presentation"
 import { createHook, createStore } from "@/state/store"
+import { useThreadOfConversation } from "./use-thread"
 
 /** Held this long on a reply, it offers Copy answer and Fork. */
 const HOLD_MS = 500
@@ -32,25 +33,35 @@ export async function copyText(text: string): Promise<void> {
   }
 }
 
-/** The branch made last, opened as its Thread's tab once its owner lists it (`useBranchOpening`). */
+/** The branch made last, opened once its owner lists it (`useBranchOpening`). */
 const branchStore = createStore<{ opening: string | undefined }>({ opening: undefined })
 const useBranch = createHook(branchStore)
 
-/** A branch opens as a new Session tab in this Thread once its host lists it. */
+/** A branch is a fork: a Thread of its own in this one's place, which opens once its host lists it. */
 export async function branchReply(branch: NonNullable<CompactReply["branch"]>): Promise<void> {
   const made = await branch()
   if (made) branchStore.set({ opening: made })
 }
 
-/** Opens the branch just made as soon as the Thread lists its Session: `sessions` are the Thread's, by conversation. */
-export function useBranchOpening(sessions: ReadonlyArray<{ conversation: string; session: string }>, open: (session: string) => void): boolean {
+/**
+ * Opens the branch just made as soon as it's listed: as its own Thread (`openThread`), where a fork is one, else as a
+ * Session of this Thread for a host that still keeps forks in their parent's Thread. `sessions` are this Thread's, by
+ * conversation.
+ */
+export function useBranchOpening(sessions: ReadonlyArray<{ conversation: string; session: string }>, open: (session: string) => void, openThread: (thread: string) => void, here: string | undefined): boolean {
   const opening = useBranch((state) => state.opening)
   const listed = opening ? sessions.find((each) => each.conversation === opening) : undefined
+  const found = useThreadOfConversation(listed ? undefined : opening)
+  const elsewhere = found !== here ? found : undefined
   useEffect(() => {
-    if (!listed) return
-    branchStore.set({ opening: undefined })
-    open(listed.session)
-  }, [listed, open])
+    if (listed) {
+      branchStore.set({ opening: undefined })
+      open(listed.session)
+    } else if (elsewhere) {
+      branchStore.set({ opening: undefined })
+      openThread(elsewhere)
+    }
+  }, [listed, open, elsewhere, openThread])
   return opening !== undefined
 }
 

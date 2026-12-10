@@ -27,7 +27,7 @@ import { ConnectGitHub } from "@/components/github/connect-github"
 import { Composer } from "./composer"
 import { newDraftKey } from "./drafts"
 import { WebHarnessIcon } from "./harness-icon"
-import { webHarnessLabel } from "./labels"
+import { addingWords, webHarnessLabel } from "./labels"
 import { CLOUD_PLACE, defaultPlace, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable, type DevicePlace, type Place, type PlaceKey, type StartProject } from "./places"
 import { useWebPlaceFixes } from "./place-fixes"
 import { Sheet, SheetScroll } from "./sheet"
@@ -38,9 +38,14 @@ import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, sta
 const CLOUD_ENTITLEMENT = "cloud"
 const CLOUD_STEPS = { making: "Making its Thread…", preparing: "Starting a machine…", starting: "Starting the harness…" } satisfies Record<CloudStep, string>
 
-/** A Session added to a Thread that's already running somewhere: its place and folder are the Thread's. */
+/**
+ * The `+` of a Thread that's already running somewhere: a new Thread in its place, or on an Apex a new conversation of
+ * it (`docs/one-conversation.md`). Its place and folder are the Thread's.
+ */
 export interface AddingTo {
   thread: string
+  /** The Thread is an Apex, so this is a new conversation of it rather than a new Thread beside it. */
+  apex?: true
   folder: string
   owner: Owner
   /** Where it runs, in words, for the sheet's line. */
@@ -65,7 +70,7 @@ type Picking = "place" | "project" | "loadout" | "access" | undefined
  */
 export function StartSheet({ open, onDismiss, onStarted, adding }: { open: boolean; onDismiss: () => void; onStarted: (started: Started, where: string) => void; adding?: AddingTo }) {
   return (
-    <Sheet open={open} onDismiss={onDismiss} label={adding ? "Add a Session" : "New thread"} className="web-start-sheet">
+    <Sheet open={open} onDismiss={onDismiss} label={adding ? addingWords(adding) : "New thread"} className="web-start-sheet">
       {open ? <StartForm onStarted={onStarted} adding={adding} /> : null}
     </Sheet>
   )
@@ -260,7 +265,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     try {
       let started: Started
       if (adding) {
-        setStatus(`Starting ${webHarnessLabel(harness)} in this Thread…`)
+        setStatus(`Starting ${webHarnessLabel(harness)} ${adding.apex ? "in this Apex" : "beside this Thread"}…`)
         started = await addSession(client.gateway, client.deviceId, adding.owner, { thread: adding.thread, folder: adding.folder, harness, model, mode: access?.mode, message })
       } else if (place.kind === "device") {
         // A repository the device has no Thread in yet: its checkout found there, or cloned, first.
@@ -316,7 +321,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
 
   return (
     <div className="web-start-form flex min-h-0 flex-col">
-      <h2 className="sr-only">{adding ? "Add a Session" : "New thread"}</h2>
+      <h2 className="sr-only">{adding ? addingWords(adding) : "New thread"}</h2>
       {status ? (
         <p role="status" className="web-start-line flex items-center gap-2 text-label text-muted-foreground">
           <Spinner aria-hidden className="size-3.5" />
