@@ -52,6 +52,7 @@ const fixtureReads = [
   "mako:thread-archives",
   "mako:thread-groups",
   "mako:thread-purposes",
+  "mako:thread-origin",
   "mako:thread-marks",
   "mako:apexes",
   "mako:apex-plan-read",

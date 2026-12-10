@@ -44,6 +44,13 @@ export interface SplitCounts {
   edges: number
   /** Threads left whole until they're here again: a Session runs elsewhere or the Thread is moving. */
   deferred: number
+  /** Apexes left whole: an Apex is one identity over its conversations, and its newest Session took its Fins. */
+  apexes: number
+  /**
+   * Fins whose starting Session isn't one of their Thread's (`parentSession` names none of its members), so the
+   * split couldn't tell which conversation started them: they stay with the Thread that kept its id.
+   */
+  unplaced: string[]
 }
 
 export interface SplitOptions {
@@ -75,11 +82,25 @@ export function splitThreadId(thread: string, session: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
-/** Threads still holding more than one Session, oldest first. */
+/** Threads still holding more than one Session, oldest first; an Apex keeps its conversations (`apexesWhole`). */
 export function threadsToSplit(db: DatabaseSync): string[] {
+  const apexes = hasApexes(db) ? "AND NOT EXISTS (SELECT 1 FROM apexes a WHERE a.thread_id = m.thread_id)" : ""
   return db.prepare(`SELECT m.thread_id AS id FROM memberships m JOIN threads t ON t.id = m.thread_id
+    WHERE t.merged_into IS NULL ${apexes} GROUP BY m.thread_id HAVING count(*) > 1 ORDER BY min(t.created_at), m.thread_id`)
+    .all().map((row) => IdRowSchema.parse(row).id)
+}
+
+/** Apexes holding more than one conversation, oldest first. */
+function apexesWhole(db: DatabaseSync): string[] {
+  if (!hasApexes(db)) return []
+  return db.prepare(`SELECT m.thread_id AS id FROM memberships m JOIN threads t ON t.id = m.thread_id JOIN apexes a ON a.thread_id = m.thread_id
     WHERE t.merged_into IS NULL GROUP BY m.thread_id HAVING count(*) > 1 ORDER BY min(t.created_at), m.thread_id`)
     .all().map((row) => IdRowSchema.parse(row).id)
+}
+
+/** A store from before Apexes had a table of their own has none. */
+function hasApexes(db: DatabaseSync): boolean {
+  return db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'apexes'").get() !== undefined
 }
 
 /**
@@ -112,7 +133,7 @@ export function keepPreSplitCopy(db: DatabaseSync, path: string): string | undef
  * is moving, is left whole and split once it's here again. Idempotent: a store with nothing left to split is unchanged.
  */
 export function splitThreads(db: DatabaseSync, options: SplitOptions): SplitCounts {
-  const counts: SplitCounts = { threads: 0, made: 0, edges: 0, deferred: 0 }
+  const counts: SplitCounts = { threads: 0, made: 0, edges: 0, deferred: 0, apexes: 0, unplaced: [] }
   const actor = JSON.stringify(options.actor)
   const members = db.prepare(`SELECT m.session_id, m.position, s.created_at FROM memberships m JOIN sessions s ON s.id = m.session_id
     WHERE m.thread_id = ? ORDER BY m.position, m.session_id`)
@@ -139,6 +160,12 @@ export function splitThreads(db: DatabaseSync, options: SplitOptions): SplitCoun
     UNION SELECT session_id FROM locators WHERE harness = ? AND native_id = ?`)
   const canonical = canonicalSessions(db)
   const [selfKind, selfId] = options.self.kind === "device" ? ["device", options.self.device] : ["cloud", options.self.runtime]
+  // An Apex is one identity: its conversations stay together, and the newest of them leads its whole tree.
+  for (const id of apexesWhole(db)) {
+    const live = liveSession(db, id)
+    if (live) handTree(db, id, live)
+    counts.apexes += 1
+  }
 
   for (const id of threadsToSplit(db)) {
     const found = threadRow.get(id)
@@ -167,11 +194,16 @@ export function splitThreads(db: DatabaseSync, options: SplitOptions): SplitCoun
       made.set(member.session_id, next)
       counts.made += 1
     }
+    const kept = sessions[0]?.session_id
     for (const row of parentEdges.all(id)) {
       const edge = EdgeRowSchema.parse(row)
       const parsed = ParentSessionSchema.safeParse(JSON.parse(edge.record))
-      const to = parsed.success ? made.get(canonical(parsed.data.parentSession)) : undefined
-      if (!to) continue
+      const started = parsed.success ? canonical(parsed.data.parentSession) : undefined
+      const to = started ? made.get(started) : undefined
+      if (!to) {
+        if (started !== kept) counts.unplaced.push(edge.child_thread)
+        continue
+      }
       reparent.run(to, to, edge.child_thread)
       counts.edges += 1
     }
@@ -194,8 +226,73 @@ export function splitThreads(db: DatabaseSync, options: SplitOptions): SplitCoun
   }
   if (counts.threads)
     db.prepare("INSERT INTO store_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
-      .run(SPLIT_STAMP, JSON.stringify({ at: options.now, threads: counts.threads, made: counts.made, edges: counts.edges }))
+      .run(SPLIT_STAMP, JSON.stringify({ at: options.now, threads: counts.threads, made: counts.made, edges: counts.edges, ...(counts.unplaced.length && { unplaced: counts.unplaced }) }))
   return counts
+}
+
+const ApexRowSchema = z.lazy(() => z.object({ found: z.number() }))
+const LiveRowSchema = z.lazy(() => z.object({ session_id: z.string() }))
+
+/** Whether `thread` is a deliberate Apex (`apexes`): one identity over its conversations, never split. */
+export function isApex(db: DatabaseSync, thread: string): boolean {
+  return hasApexes(db) && ApexRowSchema.safeParse(db.prepare("SELECT 1 AS found FROM apexes WHERE thread_id = ?").get(thread)).success
+}
+
+/**
+ * The conversation that speaks for a Thread: its newest Session. A plain Thread has one; an Apex gains one each time
+ * the person starts it afresh, and only the newest is woken, hears reports and leads its Fins. Earlier ones are history.
+ */
+export function liveSession(db: DatabaseSync, thread: string): string | undefined {
+  const row = db.prepare(`SELECT m.session_id FROM memberships m JOIN sessions s ON s.id = m.session_id WHERE m.thread_id = ?
+    ORDER BY s.created_at DESC, m.position DESC, m.session_id DESC LIMIT 1`).get(thread)
+  return row ? LiveRowSchema.parse(row).session_id : undefined
+}
+
+/**
+ * Every Fin of `thread` names `session` as the conversation that started it (`record.parentSession`), so whatever
+ * reads an edge's starting Session reaches the one that leads them now: an Apex's new conversation, or a conversation
+ * that went on in another worktree. With `from`, only the Fins that Session started. Changes nothing when they already
+ * do. The number of edges it changed.
+ */
+export function handTree(db: DatabaseSync, thread: string, session: string, from?: string): number {
+  if (from !== undefined)
+    return Number(db.prepare(`UPDATE thread_parents SET record = json_set(record, '$.parentSession', ?)
+      WHERE parent_thread = ? AND json_extract(record, '$.parentSession') = ?`).run(session, thread, from).changes)
+  return Number(db.prepare(`UPDATE thread_parents SET record = json_set(record, '$.parentSession', ?)
+    WHERE parent_thread = ? AND coalesce(json_extract(record, '$.parentSession'), '') <> ?`).run(session, thread, session).changes)
+}
+
+/**
+ * An Apex made a plain Thread again while it held several conversations: its newest keeps the Thread, its id and every
+ * Fin, and each earlier one becomes a Thread of its own in the same place, as a split makes it (`thread_splits`, so
+ * `undoThreadSplits` can put it back), with no Fins. In the caller's transaction. The Threads it made.
+ */
+export function splitApex(db: DatabaseSync, thread: string, now: number): string[] {
+  const live = liveSession(db, thread)
+  if (!live) return []
+  handTree(db, thread, live)
+  const found = db.prepare("SELECT id, owner_id, title, merged_into FROM threads WHERE id = ?").get(thread)
+  if (!found) return []
+  const source = ThreadRowSchema.parse(found)
+  const actor = JSON.stringify({ kind: "service", name: "apex-ended" })
+  const earlier = db.prepare(`SELECT m.session_id, m.position, s.created_at FROM memberships m JOIN sessions s ON s.id = m.session_id
+    WHERE m.thread_id = ? AND m.session_id <> ? ORDER BY m.position, m.session_id`).all(thread, live).map((row) => MemberRowSchema.parse(row))
+  const made: string[] = []
+  for (const member of earlier) {
+    const next = splitThreadId(thread, member.session_id)
+    const prior = db.prepare("SELECT merged_into FROM threads WHERE id = ?").get(next)
+    if (!prior) db.prepare("INSERT INTO threads (id, owner_id, created_at, created_by) VALUES (?, ?, ?, ?)").run(next, source.owner_id, member.created_at, actor)
+    else if (MergedSchema.parse(prior).merged_into !== null) db.prepare("UPDATE threads SET merged_into = NULL, revision = revision + 1 WHERE id = ?").run(next)
+    db.prepare("UPDATE memberships SET thread_id = ?, position = 0 WHERE session_id = ?").run(next, member.session_id)
+    db.prepare(`INSERT INTO thread_splits (thread_id, from_thread, session_id, position, from_title, split_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (thread_id) DO UPDATE SET from_thread = excluded.from_thread, session_id = excluded.session_id, position = excluded.position,
+        from_title = excluded.from_title, split_at = excluded.split_at`).run(next, thread, member.session_id, member.position, source.title, now)
+    db.prepare(`INSERT INTO thread_places (thread_id, place_thread, why, created_at) VALUES (?, ?, 'split', ?)
+      ON CONFLICT (thread_id) DO UPDATE SET place_thread = excluded.place_thread, why = excluded.why, created_at = excluded.created_at`).run(next, thread, now)
+    made.push(next)
+  }
+  if (made.length) db.prepare("UPDATE threads SET revision = revision + 1 WHERE id = ?").run(thread)
+  return made
 }
 
 export interface UndoCounts {

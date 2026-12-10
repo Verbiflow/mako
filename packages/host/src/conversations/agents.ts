@@ -10627,11 +10627,22 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * Where a Thread hears its children: the Session the person last wrote in,
-   * which is the one speaking as its Apex; before any, the one that started
-   * them. One Session answers, so two never act as the Apex at once.
+   * Where a Thread hears its children (`docs/one-conversation.md`, "Who owns Fins"). A plain Thread is one conversation
+   * and owns the Fins it started: they report to the Session that started them, never to another tab of an older build's
+   * Thread. An Apex is one identity over its conversations: its newest leads the whole tree, and earlier ones are
+   * history, never woken. Before either is known, the Session the person last wrote in. One Session answers, so two
+   * never act as the Apex at once.
    */
   private frontOf(thread: string, started: string): string | undefined {
+    const store = this.store()
+    if (store?.apex(thread)) {
+      const live = store.liveSession(thread)
+      const conversation = live && this.conversationOfSession(live)
+      if (conversation) return conversation
+    } else {
+      const own = this.conversationOfSession(started)
+      if (own) return own
+    }
     let front: { conversation: string; at: number } | undefined
     for (const conversation of this.conversationsOfThread(thread)) {
       const asked = this.deps.live.held(conversation)?.requests.filter((request) => (!request.actor || request.actor.kind === "person") && request.createdAt !== undefined).at(-1)
