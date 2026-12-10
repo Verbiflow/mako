@@ -25,7 +25,7 @@ import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
 import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions, type ThreadReturnOutcome } from "./contracts/cloud-threads.js"
 import { existsSync, watch, type FSWatcher } from "node:fs"
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
 import { homedir, tmpdir, userInfo } from "node:os"
 import { projectKey as accountProjectKey } from "@mako/protocol/account-rules"
@@ -62,7 +62,9 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, readLooseEnds, readFriction, automationUsageOf } from "./workspaces/index.js"
+import { chatsRoot } from "./base/chats.js"
+import { isUserAutomations } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
 import { LiveHistory } from "./workspaces/index.js"
 import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
@@ -2919,8 +2921,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // host or the fixture desk, and only while the account's link is heard, so a Mac signed out or offline asks nothing.
   let automationCloud: AutomationCloud | undefined
   let automationThreads: { close(): void } | undefined
+  // The person's own automations, the shipped defaults among them: only on their own device, never a cloud machine's host
+  // or the fixture desk. Their runs and gates work in a Chats folder of their own.
+  const userAutomations = config.machineAgentFd === undefined && !fixtureDesk ? new UserAutomations(automationsFolder, { timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }) : undefined
+  const automationFolder = (project: string) => (isUserAutomations(project) ? join(chatsRoot(), "Automations") : project)
   const workspaceAutomations = new Automations({
     store: automationStore,
+    ...(userAutomations && { user: userAutomations }),
+    usageOf: (conversation, request) => automationUsageOf(live.held(conversation)?.requests ?? [], request),
+    archive: async (conversation) => {
+      await methods.invoke("mako:thread-archive", [{ id: randomUUID(), target: { kind: "live", id: conversation }, archived: true }])
+    },
     claims: () => automationCloud?.claims,
     changed: (project) => void automationCloud?.sync(project),
     hooks: () => automationCloud,
@@ -2936,6 +2947,25 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     threadOf: (conversation, request) => automationThreadOf(conversation, request),
     stopThread: (conversation) => live.cancel(conversation),
     runGate: async (project, command, timeoutMs) => {
+      // A shipped default's gate is a read this host answers itself, the same read `mako diagnostics` makes, so it
+      // never depends on the command being on the login shell's PATH.
+      if (isUserAutomations(project) && SHIPPED_GATES.some((gate) => gate === command.trim())) {
+        try {
+          const now = Date.now()
+          if (command.includes("loose-ends")) {
+            const reading = await readLooseEnds({ userRoot: environment.userRoot, dataRoot: environment.dataRoot, now })
+            return { exit: reading.items.length ? 0 : 1, stdout: JSON.stringify(reading), stderr: "" }
+          }
+          const reading = await readFriction(environment.dataRoot, now - 7 * 24 * 3_600_000, now)
+          return { exit: reading.enough ? 0 : 1, stdout: JSON.stringify(reading), stderr: "" }
+        } catch (error) {
+          return { error: error instanceof Error ? error.message : String(error) }
+        }
+      }
+      if (isUserAutomations(project)) {
+        project = automationFolder(project)
+        await mkdir(project, { recursive: true })
+      }
       try {
         // The person's terminal shell (their login shell; on Windows pwsh, Windows PowerShell or cmd.exe), its command run as written.
         const shell = terminalShell()
@@ -3033,7 +3063,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   /** A run's Thread, started as `agents_start` starts a Fin's, but at the top: no Apex, the person's own. */
   const startAutomationThread = async (launch: AutomationLaunch): ReturnType<AutomationsDeps["startThread"]> => {
     if (fixtureDesk) throw new AutomationNotStartedError("The fixture desk runs no automations.")
-    const { definition, project } = launch
+    const { definition } = launch
+    // The person's own automations work in their Chats folder: made the first time one runs.
+    const project = automationFolder(launch.project)
+    if (project !== launch.project) await mkdir(project, { recursive: true })
     const { start } = definition
     // Run by a public API run's agent: a Thread of its own, here, bound to the run's key before its harness runs, and only
     // where the key allows. A standing Thread or an Apex it's routed to is the person's own, which no key binds.
@@ -3048,7 +3081,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (why) throw new AutomationNotStartedError(why)
     }
     // Its `to` first: an Apex here that takes it, by its definition or the router's word, or a Thread of its own.
-    const routed = bound ? undefined : await late.conversations?.automationRoutes?.route({ project, definition, run: launch.run, conversationId: launch.conversationId, requestId: launch.requestId, text: launch.text, ...(launch.branch && { branch: launch.branch }) })
+    const routed = bound ? undefined : await late.conversations?.automationRoutes?.route({ project: launch.project, definition, run: launch.run, conversationId: launch.conversationId, requestId: launch.requestId, text: launch.text, ...(launch.branch && { branch: launch.branch }) })
     if (routed?.kind === "apex") return { conversation: routed.conversation, to: routed.to }
     const to = routed?.to
     const plan = (conversationId: string) => planAutomationStart(automationStartPorts, {

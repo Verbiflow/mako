@@ -230,6 +230,26 @@ const GateKeySchema = z.string().trim().min(1)
 const IdTextSchema = z.string()
 const JsonSchema = z.json()
 
+/** A request's spend as the journal keeps it (`LiveRequest.spend`): only what a run's usage reads. */
+export interface SpentRequest {
+  id: string
+  spend?: { tokens?: { input: number; cacheRead: number; cacheWrite: number; output: number; reasoning?: number }; cost?: number; estimate?: { amount: number } }
+}
+
+/**
+ * What a run spent: its message's turn and every turn after it in its Thread (a continuation, a wake), summed from the
+ * spend each request recorded. Undefined when none recorded any.
+ */
+export function automationUsageOf(requests: readonly SpentRequest[], request: string): AutomationRunUsage | undefined {
+  const at = requests.findIndex((each) => each.id === request)
+  const spent = (at < 0 ? requests.slice(-1) : requests.slice(at)).flatMap((each) => (each.spend ? [each.spend] : []))
+  if (!spent.length) return undefined
+  const tokens = spent.reduce((sum, spend) => sum + (spend.tokens ? spend.tokens.input + spend.tokens.cacheRead + spend.tokens.cacheWrite + spend.tokens.output + (spend.tokens.reasoning ?? 0) : 0), 0)
+  const priced = spent.filter((spend) => spend.cost !== undefined || spend.estimate !== undefined)
+  const usd = priced.reduce((sum, spend) => sum + (spend.cost ?? spend.estimate?.amount ?? 0), 0)
+  return { tokens: Math.round(tokens), ...(priced.length === spent.length && { usd }) }
+}
+
 /** A name's UUID, the same each time: conversation and request ids a repeat finds again. */
 export function automationUuid(name: string): string {
   const hex = createHash("sha256").update(`mako automation\0${name}`).digest("hex")
