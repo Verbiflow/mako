@@ -1203,17 +1203,6 @@ export class ThreadWorktreeService {
   }
 
   /**
-   * The pull request each Thread's worktree branch has, as the summaries last read it: from memory, GitHub not asked.
-   * A branch the Thread took up that existed before it (`adopted`) may be anyone's pull request, so it isn't listed.
-   */
-  pullsHeld(): Array<{ thread: string; worktree: string; repoRoot: string; pull: WorktreeBranchPull }> {
-    return this.threads.worktrees().flatMap((row) => {
-      const pull = this.heldSummaries.get(row.path)?.summary.pull
-      return pull && !row.start?.adopted ? [{ thread: row.thread, worktree: row.path, repoRoot: row.repoRoot, pull }] : []
-    })
-  }
-
-  /**
    * Hears every worktree's summaries, the whole list, whenever one changes: the form windows knew before
    * `followSummaryChanges`, said until a window asks for changes and none for the whole list (`heldNow`).
    */

@@ -62,7 +62,7 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, PullChecks, PULL_CHECKS_EVERY_MS, readLooseEnds, printedLooseEnds, readFriction, automationUsageOf } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, readLooseEnds, printedLooseEnds, readFriction, automationUsageOf } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
@@ -107,7 +107,7 @@ import { SyncRecorder } from "./contracts/sync-readings.js"
 import { RuleProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, diffLines, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
-import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
+import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools, UtilityRunWhen } from "./git/index.js"
 import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, declareRunArtifactMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, turnWrites, unsavedPaths } from "./media/index.js"
 import { loginShell, terminalShell, type TerminalClients } from "./terminals/index.js"
 import { declareApplicationMethods, declarePlaceUpdateMethods, DeviceFollow, openLinuxHostUpdates, Updates, type Application } from "./application/index.js"
@@ -2913,7 +2913,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   // Automations (`workspaces/automations.ts`): every open project's, and every one with an automation on, on one job.
   const automationsFolder = join(environment.dataRoot, "automations")
-  const pullRequiredChecks = new RequiredChecks()
   const automationStore = new AutomationStore(automationsFolder)
   // Linked to the person's Mako account (`AutomationCloud`): only a person's own Mac registers, never a cloud machine's
   // host or the fixture desk, and only while the account's link is heard, so a Mac signed out or offline asks nothing.
@@ -3074,11 +3073,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const startAutomationThread = async (launch: AutomationLaunch): ReturnType<AutomationsDeps["startThread"]> => {
     if (fixtureDesk) throw new AutomationNotStartedError("The fixture desk runs no automations.")
     const { definition } = launch
-    // The person's own automations work in their Chats folder: made the first time one runs. A run for a pull request
-    // works in its checkout: its worktree as it is, or a new one on its branch.
-    const checkout = launch.run.checkout
-    const project = checkout?.folder ?? automationFolder(launch.project)
-    if (!checkout && project !== launch.project) await mkdir(project, { recursive: true })
+    // The person's own automations work in their Chats folder: made the first time one runs.
+    const project = automationFolder(launch.project)
+    if (project !== launch.project) await mkdir(project, { recursive: true })
     const { start } = definition
     // Run by a public API run's agent: a Thread of its own, here, bound to the run's key before its harness runs, and only
     // where the key allows. A standing Thread or an Apex it's routed to is the person's own, which no key binds.
@@ -3129,7 +3126,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       ...(definition.limits.tokenBudget && { tokenBudget: definition.limits.tokenBudget }),
       ...(launch.grants?.length && { grants: launch.grants }),
     })
-    const workspace = checkout ? (checkout.worktree ? { branch: checkout.branch } : undefined) : start.workspace
+    const workspace = start.workspace
     const branch = launch.branch
     const options: LiveStartOptions = {
       ...planned.options,
@@ -3201,46 +3198,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(late.runLogs && { logs: late.runLogs }),
   }))
   late.automations = workspaceAutomations
-  // Fix failing checks: the person's own device watches the pull requests its Threads opened, from what the worktree
-  // summaries already read of GitHub, and tells the Thread that opened one when its checks fail, or runs it when that
-  // Thread is gone (`PullChecks`). Never a cloud machine's host or the fixture desk.
-  const threadWorktrees = workspaces.worktrees
-  const pullChecks = userAutomations && threadWorktrees ? new PullChecks({
-    pulls: () => threadWorktrees.pullsHeld(),
-    refresh: () => void threadWorktrees.summaries().catch(() => undefined),
-    read: (target) => readPull({ ...(target.repository && { repository: target.repository }), number: target.number, cwd: target.cwd }, undefined, pullRequiredChecks),
-    automation: () => workspaceAutomations.pullChecks(),
-    thread: (thread) => {
-      const id = ThreadIdSchema.safeParse(thread)
-      const record = id.success ? threads.store?.thread(id.data) : undefined
-      const conversation = record?.sessions.flatMap((session) => threads.store?.conversationsOf(session).slice(-1) ?? []).at(-1)
-      if (!record || !conversation || late.archivedHere?.(conversation)) return { kind: "gone" }
-      // Another place's: the account's list says whether its turn runs.
-      if (cloudConversations?.has(conversation) && !live.session(conversation)) {
-        const listed = cloudConversations.summaries().find((summary) => summary.session.id === conversation)
-        return listed?.session.status === "running" || listed?.session.status === "starting" ? { kind: "working" } : { kind: "idle", conversation }
-      }
-      if (!live.session(conversation)) return { kind: "gone" }
-      return live.atWork(conversation) ? { kind: "working" } : { kind: "idle", conversation }
-    },
-    tell: async (conversation, request, text) => {
-      // A Thread that runs elsewhere takes it as Mako's line there, as a move carries a wait's note.
-      if (cloudConversations?.has(conversation) && !live.session(conversation)) {
-        const routed = await cloudConversations.route("mako:live-prompt", [conversation, request, text, [], undefined, { actor: { kind: "service", name: "turn-wait" } }])
-        if (!routed.handled) throw new Error("The Thread's place couldn't take the message.")
-        return
-      }
-      const agents = late.conversations?.agents
-      if (!agents) throw new Error("This host's agents aren't open.")
-      await agents.noteFromMako(conversation, request, text)
-    },
-    run: (definition, failure) => workspaceAutomations.pullChecksFailed(definition, failure),
-    exists: (folder) => stat(folder).then(() => true, () => false),
-    requestId: (key) => namedUuid(`pull-checks\n${key}`),
-    path: join(automationsFolder, "pull-checks.json"),
-    now: () => Date.now(),
-  }) : undefined
-  if (pullChecks) shell.jobs.every("watch the checks of pull requests this device's Threads opened", PULL_CHECKS_EVERY_MS, () => pullChecks.tick(), { firstAfterMs: 60_000 })
   // A routed run the person moves follows its new message, or starts as a Thread of its own.
   if (late.conversations?.automationRoutes) late.conversations.automationRoutes.runs = workspaceAutomations
   if (!fixtureDesk && config.machineAgentFd === undefined) {
@@ -3559,7 +3516,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const utilityWork = declareGitMethods(methods, {
     worktrees: workspaces.worktrees,
     ...(threads.store && { issueThreads: (repository: string, number: number) => threads.store?.issueThreads(repository, number) ?? [] }),
-    ...(pullChecks && { fixingPulls: () => pullChecks.fixing() }),
     withHost,
     git,
     environment,

@@ -68,13 +68,6 @@ export const CommitTriggerSchema = z.lazy(() => z.object({
 /** Run now only: the person's button or an agent's `run_now`. */
 export const ManualTriggerSchema = z.lazy(() => z.object({ kind: z.literal("manual") }))
 
-/**
- * When a pull request one of this device's Threads opened has its head's checks settle with a failure, and that
- * Thread is gone (`PullChecks`, `workspaces/pull-checks.ts`): a Thread that still exists is told instead, and no run
- * starts. Only the person's own automations hear it.
- */
-export const PullChecksTriggerSchema = z.lazy(() => z.object({ kind: z.literal("pull-checks") }))
-
 /** Filters on an external event's fields, each a value or any of several. */
 const EventFiltersSchema = z.lazy(() => z.record(z.string().min(1).max(80), z.union([z.string().max(400), z.array(z.string().max(400)).max(40)])))
 
@@ -139,7 +132,6 @@ export const AutomationTriggerSchema = z.lazy(() => z.discriminatedUnion("kind",
   ScheduleTriggerSchema,
   CommitTriggerSchema,
   ManualTriggerSchema,
-  PullChecksTriggerSchema,
   GithubTriggerSchema,
   SlackTriggerSchema,
   LinearTriggerSchema,
@@ -152,7 +144,7 @@ export type ScheduleTrigger = z.infer<typeof ScheduleTriggerSchema>
 export type AutomationTriggerKind = AutomationTrigger["kind"]
 
 /** The triggers this host fires. */
-export const LIVE_TRIGGER_KINDS = ["schedule", "commit", "manual", "pull-checks"] as const satisfies readonly AutomationTriggerKind[]
+export const LIVE_TRIGGER_KINDS = ["schedule", "commit", "manual"] as const satisfies readonly AutomationTriggerKind[]
 /** The triggers the cloud account's receivers fire, once the automation is registered there (`AutomationLocal.cloudRegistered`). */
 export const CLOUD_TRIGGER_KINDS = ["github", "slack", "linear", "sentry", "webhook"] as const satisfies readonly AutomationTriggerKind[]
 
@@ -309,7 +301,7 @@ export const AUTOMATION_DEFINITION_GUIDE = [
   "start?: {harness?: claude|codex|cursor|grok|opencode|devin, model?, reasoning?, rule?: n, access = edits (plan|chat|ask|edits|auto|full|deny), place = here (here|cloud|device:<name>), whenAway = [devices, cloud, wait] for a create (an ordered list of devices|cloud|wait: where a run goes when its place is away; [wait] for one that reads this device's own history), workspace?: {base?, branch?, may hold {date} {time} {automation} {run}}}",
   "thread = new (new|standing)",
   "to = new (new: a Thread of its own each run | apex:<handle>: that Apex owns it; standing, each run is a task in its Thread; new, a Fin of it | route: each run goes to the Apex that handles it, for events that vary)",
-  "triggers = [{kind: manual}], up to 8: {kind: schedule, cron: five fields, timezone = UTC} | {kind: commit, branch?} | {kind: manual} | {kind: pull-checks} (checks failed on a pull request one of the person's Threads opened and that Thread is gone; theirs only, no runWhen) | {kind: github, event: release|push|pull_request|check_failed|issue_comment|issues|workflow_run, repo: owner/name} | {kind: slack, event: message|mention|reaction, channels?} | {kind: linear, event: issue_created|issue_updated|comment, team?} | {kind: sentry, event: issue_created|issue_regressed|alert, project?} | {kind: webhook, secret: its name, coalesce?: {windowS}}; all but manual and pull-checks take runWhen?: one sentence an event must meet, and the cloud's (github on) filters?: {field: value or [values]}",
+  "triggers = [{kind: manual}], up to 8: {kind: schedule, cron: five fields, timezone = UTC} | {kind: commit, branch?} | {kind: manual} | {kind: github, event: release|push|pull_request|check_failed|issue_comment|issues|workflow_run, repo: owner/name} | {kind: slack, event: message|mention|reaction, channels?} | {kind: linear, event: issue_created|issue_updated|comment, team?} | {kind: sentry, event: issue_created|issue_regressed|alert, project?} | {kind: webhook, secret: its name, coalesce?: {windowS}}; all but manual take runWhen?: one sentence an event must meet, and the cloud's (github on) filters?: {field: value or [values]}",
   "gate?: {command: exit 0 runs, 1 skips; timeoutS = 60}",
   "limits?: {overlap = skip (skip|queue), maxRunsPerDay?, timeoutMin = 60, tokenBudget?}",
   "result = report (report|pull-request|act)",
@@ -503,11 +495,6 @@ export const AutomationRunSchema = z.lazy(() => z.object({
     fin: z.literal(true).optional(),
     missed: z.string().max(400).optional(),
   }).optional(),
-  /**
-   * The checkout it works in, when that's a pull request's and not its project's (`pull-checks`): `folder` as it is, or
-   * with `worktree`, a new worktree of the repository at `folder` on `branch`.
-   */
-  checkout: z.object({ folder: z.string().min(1).max(4096), branch: z.string().min(1).max(200), worktree: z.literal(true).optional() }).optional(),
   /** Its Thread: the conversation on this host, its Thread id once known, and the message this run sent. */
   thread: z.object({ conversation: z.string().max(200), thread: z.string().max(200).optional(), request: z.string().max(200), place: z.string().max(200).optional(), branch: z.string().max(200).optional() }).optional(),
   /** How its Thread's turn ended, in a Fin report's words: done, failed, blocked or needs-input, and its last reply. */
@@ -908,8 +895,6 @@ export function triggerWords(trigger: AutomationTrigger): string {
       return trigger.branch ? `On each commit to ${trigger.branch}` : "On each commit"
     case "manual":
       return "Run now only"
-    case "pull-checks":
-      return "When checks fail on a pull request a Thread opened"
     case "github":
       return `GitHub ${trigger.event.replaceAll("_", " ")} on ${trigger.repo}`
     case "slack":

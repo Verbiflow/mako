@@ -750,34 +750,7 @@ export class Automations {
     return this.fire(project, definition, cause, cloudRun.occurrence, { event: cloudRun.event })
   }
 
-  /**
-   * The person's own automation a pull request's failed checks start (a `pull-checks` trigger, `PullChecks`), as they
-   * approved it, while it's on and not paused. Undefined: nothing hears a failure, not even the Thread that opened it.
-   */
-  async pullChecks(): Promise<AutomationDefinition | undefined> {
-    await this.start()
-    if (!this.#deps.user) return undefined
-    for (const definition of (await this.#file(USER_AUTOMATIONS)).definitions) {
-      if (!definition.triggers.some((trigger) => trigger.kind === "pull-checks")) continue
-      const local = this.#local(USER_AUTOMATIONS, definition)
-      if (local.enabled && !local.paused && isApproved(local, automationFingerprint(definition))) return definition
-    }
-    return undefined
-  }
-
-  /**
-   * A run for checks that failed on a pull request whose Thread is gone: one occurrence per head, so a repeat is the
-   * same run, held to the definition's daily cap and overlap like any trigger's. It works in the pull request's checkout.
-   */
-  pullChecksFailed(definition: AutomationDefinition, failure: { pull: string; url: string; head: string; failed: readonly string[]; checkout: NonNullable<AutomationRun["checkout"]> }): Promise<AutomationRun> {
-    const id = `${failure.pull}@${failure.head}`
-    const occurrence = `checks-${createHash("sha256").update(id).digest("hex").slice(0, 16)}`
-    const named = failure.failed.slice(0, 4).join(", ") + (failure.failed.length > 4 ? `, ${failure.failed.length - 4} more` : "")
-    const cause: AutomationCause = { kind: "event", source: "github", event: "check_failed", id: id.slice(0, 200), summary: `Checks failed on ${failure.pull} at ${failure.head.slice(0, 12)}: ${named}`.slice(0, 400), url: failure.url.slice(0, 400) }
-    return this.#inTurn(USER_AUTOMATIONS, definition.id, () => this.#fire(USER_AUTOMATIONS, definition, cause, occurrence, undefined, failure.checkout))
-  }
-
-  async #fire(project: string, definition: AutomationDefinition, cause: AutomationCause, occurrence: string, offer?: AutomationOffer, checkout?: AutomationRun["checkout"]): Promise<AutomationRun> {
+  async #fire(project: string, definition: AutomationDefinition, cause: AutomationCause, occurrence: string, offer?: AutomationOffer): Promise<AutomationRun> {
     const store = this.#deps.store
     const id = definition.id
     const kept = store.run(project, id, occurrence)
@@ -790,7 +763,7 @@ export class Automations {
       return kept
     }
     const now = this.#now()
-    const base: AutomationRun = { occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence), cause, status: "fired", at: now, approved: automationFingerprint(definition), ...(checkout && { checkout }) }
+    const base: AutomationRun = { occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence), cause, status: "fired", at: now, approved: automationFingerprint(definition) }
     const runs = store.runs(project, id)
     const limit = definition.limits.maxRunsPerDay
     if (limit !== undefined && runs.filter((run) => COUNTED.has(run.status) && run.at > now - DAY_MS).length >= limit)
@@ -897,8 +870,7 @@ export class Automations {
     const requestId = automationUuid(`${project}\0${base.clientKey}\0prompt`)
     const template = definition.start.workspace?.branch
     const timezone = definition.triggers.find((trigger): trigger is ScheduleTrigger => trigger.kind === "schedule")?.timezone
-    // A pull request's checkout works on its branch; a template names one per run.
-    const branch = base.checkout?.branch ?? (template ? branchFor(template, { id: definition.id, occurrence: base.occurrence, at: base.cause.kind === "schedule" ? base.cause.at : now, ...(timezone && { timezone }) }) : undefined)
+    const branch = template ? branchFor(template, { id: definition.id, occurrence: base.occurrence, at: base.cause.kind === "schedule" ? base.cause.at : now, ...(timezone && { timezone }) }) : undefined
     // Offered, it runs here, whatever its place says: the account picked this device, as preferred or as a fallback. A
     // place that names a device (this one, or another the person pressed Run now for here) runs here too; only the
     // cloud's place, or the person's Run in the cloud now, starts it there.

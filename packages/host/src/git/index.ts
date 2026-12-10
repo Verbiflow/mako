@@ -59,17 +59,15 @@ export interface GitMethodsDeps {
   harnessOrder?: HarnessOrderPreference
   /** The Threads linked to an issue, from the Thread store, for the board's issues (`thread-issues.ts`). */
   issueThreads?: (repository: string, number: number) => IssueThread[]
-  /** The pull requests whose failed checks a Thread or a run is fixing now, by `boardKey` (`PullChecks`). */
-  fixingPulls?: () => ReadonlySet<string>
 }
 
 /** Status, staging, commits and their drafts, and the pull requests of the tab in front. Its utility models' work, for what else asks a fast model (`UtilityRunWhen`). */
-export function declareGitMethods(methods: MethodTable, { worktrees, withHost, git, environment, secrets, recordHelperRun, person, harnessOrder, accountGitHub, connectAccountGitHub, issueThreads, fixingPulls }: GitMethodsDeps): UtilityWork {
+export function declareGitMethods(methods: MethodTable, { worktrees, withHost, git, environment, secrets, recordHelperRun, person, harnessOrder, accountGitHub, connectAccountGitHub, issueThreads }: GitMethodsDeps): UtilityWork {
   const models = openUtilityModels(environment, secrets, recordHelperRun)
   const avatars = join(environment.dataRoot, "avatars")
   const pullSearch = new PullRequestSearch()
   const issueSearch = new IssueSearch()
-  const board = new ProjectBoard({ api: githubApi, viewer: githubViewer, ...(issueThreads && { issueThreads }), ...(fixingPulls && { fixing: fixingPulls }) })
+  const board = new ProjectBoard({ api: githubApi, viewer: githubViewer, ...(issueThreads && { issueThreads }) })
   const work = new UtilityWork({ models })
   installGitIpc(methods, { withHost, git, models, work, record: recordHelperRun, ...(harnessOrder && { harnessOrder }) })
   methods.handle("mako:github-status", () => withHost((h) => githubStatus(h.gitWorkspace)))
