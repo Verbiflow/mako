@@ -31,6 +31,7 @@ import { Shimmer } from "@/components/ui/shimmer"
 import type { NativeAgent, NativeAgentRoster } from "@/lib/types"
 import { finTuningLine } from "@mako/host/contracts/fin-tuning"
 import { SignpostIcon } from "lucide-react"
+import { HOVER_ROW, ROW_ON_SHELL, RowActions } from "@/components/ui/row-actions"
 import { FinMovedLine } from "./fin-moved-line"
 import { FinSharingLine } from "./fin-sharing-line"
 import { WorkGlyph } from "./work-glyph"
@@ -331,11 +332,12 @@ export const AgentRow = memo(function AgentRow({ agent, conversation, transcript
   const more = Boolean(agent.detail || agent.output || (said && said.length > 120))
   const exit = useExit<HTMLElement>(`agent:${agent.bindingId}:${agent.nativeId}`)
   return (
-    <article ref={exit} className="contain-turn group/agent relative" data-native-work={work} data-native-state={agent.state.kind}>
+    <article ref={exit} className="contain-turn relative" data-native-work={work} data-native-state={agent.state.kind}>
+      <div className={cn(HOVER_ROW, ROW_ON_SHELL)}>
       <button
         type="button"
         aria-expanded={more ? expanded : undefined}
-        className={cn("pressable flex w-full items-start gap-2.5 px-1.5 py-2 text-left transition-colors duration-100 hover:bg-fill-hover", agent.ambient && "opacity-70")}
+        className={cn("pressable flex w-full items-start gap-2.5 px-1.5 py-2 text-left", agent.ambient && "opacity-70")}
         onClick={() => setExpanded((value) => !value)}
       >
         <span className="flex h-5 shrink-0 items-center text-muted-foreground">
@@ -392,17 +394,9 @@ export const AgentRow = memo(function AgentRow({ agent, conversation, transcript
           ) : null}
         </span>
       </button>
-      {transcript && opensTranscript(agent) ? (
-        <button
-          type="button"
-          data-open-transcript
-          onClick={() => openTranscript(agent)}
-          className="pressable mb-1.5 ml-[2.375rem] px-1.5 py-0.5 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground"
-        >
-          Open transcript
-        </button>
-      ) : null}
       {active && agent.stoppable && conversation ? (
+        // A card that grows with its output keeps its one action by its title, not at its middle.
+        <RowActions className="items-start pt-2 pr-1.5">
         <button
           type="button"
           aria-label={`Stop ${agent.title || kind}`}
@@ -412,9 +406,21 @@ export const AgentRow = memo(function AgentRow({ agent, conversation, transcript
             setStopping(true)
             void acp.stopAgent(conversation, agent.nativeId).finally(() => setStopping(false))
           }}
-          className="pressable absolute top-2 right-2 flex size-6 items-center justify-center bg-surface text-faint opacity-0 group-hover/agent:opacity-100 hover:bg-fill-hover hover:text-foreground focus-visible:opacity-100 disabled:opacity-40"
+          className="pressable flex size-6 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground disabled:opacity-40"
         >
           <SquareIcon className="size-2.5 fill-current" strokeWidth={0} />
+        </button>
+        </RowActions>
+      ) : null}
+      </div>
+      {transcript && opensTranscript(agent) ? (
+        <button
+          type="button"
+          data-open-transcript
+          onClick={() => openTranscript(agent)}
+          className="pressable mb-1.5 ml-[2.375rem] px-1.5 py-0.5 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground"
+        >
+          Open transcript
         </button>
       ) : null}
     </article>
