@@ -100,7 +100,7 @@ export function ActivityPill() {
   return (
     <div data-activity-pill={count} className="relative flex">
       {open ? (
-        <ul data-activity-rows className="absolute bottom-full left-1/2 mb-2 flex max-h-64 w-80 -translate-x-1/2 flex-col overflow-y-auto bg-popover py-1 shadow-(--elevation-floating)">
+        <ul data-activity-rows className="absolute bottom-full left-1/2 mb-2 flex max-h-64 w-80 -translate-x-1/2 flex-col overflow-y-auto bg-popover py-1 shadow-(--elevation-overlay)">
           {work.items.map((agent) => (
             <li key={`${agent.bindingId}:${agent.nativeId}`}>
               <button type="button" onClick={() => openWork(agent)} className="pressable flex h-7 w-full min-w-0 items-center gap-2 px-2.5 text-left text-label text-faint hover:bg-fill-hover">
@@ -117,7 +117,7 @@ export function ActivityPill() {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className={cn("pressable flex h-7 items-center gap-1.5 rounded-full bg-raised px-3 text-ui shadow-(--elevation-raised)", open ? "text-foreground" : "text-muted-foreground")}
+        className={cn("pressable flex h-7 items-center gap-1.5 rounded-full bg-raised px-3 text-ui shadow-(--elevation-floating)", open ? "text-foreground" : "text-muted-foreground")}
       >
         <span aria-hidden className="animate-live size-1.5 rounded-full bg-sea" />
         {count} at work

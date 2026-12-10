@@ -320,7 +320,7 @@
    *   surface  an edge-to-edge workspace pane or content card.
    *   raised   layer two within a pane: inputs, code, chips, keycaps.
    *   popover  floating surfaces — menus, palette, dialogs — always paired
-   *            with --elevation-floating.
+   *            with --elevation-overlay.
    *
    * Panes and sections part by tone and spacing, never a line; only overlays
    * (and the composer floating over its transcript) carry elevation.
@@ -388,46 +388,29 @@
   --mark-shade: oklch(0.62 0.014 55);
 
   /*
-   * Elevation: three levels, and nothing between them.
-   *
-   *   surface   a pane resting on the shell (the workbench's `.card`): a breath of shadow and the hairline.
-   *   raised    what stands over the conversation and belongs to it: an ask or a notice over the composer, the
-   *             dock, a pill over the transcript (jump to the end), a drag ghost. `.raised-panel`.
-   *   floating  what opens over everything and closes again: menus, popovers, the palette, tooltips, toasts, hover
-   *             cards. `.overlay-panel`.
-   *
-   * Each is a shadow in the look's own ink (`--shadow-ink`, the shell taken toward black, so Kelp's falls green and
-   * Dusk's violet) and a 0.5px edge in its text colour, so all six looks carry it without a token of their own. Dark
-   * mode adds a 0.5px top rim light, a surface catching light from above. The edge is what parts a raised panel from a
-   * busy background (the engraving, aurora, a glass workbench); the shadow is what parts it from the composer under it.
+   * Elevation: every level bakes a 0.5px hairline ring in, and dark mode
+   * adds a 0.5px top rim light — a surface catching light from above.
    */
-  --shadow-ink: color-mix(in oklab, var(--shell) 30%, black);
-  --elevation-edge: color-mix(in oklab, var(--foreground) 12%, transparent);
-  --elevation-edge-floating: color-mix(in oklab, var(--foreground) 16%, transparent);
   --rim-light: oklch(0.93 0.004 50 / 6%);
   /* The brighter specular edge frosted glass shows where it meets light. */
   --glass-rim: oklch(0.93 0.004 50 / 16%);
-  --elevation-surface:
-    0 1px 2px color-mix(in oklab, var(--shadow-ink) 35%, transparent), 0 0 0 0.5px var(--hairline),
+  --elevation-card:
+    0 1px 2px oklch(0.05 0.002 40 / 35%), 0 0 0 0.5px var(--hairline),
     0 -0.5px 0 0 var(--rim-light);
-  --elevation-raised:
-    0 6px 18px color-mix(in oklab, var(--shadow-ink) 34%, transparent),
-    0 1px 4px color-mix(in oklab, var(--shadow-ink) 26%, transparent),
-    0 0 0 0.5px var(--elevation-edge), 0 -0.5px 0 0 var(--rim-light);
   --elevation-floating:
-    0 16px 32px color-mix(in oklab, var(--shadow-ink) 30%, transparent),
-    0 8px 16px color-mix(in oklab, var(--shadow-ink) 30%, transparent),
-    0 0 0 0.5px var(--elevation-edge-floating), 0 -0.5px 0 0 var(--rim-light);
-  /* A phone's sheet rising from the bottom: floating, its shadow cast upward and its top edge lit. */
-  --elevation-sheet:
-    0 -0.5px 0 var(--glass-rim), 0 -16px 48px -16px color-mix(in oklab, var(--shadow-ink) 55%, transparent);
+    0 8px 16px oklch(0.05 0.002 40 / 30%), 0 4px 8px oklch(0.05 0.002 40 / 30%),
+    0 0 0 0.5px oklch(0.93 0.004 50 / 16%), 0 -0.5px 0 0 var(--rim-light);
+  --elevation-overlay:
+    0 16px 32px oklch(0.05 0.002 40 / 30%),
+    0 8px 16px oklch(0.05 0.002 40 / 30%),
+    0 0 0 0.5px oklch(0.93 0.004 50 / 16%), 0 -0.5px 0 0 var(--rim-light);
   /*
    * The composer floats a tone up on its pane with a soft shadow beneath and the rim light along its top, never an
    * outline; typing lifts its fill a breath (`--composer-lift`).
    */
   --elevation-composer:
-    0 12px 32px color-mix(in oklab, var(--shadow-ink) 32%, transparent),
-    0 2px 8px color-mix(in oklab, var(--shadow-ink) 22%, transparent), 0 -0.5px 0 0 var(--rim-light);
+    0 12px 32px oklch(0.05 0.002 40 / 32%), 0 2px 8px oklch(0.05 0.002 40 / 22%),
+    0 -0.5px 0 0 var(--rim-light);
   --composer-lift: color-mix(in oklab, var(--foreground) 3.5%, transparent);
 
   /* Hue appears only where it carries meaning, re-tuned warm. */
@@ -555,27 +538,20 @@
   --mark-highlight: oklch(0.5 0.004 45);
   --mark-shade: oklch(0.08 0.002 40);
 
-  /* No rim light in daylight: the shadow is the look's text colour, faint, and the edge does the rest. */
-  --shadow-ink: color-mix(in oklab, var(--foreground) 85%, black);
-  --elevation-edge: color-mix(in oklab, var(--foreground) 11%, transparent);
-  --elevation-edge-floating: color-mix(in oklab, var(--foreground) 13%, transparent);
+  /* No rim light in daylight; the ring darkens instead. */
   --rim-light: transparent;
   --glass-rim: oklch(1 0 0 / 80%);
-  --elevation-surface:
-    0 1px 2px color-mix(in oklab, var(--shadow-ink) 6%, transparent),
-    0 0 0 0.5px color-mix(in oklab, var(--foreground) 12%, transparent);
-  --elevation-raised:
-    0 6px 18px color-mix(in oklab, var(--shadow-ink) 9%, transparent),
-    0 1px 4px color-mix(in oklab, var(--shadow-ink) 8%, transparent), 0 0 0 0.5px var(--elevation-edge);
+  --elevation-card:
+    0 1px 2px oklch(0 0 0 / 6%), 0 0 0 0.5px oklch(0.2 0.01 40 / 12%);
   --elevation-floating:
-    0 16px 32px color-mix(in oklab, var(--shadow-ink) 7%, transparent),
-    0 8px 16px color-mix(in oklab, var(--shadow-ink) 9%, transparent), 0 0 0 0.5px var(--elevation-edge-floating);
-  --elevation-sheet:
-    0 -0.5px 0 var(--elevation-edge-floating), 0 -16px 48px -16px color-mix(in oklab, var(--shadow-ink) 16%, transparent);
+    0 8px 16px oklch(0 0 0 / 5%), 0 4px 8px oklch(0 0 0 / 8%),
+    0 0 0 0.5px oklch(0.2 0.01 40 / 12%);
+  --elevation-overlay:
+    0 16px 32px oklch(0 0 0 / 6%), 0 8px 16px oklch(0 0 0 / 8%),
+    0 0 0 0.5px oklch(0.2 0.01 40 / 12%);
   --elevation-composer:
-    0 12px 32px color-mix(in oklab, var(--shadow-ink) 7%, transparent),
-    0 2px 8px color-mix(in oklab, var(--shadow-ink) 6%, transparent),
-    0 0 0 0.5px color-mix(in oklab, var(--foreground) 7%, transparent);
+    0 12px 32px oklch(0 0 0 / 7%), 0 2px 8px oklch(0 0 0 / 6%),
+    0 0 0 0.5px oklch(0.2 0.01 40 / 7%);
   --composer-lift: color-mix(in oklab, white 32%, transparent);
 
   --positive: oklch(0.53 0.095 150);
@@ -868,21 +844,19 @@ diffs-container {
   .card {
     background: var(--surface);
     border-radius: 0;
-    box-shadow: var(--elevation-surface);
+    box-shadow: var(--elevation-card);
   }
 
-  /* Raised: over the conversation and part of it, a tone up as the composer is (the ask card, the notice stack). */
-  .raised-panel {
-    background: var(--raised);
-    border-radius: 0;
-    box-shadow: var(--elevation-raised);
-  }
-
-  /* Floating: opened over everything, closed again (menus, popovers, the palette, tooltips, toasts). */
-  .overlay-panel {
+  .card-floating {
     background: var(--popover);
     border-radius: 0;
     box-shadow: var(--elevation-floating);
+  }
+
+  .overlay-panel {
+    background: var(--popover);
+    border-radius: 0;
+    box-shadow: var(--elevation-overlay);
   }
 
   /*
@@ -907,7 +881,7 @@ diffs-container {
     -webkit-backdrop-filter: blur(24px) saturate(1.4);
     backdrop-filter: blur(24px) saturate(1.4);
     box-shadow:
-      var(--elevation-floating),
+      var(--elevation-overlay),
       inset 0 0 0 0.5px var(--hairline),
       inset 0 1px 0 0 var(--glass-rim);
   }
@@ -2088,11 +2062,9 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
  * follow-up reads as part of the same aside. The node fills while its answer
  * streams; the panel's edge carries the accent the transcript never uses.
  */
-/* A side question stands over the composer as the asks do: raised, its sea edge inside the panel's own. */
 .side-panel {
-  background: color-mix(in oklab, var(--sea) 3.5%, var(--raised));
-  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--sea) 50%, transparent), var(--elevation-raised);
-  margin-bottom: 0.5rem;
+  background: color-mix(in oklab, var(--sea) 3.5%, var(--surface));
+  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--sea) 50%, transparent);
 }
 
 .side-exchange {
@@ -3066,11 +3038,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   transition-duration: 180ms;
   transition-timing-function: var(--ease-out);
 }
-/* Sonner's own toasts float as every overlay does: the floating elevation's shadow and edge, not its 1px border. */
-[data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
-  border: 0;
-  box-shadow: var(--elevation-floating);
-}
 [data-sonner-toaster] [data-sonner-toast][data-removed="true"] {
   transition-duration: 120ms;
   transition-timing-function: var(--ease-swift);
@@ -3082,7 +3049,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   width: var(--width);
   background: var(--popover);
   border-radius: 0;
-  box-shadow: var(--elevation-floating);
+  box-shadow: var(--elevation-overlay);
 }
 [data-sonner-toast][data-styled="false"][data-expanded="false"][data-front="false"] > * {
   opacity: 0;
@@ -3131,14 +3098,13 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .media-control {
   color: var(--foreground);
   background: color-mix(in oklab, var(--popover) 88%, transparent);
-  /* Over a picture of anything, so raised: the shadow parts it from a light image, the edge from a dark one. */
-  box-shadow: inset 0 0 0 0.5px var(--hairline), var(--elevation-raised);
+  box-shadow: inset 0 0 0 0.5px var(--hairline);
 }
 .media-control:hover { background: var(--popover); }
 .media-play {
   color: var(--foreground);
   background: color-mix(in oklab, var(--popover) 86%, transparent);
-  box-shadow: inset 0 0 0 0.5px var(--border), var(--elevation-raised);
+  box-shadow: inset 0 0 0 0.5px var(--border);
 }
 .media-more {
   color: var(--foreground);
@@ -3216,7 +3182,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   -webkit-backdrop-filter: blur(16px) saturate(1.4);
   backdrop-filter: blur(16px) saturate(1.4);
   box-shadow:
-    var(--elevation-floating),
+    var(--elevation-overlay),
     inset 0 0 0 0.5px var(--hairline),
     inset 0 1px 0 0 var(--glass-rim);
   animation: tab-drag-lift 140ms var(--ease-out) both;

@@ -87,9 +87,7 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   Fin's own fin beside each report it sent its Apex (`FinReport`), where the
   person's face stands, or at the block's start for one that needs someone
   (`ReportBlock`). Every avatar is square, the rail footer's too. Real shadows exist only on
-  what stands above the page, in three levels (`docs/design.md`, Tone): `--elevation-surface` for the pane,
-  `--elevation-raised` (`.raised-panel`) for what stands over the conversation and belongs to it (every ask and notice
-  over the composer), and `--elevation-floating` (`.overlay-panel`) for menus, popovers, the palette and toasts.
+  floating surfaces (`.overlay-panel`: menus, popovers, the palette).
 - **The ramp is warm neutrals — red-shifted near-blacks, warm off-white
   text — and stays that quiet.** The one accent is the brand's sea
   (`--sea`): the steel blue of the fin's lit face in the icon kit

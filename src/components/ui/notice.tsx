@@ -38,8 +38,8 @@ interface NoticeProps {
   onDismiss?(): void
   dismissLabel?: string
   /**
-   * `card` stands alone above a pane's edge, raised (`.raised-panel`; a caller floating it over everything passes
-   * `overlay-panel`, which wins); `flush` sits among the rows of a menu or popover, which already draws the surface.
+   * `card` stands alone above a pane's edge; `flush` sits among the rows of
+   * a menu or popover, which already draws the surface.
    */
   surface?: "card" | "flush"
   role?: "status" | "alert"
@@ -87,7 +87,7 @@ export function Notice({
       className={cn(
         "shrink-0 text-ui text-foreground",
         surface === "card"
-          ? "raised-panel motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 motion-safe:duration-200 motion-safe:ease-[var(--ease-out)]"
+          ? "bg-popover motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 motion-safe:duration-200 motion-safe:ease-[var(--ease-out)]"
           : "",
         className
       )}

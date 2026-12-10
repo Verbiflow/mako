@@ -67,7 +67,7 @@ export function GoalBar() {
   const canResume = goal.status === "paused" || goal.status === "blocked" || goal.status === "usage-limited"
 
   return (
-    <section aria-label="Goal" data-goal-status={goal.status} className="raised-panel mb-2 shrink-0">
+    <section aria-label="Goal" data-goal-status={goal.status} className="shrink-0 bg-raised/40">
       <div className="flex h-8 items-center gap-2 px-3 text-label text-faint">
         <TargetIcon className={cn("size-3.5 shrink-0", goal.status === "active" && !goal.pending && "text-foreground")} aria-hidden />
         <span className="shrink-0 font-medium text-muted-foreground" title={keeper}>Goal</span>

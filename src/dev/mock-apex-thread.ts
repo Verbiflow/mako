@@ -66,7 +66,7 @@ const OVERVIEW_STATES = new Map<string, ChildState>(OVERVIEW_SCENE ? [
  */
 const PROPOSAL_SCENE = new URLSearchParams(globalThis.location?.search).get("fins") === "proposal"
 if (PROPOSAL_SCENE)
-  OVERVIEW_STATES.set("sheet-motion", { kind: "blocked", on: "approval", question: "Wants to add the automation Fix drift on red harness bumps. Only you can approve this.", ask: { kind: "approval", id: "a7c0ffee-0000-4000-8000-0000000094a1", named: true, options: [{ label: "Decline" }], review: { of: "automation", target: "fix-drift", proposal: "proposal-fix-drift", project: "/Users/you/mako" } } })
+  OVERVIEW_STATES.set("sheet-motion", { kind: "blocked", on: "approval", question: "Wants to add the automation Fix drift on red harness bumps (yours to answer: only the person gives it)", ask: { kind: "approval", id: "a7c0ffee-0000-4000-8000-0000000094a1", named: true, options: [{ label: "Decline" }], review: { of: "automation", target: "fix-drift", proposal: "proposal-fix-drift", project: "/Users/you/mako" } } })
 /** `&fincount=200`: that many Fins under the Apex in place of the twelve, in every state, for a long Overview. */
 const FIN_COUNT = Number(new URLSearchParams(globalThis.location?.search).get("fincount") ?? 0)
 

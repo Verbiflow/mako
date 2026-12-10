@@ -9,9 +9,7 @@ import { askLater, askNow, isLater, useAskLater } from "@/state/ask-later"
  * What an agent asks the person, over the composer, one question at a time: a permission, a question form, an ask
  * through Mako's tools and a Fin's ask all wear this one card (`AskCard`). "2 of 4" steps through them (a question
  * form's tabs, `question-form.tsx`), 1–9 pick the answers, and Later folds the card to a line without answering, the
- * agent still waiting. The card is a raised panel (`.raised-panel`) a gap above the composer, so it parts from the
- * transcript and from the composer under it. Answers are tone fills, never outlines, and their keys quiet caps with no
- * edge.
+ * agent still waiting. Answers are tone fills, never outlines, and their keys quiet caps with no edge.
  */
 
 const CHOICE = "pressable flex h-7 min-w-0 items-center gap-1.5 px-2 text-label transition-colors duration-100 disabled:opacity-50"
@@ -171,7 +169,7 @@ export function AskCard({
 
   if (folded)
     return (
-      <div data-ask-later={askKey} className={cn("raised-panel mb-2 flex min-h-9 shrink-0 items-center gap-2 px-4 py-1 text-label", className)}>
+      <div data-ask-later={askKey} className="flex min-h-9 shrink-0 items-center gap-2 px-4 py-1 text-label">
         <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-attention" />
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{summary}</span>
         <AskQuiet
@@ -243,7 +241,7 @@ export function AskCard({
           step(at + (event.key === "ArrowRight" ? 1 : -1))
         }
       }}
-      className={cn("raised-panel animate-enter mb-2 flex shrink-0 flex-col gap-2 px-4 py-3 outline-none", className)}
+      className={cn("animate-enter flex shrink-0 flex-col gap-2 bg-surface/60 px-4 py-3 outline-none", className)}
     >
       <div className="flex min-h-6 min-w-0 items-center gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-ui text-foreground/90">{head}</div>

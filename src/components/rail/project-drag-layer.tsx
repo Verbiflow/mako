@@ -23,7 +23,7 @@ export function ProjectDragLayer() {
               <span
                 aria-hidden
                 data-drag-ghost
-                className="raised-panel pointer-events-none fixed z-50 flex h-7 items-center gap-2 px-2 text-ui font-medium text-foreground"
+                className="card-floating pointer-events-none fixed z-50 flex h-7 items-center gap-2 px-2 text-ui font-medium text-foreground"
                 style={{ top: drag.y - 14, left: rail.left + 8, width: rail.width - 16 }}
               >
                 <ProjectAvatar name={drag.name} folder={drag.folder} />

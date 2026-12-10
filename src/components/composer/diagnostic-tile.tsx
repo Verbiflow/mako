@@ -64,7 +64,7 @@ export function FilePreviewTile({
         type="button"
         aria-label={`Remove ${item.name}`}
         onClick={() => onRemove(item.id)}
-        className="pressable absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-popover text-faint opacity-0 shadow-[var(--elevation-raised)] group-hover:opacity-100 focus-visible:opacity-100"
+        className="pressable absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-popover text-faint opacity-0 shadow-[var(--elevation-floating)] group-hover:opacity-100 focus-visible:opacity-100"
       >
         <XIcon className="size-3" />
       </button>

@@ -138,7 +138,7 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
     <section
       ref={exit}
       aria-label="Queued messages"
-      className="flex max-h-[min(240px,20dvh)] shrink-0 flex-col overflow-hidden raised-panel mb-2"
+      className="flex max-h-[min(240px,20dvh)] shrink-0 flex-col overflow-hidden rounded-none bg-raised/40"
     >
       <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-label text-faint">
         {waitsFor ? <ClockIcon className="size-3.5" /> : <CornerDownRightIcon className="size-3.5" />}

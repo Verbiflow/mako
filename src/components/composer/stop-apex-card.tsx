@@ -63,7 +63,7 @@ export function StopApexCard({ thread, phone, onApex, onAll, onClose }: { thread
       data-stop-apex
       data-fin-counts={rollupLabel(counts)}
       className={cn(
-        "overlay-panel absolute z-30 flex max-h-[120px] flex-col gap-1.5 p-1.5",
+        "card-floating absolute z-30 flex max-h-[120px] flex-col gap-1.5 p-1.5",
         phone ? "bottom-[calc(100%+8px)] w-[calc(100vw-24px)]" : "right-0 bottom-[calc(100%+6px)] w-[300px] max-w-[320px]"
       )}
       style={phone ? { right: span?.right ?? 0 } : undefined}

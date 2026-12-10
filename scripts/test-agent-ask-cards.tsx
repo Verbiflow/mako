@@ -244,7 +244,7 @@ const inboxItem = (agent: NativeAgent): FinInboxItem => {
   assert.deepEqual(approvalWords(automation), { allow: REVIEW_THE_CHANGE, refuse: "Decline" }, "a proposal's first answer leads to its change")
   assert.deepEqual(approvalWords({ named: true, options: [{ label: "Decline" }] }), { allow: "Allow once", refuse: "Decline" }, "a named ask's one option is its keep, never its allow")
   assert.deepEqual(approvalWords({ named: true, options: [{ label: "Not now" }, { label: "Decline" }] }).allow, "Allow once", "a keep's words never stand in an allow's place")
-  const agent = fin("f-drift", "Harness versions follow everywhere", automation, "Wants to add the automation Fix drift on red harness bumps. Only you can approve this.")
+  const agent = fin("f-drift", "Harness versions follow everywhere", automation, "Wants to add the automation Fix drift on red harness bumps (yours to answer: only the person gives it)")
   const reviewed: unknown[] = []
   const sent: unknown[] = []
   // The Shiver card and the Overview: Review the change opens where the change is shown, and sends nothing.
@@ -334,14 +334,4 @@ const inboxItem = (agent: NativeAgent): FinInboxItem => {
   assert.match(serverRow.question, /^2 Threads wait on it/)
 }
 
-{
-  // The card over the composer is a raised panel, a gap above the composer, never flat on the transcript (2026-12-09).
-  const { AskCard } = await import("../src/components/composer/ask-stepper")
-  const markup = html(<AskCard askKey="elevation" summary="Wants to change the automation Nightly CI triage" head="Wants to change the automation Nightly CI triage">{null}</AskCard>)
-  const root = /^<div[^>]*class="([^"]*)"/.exec(markup)?.[1] ?? ""
-  assert.match(root, /(^| )raised-panel( |$)/, `the ask card is raised: ${root}`)
-  assert.match(root, /(^| )mb-2( |$)/, "and stands a gap above the composer")
-  assert.doesNotMatch(root, /bg-surface/, "not the transcript's own tone")
-}
-
-console.log("Agent ask cards: moves and returns in their words, refused answers free the card, values provided before the allow, a server's to it alone, a Fin's ask in its own words, a Fin's proposal as Review the change and Decline, one row per cause, the card raised over the composer")
+console.log("Agent ask cards: moves and returns in their words, refused answers free the card, values provided before the allow, a server's to it alone, a Fin's ask in its own words, a Fin's proposal as Review the change and Decline, one row per cause")

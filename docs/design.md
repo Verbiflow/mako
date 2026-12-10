@@ -11,31 +11,16 @@ five seeds at the same lightness, never the status, syntax, ANSI or diff hues. `
 - **Surfaces are tones, not boxes.** Chrome is `--shell`; a pane's body is `--surface`; anything raised above it
   (a prompt, a row's selection, a card) is `--raised` or a tint of the text colour (`--fill-hover`,
   `--fill-selected`). Sections part by tone and spacing, never a hairline, and nothing has an outline for its own
-  sake: a pane's header, a popover's search row and a menu's groups (`MenuSeparator` is a gap) sit on the tone
-  they're on. Hairlines (`--hairline`) stay for content: a diff's file header, a table's
+  sake: a pane's header, a popover's search row, a menu's groups (`MenuSeparator` is a gap) and the bars over the
+  composer all sit on the tone they're on. Hairlines (`--hairline`) stay for content: a diff's file header, a table's
   cells, a chart's grid, the guide line down a folded turn, an image's or a page's own edge. An input shows a ring only
   while it has focus. One pane alone has no frame; of two side by side, the focused one is framed.
 - **Buttons are tints, not boxes.** The one primary action is solid (`--primary`); every other button is a tint of
   the text colour (`Action tone="tonal"`: `--fill-hover`, a step deeper to `--fill-selected` on hover) or bare
   (`ghost`, `quiet`). Rows grouped in Settings are a recessed tone (`ListCard`, `bg-shell/55`) with no line between
   them. `npm run lint` refuses a full `border` class outside the content edges `eslint.config.js` lists.
-- **Three elevations, and shadows only where something stands above.** Each is a shadow in the look's own ink
-  (`--shadow-ink`: the shell taken toward black in the dark, the text colour faint in the light) and a 0.5px edge in
-  its text colour, so the six looks carry it with no token of their own; dark mode adds a rim light along the top.
-  - `--elevation-surface` (`.card`): the workbench's pane resting on the shell, a breath of shadow and the hairline.
-  - `--elevation-raised` (`.raised-panel`, on `--raised`): what stands over the conversation and belongs to it. Every
-    ask over the composer (a Fin's, an approval, a question, a proposal, a setup ask, a recipe to approve), the notice
-    stack, the goal, the queue, a plan to decide, a side question, the web app's ask and unsent rows, the jump to the
-    end, the waiting pill, controls over an image, a tooltip, a drag ghost. A card over the composer is its width and
-    8px above it, a tone up as the composer is, so it reads as a panel of the composer's and not as text on the page.
-    The person, on 2026-12-09, of an ask that sat flat on the transcript: "why don't we have a shadow over it to
-    denote some difference compared to the background and also the composer".
-  - `--elevation-floating` (`.overlay-panel`, on `--popover`): what opens over everything and closes again. Menus,
-    popovers and anchored popovers, the palette, dialogs, toasts, the turn navigator, the notice list, a phone's sheet
-    (`--elevation-sheet`, cast upward).
-
-  The composer keeps its own (`--elevation-composer`): a tone up and never outlined. Nothing else in a pane casts a
-  shadow: rows, inline cards in the transcript, a tool call's expansion and Settings' groups part by tone.
+- **Shadows only float.** Menus, the palette, dialogs and toasts (`--elevation-*`) cast one, and the composer, which
+  floats over the transcript (`--elevation-composer`, a tone up and never outlined); nothing else in a pane does.
 - **The ramp is warm neutrals**, quiet in both themes. Hue appears only where it means something.
 
 ## Colour
@@ -97,7 +82,7 @@ Use these; don't redraw them.
 | Rows grouped together | `ListCard` (`ui/kit.tsx`): a recessed tone, rows parted by their padding |
 | A small fact | `Chip` |
 | A switch | `Toggle` |
-| Something to read or act on above the composer | `Notice` (`ui/notice.tsx`), on the composer box's own edges: whatever stands over it (notices, the queue, a goal, a plan, an ask) is its width and raised (`.raised-panel`), on every form |
+| Something to read or act on above the composer | `Notice` (`ui/notice.tsx`), on the composer box's own edges: whatever stands over it (notices, the queue, a goal, a plan) is its width, on every form |
 | A menu, a popover | `ui/menu.tsx`, `ui/popover.tsx` |
 | A short choice, form or confirmation opened from a control | `AnchoredPopover` (`ui/anchored.tsx`) at that control, never a dialog in the middle; `confirmAction` opens one at whatever was pressed. The web app's `Sheet` does the same wide, and never dims |
 | What really takes the whole window (a lightbox, the palette) | `ui/dialog.tsx`, and only from the list in `scripts/check-centered-modals.mjs`, each with why |

@@ -49,7 +49,7 @@ export function FinsNeedYou({
       ? "1 Fin needs you"
       : `${needs.length} Fins need you`
   return (
-    <div className={cn(!compact && "raised-panel mx-3 mb-2")}>
+    <div className={cn(!compact && "bg-surface/60")}>
       <button
         type="button"
         data-shiver-away
@@ -94,7 +94,7 @@ export function FinAsks() {
   // One that needs the person with nothing to answer here (it waits in its own terminal, say) still says on what.
   if (shown.waits)
     return (
-      <p data-own-waits className="raised-panel mx-3 mb-2 flex shrink-0 items-center gap-1.5 px-4 py-2.5 text-label">
+      <p data-own-waits className="mx-3 flex shrink-0 items-center gap-1.5 bg-surface/60 py-2.5 text-label">
         <span className="shrink-0 font-medium text-attention">Needs you</span>
         <span className="min-w-0 text-foreground">{shown.waits}</span>
       </p>
