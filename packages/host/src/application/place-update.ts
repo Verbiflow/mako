@@ -1,29 +1,13 @@
 import type { JsonValue } from "../contracts/json.js"
 import type { LifecycleCommand, LifecycleState } from "../contracts/app-lifecycle.js"
 import type { UpdateState } from "../contracts/automations-usage-updates.js"
-import type { AutoUpdateAnswer } from "./local-auto-updates.js"
 import { PlaceUpdateSchema, type DeviceFollowState, type PlaceUpdate, type PlaceVersion } from "../contracts/place-update.js"
 import type { MethodTable } from "../base/methods.js"
 import { hostLog } from "../base/host-log.js"
 
-/**
- * A locally signed Mac's automatic update (`LocalAutoUpdates`), as a device that asks reads it: how it stands, the
- * upstream commit its running build was last found to have, and whether it has a checkout to build from.
- */
-export interface LocalPlaceAnswer extends AutoUpdateAnswer {
-  source: boolean
-}
-
 /** What `mako:place-update` needs of this host: its updater, and its lifecycle, which installs once turns end. */
 export interface PlaceUpdateDeps {
-  updates: {
-    state(): UpdateState
-    check(): Promise<UpdateState>
-    /** A locally signed Mac's automatic update, asked to look now; undefined where this Mac doesn't build its own. */
-    localAsk?(): Promise<LocalPlaceAnswer> | undefined
-    /** The same, read without starting anything. */
-    localAnswer?(): LocalPlaceAnswer | undefined
-  }
+  updates: { state(): UpdateState; check(): Promise<UpdateState> }
   lifecycle: { snapshot(): LifecycleState; command(command: LifecycleCommand): Promise<LifecycleState> }
 }
 
@@ -35,9 +19,6 @@ export interface PlaceUpdateDeps {
 export async function placeUpdate({ updates, lifecycle }: PlaceUpdateDeps): Promise<PlaceUpdate> {
   const operation = lifecycle.snapshot().operation
   if (operation.kind !== "idle" && operation.kind !== "error" && operation.action === "install") return { kind: "installing", ...said(updates.state().available) }
-  // A locally signed Mac builds the upstream in a clean copy and installs it once it's quiet, as it does by itself.
-  const local = updates.localAsk?.()
-  if (local) return localPlaceUpdate(await local) ?? { kind: "checking" }
   let state = updates.state()
   if (state.status === "unsupported") return { kind: "unsupported", why: "Mako there doesn't update itself." }
   if (state.status === "idle" || state.status === "current" || state.status === "error") state = await updates.check()
@@ -75,8 +56,6 @@ export function placeUpdateState({ updates, lifecycle }: PlaceUpdateDeps): Place
   const operation = lifecycle.snapshot().operation
   const state = updates.state()
   if (operation.kind !== "idle" && operation.kind !== "error" && operation.action === "install") return { kind: "installing", ...said(state.available) }
-  const local = updates.localAnswer?.()
-  if (local) return localPlaceUpdate(local)
   switch (state.status) {
     case "downloading":
       return { kind: "downloading", ...said(state.available), ...state.progress !== undefined && { progress: state.progress } }
@@ -91,31 +70,6 @@ export function placeUpdateState({ updates, lifecycle }: PlaceUpdateDeps): Place
     case "ready":
     case "idle":
       return undefined
-  }
-}
-
-/**
- * A locally signed Mac's automatic update in `PlaceUpdate`'s words. Its build reads as downloading and its wait for
- * quiet as installing, each with the commit it builds as the version (a local build's own version is a checkout's,
- * which no device can order). Current once its last look found the upstream already in the running build; undefined
- * while it hasn't looked yet, which a device that asked reads as checking.
- */
-export function localPlaceUpdate({ state, current, source }: LocalPlaceAnswer): PlaceUpdate | undefined {
-  const step = state.step
-  switch (step.kind) {
-    case "unavailable":
-      return { kind: "unsupported", why: "Mako there runs from outside Applications, so it doesn't update itself." }
-    case "off":
-      return { kind: "unsupported", why: "Mako there builds its updates only when someone there asks it to." }
-    case "building":
-      return { kind: "downloading", version: step.revision.slice(0, 8) }
-    case "waiting":
-    case "installing":
-      return { kind: "installing", version: step.revision.slice(0, 8) }
-    case "watching":
-      if (!source) return { kind: "unsupported", why: "Mako there has no checkout to build its updates from." }
-      if (state.failed) return { kind: "failed", why: state.failed.message }
-      return current ? { kind: "current", version: current.slice(0, 8) } : undefined
   }
 }
 

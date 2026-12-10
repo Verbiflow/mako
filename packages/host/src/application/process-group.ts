@@ -24,12 +24,6 @@ export interface GroupRunOptions {
   timeoutMs?: number
   /** `GROUP_STOP_GRACE_MS` unless a test shortens it. */
   graceMs?: number
-  /**
-   * A niceness for the step (0 to 19, higher yields more): it starts under `nice`, so its first process has it before
-   * it runs and everything it starts inherits it (set after the spawn, a process it forked at once kept the host's).
-   * A build Mako makes by itself yields to the person's work this way. Windows has no niceness: it's ignored there.
-   */
-  niceness?: number
 }
 
 export interface GroupRunResult {
@@ -93,8 +87,7 @@ export async function runProcessGroup(command: string, args: string[], options: 
   options = { ...options, signal: stoppingSignal(options.signal) }
   options.signal?.throwIfAborted()
   const grace = options.graceMs ?? GROUP_STOP_GRACE_MS
-  const niced = options.niceness && !onWindows()
-  const child = spawn(niced ? "/usr/bin/nice" : command, niced ? ["-n", String(options.niceness), command, ...args] : args, {
+  const child = spawn(command, args, {
     cwd: options.cwd,
     env: options.env,
     stdio: options.stdio === "inherit" ? "inherit" : ["ignore", "pipe", "pipe"],

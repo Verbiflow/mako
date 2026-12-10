@@ -16,7 +16,6 @@ export { MakoStorage, type CollectContext, type EndedSession, type HarnessStorag
 export { ColdRecords, type ColdRecordsDeps, type ColdSession } from "./cold-records.js"
 export { LeftoverFiles, RecordRepacks, UpdateBuildCopies } from "./storage-collectors.js"
 export { declareCloudAccountMethods, type CloudAccount } from "./cloud-account-methods.js"
-export { macIdleSeconds } from "./cloud-attention.js"
 export { LEND_BEAT_MS, Lending } from "./lending.js"
 export { describeThisDevice } from "./device-description.js"
 export type { CloudThreadMaking } from "./cloud-account.js"

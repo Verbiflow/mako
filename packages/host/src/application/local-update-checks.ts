@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import type { UncommittedChanges, UpdateBuildFrom } from "../contracts/app-lifecycle.js"
+import type { UncommittedChanges } from "../contracts/app-lifecycle.js"
 import { PERFORMANCE_VERDICT_VARIABLE } from "../contracts/performance-verdict.js"
 import { BUILD_UNCOMMITTED_VARIABLE } from "./local-update-source.js"
 
@@ -54,11 +54,6 @@ export const UPDATE_CHANGED_VARIABLE = "MAKO_UPDATE_CHANGED"
 export const PERFORMANCE_ALLOWED_VARIABLE = "MAKO_PERFORMANCE_ALLOWED"
 export const UPDATE_PERFORMANCE_ALLOWED = 1.5
 
-/** What an updater built from (`upstream`, `checkout`), for `package-mac.mjs` to stamp as `makoBuild.from`. */
-export const BUILD_FROM_VARIABLE = "MAKO_BUILD_FROM"
-/** Set to 1 when Mako built the update by itself, stamped as `makoBuild.automatic`. */
-export const BUILD_AUTOMATIC_VARIABLE = "MAKO_BUILD_AUTOMATIC"
-
 /** The only variables a build inherits from the host: none of the host's own, or a terminal's, reach the checks. */
 const INHERITED = ["HOME", "PATH", "TMPDIR", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL"]
 
@@ -67,7 +62,7 @@ export function updaterInherited(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /** What every check of a build sees beyond the variables it inherits: the build's identity and source. */
-export function updateEnvironment(inherited: NodeJS.ProcessEnv, build: { identity: string; revision: string; uncommitted: UncommittedChanges; source?: string; changed?: string; from?: UpdateBuildFrom; automatic?: boolean }): NodeJS.ProcessEnv {
+export function updateEnvironment(inherited: NodeJS.ProcessEnv, build: { identity: string; revision: string; uncommitted: UncommittedChanges; source?: string; changed?: string }): NodeJS.ProcessEnv {
   return {
     ...inherited,
     MAKO_LOCAL_SIGNING_IDENTITY: build.identity,
@@ -77,9 +72,6 @@ export function updateEnvironment(inherited: NodeJS.ProcessEnv, build: { identit
     // A copy without history; a performance row over budget is measured beside a commit exported from here.
     ...build.source && { MAKO_BUILD_SOURCE: build.source },
     ...build.changed && { [UPDATE_CHANGED_VARIABLE]: build.changed },
-    // Stamped into the bundle (`makoBuild.from`, `makoBuild.automatic`), so the installed app says how it was made.
-    ...build.from && { [BUILD_FROM_VARIABLE]: build.from },
-    ...build.automatic && { [BUILD_AUTOMATIC_VARIABLE]: "1" },
   }
 }
 

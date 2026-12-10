@@ -17,7 +17,6 @@ import { basename, dirname, join, relative } from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import { z } from "zod"
 import { createHash, randomUUID } from "node:crypto"
-import { AsyncLocalStorage } from "node:async_hooks"
 import {
   BuildIdentitySchema,
   CHANGE_TITLES,
@@ -48,11 +47,6 @@ import type { Git } from "@mako/git"
 import { localWords } from "@mako/protocol/computer-words"
 
 const execute = hostCommand
-
-/** How nice a build's steps run (`GroupRunOptions.niceness`): set for a build Mako makes by itself, so it yields to the person's work. */
-const buildNiceness = new AsyncLocalStorage<number>()
-/** The niceness of a build Mako makes by itself. */
-export const AUTOMATIC_BUILD_NICENESS = 10
 
 /** Host-side bundle cleanup uses the stop scope; the standalone installer supplies its own runner. */
 export function unregisterBundle(app: string): Promise<void> {
@@ -418,17 +412,6 @@ export class LocalUpdates {
     return this.state.kind === "ready" && this.candidate !== null
   }
 
-  /**
-   * Whether the running build already has `commit`: it's the running revision or one before it. Unknown when the
-   * running build names no revision, or the source doesn't know it, and then it's said not to.
-   */
-  async runningHas(commit: string): Promise<boolean> {
-    const running = this.running?.revision
-    if (!running || !this.source) return false
-    const { code } = await this.git.run({ cwd: this.source, args: ["merge-base", "--is-ancestor", commit, running], codes: [1, 128], read: true, timeoutMs: 10_000 })
-    return code === 0
-  }
-
   /** The checkout the ready build was made from, and its build's id: where its harness builds are named. */
   builtFrom(): { folder: string; build: string } | null {
     return this.ready && this.checks && this.state.kind === "ready" ? { folder: this.checks.folder, build: this.state.build.id } : null
@@ -457,22 +440,18 @@ export class LocalUpdates {
     void this.check({ fetch: true }).catch(() => undefined)
   }
 
-  /**
-   * Build the update from `from`, or from what the reading recommends. `automatic`: Mako started it by itself
-   * (`LocalAutoUpdates`); its steps run nice, and the build says so in its state and its bundle.
-   */
-  start(from?: UpdateBuildFrom, { automatic = false }: { automatic?: boolean } = {}): void {
+  /** Build the update from `from`, or from what the reading recommends. */
+  start(from?: UpdateBuildFrom): void {
     if (this.job) return
     if (!this.source)
       throw new Error("Choose a trusted Mako source checkout first.")
     const source = this.source
     this.stopWaiting()
     const startedAt = new Date().toISOString()
-    this.state = { kind: "building", phase: "copying", startedAt, phaseAt: startedAt, ...from && { from }, ...automatic && { automatic: true as const } }
+    this.state = { kind: "building", phase: "copying", startedAt, phaseAt: startedAt, ...from && { from } }
     this.candidate = null
     this.failureContext = { from, revision: undefined, upstream: undefined, uncommitted: 0, otherSource: null }
-    const build = () => this.build(source, from, automatic)
-    this.job = (automatic ? buildNiceness.run(AUTOMATIC_BUILD_NICENESS, build) : build())
+    this.job = this.build(source, from)
       .catch((error) => {
         const phase = this.state.kind === "building" ? this.state.phase : "verifying"
         const failure = describeFailure(error instanceof Error ? error : new Error(String(error)), this.failureContext, phase)
@@ -516,10 +495,10 @@ export class LocalUpdates {
     this.stopWaiting()
     const { npm, env, folder, script } = this.checks
     const revision = waiting.build.revision ?? undefined
-    this.state = { kind: "building", phase: "checking", remeasuring: true, ...revision && { revision }, ...waiting.from && { from: waiting.from }, ...waiting.automatic && { automatic: true as const } }
+    this.state = { kind: "building", phase: "checking", remeasuring: true, ...revision && { revision }, ...waiting.from && { from: waiting.from } }
     this.job = checkPerformance(npm, folder, script, env, this.preparedRoot, revision)
       .then((performance) => {
-        this.state = { kind: "ready", build: waiting.build, changes: waiting.changes, ...waiting.from && { from: waiting.from }, ...performance && { performance }, ...waiting.took && { took: waiting.took }, ...waiting.automatic && { automatic: true as const } }
+        this.state = { kind: "ready", build: waiting.build, changes: waiting.changes, ...waiting.from && { from: waiting.from }, ...performance && { performance }, ...waiting.took && { took: waiting.took } }
         this.lastReady = performance ? null : this.state
         if (performance) this.waitForQuiet()
       })
@@ -578,11 +557,11 @@ export class LocalUpdates {
     const now = new Date().toISOString()
     const building = this.state.kind === "building" ? this.state : null
     if (building?.phaseAt) this.steps[building.phase] = (this.steps[building.phase] ?? 0) + Date.parse(now) - Date.parse(building.phaseAt)
-    this.state = { kind: "building", phase, phaseAt: now, ...building?.revision && { revision: building.revision }, ...building?.from && { from: building.from }, ...building?.startedAt && { startedAt: building.startedAt }, ...dependencies && { dependencies }, ...building?.automatic && { automatic: true as const } }
+    this.state = { kind: "building", phase, phaseAt: now, ...building?.revision && { revision: building.revision }, ...building?.from && { from: building.from }, ...building?.startedAt && { startedAt: building.startedAt }, ...dependencies && { dependencies } }
     this.changed()
   }
 
-  private async build(source: string, requested: UpdateBuildFrom | undefined, automatic: boolean): Promise<void> {
+  private async build(source: string, requested: UpdateBuildFrom | undefined): Promise<void> {
     this.steps = {}
     const began = Date.now()
     const node = resolveExecutable("node")
@@ -678,8 +657,6 @@ export class LocalUpdates {
         uncommitted,
         ...this.options.buildSource !== false && { source },
         ...changed && { changed: await writeChanged(job, changed) },
-        from,
-        automatic,
       }))
       const scripts = await checkScripts(checkout)
       const vouched = from === "upstream" && scripts.machine && (await this.ciPassed(source, upstream!.name, revision))
@@ -706,7 +683,7 @@ export class LocalUpdates {
       if (this.state.kind === "building" && this.state.phaseAt) this.steps.verifying = (this.steps.verifying ?? 0) + Date.now() - Date.parse(this.state.phaseAt)
       const took = { ms: Date.now() - began, steps: { ...this.steps } }
       hostLog("updates", "build ready", { from, revision: revision.slice(0, 12), ms: took.ms, ...Object.fromEntries(Object.entries(took.steps).map(([step, ms]) => [`${step}Ms`, ms])), unsure: performance ? performance.rows.length : undefined })
-      this.state = { kind: "ready", build, changes, from, took, ...performance && { performance }, ...automatic && { automatic: true as const } }
+      this.state = { kind: "ready", build, changes, from, took, ...performance && { performance } }
       this.stamp = stamp
       this.checks = { npm, env, folder: checkout, script: scripts.performance }
       // A build the Mac was too busy to measure isn't one to hand back unmeasured on the next Build.
@@ -800,8 +777,7 @@ export async function checkPerformance(npm: string, checkout: string, script: st
   const started = Date.now()
   let failure: Error | undefined
   try {
-    // At the host's own priority, even in a build Mako made by itself: a timing that yields to everything measures the Mac.
-    await buildNiceness.exit(() => runBuild(npm, ["run", script], checkout, { ...env, ...performanceEnvironment(file) }, undefined, PERFORMANCE_CHECK_MS))
+    await runBuild(npm, ["run", script], checkout, { ...env, ...performanceEnvironment(file) }, undefined, PERFORMANCE_CHECK_MS)
   } catch (error) {
     failure = error instanceof Error ? error : new Error(String(error))
   }
@@ -1125,14 +1101,12 @@ async function runBuild(
   // Settings check report only "exited with 1", hiding the failing test.
   let stdout = ""
   let stderr = ""
-  const niceness = buildNiceness.getStore()
   const { code, stopped } = await runProcessGroup(command, args, {
     cwd,
     env,
     stdio: "pipe",
     signal,
     timeoutMs,
-    ...niceness && { niceness },
     output: (stream, text) => {
       if (stream === "stdout") stdout = (stdout + text).slice(-8192)
       else stderr = (stderr + text).slice(-8192)

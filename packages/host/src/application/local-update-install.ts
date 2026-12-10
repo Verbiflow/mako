@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url"
 import { verifyLocalCandidate, unregisterBundle } from "./local-updates.js"
 import { resolveExecutable } from "../base/executable.js"
 import { runtimeLocation } from "../transport/index.js"
-import { APPLICATIONS_TARGET, desktopLaunchEnvironment, localInstallTarget, proofLaunchEnvironment } from "./local-update-installer.js"
+import { desktopLaunchEnvironment } from "./local-update-installer.js"
 import { sendToChild } from "@mako/sessions/child-input"
 
 export async function prepareLocalInstall(
@@ -24,14 +24,13 @@ export async function prepareLocalInstall(
   const node = resolveExecutable("node")
   if (!node)
     throw new Error("Node.js is required to complete this local update.")
-  const target = localInstallTarget()
-  const installed = await lstat(target).catch(() => null)
-  if (!installed?.isDirectory() || installed.isSymbolicLink())
+  const target = await lstat("/Applications/Mako.app")
+  if (!target.isDirectory() || target.isSymbolicLink())
     throw new Error(
       "Install Mako in /Applications before using in-app updates."
     )
   await mkdir(dirname(receipt), { recursive: true, mode: 0o700 })
-  const staging = await mkdtemp(join(dirname(target), ".mako-update-"))
+  const staging = await mkdtemp("/Applications/.mako-update-")
   const app = join(staging, "Mako.app")
   await (await physicalFiles()).cp(candidate.app, app, {
     recursive: true,
@@ -44,10 +43,10 @@ export async function prepareLocalInstall(
   await writeFile(join(staging, "local-update-startup.mjs"), await readFile(join(dirname(fileURLToPath(import.meta.url)), "local-update-startup.mjs")), { mode: 0o600 })
   const child = fork(
     script,
-    [staging, candidate.identity, String(process.pid), receipt, build.id, runtimeLocation(dirname(dirname(receipt))).socket, target],
+    [staging, candidate.identity, String(process.pid), receipt, build.id, runtimeLocation(dirname(dirname(receipt))).socket],
     {
       execPath: node,
-      env: target === APPLICATIONS_TARGET ? desktopLaunchEnvironment(process.env) : proofLaunchEnvironment(process.env),
+      env: desktopLaunchEnvironment(process.env),
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       detached: true,
     }

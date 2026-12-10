@@ -1,5 +1,4 @@
 import { z } from "zod"
-import type { AutoUpdateState } from "./auto-update.js"
 
 /** How many uncommitted files a reading or a build names; the rest are counted. */
 export const UNCOMMITTED_LISTED = 200
@@ -44,10 +43,6 @@ export const BuildIdentitySchema = z.lazy(() => z.object({
    * packaged by an updater that didn't pass them (`dirty` says only that).
    */
   uncommitted: UncommittedChangesSchema.optional(),
-  /** What the updater built it from; absent when packaged by hand. */
-  from: z.enum(["upstream", "checkout"]).optional(),
-  /** Mako built it by itself (`local-auto-updates.ts`). */
-  automatic: z.boolean().optional(),
 }))
 export type BuildIdentity = z.infer<typeof BuildIdentitySchema>
 export const LifecycleWorkSchema = z.lazy(() => z.object({
@@ -236,8 +231,6 @@ export type LocalBuildState =
       dependencies?: MissingDependencies
       /** Measuring a built update's performance again, after a Mac too busy to measure it; nothing is rebuilt. */
       remeasuring?: true
-      /** Mako started it by itself. */
-      automatic?: true
     }
   | {
       kind: "ready"
@@ -250,8 +243,6 @@ export type LocalBuildState =
       performance?: UnsurePerformance
       /** How long the build took, all told, and each step. */
       took?: { ms: number; steps: Partial<Record<BuildPhase, number>> }
-      /** Mako built it by itself. */
-      automatic?: true
     }
   | {
       kind: "error"
@@ -272,7 +263,4 @@ export interface UpdateInstallation {
   reading: boolean
   /** What the running build brought over the one it replaced, when it was installed from Settings. */
   installed: RevisionChanges | null
-  /** Building and installing by itself (`auto-update.ts`); null without a local install. */
-  auto?: AutoUpdateState | null
 }
-

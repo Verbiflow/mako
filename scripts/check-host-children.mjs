@@ -20,7 +20,6 @@ const hostApproved = [
   ["linux-launch.ts", "launchHost", "spawn", "the launcher isn't a host: it starts one, waits for it to end and passes on its signals"],
   ["application/local-update-install.ts", "prepareLocalInstall", "fork", "installer is handed off to replace the app after this host exits"],
   ["application/local-update-installer.ts", "execute", "execFile", "self-contained installer program runs after the host has quit"],
-  ["application/local-update-installer.ts", "launchInstalled", "spawn", "the installer opens a proof's scratch app it just installed, after the host has quit; the app outlives it"],
   ["workspaces/thread-processes.ts", "spawn", "spawn", "persisted app/check run is owned by its Thread and survives host restart"],
   ["workspaces/editors.ts", "openInExternalEditor", "spawn", "the person's launched editor outlives Mako"],
   ["harnesses/cursor/sdk/shell-folder.ts", "guardShellFolder", "load", "installed inside the SDK child; its shell spawns belong to the provider's process group"],

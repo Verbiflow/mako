@@ -73,25 +73,6 @@ async function fixture(name: string) {
 }
 try {
   const helperSuffix = "/Contents/Frameworks/Mako Helper.app/Contents/MacOS/Mako Helper"
-  {
-    // A proof's scratch app shares names with the person's Mako: a process matched by name alone counts only when its
-    // executable is in the scratch bundle, so the proof's install never waits for, or ends, one of the person's.
-    const target = "/tmp/proof/app/Mako.app"
-    const before = process.env.MAKO_LOCAL_INSTALL_TARGET
-    process.env.MAKO_LOCAL_INSTALL_TARGET = target
-    try {
-      const found = await runningBundleProcesses(target, async (command, args) => {
-        if (command === "ps") return { stdout: "21 Mako\n22 Mako\n23 Mako Helper\n24 /tmp/proof/app/Mako.app/Contents/Frameworks/Mako Helper.app/Contents/MacOS/Mako Helper\n", stderr: "" }
-        const pid = args[2]
-        const executable = pid === "21" ? `${target}/Contents/MacOS/Mako` : pid === "22" ? "/Applications/Mako.app/Contents/MacOS/Mako" : "/Applications/Mako.app/Contents/Frameworks/Mako Helper.app/Contents/MacOS/Mako Helper"
-        return { stdout: `p${pid}\nftxt\nn${executable}\n`, stderr: "" }
-      })
-      assert.deepEqual(found, [21, 24], "the scratch app's own, never the person's")
-    } finally {
-      if (before === undefined) delete process.env.MAKO_LOCAL_INSTALL_TARGET
-      else process.env.MAKO_LOCAL_INSTALL_TARGET = before
-    }
-  }
   const blockers = await runningBundleProcesses("/Applications/Mako.app", async (command, args) => {
     if (command === "ps") return { stdout: args.includes("comm=")
       ? "61 mako-browser-host\n62 mako-browser-host\n63 mako-browser-host\n64 other-title\n"

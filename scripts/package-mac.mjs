@@ -165,11 +165,7 @@ try {
   const { Git } = await import("@mako/git")
   const git = new Git()
   const taken = await buildUncommitted(process.env, () => readUncommitted(git, project)).finally(() => git.close())
-  // How the updater made it, when one did: from the upstream in its own clean copy or the checkout as it is, and
-  // whether it built by itself (`local-auto-updates.ts`). Packaged by hand, neither is said.
-  const from = ["upstream", "checkout"].includes(process.env.MAKO_BUILD_FROM ?? "") ? process.env.MAKO_BUILD_FROM : undefined
-  const automatic = process.env.MAKO_BUILD_AUTOMATIC === "1"
-  const makoBuild = { id: createHash("sha256").update(JSON.stringify(before)).digest("hex").slice(0, 16), builtAt: new Date().toISOString(), revision, ...taken, ...(from && { from }), ...(automatic && { automatic }) }
+  const makoBuild = { id: createHash("sha256").update(JSON.stringify(before)).digest("hex").slice(0, 16), builtAt: new Date().toISOString(), revision, ...taken }
   // The Mako cloud a release signs in to and reports to; a build packaged without one offers neither. A local build
   // signs in to production's unless MAKO_CLOUD_URL names another.
   const cloudUrl = process.env.MAKO_CLOUD_URL || (localIdentity ? PRODUCTION_CLOUD : undefined)

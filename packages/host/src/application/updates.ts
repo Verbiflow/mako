@@ -14,10 +14,6 @@ import { readFile } from "node:fs/promises"
 import { harnessBuildsFromSource, type HarnessBuilds } from "../contracts/harness-builds.js"
 import { errorMessage } from "../base/error-message.js"
 import type { LinuxHostUpdates } from "./linux-host-updates.js"
-import { autoUpdateTiming, LocalAutoUpdates, type AutoUpdateLifecycle } from "./local-auto-updates.js"
-import { localInstallTarget } from "./local-update-installer.js"
-import { readMachine } from "../base/machine-load.js"
-import type { LocalPlaceAnswer } from "./place-update.js"
 
 /**
  * Updates, as the host shows them to every window and installs them once its
@@ -30,8 +26,7 @@ import type { LocalPlaceAnswer } from "./place-update.js"
  *     `/desktop`; with no desktop open, updates read "unsupported".
  *   * **A locally signed install builds its update from a checkout** here
  *     (`local-updates.ts`), and an installer the host starts replaces the app
- *     once the host has left. It also builds the upstream by itself and
- *     installs it once agents are quiet (`local-auto-updates.ts`).
+ *     once the host has left.
  *   * **A Linux machine whose host a launcher runs updates itself**
  *     (`linux-host-updates.ts`): from the rolling host-linux release, or the
  *     build the Mac that set it up laid out beside it; the launcher starts
@@ -63,8 +58,6 @@ export interface UpdatesOptions {
   prefetch?(next: HarnessBuilds): Promise<void>
   /** A Linux machine's own updater, where a launcher runs its host from a layout (`openLinuxHostUpdates`). */
   linux?: LinuxHostUpdates
-  /** Seconds since the person last touched the Mac (`macIdleSeconds`): an automatic install waits while they're at it. */
-  idleSeconds?(): Promise<number | undefined>
 }
 
 /** Where a release's harness builds are named, at its tag: a downloaded update's are read from there. */
@@ -84,18 +77,12 @@ export class Updates {
 
   private readonly writers: Writers | undefined
   private readonly prefetch: UpdatesOptions["prefetch"]
-  /** The ready update the next release's harness builds were fetched for, that fetch, and whether it has ended. */
-  private prefetched: { key: string; done: Promise<void>; settled: boolean } | null = null
+  /** The ready update the next release's harness builds were fetched for, and that fetch. */
+  private prefetched: { key: string; done: Promise<void> } | null = null
   private readonly linux: LinuxHostUpdates | undefined
-  private readonly idleSeconds: UpdatesOptions["idleSeconds"]
-  /** The lifecycle an automatic install waits on, once its methods are declared (`useLifecycle`). */
-  private lifecycle: AutoUpdateLifecycle | null = null
-  /** A locally signed install building and installing the upstream by itself, once `start` has made it. */
-  private auto: LocalAutoUpdates | null = null
 
-  constructor({ environment, git, emit, desktop, writers, prefetch, linux, idleSeconds }: UpdatesOptions) {
+  constructor({ environment, git, emit, desktop, writers, prefetch, linux }: UpdatesOptions) {
     this.linux = linux
-    this.idleSeconds = idleSeconds
     this.environment = environment
     this.git = git
     this.emit = emit
@@ -130,77 +117,7 @@ export class Updates {
     const done = read().then((next) => next ? prefetch(next) : undefined).catch((error: Error) => {
       hostWarn("updates", "the next release's harness builds weren't fetched; it downloads them at its first start", { update: key, error: errorMessage({ error }) })
     })
-    const prefetched = { key, done, settled: false }
-    void done.finally(() => {
-      prefetched.settled = true
-    })
-    this.prefetched = prefetched
-  }
-
-  /** Whether the ready update's harness builds are in place, or their fetch ended either way: an automatic install waits for it. */
-  private nextBuildsSettled(): boolean {
-    this.fetchNextBuilds()
-    return !this.prefetch || !this.prefetched || this.prefetched.settled
-  }
-
-  /** The lifecycle an automatic install waits on and asks (`declareApplicationMethods`). */
-  useLifecycle(lifecycle: AutoUpdateLifecycle): void {
-    this.lifecycle = lifecycle
-  }
-
-  /**
-   * Another of the person's devices asked for this Mac's update (`mako:place-update`): a locally signed install looks
-   * at its upstream now and builds it, installing once it's quiet. Undefined where this Mac doesn't build its own.
-   */
-  localAsk(): Promise<LocalPlaceAnswer> | undefined {
-    const auto = this.auto
-    const local = this.local
-    if (!auto || !local) return undefined
-    return auto.ask().then((answer) => ({ ...answer, source: local.snapshot().source !== null }))
-  }
-
-  /** The same, read without starting anything (`mako:place-version`'s `update`). */
-  localAnswer(): LocalPlaceAnswer | undefined {
-    if (!this.auto || !this.local) return undefined
-    return { ...this.auto.answer(), source: this.local.snapshot().source !== null }
-  }
-
-  /** Settings › Maintenance's switch for building and installing by itself. */
-  async setAutomatic(on: boolean): Promise<UpdateInstallation> {
-    if (!this.auto) throw new Error(UNAVAILABLE)
-    await this.auto.setOn(on)
-    return this.installation()
-  }
-
-  /**
-   * Why this app can't update itself: an install replaces the bundle at `localInstallTarget` and opens it, so only the
-   * app running from there may. A copy run from anywhere else (a scratch build, a release folder) never replaces the
-   * person's app by itself.
-   */
-  private autoUnavailable(): string | null {
-    const bundle = this.environment.appRoot.match(/^(.*\.app)\/Contents\//)?.[1]
-    const target = localInstallTarget()
-    return bundle === target ? null : `This copy of Mako runs from outside ${target}, so it doesn't update itself.`
-  }
-
-  /** Makes the automatic update once the builder has loaded and the lifecycle is known; none without either. */
-  private startAutomatic(local: LocalUpdates): void {
-    const lifecycle = this.lifecycle
-    if (!lifecycle || this.auto) return
-    const idleSeconds = this.idleSeconds
-    const auto = new LocalAutoUpdates({
-      builder: local,
-      lifecycle,
-      file: join(this.environment.dataRoot, "updates/auto.json"),
-      idleSeconds: idleSeconds ? () => idleSeconds() : () => Promise.resolve(undefined),
-      machine: () => readMachine(),
-      harnessBuildsReady: () => this.nextBuildsSettled(),
-      unavailable: this.autoUnavailable(),
-      changed: () => this.emit({ type: "installation", installation: this.installation() }),
-      timing: autoUpdateTiming(),
-    })
-    this.auto = auto
-    void auto.start().catch((error: Error) => hostWarn("updates", "the automatic update didn't start", { error: error.message }))
+    this.prefetched = { key, done }
   }
 
   /** A locally signed install reads where its last build got to and is ready to build the next. */
@@ -210,7 +127,6 @@ export class Updates {
     const local = new LocalUpdates(this.git, join(this.environment.dataRoot, "updates"), identity, () => this.installationChanged(), this.environment.build.makoBuild ?? null, this.writers ? { writers: this.writers } : {})
     this.local = local
     void local.load().then(() => {
-      this.startAutomatic(local)
       this.installationChanged()
       // Where the checkout stands, from what it last fetched; Settings › Maintenance fetches when it opens.
       void local.check({ fetch: false }).catch((error: Error) => hostWarn("updates", "the source checkout couldn't be read", { reason: error.message }))
@@ -222,7 +138,7 @@ export class Updates {
 
   installation(): UpdateInstallation {
     const distribution = this.environment.packaged ? packagedDistribution(this.environment.appRoot) : "development"
-    return { distribution, build: this.environment.build.makoBuild ?? null, ...this.local?.snapshot() ?? { source: null, local: { kind: "idle" }, checkout: null, reading: false, installed: null }, auto: this.auto?.state() ?? null }
+    return { distribution, build: this.environment.build.makoBuild ?? null, ...this.local?.snapshot() ?? { source: null, local: { kind: "idle" }, checkout: null, reading: false, installed: null } }
   }
 
   /** Read the source checkout against its upstream, fetching unless a fetch answered within the last minute; `force` fetches regardless. */
@@ -309,7 +225,6 @@ export class Updates {
 
   private installationChanged(): void {
     this.fetchNextBuilds()
-    this.auto?.builderChanged()
     this.emit({ type: "installation", installation: this.installation() })
   }
 }
