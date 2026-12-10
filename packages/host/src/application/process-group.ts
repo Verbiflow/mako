@@ -2,7 +2,6 @@ import { stoppingSignal } from "../base/host-stopping.js"
 import { onWindows } from "../base/platform.js"
 import { windowsTaskkill } from "../base/system-tools.js"
 import { execFile, spawn } from "node:child_process"
-import { setPriority } from "node:os"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { preferKilledForMemory } from "../base/memory-kills.js"
@@ -26,8 +25,9 @@ export interface GroupRunOptions {
   /** `GROUP_STOP_GRACE_MS` unless a test shortens it. */
   graceMs?: number
   /**
-   * A niceness for the step (0 to 19, higher yields more): set on its first process as it starts, so everything it
-   * starts after inherits it. A build Mako makes by itself yields to the person's work this way.
+   * A niceness for the step (0 to 19, higher yields more): it starts under `nice`, so its first process has it before
+   * it runs and everything it starts inherits it (set after the spawn, a process it forked at once kept the host's).
+   * A build Mako makes by itself yields to the person's work this way. Windows has no niceness: it's ignored there.
    */
   niceness?: number
 }
@@ -93,7 +93,8 @@ export async function runProcessGroup(command: string, args: string[], options: 
   options = { ...options, signal: stoppingSignal(options.signal) }
   options.signal?.throwIfAborted()
   const grace = options.graceMs ?? GROUP_STOP_GRACE_MS
-  const child = spawn(command, args, {
+  const niced = options.niceness && !onWindows()
+  const child = spawn(niced ? "/usr/bin/nice" : command, niced ? ["-n", String(options.niceness), command, ...args] : args, {
     cwd: options.cwd,
     env: options.env,
     stdio: options.stdio === "inherit" ? "inherit" : ["ignore", "pipe", "pipe"],
@@ -103,13 +104,6 @@ export async function runProcessGroup(command: string, args: string[], options: 
   })
   // A build that fills the memory is ended before the host that runs it (`CHILD_OOM_SCORE`).
   preferKilledForMemory(child.pid)
-  if (options.niceness && child.pid) {
-    try {
-      setPriority(child.pid, options.niceness)
-    } catch {
-      // Gone already, or not ours to lower: it runs at the host's priority.
-    }
-  }
   const output = options.output
   if (output) {
     child.stdout?.setEncoding("utf8").on("data", (text: string) => output("stdout", text))
