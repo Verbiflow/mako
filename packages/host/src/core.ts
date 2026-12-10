@@ -3654,13 +3654,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   late.recordHelperRun = helperRuns.record
   // A fixture desk's store is read-only and its Threads aren't the person's, so it titles none.
   if (store && !fixtureDesk) {
-    // The title its harness's own record gives the conversation's session: by the path its listing names, else (one
-    // just read in, whose session hasn't said its path yet) by the session it's bound to.
-    const conversationTitle = (id: string) => {
-      const bound = live.nativeIds(id)[0]
-      const path = live.listedOne(id)?.session.nativePath ?? (bound && catalog.nativePath({ harness: bound.provider, nativeId: bound.nativeId }))
-      return path ? catalog.ref(path)?.title : undefined
-    }
     late.titles = new ThreadTitler({
       store,
       enabled: () => utilityWork.namesThreads(),
@@ -3669,33 +3662,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return resolved?.kind === "ready" ? resolved.model : undefined
       },
       held: (id) => live.held(id),
-      nativeTitle: conversationTitle,
-      sourceTitle: (thread) => {
-        const origin = store.threadOrigin(ThreadIdSchema.parse(thread))
-        if (!origin || origin.gone) return undefined
-        // The name its row shows: its own, else its first conversation's, as the rail reads it.
-        const first = store.thread(origin.from)?.sessions[0]
-        const conversation = first ? store.conversationsOf(first)[0] : undefined
-        return store.titleEntry(origin.from)?.title ?? (conversation ? conversationTitle(conversation) : undefined) ?? origin.fromTitle
-      },
-      firstRequest: (id) => {
-        const request = live.firstRequest(id)
-        const cwd = live.listedOne(id)?.session.cwd
-        return request && { request, ...(cwd && { cwd }) }
+      nativeTitle: (id) => {
+        const path = live.listedOne(id)?.session.nativePath
+        return path ? catalog.ref(path)?.title : undefined
       },
       emit: (titles) => emit({ type: "thread-titles", titles }),
       record: helperRuns.record,
     })
-    // Threads the split made before they were named apart: once the catalog has every row's title, each that still
-    // reads like the Thread it came from is named from its own first message. Done once a start; new ones are named as
-    // their turns end.
-    let retitled = false
-    shell.jobs.every("name Threads that read like the one they came from", 60_000, async () => {
-      if (retitled || !catalog.ready()) return
-      await catalog.railPlaced()
-      retitled = true
-      await late.titles?.retitleDerived(store.derivedUntitled())
-    }, { firstAfterMs: 30_000 })
   }
   declareHarnessMethods(methods, { harnesses, workspace, emit, cloudMachine })
   declareSetupMethods(

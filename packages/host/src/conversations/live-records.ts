@@ -22,7 +22,7 @@ import { clearAutoContinue } from "./live-auto-continue.js"
 import { JournalReaders } from "./journal-readers.js"
 import { cutLast } from "../contracts/turn-continuation.js"
 import { JournalWriter } from "./journal-writer.js"
-import { ColdJournal, LiveJournal, journalIds, listJournal, storedFirstRequest, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
+import { ColdJournal, LiveJournal, journalIds, listJournal, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
 import { backfillMemory } from "./live-ledger.js"
 import { conversationControl, residentOf, type Dependencies, type Resident } from "./live-runtime.js"
 import { interruptRequests, requestTurnEnd } from "./live-settlement.js"
@@ -390,13 +390,6 @@ export class LiveRecords {
     const resident = this.residents.get(id)
     if (resident) return resident.snapshot.requests.find((request) => request.id === requestId)
     return this.recovered.has(id) ? storedRequest(this.dependencies.root, id, requestId) : undefined
-  }
-
-  /** The first message the conversation sent that wasn't taken back: from memory when it's loaded, else from its journal without loading it. */
-  firstRequest(id: string): LiveRequest | undefined {
-    const resident = this.residents.get(id)
-    if (resident) return resident.snapshot.requests.find((request) => request.status !== "canceled")
-    return this.recovered.has(id) ? storedFirstRequest(this.dependencies.root, id) : undefined
   }
 
   require(id: string): Resident {

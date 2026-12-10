@@ -7,11 +7,9 @@ import type { ThreadParent } from "@mako/host/contracts/agents"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
 import { SessionIdSchema, type Actor } from "@mako/host/contracts/thread-identity"
 import type { HelperRun } from "@mako/host/contracts/usage-ledger"
-import type { LiveRequest, LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import { LiveJournal, storedFirstRequest } from "@mako/host/conversations/live-journal"
 import { ThreadStore, TITLE_LEASE_MS } from "@mako/host/threads/store"
 import {
-  firstExchange, generatedTitle, promptCut, sameTitle, standInTitle, ThreadTitler, TITLE_ANSWER_CHARS, TITLE_INSTRUCTIONS, TITLE_MAX_CHARS, TITLE_PROMPT_CHARS, titlePrompt,
+  firstExchange, generatedTitle, promptCut, ThreadTitler, TITLE_ANSWER_CHARS, TITLE_INSTRUCTIONS, TITLE_MAX_CHARS, TITLE_PROMPT_CHARS, titlePrompt,
   type ThreadTitlerOptions, type TitledConversation, type TitleModel,
 } from "@mako/host/threads/thread-titler"
 
@@ -382,153 +380,7 @@ try {
     two.store.close()
   }
 
-  // A Thread a split, a fork or a `+` made whose row repeats the one it came from is named apart, from its own words.
-  {
-    const SOURCE = "Renderer port review"
-    const picked = `[Conversation 1: ${SOURCE}]\n\nCan we pick this back up and finish the README screenshots?`
-    assert.equal(sameTitle(" renderer  Port review", SOURCE), true, "the same words, whatever their case or spacing")
-    assert.equal(sameTitle("", ""), false, "no title repeats nothing")
-    assert.equal(standInTitle(picked), "Can we pick this back up and finish the README sc…", "the person's own words, without the conversation it pointed at, cut to fit")
-    assert.equal(standInTitle(`[Conversation 1: ${SOURCE}]`), undefined, "nothing of its own is no title")
-    assert.equal(standInTitle("Fix the retry"), "Fix the retry")
-    assert.equal(standInTitle("<scr<b>ipt>Fix the <i>retry</i> a < b"), "Fix the retry a b", "tags inside tags go too, and no angle bracket is left: a title is never markup")
-    assert.match(titlePrompt({ prompt: "p", answer: "a" }, SOURCE), /came from another named "Renderer port review".*never that name/)
-    assert.doesNotMatch(titlePrompt({ prompt: "p", answer: "a" }), /came from/, "a Thread that came from none is asked as before")
-
-    // Generated titles off: the duplicate takes the person's own first words, and no model is asked.
-    const sources = new Map<string, string>()
-    const off = desk("derived-off", { sourceTitle: (thread) => sources.get(thread) })
-    off.state.on = false
-    off.state.native = SOURCE
-    const split = off.thread({ prompt: picked })
-    sources.set(split.thread, SOURCE)
-    await off.titler.look(split.conversation)
-    assert.equal(off.asked.length, 0)
-    assert.deepEqual(off.store.titleEntry(split.thread), { thread: split.thread, title: "Can we pick this back up and finish the README sc…", source: "auto" })
-    assert.deepEqual(off.emitted.map((entry) => entry.thread), [split.thread], "and every window is told")
-    // One that came from nowhere, with the switch off, is left as before.
-    const plain = off.thread({ prompt: picked })
-    await off.titler.look(plain.conversation)
-    assert.deepEqual(off.store.titleEntry(plain.thread), { thread: plain.thread, title: null })
-    // One whose harness named it something else of its own keeps that name.
-    off.state.native = "README screenshots"
-    const named = off.thread({ prompt: picked })
-    sources.set(named.thread, SOURCE)
-    await off.titler.look(named.conversation)
-    assert.deepEqual(off.store.titleEntry(named.thread), { thread: named.thread, title: null }, "its own title is its row's name")
-    // One the person renamed is theirs.
-    off.state.native = SOURCE
-    const renamed = off.thread({ prompt: picked })
-    sources.set(renamed.thread, SOURCE)
-    off.store.renameThread({ operationId: randomUUID(), thread: renamed.thread, title: SOURCE, actor: off.store.person() })
-    await off.titler.look(renamed.conversation)
-    assert.deepEqual(off.store.titleEntry(renamed.thread), { thread: renamed.thread, title: SOURCE, source: "user" }, "a name the person chose stands, even the same one")
-    off.store.close()
-
-    // Generated titles on: the model hears where it came from; a reply that repeats it gives way to the person's words.
-    const on = desk("derived-on", { sourceTitle: (thread) => sources.get(thread) })
-    on.state.native = SOURCE
-    const asked = on.thread({ prompt: picked })
-    sources.set(asked.thread, SOURCE)
-    on.replies.push("README screenshots for sharing")
-    await on.titler.look(asked.conversation)
-    assert.match(on.asked[0]?.prompt ?? "", /never that name/)
-    assert.deepEqual(on.store.titleEntry(asked.thread), { thread: asked.thread, title: "README screenshots for sharing", source: "auto" })
-    const echoed = on.thread({ prompt: picked })
-    sources.set(echoed.thread, SOURCE)
-    on.replies.push(`${SOURCE}.`)
-    await on.titler.look(echoed.conversation)
-    assert.deepEqual(on.store.titleEntry(echoed.thread), { thread: echoed.thread, title: "Can we pick this back up and finish the README sc…", source: "auto" }, "never the duplicate")
-    on.state.connected = false
-    const unconnected = on.thread({ prompt: picked })
-    sources.set(unconnected.thread, SOURCE)
-    await on.titler.look(unconnected.conversation)
-    assert.equal(on.store.titleEntry(unconnected.thread)?.title, "Can we pick this back up and finish the README sc…", "no connection: the person's words")
-    on.store.close()
-
-    // A fork carries its source's history and title: it is named by the first message sent in it.
-    const forked = conversation({ prompt: "Now cap the retries at three instead." })
-    const carried: TitledConversation = {
-      ...forked,
-      blocks: [{ type: "user", text: PROMPT }, { type: "text", text: ANSWER }, ...forked.blocks],
-      baseLiveStart: 2,
-    }
-    assert.equal(firstExchange(carried), undefined, "a Thread's first exchange isn't its fork's")
-    assert.equal(firstExchange(carried, true)?.prompt, "Now cap the retries at three instead.", "the fork's own first message is")
-
-    // The pass at a start: only rows known to repeat their source are read, from the first message their journals keep.
-    const coldRead: string[] = []
-    const journals = new Map<string, TitledConversation>()
-    const natives = new Map<string, string>()
-    const pass = desk("derived-pass", {
-      sourceTitle: (thread) => sources.get(thread),
-      nativeTitle: (conversationId) => natives.get(conversationId),
-      firstRequest: (conversationId) => {
-        coldRead.push(conversationId)
-        const request = journals.get(conversationId)?.requests.find((each) => each.status !== "canceled")
-        return request && { request, cwd: "/tmp/project" }
-      },
-    })
-    pass.state.on = false
-    const repeating = pass.thread({ prompt: picked })
-    const distinct = pass.thread({ prompt: picked })
-    for (const each of [repeating, distinct]) {
-      journals.set(each.conversation, pass.held.get(each.conversation)!)
-      pass.held.delete(each.conversation)
-      sources.set(each.thread, SOURCE)
-    }
-    natives.set(repeating.conversation, SOURCE)
-    natives.set(distinct.conversation, "Something of its own")
-    await pass.titler.retitleDerived([repeating, distinct].map((each) => ({ thread: each.thread, conversation: each.conversation })))
-    assert.deepEqual(coldRead, [repeating.conversation], "a row with a title of its own isn't read in")
-    assert.equal(pass.store.titleEntry(repeating.thread)?.title, "Can we pick this back up and finish the README sc…")
-    assert.deepEqual(pass.store.titleEntry(distinct.thread), { thread: distinct.thread, title: null })
-    await pass.titler.retitleDerived([repeating, distinct].map((each) => ({ thread: each.thread, conversation: each.conversation })))
-    assert.deepEqual(coldRead, [repeating.conversation], "a second pass reads nothing in: a named Thread no longer repeats")
-    // One held in memory is named as a turn's end names it, from what memory holds, with no journal read.
-    const loaded = pass.thread({ prompt: picked })
-    sources.set(loaded.thread, SOURCE)
-    natives.set(loaded.conversation, SOURCE)
-    await pass.titler.retitleDerived([{ thread: loaded.thread, conversation: loaded.conversation }])
-    assert.deepEqual(coldRead, [repeating.conversation], "a loaded conversation's journal isn't read")
-    assert.equal(pass.store.titleEntry(loaded.thread)?.title, "Can we pick this back up and finish the README sc…")
-    pass.store.close()
-  }
-
-  // The pass reads a conversation nobody has open for its first message only, from its journal: never one taken back.
-  {
-    const journals = join(root, "journals")
-    const id = randomUUID()
-    const request = (text: string, status: LiveRequest["status"]): LiveRequest => ({ id: randomUUID(), text, attachments: [], status })
-    const requests = [request("Never mind", "canceled"), request("Port the shader cache", "completed"), request("And the atlas", "completed")]
-    const snapshot: LiveSnapshot = {
-      session: { connection: "disconnected", id, harness: "opencode", cwd: "/tmp/project", status: "ready", modes: [], currentMode: null, configOptions: [] },
-      revision: 1, createdAt: 1_800_000_000_000, blocks: [], base: null, permissions: [], requests,
-    }
-    const journal = new LiveJournal(journals, id)
-    journal.commit(snapshot)
-    journal.close()
-    assert.equal(storedFirstRequest(journals, id)?.text, "Port the shader cache", "the first message sent and kept")
-    assert.equal(storedFirstRequest(journals, randomUUID()), undefined, "no journal, no message")
-  }
-
-  // The store's list for that pass: Threads a split, a fork or a `+` made, unnamed, never one the person named.
-  {
-    const store = new ThreadStore(join(root, "derived-store.sqlite"), { realPath: (path) => path, now: () => 1_800_000_000_000, oneConversation: true })
-    const first = store.registerJournal({ conversationId: randomUUID(), createdAt: 1, harness: "claude", bindings: [] }, migration)
-    store.renameThread({ operationId: randomUUID(), thread: first.thread, title: "Payments retries", actor: store.person() })
-    const besideConversation = randomUUID()
-    const beside = store.createSession({ operationId: randomUUID(), thread: first.thread, actor: store.person() })
-    const besidePlaced = store.registerJournal({ conversationId: besideConversation, createdAt: 2, harness: "claude", session: beside.session, bindings: [] }, store.person())
-    assert.notEqual(besidePlaced.thread, first.thread)
-    assert.deepEqual(store.titleEntry(besidePlaced.thread), { thread: besidePlaced.thread, title: null }, "the person's name for the source isn't carried to the Thread opened beside it")
-    assert.deepEqual(store.derivedUntitled(), [{ thread: besidePlaced.thread, conversation: besideConversation }])
-    store.renameThread({ operationId: randomUUID(), thread: besidePlaced.thread, title: "Mine", actor: store.person() })
-    assert.deepEqual(store.derivedUntitled(), [], "one the person named since is left")
-    store.close()
-  }
-
-  console.log("thread titles: a reply's way to a title, what is read and sent, once per Thread across restarts and hosts, each Thread never asked about, a running turn, a rename over a late answer, one retry, no connection, the switch, Threads named apart from the one they came from")
+  console.log("thread titles: a reply's way to a title, what is read and sent, once per Thread across restarts and hosts, each Thread never asked about, a running turn, a rename over a late answer, one retry, no connection, the switch")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

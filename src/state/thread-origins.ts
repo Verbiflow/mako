@@ -23,11 +23,7 @@ const useThreadOrigins = createHook(threadOriginsStore)
 /** Asked once a Thread: where a Thread came from never changes. A failed read is asked again when it next shows. */
 const asked = new Set<string>()
 
-/** What a Thread's header and its rail row say before the Thread it came from, by why it came. */
-export const ORIGIN_WORDS = { fork: "Forked from", split: "Split from", new: "Opened beside" } satisfies Record<ThreadOrigin["why"], string>
-
-/** Asks where a Thread came from, once; a rail row asks as the pointer reaches it, so the list itself asks nothing. */
-export function loadOrigin(thread: string): void {
+function loadOrigin(thread: string): void {
   if (!hasBridge() || asked.has(thread)) return
   asked.add(thread)
   void getMako().threadOrigin(thread).then(
@@ -40,11 +36,6 @@ export function useThreadOrigin(thread: string | undefined): ThreadOrigin | null
   useEffect(() => {
     if (thread) loadOrigin(thread)
   }, [thread])
-  return useThreadOrigins((state) => (thread ? state.byThread[thread] : undefined))
-}
-
-/** Where a Thread came from, if this window asked already; asks nothing itself (`loadOrigin` does). */
-export function useKnownThreadOrigin(thread: string | undefined): ThreadOrigin | null | undefined {
   return useThreadOrigins((state) => (thread ? state.byThread[thread] : undefined))
 }
 

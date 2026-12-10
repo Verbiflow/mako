@@ -690,7 +690,6 @@ CREATE TABLE IF NOT EXISTS thread_api_runs (
 `
 const LooseRecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 const SplitOriginRowSchema = z.lazy(() => z.object({ from_thread: z.string(), from_title: z.string().nullable() }))
-const DerivedRowSchema = z.lazy(() => z.object({ thread: z.string(), conversation: z.string().nullable() }))
 const PlaceOriginRowSchema = z.lazy(() => z.object({ why: z.string(), place_thread: z.string(), from_thread: z.string().nullable() }))
 const AtRowSchema = z.lazy(() => z.object({ at: z.number() }))
 const MarkRowSchema = z.lazy(() => z.object({
@@ -3686,24 +3685,6 @@ export class ThreadStore {
     this.write(() => {
       this.sql("UPDATE threads SET title_pending = NULL, title_pending_at = NULL, title_pending_by = NULL WHERE id = ? AND title_pending_by = ?")
         .run(input.thread, input.holder)
-    })
-  }
-
-  /**
-   * Threads a split, a fork or a `+` made that have no name of their own and may still be given one (`titleOpen`),
-   * each with its one conversation: the ones whose row may read like the Thread they came from, for the titler's
-   * pass (`ThreadTitler.retitleDerived`). A Thread the person named, or whose name they cleared, isn't one.
-   */
-  derivedUntitled(): { thread: ThreadId; conversation: string }[] {
-    return this.sql(`SELECT t.id AS thread, (SELECT j.conversation_id FROM memberships m JOIN journals j ON j.session_id = m.session_id
-        WHERE m.thread_id = t.id ORDER BY m.position, j.created_at LIMIT 1) AS conversation
-      FROM threads t
-      WHERE t.merged_into IS NULL AND t.title IS NULL AND (t.auto_context IS NULL OR t.auto_context = 'asked')
-        AND (EXISTS (SELECT 1 FROM thread_splits s WHERE s.thread_id = t.id)
-          OR EXISTS (SELECT 1 FROM thread_places p WHERE p.thread_id = t.id AND p.why IN ('fork', 'new')))
-      ORDER BY t.created_at, t.id`).all().flatMap((row) => {
-      const found = DerivedRowSchema.parse(row)
-      return found.conversation ? [{ thread: ThreadIdSchema.parse(found.thread), conversation: found.conversation }] : []
     })
   }
 

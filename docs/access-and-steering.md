@@ -498,27 +498,6 @@ the provider the Thread's harness talks to. It runs only on that connection
 (`UtilityWork.resolve("commit")`), never on a harness: with no key, or the
 switch off, nothing is asked and nothing is recorded against the Thread.
 
-A Thread a split, a fork or a `+` made is named apart from the one it came
-from. Its harness often names it the same: a fork carries its source's
-`ai-title`, and Claude Code asked to pick up an earlier conversation names the
-new one after it, so the rail showed two rows of one name. The titler reads
-such a title as no name of the Thread's own (`sourceTitle`, the name its
-source's row shows, `sameTitle`), and names it from the first message sent in
-it (`firstExchange(conversation, true)`, past any history it carried). With
-Title Threads on, the model hears the source's name and is asked for another;
-with the switch off, no key, or a reply that repeats it, the Thread takes the
-start of the person's own first message there, without the conversations it
-pointed at (`standInTitle`), and no model is asked. Either is an `auto` title,
-so a rename replaces it, and a Thread the person named, or whose name they
-cleared, is never touched. A Thread whose harness gave it a name of its own
-keeps that. Once a start, after the catalog is read, the host passes over the
-unnamed Threads a split, fork or `+` made (`derivedUntitled`) and names each
-whose row is known to repeat its source's (`retitleDerived`): from memory when
-the conversation is held, else from the first message its journal keeps
-(`storedFirstRequest`), read without loading the conversation, whose history
-can be large. A second pass finds them named. `test:thread-titles` covers it,
-and `scripts/prove-split-titles.ts` shows it on a real host.
-
 A turn's end sets a timer (`QUIET_MS`), and the look that follows asks
 nothing for a Thread with a name, a Fin or a linked run (any Thread with a
 parent edge), a Thread started for a purpose, a conversation that isn't its
