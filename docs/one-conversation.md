@@ -288,6 +288,13 @@ Landed on 2026-12-09, with the ownership rule above:
   Threads became 5,679; 5,679 Sessions and 384 Fin edges were unchanged in number; the 117 Threads of more than one
   Session became 0, the split making 140 Threads and moving 109 Fin edges; no Fin was unplaced; a second open changed
   nothing.
+- `scripts/prove-fin-ownership.ts` replays the incident on a real host of the build in a scratch home, each Fin started
+  by an agent's own `agents_start` (a real OpenCode on the scripted model). With `MAKO_ONE_CONVERSATION=0` a Thread, its
+  fork and a `+` tab share one Thread and every tab lists all three Fins; restarted with the split, each is a Thread of
+  its own in the same worktree listing only the Fins it started, and a second open changes nothing. It also proves a
+  fork after the split, a Thread with a Fin made an Apex then given `+`, and an older store's Apex of two
+  conversations, which stays whole with its newest conversation leading. `--hold` pauses between phases so a desk on
+  the same scratch home can show each state, the split included while the desk stays open.
 
 Landed next, in the windows (step 3 below, and the Apex rule):
 
