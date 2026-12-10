@@ -19,6 +19,7 @@
  */
 import { basename } from "node:path"
 import { extractAttachmentEnvelope } from "./attachment-envelope.js"
+import { withoutInternalEnvelopes } from "./internal-envelopes.js"
 import { isReplyEntry, joined, type Entry, type EntryOf, type RecordRef } from "./entries.js"
 import { withoutMakoFraming, type DecodedBlock, type DecodedEntry, type NativeRecordSample, type UnreadRecord, UNREAD_SAMPLE } from "./format.js"
 import { AGENT_PLAN_TOOL } from "./tool-identity.js"
@@ -556,10 +557,14 @@ export function placeOf(record: RecordRef): string {
   return record.file ? basename(record.file) : "record"
 }
 
+/** What a notice reads as when all it said was for the agent. */
+export const NOTE_TO_THE_AGENT = "A note to the agent"
+
 /**
  * Takes Mako's own framing out of a message: the wrapper it sends around a
- * prompt, and attachments it carried in the text for a harness that takes
- * none. Running it again changes nothing.
+ * prompt, attachments it carried in the text for a harness that takes none,
+ * and words for the agent at the start of a notice. Running it again changes
+ * nothing.
  */
 export function cleanEntry(entry: DecodedEntry): void {
   if (entry.kind === "user") {
@@ -568,6 +573,16 @@ export function cleanEntry(entry: DecodedEntry): void {
     if (portable.attachments.length) {
       entry.text = portable.text
       entry.attachments = [...(entry.attachments ?? []), ...portable.attachments]
+    }
+  } else if (entry.kind === "event") {
+    // A harness's notice that kept words for its model in it (`internal-envelopes.ts`): the line says what's left, and
+    // only that. A decoder drops a notice that is nothing else; this is where one it didn't still loses the markup.
+    const label = withoutInternalEnvelopes(entry.label)
+    if (label !== entry.label) entry.label = label || NOTE_TO_THE_AGENT
+    const body = entry.body === undefined ? undefined : withoutInternalEnvelopes(entry.body)
+    if (body !== entry.body) {
+      if (body) entry.body = body
+      else delete entry.body
     }
   } else if (entry.kind === "assistant") {
     if (entry.blocks.some((block) => block.type === "text" && block.text.includes("<mako-attachments>")))

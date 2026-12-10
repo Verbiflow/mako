@@ -511,7 +511,10 @@ start of the person's own first message there, without the conversations it
 pointed at (`standInTitle`), and no model is asked. Either is an `auto` title,
 so a rename replaces it, and a Thread the person named, or whose name they
 cleared, is never touched. A Thread whose harness gave it a name of its own
-keeps that. Once a start, after the catalog is read, the host passes over the
+keeps that. A title that is only the source's with a note in brackets after it,
+as OpenCode numbers a fork (`Renderer port review (fork #1)`), repeats it too
+(`repeatsTitle`): the crumb already says where the Thread came from. Once a
+start, after the catalog is read, the host passes over the
 unnamed Threads a split, fork or `+` made (`derivedUntitled`) and names each
 whose row is known to repeat its source's (`retitleDerived`): from memory when
 the conversation is held, else from the first message its journal keeps
