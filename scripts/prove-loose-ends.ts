@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { parseArgs, promisify } from "node:util"
@@ -27,10 +27,11 @@ import { scratchHostHome } from "./scratch-harness-home.ts"
  * 4. Run now: the gate finds both; the run's agent reads their Threads, reports them, ends notify, and its usage is kept.
  * 5. Run now again: what it reported is in its memory, so the gate finds nothing new and the run is skipped, silent.
  *
- * With `--port`, the host stays up afterwards behind a web desk on that port until stdin closes, to look at Automations.
+ * With `--port`, the host stays up afterwards behind a web desk on that port, to look at Automations, until the file
+ * `--stop` names exists.
  * Every step's evidence goes to `--out/findings.json`.
  */
-const { values } = parseArgs({ options: { out: { type: "string" }, harness: { type: "string", default: "claude" }, port: { type: "string" } } })
+const { values } = parseArgs({ options: { out: { type: "string" }, harness: { type: "string", default: "claude" }, port: { type: "string" }, stop: { type: "string" } } })
 if (!values.out) throw new Error("--out <folder> says where the proof's files go")
 const out = resolve(values.out)
 const harness = values.harness!
@@ -163,7 +164,12 @@ try {
     const ready = held.filter((each) => worktrees.worktrees.some((tree) => tree.path === each.path))
     return ready.some((each) => (each.changes ?? 0) > 0) && ready.some((each) => each.landing?.kind === "merged") ? ready : undefined
   }, 120_000)
-  await pause(3_000)
+  // The host writes that cache to disk half a minute after a change; the gate reads the file.
+  await until("the summaries on disk", async () => {
+    const file = z.looseObject({ worktrees: z.record(z.string(), z.looseObject({ summary: z.looseObject({ changes: z.number(), landing: z.looseObject({ kind: z.string() }) }) })) }).safeParse(JSON.parse(await readFile(join(dataRoot, "worktrees", "summaries.json"), "utf8").catch(() => "{}"))).data
+    const held = Object.values(file?.worktrees ?? {}).map((each) => each.summary)
+    return held.some((each) => each.changes > 0) && held.some((each) => each.landing.kind === "merged") ? true : undefined
+  }, 120_000)
   // As if the person left them three days ago.
   const back = new Date(Date.now() - 3 * 24 * 3_600_000)
   for (const conversation of [unsaved, merged]) await utimes(join(dataRoot, "conversations", `${conversation}.sqlite`), back, back)
@@ -193,11 +199,9 @@ try {
     const server = await createServer({ configFile: join(repo, "vite.config.ts"), root: repo, cacheDir: join(root, "vite"), define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true", "import.meta.env.MAKO_SHARED_RUNTIME": "true", "import.meta.env.MAKO_CLIENT_PROFILE": JSON.stringify("proof"), "import.meta.env.MAKO_SOURCE_ROOT": JSON.stringify(repo) }, plugins: [webHostProxy(location.socket)], server: { host: "127.0.0.1", port: Number(values.port), strictPort: true } })
     await server.listen()
     console.log(`DESK ${server.resolvedUrls?.local[0]}`)
-    await new Promise<void>((done) => {
-      process.stdin.resume()
-      process.stdin.once("end", done)
-      process.stdin.once("close", done)
-    })
+    const stop = resolve(values.stop ?? join(root, "stop"))
+    console.log(`STOP ${stop}`)
+    while (!existsSync(stop)) await pause(1_000)
     await server.close()
   }
 } finally {
