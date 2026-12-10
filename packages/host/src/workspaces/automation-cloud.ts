@@ -312,7 +312,11 @@ export class AutomationCloud {
         const held = this.#registration(project, definition.id)
         if (held && held.key === repository.key && held.fingerprint === sent && local.cloudRegistered) continue
         if (held && held.key !== repository.key) await api.unregister(held.key, definition.id)
-        const answer = await api.register(registrationOf(definition, local, repository, Date.now(), ruled, device))
+        // One held under the person's key that an account from before it refuses (it doesn't know its trigger) waits on
+        // its row and is asked again on the next sync; the rest of the person's automations are still registered.
+        const answer = heldUnderPerson(project, definition)
+          ? await api.register(registrationOf(definition, local, repository, Date.now(), ruled, device)).catch((error: Error) => ({ conflict: `The cloud account can't hold it yet: ${error.message}` }))
+          : await api.register(registrationOf(definition, local, repository, Date.now(), ruled, device))
         if ("ok" in answer) {
           store.setCloudRegistration(project, definition.id, { key: repository.key, fingerprint: sent })
           await automations.setCloudRegistered(project, definition.id, { ok: true })

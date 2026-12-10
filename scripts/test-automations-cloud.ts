@@ -49,6 +49,8 @@ class FakeAccount {
   issues: Array<{ project: string; id: string; issue: string }> = []
   listed = 0
   down = false
+  /** An account from before Fix failing checks: its trigger's registration refused as an invalid body (400). */
+  knowsPullChecks = true
   #seq = 0
 
   /** A row the account wrote: a new state of an occurrence, at the next sequence. */
@@ -67,6 +69,7 @@ class FakeAccount {
     register: async (automation) => {
       if (this.down) throw new Error("offline")
       CloudAutomationSchema.parse(automation)
+      if (!this.knowsPullChecks && automation.triggers.some((trigger) => trigger.kind === "pull-checks")) throw new Error("The request body isn't valid.")
       if (this.refuse) return { conflict: this.refuse }
       this.registered.set(`${automation.project}\0${automation.id}`, automation)
       return { ok: true }
@@ -313,6 +316,25 @@ await test("Fix failing checks is registered under the person's own key with no 
   await w.cloud.feed()
   assert.deepEqual(w.pulls.map((run) => run.occurrence), ["checks-0123456789abcdef"], "another device's offer is never taken here")
   assert.equal(w.starts.length, 0)
+})
+
+await test("an account from before Fix failing checks refuses it: it waits on its row, and the person's other automations are still registered", async () => {
+  const folder = join(scratch, "user-automations-old")
+  await mkdir(folder, { recursive: true })
+  const repo = await project([onRelease])
+  const w = makeWorld([repo], { user: new UserAutomations(folder, { timezone: () => "UTC" }) })
+  w.account.knowsPullChecks = false
+  await turnOn(w, repo, "on-release")
+  await w.cloud.sync()
+  assert.ok(w.account.registered.has(`${KEY}\0on-release`), "the project's automation is registered all the same")
+  assert.equal(w.account.registered.has(`${USER_AUTOMATIONS}\0fix-checks`), false)
+  const fix = (await w.automations.reading(USER_AUTOMATIONS)).automations.find((each) => each.definition.id === "fix-checks")!
+  assert.equal(fix.local.cloudRegistered, undefined)
+  assert.match(fix.issues.join(" "), /can't hold it yet/)
+  // The account learns it: the next sync registers it.
+  w.account.knowsPullChecks = true
+  await w.cloud.sync()
+  assert.ok(w.account.registered.has(`${USER_AUTOMATIONS}\0fix-checks`))
 })
 
 /* ------------------------------------------------------------------ the feed */
