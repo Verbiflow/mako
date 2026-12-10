@@ -572,11 +572,6 @@ export const WHEN_AWAY_WORDS = {
   skip: "Skip it",
 } as const
 
-/** What a start does when its place is off, as the read form says it (`automation-form.ts`). */
-export function whenAwayWords(start: Pick<AutomationStart, "whenAway">): string {
-  return WHEN_AWAY_WORDS[start.whenAway]
-}
-
 /** The line a run's row says under its status: the result's summary, or why it didn't run. */
 export function runLine(run: AutomationRun): string | undefined {
   if (run.result?.summary) return run.result.summary

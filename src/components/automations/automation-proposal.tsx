@@ -1,7 +1,7 @@
 import { memo, useState, type ReactNode } from "react"
 import { CheckIcon, XIcon } from "lucide-react"
 import type { AutomationProposal } from "@mako/host/contracts/automations"
-import { DefinitionChange } from "@/components/automations/automation-form-view"
+import { AutomationDiff } from "@/components/automations/automation-diff"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { LiveMark } from "@/components/ui/live-mark"
 import { HarnessIcon } from "@/components/ui/provider-icon"
@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils"
 import { openRunThread } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
 import { localWords } from "@mako/protocol/computer-words"
+
+const SHORT = ["name", "prompt", "triggers"] as const
 
 const BUTTON = "pressable flex h-7 items-center gap-1.5 px-2.5 text-label transition-colors disabled:opacity-50 [&_svg]:size-3"
 const PRIMARY = "bg-foreground text-background hover:opacity-90"
@@ -41,6 +43,9 @@ export const ProposalBlock = memo(function ProposalBlock({
   className?: string
 }) {
   const [sending, setSending] = useState<"approve" | "decline" | null>(null)
+  // A whole new definition is long: once decided, its prompt and triggers first, the rest a press away. While it waits,
+  // all of it: approving approves exactly what was shown, its start, gate and limits too.
+  const [whole, setWhole] = useState(proposal.status === "pending" || (proposal.change !== "create" && proposal.change !== "delete"))
   const pending = proposal.status === "pending"
   const decide = async (approve: boolean) => {
     setSending(approve ? "approve" : "decline")
@@ -75,9 +80,12 @@ export const ProposalBlock = memo(function ProposalBlock({
         ) : null}
       </div>
       {proposal.why ? <p data-proposal-why className="text-ui text-foreground">“{proposal.why}”</p> : null}
-      {/* While it waits, all of it: approving approves exactly what was shown. Once decided, a long new definition's
-          settings fold under its prompt and triggers, a press away. */}
-      <DefinitionChange change={proposal.change} {...(proposal.before !== undefined && { before: proposal.before })} {...(proposal.after !== undefined && { after: proposal.after })} settled={!pending} className="-mx-2 mt-1" />
+      <AutomationDiff proposal={proposal} {...(!whole && { only: SHORT })} />
+      {!whole ? (
+        <button type="button" data-proposal-whole onClick={() => setWhole(true)} className="pressable -mt-1 w-fit px-1 text-label text-muted-foreground underline decoration-hairline underline-offset-2 hover:text-foreground">
+          Show what it starts with, its limits and result
+        </button>
+      ) : null}
       {pending ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" data-proposal-answer="approve" disabled={sending !== null} onClick={() => void decide(true)} className={cn(BUTTON, PRIMARY)}>

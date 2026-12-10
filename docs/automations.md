@@ -52,19 +52,6 @@ brief. A cloud machine's report of a decision is never one: the Mac decides. The
 a bad one passed over and the file copied aside first.
 `npm run test:automations` holds all of it.
 
-A definition reads as a filled-in form wherever it's shown, never as code (`AutomationFormView`,
-`src/components/automations/automation-form-view.tsx`, from `automationForm` in `src/lib/automation-form.ts`): a
-proposal's card in Automations and the Inbox, the review before turning on, Run now or a save, and an automation's page.
-The prompt is prose, with Done when, Boundaries and Output as headings over real lists; each trigger is a sentence, a
-schedule in the person's own time ("Every day at 2:30 AM your time", the zone as written beside it, and nothing about
-zones when it's theirs); the settings are labelled values under Runs with, Thread, Limits and Result; the gate's
-command waits under Details, the only monospace. A change (an update, or a file that changed since it was approved) is
-the same form with only what changed marked in place: a quiet bar and tint on the field, paragraph, list item or trigger,
-what it was struck under it, and every section that didn't change folded to a line. The person, on 2026-12-09, of the
-line diff with `+` gutters and chip-boxed values it replaced: "It almost reads like code." The editor uses the same
-section titles and labels (`FORM_SECTIONS`, `FORM_LABELS`), so reading and editing look like one form.
-`npm run test:automation-form` holds the words and the marks, `npm run test:automations-ui` the form on each surface.
-
 Where a run goes is its definition's `to`, decided when the person approves it (`AutomationToSchema`): `new` (the
 default, left out of the file and the fingerprint so every older definition keeps its approval), `apex:<handle>` or
 `route`. `AutomationRoutes` (`conversations/automation-routes.ts`) applies it as a run starts, before its own Thread
