@@ -491,8 +491,11 @@ export class LiveAccounts {
       await this.access.wake(resident)
       return
     }
-    // Work that started during retirement waits again; a failed close fails
-    // the input rather than retrying it, and never sends under the old account.
+    // Work that started during retirement waits again. A close that failed
+    // hibernated it above all the same (its admission closes the process
+    // again, and the wake waits for that), so the input waits for the wake; a
+    // provider still running any other way fails the input rather than send
+    // it under the old account.
     const waitingFor = this.access.canHibernate(resident, false, true) ? undefined : this.accountSwitchWait(resident)
     resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map(candidate =>
       candidate.id !== request.id || candidate.status !== "queued" ? candidate
