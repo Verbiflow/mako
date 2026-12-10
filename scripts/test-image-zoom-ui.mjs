@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, frames, navigate, press, withMotion } from "./lib/test-window.mjs"
+import { atSize, bringIntoView, capturedPage, frames, navigate, press, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Zooming a picture in the lightbox (`ZoomImage`, `src/components/viewer/zoom-surface.tsx`), with trusted input, on a
@@ -64,7 +64,8 @@ async function check() {
   app.setPath("userData", join(root, "profile"))
   withMotion(app)
   await app.whenReady()
-  const window = new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { backgroundThrottling: false } })
+  // Sized again once made: a CI Mac's 1024 × 768 screen cuts a window asked for larger (`atSize`).
+  const window = atSize(new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { backgroundThrottling: false } }), 1280, 860)
   const page = window.webContents
   const guard = guardElectronCheck({ app, page, name: "The image zoom UI check", ms: 180_000 })
   page.debugger.attach("1.3")
@@ -90,6 +91,13 @@ async function check() {
     await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
     await send("Emulation.setTouchEmulationEnabled", mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
     await navigate(window, `${base}${path}`)
+  }
+  /** The middle of `selector`'s first match, brought into view as a reader would (the transcript by the wheel). */
+  const middleOf = async (selector) => {
+    const node = `document.querySelector(${JSON.stringify(selector)})`
+    await bringIntoView(page, node)
+    await frames(page, 2)
+    return evaluate(`(() => { const r = ${node}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
   }
   /** The lightbox's picture: its drawn box, its box, its state, and whether it's at rest. */
   const picture = () => evaluate(`(() => {
@@ -134,8 +142,10 @@ async function check() {
   try {
     // On the desk.
     await load("/scripts/media-shelf-browser.html?scene=conversation", 1280, 860)
-    await until(`[...document.querySelectorAll(${JSON.stringify(`${LONE} img`)})].some((image) => image.complete && image.naturalWidth)`, "a screenshot in the transcript")
-    const inline = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(LONE)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    await until(`Boolean(document.querySelector(${JSON.stringify(LONE)}))`, "a screenshot in the transcript")
+    const inline = await middleOf(LONE)
+    // A picture drawn lazily loads once it's near the screen.
+    await until(`Boolean(document.querySelector(${JSON.stringify(`${LONE} img`)})?.naturalWidth)`, "the screenshot loaded")
     // A pinch out on it opens the lightbox; the window never zooms.
     await wheel(inline, -8, { ctrl: true, times: 6 })
     await opened()
@@ -218,8 +228,9 @@ async function check() {
     // starts fitted. A pinch on a grid's tile opens it too.
     await load("/scripts/media-shelf-browser.html?scene=show", 1280, 860)
     const TILE = "[data-media-tile] button"
-    await until(`[...document.querySelectorAll(${JSON.stringify(`${TILE} img`)})].some((image) => image.complete && image.naturalWidth)`, "the shown pictures' tiles")
-    const tile = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(TILE)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    await until(`Boolean(document.querySelector(${JSON.stringify(TILE)}))`, "the shown pictures' tiles")
+    const tile = await middleOf(TILE)
+    await until(`Boolean(document.querySelector(${JSON.stringify(`${TILE} img`)})?.naturalWidth)`, "the first tile loaded")
     await wheel(tile, -8, { ctrl: true, times: 6 })
     await opened()
     await resting("fit")
@@ -242,7 +253,8 @@ async function check() {
 
     // On a phone.
     await load("/scripts/media-shelf-browser.html?scene=conversation", 390, 844, true)
-    await until(`[...document.querySelectorAll(${JSON.stringify(`${LONE} img`)})].some((image) => image.complete && image.naturalWidth)`, "a screenshot in the phone's transcript")
+    await until(`Boolean(document.querySelector(${JSON.stringify(LONE)}))`, "a screenshot in the phone's transcript")
+    await middleOf(LONE)
     await press(page, LONE, { touch: true })
     await opened()
     await resting("fit")
