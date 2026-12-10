@@ -51,7 +51,7 @@ import {
 } from "../contracts/automations.js"
 import { ForwardedOutcomeSchema, PROPOSAL_TTL_MS, type ForwardedOutcome, type ProposalChange } from "../contracts/config-proposals.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
-import { GOAL_OBJECTIVE_LIMIT } from "../contracts/live-goals.js"
+import { GOAL_OBJECTIVE_LIMIT, goalTokens } from "../contracts/live-goals.js"
 import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type CloudRun, type CloudRunStart, type CloudRunStarted } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
@@ -239,13 +239,14 @@ export interface SpentRequest {
 
 /**
  * What a run spent: its message's turn and every turn after it in its Thread (a continuation, a wake), summed from the
- * spend each request recorded. Undefined when none recorded any.
+ * spend each request recorded, its tokens as the run's budget counts them. Undefined when none recorded any.
  */
 export function automationUsageOf(requests: readonly SpentRequest[], request: string): AutomationRunUsage | undefined {
   const at = requests.findIndex((each) => each.id === request)
   const spent = (at < 0 ? requests.slice(-1) : requests.slice(at)).flatMap((each) => (each.spend ? [each.spend] : []))
   if (!spent.length) return undefined
-  const tokens = spent.reduce((sum, spend) => sum + (spend.tokens ? spend.tokens.input + spend.tokens.cacheRead + spend.tokens.cacheWrite + spend.tokens.output + (spend.tokens.reasoning ?? 0) : 0), 0)
+  // Counted as a run's token budget counts them (`goalTokens`): what it read from cache costs little and isn't.
+  const tokens = spent.reduce((sum, spend) => sum + goalTokens(spend.tokens), 0)
   const priced = spent.filter((spend) => spend.cost !== undefined || spend.estimate !== undefined)
   const usd = priced.reduce((sum, spend) => sum + (spend.cost ?? spend.estimate?.amount ?? 0), 0)
   return { tokens: Math.round(tokens), ...(priced.length === spent.length && { usd }) }

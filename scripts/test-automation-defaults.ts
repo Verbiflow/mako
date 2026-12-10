@@ -201,7 +201,7 @@ await test("usage: a run records what its turns spent; the strip says tokens a r
     { id: "before", spend: { tokens: { input: 999, cacheRead: 0, cacheWrite: 0, output: 0 } } },
     { id: "run", spend: { tokens: { input: 30_000, cacheRead: 8_000, cacheWrite: 1_000, output: 1_000 }, cost: 0.25 } },
     { id: "after", spend: { tokens: { input: 1_000, cacheRead: 0, cacheWrite: 0, output: 0 }, estimate: { amount: 0.25 } } },
-  ], "run"), { tokens: 41_000, usd: 0.5 }, "the run's request and the turns after it, not before")
+  ], "run"), { tokens: 33_000, usd: 0.5 }, "the run's request and the turns after it, not before, cache reads left out as its budget leaves them")
   assert.equal(automationUsageOf([{ id: "run" }], "run"), undefined)
   const folder = await project([{ id: "u", name: "U", prompt: brief }])
   const world = makeWorld(join(scratch, "usage"), [folder])
@@ -276,7 +276,7 @@ await test("a fresh profile has Loose ends and Agent friction on, approved by th
   assert.equal(loose.start.access, "chat")
   assert.equal(loose.start.whenAway, "queue", "waits for this device; never the cloud")
   assert.equal(loose.thread, "standing")
-  assert.deepEqual([loose.limits.tokenBudget, loose.limits.timeoutMin], [60_000, 15])
+  assert.deepEqual([loose.limits.tokenBudget, loose.limits.timeoutMin], [150_000, 15])
   assert.equal(loose.gate?.command, "mako diagnostics loose-ends --json")
   const trigger = loose.triggers[0]
   assert.ok(trigger?.kind === "schedule")
@@ -286,7 +286,7 @@ await test("a fresh profile has Loose ends and Agent friction on, approved by th
   const at = Number(hour) * 60 + Number(minute)
   assert.ok(at >= 8 * 60 + 25 && at <= 8 * 60 + 35, `08:30 ± 5 minutes, got ${trigger.cron}`)
   const friction = own.automations[1]!.definition
-  assert.deepEqual([friction.limits.tokenBudget, friction.limits.timeoutMin, friction.triggers[0]?.kind === "schedule" && friction.triggers[0].cron], [150_000, 30, "0 9 * * 1"])
+  assert.deepEqual([friction.limits.tokenBudget, friction.limits.timeoutMin, friction.triggers[0]?.kind === "schedule" && friction.triggers[0].cron], [300_000, 30, "0 9 * * 1"])
   assert.equal(friction.gate?.command, "mako diagnostics friction --since 7d --json")
   // The file keeps no definitions of the shipped ones, only that they were turned on once.
   const file = JSON.parse(await readFile(user.path, "utf8"))

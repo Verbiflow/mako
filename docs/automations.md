@@ -92,7 +92,7 @@ The person's own automations live in no project: the project `user:` (`USER_AUTO
 their own (`Automations` under the chats root). Automations shows them first, as Yours, each with its switch on the row.
 Mako ships two there, defined in code (`automation-defaults.ts`) and on for every person: **Loose ends**, weekdays at
 08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter, and **Agent friction**, Mondays
-at 09:00. Each is chat access, a standing Thread, a token budget (60k, 150k) and a timeout (15, 30 minutes), and waits
+at 09:00. Each is chat access, a standing Thread, a token budget (150k, 300k: a run's first call writes the harness's instructions to its cache, which counts) and a timeout (15, 30 minutes), and waits
 for this device when it was away. The file keeps only what the person changed: the install's salt, which defaults it
 has turned on once (`seen`, so one the person turned off stays off), their edits and any of their own. The release's
 definition is approved as shipped; a later release whose definition reads or does more (`shippedWidens`: access,

@@ -51,7 +51,7 @@ const FRICTION_GATE = "mako diagnostics friction --since 7d --json"
 
 export const LOOSE_ENDS: ShippedDefault = {
   id: "loose-ends",
-  intro: "Mako turned on Loose ends for you. Each weekday morning a free check reads this device's Threads, worktrees and pull requests for work left behind; only when it finds some does an agent read those Threads, read-only, within 60k tokens, and list at most five with the one next step each. Most mornings nothing is found and you hear nothing. Turn it off from the line above or in Automations.",
+  intro: "Mako turned on Loose ends for you. Each weekday morning a free check reads this device's Threads, worktrees and pull requests for work left behind; only when it finds some does an agent read those Threads, read-only, within 150k tokens, and list at most five with the one next step each. Most mornings nothing is found and you hear nothing. Turn it off from the line above or in Automations.",
   definition: ({ salt, timezone }) => {
     const at = shifted(8, 30, installJitter(salt, "loose-ends"))
     return AutomationDefinitionSchema.parse({
@@ -63,6 +63,7 @@ export const LOOSE_ENDS: ShippedDefault = {
           "For each candidate, read its Thread with thread_history. Keep it only if it passes all four checks: it's the person's own work; it's worth doing now; an agent can do the next step; it isn't already handled or only waiting on someone else (CI, a review, another person). If any check is weak, drop it.",
           "Classify each one kept: partial (real progress, unfinished or unverified), failed (not done, wrong, stuck in a loop, a tool misused, or the person unhappy), or uncertain (only the agent claimed it worked).",
           "Report at most five, most useful first, one line each: the Thread, what was left, its class, and the one next step (Continue, Archive, Merge, Remove worktree). None is a good answer: then end silent. Don't act on any of them.",
+          "In the memory you keep, list each candidate's key (as the gate gave it) with reported or dropped and the date: the gate leaves out every key the memory names, so a loose end is raised once.",
         ].join("\n\n"),
         doneWhen: ["Every candidate is kept with its one next step, or dropped."],
         boundaries: ["Read only: don't change, continue, archive or merge anything.", "Don't list work that only waits on CI, a review or another person.", "Returning nothing is better than returning weak items."],
@@ -72,7 +73,7 @@ export const LOOSE_ENDS: ShippedDefault = {
       thread: "standing",
       triggers: [{ kind: "schedule", cron: `${at.minute} ${at.hour} * * 1-5`, timezone }],
       gate: { command: LOOSE_ENDS_GATE, timeoutS: 60 },
-      limits: { overlap: "skip", maxRunsPerDay: 1, timeoutMin: 15, tokenBudget: 60_000 },
+      limits: { overlap: "skip", maxRunsPerDay: 1, timeoutMin: 15, tokenBudget: 150_000 },
       result: "report",
     })
   },
@@ -80,7 +81,7 @@ export const LOOSE_ENDS: ShippedDefault = {
 
 export const AGENT_FRICTION: ShippedDefault = {
   id: "agent-friction",
-  intro: "Mako turned on Agent friction for you. Each Monday a free check counts the week's refused tool calls and the times you corrected an agent; only past five refusals or three corrections does an agent read those Threads, within 150k tokens, and propose at most three small fixes for you to approve. It never writes a fix itself. Turn it off from the line above or in Automations.",
+  intro: "Mako turned on Agent friction for you. Each Monday a free check counts the week's refused tool calls and the times you corrected an agent; only past five refusals or three corrections does an agent read those Threads, within 300k tokens, and propose at most three small fixes for you to approve. It never writes a fix itself. Turn it off from the line above or in Automations.",
   definition: ({ timezone }) => AutomationDefinitionSchema.parse({
     id: "agent-friction",
     name: "Agent friction",
@@ -98,7 +99,7 @@ export const AGENT_FRICTION: ShippedDefault = {
     thread: "standing",
     triggers: [{ kind: "schedule", cron: "0 9 * * 1", timezone }],
     gate: { command: FRICTION_GATE, timeoutS: 120 },
-    limits: { overlap: "skip", maxRunsPerDay: 1, timeoutMin: 30, tokenBudget: 150_000 },
+    limits: { overlap: "skip", maxRunsPerDay: 1, timeoutMin: 30, tokenBudget: 300_000 },
     result: "report",
   }),
 }

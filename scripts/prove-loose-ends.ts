@@ -25,7 +25,8 @@ import { scratchHostHome } from "./scratch-harness-home.ts"
  * 3. Two Threads leave work behind: one uncommitted change in its worktree, one branch merged with its worktree still
  *    here. Their journals are dated three days back, as if the person left them then.
  * 4. Run now: the gate finds both; the run's agent reads their Threads, reports them, ends notify, and its usage is kept.
- * 5. Run now again: what it reported is in its memory, so the gate finds nothing new and the run is skipped, silent.
+ * 5. The next morning's gate, the real `mako diagnostics loose-ends` command: what the run reported is in its memory, so
+ *    it finds nothing new and exits 1, and that run would start nothing.
  *
  * With `--port`, the host stays up afterwards behind a web desk on that port, to look at Automations, until the file
  * `--stop` names exists.
@@ -193,10 +194,11 @@ try {
   const memory = (await looseEnds())?.local.memory?.text ?? ""
   await found("its memory holds what it reported", memory.length > 0, { memory })
 
-  // 5. Nothing new: silent.
-  const again = await runNow()
-  const quiet = again.status === "gate-skipped" || again.status === "skipped" || (again.thread ? (await until("the second run", async () => (await runsOf()).find((each) => each.occurrence === again.occurrence && each.status !== "fired"), 900_000)).report?.decision === "silent" : false)
-  await found("a second run with nothing new stays silent", quiet, { status: again.status, why: again.why ?? null })
+  // 5. Nothing new: what it reported is in its memory, so the gate (the real command) finds nothing and exits 1.
+  const gate = await run(process.execPath, [join(repo, "packages/client/dist/cli.js"), "diagnostics", "loose-ends", "--json"], { env }).then(() => 0, (error: { code?: number }) => error.code ?? -1)
+  await found("the next morning's gate finds nothing new, so its run stays silent", gate === 1 && memory.length > 0, { exit: gate })
+  const goal = z.looseObject({ goal: z.looseObject({ status: z.string(), tokensUsed: z.number().optional(), tokenBudget: z.number().optional() }).optional() }).parse(await call("mako:live-snapshot", [runThread])).goal
+  await found("what its goal counted against the budget", true, { goal: goal ? Json.parse(JSON.parse(JSON.stringify(goal))) : null })
 
   if (values.port) {
     const { createServer } = await import("vite")
