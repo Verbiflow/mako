@@ -633,6 +633,7 @@ export const HOST_CHANNELS = [
   "mako:thread-run",
   "mako:thread-scratch",
   "mako:thread-scratch-set",
+  "mako:thread-splits",
   "mako:thread-stop",
   "mako:thread-titles",
   "mako:thread-titles-import",

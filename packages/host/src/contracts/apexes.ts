@@ -707,6 +707,19 @@ export function apexDigest(fins: readonly NativeAgent[], plan: string | undefine
 }
 
 /**
+ * The Fins a digest's New holds, by Thread: an Overview draws each of them there alone, and leaves them out of its Done
+ * and Failed sections until they've been read, so one Fin is never two rows of it.
+ */
+export function newFins(digest: Pick<ApexDigest, "new">): ReadonlySet<string> {
+  return new Set(digest.new.flatMap((item) => (item.fin ? [item.fin.thread] : [])))
+}
+
+/** `fins` without those `newFins` holds. */
+export function withoutNew<Fin extends { child?: { thread: string } }>(fins: readonly Fin[], fresh: ReadonlySet<string>): readonly Fin[] {
+  return fresh.size ? fins.filter((agent) => !agent.child || !fresh.has(agent.child.thread)) : fins
+}
+
+/**
  * The Fins an Apex's plan says nothing of, as one line of its turn's note: those at work, and those that ended since
  * its last turn (`since`). A fact it reads, not a refusal: it keeps its plan true by its own judgement.
  */

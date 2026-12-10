@@ -57,9 +57,26 @@ Decided on 2026-12-09.
   stays with the Thread that kept its id; the split's stamp and its log line list them (`unplaced`).
 - **A Fin at work during the split** keeps running; its next report goes to its new owner, once.
 - **A lead Fin** follows the plain-Thread rule for its own subtree.
+- **A Thread opened beside a Fin** (`+` or a fork on a Fin, or a Session the split took out of a Fin's Thread) is that
+  Fin's sibling: `placeBesideFin` gives it an edge under the same parent and starting Session, so it sits where the Fin
+  sits and its parent hears it as any Fin, and it is never a row at the top of the list. One the person opens now is
+  open; one the split or the startup repair makes is closed as finished, and a message opens it. A `+` or fork beside
+  a Thread that isn't a Fin stays a Thread of its own.
+- **Mako's check-in** ("Waiting for the Shiver") stays only on the conversation that leads Fins: a Thread's newest
+  Session while it has Fins or was started as a lead. An Apex's `+` ends the earlier conversation's check-in at once
+  (`Agents.sessionsChanged`), and every open of the store ends one left on a conversation that no longer leads
+  (`retireStaleCheckIns`), so history is never woken by it.
+- **"New Thread here" and an Apex's new conversation keep the mode** the Thread on screen ran under, its access or
+  plan mode (`SessionDraft.access`), for that Thread's harness; the tab's access picker shows it, and a pick there
+  replaces it. Another harness starts at the person's choice for it.
 
-`test:fin-ownership` (the store), `test:orch-front-door` (wakes, listing and sends on the agents' engine, and a Fin at
-work through the split) and `test:apexes` (filing) hold each case.
+`test:fin-ownership` (the store, the Threads beside a Fin and the check-in's repair), `test:orch-front-door` (wakes,
+listing and sends on the agents' engine, a Fin at work through the split, and an Apex's `+` ending the earlier
+conversation's check-in), `test:apexes` (filing, and an Overview drawing a finished Fin once) and `test:thread-tabs`
+(the carried mode, and drafts carried over the split) hold each case.
+
+An Apex's Overview draws a Fin that finished since the person last looked under New alone; it joins Done or Failed
+once read (`newFins`, `withoutNew`), so one Fin is never two rows.
 
 ## What the person's store holds today
 
@@ -317,14 +334,23 @@ Landed next, in the windows (step 3 below, and the Apex rule):
   an Apex (`?mock&app=apex` shows one), and gives each fork its own Thread.
 
 Not in this step: the rail still folds (only an Apex has several Sessions once split, so it folds nothing else), the
-workbench's cross-Thread tab strip (step 4) and the place chip (step 5). `carryDrafts` over
-`mako.thread-session-drafts.v1` waits on the host's `threadSplits` method (step 1).
+workbench's cross-Thread tab strip (step 4) and the place chip (step 5).
+
+Landed on 2026-12-10, from what the real-app proof turned up:
+
+- Threads beside a Fin (`placeBesideFin`, `placeBesideFins` on every open), Mako's check-in leaving conversations that
+  no longer lead (`retireStaleCheckIns`, `Agents.sessionsChanged`), the carried mode of "New Thread here", and the
+  Overview's New drawing a Fin once, as above.
+- `mako:thread-splits` for windows: each window carries its new-tab drafts over the split once (`carrySplitDrafts`
+  over `carryDrafts`).
+- `undoThreadSplits` drops the sibling edges it made before a Thread is whole again.
 
 Left, each its own pull request:
 
-1. **The host's last pieces.** A `threadSplits` method for windows, so `carryDrafts` can run once over
-   `mako.thread-session-drafts.v1`; passing the place's owner on when it moves away (above); `forksOf` naming a
-   harness's own forks for the crumb; `live-forks.ts` dropping `thread: "new"`.
+1. **The host's last pieces.** Passing the place's owner on when it moves away (above): a move carries the owner's
+   `thread_worktrees` row today, and the siblings keep naming it; `forksOf` naming a harness's own forks for the
+   crumb; `live-forks.ts` dropping `thread: "new"`. The web app's `+` sheet still starts at the person's access choice,
+   not the source Thread's mode.
 2. **The notifications drop `threadSiblings`.** The rail's fold stays: an Apex keeps its conversations, so it is the
    one row that folds.
 3. **The phone and split panes read an Apex's earlier conversations as history**, as the desk's main composer does.

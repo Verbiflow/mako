@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { ThreadGroup, ThreadGroupChange } from "@mako/host/contracts/thread-groups"
+import { carryDrafts, type ThreadSplit } from "@mako/host/contracts/thread-splits"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { readAttachmentDrafts, readDraftStorage, writeDraftStorage } from "@/lib/draft-persistence"
 import { draftsStore } from "@/state/drafts"
@@ -26,6 +27,11 @@ export interface SessionDraft {
   harness?: string
   /** Where its text is kept, when it came from a Thread that joined this one. */
   key?: string
+  /**
+   * The access (and plan) mode the Thread it was opened beside ran under, for that Thread's harness: a send with that
+   * harness starts there, not at the default for new conversations. A pick in the tab's picker replaces it.
+   */
+  access?: { harness: string; mode: string }
 }
 
 const SessionDraftSchema = z.object({
@@ -37,6 +43,7 @@ const SessionDraftSchema = z.object({
   placed: z.string().uuid().optional(),
   harness: z.string().optional(),
   key: z.string().optional(),
+  access: z.object({ harness: z.string(), mode: z.string() }).optional(),
 })
 
 export interface ThreadGroupsState {
@@ -177,4 +184,24 @@ export async function loadThreadGroups(): Promise<void> {
   } finally {
     loads.delete(arrived)
   }
+  if (!splitsRead) {
+    splitsRead = true
+    if (Object.values(threadGroupsStore.get().drafts).some((draft) => draft.session !== undefined))
+      carrySplitDrafts(await getMako().threadSplits().catch((): ThreadSplit[] => []))
+  }
+}
+
+/** Whether this window has carried its new-tab drafts over the split once (`carrySplitDrafts`). */
+let splitsRead = false
+
+/**
+ * A new-tab draft kept from before the split, whose send already named its Session, goes to the Thread the split made
+ * of that Session, keeping its text's key (`carryDrafts`); the tab on screen follows it. Running it again moves nothing.
+ */
+export function carrySplitDrafts(splits: readonly ThreadSplit[]): void {
+  if (!splits.length) return
+  const { drafts, open } = threadGroupsStore.get()
+  const carried = carryDrafts(Object.values(drafts), splits)
+  const moved = carried.find((draft) => open !== null && drafts[open]?.id === draft.id && draft.thread !== open)
+  threadGroupsStore.set({ drafts: Object.fromEntries(carried.map((draft) => [draft.thread, draft])), ...(moved && { open: moved.thread }) })
 }

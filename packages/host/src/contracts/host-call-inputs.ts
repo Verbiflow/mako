@@ -5198,6 +5198,7 @@ const inputs = {
           .optional(),
       }),
     ]),
+  "mako:thread-splits": () => z.tuple([]),
   "mako:thread-stop": () =>
     z.tuple([
       z.union([
@@ -6094,6 +6095,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:thread-run", "conversations"],
   ["mako:thread-scratch", "workspaces"],
   ["mako:thread-scratch-set", "workspaces"],
+  ["mako:thread-splits", "threads"],
   ["mako:thread-stop", "threads"],
   ["mako:thread-titles", "threads"],
   ["mako:thread-titles-import", "threads"],

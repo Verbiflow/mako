@@ -304,6 +304,8 @@ export function callThreadOf(store: Pick<ThreadStore, "journalPlacement" | "work
 export interface ConversationChildren {
   /** A Fin's edge was just written, under the op its start named: it leaves the line of those waiting (`queueRefresh`). */
   edgeWritten?(op: string): void
+  /** A Thread's Sessions changed (an Apex's `+`): Mako's check-in leaves a conversation that no longer leads its Fins. */
+  sessionsChanged?(thread: string): void
   /** The words that send a Fin back to report before its turn ends, where its harness asks (`Agents.finStop`), or undefined to let it end. */
   finStop?(conversation: string): string | undefined
   /** A start made its Thread a deliberate Apex (`LiveStartOptions.apex`): its profile and files are written before it runs. */
