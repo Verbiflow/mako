@@ -1179,8 +1179,11 @@ export class Automations {
     await store.save()
     // Another device's slot is its own to run or miss: this one neither runs nor records it.
     if (!(await this.#placedHere(definition))) return
-    if (missedOld) await this.#missed(project, definition, through, graceStart, automationGrace(definition, now))
-    if (latest === undefined) return
+    // A missed slot is recorded only when no catch-up runs in its place: the catch-up already says the schedule ran.
+    if (latest === undefined) {
+      if (missedOld) await this.#missed(project, definition, through, graceStart, automationGrace(definition, now))
+      return
+    }
     const late = now - latest > 2 * 60_000
     await this.fire(project, definition, { kind: "schedule", at: latest, ...(late && { catchUp: true }) }, slotName(latest))
   }
