@@ -34,6 +34,7 @@ import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/li
 import { finNeedsYou } from "@/lib/rail-marks"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
+import { loadOrigin, ORIGIN_WORDS, useKnownThreadOrigin, useThreadName } from "@/state/thread-origins"
 import { renameThreadTitle, useThreadTitles } from "@/state/thread-titles"
 import { openFoldedThread, sessionPromptedAt } from "@/state/thread-sessions"
 import { onScreenSession } from "@/state/session-panes"
@@ -236,6 +237,9 @@ export const ThreadRow = memo(function ThreadRow({
     )
   )
   const thread = useThreadGroups((state) => folded?.thread ?? rowThread(ref, state.threadOf))
+  const origin = useKnownThreadOrigin(thread)
+  const originName = useThreadName(origin ? origin.from : undefined)
+  const originLine = origin ? `${ORIGIN_WORDS[origin.why]} ${originName ?? origin.fromTitle ?? "another Thread"}` : undefined
   const named = useThreadTitles((state) => (thread ? state.byThread[thread]?.title : undefined))
   const purpose = useThreadPurposes((state) => (thread ? state.byThread[thread] : undefined))
   const setup = purpose?.kind === "setup"
@@ -381,6 +385,10 @@ export const ThreadRow = memo(function ThreadRow({
       <div
         role="button"
         tabIndex={0}
+        // Where it came from is asked as the pointer arrives, before the tip shows, never for the whole list.
+        onPointerEnter={() => {
+          if (thread) loadOrigin(thread)
+        }}
         onPointerDown={(event) => {
           openedOnPress.current = false
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -415,6 +423,7 @@ export const ThreadRow = memo(function ThreadRow({
         // arrive late or not at all. What the row no longer draws (the branch, its Sessions, an app, setup) is here.
         data-tip={threadRowTip({
           title,
+          ...(originLine && { origin: originLine }),
           mark,
           quiet,
           markedUnread: unreadMark,

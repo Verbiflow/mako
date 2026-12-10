@@ -2073,6 +2073,31 @@ export function storedRequest(root: string, id: string, requestId: string): Live
   }
 }
 
+/**
+ * The first message sent in journal `id` that wasn't taken back, read without loading the conversation: a Thread a split
+ * made is named from it (`ThreadTitler.retitleDerived`). In the order the conversation keeps its requests, else as they
+ * were written. Undefined when the journal or such a request isn't there.
+ */
+export function storedFirstRequest(root: string, id: string): LiveRequest | undefined {
+  const path = join(root, `${id}.sqlite`)
+  if (!existsSync(path)) return undefined
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const orderRow = db.prepare("SELECT keys FROM request_order WHERE id=1").get()
+    const order = orderRow ? KeyListSchema.safeParse(JSON.parse(RowKeysSchema.parse(orderRow).keys)).data : undefined
+    const byId = db.prepare("SELECT value FROM requests WHERE id=?")
+    const ordered = order?.map((key) => byId.get(key)) ?? db.prepare("SELECT value FROM requests ORDER BY rowid").iterate()
+    for (const row of ordered) {
+      if (!row) continue
+      const request = StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value))
+      if (request.status !== "canceled") return request
+    }
+    return undefined
+  } finally {
+    db.close()
+  }
+}
+
 /** Retirement reads only metadata and pending request rows, never transcript blocks or a writable journal. */
 export function storedRetirementState(root: string, id: string): { finished: boolean; at: number } | undefined {
   const path = join(root, `${id}.sqlite`)
