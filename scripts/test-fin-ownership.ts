@@ -16,7 +16,7 @@ import { splitThreadId } from "@mako/host/threads/thread-split"
  * 2. A plain Thread made an Apex keeps its Fins where they are; a new conversation of the Apex takes the whole tree.
  * 3. An Apex made a plain Thread again: its newest conversation keeps the Thread and every Fin; earlier ones go beside.
  * 5. The split of a store an older build left: a plain Thread's Fins follow the Session that started them (the
- *    person's "3JS migration" Thread: a fork with 27 Fins and a `+` with 4), an Apex stays whole with its newest
+ *    shape of the incident: a fork with 27 Fins and a `+` with 4), an Apex stays whole with its newest
  *    conversation leading, and a Fin whose starting Session isn't the Thread's stays with the Thread that kept its id.
  * 7. A lead Fin (a Fin with Fins of its own) that held two Sessions splits by the same plain-Thread rule.
  *

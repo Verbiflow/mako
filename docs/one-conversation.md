@@ -5,7 +5,7 @@ splits each plain Thread that holds several Sessions, keeping a copy of the stor
 conversations (below, "Who owns Fins"). This page is the design for the whole change and says what landed and what's
 left.
 
-The ownership rule came from a second incident, on 2026-12-09: in the person's Thread "3JS migration", a fork and a `+`
+The ownership rule came from a second incident, on 2026-12-09: in one of the person's Threads, a fork and a `+`
 tab shared one worktree, and the Fins one of them started showed, and woke, in the other. Every Fin hung off the
 Thread, and `frontOf` woke whichever Session the person last wrote in.
 
