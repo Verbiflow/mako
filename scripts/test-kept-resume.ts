@@ -10,7 +10,7 @@ import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { createContinuationPlanner } from "@mako/host/conversations/continuation"
 import { restorePlan, restoringResume, type InstalledRuntime } from "@mako/host/conversations/kept-resume"
 import { recordWritersAt } from "@mako/sessions/record-store"
-import type { SessionWriters } from "@mako/sessions/record-writers"
+import type { ForeignWrites, SessionWriters, TheirInstall } from "@mako/sessions/record-writers"
 import type { ProviderBinding, ResumeVerdict } from "@mako/host/contracts/conversation-control"
 import { resumeVerdict } from "@mako/host/harnesses/native-continuation"
 import type { ProviderActivitySession } from "@mako/host/threads/harnesses"
@@ -99,6 +99,7 @@ try {
       return restored
     },
     writers: (path) => recordWritersAt(join(root, "records"), path)?.writers ?? null,
+    foreign: (path) => catalog.foreignWrites(path),
     label: (harness) => harness,
   })
   const planner = createContinuationPlanner({
@@ -186,6 +187,7 @@ for (const provider of registeredHarnessIds()) {
       return outcome
     },
     writers: () => null,
+    foreign: async () => null,
     label: (harness) => harness,
   })
   const planFor = (candidate: ThreadRef) => createContinuationPlanner({
@@ -233,6 +235,7 @@ console.log(`Kept resume: the rule holds on ${registeredHarnessIds().join(", ")}
     installed: () => sdk,
     restore: async () => assert.fail("a store its harness holds is never restored"),
     writers: () => writers,
+    foreign: async () => null,
     label: () => "Cursor",
   })
   const binding = { id: ref.nativeId, provider: "cursor", nativeId: ref.nativeId, path: ref.path, coveredBlocks: 0, includesBase: false }
@@ -262,6 +265,8 @@ console.log(`Kept resume: the rule holds on ${registeredHarnessIds().join(", ")}
   const ref: ThreadRef = { harness: "codex", nativeId: "019a-terminal", path: "/home/.codex/sessions/2026/12/02/rollout-019a-terminal.jsonl" }
   const own = { version: "0.173.0", sole: true, interchangeable: { from: "0.165.0", through: "0.173.0" }, offer: { kind: "owner" as const, owner: "Mako" } }
   let writers: SessionWriters = { record: ["0.180.0"], observed: [] }
+  let foreign: ForeignWrites | null | Error = null
+  let theirs: TheirInstall[] | undefined
   let assessed = 0
   const resume = restoringResume({
     assess: async () => {
@@ -270,9 +275,13 @@ console.log(`Kept resume: the rule holds on ${registeredHarnessIds().join(", ")}
     },
     ref: (path) => (path === ref.path ? ref : undefined),
     heldElsewhere: () => null,
-    installed: () => own,
+    installed: () => ({ ...own, ...theirs && { theirs } }),
     restore: async () => assert.fail("a session its harness holds is never restored"),
     writers: () => writers,
+    foreign: async () => {
+      if (foreign instanceof Error) throw foreign
+      return foreign
+    },
     label: () => "Codex",
   })
   const binding = { id: ref.nativeId, provider: "codex", nativeId: ref.nativeId, path: ref.path, coveredBlocks: 0, includesBase: false }
@@ -283,10 +292,35 @@ console.log(`Kept resume: the rule holds on ${registeredHarnessIds().join(", ")}
   writers = { record: ["0.170.0"], observed: [] }
   assert.deepEqual(await resume(binding), { kind: "resumable", record: "same" }, "within the span it resumes natively, as it is")
   writers = { record: [], observed: [] }
-  assert.deepEqual(await resume(binding), { kind: "resumable", record: "same" }, "a session nothing names the writer of resumes natively, as it always did")
+  assert.deepEqual(await resume(binding), { kind: "resumable", record: "same" }, "a session nothing names the writer of, and no one but Mako wrote since, resumes natively")
+
+  // Mako ran it on its build; then the person went on with it in their own Codex, which writes no new `session_meta`,
+  // so the records still name only Mako's build. Writes after Mako's last launch ended are weighed (`ownResumeGate`).
+  writers = { record: ["0.173.0"], observed: ["0.173.0"] }
+  foreign = { after: Date.parse("2026-12-02T10:00:00Z"), last: Date.parse("2026-12-02T11:00:00Z") }
+  theirs = [{ version: "0.180.0", since: Date.parse("2026-12-01T09:00:00Z") }]
+  assessed = 0
+  const terminal = await resume(binding)
+  assert.ok(terminal.kind === "closed" && terminal.outdated?.upTo === "0.180.0" && terminal.outdated.installed === "0.173.0" && assessed === 0, `the person's newer Codex may have written it since: it goes on from the transcript, untouched: ${JSON.stringify(terminal)}`)
+  assert.equal(terminal.kind === "closed" && terminal.reason, "Mako can't tell which Codex version wrote this session; it may have been as new as 0.180.0, and this Mac has Codex 0.173.0. It goes on from its transcript.")
+  theirs = [{ version: "0.180.0", since: Date.parse("2026-12-02T12:00:00Z") }]
+  assert.equal((await resume(binding)).kind, "resumable", "their newer Codex arrived after the last write: an older one wrote it")
+  theirs = [{ version: "0.170.0" }]
+  assert.equal((await resume(binding)).kind, "resumable", "their Codex is older than Mako's")
+  theirs = undefined
+  foreign = { after: null, last: Date.parse("2026-12-02T11:00:00Z"), evidence: { source: "log", versions: ["0.181.0"], why: "its log", at: Date.parse("2026-12-02T11:01:00Z") } }
+  const logged = await resume(binding)
+  assert.ok(logged.kind === "closed" && logged.outdated?.wrote?.version === "0.181.0" && logged.outdated.wrote.source === "log", `a log naming a newer process refuses, with no newer install left: ${JSON.stringify(logged)}`)
+  foreign = null
+  theirs = [{ version: "0.180.0", since: Date.parse("2026-12-01T09:00:00Z") }]
+  assert.equal((await resume(binding)).kind, "resumable", "nothing but Mako's launches wrote it since: a newer install of theirs refuses nothing")
+  foreign = new Error("The session history reader is unavailable")
+  assert.equal((await resume(binding)).kind, "resumable", "a reader that can't be asked leaves what the records name to decide")
+  foreign = null
+  theirs = undefined
   const person = { ...own, offer: { kind: "update" as const, runtimeId: "codex", label: "Update with npm" } }
   writers = { record: ["0.180.0"], observed: [] }
-  const theirs = restoringResume({ assess: async () => ({ kind: "resumable", record: "same" }), ref: (path) => (path === ref.path ? ref : undefined), heldElsewhere: () => null, installed: () => person, restore: async () => assert.fail("never restored"), writers: () => writers, label: () => "Codex" })
-  assert.equal((await theirs(binding)).kind, "resumable", "an install that isn't Mako's (an explicit path) is left to its harness, as before")
+  const personal = restoringResume({ assess: async () => ({ kind: "resumable", record: "same" }), ref: (path) => (path === ref.path ? ref : undefined), heldElsewhere: () => null, installed: () => person, restore: async () => assert.fail("never restored"), writers: () => writers, foreign: async () => assert.fail("only Mako's own build asks"), label: () => "Codex" })
+  assert.equal((await personal(binding)).kind, "resumable", "an install that isn't Mako's (an explicit path) is left to its harness, as before")
   console.log("Kept resume: a session another build wrote resumes natively on Mako's own build within its span and goes on from Mako's transcript outside it")
 }
