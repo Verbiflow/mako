@@ -271,6 +271,6 @@ function moment(at: number, now: number): string {
  */
 export function movedByOwnTurn(source: Pick<LiveSnapshot, "blocks" | "requests">, coveredBlocks: number): boolean {
   if (source.blocks.slice(coveredBlocks).some((block) => block.type === "user" && block.requestId !== undefined)) return true
-  const newest = source.requests.findLast((request) => request.status !== "queued" && request.status !== "held" && request.status !== "canceled" && request.status !== "dispatching")
+  const newest = [...source.requests].reverse().find((request) => request.status !== "queued" && request.status !== "held" && request.status !== "canceled" && request.status !== "dispatching")
   return newest?.interruption?.reason === "host-quit" || newest?.interruption?.reason === "host-crashed"
 }
