@@ -92,12 +92,28 @@ async function check() {
     await send("Emulation.setTouchEmulationEnabled", mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
     await navigate(window, `${base}${path}`)
   }
-  /** The middle of `selector`'s first match, brought into view as a reader would (the transcript by the wheel). */
+  /**
+   * The middle of a match of `selector` that's on screen, where a press or a wheel lands on it: one already in view
+   * if there is (the transcript opens at its end), else the first, brought into view as a reader would.
+   */
   const middleOf = async (selector) => {
-    const node = `document.querySelector(${JSON.stringify(selector)})`
-    await bringIntoView(page, node)
-    await frames(page, 2)
-    return evaluate(`(() => { const r = ${node}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+    const onScreen = (pick) => `(() => {
+      const nodes = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      const node = ${pick}
+      if (!node) return null
+      const r = node.getBoundingClientRect()
+      const point = { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+      const hit = document.elementFromPoint(point.x, point.y)
+      return hit && node.contains(hit) ? point : null
+    })()`
+    const seen = await evaluate(onScreen("nodes.find((node) => { const r = node.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight })"))
+    if (seen) return seen
+    await bringIntoView(page, `document.querySelector(${JSON.stringify(selector)})`)
+    // The wheel that scrolled it there would carry on to the scroller, not the picture, until its gesture ends.
+    await frames(page, 30)
+    const point = await evaluate(onScreen("nodes[0]"))
+    assert.ok(point, `${selector} is on screen and nothing covers its middle`)
+    return point
   }
   /** The lightbox's picture: its drawn box, its box, its state, and whether it's at rest. */
   const picture = () => evaluate(`(() => {
@@ -145,7 +161,7 @@ async function check() {
     await until(`Boolean(document.querySelector(${JSON.stringify(LONE)}))`, "a screenshot in the transcript")
     const inline = await middleOf(LONE)
     // A picture drawn lazily loads once it's near the screen.
-    await until(`Boolean(document.querySelector(${JSON.stringify(`${LONE} img`)})?.naturalWidth)`, "the screenshot loaded")
+    await until(`Boolean(document.elementFromPoint(${inline.x}, ${inline.y})?.closest(${JSON.stringify(LONE)})?.querySelector("img")?.naturalWidth)`, "the screenshot loaded")
     // A pinch out on it opens the lightbox; the window never zooms.
     await wheel(inline, -8, { ctrl: true, times: 6 })
     await opened()
@@ -230,7 +246,7 @@ async function check() {
     const TILE = "[data-media-tile] button"
     await until(`Boolean(document.querySelector(${JSON.stringify(TILE)}))`, "the shown pictures' tiles")
     const tile = await middleOf(TILE)
-    await until(`Boolean(document.querySelector(${JSON.stringify(`${TILE} img`)})?.naturalWidth)`, "the first tile loaded")
+    await until(`Boolean(document.elementFromPoint(${tile.x}, ${tile.y})?.closest(${JSON.stringify(TILE)})?.querySelector("img")?.naturalWidth)`, "the tile loaded")
     await wheel(tile, -8, { ctrl: true, times: 6 })
     await opened()
     await resting("fit")
@@ -242,12 +258,15 @@ async function check() {
     await wheel(centre, -6, { ctrl: true, times: 18 })
     await resting("zoomed")
     await key("ArrowRight", "ArrowRight", 39)
+    await key("ArrowLeft", "ArrowLeft", 37)
     await resting("zoomed")
     assert.equal(await name(), first, "an arrow on a zoomed picture pans it rather than leaving it")
     await key("0", "Digit0", 48, META)
     await resting("fit")
-    await key("ArrowRight", "ArrowRight", 39)
-    await until(`document.querySelector('[data-expanded-file-preview]')?.getAttribute('data-expanded-file-preview') !== ${JSON.stringify(first)}`, "the next picture")
+    // Toward whichever neighbour it has.
+    const last = await evaluate("Boolean(document.querySelector('[data-expanded-file-preview] button[aria-label=\"Next attachment\"]')?.disabled)")
+    await (last ? key("ArrowLeft", "ArrowLeft", 37) : key("ArrowRight", "ArrowRight", 39))
+    await until(`document.querySelector('[data-expanded-file-preview]')?.getAttribute('data-expanded-file-preview') !== ${JSON.stringify(first)}`, "the neighbouring picture")
     await opened()
     await resting("fit")
 
