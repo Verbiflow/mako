@@ -247,7 +247,9 @@ as a backstop. One rule for every device kind:
   its version, its build ID, and its updater's state, read without starting anything), since the account keeps only
   the version a device joined with. A device on the same build, or on a release at least as new, is left alone. A
   checkout's 0.0.1 can't be ordered against a release, so such a device is asked once per build of this Mac and its
-  own updater decides (a build that doesn't update itself answers `unsupported`, and is left alone).
+  own updater decides (a build that doesn't update itself answers `unsupported`, and is left alone). A locally signed
+  Mac with its automatic update on answers from that: it builds `origin/main` in a clean copy now and installs it
+  once quiet (docs/updates-and-exit.md, "Building and installing by itself").
 
 Nothing storms: one device at a time; each device is brought to, or asked for, each build of this Mac once (`target`,
 kept in `device-follow.json` so a restart on the same build asks nothing again); one that says its update is under way

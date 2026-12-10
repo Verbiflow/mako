@@ -2,6 +2,7 @@ import { stoppingSignal } from "../base/host-stopping.js"
 import { onWindows } from "../base/platform.js"
 import { windowsTaskkill } from "../base/system-tools.js"
 import { execFile, spawn } from "node:child_process"
+import { setPriority } from "node:os"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { preferKilledForMemory } from "../base/memory-kills.js"
@@ -24,6 +25,11 @@ export interface GroupRunOptions {
   timeoutMs?: number
   /** `GROUP_STOP_GRACE_MS` unless a test shortens it. */
   graceMs?: number
+  /**
+   * A niceness for the step (0 to 19, higher yields more): set on its first process as it starts, so everything it
+   * starts after inherits it. A build Mako makes by itself yields to the person's work this way.
+   */
+  niceness?: number
 }
 
 export interface GroupRunResult {
@@ -97,6 +103,13 @@ export async function runProcessGroup(command: string, args: string[], options: 
   })
   // A build that fills the memory is ended before the host that runs it (`CHILD_OOM_SCORE`).
   preferKilledForMemory(child.pid)
+  if (options.niceness && child.pid) {
+    try {
+      setPriority(child.pid, options.niceness)
+    } catch {
+      // Gone already, or not ours to lower: it runs at the host's priority.
+    }
+  }
   const output = options.output
   if (output) {
     child.stdout?.setEncoding("utf8").on("data", (text: string) => output("stdout", text))

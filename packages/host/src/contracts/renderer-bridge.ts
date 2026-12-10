@@ -1356,6 +1356,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     buildUpdate: (from?: UpdateBuildFrom) => invokeTrustedHost<void>("mako:build-update", ...from ? [from] : []),
     /** Measures a built update's performance again, after a Mac too busy to measure it. */
     measureUpdateAgain: () => invokeTrustedHost<void>("mako:measure-update-again"),
+    /** Turns building and installing the upstream by itself on or off (Settings › Maintenance). */
+    setUpdateAutomatic: (on: boolean) => invokeTrustedHost<UpdateInstallation>("mako:set-update-automatic", on),
     updateState: () => invokeTrustedHost<UpdateState>("mako:update-state"),
     checkUpdates: () => invokeTrustedHost<UpdateState>("mako:check-updates"),
     installUpdate: () => invokeTrustedHost<void>("mako:install-update"),

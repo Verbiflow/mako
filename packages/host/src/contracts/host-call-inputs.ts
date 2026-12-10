@@ -4673,6 +4673,7 @@ const inputs = {
         z.literal("max"),
       ]),
     ]),
+  "mako:set-update-automatic": () => z.tuple([z.boolean()]),
   "mako:settings-act": () =>
     z.tuple([
       sharedInput1(),
@@ -5983,6 +5984,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:set-model", "workspaces"],
   ["mako:set-name", "workspaces"],
   ["mako:set-thinking", "workspaces"],
+  ["mako:set-update-automatic", "application"],
   ["mako:settings-act", "conversations"],
   ["mako:setup", "workspaces"],
   ["mako:setup-act", "workspaces"],

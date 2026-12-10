@@ -186,6 +186,12 @@ export const application = {
       })
     })
   },
+  /** Settings › Maintenance's switch: build the upstream and install it once agents are quiet, by itself. */
+  setAutomatic(on: boolean): Promise<void> {
+    return perform(async () => {
+      applicationStore.set({ installation: await getMako().setUpdateAutomatic(on) })
+    })
+  },
   /** Retry: measure a built update's performance again, after a Mac too busy to measure it. */
   measureAgain(): Promise<void> {
     return perform(async () => {

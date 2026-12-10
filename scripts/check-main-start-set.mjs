@@ -37,9 +37,11 @@ for (const file of kept)
  * before it's kept, in the channel list and the replay policy (90 bytes past 897,000). 899,000: `mako:appearance-get`
  * and `mako:appearance-set`, an agent's read and change of the person's look. 900,000: a command's Session proof, sent
  * in a header and kept with its call (`SESSION_PROOF_HEADER`, `hostSocketCall`). 901,000: `mako:place-version` and
- * `mako:device-follow`, the other devices brought along to this build by themselves (`DeviceFollow`).
+ * `mako:device-follow`, the other devices brought along to this build by themselves (`DeviceFollow`). 902,000:
+ * `mako:set-update-automatic`, Settings' switch for building and installing by itself, and the bundle saying how it was
+ * built (`makoBuild.from`, `makoBuild.automatic`).
  */
-const BUDGET = { files: 124, bytes: 901_000 }
+const BUDGET = { files: 124, bytes: 902_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

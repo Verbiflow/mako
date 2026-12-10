@@ -6,7 +6,7 @@ This replaces cloud machines installing each device's build for a Thread (the im
 
 ## The manifest
 
-`packages/host/harness-builds.json` lists, for each pinned harness, the version this release runs (its `versions.tested`) and, for each target (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`), the archive's URL, its sha256 and size, how it unpacks, and the executable's path inside it. A target the vendor doesn't build for is left out.
+`packages/host/src/harnesses/harness-builds.ts` (`HARNESS_BUILDS`) lists, for each pinned harness, the version this release runs (its `versions.tested`) and, for each target (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64`), the archive's URL, its sha256 and size, how it unpacks, and the executable's path inside it. A target the vendor doesn't build for is left out.
 
 - It lives in `@mako/host`, so the desktop app, the Linux host image and a cloud machine all read the same file, and a release tag carries it.
 - `scripts/pin-harness-builds.ts` writes it. It asks each harness where `tested`'s build for a target is published (`updates.pinned.artifact`, beside the harness's `versions.ts`), downloads every archive and records its digest. The daily bump runs it for the harness it moves. `--check` fails CI when an entry's version isn't its harness's `tested`.
@@ -40,13 +40,23 @@ This replaces cloud machines installing each device's build for a Thread (the im
 
 Each copy runs with its vendor's own updater off, so it never changes itself or the person's install: `DISABLE_AUTOUPDATER`, `OPENCODE_DISABLE_AUTOUPDATE`, `GROK_DISABLE_AUTOUPDATER`, and the switches Devin and agy read (see Auth and updates below).
 
+## When a Mac's copies change
+
+A Mac's harness builds follow its Mako build, never the vendors' latest. Each Mako build carries its manifest, so the versions a Mac runs change exactly when it installs a Mako build whose manifest names others. A harness bump is a commit to the manifest on main (the daily bump workflow), and a Mac gets it with the next Mako build it installs: a release's update, or on a locally signed install, the build it makes of main by itself once agents are quiet (`docs/updates-and-exit.md`, "Building and installing by itself").
+
+- **Claude Code** comes inside the app: the Agent SDK in Mako's lockfile ships its build for each platform, and the app carries it (`claudeRuntime`: `CLAUDE_CODE_EXECUTABLE` if set, else the SDK's bundled build). It changes when the app does, with nothing to download. A host built without it (a Linux image without Claude) downloads the same build into the folder below.
+- **Every other pinned harness** (Codex, OpenCode, Grok, Devin, Antigravity) is a copy in `~/.mako/harness-builds/<harness>/<version>/`, downloaded from the manifest's URL and checked by its sha256. Versions sit side by side, so an install never replaces a copy a running Session uses.
+- **Downloaded** when the next build is ready, before it installs (prefetch, below), for each harness Mako already keeps a copy of; at a host's start (20 seconds in, then every 6 hours, `fetchOwnCopies`) for a harness the person uses whose pinned copy isn't in place yet, which covers a build installed before its prefetch finished; when the person installs a harness in Settings; and at a Session's start that finds no copy, which waits for the download.
+- **Removed** at a host's start once no manifest on this Mac names the version and no host has launched it for 14 days.
+- **Never** the person's own installs: Mako doesn't run, update or relink them, and each copy runs with its vendor's updater off.
+
 ## Prefetch before an update
 
 An app update installs only once the next release's builds are in place, so the app and its harnesses switch together.
 
-- A locally built update reads the manifest of the checkout it built.
+- A locally built update reads the manifest of the checkout it built: for a build Mako made by itself, Mako's clean copy of the upstream commit.
 - A downloaded update reads the manifest at its release's tag.
-- `PinnedBuilds.prefetch` downloads that manifest's builds of every harness Mako keeps a copy of, beside the current ones. `Updates.prepareInstall` waits for it.
+- `PinnedBuilds.prefetch` downloads that manifest's builds of every harness Mako keeps a copy of, beside the current ones, as soon as the update is ready. `Updates.prepareInstall` waits for it, up to 5 minutes; an automatic install doesn't even ask until it has finished, either way.
 - A prefetch that can't finish (offline) doesn't hold the update back: the new release downloads at its first start, and a start waits for it.
 
 ## The cloud image
