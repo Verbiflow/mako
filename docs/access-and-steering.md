@@ -1607,21 +1607,6 @@ its next write, and the store's `delegation` Sessions become `fork` on open.
 footer and the recovery rows, and `test-conversation-transfers.ts` a journal
 Delegate wrote across a restart.
 
-A turn its exit cut short is Mako's own after the restart, never a session
-continued outside Mako. The harness's process writes its record as it goes
-down, after the turn settled here, so the record has moved past what this host
-read. `checkpointIdle` takes no coverage checkpoint while a conversation closes
-(`Resident.closing`, or a newer generation by the time the reading lands): one
-taken then covered the cut turn, and the next host's reconnect read the move as
-someone else's (2026-12-10, logged as "the session was continued outside
-Mako"). The reconnect asks `movedByOwnTurn` (`interrupted-turn.ts`) whose move
-it was: a prompt Mako sent past the checkpoint, or the newest turn handed to
-the harness ending `host-quit` or `host-crashed`. Neither, and the log says the
-session was continued outside Mako. Only the host log says either. The
-transcript's footer reads from the request's own `interruption`.
-`test-live-conversations.ts` (`quitCutTurnStaysMakos`) and
-`test-interrupted-turn.ts` hold it.
-
 Every Stop Mako sends a provider goes through `LiveConversations.stopProvider`,
 which writes `live Mako stops the provider's turn` to the host log with `why`:
 `person` (Stop), `handed-off`, `goal-budget`, or `not-saved` (a warning, with

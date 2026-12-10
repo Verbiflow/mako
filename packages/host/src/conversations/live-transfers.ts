@@ -26,7 +26,6 @@ import { SessionHeldError } from "../threads/index.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { LiveRequestSchema } from "./live-journal.js"
 import { prepareLiveContext } from "./live-context.js"
-import { movedByOwnTurn } from "./interrupted-turn.js"
 import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, launchSuggestions, markSessionLost, neverRan, noteCarriedFolders, noteStartedWith, startableDriver } from "./live-runtime.js"
 import { errorMessage } from "../base/error-message.js"
 import type { FailureBoundary } from "../contracts/error-message.js"
@@ -439,10 +438,13 @@ export class LiveTransfers {
         (reconnect
           ? source.session.settings ?? currentBinding?.tuning
           : undefined)
-      // A turn of Mako's own moves the record by itself (`movedByOwnTurn`): one sent after the last idle checkpoint, or
-      // one its quit or crash cut short. Only a move with neither happened elsewhere.
+      // A turn Mako sent after the last idle checkpoint moves the record by
+      // itself when its process dies mid-turn, and this transcript already has
+      // what streamed of it. Only a move with no such turn happened elsewhere.
       const moved = reconnect && verdict?.kind === "resumable" && verdict.record === "moved"
-      const ownTurn = moved && movedByOwnTurn(source, prior?.coveredBlocks ?? 0)
+      const movedByOwnTurn = moved && source.blocks
+        .slice(prior?.coveredBlocks ?? 0)
+        .some((block) => block.type === "user" && block.requestId !== undefined)
       const forksNatively = this.host.dependencies.driver(transfer.input.provider)?.fork
       const forkSource =
         !transfer.compaction && !bindings.length &&
@@ -833,9 +835,9 @@ export class LiveTransfers {
           conversation: source.session.id,
           harness: transfer.input.provider,
           nativeId: prior?.nativeId,
-          cause: ownTurn ? "interrupted turn" : "outside Mako",
+          cause: movedByOwnTurn ? "interrupted turn" : "outside Mako",
         })
-        if (!ownTurn) hostLog("transfer", "the session was continued outside Mako since its last turn here", { harness: transfer.input.provider, nativeId: prior?.nativeId })
+        if (!movedByOwnTurn) hostLog("transfer", "the session was continued outside Mako since its last turn here", { harness: transfer.input.provider, nativeId: prior?.nativeId })
       }
     } catch (error) {
       if (activated) {

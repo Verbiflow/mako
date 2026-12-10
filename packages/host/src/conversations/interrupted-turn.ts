@@ -261,16 +261,3 @@ function moment(at: number, now: number): string {
     ? time
     : `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`
 }
-
-/**
- * Whether a session record that moved past its binding's checkpoint was moved by a turn of Mako's own, rather than by
- * someone continuing the session outside Mako. Two things say it was: a turn Mako sent after the checkpoint (its prompt
- * is among the blocks the checkpoint doesn't cover, and the transcript already has what streamed of it), or the newest
- * turn Mako handed its harness ending because Mako quit, restarted, updated or crashed (`host-quit`, `host-crashed`):
- * the harness's process writes on as it goes down, after anything Mako could read, so that record moves by itself.
- */
-export function movedByOwnTurn(source: Pick<LiveSnapshot, "blocks" | "requests">, coveredBlocks: number): boolean {
-  if (source.blocks.slice(coveredBlocks).some((block) => block.type === "user" && block.requestId !== undefined)) return true
-  const newest = [...source.requests].reverse().find((request) => request.status !== "queued" && request.status !== "held" && request.status !== "canceled" && request.status !== "dispatching")
-  return newest?.interruption?.reason === "host-quit" || newest?.interruption?.reason === "host-crashed"
-}

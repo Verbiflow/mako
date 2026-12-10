@@ -1150,22 +1150,15 @@ export class LiveSources {
     this.access.flush(resident)
   }
 
-  /**
-   * Records, once the session is quiet, which live blocks its record covers: they are what a refresh merges. Resolves
-   * when that's settled. Never while the conversation closes: a turn Mako's quit, restart or update cuts short settles
-   * as its harness's process is still going down and writing its record, so a checkpoint then covers the cut turn and
-   * the record moves past it a moment later. The next host read that move as the session continued outside Mako
-   * (2026-12-10). A close leaves the last quiet turn's checkpoint, and the record's move after it is the cut turn's own.
-   */
+  /** Records where the native store stands once an idle conversation's turn is in it, so a later read knows what it covers. */
+  /** Records, once the session is quiet, which live blocks its record covers: they are what a refresh merges. Resolves when that's settled. */
   checkpointIdle(resident: Resident): Promise<void> {
     const { dependencies } = this.access
     const bindingId = conversationControl(resident).activeBindingId
     const path = resident.snapshot.threadPath
     const blocks = resident.snapshot.blocks
-    const generation = resident.generation
     if (
       !path ||
-      resident.closing ||
       !settled(resident.snapshot.session.status) ||
       !dependencies.checkpoint
     )
@@ -1179,8 +1172,6 @@ export class LiveSources {
         if (
           !checkpoint ||
           this.access.resident(resident.snapshot.session.id) !== resident ||
-          resident.closing ||
-          resident.generation !== generation ||
           conversationControl(resident).activeBindingId !== bindingId ||
           !settled(resident.snapshot.session.status) ||
           resident.snapshot.blocks !== blocks ||
