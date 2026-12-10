@@ -19,6 +19,7 @@ import { MoveCarrySchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOve
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
 import { CloudMoves, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import type { TakenReady } from "@mako/host/conversations/cloud-readiness"
+import { HarnessSkewLog, skewText } from "@mako/host/conversations/harness-skew"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { MoveNotQuietError } from "@mako/host/conversations/live-moves"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
@@ -91,7 +92,7 @@ class Gateway {
 type Setup = { moves: CloudMoves; fresh(): CloudMoves; gateway: Gateway; threads: ThreadStore; steps: ThreadMoveStep[]; conversation: string; thread: string; session: string; checkout: string; busy: { reasons: string[]; late: string[] }; folder: string; started: string[]; work: Work }
 
 /** `make`: the move's options as a case changes them, from the setup's own. */
-function setup(name: string, options: { worktree?: boolean; harnesses?: CloudMovesOptions["harnesses"]; ready?: TakenReady; make?: (base: CloudMovesOptions) => CloudMovesOptions } = {}): Setup {
+function setup(name: string, options: { worktree?: boolean; ready?: TakenReady; make?: (base: CloudMovesOptions) => CloudMovesOptions } = {}): Setup {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const checkout = join(folder, "Users", "ada", "worktrees", "fix")
@@ -247,7 +248,6 @@ function setup(name: string, options: { worktree?: boolean; harnesses?: CloudMov
     remembered: () => ({ modeId: "access:full", settings: { model: "gpt-5.5" } }),
     step: (_conversationId, _move, step) => steps.push(step),
     newCloudThread: () => `t-${name.padEnd(16, "0").slice(0, 16).replace(/[^0-9a-f]/g, "a")}`,
-    ...options.harnesses && { harnesses: options.harnesses },
     ...options.ready && { ready: { take: async () => options.ready } },
   }))
   return { moves: make(), fresh: make, gateway, threads, steps, conversation, thread: placed.thread, session: placed.session, checkout, busy, folder, started, work }
@@ -534,29 +534,39 @@ try {
     assert.equal((await done.moves.move(done.conversation, move())).kind, "moved", "an Apex whose Fins all ended moves")
   }
 
-  // A Session the cloud can't resume (Codex here wrote it with a newer version than the cloud runs): refused before
-  // anything is made, with what the cloud runs and when it can go, rather than by its arrival after this Mac let go.
-  // One the cloud only runs newer than here moves, the check weighing it all the same.
+  // This Mac's harness builds older, or newer, than the cloud's never keep a Thread here or add a step: the move goes
+  // as any other, a Session the cloud's build can't read going on there from Mako's transcript (`MoveArrival`). The
+  // window's check says nothing keeps it, a quit or a sleep would hand it off, and the log names the difference once
+  // per image, asked beside the move and never waited on.
   {
-    const weighed: string[][] = []
-    const harnesses = (ahead: boolean): CloudMovesOptions["harnesses"] => ({
-      check: async (sessions) => {
-        weighed.push(sessions.map((session) => `${session.harness} ${session.path ?? ""}`))
-        if (!ahead) return { kind: "known", image: "mako-machine-000000000000", ahead: [], behind: [{ harness: "codex", here: "0.159.3", cloud: "0.164.0", offer: { kind: "update", runtimeId: "codex", label: "Update with npm" }, to: "0.164.0" }] }
-        const refusal = "The cloud runs Codex 0.164.0, older than the 0.165.0 that wrote this Thread here, so it can't pick up there yet. It can move once the cloud runs 0.165.0 or newer."
-        return { kind: "known", image: "mako-machine-000000000000", ahead: [{ harness: "codex", wrote: "0.165.0", cloud: "0.164.0" }], behind: [], refusal }
-      },
-    })
-    const s = setup("harness-ahead", { harnesses: harnesses(true) })
-    const outcome = await s.moves.move(s.conversation, move())
-    assert.deepEqual(outcome, { kind: "kept-here", reason: "The cloud runs Codex 0.164.0, older than the 0.165.0 that wrote this Thread here, so it can't pick up there yet. It can move once the cloud runs 0.165.0 or newer." })
-    assert.deepEqual(weighed, [["codex /codex/n-1.jsonl"]], "each Session weighed by its harness and its native path here")
-    assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 }, "nothing begun")
-    assert.deepEqual([s.gateway.made.length, s.gateway.sentRecords.length, s.gateway.checkpoints.size], [0, 0, 0], "no cloud Thread made, nothing sent")
-    assert.equal(await s.moves.refusal(s.conversation), outcome.kind === "kept-here" ? outcome.reason : "", "a quit or a sleep wouldn't hand it off either")
-    assert.equal((await s.moves.harnessCheck(s.conversation)).kind, "known", "the window's check reads the same weighing without refusing")
-    const behind = setup("harness-behind", { harnesses: harnesses(false) })
-    assert.equal((await behind.moves.move(behind.conversation, move())).kind, "moved", "a harness here older than the cloud's lets it go: the way back says what it needs")
+    const cloud = { image: "mako-machine-000000000000", revision: "8ffdb27bb0de296e7fb484a91c9a1c6dcac939c0", harnesses: { codex: "0.164.0" } }
+    for (const here of ["0.159.3", "0.165.0"]) {
+      const said: string[] = []
+      let asked = 0
+      let answer: () => void = () => {}
+      const answered = new Promise<void>((resolve) => { answer = resolve })
+      const log = new HarnessSkewLog({
+        account: () => ({ cloudHarnesses: async () => {
+          asked += 1
+          // The cloud answers only once the move is done: nothing in the move waits on it.
+          await answered
+          return cloud
+        } }),
+        installed: () => ({ version: here, offer: { kind: "update", runtimeId: "codex", label: "Update with npm" } }),
+        skewed: (skew) => void said.push(skewText(skew)),
+      })
+      const s = setup(`harness-${here}`, { make: (base) => ({ ...base, skew: (moving) => log.note(moving) }) })
+      assert.deepEqual(await s.moves.harnessCheck(s.conversation), { kind: "moves" }, `Codex ${here} here: the popover offers the move`)
+      assert.equal(await s.moves.refusal(s.conversation), undefined, "a quit or a sleep would hand it off")
+      assert.equal(asked, 0, "neither asks the cloud what it runs")
+      const outcome = await s.moves.move(s.conversation, move())
+      assert.equal(outcome.kind, "moved", `Codex ${here} here, 0.164.0 in the cloud: it moves`)
+      assert.deepEqual(s.steps.map((step) => step.kind), ["packing", "handing-over", "resuming", "moved"], "the same steps as any move")
+      assert.equal(asked, 1, "the log asked once, beside the move")
+      answer()
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.deepEqual(said, [`codex ${here} here, 0.164.0 in the cloud`], "and names the difference once it hears")
+    }
   }
 
   // A Session on a harness a cloud machine doesn't run (its declaration, `HarnessDefinition.cloud`): refused before

@@ -2216,6 +2216,18 @@ const inputs = {
       z.string().optional(),
     ]),
   "mako:automations-read": () => z.tuple([z.string().optional()]),
+  "mako:automations-run": () =>
+    z.tuple([
+      sharedInput1(),
+      z.object({
+        action: z.string(),
+        decision: z.string().optional(),
+        outcome: z.string().optional(),
+        title: z.string().optional(),
+        summary: z.string().optional(),
+        text: z.string().optional(),
+      }),
+    ]),
   "mako:automations-run-now": () =>
     z.tuple([z.string(), z.string(), z.string(), z.string().optional()]),
   "mako:automations-run-of": () => z.tuple([z.string()]),
@@ -3443,6 +3455,7 @@ const inputs = {
         goal: z
           .object({ objective: z.string(), tokenBudget: z.number().optional() })
           .optional(),
+        goalGrants: z.array(z.string()).optional(),
         review: z
           .union([
             z.object({ kind: z.literal("changes") }),
@@ -4068,7 +4081,7 @@ const inputs = {
         confirmedAt: z.number(),
         folder: z.string().optional(),
         by: z.string().optional(),
-        kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
+        kind: z.union([z.literal("decision"), z.literal("lesson")]).optional(),
         quote: z.string().optional(),
         saidBy: z.union([z.literal("agent"), z.literal("person")]).optional(),
         supersededBy: z.string().optional(),
@@ -4085,7 +4098,7 @@ const inputs = {
         ]),
         topic: z.string(),
         lesson: z.string(),
-        kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
+        kind: z.union([z.literal("decision"), z.literal("lesson")]).optional(),
         quote: z.string().optional(),
         replaces: z.string().optional(),
         rule: z.boolean().optional(),
@@ -5586,6 +5599,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:automations-forwarded", "workspaces"],
   ["mako:automations-hook", "workspaces"],
   ["mako:automations-read", "workspaces"],
+  ["mako:automations-run", "conversations"],
   ["mako:automations-run-now", "workspaces"],
   ["mako:automations-run-of", "workspaces"],
   ["mako:automations-run-waiting", "workspaces"],

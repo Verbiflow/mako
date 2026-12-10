@@ -1,10 +1,11 @@
 import { memo } from "react"
 import { z } from "zod"
 import { CheckIcon, CopyIcon, MoreHorizontalIcon, PencilLineIcon, PlayIcon, PowerIcon, Trash2Icon } from "lucide-react"
-import { automationOwner, type AutomationProposal, type AutomationView } from "@mako/host/contracts/automations"
+import { automationOwner, isUserAutomations, type AutomationProposal, type AutomationView } from "@mako/host/contracts/automations"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
-import { Action, IconAction, Keys } from "@/components/ui/kit"
+import { WeekStrip } from "@/components/automations/automation-week"
+import { Action, IconAction, Keys, Toggle } from "@/components/ui/kit"
 import { ListRow, ROW_META, RowEnd } from "@/components/ui/list"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { automationFix, type AutomationFix } from "@/lib/automation-fix"
@@ -108,17 +109,24 @@ export const AutomationRow = memo(function AutomationRow({ view, proposals, now,
             <span className="truncate">{owner}</span>
           </span>
         ) : null}
-        {showProject ? (
+        {showProject && !isUserAutomations(project) ? (
           <span className={cn(ROW_META, "hidden max-w-32 shrink-0 @xl/list:block")} title={project}>
             {projectName(project)}
           </span>
         ) : null}
+        <WeekStrip week={view.week} className="hidden @2xl/list:flex" />
         <span className={cn(ROW_META, "hidden w-32 shrink-0 @lg/list:block")} title={note ? `${triggersLine(definition)}. ${note.text}` : triggersLine(definition)} data-automation-when>
           {shortTriggers(definition)}
         </span>
         <span className="tabular w-24 shrink-0 truncate text-right text-label text-muted-foreground" title={next.title} data-automation-next>
           {next.text}
         </span>
+        {isUserAutomations(project) ? (
+          // The person's own are on with nothing asked: the switch that turns one off is on the row itself.
+          <span data-automation-row-switch className="flex shrink-0 items-center" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+            <Toggle label={`${definition.name} ${local.enabled ? "on" : "off"}`} on={local.enabled} onChange={() => void automations.setEnabled(project, definition.id, !local.enabled)} />
+          </span>
+        ) : null}
         <RowEnd
           className="w-20"
           age={
@@ -189,12 +197,16 @@ function RowMenu({ view }: { view: AutomationView }) {
           <CopyIcon className="size-3.5" />
           Duplicate
         </MenuItem>
-        <MenuSeparator />
-        <MenuItem data-automation-action="delete" className="text-negative" onSelect={() => void automations.remove(project, id)}>
-          <Trash2Icon className="size-3.5" />
-          <span className="flex-1">Delete</span>
-          <Keys keys={["⌫"]} />
-        </MenuItem>
+        {view.shipped ? null : (
+          <>
+            <MenuSeparator />
+            <MenuItem data-automation-action="delete" className="text-negative" onSelect={() => void automations.remove(project, id)}>
+              <Trash2Icon className="size-3.5" />
+              <span className="flex-1">Delete</span>
+              <Keys keys={["⌫"]} />
+            </MenuItem>
+          </>
+        )}
       </MenuContent>
     </Menu>
   )

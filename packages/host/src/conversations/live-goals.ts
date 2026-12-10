@@ -31,11 +31,14 @@ export interface GoalMessage {
   verbatim?: true
   actor?: Actor
   tuning?: LiveRequest["tuning"]
+  grants?: string[]
 }
 
 export interface GoalSender {
   actor?: Actor
   tuning?: LiveRequest["tuning"]
+  /** What the message that sets the goal gives the Thread to read (`LiveRequest.grants`). */
+  grants?: string[]
 }
 
 export interface GoalTurns {
@@ -204,7 +207,7 @@ export class LiveGoals {
     resident.goalContinue = undefined
   }
 
-  private makosCommand(resident: Resident, command: GoalCommand, { actor, tuning }: GoalSender = {}): void {
+  private makosCommand(resident: Resident, command: GoalCommand, { actor, tuning, grants }: GoalSender = {}): void {
     const goal = resident.snapshot.goal
     const id = resident.snapshot.session.id
     const now = this.now()
@@ -215,7 +218,7 @@ export class LiveGoals {
         const previous = goal
         this.setGoal(resident, { objective: command.objective, status: "active", by: "mako", setAt: now, updatedAt: now, turns: 0, tokensUsed: 0, tokenBudget: command.tokenBudget })
         try {
-          this.submit(id, { text: goalStartPrompt(command.objective), displayText: `/goal ${command.objective}`, goal: { step: "set" }, actor, tuning: tuning ?? lastTuning(resident) })
+          this.submit(id, { text: goalStartPrompt(command.objective), displayText: `/goal ${command.objective}`, goal: { step: "set" }, actor, tuning: tuning ?? lastTuning(resident), ...(grants && { grants }) })
         } catch (error) {
           this.setGoal(resident, previous)
           throw error
@@ -235,28 +238,28 @@ export class LiveGoals {
     }
   }
 
-  private async nativeCommand(resident: Resident, goals: Extract<GoalsCapability, { kind: "native" }>, command: GoalCommand, { actor, tuning }: GoalSender): Promise<void> {
+  private async nativeCommand(resident: Resident, goals: Extract<GoalsCapability, { kind: "native" }>, command: GoalCommand, { actor, tuning, grants }: GoalSender): Promise<void> {
     const previous = resident.snapshot.goal
     const now = this.now()
     const delivery = goals.send(driverCommand(command, previous))
     const pending = command.kind
     this.setGoal(resident, expected(previous, command, now, goals.budget === "mako"))
     try {
-      await this.deliver(resident, delivery, command.kind, { actor, tuning })
+      await this.deliver(resident, delivery, command.kind, { actor, tuning, ...(grants && { grants }) })
     } catch (error) {
       if (resident.snapshot.goal?.pending === pending) this.setGoal(resident, previous)
       throw error
     }
   }
 
-  private async deliver(resident: Resident, delivery: GoalDelivery, step: GoalCommand["kind"], { actor, tuning }: GoalSender): Promise<void> {
+  private async deliver(resident: Resident, delivery: GoalDelivery, step: GoalCommand["kind"], { actor, tuning, grants }: GoalSender): Promise<void> {
     if (delivery.via === "message") {
       const id = resident.snapshot.session.id
       const sent = tuning ?? lastTuning(resident)
       const last = delivery.texts.length - 1
       delivery.texts.forEach((text, index) =>
         this.submit(id, index === last
-          ? { text, goal: { step }, verbatim: true, actor, tuning: sent }
+          ? { text, goal: { step }, verbatim: true, actor, tuning: sent, ...(grants && { grants }) }
           : { text, goal: { step: "clear" }, verbatim: true, actor: GOAL_ACTOR, tuning: sent }))
       return
     }

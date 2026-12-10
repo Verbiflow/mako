@@ -29,7 +29,6 @@ import type { ThreadHarnessCheck } from "../contracts/cloud-harnesses.js"
 import { PlaceReachSchema, type DeviceMoveCheck } from "../contracts/device-move-check.js"
 import { placeHarnessBlock, PlaceHarnessesSchema, type PlaceHarnessBlock } from "../contracts/place-harnesses.js"
 import type { MoveHaste } from "../contracts/workspace-moves.js"
-import type { CheckedSession } from "./harness-check.js"
 import { MoveNotQuietError, type MoveScope } from "./live-moves.js"
 import { logMoveDiagnostic, moveDiagnosticReason } from "./move-diagnostics.js"
 import { checkMoveAccess, MoveAccessError, publicOnGitHub } from "./move-access.js"
@@ -452,10 +451,11 @@ export type CloudMovesOptions = {
   /** A cloud Thread kept ready for this Thread (`CloudReadiness.take`), which the move takes in place of a new one. */
   ready?: { take(thread: string, folder: string, repository: CloudRepository): Promise<TakenReady | undefined> }
   /**
-   * The Thread's harnesses here weighed against the cloud's (`HarnessCheck`): a Session the cloud can't resume refuses
-   * the move here, before anything is made, rather than as it arrives.
+   * Told the harnesses of each Thread that begins a move to the cloud, for the log to name any whose build here isn't
+   * the image's (`HarnessSkewLog`). Never waited on: a version difference keeps nothing here, since a Session the cloud's
+   * build can't read goes on there from Mako's transcript.
    */
-  harnesses?: { check(sessions: readonly CheckedSession[]): Promise<ThreadHarnessCheck> }
+  skew?(harnesses: readonly string[]): void
   /**
    * Whether a cloud machine runs a harness (`HarnessDefinition.cloud`), its name, and Mako's order: a Thread with a
    * Session on one that doesn't stays here, refused before anything is made. Absent (a test's world), nothing is.
@@ -764,23 +764,22 @@ export class CloudMoves {
   }
 
   /**
-   * What the Thread of `conversationId`'s harnesses here and in the cloud mean for moving it (`HarnessCheck`), read
-   * without making or changing anything; `kept` when its tree of agents keeps it here; throws, saying why, when it
-   * couldn't move for any other reason.
+   * What keeps the Thread of `conversationId` here before it moves to the cloud, read without making or changing
+   * anything: `kept` when its tree of agents keeps it; `harness` when a Session is on a harness the cloud doesn't run;
+   * `moves` otherwise, whatever its harnesses' versions; throws, saying why, when it couldn't move for any other reason.
    */
   async harnessCheck(conversationId: string): Promise<ThreadHarnessCheck> {
     // Its tree's word first, as the plan would say it: the popover that asks this says it in place of its offer.
     const thread = this.#options.threads()?.journalPlacement(conversationId)?.thread
     const cut = thread && await this.#settledCut(thread)
     if (cut) return { kind: "kept", tree: cut, refusal: treeCutWords(cut) }
-    let plan: Plan
     try {
-      plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, false)
+      await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" })
     } catch (error) {
       if (error instanceof HarnessKeepsError) return { kind: "harness", harness: error.harness, refusal: error.message, ...(error.instead && { instead: error.instead }) }
       throw error
     }
-    return this.#options.harnesses?.check(plan.sessions) ?? { kind: "unknown", reason: "This Mako doesn't weigh harness versions." }
+    return { kind: "moves" }
   }
 
   /**
@@ -803,11 +802,11 @@ export class CloudMoves {
     let remotes: string[]
     try {
       if (later) {
-        sessions = (await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, false, "later", to)).sessions
+        sessions = (await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, "later", to)).sessions
         const planned = await this.#options.planned?.(conversationId)
         remotes = planned ? await Promise.all(planned.repositories.map(async ({ root }) => (await this.#options.repositoryOf(root)).url)) : []
       } else {
-        const plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, false, "now", to)
+        const plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, "now", to)
         sessions = plan.sessions
         remotes = [plan.repository.url, ...plan.others.map((other) => other.url)]
       }
@@ -848,7 +847,7 @@ export class CloudMoves {
     // now, which its move makes unless something takes the name meanwhile. Nothing is there yet, so no checkout goes
     // ahead; the move sends its own. That worktree's branch is new, with no upstream, so the cloud clones the default.
     if (this.#options.ownBranch && this.#options.planned && !this.#options.checkout(conversationId)) {
-      const weighed = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, true, "later")
+      const weighed = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, "later")
       const planned = await this.#options.planned(conversationId)
       if (!planned) throw new Error("The worktree its own branch would have can't be named now, so it isn't kept ready.")
       const { url } = await this.#options.repositoryOf(planned.repository)
@@ -1042,7 +1041,7 @@ export class CloudMoves {
       // it here. Handed off (a sleep, a shutdown, a quit), its turns are paused first and it goes as itself, never as a
       // fork: a handoff waits for no turn to end, and a fork would leave the paused turn behind.
       if (this.#options.ownBranch && !this.#options.checkout(conversationId)) {
-        await this.#plan(conversationId, move, handOff, true, "later", to)
+        await this.#plan(conversationId, move, handOff, "later", to)
         const thread = this.#options.threads()?.journalPlacement(conversationId)?.thread
         if (handOff && thread) {
           stage = "pause"
@@ -1061,7 +1060,7 @@ export class CloudMoves {
           throw new Error("It's on its own branch now, as a conversation forked from this one, which starts with its next message. Send it one, then move it to the cloud.")
       }
       stage = conversationId === from ? "plan" : "plan-on-branch"
-      plan = await this.#plan(conversationId, move, handOff, true, "now", to)
+      plan = await this.#plan(conversationId, move, handOff, "now", to)
       if (to) {
         // Another of the account's devices: it clones the Thread's repositories, as a placed Fin's start does, a
         // project of several into a folder of its own that holds each at its place inside.
@@ -1070,6 +1069,7 @@ export class CloudMoves {
       }
       if (conversationId !== from) plan.from = from
       if (plan.handingOff) plan.handingOff.paused.push(...paused)
+      if (!to) this.#options.skew?.(plan.sessions.map((session) => session.harness))
       this.#leaving.set(move, plan.thread)
       // Kept ready while it worked: its records and checkout are there already, and only the last seconds go.
       stage = "standby"
@@ -1099,9 +1099,9 @@ export class CloudMoves {
    * "later"`: weighed for a Thread in the main checkout before it goes onto its own branch: everything but its folder,
    * and nothing is planned.
    */
-  async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, weighHarnesses?: boolean, checkout?: "now", to?: MoveTarget): Promise<Plan>
-  async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, weighHarnesses: boolean, checkout: "later", to?: MoveTarget): Promise<Weighed>
-  async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, weighHarnesses = true, checkout: "now" | "later" = "now", to?: MoveTarget): Promise<Plan | Weighed> {
+  async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, checkout?: "now", to?: MoveTarget): Promise<Plan>
+  async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, checkout: "later", to?: MoveTarget): Promise<Weighed>
+  async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, checkout: "now" | "later" = "now", to?: MoveTarget): Promise<Plan | Weighed> {
     const account = this.#options.account()
     if (!account || !(await account.id())) throw new Error(to ? localWords("Moving to another device needs this Mac signed in to Mako.") : localWords("Moving to the cloud needs this Mac signed in to Mako Cloud."))
     if (to && !this.#options.devices) throw new Error("This Mako moves Threads to the cloud, not to another device.")
@@ -1176,8 +1176,6 @@ export class CloudMoves {
       const other = await this.#options.repositoryOf(worktree.path)
       others.push({ path: worktree.path, url: other.url, ...other.branch && { branch: other.branch } })
     }
-    const check = weighHarnesses && !to ? await this.#options.harnesses?.check(sessions) : undefined
-    if (check?.kind === "known" && check.refusal) throw new Error(check.refusal)
     // A private repository the cloud's machine couldn't clone is said now, with what fixes it, before anything boots. A
     // device clones on its own credentials, and says so as it gets ready.
     if (repository && !to) await checkMoveAccess({ isPublic: this.#options.repositoryIsPublic ?? ((url) => publicOnGitHub(url)), ...account.githubAccess && { access: (url) => account.githubAccess!(url) } }, [repository.url, ...others.map((other) => other.url)])

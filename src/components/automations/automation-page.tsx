@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { ArrowLeftIcon, CloudIcon, CopyIcon, PencilLineIcon, PlayIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { AutomationRuns } from "@/components/automations/automation-runs"
+import { WeekLine } from "@/components/automations/automation-week"
 import { RunsOnLine } from "@/components/automations/automation-placement"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { NextRuns } from "@/components/automations/trigger-fields"
 import { Action, Keys, Toggle } from "@/components/ui/kit"
 import { nextRunOf, nextRunTitle, zoneDate, projectName, standingNote } from "@/lib/automation-words"
 import { useApexNamed } from "@/state/apexes"
-import { automationOwner, type AutomationTrigger } from "@mako/host/contracts/automations"
+import { automationOwner, isUserAutomations, type AutomationTrigger } from "@mako/host/contracts/automations"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { approvedNow, automations, automationView, useAutomations } from "@/state/automations"
@@ -119,12 +120,21 @@ export function AutomationPage({ project, id }: { project: string; id: string })
           {/* What each run runs, as the form the editor fills in: its prompt, when, and what it starts with. */}
           <AutomationFormView after={shown} nameOf={nameOf} cloudRegistered={local.cloudRegistered} triggerExtra={nextRunsOf} afterTriggers={<RunsOnLine view={view} />} className="-mx-2" />
           <Part title="Shared and local">
-            <p className="text-label leading-relaxed text-muted-foreground">
-              Its definition is in <span className="font-mono">{projectName(project)}/.mako/automations.json</span>{localWords(", committed with the repo. Whether it runs is this Mac's alone: a clone never turns it on, and a change to the file after you turned it on pauses it until you turn it on again.")}
-            </p>
+            {isUserAutomations(project) ? (
+              <p data-automation-page-yours className="text-label leading-relaxed text-muted-foreground">
+                {view.shipped
+                  ? "Mako ships this one and turns it on for you. It reads only what this device keeps and spends at most its token budget a run. Edit it and the edit is yours; turn it off and it stays off."
+                  : "Yours alone: it isn't in any project's files, and its runs work in a Chats folder of their own."}
+              </p>
+            ) : (
+              <p className="text-label leading-relaxed text-muted-foreground">
+                Its definition is in <span className="font-mono">{projectName(project)}/.mako/automations.json</span>{localWords(", committed with the repo. Whether it runs is this Mac's alone: a clone never turns it on, and a change to the file after you turned it on pauses it until you turn it on again.")}
+              </p>
+            )}
           </Part>
 
           <Part title="Runs" wide>
+            <WeekLine week={view.week} />
             <AutomationRuns project={project} id={id} harness={definition.start.harness} definition={definition} />
           </Part>
 
@@ -146,7 +156,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
               Duplicate
               <Keys keys={["D"]} />
             </Action>
-            <Action
+            {view.shipped ? null : <Action
               tone="danger"
               data-automation-page-delete
               onClick={() =>
@@ -157,7 +167,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
             >
               <Trash2Icon />
               Delete
-            </Action>
+            </Action>}
           </div>
         </div>
       </div>
