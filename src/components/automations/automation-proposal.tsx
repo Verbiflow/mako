@@ -77,7 +77,7 @@ export const ProposalBlock = memo(function ProposalBlock({
       {proposal.why ? <p data-proposal-why className="text-ui text-foreground">“{proposal.why}”</p> : null}
       {/* While it waits, all of it: approving approves exactly what was shown. Once decided, a long new definition's
           settings fold under its prompt and triggers, a press away. */}
-      <DefinitionChange change={proposal.change} {...(proposal.before !== undefined && { before: proposal.before })} {...(proposal.after !== undefined && { after: proposal.after })} settled={!pending} className="-mx-2" />
+      <DefinitionChange change={proposal.change} {...(proposal.before !== undefined && { before: proposal.before })} {...(proposal.after !== undefined && { after: proposal.after })} settled={!pending} className="-mx-2 mt-1" />
       {pending ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" data-proposal-answer="approve" disabled={sending !== null} onClick={() => void decide(true)} className={cn(BUTTON, PRIMARY)}>

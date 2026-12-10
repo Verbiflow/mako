@@ -106,8 +106,8 @@ function Section({ part, title, changed, folded, summary, children }: { part: st
   if (folded && !open)
     return (
       <section aria-label={title} data-form-section={part} data-form-folded className="-my-1.5">
-        <button type="button" aria-expanded={false} onClick={() => setOpen(true)} title={`Show ${title.toLowerCase()}`} className="pressable group/fold flex w-full min-w-0 items-baseline gap-3 px-2 py-1.5 text-left hover:bg-fill-hover">
-          <span className="shrink-0 text-label font-medium text-faint group-hover/fold:text-muted-foreground">{title}</span>
+        <button type="button" aria-expanded={false} onClick={() => setOpen(true)} title={`Show ${title.toLowerCase()}`} className="pressable group/fold flex w-full min-w-0 items-baseline gap-3 px-2 py-1 text-left hover:bg-fill-hover">
+          <span className="shrink-0 text-ui font-medium text-muted-foreground group-hover/fold:text-foreground">{title}</span>
           <span className="min-w-0 flex-1 truncate text-label text-faint">{summary}</span>
           <ChevronRightIcon aria-hidden className="size-3 shrink-0 self-center text-faint" />
         </button>
@@ -115,7 +115,7 @@ function Section({ part, title, changed, folded, summary, children }: { part: st
     )
   return (
     <section aria-label={title} data-form-section={part} data-form-changed={changed || undefined} className="flex flex-col gap-1.5">
-      <h3 className="px-2 text-label font-medium text-faint">{title}</h3>
+      <h3 className="px-2 text-ui font-medium text-foreground">{title}</h3>
       {children}
     </section>
   )
@@ -164,7 +164,7 @@ function Block({ block, compared }: { block: PromptBlock; compared: boolean }) {
     return (
       <div data-form-block={block.key} data-form-folded>
         <button type="button" onClick={() => setOpen(true)} className="pressable flex w-full min-w-0 items-baseline gap-2 px-2 py-0.5 text-left hover:bg-fill-hover">
-          <span className="shrink-0 text-ui font-medium text-muted-foreground">{block.title}</span>
+          <span className="shrink-0 text-label font-medium text-muted-foreground">{block.title}</span>
           <span className="min-w-0 flex-1 truncate text-label text-faint">
             {block.items.length} {block.items.length === 1 ? noun.slice(0, -1) : noun}, unchanged
           </span>
@@ -200,7 +200,7 @@ function Block({ block, compared }: { block: PromptBlock; compared: boolean }) {
   })
   return (
     <div data-form-block={block.key} data-form-changed={block.changed || undefined} className="flex flex-col gap-1 px-2 text-ui">
-      {block.title ? <h4 className="text-ui font-medium text-foreground">{block.title}</h4> : null}
+      {block.title ? <h4 className="text-label font-medium text-muted-foreground">{block.title}</h4> : null}
       {block.list ? <ul className="flex flex-col gap-1">{body}</ul> : <div className="flex flex-col gap-2.5">{body}</div>}
     </div>
   )

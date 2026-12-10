@@ -132,7 +132,7 @@ export const FORM_LABELS = {
   worktree: "Worktree",
   to: "Goes to",
   thread: "Each run",
-  overlap: "While one is going",
+  overlap: "While a run is going",
   maxRunsPerDay: "Runs a day",
   timeout: "Stops a run after",
   tokenBudget: "Token budget",

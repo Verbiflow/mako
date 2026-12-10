@@ -29,6 +29,7 @@ import {
   triggerSentence,
   WHEN_AWAY_WORDS,
 } from "@/lib/automation-words"
+import { FORM_LABELS, FORM_SECTIONS } from "@/lib/automation-form"
 import { goesToChoices, goesToOwner, projectApexes, threadChoices } from "@/lib/automation-goes-to"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
@@ -390,7 +391,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             {route.id && draft.id !== route.id ? <p className="text-label text-caution">{localWords("Renaming the id starts its run history and its on/off afresh on every Mac.")}</p> : null}
           </Block>
 
-          <Block title="What each run does" help="The brief its agent gets, as an Apex would start a Fin.">
+          <Block title={FORM_SECTIONS.prompt} help="The brief its agent gets, as an Apex would start a Fin.">
             <Labeled label="Objective">
               <textarea
                 aria-label="Objective"
@@ -405,46 +406,76 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
               <Problem field="objective" text={shownProblem("objective")} />
             </Labeled>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Labeled label="Done when" hint="One a line">
+              <Labeled label={FORM_LABELS.doneWhen} hint="One a line">
                 <textarea aria-label="Done when" className={TEXTAREA} placeholder={"Every failure has a cause\nThe fix's tests pass"} value={draft.doneWhen} onChange={(event) => set("doneWhen", event.target.value)} />
               </Labeled>
-              <Labeled label="Boundaries" hint="One a line">
+              <Labeled label={FORM_LABELS.boundaries} hint="One a line">
                 <textarea aria-label="Boundaries" className={TEXTAREA} placeholder={"Don't touch the release branch\nNo new dependencies"} value={draft.boundaries} onChange={(event) => set("boundaries", event.target.value)} />
               </Labeled>
             </div>
-            <Labeled label="Its report says">
+            <Labeled label={FORM_LABELS.output} hint="What its report says">
               <input aria-label="Output" className={cn(FIELD, "w-full")} placeholder="Each failure, its cause, and the pull request that fixes it" value={draft.output} onChange={(event) => set("output", event.target.value)} />
             </Labeled>
           </Block>
 
-          <Block title="When it runs" help="Any of these starts a run. Run now always works, whatever's here.">
+          <Block title={FORM_SECTIONS.triggers} help="Any of these starts a run. Run now always works, whatever's here.">
             <TriggerList triggers={draft.triggers} cloudRegistered={cloudRegistered} problems={triggerProblems} onChange={(next) => set("triggers", next)} />
             <Problem field="triggers" text={shownProblem("triggers") ?? (tried ? problems.get("triggers") : undefined)} />
           </Block>
 
-          <Block title="What it starts" help="The harness, model and access its Thread starts with, and where.">
+          <Block title={FORM_SECTIONS.start} help="The harness, model and access its Thread starts with, and where.">
             <StartFields now={now} draft={draft} set={set} problem={shownProblem("device")} cloudless={problems.get("harness")} />
           </Block>
 
-          <Block title="Goes to" help="Who owns its runs. An Apex hears each run's outcome; a failure wakes it.">
-            <Choice
-              name="to"
-              value={draft.to}
-              onChange={(value) => set("to", value)}
-              options={goesToChoices(apexes, draft.to)}
-            />
+          <Block title={FORM_SECTIONS.thread} help="Who owns its runs, and the Thread each one works in. An Apex hears each run's outcome; a failure wakes it.">
+            <Group label={FORM_LABELS.to}>
+              <Choice
+                name="to"
+                value={draft.to}
+                onChange={(value) => set("to", value)}
+                options={goesToChoices(apexes, draft.to)}
+              />
+            </Group>
+            <Group label={FORM_LABELS.thread}>
+              <Choice
+                name="thread"
+                value={draft.thread}
+                onChange={(value) => set("thread", value)}
+                options={threadChoices(owner)}
+              />
+            </Group>
           </Block>
 
-          <Block title="Thread">
-            <Choice
-              name="thread"
-              value={draft.thread}
-              onChange={(value) => set("thread", value)}
-              options={threadChoices(owner)}
-            />
+          <Block title={FORM_SECTIONS.limits}>
+            <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+              <Labeled label={FORM_LABELS.overlap}>
+                <Segmented
+                  label={FORM_LABELS.overlap}
+                  value={draft.overlap}
+                  onChange={(value) => set("overlap", value)}
+                  options={[
+                    { value: "skip", label: "Skip" },
+                    { value: "queue", label: "Queue" },
+                  ]}
+                />
+              </Labeled>
+              <NumberField label={FORM_LABELS.maxRunsPerDay} placeholder="No limit" value={draft.maxRunsPerDay} onChange={(value) => set("maxRunsPerDay", value)} problem={shownProblem("limits.maxRunsPerDay") ?? (tried ? problems.get("limits.maxRunsPerDay") : undefined)} field="limits.maxRunsPerDay" min={1} max={96} />
+              <NumberField label={FORM_LABELS.timeout} unit="minutes" value={draft.timeoutMin} onChange={(value) => set("timeoutMin", value)} problem={tried || touched["limits.timeoutMin"] ? problems.get("limits.timeoutMin") : undefined} field="limits.timeoutMin" min={1} max={1440} onBlur={() => touch("limits.timeoutMin")} />
+              <NumberField label={FORM_LABELS.tokenBudget} placeholder="No budget" unit="tokens" value={draft.tokenBudget} onChange={(value) => set("tokenBudget", value)} problem={tried ? problems.get("limits.tokenBudget") : undefined} field="limits.tokenBudget" min={10000} step={10000} />
+            </div>
           </Block>
 
-          <Block title="Gate" help="A cheap command run first in the project folder: exit 0 runs, exit 1 skips quietly, anything else fails. A JSON object it prints is the run's context; its key stops a repeat.">
+          <Block title={FORM_SECTIONS.result}>
+            <Choice
+              name="result"
+              value={draft.result}
+              onChange={(value) => set("result", value)}
+              options={entriesOf(RESULT_WORDS).map(([value, words]) => ({ value, label: words.label, detail: words.detail }))}
+            />
+            {draft.result === "pull-request" && !draft.worktree ? <p className="text-label text-caution">A pull request needs a branch of its own: turn on “Its own worktree” above.</p> : null}
+          </Block>
+
+          <Block title={FORM_SECTIONS.details} help="A gate: a cheap command run first in the project folder: exit 0 runs, exit 1 skips quietly, anything else fails. A JSON object it prints is the run's context; its key stops a repeat.">
             <div className="flex items-center gap-2.5">
               <Toggle label="Check first with a command" on={draft.gate} onChange={() => set("gate", !draft.gate)} />
               <span className="text-ui text-foreground">Check first with a command</span>
@@ -452,7 +483,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             {draft.gate ? (
               <div className="flex flex-col gap-2">
                 <input
-                  aria-label="Gate command"
+                  aria-label={FORM_LABELS.gate}
                   data-gate-command
                   className={cn(FIELD, "w-full font-mono text-label")}
                   spellCheck={false}
@@ -463,42 +494,13 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
                 />
                 <Problem field="gate" text={shownProblem("gate")} />
                 <label className="flex items-center gap-2 text-label text-muted-foreground">
-                  Gives up after
+                  {FORM_LABELS.gateTimeout}
                   <input aria-label="Gate timeout in seconds" type="number" min={1} max={900} className={cn(FIELD, "h-7 w-20 tabular")} value={draft.gateTimeout} onChange={(event) => set("gateTimeout", event.target.value)} />
                   seconds
                 </label>
                 <Problem field="gate.timeout" text={problems.get("gate.timeout")} />
               </div>
             ) : null}
-          </Block>
-
-          <Block title="Limits">
-            <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-              <Labeled label="While a run is going">
-                <Segmented
-                  label="While a run is going"
-                  value={draft.overlap}
-                  onChange={(value) => set("overlap", value)}
-                  options={[
-                    { value: "skip", label: "Skip" },
-                    { value: "queue", label: "Queue" },
-                  ]}
-                />
-              </Labeled>
-              <NumberField label="Runs a day, at most" placeholder="No cap" value={draft.maxRunsPerDay} onChange={(value) => set("maxRunsPerDay", value)} problem={shownProblem("limits.maxRunsPerDay") ?? (tried ? problems.get("limits.maxRunsPerDay") : undefined)} field="limits.maxRunsPerDay" min={1} max={96} />
-              <NumberField label="Stop a run after" unit="minutes" value={draft.timeoutMin} onChange={(value) => set("timeoutMin", value)} problem={tried || touched["limits.timeoutMin"] ? problems.get("limits.timeoutMin") : undefined} field="limits.timeoutMin" min={1} max={1440} onBlur={() => touch("limits.timeoutMin")} />
-              <NumberField label="Tokens a run may spend" placeholder="No budget" unit="tokens" value={draft.tokenBudget} onChange={(value) => set("tokenBudget", value)} problem={tried ? problems.get("limits.tokenBudget") : undefined} field="limits.tokenBudget" min={10000} step={10000} />
-            </div>
-          </Block>
-
-          <Block title="What a run leaves">
-            <Choice
-              name="result"
-              value={draft.result}
-              onChange={(value) => set("result", value)}
-              options={entriesOf(RESULT_WORDS).map(([value, words]) => ({ value, label: words.label, detail: words.detail }))}
-            />
-            {draft.result === "pull-request" && !draft.worktree ? <p className="text-label text-caution">A pull request needs a branch of its own: turn on “Its own worktree” above.</p> : null}
           </Block>
         </form>
       </div>
@@ -683,6 +685,16 @@ function Block({ title, help, children }: { title: string; help?: string; childr
       </div>
       {children}
     </section>
+  )
+}
+
+/** A labelled group of choices: a field's heading over controls that carry their own labels. */
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex min-w-0 flex-col gap-1">
+      <span className="text-label text-muted-foreground">{label}</span>
+      {children}
+    </div>
   )
 }
 
