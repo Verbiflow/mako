@@ -350,7 +350,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_merge",
     {
       description:
-        `${mergeWhen} Merges it with the method given, or the first the repository allows of squash, merge and rebase. Refused while it conflicts, a check fails or still runs ("merge it once checks pass": wait on the pull request until checks, then merge), or changes are requested. One Thread lands into a base at a time on this device: while another lands it says who. A base with GitHub's merge queue queues it instead, and the queue merges it once its checks pass on the base: wait on it until merge. ${ONE_PER_REPOSITORY} merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash.`,
+        `${mergeWhen} Merges it with the method given, or the first the repository allows of squash, merge and rebase. Refused while it conflicts, a check fails or still runs ("merge it once checks pass": wait on the pull request until checks, then merge), or changes are requested. One Thread lands into a base at a time on this device: while another lands it says who; a merge queue queues it. ${ONE_PER_REPOSITORY} merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash.`,
       inputSchema: z.object({ method: z.enum(MERGE_METHODS).optional(), repository: REPOSITORY, as: AS_APP }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
