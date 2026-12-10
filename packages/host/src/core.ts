@@ -3042,7 +3042,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (listed.attention?.kind === "finished") return { state: "ended", status: "done", summary: "Its Thread finished in the cloud; its last reply is there." }
       return { state: "working" }
     }
-    if (live.atWork(conversation) || live.pendingAsk(conversation)) return { state: "working" }
+    // A proposal it filed waits on the person alone and doesn't hold its agent (`AgentAskWant`'s proposal): its run ends
+    // with its turn, and the proposal waits in the Inbox. A run that filed one was otherwise held until its timeout.
+    const asked = live.pendingAsk(conversation)
+    if (live.atWork(conversation) || (asked && !asked.review)) return { state: "working" }
     const requests = held.requests
     const at = requests.findIndex((each) => each.id === request)
     // A goal's start sends no message of its own: its newest is the run's.

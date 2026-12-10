@@ -19,7 +19,8 @@ import { AGENT_FRICTION, FIX_CHECKS, fixChecksMessage, installJitter, LOOSE_ENDS
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
 import { planAutomationStart, type AutomationStartPorts } from "@mako/host/workspaces/automation-start"
 import { Automations, automationUsageOf, gateGrants, type AutomationLaunch, type AutomationThreadReading, type GateOutcome } from "@mako/host/workspaces/automations"
-import { correctionsIn, FRICTION_CORRECTIONS } from "@mako/host/workspaces/agent-friction"
+import { correctionsIn, FRICTION_CORRECTIONS, readFriction } from "@mako/host/workspaces/agent-friction"
+import { TOOL_REFUSALS_FILE } from "@mako/host/base/tool-refusals"
 import { readLooseEnds } from "@mako/host/workspaces/loose-ends"
 import { UserAutomations } from "@mako/host/workspaces/user-automations"
 import { AUTOMATION_TEMPLATES } from "@mako/host/workspaces/automation-templates"
@@ -602,6 +603,33 @@ await test("corrections: a Thread's first message, sent with its start, has no a
     { id: "2", text: "No, this project uses pnpm.", createdAt: at + 6_000, admissionOrder: 2, actor: { kind: "person" } },
   ], at - DAY, at + DAY)
   assert.deepEqual(found.map((each) => [each.how, each.words]), [["words", "No, this project uses pnpm."]])
+})
+
+await test("friction: an automation's own run is no friction of the person's, and each Thread names its folder", async () => {
+  const dataRoot = join(scratch, "friction-data")
+  const at = Date.now() - HOUR
+  await mkdir(join(dataRoot, "conversations"), { recursive: true })
+  const journal = (id: string, folder: string, texts: readonly string[]) => {
+    const db = new DatabaseSync(join(dataRoot, "conversations", `${id}.sqlite`))
+    db.exec("CREATE TABLE requests (id TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE metadata (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
+    db.prepare("INSERT INTO metadata VALUES (1, ?)").run(JSON.stringify({ session: { cwd: folder } }))
+    texts.forEach((text, index) => db.prepare("INSERT INTO requests VALUES (?, ?)").run(`r${index}`, JSON.stringify({ id: `r${index}`, text, status: "completed", createdAt: at + index * MINUTE, actor: { kind: "person" } })))
+    db.close()
+  }
+  const person = randomUUID()
+  const run = randomUUID()
+  journal(person, "/Users/someone/notes", ["What's the test command?", "No, it's pnpm test.", "Wrong again: pnpm."])
+  journal(run, "/Users/someone/Mako/Chats/Automations", ["Agent friction: read the Threads.", "No line reads that: resend.", "Wrong layer, again."])
+  await mkdir(join(dataRoot, "automations"), { recursive: true })
+  await writeFile(join(dataRoot, "automations", "state.json"), JSON.stringify({ projects: { p: { automations: { "user:agent-friction": { runs: [{ thread: { conversation: run } }] } } } } }))
+  await mkdir(join(dataRoot, "logs"), { recursive: true })
+  const line = (conversation: string) => JSON.stringify({ at: new Date(at).toISOString(), door: "mcp", tool: "memory_save", code: "invalid", conversation, repeat: 0 })
+  await writeFile(join(dataRoot, "logs", TOOL_REFUSALS_FILE), `${line(run)}\n${line(person)}\n`)
+  const reading = await readFriction(dataRoot, at - DAY, Date.now())
+  assert.deepEqual([reading.corrections, reading.refused], [2, 1], "the run's own wording and refused call aren't counted")
+  assert.deepEqual(reading.threads.map((each) => [each.conversation, each.folder]), [[person, "/Users/someone/notes"]], "the person's Thread, with the folder its fix is for")
+  await writeFile(join(dataRoot, "logs", TOOL_REFUSALS_FILE), `${line(run)}\n${line(run)}\n${line(person)}\n`)
+  assert.equal((await readFriction(dataRoot, at - DAY, Date.now())).key, reading.key, "a run's refusals leave the week's key as it was")
 })
 
 console.log(`${passed} automation default checks passed`)

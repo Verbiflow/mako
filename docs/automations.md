@@ -15,7 +15,8 @@ read word for word); on/off, next runs, run records and agents' proposals are th
 `AutomationScheduler` (`HostJobs` here, the cloud account's Durable Object later). A run is recorded before its
 Thread starts, under `automation:<id>:<occurrence>` (a schedule's occurrence is `scheduleOccurrence(slot)`), whose
 conversation id is fixed by that key, so a repeat or a restart reaches the same Thread; it completes when that
-Thread's turn ends (`turnEnded`, read back on each tick). One run at a time, one catch-up within
+Thread's turn ends (`turnEnded`, read back on each tick), an approval or a question its agent waits on holding it,
+never a proposal it filed: that waits on the person alone in the Inbox (`automationThreadOf`). One run at a time, one catch-up within
 `AUTOMATION_CATCH_UP_GRACE_MS`, a pause after `AUTOMATION_PAUSE_AFTER_FAILURES` failures in a row, and a pause when
 the definition changes after the person turned it on (a pull can't change what runs). An agent's create, update,
 delete or enable through the `automation` tool is a config proposal, the first kind of `ConfigProposals`
@@ -183,6 +184,15 @@ the items with Open Thread, Archive and Remove worktree where Mako has the actio
 friction --since 7d --json` (`readFriction`, `workspaces/agent-friction.ts`) adds to the refused tool calls the person's
 corrections (`correctionsIn`): a steer in a turn's first three minutes, or a message starting no, don't, I said, again or
 wrong; it exits 1 below 5 refusals and 3 corrections. `mako diagnostics corrections` prints the corrections alone.
+Automations' own run Threads are left out of both (`automationRunThreads`; a refusal line keeps its conversation for
+this): a run's own refused call, counted, made the week's key new and the next run looked again at nothing new. Each
+corrected Thread is named with its folder. Its run proposes and never writes: a standing rule (`memory_save` with
+`rule`, and `folder` the Threads' own folder for a project's convention, as an AGENTS.md line would say it; another
+folder's rule is always a proposal, whatever the person's rules switch says) or a skill change, each a proposal the
+person approves in the Inbox. Without `folder` a real run proposed its rule for its own Automations folder. A plain
+`memory_save` saves at once, so it isn't one of them. Its brief says both are made in plan mode too, as tool calls: at
+chat access a real Claude run otherwise wrote its fix as a plan and waited on Approve plan with nothing filed, or held
+back from proposing at all.
 
 What waits on a Thread's pull request is the gate's one network read (`readPullWaits`, `workspaces/loose-ends-github.ts`),
 through the person's own `gh` login: a review comment nobody on the pull request's side answered (unresolved, not

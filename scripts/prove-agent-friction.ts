@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -21,6 +21,8 @@ import { scratchHostHome } from "./scratch-harness-home.ts"
  *   npx tsx scripts/prove-agent-friction.ts --out <folder> [--harness claude] [--port 22614] [--stop <file>]
  *
  * 1. Three Threads make the same mistake (npm in a project the person runs with pnpm) and the person corrects each.
+ *    Whatever their agents saved after a correction is undone (memories forgotten, proposals declined): the run is for
+ *    corrections that never became a rule.
  * 2. The gate, the real `mako diagnostics friction` command, counts the corrections past its bar.
  * 3. Run now: the run's agent reads those Threads and proposes at most three fixes, each a proposal the person approves
  *    in the Inbox, with the Threads that show it; nothing is written without them. Its tokens are recorded.
@@ -125,7 +127,9 @@ async function correct(conversation: string, correction: string, title: string):
 }
 
 const Friction = z.looseObject({ corrections: z.number(), enough: z.boolean(), key: z.string() })
-const Proposal = z.looseObject({ of: z.string(), id: z.string(), status: z.string(), target: z.string().optional(), why: z.string().optional() })
+const Layers = z.looseObject({ memories: z.array(z.looseObject({ id: z.string() })) })
+const Kept = z.looseObject({ proposals: z.array(z.looseObject({ id: z.string(), status: z.string() })) })
+const Proposal = z.looseObject({ of: z.string(), id: z.string(), status: z.string(), target: z.string().optional(), why: z.string().optional(), path: z.string().optional() })
 
 try {
   await mkdir(out, { recursive: true })
@@ -157,6 +161,22 @@ try {
   for (const [at, [, correction, title]] of questions.entries()) await correct(threads[at]!.conversation, correction, title)
   await found("three Threads made the same mistake and the person corrected each", true, threads.map((each) => ({ conversation: each.conversation, answer: each.answer.slice(0, 200) })))
 
+  // What the seeded Threads saved after a correction is undone: an agent that keeps the lesson there and then fixed it
+  // already, and the run rightly ends silent. The Threads this automation is for are the ones whose corrections never
+  // became a rule (older ones, or a save on another harness), so the proof makes them that.
+  const layers = Layers.parse(await call("mako:rule-layers", [project]))
+  for (const memory of layers.memories) await call("mako:memory-forget", [memory.id])
+  const declined: string[] = []
+  for (const kind of ["rule", "skill", "memory"] as const) {
+    const kept = Kept.safeParse(JSON.parse(await readFile(join(dataRoot, "proposals", `${kind}.json`), "utf8").catch(() => "{}"))).data
+    for (const proposal of kept?.proposals ?? []) {
+      if (proposal.status !== "pending") continue
+      await call("mako:config-proposal-decide", [kind, proposal.id, false])
+      declined.push(`${kind}:${proposal.id}`)
+    }
+  }
+  await found("what the seeded Threads saved is undone, so the mistake stands", true, { forgot: layers.memories.map((memory) => memory.id), declined })
+
   // 2. The gate, as the real command runs it.
   const gate = await run(process.execPath, [join(repo, "packages/client/dist/cli.js"), "diagnostics", "friction", "--json"], { env }).then(({ stdout }) => ({ exit: 0, stdout }), (error: { code?: number; stdout?: string }) => ({ exit: error.code ?? -1, stdout: error.stdout ?? "" }))
   const reading = Friction.safeParse(JSON.parse(gate.stdout || "{}")).data
@@ -187,7 +207,7 @@ try {
   }
   const reply = held.blocks.filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n")
   await writeFile(join(out, "run-blocks.json"), JSON.stringify(held.blocks, null, 2))
-  await found("the run proposed at most three fixes, each pending the person's approval", settled.status === "completed" && proposals.length >= 1 && proposals.length <= 3 && proposals.every((each) => each.status === "pending"), { status: settled.status, report: settled.report ?? null, proposals: Json.parse(JSON.parse(JSON.stringify(proposals))), reply: reply.slice(-3_000) })
+  await found("the run proposed at most three fixes, each pending the person's approval, a rule for the project's own folder", settled.status === "completed" && proposals.length >= 1 && proposals.length <= 3 && proposals.every((each) => each.status === "pending" && (each.of !== "rule" || (each.path !== undefined && realpathSync(each.path) === realpathSync(project)))), { status: settled.status, report: settled.report ?? null, proposals: Json.parse(JSON.parse(JSON.stringify(proposals))), reply: reply.slice(-3_000) })
   await found("its tokens", settled.usage !== undefined, { usage: settled.usage ?? null })
 
   // 4. Nothing new: no Thread, no model. A run a day is its limit, so Run now is skipped before its gate; the gate itself,

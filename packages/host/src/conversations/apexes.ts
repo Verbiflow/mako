@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import type { ListedApex } from "@mako/protocol/thread-listing"
-import { basename, join } from "node:path"
+import { basename, isAbsolute, join } from "node:path"
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import type { AccountMemory, ProjectRules } from "@mako/protocol/account-rules"
@@ -1773,12 +1773,18 @@ export class Apexes {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
     const rules = this.deps.rules?.()
-    return rules ? rules.act(own.conversation, this.folderOf(own.conversation), input) : { refused: "unavailable", why: "This host keeps no rule layers for agents to change." }
+    if (!rules) return { refused: "unavailable", why: "This host keeps no rule layers for agents to change." }
+    const here = this.folderOf(own.conversation)
+    if (input.folder === undefined || input.folder === here) return rules.act(own.conversation, here, input)
+    if (input.scope === "you") return { refused: "invalid", why: "folder goes with scope folder or you-folder: scope you is everywhere already." }
+    if (!isAbsolute(input.folder) || !existsSync(input.folder) || !statSync(input.folder).isDirectory()) return { refused: "invalid", why: `folder must be an absolute path of an existing folder: ${input.folder} isn't.` }
+    return rules.act(own.conversation, input.folder, input, { propose: true })
   }
 
   memoryAct(caller: AgentCaller, input: MemorySaveInput): LessonSaveResult {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
+    if (input.folder !== undefined) return { refused: "invalid", why: "folder goes with rule, which the person approves: a lesson is saved only for this Thread's folder." }
     const folder = this.folderOf(own.conversation)
     const saved = this.saveMemory({ scope: input.scope, topic: input.topic, lesson: input.lesson, ...(folder && { folder }), by: own.thread, ...(input.kind && { kind: input.kind }), ...(input.quote && { quote: input.quote }), ...(input.replaces && { replaces: input.replaces }) })
     if ("refused" in saved) return saved

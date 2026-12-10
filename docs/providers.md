@@ -1365,7 +1365,9 @@ handles split as its peers read it (`line`, `covers`, `not`, from the descriptio
 unread (`held`: fyis, or mail not yet posted) or hasn't answered (`owes`). One elsewhere has no Fins or digest here;
 its own row there says them. The briefing (`apexSystem`) names those elsewhere too, with where each runs. A message
 asks nobody whoever it's to (`asksNobody`): it's agents talking, bounded by its own limits, and no access mode is
-about it. An Apex never rewrites its own description: `apex describe` (and an agent's `apex update` with a
+about it. Claude's permission callback answers those calls the same as its PreToolUse hook (`ClaudePermissions.tool`):
+plan mode asks for every tool that isn't read-only past the hook's allow, and an automation's run at chat access,
+which nobody watches, otherwise waited on its `memory_save` until its timeout. An Apex never rewrites its own description: `apex describe` (and an agent's `apex update` with a
 description) keeps a proposal on its profile (`ApexProfile.proposed`, with why and the description it was made
 against), which the person uses or dismisses (`mako:apex-describe-use`, `mako:apex-describe-dismiss`); a dismissal is
 told to the Apex once, as an fyi of Mako's own (`tellApex`), and a proposal goes stale when the description changes.
