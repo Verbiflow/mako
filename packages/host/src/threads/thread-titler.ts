@@ -144,11 +144,12 @@ export function sameTitle(left: string | undefined, right: string | undefined): 
 /**
  * A title from the person's own first message, for a Thread whose name only repeated the one it came from while no
  * model names Threads: the message without what Mako put around it or the conversations it pointed at (`[Conversation
- * 1: …]`), its first line with words, cut to fit. Undefined when nothing of it is left.
+ * 1: …]`) or the tags it carried (any angle bracket left over too: a title is never markup), its first line with words,
+ * cut to fit. Undefined when nothing of it is left.
  */
 export function standInTitle(prompt: string): string | undefined {
   const line = prompt.split("\n")
-    .map((each) => each.replace(/\[[A-Z][\w ]*\d+(?::[^\]]*)?\]/g, "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim())
+    .map((each) => each.replace(/\[[A-Z][\w ]*\d+(?::[^\]]*)?\]/g, "").replace(/<[^>]*>/g, "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim())
     .find((each) => /[\p{L}\p{N}]/u.test(each))
   if (!line) return undefined
   return [...line].length > TITLE_MAX_CHARS ? `${[...line].slice(0, TITLE_MAX_CHARS - 1).join("").trimEnd()}…` : line
