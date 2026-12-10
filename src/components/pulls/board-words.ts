@@ -17,7 +17,7 @@ export function pullNote(pull: BoardPull): string | undefined {
   if (pull.reviewRequested) return "Review requested"
   switch (pullTrouble(pull)) {
     case "conflicts": return "Conflicts"
-    case "checks": return "Checks failing"
+    case "checks": return pull.fixing ? "Fixing checks" : "Checks failing"
     case "changes": return "Changes requested"
     case "behind": return `Behind ${pull.base}`
     case undefined: break

@@ -155,9 +155,9 @@ device or the run before it is drawn amber too.
 The person's own automations live in no project: the project `user:` (`USER_AUTOMATIONS`), read and written through
 `UserAutomations` (`workspaces/user-automations.ts`, `<dataRoot>/automations/user.json`) and run in a Chats folder of
 their own (`Automations` under the chats root). Automations shows them first, as Yours, each with its switch on the row.
-Mako ships two there, defined in code (`automation-defaults.ts`) and on for every person: **Loose ends**, weekdays at
-08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter, and **Agent friction**, Mondays
-at 09:00. Each is chat access, a standing Thread, a token budget (150k, 300k: a run's first call writes the harness's instructions to its cache, which counts) and a timeout (15, 30 minutes), and waits
+Mako ships three there, defined in code (`automation-defaults.ts`) and on for every person: **Loose ends**, weekdays at
+08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter, **Agent friction**, Mondays
+at 09:00, and **Fix failing checks**, below. The first two are each chat access, a standing Thread, a token budget (150k, 300k: a run's first call writes the harness's instructions to its cache, which counts) and a timeout (15, 30 minutes), and waits
 for this device when it was away. The file keeps only what the person changed: the install's salt, which defaults it
 has turned on once (`seen`, so one the person turned off stays off), their edits and any of their own. The release's
 definition is approved as shipped; a later release whose definition reads or does more (`shippedWidens`: access,
@@ -178,3 +178,36 @@ corrections (`correctionsIn`): a steer in a turn's first three minutes, or a mes
 wrong; it exits 1 below 5 refusals and 3 corrections. `mako diagnostics corrections` prints the corrections alone. Two
 more starting points, Security advisories and Weekly review, are templates, off until the person turns one on.
 `test-automation-defaults.ts` holds this part.
+
+The third, **Fix failing checks** (`FIX_CHECKS`), has no schedule and no gate command: its trigger, `pull-checks`, is
+the check state itself, and only the person's own automations hear it. `PullChecks` (`workspaces/pull-checks.ts`)
+watches the pull requests this device's Threads opened: a pull request is a Thread's when its head branch is that
+Thread's worktree branch, and not one the Thread took up that existed before it (`adopted`). It reads them from what
+the worktree summaries already hold (`ThreadWorktreeService.pullsHeld`), every two minutes, in memory. A head the
+summaries say passed is handled with no read, and a pending one waits for them; when one of those waits and no window
+drives the summaries' own pass, it asks for a pass at most every five minutes. Only a head the summaries say failed is
+read again, with the pull request watch's reader (`readPull`, through the login's shared and cached reads), to know its
+checks settled with a failure: nothing still running, cancelled and skipped runs aren't failures, and a failure stands
+when a required check never started. A head not settled yet is read again after two minutes, doubling to eight. Mako
+adds no list of its own to poll, and a person whose GitHub reads fail never hears of it.
+
+A settled failure goes to the Thread that opened the pull request, once per head, as Mako's line (`fixChecksMessage`):
+"Checks failed on #123 at <head>: <failed checks>. Read the failed job logs with pull_request_status, reproduce, fix on
+this branch and push. If it isn't the change's fault (flake, infra, secret), rerun once with pull_request_rerun and say
+so. Don't widen the change or loosen a check." A Thread here takes it as a turn wait's note (`noteFromMako`); one that
+runs in the cloud or on another device takes it there through `mako:live-prompt`, as a move carries a wait's note. A
+Thread at work isn't interrupted: it's asked on a later tick. Only when that Thread is gone (deleted, archived, or no
+longer a conversation this host knows) does the automation run (`Automations.pullChecksFailed`): an `event` cause, one
+occurrence per head, in the pull request's checkout (`AutomationRun.checkout`): its worktree as it is when it's still
+there, else a new worktree of its repository on its branch. The run is auto access (at edits a harness asks before
+each command, and a fix runs the check and pushes with nobody there to answer), a new Thread, overlap skip, at most six
+runs a day, 45 minutes and a 400k token budget. A measured run fixing a one-line break in a one-file repository spent
+about 50k tokens, cache writes included; a real repository's instructions, failed job logs and test runs take several
+times that, and the budget leaves room for it. Its place is `here` with the away order `["devices", "cloud",
+"wait"]`: the device that saw the failure is online, so its first step takes it; the order is what the account would
+walk for a device-held occurrence. Messages and runs together are at most two a pull request in a day
+(`ATTEMPTS_A_DAY`); handled heads and attempts are kept in `<dataRoot>/automations/pull-checks.json`. Turned off, it
+reads nothing and tells no Thread. For an hour after a fix went out, while the head hasn't moved, Pull requests says
+"Fixing checks" on the pull request (`BoardPull.fixing`, from `PullChecks.fixing`). Pull requests a cloud Thread opened
+that never had a worktree on this device aren't watched yet. `test-pull-checks.ts` and the Fix failing checks case in
+`test-automation-defaults.ts` hold it.

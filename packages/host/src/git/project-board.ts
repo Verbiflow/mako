@@ -73,6 +73,8 @@ export interface ProjectBoardDeps {
   repositories?(folder: string): Promise<LocalRepository[]>
   /** The Threads linked to an issue (`thread-issues.ts`), from the Thread store; none where there's no store. */
   issueThreads?(repository: string, number: number): IssueThread[]
+  /** The pull requests a Thread or a run is fixing the failed checks of now (`PullChecks`), by `boardKey`. */
+  fixing?(): ReadonlySet<string>
   now?(): number
 }
 
@@ -275,10 +277,17 @@ export class ProjectBoard {
     for (const key of unique.keys()) {
       const held = this.#held.get(key)!
       board.repositories[key] = { name: held.name, url: held.url, ...(held.readAt !== undefined && { readAt: held.readAt }), ...(held.problem && { problem: held.problem }) } satisfies BoardRepository
-      if (kind === "pulls") board.pulls.push(...held.pulls.open?.rows ?? [], ...held.pulls.closed?.rows ?? [])
+      if (kind === "pulls") board.pulls.push(...this.#marked(held.pulls.open?.rows ?? []), ...held.pulls.closed?.rows ?? [])
       else board.issues.push(...[...held.issues.open?.rows ?? [], ...held.issues.closed?.rows ?? []].map((row) => this.#linked(row)))
     }
     return board
+  }
+
+  /** Open rows, each one being fixed marked so (`BoardPull.fixing`): read fresh, never kept on the held rows. */
+  #marked(rows: readonly BoardPull[]): BoardPull[] {
+    const fixing = this.#deps.fixing?.()
+    if (!fixing?.size) return [...rows]
+    return rows.map((row) => (fixing.has(row.key) ? { ...row, fixing: true as const } : row))
   }
 
   /**

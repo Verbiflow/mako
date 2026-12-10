@@ -50,6 +50,7 @@ const NEW_TRIGGER = {
   schedule: () => ({ kind: "schedule", cron: "0 9 * * 1-5", timezone: localZone() }),
   commit: () => ({ kind: "commit" }),
   manual: () => ({ kind: "manual" }),
+  "pull-checks": () => ({ kind: "pull-checks" }),
   github: () => ({ kind: "github", event: "release", repo: "" }),
   slack: () => ({ kind: "slack", event: "message", channels: [] }),
   linear: () => ({ kind: "linear", event: "issue_created" }),
@@ -156,7 +157,7 @@ function TriggerRow({ index, trigger, cloudRegistered, problem, onChange, onRemo
         </button>
       </div>
       {trigger.kind === "schedule" ? <NextRuns cron={trigger.cron} timezone={trigger.timezone} /> : null}
-      {"runWhen" in trigger || (trigger.kind !== "manual" && trigger.kind !== "unsupported") ? (
+      {"runWhen" in trigger || (trigger.kind !== "manual" && trigger.kind !== "unsupported" && trigger.kind !== "pull-checks") ? (
         <RunWhen value={"runWhen" in trigger ? trigger.runWhen : undefined} onChange={(runWhen) => onChange({ ...trigger, runWhen })} />
       ) : null}
       {trigger.kind === "webhook" ? (
@@ -207,6 +208,8 @@ function Sentence({ trigger, onChange }: { trigger: AutomationTrigger; onChange:
       )
     case "manual":
       return <span className="flex h-7 items-center text-ui text-foreground">Only when you press Run now, or an agent asks to</span>
+    case "pull-checks":
+      return <span className="flex h-7 items-center text-ui text-foreground">When checks fail on a pull request one of your Threads opened, and that Thread is gone</span>
     case "github":
       return (
         <>
