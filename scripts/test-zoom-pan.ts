@@ -18,6 +18,7 @@ import {
   type ZoomMeasure,
   type ZoomPointer,
   type ZoomView,
+  type ZoomWheel,
 } from "../src/lib/zoom-pan"
 
 /**
@@ -160,7 +161,9 @@ function fakePage(measure: ZoomMeasure | null = large, reduced = false) {
   }
 }
 
-const wheel = (deltaY: number, clientX: number, clientY: number, ctrlKey: boolean, deltaX = 0) => ({ deltaX, deltaY, deltaMode: 0, ctrlKey, clientX, clientY })
+function wheel(deltaY: number, clientX: number, clientY: number, ctrlKey: boolean, deltaX = 0): ZoomWheel {
+  return { deltaX, deltaY, deltaMode: 0, ctrlKey, clientX, clientY }
+}
 
 // A trackpad pinch (ctrl-wheels) zooms at the cursor, is the picture's and never the page's, and the point under the
 // cursor stays there the whole way.
