@@ -90,7 +90,8 @@ const Run = z.looseObject({
 const RunNow = z.union([z.looseObject({ run: Run }), z.looseObject({ refused: z.string() })])
 const ownAutomations = async () => Reading.parse(await call("mako:automations-read", [])).projects.find((each) => each.project === USER_AUTOMATIONS)?.automations ?? []
 const looseEnds = async () => (await ownAutomations()).find((view) => view.definition.id === "loose-ends")
-const runsOf = async () => z.array(Run).parse(await call("mako:automations-runs", [USER_AUTOMATIONS, "loose-ends", 20]))
+const Runs = z.array(Run)
+const runsOf = async () => Runs.parse(await call("mako:automations-runs", [USER_AUTOMATIONS, "loose-ends", 20]))
 
 async function runNow(): Promise<z.infer<typeof Run>> {
   const view = await looseEnds()
@@ -119,6 +120,10 @@ async function threadInWorktree(text: string, title: string): Promise<string> {
 }
 
 const Worktrees = z.looseObject({ worktrees: z.array(z.looseObject({ path: z.string(), branch: z.string() })) })
+const HeldSummaries = z.array(z.looseObject({ path: z.string(), changes: z.number().optional(), landing: z.looseObject({ kind: z.string() }).optional() }))
+const SummaryFile = z.looseObject({ worktrees: z.record(z.string(), z.looseObject({ summary: z.looseObject({ changes: z.number(), landing: z.looseObject({ kind: z.string() }) }) })) })
+const GateItems = z.looseObject({ items: z.array(z.looseObject({ kind: z.string(), title: z.string().optional() })) })
+const GoalOf = z.looseObject({ goal: z.looseObject({ status: z.string(), tokensUsed: z.number().optional(), tokenBudget: z.number().optional() }).optional() })
 
 try {
   await mkdir(out, { recursive: true })
@@ -161,13 +166,13 @@ try {
   await git("-c", "user.name=Proof", "-c", "user.email=proof@example.com", "merge", "-q", "--no-edit", mergedTree.branch)
   // The summaries the gate reads are the host's cache: read them until both worktrees have theirs.
   await until("worktree summaries", async () => {
-    const held = z.array(z.looseObject({ path: z.string(), changes: z.number().optional(), landing: z.looseObject({ kind: z.string() }).optional() })).parse(await call("mako:worktree-summaries", []))
+    const held = HeldSummaries.parse(await call("mako:worktree-summaries", []))
     const ready = held.filter((each) => worktrees.worktrees.some((tree) => tree.path === each.path))
     return ready.some((each) => (each.changes ?? 0) > 0) && ready.some((each) => each.landing?.kind === "merged") ? ready : undefined
   }, 120_000)
   // The host writes that cache to disk half a minute after a change; the gate reads the file.
   await until("the summaries on disk", async () => {
-    const file = z.looseObject({ worktrees: z.record(z.string(), z.looseObject({ summary: z.looseObject({ changes: z.number(), landing: z.looseObject({ kind: z.string() }) }) })) }).safeParse(JSON.parse(await readFile(join(dataRoot, "worktrees", "summaries.json"), "utf8").catch(() => "{}"))).data
+    const file = SummaryFile.safeParse(JSON.parse(await readFile(join(dataRoot, "worktrees", "summaries.json"), "utf8").catch(() => "{}"))).data
     const held = Object.values(file?.worktrees ?? {}).map((each) => each.summary)
     return held.some((each) => each.changes > 0) && held.some((each) => each.landing.kind === "merged") ? true : undefined
   }, 120_000)
@@ -187,7 +192,7 @@ try {
     return (await runsOf()).find((each) => each.occurrence === started.occurrence && each.status !== "fired")
   }, 1_200_000)
   const reply = (await snapshot(started.thread.conversation)).blocks.filter((block) => block.type === "text").map((block) => block.text ?? "").join("\n")
-  const items = z.looseObject({ items: z.array(z.looseObject({ kind: z.string(), title: z.string().optional() })) }).safeParse(started.gate?.context).data?.items ?? []
+  const items = GateItems.safeParse(started.gate?.context).data?.items ?? []
   await found("the gate found the seeded loose ends", items.some((item) => item.kind === "unsaved-work") && items.some((item) => item.kind === "merged-worktree"), items.map((item) => ({ kind: item.kind, title: item.title ?? null })))
   await found("the run reported them and ended notify", settled.status === "completed" && settled.report?.decision === "notify", { status: settled.status, report: settled.report ?? null, reply: reply.slice(-2_000) })
   await found("its usage was kept", (settled.usage?.tokens ?? 0) > 0, { usage: settled.usage ?? null })
@@ -197,7 +202,7 @@ try {
   // 5. Nothing new: what it reported is in its memory, so the gate (the real command) finds nothing and exits 1.
   const gate = await run(process.execPath, [join(repo, "packages/client/dist/cli.js"), "diagnostics", "loose-ends", "--json"], { env }).then(() => 0, (error: { code?: number }) => error.code ?? -1)
   await found("the next morning's gate finds nothing new, so its run stays silent", gate === 1 && memory.length > 0, { exit: gate })
-  const goal = z.looseObject({ goal: z.looseObject({ status: z.string(), tokensUsed: z.number().optional(), tokenBudget: z.number().optional() }).optional() }).parse(await call("mako:live-snapshot", [runThread])).goal
+  const goal = GoalOf.parse(await call("mako:live-snapshot", [runThread])).goal
   await found("what its goal counted against the budget", true, { goal: goal ? Json.parse(JSON.parse(JSON.stringify(goal))) : null })
 
   if (values.port) {
@@ -213,20 +218,20 @@ try {
   }
 } catch (error) {
   // What the host held when it failed, before its scratch goes.
-  const dump: Record<string, Json> = { error: error instanceof Error ? error.message : String(error) }
+  const dump = new Map<string, Json>([["error", error instanceof Error ? error.message : String(error)]])
   try {
-    dump.runs = Json.parse(JSON.parse(JSON.stringify(await runsOf())))
+    dump.set("runs", Json.parse(JSON.parse(JSON.stringify(await runsOf()))))
     for (const each of await runsOf()) {
       if (!each.thread) continue
       const held = await snapshot(each.thread.conversation)
-      dump[`thread ${each.occurrence}`] = { requests: held.requests.map((request) => ({ id: request.id, status: request.status })), blocks: held.blocks.slice(-12).map((block) => ({ type: block.type, text: (block.text ?? "").slice(0, 600) })) }
+      dump.set(`thread ${each.occurrence}`, { requests: held.requests.map((request) => ({ id: request.id, status: request.status })), blocks: held.blocks.slice(-12).map((block) => ({ type: block.type, text: (block.text ?? "").slice(0, 600) })) })
     }
   } catch (reading) {
-    dump.reading = String(reading)
+    dump.set("reading", String(reading))
   }
   const log = await readFile(join(dataRoot, "logs", "host.log"), "utf8").catch(() => "")
-  dump.log = log.split("\n").filter((line) => /automation|gate|warn|error/i.test(line)).slice(-120).join("\n")
-  await writeFile(join(out, "failure.json"), JSON.stringify(dump, null, 2))
+  dump.set("log", log.split("\n").filter((line) => /automation|gate|warn|error/i.test(line)).slice(-120).join("\n"))
+  await writeFile(join(out, "failure.json"), JSON.stringify(Object.fromEntries(dump), null, 2))
   throw error
 } finally {
   host?.kill("SIGTERM")
