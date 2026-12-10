@@ -101,8 +101,9 @@ export function openThreads({ environment, readOnly, ledger, harnesses, readFile
   const writer = storeWriter(environment)
   const memory = openSessionMemory(userRoot, ledger, readOnly, jobs, writer)
   const threadsPath = threadStorePath(userRoot)
-  // One conversation per Thread waits on the windows that draw it; until then only an isolated host may ask for it.
-  const oneConversation = process.env.MAKO_ONE_CONVERSATION === "1" && environment.isolated
+  // A Thread is one conversation (`docs/one-conversation.md`). `MAKO_ONE_CONVERSATION=0` is the way back's switch:
+  // after `undoThreadSplits`, a host started with it groups Sessions as builds before did.
+  const oneConversation = process.env.MAKO_ONE_CONVERSATION !== "0"
   const { store, problem } = openThreadStore(threadsPath, { readOnly, writer, oneConversation, versionPerTurn: true })
   if (problem) hostWarn("threads", "Thread store problem", { problem })
   const formats = () => storeFormats({

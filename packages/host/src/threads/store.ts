@@ -4469,7 +4469,10 @@ export class ThreadStore {
     // It goes on as the Thread, and its archived source splits off at the next open: the Session first in order keeps
     // the Thread, with its name, purpose and Fins.
     if (this.oneConversation && ancestry.move) {
-      this.sql("UPDATE memberships SET position = (SELECT min(position) - 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
+      // An Apex is never split: its conversation that went on is its newest, last in order, as every reader of an Apex
+      // takes its live one. A plain Thread's goes first, so it keeps the Thread when the archived source splits off.
+      if (isApex(this.db, home)) this.sql("UPDATE memberships SET position = (SELECT max(position) + 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
+      else this.sql("UPDATE memberships SET position = (SELECT min(position) - 1 FROM memberships WHERE thread_id = ?) WHERE session_id = ?").run(home, session)
       // The Fins its parent started go on with it, so they don't leave with the archived source at the next split.
       if (parent) handTree(this.db, home, session, parent)
     }
