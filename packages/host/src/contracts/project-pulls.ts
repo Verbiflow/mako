@@ -92,6 +92,8 @@ export interface BoardPull {
   reviewRequested: boolean
   /** The signed-in person opened it. */
   mine: boolean
+  /** Its head's checks failed, and the Thread that opened it, or a run of Fix failing checks, is fixing them now. */
+  fixing?: true
 }
 
 export type BoardMergeable = "clean" | "conflicts" | "behind" | "blocked"

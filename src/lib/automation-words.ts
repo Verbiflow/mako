@@ -327,6 +327,8 @@ export function triggerSentence(trigger: AutomationTrigger): string {
       return trigger.branch ? `When a commit lands on ${trigger.branch}` : "When a commit lands on any branch"
     case "manual":
       return "When you press Run now"
+    case "pull-checks":
+      return "When checks fail on a pull request one of your Threads opened, and that Thread is gone"
     case "github":
       return `${GITHUB_EVENTS[trigger.event]} ${trigger.repo}${filterWords(trigger.filters)}`
     case "slack": {
@@ -414,6 +416,8 @@ export function shortTrigger(trigger: AutomationTrigger): string {
       return trigger.branch ? `On commit to ${trigger.branch}` : "On commit"
     case "manual":
       return "Run now only"
+    case "pull-checks":
+      return "On failed checks"
     case "github":
       return SHORT_GITHUB[trigger.event]
     case "slack":
