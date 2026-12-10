@@ -1,8 +1,6 @@
 import { toast } from "sonner"
 import type { MoveAccess, MoveCarried, MoveTarget, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
-import type { OutdatedRestore } from "@mako/host/contracts/restore-plan"
 import type { ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
-import { providers } from "@/state/providers"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acpStore, updateAcpConversation } from "@/state/acp-state"
 import { receiveLive } from "@/state/live-door"
@@ -45,23 +43,17 @@ interface CloudMovesState {
   /** A Thread coming back from the cloud, by the conversation it was asked from (`thread-return-step`). */
   returning: Record<string, { move: string; step: ThreadReturnStep }>
   /**
-   * A way back that stayed because a harness here is older than the one that wrote its sessions in the cloud, by the
-   * conversation it was asked from: shown above the composer until the update brings it back, or the person dismisses it.
-   */
-  outdated: Record<string, { outdated: OutdatedRestore }>
-  /**
    * A way back refused before the cloud was asked, because the Thread's project isn't on this Mac, by the conversation
    * it was asked from: shown above the composer, with the host's words, until the person chooses where the project is
    * now or keeps the Thread in the cloud.
    */
   missing: Record<string, { missing: ReturnProjectMissing; reason: string }>
   /**
-   * What each Thread's harnesses here and in the cloud mean for moving it either way, by the conversation it was
-   * weighed for (`mako:thread-harness-check`): read as its Local or Cloud chip opens, and again after an update.
+   * What keeps each Thread here before it moves to the cloud, by the conversation it was weighed for
+   * (`mako:thread-harness-check`): its tree of agents, or a harness the cloud doesn't run, never a version. Read as its
+   * Local chip opens.
    */
   harnesses: Record<string, ThreadHarnessCheck>
-  /** Harnesses Mako updates before a move or a way back, by the conversation it was asked from (`updateThen`). */
-  updating: Record<string, HarnessUpdating>
   /**
    * A Thread in the cloud whose worktree here stopped following it, because the person changed it here
    * (`thread-follow-stopped`), by each of its conversations: said above the composer, with the way to bring it back.
@@ -69,13 +61,7 @@ interface CloudMovesState {
   followStopped: Record<string, { folders: string[]; at: number }>
 }
 
-/**
- * One choice that updates the harnesses Mako can update, one after another, then moves the Thread or brings it back:
- * `at`, the harness updating now; `failed`, the one that didn't, and why. The Thread stays where it is meanwhile.
- */
-export type HarnessUpdating = { after: "move" | "back"; handOff?: boolean; harnesses: string[]; at: number; failed?: { harness: string; reason: string } }
-
-export const cloudMovesStore = createStore<CloudMovesState>({ moves: {}, moving: {}, awayHeld: {}, checkoutStayed: {}, failedMoves: {}, returning: {}, outdated: {}, missing: {}, harnesses: {}, updating: {}, followStopped: {} })
+export const cloudMovesStore = createStore<CloudMovesState>({ moves: {}, moving: {}, awayHeld: {}, checkoutStayed: {}, failedMoves: {}, returning: {}, missing: {}, harnesses: {}, followStopped: {} })
 export const useCloudMoves = createHook(cloudMovesStore)
 
 /** Where a moved conversation's folder is, as the cloud router names a cloud Thread's (`CLOUD_FOLDER_WHERE`). */
@@ -550,11 +536,6 @@ export function threadReturnStepped(conversationId: string, move: string, step: 
       // Said above the composer, where choosing the project's folder is, not in a toast that goes.
       const entry = { missing: step.missing, reason: step.reason }
       cloudMovesStore.set((state) => ({ ...state, missing: { ...state.missing, [conversationId]: entry } }))
-    } else if (step.outdated) {
-      // Said above the composer, where its Update is, not in a toast that goes; weighed again for every harness it needs.
-      const outdated = step.outdated
-      cloudMovesStore.set((state) => ({ ...state, outdated: { ...state.outdated, [conversationId]: { outdated } } }))
-      void checkHarnesses(conversationId)
     } else toast.message("It stayed in the cloud", { id: `return:${move}`, description: step.reason })
     return
   }
@@ -606,10 +587,8 @@ function without<Value>(record: Record<string, Value>, key: string): Record<stri
 }
 
 /**
- * Weighs the Thread of `conversationId`'s harnesses against the cloud's again (`mako:thread-harness-check`), and keeps
- * what the host said for the window. Nothing is kept for a Thread that couldn't move at all: its chip says why. The
- * host takes its harnesses' installed readings again first, so one the person just updated, in Mako or elsewhere (another
- * app's install, a command), is weighed as it is now: this is also "Check again", and what the window does as they come back to it.
+ * Reads again what keeps the Thread of `conversationId` here before it moves to the cloud (`mako:thread-harness-check`),
+ * and keeps what the host said for the window. Nothing is kept for a Thread that couldn't move at all: its chip says why.
  */
 export async function checkHarnesses(conversationId: string): Promise<ThreadHarnessCheck | undefined> {
   if (!hasBridge()) return undefined
@@ -618,68 +597,3 @@ export async function checkHarnesses(conversationId: string): Promise<ThreadHarn
   return check
 }
 
-/**
- * One choice for the person: updates every harness here older than the cloud's that Mako can update, one after
- * another, then moves the Thread (`after: "move"`) or brings it back (`"back"`). An update that fails, or that leaves a
- * harness still older than the cloud's, stops there and says why; the Thread stays where it is, and nothing moves.
- * A way back the cloud refused updates the harness the refusal named too.
- */
-export async function updateThen(conversationId: string, after: "move" | "back", handOff = false): Promise<void> {
-  const running = cloudMovesStore.get().updating[conversationId]
-  if (running && !running.failed) return
-  const check = await checkHarnesses(conversationId)
-  const runtimes = new Map<string, string>()
-  if (check?.kind === "known") for (const behind of check.behind) if (behind.offer.kind === "update") runtimes.set(behind.harness, behind.offer.runtimeId)
-  // The version a refused way back named is the one its records need, whatever the cloud says it runs now.
-  const refused = after === "back" ? cloudMovesStore.get().outdated[conversationId]?.outdated : undefined
-  if (refused?.offer.kind === "update" && !runtimes.has(refused.harness)) runtimes.set(refused.harness, refused.offer.runtimeId)
-  const harnesses = [...runtimes.keys()]
-  const set = (next: HarnessUpdating | undefined) => cloudMovesStore.set((state) => ({ ...state, updating: next ? { ...state.updating, [conversationId]: next } : without(state.updating, conversationId) }))
-  const base = { after, harnesses, ...handOff && { handOff } }
-  for (const [at, harness] of harnesses.entries()) {
-    set({ ...base, at })
-    try {
-      const info = await providers.runRuntimeUpdate(runtimes.get(harness) ?? harness)
-      const outcome = info.result?.outcome
-      if (outcome !== "updated" && outcome !== "installed" && outcome !== "unchanged") {
-        set({ ...base, at, failed: { harness, reason: info.result?.message ?? "The update didn't finish." } })
-        return
-      }
-    } catch (error) {
-      set({ ...base, at, failed: { harness, reason: error instanceof Error ? error.message : String(error) } })
-      return
-    }
-  }
-  // Weighed again: an update that didn't reach the cloud's version says so, rather than moving a Thread that couldn't come back.
-  const updated = harnesses.length ? await checkHarnesses(conversationId) : check
-  const short = updated?.kind === "known" ? updated.behind.find((behind) => runtimes.has(behind.harness)) : undefined
-  if (short) {
-    set({ ...base, at: harnesses.indexOf(short.harness), failed: { harness: short.harness, reason: `It's ${short.here} after the update, still older than the cloud's ${short.cloud}.` } })
-    return
-  }
-  set(undefined)
-  if (after === "move") {
-    await moveToCloud(conversationId, handOff)
-    return
-  }
-  dismissOutdatedReturn(conversationId)
-  await bringBack(conversationId)
-}
-
-/** The person put a failed update away: the Thread stays where it is. */
-export function dismissHarnessUpdate(conversationId: string): void {
-  cloudMovesStore.set((state) => ({ ...state, updating: without(state.updating, conversationId) }))
-}
-
-/**
- * Updates the harness a way back was too old for, then brings the Thread back: one choice for the person (`updateThen`).
- * An update that fails says why and leaves the Thread in the cloud, where it goes on.
- */
-export async function updateAndBringBack(conversationId: string): Promise<void> {
-  await updateThen(conversationId, "back")
-}
-
-/** The person put the notice away; the Thread stays in the cloud, and its Cloud chip still brings it back. */
-export function dismissOutdatedReturn(conversationId: string): void {
-  cloudMovesStore.set((state) => ({ ...state, outdated: without(state.outdated, conversationId) }))
-}

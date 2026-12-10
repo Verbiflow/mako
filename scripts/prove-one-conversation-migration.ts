@@ -36,6 +36,17 @@ interface Counts {
   apexes: number
   multiSessionApexes: number
   edgesUnderMultiSession: number
+  /** Fin Threads holding more than one Session: a fork or `+` made on a Fin by a build that grouped them. */
+  multiSessionFins: number
+  /** Edges a Thread beside a Fin took (`placeBesideFin`). */
+  besideEdges: number
+  /** Threads a split, fork or `+` made beside a Fin that sit at the top of the list: no edge of their own. */
+  besideUnplaced: number
+  /** Fin edges naming a Thread merged away, or no Thread at all. */
+  edgesToGone: number
+  /** Mako's check-ins armed, and those on a conversation that doesn't lead Fins (not its Thread's newest, or no Fins). */
+  checkIns: number
+  staleCheckIns: number
 }
 
 const CountRowSchema = z.object({ n: z.number() })
@@ -47,6 +58,8 @@ const StampSchema = z.object({ threads: z.number(), made: z.number(), edges: z.n
 function count(db: DatabaseSync, query: string, ...values: string[]): number {
   return CountRowSchema.parse(db.prepare(query).get(...values)).n
 }
+
+const has = (db: DatabaseSync, table: string) => count(db, "SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", table) > 0
 
 function counts(file: string): Counts {
   const db = new DatabaseSync(file, { readOnly: true })
@@ -61,6 +74,20 @@ function counts(file: string): Counts {
       apexes: count(db, "SELECT count(*) AS n FROM apexes"),
       multiSessionApexes: count(db, `SELECT count(*) AS n FROM apexes WHERE thread_id IN (${multi})`),
       edgesUnderMultiSession: count(db, `SELECT count(*) AS n FROM thread_parents WHERE parent_thread IN (${multi})`),
+      multiSessionFins: count(db, `SELECT count(*) AS n FROM thread_parents WHERE child_thread IN (${multi})`),
+      besideEdges: count(db, "SELECT count(*) AS n FROM thread_parents WHERE op LIKE 'beside:%'"),
+      besideUnplaced: has(db, "thread_splits") ? count(db, `SELECT count(*) AS n FROM thread_splits s WHERE NOT EXISTS (SELECT 1 FROM thread_parents e WHERE e.child_thread = s.thread_id)
+        AND EXISTS (SELECT 1 FROM thread_parents f WHERE (f.child_thread = s.from_thread OR f.child_thread IN (SELECT thread_id FROM thread_splits WHERE from_thread = s.from_thread))
+          AND json_extract(f.record, '$.remote') IS NULL AND json_extract(f.record, '$.placed') IS NULL)`) : 0,
+      edgesToGone: count(db, `SELECT count(*) AS n FROM thread_parents e WHERE NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = e.child_thread AND t.merged_into IS NULL)
+        OR NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = e.parent_thread AND t.merged_into IS NULL)`),
+      checkIns: count(db, "SELECT count(*) AS n FROM turn_waits WHERE state = 'armed' AND json_extract(record, '$.armedBy') = 'mako'"),
+      staleCheckIns: count(db, `SELECT count(*) AS n FROM turn_waits w JOIN journals j ON j.conversation_id = w.conversation JOIN memberships m ON m.session_id = j.session_id
+        WHERE w.state = 'armed' AND json_extract(w.record, '$.armedBy') = 'mako' AND (
+          (NOT EXISTS (SELECT 1 FROM thread_parents p WHERE p.parent_thread = m.thread_id)
+            AND NOT EXISTS (SELECT 1 FROM thread_parents p WHERE p.child_thread = m.thread_id AND json_extract(p.record, '$.role') = 'lead'))
+          OR m.session_id <> (SELECT m2.session_id FROM memberships m2 JOIN sessions s2 ON s2.id = m2.session_id WHERE m2.thread_id = m.thread_id
+            ORDER BY s2.created_at DESC, m2.position DESC, m2.session_id DESC LIMIT 1))`),
     }
   } finally {
     db.close()
@@ -133,7 +160,10 @@ second.store.close()
 assert.equal(digest(path), afterDigest, "a second open changes nothing")
 
 assert.equal(after.sessions, before.sessions, "no Session was added or lost")
-assert.equal(after.edges, before.edges, "no Fin edge was added or lost")
+assert.equal(after.edges, before.edges + after.besideEdges - before.besideEdges, "no Fin edge was lost, and the only ones added are Threads beside a Fin")
+assert.equal(after.besideUnplaced, 0, "no Thread beside a Fin is left at the top of the list")
+assert.equal(after.edgesToGone, 0, "no Fin edge names a Thread that's gone")
+assert.equal(after.staleCheckIns, 0, "no check-in is left on a conversation that doesn't lead Fins")
 
 const stamped = stampRow ? StampSchema.parse(JSON.parse(StampRowSchema.parse(stampRow).value)) : undefined
 const lines = [
@@ -150,6 +180,11 @@ const lines = [
   `| Sessions in those Threads | ${before.sessionsInMultiSession} | ${after.sessionsInMultiSession} |`,
   `| Fin edges under those Threads | ${before.edgesUnderMultiSession} | ${after.edgesUnderMultiSession} |`,
   `| Apexes (with several conversations) | ${before.apexes} (${before.multiSessionApexes}) | ${after.apexes} (${after.multiSessionApexes}) |`,
+  `| Fin Threads with more than one Session | ${before.multiSessionFins} | ${after.multiSessionFins} |`,
+  `| Edges of Threads beside a Fin | ${before.besideEdges} | ${after.besideEdges} |`,
+  `| Threads beside a Fin at the top of the list | ${before.besideUnplaced} | ${after.besideUnplaced} |`,
+  `| Fin edges naming a Thread that's gone | ${before.edgesToGone} | ${after.edgesToGone} |`,
+  `| Mako's check-ins armed (on a conversation that doesn't lead Fins) | ${before.checkIns} (${before.staleCheckIns}) | ${after.checkIns} (${after.staleCheckIns}) |`,
   "",
   `Stamp: Threads split ${stamped?.threads ?? 0}, Threads made ${stamped?.made ?? 0}, Fin edges moved ${stamped?.edges ?? 0}.`,
   `Fins whose starting Session couldn't be read (they stay with the Thread that kept its id): ${stamped?.unplaced?.length ? stamped.unplaced.join(", ") : "none"}.`,

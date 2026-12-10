@@ -134,9 +134,10 @@ async function checkWindow() {
   // Grouped by what each needs: Needs you (a proposal, a pause, a failure, a refused registration), Up next by its next
   // run, then what's off or paused; one line each, the project a cell of its own.
   const groups = await evaluate(`[...document.querySelectorAll('[data-automations-group]')].map((node) => ({ group: node.dataset.automationsGroup, rows: [...node.querySelectorAll('[data-automation-row]')].map((row) => row.dataset.automationRow.split('#')[1]) }))`)
-  assert.deepEqual(groups.map((group) => group.group), ["needs", "next", "paused", "templates"], `the groups: ${jsString(groups)}`)
-  assert.equal(groups.reduce((sum, group) => sum + group.rows.length, 0), 12, `every automation once: ${jsString(groups)}`)
-  assert.ok(["nightly-ci-triage", "weekly-deps", "slack-questions"].every((id) => groups[0].rows.includes(id)), `what needs you: ${jsString(groups[0])}`)
+  assert.deepEqual(groups.map((group) => group.group), ["yours", "needs", "next", "paused", "templates"], `the groups: ${jsString(groups)}`)
+  assert.equal(groups.reduce((sum, group) => sum + group.rows.length, 0), 14, `every automation once: ${jsString(groups)}`)
+  assert.deepEqual(groups[0].rows, ["loose-ends", "agent-friction"], "the person's own first, above every project's")
+  assert.ok(["nightly-ci-triage", "weekly-deps", "slack-questions"].every((id) => groups[1].rows.includes(id)), `what needs you: ${jsString(groups[1])}`)
   const heights = await evaluate(`[...document.querySelectorAll('[data-automations-group="next"] [data-automation-row]')].map((row) => Math.round(row.getBoundingClientRect().height))`)
   assert.ok(heights.length > 0 && heights.every((height) => height === 40), `Up next rows are one 40px line: ${heights}`)
   const soonest = await evaluate(`[...document.querySelectorAll('[data-automations-group="next"] [data-automation-row]')].map((row) => row.querySelector('[data-automation-next]').title)`)
@@ -176,6 +177,36 @@ async function checkWindow() {
   await until(`document.querySelector('[data-automations="list"]') !== null`, "back to the list")
   console.log("PASS: a refused cloud registration on its row; run-of names an older run's automation")
 
+  // 1c. Yours: the defaults Mako ships, each with its switch on the row; their runs quiet, missed or with what they found.
+  const switchOf = (id) => `[data-automation-key$="#${id}"] [data-automation-row-switch] [role="switch"]`
+  assert.equal(await evaluate(`document.querySelector('${switchOf("loose-ends")}')?.getAttribute('aria-checked')`), "true", "on for a fresh profile")
+  assert.equal(await evaluate(`document.querySelector('[data-automation-key$="#nightly-ci-triage"] [data-automation-row-switch]')`), null, "a project's automation keeps its switch on its page")
+  await click(switchOf("agent-friction"))
+  await until(`document.querySelector('${switchOf("agent-friction")}')?.getAttribute('aria-checked') === 'false'`, "the row's switch turns it off")
+  assert.equal(await evaluate(`document.querySelector('[data-automations="list"]') !== null`), true, "the switch doesn't open the page")
+  await capture("yours-list.png")
+  await click(switchOf("agent-friction"))
+  await until(`document.querySelector('${switchOf("agent-friction")}')?.getAttribute('aria-checked') === 'true'`, "and on again")
+  await click(ROW("loose-ends"))
+  await until(`document.querySelector('[data-automation-page="loose-ends"]') !== null`, "its page")
+  assert.match(await text("[data-automation-week-line]"), /~40k tokens a run · 2 runs this week/)
+  const strip = (await evaluate(`document.querySelector('[data-automation-week]').dataset.automationWeek`)).split(",")
+  assert.equal(strip.length, 7, "a mark a day")
+  assert.ok(["done", "quiet", "missed"].every((kind) => strip.includes(kind)), `done, quiet and missed days: ${strip}`)
+  assert.equal(await evaluate(`document.querySelector('[data-automation-page-delete]')`), null, "a shipped default is turned off, not deleted")
+  assert.ok(await text("[data-automation-page-yours]"), "says it's Mako's and what it reads")
+  const labels = await evaluate(`[...document.querySelectorAll('[data-run]')].map((row) => row.querySelector('.font-medium')?.innerText)`)
+  assert.deepEqual(labels.slice(0, 4), ["Done", "Quiet", "Nothing to do", "Missed"], `run labels: ${jsString(labels)}`)
+  assert.match(await evaluate(`document.querySelector('[data-run-status="missed"] [data-run-line]').className`), /text-caution/, "missed is amber with why")
+  assert.equal(await evaluate(`document.querySelectorAll('[data-run-item]').length`), 3, "what it found, one line each")
+  assert.equal(await evaluate(`document.querySelectorAll('[data-run-item="merged-worktree"] [data-run-item-action="remove-worktree"]').length`), 1, "a merged worktree offers Remove worktree")
+  assert.equal(await evaluate(`document.querySelectorAll('[data-run-item] [data-run-item-action="continue"]').length`), 3, "each opens its Thread")
+  assert.match(await text("[data-run-usage]"), /~38k tokens/)
+  await capture("yours-runs.png")
+  await press("Escape")
+  await until(`document.querySelector('[data-automations="list"]') !== null`, "back to the list")
+  console.log("PASS: Yours above the projects with switches; quiet, missed and found runs, usage and the week strip")
+
   // 2. Filters and search, by mouse and by key.
   for (const [filter, key] of [["needs", "3"], ["paused", "4"], ["scheduled", "2"]]) {
     await click("[data-automation-row]")
@@ -187,7 +218,7 @@ async function checkWindow() {
     await until(`document.querySelector('[data-list-view="${filter}"][aria-selected="true"]') !== null`, `${filter} by its key`)
     await capture(`list-${filter}.png`)
   }
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-automation-row]')].map((node) => node.dataset.automationRow.split('#')[1]).sort()`), ["broken-links", "flaky-tests", "nightly-ci-triage", "token-rotation", "weekly-deps"], "Scheduled: those with a schedule")
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-automation-row]')].map((node) => node.dataset.automationRow.split('#')[1]).sort()`), ["agent-friction", "broken-links", "flaky-tests", "loose-ends", "nightly-ci-triage", "token-rotation", "weekly-deps"], "Scheduled: those with a schedule")
   await click('[data-list-view="paused"]')
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-automation-row]')].map((node) => node.dataset.automationRow.split('#')[1]).sort()`), ["broken-links", "weekly-deps"], "Paused: by failures and by a changed file")
   await click('[data-list-view="all"]')
@@ -197,7 +228,7 @@ async function checkWindow() {
   await until(`document.querySelectorAll('[data-automation-row]').length === 1`, "search narrows")
   await capture("list-search.png")
   await press("Escape")
-  await until(`document.querySelectorAll('[data-automation-row]').length === 12`, "Escape clears the search")
+  await until(`document.querySelectorAll('[data-automation-row]').length === 14`, "Escape clears the search")
   console.log("PASS: filters by click and key, search, Escape clears then goes back")
 
   // 2b. The list's keys: j and k walk the rows across the groups, x checks rows to turn off together.

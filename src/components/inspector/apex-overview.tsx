@@ -1,9 +1,9 @@
 import { ExitScene } from "@/components/ui/exit"
 import { useExit } from "@/components/ui/exit-motion"
 import { Fragment, memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react"
-import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING } from "@mako/host/contracts/apexes"
+import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING, withoutNew } from "@mako/host/contracts/apexes"
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
-import { openPromoteApex, useApex, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
+import { openPromoteApex, useApex, useApexNews, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon, ListTreeIcon } from "lucide-react"
 import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
 import { childGroup, childStateOf, childWord, finLine, openAsk, rollup, rollupLabel, rollupLine, sameRollup } from "@mako/host/contracts/children"
@@ -89,6 +89,7 @@ export function ApexOverview({
   // Whoever keeps a plan: an Apex, or this Thread once it leads Fins.
   const keeper = notesKeeper(deliberate, thread, counts.total, apexTitle)
   const planNeedsCount = usePlanNeedsCount(keeper)
+  const news = useApexNews(deliberate)
   const stopAll = () => {
     if (!conversation) return
     for (const agent of overviewChildren(railAcpStore.get(), thread, conversation)) if (agent.stoppable) void acp.stopAgent(conversation, agent.nativeId)
@@ -121,9 +122,10 @@ export function ApexOverview({
             open={open}
             onOpen={onOpen}
             {...(deliberate && section === "working" && { label: DIGEST_HEADINGS.progress })}
+            {...((section === "done" || section === "failed") && news.fresh.size > 0 && { omit: news.fresh })}
           />
           {keeper && section === "needs" ? <ListSection apex={keeper} count={planNeedsCount} /> : null}
-          {deliberate && section === "needs" ? <NewSection apex={deliberate} onOpen={onOpen} /> : null}
+          {deliberate && section === "needs" ? <NewSection apex={deliberate} digest={news.digest} onOpen={onOpen} /> : null}
         </Fragment>
       ))}
       <PullsSection thread={thread} conversation={conversation} apexTitle={apexTitle} />
@@ -223,6 +225,7 @@ const FinSection = memo(function FinSection({
   open,
   onOpen,
   label,
+  omit,
 }: {
   section: OverviewSection
   thread: string | undefined
@@ -233,8 +236,11 @@ const FinSection = memo(function FinSection({
   onOpen?: (agent: NativeAgent) => void
   /** A deliberate Apex's own word for the section ("In progress"). */
   label?: string
+  /** Fins New draws for now (`useApexNews`): left out here until they've been read. */
+  omit?: ReadonlySet<string>
 }) {
-  const fins = useOverviewSection(thread, section, conversation)
+  const all = useOverviewSection(thread, section, conversation)
+  const fins = useMemo(() => (omit ? withoutNew(all, omit) : all), [all, omit])
   const key = foldKey(thread ?? conversation, section)
   const folded = useOverviewFolds((state) => Boolean(state.folded[key]))
   const opened = useOverviewFolds((state) => Boolean(state.opened[key]))

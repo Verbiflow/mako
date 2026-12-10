@@ -169,6 +169,25 @@ export interface AutomationActInput {
   clientKey: string
 }
 
+/**
+ * `automation_run`: a run's own record, from its own Thread, which names the run. Its words are plain strings, checked
+ * by the host (`AutomationRunReportSchema`), so the tool's listing stays small on every Thread that carries it.
+ */
+export interface AutomationRunInput {
+  /** result or memory. */
+  action: string
+  /** result: whether the person hears of it, notify or silent; `silent` when nothing needs them. */
+  decision?: string
+  /** result: what the run came to: findings, no-findings, changed or needs-you. */
+  outcome?: string
+  /** result: what it is now, state and object, four to eight words. */
+  title?: string
+  /** result: the next step, six to fourteen words. */
+  summary?: string
+  /** memory: what the next run should know, replacing what was kept (8 KB at most); absent reads it. */
+  text?: string
+}
+
 export type AutomationActResult =
   /** `definitionGuide`: what a definition holds, for a create (`AUTOMATION_DEFINITION_GUIDE`). */
   | { outcome: "listed"; automations: JsonValue; definitionGuide: string }
@@ -180,6 +199,10 @@ export type AutomationActResult =
   /** disable and run_now: done now. `run` names the run run_now recorded, and its Thread once it has one. */
   | { outcome: "done"; action: string; id: string; run?: JsonValue }
   | { outcome: "asked"; ask: string; next: string }
+  /** result: kept on the run; it settles when this turn ends. */
+  | { outcome: "reported"; decision: "notify" | "silent"; next: string }
+  /** memory: what's kept now, and when it was written. */
+  | { outcome: "memory"; text: string; at?: string; gate?: string }
   | { refused: "unavailable" | "no-thread" | "no-automation" | "no-project" | "invalid" | "failed"; why: string }
 
 /**
@@ -219,7 +242,7 @@ export type TurnWaitResult =
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
-  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:appearance-get" | "mako:appearance-set" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act" | "mako:hook-act" | "mako:mcp-act"
+  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:appearance-get" | "mako:appearance-set" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:automations-run" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act" | "mako:hook-act" | "mako:mcp-act"
   replay: HostCallReplay
   /** Inputs the MCP door leaves out: an agent moves its own Thread. */
   filled: readonly "conversation"[]
@@ -228,6 +251,8 @@ export interface ThreadToolDefinition {
    * person's own look is changed where they ask for it, and a Fin's listing is the fullest one a tool budget holds.
    */
   notForFins?: true
+  /** Listed only to a Thread an automation's run works in: no other Thread has a run to end, so none carries it. */
+  onlyInRuns?: true
   mcp: {
     name: string
     description: string
@@ -373,9 +398,8 @@ export const AUTOMATION_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "automation",
-    description: "The person's automations, prompts Mako runs as Threads on a trigger or Run now; call it when the person asks, or as an Apex for a routine of your area you keep repeating. list (with a definition guide), get, runs and proposal read. disable and run_now act on full access, else once allowed. create, update, delete and enable propose: the person decides, you hear later, so go on. to says where runs go: an Apex's create goes to itself unless it names another; route suits events that vary, never a schedule.",
+    description: "The person's automations: prompts Mako runs as Threads on a trigger or Run now. Use when the person asks, or as an Apex for a routine you keep repeating. list (with a definition guide), get, runs, proposal read; disable and run_now act on full access, else once allowed; create, update, delete, enable propose for the person to decide. to: where runs go (an Apex's own unless named); route suits varying events, not schedules.",
     fields: {
-      action: "list, get, runs, proposal, create, update, delete, enable, disable or run_now.",
       id: "The automation, as list names it.",
       proposal: "proposal: its id, to read how it stands.",
       limit: "runs: how many, newest first (10).",
@@ -386,6 +410,31 @@ export const AUTOMATION_TOOL: ThreadToolDefinition = {
     },
     objects: ["definition"],
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+}
+
+/**
+ * A run's own record: its result and the memory the next run reads. It writes nothing but Mako's record of the calling
+ * run, so it is read-only to every harness: a run at plan access, which asks before any other write, ends itself
+ * without a card nobody is there to answer.
+ */
+export const AUTOMATION_RUN_TOOL: ThreadToolDefinition = {
+  channel: "mako:automations-run",
+  replay: "never",
+  filled: [],
+  onlyInRuns: true,
+  mcp: {
+    name: "automation_run",
+    description: "In an automation's run: result ends it; memory keeps notes for the next run. Only Mako's record changes.",
+    fields: {
+      action: "result or memory.",
+      decision: "notify, or silent if nothing needs the person.",
+      outcome: "findings, no-findings, changed or needs-you.",
+      title: "4-8 words.",
+      summary: "The next step, 6-14 words.",
+      text: "memory: replaces it (8 KB); absent reads it and the gate's output.",
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 }
 
@@ -537,7 +586,7 @@ export const MCP_TOOL: ThreadToolDefinition = {
 }
 
 /** Every tool on a `mako` server that acts for the person through one host call. */
-export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, APPEARANCE_GET_TOOL, APPEARANCE_SET_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL, HOOK_TOOL, MCP_TOOL]
+export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, APPEARANCE_GET_TOOL, APPEARANCE_SET_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, AUTOMATION_RUN_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL, HOOK_TOOL, MCP_TOOL]
 
 /** What a wait's answer tells an agent to do next. */
 export const AFTER_WAIT = {

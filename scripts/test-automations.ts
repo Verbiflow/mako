@@ -387,14 +387,20 @@ await test("catch-up: one run for slots missed asleep or closed, within the grac
   dailyClock.now = utc("2026-11-20T16:00:00Z")
   const d2 = makeWorld(join(scratch, "catchup-daily"), [daily], dailyClock)
   await d2.automations.tick(dailyClock.now)
-  assert.equal(runsOf(d2, daily, "daily").length, 0, "03:00 was 13 hours ago, past the 12-hour grace")
+  // 03:00 was 13 hours ago, past the 12-hour grace: never run, recorded once as missed, never as a failure.
+  const missed = runsOf(d2, daily, "daily")
+  assert.deepEqual(missed.map((run) => [run.occurrence, run.status, run.thread]), [["2026-11-20T03:00Z", "missed", undefined]])
+  assert.match(missed[0]?.why ?? "", /^Missed: /)
+  assert.equal((await d2.automations.reading(daily)).automations[0]?.local.failures, 0, "a missed run is no failure")
+  await d2.automations.tick(dailyClock.now + MINUTE)
+  assert.equal(runsOf(d2, daily, "daily").length, 1, "said once")
   assert.equal(iso((await d2.automations.reading(daily)).automations[0]?.local.nextRunAt), "2026-11-21T03:00:00.000Z", "it goes on from now")
   // Off while slots passed: turning it on again runs nothing for them.
   await d2.automations.setEnabled(daily, "daily", false)
   dailyClock.now = utc("2026-11-22T05:00:00Z")
   await turnOn(d2, daily, "daily")
   await d2.automations.tick(dailyClock.now)
-  assert.equal(runsOf(d2, daily, "daily").length, 0, "no catch-up behind the moment it was turned on")
+  assert.equal(runsOf(d2, daily, "daily").length, 1, "no catch-up behind the moment it was turned on")
 })
 
 await test("auto-pause after three failures in a row, with the reason; turning it on again clears it", async () => {
