@@ -4996,8 +4996,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       child: ThreadIdSchema.parse(wait.child),
       report: wait.report,
       pull: wait.pullKey,
-      // Informational wakes keep the existing storage tag for older hosts; their notes and cursors say what happened.
-      outcome: outcome.kind === "no-checks" || outcome.kind === "incomplete" || outcome.kind === "unreadable" ? "settled" : outcome.kind,
+      // Informational wakes keep the existing storage tag for older hosts; their notes and cursors say what happened. A
+      // merge queue's removal is kept as a failure: the land failed, and the note says why.
+      outcome: outcome.kind === "no-checks" || outcome.kind === "incomplete" || outcome.kind === "unreadable" ? "settled" : outcome.kind === "dequeued" ? "failed" : outcome.kind,
       request: namedUuid(`${key}:${outcome.kind}`),
       text: note,
       at: this.now(),
