@@ -185,7 +185,7 @@ import type { PendingAsk } from "../contracts/live-questions.js"
 import { RESTART_RETIRED_MOVE, type ContextTransfer } from "../contracts/conversation-control.js"
 import type { LiveRequest, LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
 import type { LivePermissionResponse, LiveSessionMode, PromptAttachment } from "../contracts/providers-acp.js"
-import { SessionIdSchema, ThreadIdSchema, type Actor, type ThreadId } from "../contracts/thread-identity.js"
+import { isMakoNote, SessionIdSchema, ThreadIdSchema, type Actor, type ThreadId } from "../contracts/thread-identity.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
 import { answersAnotherThread } from "./thread-replies.js"
@@ -409,6 +409,15 @@ interface OtherApexRef {
 function madePaused(request: LiveRequest): boolean {
   const hold = holdOf(request)
   return hold?.kind === "paused" && hold.by === "mako"
+}
+
+/**
+ * A message Mako itself sent (a service's: a wait that fired, an ask to report, a pull request's outcome, a moved base,
+ * a goal's next step), which nobody but Mako would send on. Paused by an exit and left so, it held every message behind
+ * it, the person's too, for good: a turn-wait note the host quit while handing over (2026-12-10).
+ */
+function makoSent(request: Pick<LiveRequest, "actor">): boolean {
+  return request.actor?.kind === "service"
 }
 
 /** Entries `agents_read` shows of a transcript, and the characters it returns at most. */
@@ -1600,12 +1609,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.resumeMade(edge, conversation)
   }
 
-  /** A Fin's messages an exit or a crash paused go on: they're its Apex's. */
+  /** A Fin's messages an exit or a crash paused go on: they're its Apex's, or Mako's own notes (`makoSent`). */
   private resumeMade(edge: ThreadParent, conversation: string): void {
     const snapshot = this.deps.live.snapshot(conversation)
     if (!snapshot) return
     const binding = snapshot.control?.bindings.find((candidate) => candidate.id === snapshot.control?.activeBindingId)
-    const paused = snapshot.requests.filter((request) => madePaused(request) && (request.actor?.kind === "agent" || request.continues?.auto || isPullNote(request)))
+    const paused = snapshot.requests.filter((request) => madePaused(request) && (request.actor?.kind === "agent" || request.continues?.auto || makoSent(request)))
     const waiting = (id: string) => this.deps.live.snapshot(conversation)?.requests.find((request) => request.id === id && madePaused(request))
     const resume = (requests: readonly LiveRequest[]) => {
       for (const { id } of requests) {
@@ -1620,7 +1629,8 @@ export class Agents implements AgentOperations, ConversationChildren {
         }
       }
     }
-    const first = paused.find((request) => !isPullNote(request))
+    // Mako's notes aren't a brief: a harness that never started starts on the first message that is.
+    const first = paused.find((request) => !isMakoNote(request.actor))
     if (binding?.nativeId || !first) return resume(paused)
     // Its harness never started: the exit cut its launch. It starts now, the brief its first message, and the rest wait behind it.
     const input = { id: namedUuid(`relaunch:${first.id}`), provider: snapshot.session.harness, text: first.text, attachments: first.attachments, ...(first.tuning && { tuning: first.tuning }), ...(binding?.modeId && { modeId: binding.modeId }) }
@@ -1637,10 +1647,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     }, (error) => hostWarn("agents", "a Fin's paused message waits for Resume", { op: edge.op, request: first.id, error: errorMessage({ error }) }))
   }
 
-  /** An exit or a crash pauses the digests waiting for an Apex with the person's messages; they're Mako's, so they go on. */
+  /** An exit or a crash pauses the digests and Mako's notes (`isMakoNote`) waiting for an Apex with the person's messages; they're Mako's, so they go on. */
   private resumeWakes(conversation: string): void {
     for (const request of this.deps.live.snapshot(conversation)?.requests ?? []) {
-      if (!madePaused(request) || ((request.actor?.kind !== "agent" || !request.text.startsWith(FROM_AGENTS)) && !request.continues?.auto)) continue
+      if (!madePaused(request) || ((request.actor?.kind !== "agent" || !request.text.startsWith(FROM_AGENTS)) && !request.continues?.auto && !isMakoNote(request.actor))) continue
       try {
         this.deps.live.editQueued(conversation, { requestId: request.id, expectedText: request.text, change: { kind: "resume" } })
         hostLog("agents", "resumed", { conversation, request: request.id, wake: true })
@@ -5037,7 +5047,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** At a request's handoff: a pull request's note goes only while its wait holds, and is retired once it doesn't. */
   admits(conversation: string, request: Pick<LiveRequest, "id" | "actor">): boolean {
-    if (isTurnWaitNote(request)) return this.turnWaits.admits(request.id)
+    if (isTurnWaitNote(request)) return this.turnWaits.admits(request.id) && !this.reportAskAnswered(conversation, request)
     if (!isPullNote(request)) return true
     const child = this.childOfConversation(conversation)
     const kept = child ? this.store()?.pullWakeOfRequest(child, request.id) : undefined
@@ -6465,6 +6475,19 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
+   * Whether `request` is Mako's ask to report (`askToReport`) and the Fin has since said a result or a question (from a
+   * shell, or while the ask waited): an ask held across a restart, or behind other work, is moot then, and its handoff
+   * drops it. Progress answers nothing: the ask was made because the progress it had said was all it said.
+   */
+  private reportAskAnswered(conversation: string, request: Pick<LiveRequest, "id" | "actor">): boolean {
+    const child = this.childOfConversation(conversation)
+    if (!child || !this.reportAskOf(conversation, request)) return false
+    const asked = ((this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation))?.requests ?? []).find((each) => each.id === request.id)
+    if (asked?.createdAt === undefined) return false
+    return (this.store()?.reportsOf(child, asked.createdAt - 1) ?? []).some((report) => !report.implicit && report.status !== "progress")
+  }
+
+  /**
    * Asks a Fin whose completed turn left no report that stands, and nothing that wakes it, to report: Mako's note
    * (`FIN_REPORT_ASK`), once, under an ID of that turn's own (`reportAskId`), queued as its next turn in the same step
    * as the turn's end, so it never reads as finished between them, a restart keeps it and a repeat joins it. Its end is
@@ -6486,7 +6509,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** The turn a turn of Mako's ask to report asked about (`askToReport`), or undefined for any other turn. */
-  private reportAskOf(conversation: string, ended: LiveRequest): LiveRequest | undefined {
+  private reportAskOf(conversation: string, ended: Pick<LiveRequest, "id" | "actor">): LiveRequest | undefined {
     if (!isTurnWaitNote(ended)) return undefined
     const requests = (this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation))?.requests ?? []
     return requests.find((each) => each.id !== ended.id && reportAskId(each.id) === ended.id)
@@ -10193,7 +10216,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   private resumeFin(conversation: string, first: string): void {
     const paused = (this.deps.live.held(conversation)?.requests ?? []).filter((request) =>
-      holdOf(request)?.kind === "paused" && request.actor?.kind === "agent")
+      holdOf(request)?.kind === "paused" && (request.actor?.kind === "agent" || makoSent(request)))
     if (paused.length) {
       try {
         this.deps.live.resumeHeld(conversation, paused.map((request) => request.id), first)

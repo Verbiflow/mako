@@ -209,6 +209,8 @@ export const STEPS = [
   [36, "npm run test:fin-states"],
   // A Fin's turn's end with no report: work its harness holds, that work's process ending, a promise nothing wakes.
   [10, "npm run test:fin-turn-ends"],
+  // Mako's note to a Fin that an exit cut before its harness took it: sent once, or dropped once answered, and never a block on what follows.
+  [45, "npm run test:held-note-restart"],
   [20, "npm run test:fin-quiet"],
   // Two Fins changing one file in one folder: their Apex hears it once a pair, never held, and not again after a restart.
   [8, "npm run test:fin-collisions"],
