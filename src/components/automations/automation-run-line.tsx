@@ -38,7 +38,7 @@ export function AutomationRunLine() {
 }
 
 /**
- * A run's own Thread, read and left, is put away (as archiveIfRead does elsewhere): it said what it had to and the run
+ * A run's own Thread, read and left, is put away: it said what it had to and the run
  * keeps its record in Automations. Only a run that ended done, in a new Thread of its own that nobody wrote in after
  * it; a standing Thread, an Apex's, or a run that failed or waits on the person stays where it is.
  */

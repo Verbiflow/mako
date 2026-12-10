@@ -468,7 +468,7 @@ export const AutomationRunSchema = z.lazy(() => z.object({
   missed: z.literal(true).optional(),
   /** What it spent, once its Thread's turn ended. */
   usage: AutomationRunUsageSchema.optional(),
-  /** Its Thread was archived: quiet, or read after it ended (`archiveIfRead`). */
+  /** Its Thread was archived: quiet, or read after it ended (`archiveOnceRead`). */
   archived: z.literal(true).optional(),
 }))
 export type AutomationRun = z.infer<typeof AutomationRunSchema>
