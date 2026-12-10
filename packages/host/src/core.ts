@@ -2922,8 +2922,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const workspaceAutomations = new Automations({
     store: automationStore,
     claims: () => automationCloud?.claims,
-    // The name `device:<name>` matches: the one this device has in the account, else this Mac's own.
-    deviceName: async () => (await late.cloud?.deviceName?.().catch(() => undefined)) ?? (await describeThisDevice(environment.version)).name,
     changed: (project) => void automationCloud?.sync(project),
     hooks: () => automationCloud,
     forward: () => automationCloud?.forward,
@@ -3168,12 +3166,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       store: automationStore,
       // A rule a cloud run follows is the person's, here: what it names goes with the registration.
       ruleTarget: (rule) => finDefaults.reading().policy?.rules[rule - 1]?.target,
-      // Each device that approved it registers it under its own name: the places its order reaches.
-      device: async () => {
-        const id = await late.cloud?.deviceId().catch(() => undefined)
-        const name = (await late.cloud?.deviceName?.().catch(() => undefined)) ?? (await describeThisDevice(environment.version)).name
-        return { ...(id && { id }), name }
-      },
       demand: automationsLinked,
       // The project's stable key: its GitHub repository and the folder in it, never this Mac's path.
       repository: async (project) => {

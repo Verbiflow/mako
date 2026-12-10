@@ -113,7 +113,6 @@ export const HOST_CHANNELS = [
   "mako:automations-read",
   "mako:automations-run-now",
   "mako:automations-run-of",
-  "mako:automations-run-waiting",
   "mako:automations-runs",
   "mako:automations-save",
   "mako:automations-templates",

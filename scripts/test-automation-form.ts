@@ -71,15 +71,12 @@ assert.deepEqual(whole.sections[0]!.fields.map((field) => [field.label, field.va
   ["Reasoning", "High"],
   ["Access", "Accept edits"],
   ["Runs on", "This Mac"],
-  ["If this Mac is off", "Wait for it"],
+  ["If this Mac is off", "Run when this Mac is back"],
   ["Worktree", "Its own, on auto/{date} from main"],
 ])
 assert.deepEqual(whole.triggers.items.map((item) => item.text), [`Every weekday at ${clockWords(6, 0)}`, "When you press Run now"])
 assert.equal(whole.gate?.command?.text, "gh run list --status failure")
 assert.ok(whole.sections.every((section) => section.fields.every((field) => field.mark === "same")))
-// An away order reads as its steps, under the preferred device's own name.
-const ordered = automationForm(JSON_VALUE.parse({ ...AFTER, start: { ...AFTER.start, place: "device:Studio", whenAway: ["devices", "cloud", "wait"] } }), undefined, { harnessLabel, now: NOW, zone: LA })
-assert.deepEqual(ordered.sections[0]!.fields.filter((field) => field.label.startsWith("If ")).map((field) => [field.label, field.value]), [["If Studio is off", "Another device, then the cloud, then wait for it"]])
 console.log("PASS: a definition reads as a filled-in form")
 
 // Compared: only what changed is marked, each with what it was.

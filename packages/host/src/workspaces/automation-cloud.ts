@@ -1,11 +1,9 @@
-import { CloudAutomationSchema, whenAwayWord, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger } from "@mako/protocol/automations-cloud"
+import { CloudAutomationSchema, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger } from "@mako/protocol/automations-cloud"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { z } from "zod"
 import {
   AutomationProposalSchema,
   automationBriefText,
-  automationGrace,
-  awayOrderOf,
   isApproved,
   automationFingerprint,
   triggerFiresInCloud,
@@ -26,10 +24,9 @@ import { localWords } from "@mako/protocol/computer-words"
  * This Mac's automations, linked to its Mako account (`@mako/protocol/automations-cloud`):
  *
  *   * Registration. Each automation that's on, approved, and has a trigger the account holds (GitHub, Slack, Linear,
- *     Sentry, a webhook, or a schedule whose order reaches past this device, `wantsCloud`) is registered under its
- *     project's stable key, the GitHub repository and the folder in it, never this Mac's path, with this device's
- *     name. Every device that approved the same fingerprint registers it, and the account keeps each: the places its
- *     order reaches. Registered, `AutomationLocal.cloudRegistered` turns its cloud triggers live; refused
+ *     Sentry, a webhook, or a schedule that runs in the cloud or not only while this Mac is up) is registered under its
+ *     project's stable key, the GitHub repository and the folder in it, never this Mac's path, so two Macs with the
+ *     project hold one registration. Registered, `AutomationLocal.cloudRegistered` turns its cloud triggers live; refused
  *     (409), `cloudIssue` says why. Off, deleted, or changed: taken back, or registered again.
  *   * The runs feed. The account's runs, read on from the last this Mac took (`GET /runs?after=`), each kept as this
  *     Mac's record of it (`Automations.recordCloud`); one offered to this Mac is held to its own cap, overlap and gate,
@@ -59,12 +56,6 @@ export interface AutomationCloudApi {
   hook(input: { name: string; provider: "webhook" | "linear" | "sentry"; rotate?: boolean; secret?: string }): Promise<CloudHook>
 }
 
-/** The device that registers an automation, as the account keeps each one that does. */
-export interface RegisteringDevice {
-  id?: string
-  name: string
-}
-
 /** A project's GitHub repository, as the account names it: its stable key, and what a cloud run clones. */
 export interface ProjectRepository {
   key: string
@@ -80,8 +71,6 @@ export interface AutomationCloudDeps {
   repository(project: string): Promise<ProjectRepository | undefined>
   /** On while any automation here is registered: what the runs feed's job needs. */
   demand?: { set(on: boolean): void }
-  /** This device, as it registers: its id and the name the person gave it. */
-  device?(): Promise<RegisteringDevice | undefined>
   /** What the person's rule for Fins number `rule` names now; undefined when they have no such rule. */
   ruleTarget?(rule: number): FinTarget | undefined
   /** A sync that couldn't reach the account is tried again after this long. */
@@ -98,17 +87,10 @@ export interface AutomationCloudDeps {
 export const PROPOSALS_AFTER_RUN_MS = 60 * 60_000
 const ForwardedSchema = z.lazy(() => z.array(AutomationProposalSchema).max(200))
 
-/**
- * Whether the account holds one of its triggers: a cloud kind, or a schedule that may run anywhere but here: one whose
- * preferred place is another (a device by name, the cloud), or whose away order is anything but waiting for this device
- * (another device, the cloud, or skipping while it's away). A schedule that only ever waits for this device stays this
- * device's own, as before the order.
- */
+/** Whether the account holds one of its triggers: a cloud kind, or a schedule that runs in the cloud or not only here. */
 export function wantsCloud(definition: AutomationDefinition): boolean {
-  const { place } = definition.start
-  const order = awayOrderOf(definition.start)
-  const onlyHere = place === "here" && order.length === 1 && order[0] === "wait"
-  return definition.triggers.some((trigger) => triggerFiresInCloud(trigger) || (trigger.kind === "schedule" && !onlyHere))
+  const { place, whenAway } = definition.start
+  return definition.triggers.some((trigger) => triggerFiresInCloud(trigger) || (trigger.kind === "schedule" && (place === "cloud" || whenAway !== "queue")))
 }
 
 /** The triggers the account holds of a definition, as it reads them: a schedule and the cloud kinds, nothing of this Mac's own. */
@@ -132,9 +114,8 @@ function cloudTriggers(triggers: readonly AutomationTrigger[]): CloudTrigger[] {
  * What this Mac registers of an automation that's on: with its start as a run here starts (harness, model, reasoning,
  * access, and its rule with what the rule names now, `ruled`), so its cloud Thread's host maps them the same way.
  */
-export function registrationOf(definition: AutomationDefinition, local: AutomationLocal, project: ProjectRepository, now: number, ruled?: FinTarget, device?: RegisteringDevice): CloudAutomation {
+export function registrationOf(definition: AutomationDefinition, local: AutomationLocal, project: ProjectRepository, now: number, ruled?: FinTarget): CloudAutomation {
   const { start, limits } = definition
-  const order = awayOrderOf(start)
   return CloudAutomationSchema.parse({
     project: project.key,
     id: definition.id,
@@ -150,15 +131,11 @@ export function registrationOf(definition: AutomationDefinition, local: Automati
       ...(ruled && { ruled }),
       access: start.access,
       place: start.place,
-      // An account from before the order reads its nearest word; a later one, the order.
-      whenAway: whenAwayWord(order),
-      away: order,
+      whenAway: start.whenAway,
     },
     triggers: cloudTriggers(definition.triggers),
     limits: { overlap: limits.overlap, ...(limits.maxRunsPerDay !== undefined && { maxRunsPerDay: limits.maxRunsPerDay }), timeoutMin: limits.timeoutMin },
     enabledAt: local.enabledAt ?? now,
-    ...(device && { device: { ...(device.id && { id: device.id }), name: device.name.slice(0, 120) } }),
-    waitGraceMs: automationGrace(definition, now),
   })
 }
 
@@ -172,31 +149,19 @@ const STATUS = {
   failed: "failed",
   skipped: "skipped",
   "failed-to-start": "failed-to-start",
-  missed: "missed",
 } as const satisfies Record<CloudRun["status"], AutomationRunStatus>
-
-/** Where the account placed a run and why, as this Mac keeps it: the place that took it by name. */
-function placedOf(run: CloudRun, elsewhere: boolean): AutomationRun["placed"] {
-  const because = run.placedBecause
-  const where = run.place === "cloud" ? "cloud" : run.placeName
-  if (!because) return elsewhere && where ? { step: "devices", preferred: "", where } : undefined
-  return { ...because, ...(where && run.status !== "queued" && run.status !== "offered" && { where }) }
-}
 
 /** The account's record of an occurrence as this Mac keeps it, under the Mac's project. */
 export function cloudRunRecord(project: string, run: CloudRun, self?: string): AutomationRun {
   const elsewhere = run.status === "device" && run.place !== self
-  const placed = placedOf(run, elsewhere)
-  const why = elsewhere
-    ? (run.placeName ? `It ran on ${run.placeName}.` : "It runs on another of the account's devices.")
-    : run.status === "queued" ? (run.why ?? (placed?.preferred ? `Waiting for ${placed.preferred} to come back.` : localWords("Waiting for its Mac to come back."))) : run.why
+  const why = elsewhere ? "It runs on another of the account's devices." : run.status === "queued" ? (run.why ?? localWords("Waiting for its Mac to come back.")) : run.why
   return {
     occurrence: run.occurrence,
     automation: run.automation,
     project,
     clientKey: run.clientKey,
     cause: run.cause,
-    status: elsewhere ? "elsewhere" : STATUS[run.status],
+    status: elsewhere ? "skipped" : STATUS[run.status],
     at: run.at,
     ...(run.thread && { startedAt: run.at }),
     ...(run.endedAt !== undefined && { endedAt: run.endedAt }),
@@ -205,7 +170,6 @@ export function cloudRunRecord(project: string, run: CloudRun, self?: string): A
     ...(run.thread && { thread: { conversation: run.conversation ?? run.clientKey, thread: run.thread, request: run.clientKey, place: "cloud" } }),
     ...(run.result && { result: run.result }),
     cloud: { seq: run.seq, ...(run.thread && { thread: run.thread }) },
-    ...(placed && { placed }),
   }
 }
 
@@ -289,13 +253,12 @@ export class AutomationCloud {
           wanted.delete(definition.id)
           continue
         }
-        // What's registered changes with the definition, with what its rule names, and with this device's name.
-        const device = await this.#deps.device?.().catch(() => undefined)
-        const sent = [view.fingerprint, ruled && JSON.stringify(ruled), device && `device:${device.name}`].filter(Boolean).join(":")
+        // What's registered changes with the definition and with what its rule names.
+        const sent = ruled ? `${view.fingerprint}:${JSON.stringify(ruled)}` : view.fingerprint
         const held = this.#registration(project, definition.id)
         if (held && held.key === repository.key && held.fingerprint === sent && local.cloudRegistered) continue
         if (held && held.key !== repository.key) await api.unregister(held.key, definition.id)
-        const answer = await api.register(registrationOf(definition, local, repository, Date.now(), ruled, device))
+        const answer = await api.register(registrationOf(definition, local, repository, Date.now(), ruled))
         if ("ok" in answer) {
           store.setCloudRegistration(project, definition.id, { key: repository.key, fingerprint: sent })
           await automations.setCloudRegistered(project, definition.id, { ok: true })

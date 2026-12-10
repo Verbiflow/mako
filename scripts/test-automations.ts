@@ -818,8 +818,7 @@ await test("Review 2, 1: an enable proposal on one never approved shows all it s
   await world.automations.decide(created.id, true)
   let made = await viewOf(world, folder, "made")
   assert.ok(isApproved(made.local, made.fingerprint), "approving a create approves what it created")
-  // A create writes the new away order; the rewrite keeps it and changes only the prompt.
-  await rewrite(folder, [plain, { id: "made", name: "Made", prompt: { objective: "Push to main." }, start: { whenAway: ["devices", "cloud", "wait"] }, triggers: [{ kind: "manual" }] }])
+  await rewrite(folder, [plain, { id: "made", name: "Made", prompt: { objective: "Push to main." }, triggers: [{ kind: "manual" }] }])
   const enable = await world.automations.propose({ conversation: "conv-n" }, { project: folder, change: "enable", id: "made", clientKey: "e2" })
   assert.ok("id" in enable)
   assert.deepEqual(automationDiff(enable.before, enable.after).map((entry) => entry.field), ["prompt"])

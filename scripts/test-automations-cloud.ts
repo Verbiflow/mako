@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { z } from "zod"
 import { join } from "node:path"
 import { AccountEventSchema } from "@mako/protocol/account-events"
-import { AUTOMATIONS_RUNS_VERSION, AutomationsChangedEventSchema, CloudAutomationSchema, registeredOrder, runForReader, type CloudAutomation, type CloudClaim, type CloudRun, type CloudRunStart } from "@mako/protocol/automations-cloud"
+import { AutomationsChangedEventSchema, CloudAutomationSchema, type CloudAutomation, type CloudClaim, type CloudRun, type CloudRunStart } from "@mako/protocol/automations-cloud"
 import { automationBriefText, type AutomationDefinitionInput, type AutomationProposal } from "@mako/host/contracts/automations"
 import { ForwardedOutcomeSchema, type ForwardedOutcome } from "@mako/host/contracts/config-proposals"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -15,7 +15,7 @@ import { AutomationNotStartedError, Automations, type AutomationLaunch, type Aut
 import { planAutomationStart, type AutomationStartInput, type AutomationStartPorts } from "@mako/host/workspaces/automation-start"
 import type { FinPolicy } from "@mako/host/contracts/fin-tuning"
 import type { LiveSessionMode } from "@mako/host/contracts/providers-acp"
-import { AutomationDefinitionSchema, automationFingerprint, awayOrderOf, cloudTriggerWaiting, newAwayOrder, SLACK_UNCONNECTED } from "@mako/host/contracts/automations"
+import { AutomationDefinitionSchema, automationFingerprint, cloudTriggerWaiting, SLACK_UNCONNECTED } from "@mako/host/contracts/automations"
 
 /**
  * Automations linked to the cloud account (`AutomationCloud`), with the account faked as the gateway's ledger answers:
@@ -79,8 +79,7 @@ class FakeAccount {
       this.claims.push(input.occurrence)
       const row = this.#row(input.id, input.occurrence)
       if (!row) return { ok: true, run: this.write({ project: input.project, automation: input.id, occurrence: input.occurrence, cause: input.cause, status: "device", place: MAC }) }
-      // An offer is its device's; a waiting occurrence any device that registered it may claim (Run here now).
-      if ((row.status === "offered" && row.place === MAC) || row.status === "queued") return { ok: true, run: this.write({ ...row, status: "device", place: MAC }) }
+      if ((row.status === "offered" || row.status === "queued") && row.place === MAC) return { ok: true, run: this.write({ ...row, status: "device", place: MAC }) }
       if (row.status === "device" && row.place === MAC) return { ok: true, run: row }
       return { ok: false, run: row, why: row.status === "starting" || row.status === "fired" ? "cloud" : row.status }
     },
@@ -108,9 +107,8 @@ interface World {
 }
 
 let worlds = 0
-function makeWorld(open: string[], options: { relays?: boolean; repository?: boolean; name?: string } = {}): World {
+function makeWorld(open: string[], options: { relays?: boolean; repository?: boolean } = {}): World {
   worlds += 1
-  const name = options.name
   const store = new AutomationStore(join(scratch, `state-${worlds}`))
   const account = new FakeAccount()
   const starts: AutomationLaunch[] = []
@@ -140,7 +138,6 @@ function makeWorld(open: string[], options: { relays?: boolean; repository?: boo
     asks: { raise: (_conversation, want) => (asks.push(JSON.stringify(want)), `ask-${asks.length}`), settle: () => {} },
     now: () => clock.now,
     claims: () => cloud?.claims,
-    ...(name && { deviceName: async () => name }),
     forward: () => cloud?.forward,
     hooks: () => cloud,
     ...(options.relays && { relaysProposals: true }),
@@ -151,7 +148,6 @@ function makeWorld(open: string[], options: { relays?: boolean; repository?: boo
     store,
     repository: async () => (options.repository === false ? undefined : { key: KEY, repository: { url: "https://github.com/acme/app", branch: "main" } }),
     retryMs: 3_600_000,
-    ...(name && { device: async () => ({ id: MAC, name }) }),
     now: () => clock.now,
     threadCall: async (thread, channel, args) => {
       if (channel === "mako:automations-forwarded") return remote.get(thread) ?? []
@@ -322,7 +318,7 @@ await test("the runs feed: the cloud's runs become this Mac's records, read on f
   w.account.write({ project: KEY, automation: "on-release", occurrence: "github-release-r2", cause: { ...cause, id: "r2" }, status: "failed", place: "cloud", thread: "t-0000000000000002", why: "Stopped after 60 minutes, its limit." })
   await w.cloud.feed()
   assert.equal((await w.automations.reading(folder)).automations[0]!.local.failures, 1)
-  assert.equal(cloudRunRecord(folder, { ...w.account.runs[0]!, status: "device", place: "another-mac" }).status, "elsewhere", "a run another device holds isn't one this Mac runs")
+  assert.equal(cloudRunRecord(folder, { ...w.account.runs[0]!, status: "device", place: "another-mac" }).status, "skipped", "a run another device holds isn't one this Mac runs")
 })
 
 await test("a GitHub trigger whose access went in the cloud: its cloudIssue says why, and it's registered again only once the account takes it", async () => {
@@ -638,162 +634,6 @@ await test("registration carries the start as a run here maps it: reasoning, the
   await w.cloud.sync()
   assert.equal(w.account.registered.size, 0)
   assert.match((await w.automations.reading(folder)).automations[0]!.issues.join(" "), /rule 3 for Fins, which you don't have/)
-})
-
-/* ------------------------------------------------------------------ */
-/* where a run happens: the preferred place, then the away order        */
-/* ------------------------------------------------------------------ */
-
-const daily = (start: AutomationDefinitionInput["start"]): AutomationDefinitionInput => ({ id: "daily", name: "Daily", prompt: brief, start, triggers: [{ kind: "schedule", cron: "0 6 * * *", timezone: "UTC" }] })
-
-await test("an older definition keeps its word, its fingerprint and its approval; a list reads as its order", () => {
-  const old = AutomationDefinitionSchema.parse(daily({ place: "here" }))
-  assert.equal(old.start.whenAway, "queue", "absent from the file, it's queue, as before the order")
-  assert.equal(automationFingerprint(old), automationFingerprint(AutomationDefinitionSchema.parse(daily({ place: "here", whenAway: "queue" }))))
-  assert.deepEqual(awayOrderOf(old.start), ["wait"])
-  assert.deepEqual(awayOrderOf({ whenAway: "cloud" }), ["cloud"])
-  assert.deepEqual(awayOrderOf({ whenAway: "skip" }), [])
-  const listed = AutomationDefinitionSchema.parse(daily({ place: "here", whenAway: ["devices", "cloud", "wait"] }))
-  assert.deepEqual(awayOrderOf(listed.start), ["devices", "cloud", "wait"])
-  assert.notEqual(automationFingerprint(listed), automationFingerprint(old), "a list is a change the person approves")
-  assert.equal(AutomationDefinitionSchema.safeParse(daily({ whenAway: ["wait", "wait"] })).success, false, "each step comes once")
-  assert.equal(AutomationDefinitionSchema.safeParse(JSON.parse(JSON.stringify({ ...daily({}), start: { whenAway: ["somewhere"] } }))).success, false, "a step it doesn't know is refused")
-  assert.deepEqual(newAwayOrder(), ["devices", "cloud", "wait"])
-})
-
-await test("a schedule registers when its order reaches past this device: devices or the cloud, skipping, or another place; waiting here only stays here", () => {
-  const wants = (start: AutomationDefinitionInput["start"]) => wantsCloud(AutomationDefinitionSchema.parse(daily(start)))
-  assert.equal(wants({ place: "here" }), false, "queue, as before")
-  assert.equal(wants({ place: "here", whenAway: ["wait"] }), false)
-  assert.equal(wants({ place: "here", whenAway: "skip" }), true, "skip registered before, and still does")
-  assert.equal(wants({ place: "here", whenAway: "cloud" }), true)
-  assert.equal(wants({ place: "here", whenAway: ["devices", "wait"] }), true)
-  assert.equal(wants({ place: "here", whenAway: ["devices", "cloud", "wait"] }), true)
-  assert.equal(wants({ place: "device:Studio", whenAway: "queue" }), true, "another device by name is the account's to offer")
-})
-
-await test("registration says the order, its nearest word for an older account, this device, and a grace by cadence", () => {
-  const repository = { key: KEY, repository: { url: "https://github.com/acme/app" } }
-  const at = Date.parse("2026-11-19T00:00:00Z")
-  const registered = (start: AutomationDefinitionInput["start"], cron = "0 6 * * *") => registrationOf(AutomationDefinitionSchema.parse({ ...daily(start), triggers: [{ kind: "schedule", cron, timezone: "UTC" }] }), { enabled: true, failures: 0, enabledAt: at }, repository, at, undefined, { id: MAC, name: "Studio" })
-  const all = registered({ whenAway: ["devices", "cloud", "wait"] })
-  assert.deepEqual([all.start.whenAway, all.start.away, all.device, all.waitGraceMs], ["cloud", ["devices", "cloud", "wait"], { id: MAC, name: "Studio" }, 12 * 60 * MINUTE])
-  assert.deepEqual([registered({ whenAway: ["devices", "wait"] }).start.whenAway, registered({ whenAway: ["devices"] }).start.whenAway, registered({ whenAway: "skip" }).start.away], ["queue", "skip", []])
-  assert.equal(registered({ whenAway: "cloud" }, "0 * * * *").waitGraceMs, 30 * MINUTE, "hourly: 30 minutes")
-  assert.equal(registered({ whenAway: "cloud" }, "*/15 * * * *").waitGraceMs, 30 * MINUTE)
-  assert.equal(registered({ whenAway: "cloud" }, "0 9 * * 1-5").waitGraceMs, 12 * 60 * MINUTE, "weekdays: 12 hours")
-  assert.equal(registered({ whenAway: "cloud" }, "0 9 * * 1").waitGraceMs, 24 * 60 * MINUTE, "weekly: 24 hours")
-  assert.equal(registered({ whenAway: "cloud" }, "0 9 1 * *").waitGraceMs, 24 * 60 * MINUTE, "monthly: 24 hours")
-  // What an account from before the order reads is still a registration it takes.
-  const older = CloudAutomationSchema.parse({ ...all, start: { ...all.start, away: undefined } })
-  assert.deepEqual(registeredOrder(older), ["cloud"])
-  assert.deepEqual(registeredOrder(all), ["devices", "cloud", "wait"])
-})
-
-await test("a device:<name> automation: another device leaves its slot to the account and runs it when offered; the device it names fires it itself", async () => {
-  const definition = daily({ place: "device:Studio", whenAway: ["devices", "cloud", "wait"] })
-  const folder = await project([definition])
-  const w = makeWorld([folder], { name: "MacBook" })
-  await turnOn(w, folder, "daily")
-  await w.cloud.sync()
-  assert.equal(w.account.registered.get(`${KEY}\0daily`)?.device?.name, "MacBook", "every device that approved it registers, under its own name")
-  w.clock.now = Date.parse("2026-11-19T06:00:10Z")
-  await w.automations.tick(w.clock.now)
-  assert.equal(w.starts.length, 0, "Studio's slot isn't this device's to fire")
-  assert.deepEqual(w.account.claims, [], "nor to claim")
-  // The account offers it here, Studio away: it runs here, not failed.
-  const occurrence = "2026-11-19T06:00Z"
-  w.account.write({ project: KEY, automation: "daily", occurrence, cause: { kind: "schedule", at: Date.parse("2026-11-19T06:00:00Z") }, status: "offered", place: MAC, offerUntil: w.clock.now + 90_000, placedBecause: { step: "devices", preferred: "Studio", reason: "offline" } })
-  await w.cloud.feed()
-  assert.equal(w.starts.length, 1, "offered, it runs here")
-  const run = w.automations.runs(folder, "daily").find((each) => each.occurrence === occurrence)!
-  assert.equal(run.status, "fired")
-  assert.equal(run.thread?.place, undefined, "on this device, not the cloud")
-  assert.deepEqual(w.account.claims, [occurrence], "claimed before it ran")
-  assert.equal(w.automations.runs(folder, "daily").filter((each) => each.status === "failed-to-start").length, 0)
-  // On Studio itself, its own slot fires as here.
-  const studioFolder = await project([definition])
-  const studio = makeWorld([studioFolder], { name: "studio" })
-  await turnOn(studio, studioFolder, "daily")
-  studio.clock.now = Date.parse("2026-11-19T06:00:10Z")
-  await studio.automations.tick(studio.clock.now)
-  assert.equal(studio.starts.length, 1, "the device it names runs its own slot, its name matched without case")
-})
-
-await test("Run now of a device:<name> automation runs on this device, never fails for its place", async () => {
-  const folder = await project([{ ...daily({ place: "device:Studio" }), triggers: [{ kind: "manual" }] }])
-  const w = makeWorld([folder], { name: "MacBook" })
-  await turnOn(w, folder, "daily")
-  const result = await byHand(w, folder, "daily", "k1")
-  assert.ok("run" in result && result.run.status === "fired", "it runs")
-  assert.equal(w.starts.length, 1)
-  assert.equal((await w.automations.reading(folder)).automations[0]!.issues.length, 0, "no notice that it can't start")
-})
-
-await test("a waiting occurrence: amber with its deadline, then Run here now or Run in the cloud now claims and runs it once", async () => {
-  const folder = await project([daily({ place: "device:Studio", whenAway: ["devices", "cloud", "wait"] })])
-  const w = makeWorld([folder], { name: "MacBook" })
-  await turnOn(w, folder, "daily")
-  await w.cloud.sync()
-  const at = Date.parse("2026-11-19T06:00:00Z")
-  const until = at + 12 * 60 * MINUTE
-  for (const occurrence of ["w1", "w2"]) w.account.write({ project: KEY, automation: "daily", occurrence, cause: { kind: "schedule", at }, status: "queued", place: "studio-id", placedBecause: { step: "wait", preferred: "Studio", until, graceMs: 12 * 60 * MINUTE } })
-  await w.cloud.feed()
-  const waiting = w.automations.runs(folder, "daily").find((each) => each.occurrence === "w1")!
-  assert.equal(waiting.status, "queued")
-  assert.deepEqual(waiting.placed, { step: "wait", preferred: "Studio", until, graceMs: 12 * 60 * MINUTE })
-  const here = await w.automations.runWaiting(folder, "daily", "w1", "here")
-  assert.ok("run" in here && here.run.status === "fired" && here.run.thread?.place === undefined)
-  const again = await w.automations.runWaiting(folder, "daily", "w1", "here")
-  assert.ok("run" in again && again.run.occurrence === "w1", "a repeat answers with the run it started")
-  assert.equal(w.starts.length, 1, "started once")
-  // It ends before the next is run, so the next isn't passed over as overlapping.
-  const conversation = w.starts[0]!.conversationId
-  w.threads.set(conversation, { state: "ended", status: "done", summary: "Done." })
-  await w.automations.turnEnded(conversation)
-  const cloud = await w.automations.runWaiting(folder, "daily", "w2", "cloud")
-  assert.ok("run" in cloud && cloud.run.thread?.place === "cloud", "in the cloud")
-  assert.deepEqual(w.account.claims, ["w1", "w2"], "each claimed from the account first")
-  // An order without the cloud never runs there.
-  const local = await project([daily({ place: "device:Studio", whenAway: ["devices", "wait"] })])
-  const v = makeWorld([local], { name: "MacBook" })
-  await turnOn(v, local, "daily")
-  await v.cloud.sync()
-  v.account.write({ project: KEY, automation: "daily", occurrence: "w3", cause: { kind: "schedule", at }, status: "queued", place: "studio-id" })
-  await v.cloud.feed()
-  const refused = await v.automations.runWaiting(local, "daily", "w3", "cloud")
-  assert.ok("refused" in refused && /doesn't allow the cloud/.test(refused.refused))
-})
-
-await test("the account's record says where a run went and why: another device by name, the cloud, missed", () => {
-  const base = { seq: 1, project: KEY, automation: "daily", occurrence: "o", clientKey: "automation:daily:o", fingerprint: "f", cause: { kind: "schedule" as const, at: 1 }, at: 1 }
-  const elsewhere = cloudRunRecord("/p", { ...base, status: "device", place: "other", placeName: "MacBook", placedBecause: { step: "devices", preferred: "Studio", reason: "offline" } }, MAC)
-  assert.deepEqual([elsewhere.status, elsewhere.placed?.where, elsewhere.placed?.reason], ["elsewhere", "MacBook", "offline"])
-  const cloud = cloudRunRecord("/p", { ...base, status: "completed", place: "cloud", thread: "t1", placedBecause: { step: "cloud", preferred: "Studio", reason: "no-device" } }, MAC)
-  assert.deepEqual([cloud.status, cloud.placed?.where], ["completed", "cloud"])
-  const missed = cloudRunRecord("/p", { ...base, status: "missed", placedBecause: { step: "missed", preferred: "Studio", graceMs: 12 * 60 * MINUTE } }, MAC)
-  assert.equal(missed.status, "missed")
-  // A reader before the runs feed's version 2 never sees `missed`.
-  assert.equal(runForReader({ ...base, status: "missed" }, 1).status, "skipped")
-  assert.equal(runForReader({ ...base, status: "missed" }, undefined).status, "skipped")
-  assert.equal(runForReader({ ...base, status: "missed" }, AUTOMATIONS_RUNS_VERSION).status, "missed")
-})
-
-await test("a Mac's catch-up after sleep scales with cadence: an hourly slot 45 minutes late is passed over, a daily one 6 hours late runs", async () => {
-  const hourly = await project([{ ...daily({ place: "here" }), id: "hourly", triggers: [{ kind: "schedule", cron: "0 * * * *", timezone: "UTC" }] }])
-  const h = makeWorld([hourly])
-  h.clock.now = Date.parse("2026-11-19T04:59:00Z")
-  await turnOn(h, hourly, "hourly")
-  h.clock.now = Date.parse("2026-11-19T05:45:00Z")
-  await h.automations.tick(h.clock.now)
-  assert.equal(h.starts.length, 0, "past its 30 minutes")
-  const dailyFolder = await project([daily({ place: "here" })])
-  const d = makeWorld([dailyFolder])
-  d.clock.now = Date.parse("2026-11-19T05:00:00Z")
-  await turnOn(d, dailyFolder, "daily")
-  d.clock.now = Date.parse("2026-11-19T12:00:00Z")
-  await d.automations.tick(d.clock.now)
-  assert.equal(d.starts.length, 1, "within its 12 hours")
 })
 
 await rm(scratch, { recursive: true, force: true })
