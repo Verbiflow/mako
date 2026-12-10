@@ -1,5 +1,5 @@
 import type { KeptRestore, ThreadRef } from "@mako/sessions"
-import { outdatedOf, outdatedText, OutdatedRuntimeSchema, restoreGate, type InstalledReading, type OutdatedRuntime, type SessionWriters } from "@mako/sessions/record-writers"
+import { outdatedOf, outdatedText, OutdatedRuntimeSchema, ownResumeGate, restoreGate, type ForeignWrites, type InstalledReading, type OutdatedRuntime, type SessionWriters, type TheirInstall } from "@mako/sessions/record-writers"
 import type { ProviderBinding, ResumeVerdict } from "../contracts/conversation-control.js"
 import type { OutdatedRestore, RestorePlan, RuntimeUpdateOffer } from "../contracts/restore-plan.js"
 import { keptByRecords } from "../contracts/thread-continuation.js"
@@ -15,6 +15,8 @@ export interface InstalledRuntime {
   lines?: Record<string, InstalledReading>
   /** Versions whose records it reads alike (`HarnessVersions.interchangeable`). */
   interchangeable?: { from: string; through: string }
+  /** The person's own installs of the harness beside it (`RestoreRuntime.theirs`). */
+  theirs?: TheirInstall[]
   offer: RuntimeUpdateOffer
 }
 
@@ -43,6 +45,8 @@ export interface KeptResumeDeps {
   restore(path: string, installed: InstalledReading | null): Promise<KeptRestore>
   /** What the record store knows of who wrote the session at `path` (`SessionCatalog.recordWriters`). */
   writers(path: string): SessionWriters | null
+  /** Writes to the session at `path` no launch of Mako's made, with its harness's evidence of who made them (`SessionCatalog.foreignWrites`). */
+  foreign(path: string): Promise<ForeignWrites | null>
   label(harness: string): string
 }
 
@@ -67,12 +71,27 @@ function makosOwn(installed: InstalledRuntime): boolean {
   return installed.offer.kind === "owner" && installed.offer.owner === "Mako"
 }
 
-/** Why a session whose native file is still here can't be resumed natively by Mako's own build, or null when it can. */
-function newerThanOwn(writers: SessionWriters | null, installed: InstalledRuntime): OutdatedRuntime | null {
+/**
+ * Why a session whose native file is still here can't be resumed natively by Mako's own build, or null when it can
+ * (`ownResumeGate`, the same rule for every harness): a writer newer than the build, outside its span, named by the
+ * records, by Mako's launches or by the harness's evidence; or writes since Mako's last launch ended that only a newer
+ * install of the person's could have made.
+ */
+async function newerThanOwn(path: string, writers: SessionWriters | null, installed: InstalledRuntime, deps: Pick<KeptResumeDeps, "foreign">): Promise<OutdatedRuntime | null> {
   if (!makosOwn(installed)) return null
-  // Only a writer known to be newer than the build, outside its span: one nothing names resumes as it always did.
-  const gate = restoreGate(writers, installedReading(installed))
-  return gate.kind === "older" ? outdatedOf(gate) : null
+  const reading = installedReading(installed)
+  const known = restoreGate(writers, reading)
+  if (known.kind === "older") return outdatedOf(known)
+  if (known.kind === "unknown") return null
+  let foreign: ForeignWrites | null
+  try {
+    foreign = await deps.foreign(path)
+  } catch (error) {
+    // The session reader is restarting: what the records name is weighed, as before there was a way to ask.
+    hostWarn("records", "a session's writes since Mako's last launch couldn't be read", { path, error: error instanceof Error ? error.message : String(error) })
+    return null
+  }
+  return outdatedOf(ownResumeGate(writers, foreign, reading, installed.theirs))
 }
 
 /** The verdict for records the installed runtime may not read: the conversation goes on from its transcript, with the update offer. */
@@ -112,8 +131,8 @@ export function restoringResume(deps: KeptResumeDeps): (binding: ProviderBinding
       const installed = deps.installed(binding.provider)
       const refused = imported(writers, installed) ? outdatedOf(restoreGate(writers, installedReading(installed))) : null
       if (refused) return outdatedVerdict(binding, deps.label(binding.provider), installed, refused, "a session's records may be newer than what imports them here, so they weren't imported")
-      const newer = newerThanOwn(writers, installed)
-      return newer ? outdatedVerdict(binding, deps.label(binding.provider), installed, newer, "a session another build wrote is newer than Mako's own, so it goes on from Mako's transcript") : deps.assess(binding)
+      const newer = await newerThanOwn(ref.path, writers, installed, deps)
+      return newer ? outdatedVerdict(binding, deps.label(binding.provider), installed, newer, "a session another build wrote may be newer than Mako's own, so it goes on from Mako's transcript") : deps.assess(binding)
     }
     const before = await deps.assess(binding)
     if (before.kind !== "unavailable") return before
