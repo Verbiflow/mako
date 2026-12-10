@@ -110,14 +110,6 @@ ends memory already names, keys the reading by a hash of its items, and exits 1 
 the items with Open Thread, Archive and Remove worktree where Mako has the action (`LooseEndItems`). `mako diagnostics
 friction --since 7d --json` (`readFriction`, `workspaces/agent-friction.ts`) adds to the refused tool calls the person's
 corrections (`correctionsIn`): a steer in a turn's first three minutes, or a message starting no, don't, I said, again or
-wrong; it exits 1 below 5 refusals and 3 corrections. `mako diagnostics corrections` prints the corrections alone.
-Each gate prints only what a run reads (`printedLooseEnds`), and names each Thread by the ref `thread_history` reads it
-by. The person's own automations work outside any project, where `thread_history` reads another Thread only by grant,
-so a run of theirs is granted the Threads its gate's `items` or `threads` name (`gateGrants`), on its first message or
-its goal's (`goalGrants`); a project's automation reads its project's Threads already, and its gate grants nothing. A
-budgeted run starts as a goal, whose objective holds 4,000 characters: when memory and gate output don't fit, the
-message says so and the run reads them through the automation tool's memory action, and a brief too long to fit at all
-refuses the start. Result and memory change only Mako's record, never a file, so a run calls them in any mode, plan
-mode included; Claude Code runs the automation tool without its own ask (`docs/access-and-steering.md`). Two
+wrong; it exits 1 below 5 refusals and 3 corrections. `mako diagnostics corrections` prints the corrections alone. Two
 more starting points, Security advisories and Weekly review, are templates, off until the person turns one on.
 `test-automation-defaults.ts` holds this part.

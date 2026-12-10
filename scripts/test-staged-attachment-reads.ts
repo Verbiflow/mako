@@ -5,7 +5,6 @@ import { join } from "node:path"
 import { ruleFolder, stagedAttachmentsFolder } from "@mako/host/base/host-environment"
 import { stagedReadOption } from "@mako/host/harnesses/acp-prompt"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { claudeSdkOptions } from "@mako/host/harnesses/claude/sdk-options"
 import { createGrokAcpSource } from "@mako/host/harnesses/grok/acp"
 import { configureOpenCodeAttachments } from "@mako/host/harnesses/opencode/permissions"
@@ -51,14 +50,6 @@ try {
   assert.deepEqual((await claude(folder)).allowedTools, [`Read(/${folder}/**)`], "Claude Code reads the staged folder unasked")
   assert.equal((await claude()).allowedTools, undefined, "no folder, no rule")
   assert.equal((await claude("/Users/a*b/attachments")).allowedTools, undefined, "a folder a rule can't name literally gets none")
-  // Mako's automation tool asks the person on its own card before any change, so Claude doesn't ask first: an
-  // unattended run at plan access would wait on a card nobody answers.
-  const withMako = (await claudeSdkOptions(root, {
-    conversationId: "staged-reads", mcpSnapshot: async () => ({ cwd: root, generatedAt: Date.now(), servers: [], providers: [] }),
-    accountLaunch: { env: { HOME: root }, account: { name: "default" }, selection: { kind: "unavailable" } },
-    conversationTools: { token: "t", computerUrl: "http://127.0.0.1:9/computer", makoUrl: "http://127.0.0.1:9/mako", makoServer: async () => new McpServer({ name: "mako", version: "0" }) },
-  }, new ProviderLaunchTrace({ provider: "claude", conversation: "staged-reads" }), folder)).options
-  assert.deepEqual(withMako.allowedTools, ["mcp__mako__automation", `Read(/${folder}/**)`], "with Mako's server, its automation tool is allowed beside the staged folder")
 
   // OpenCode: the folder's external_directory allowed last in each agent Mako runs, the person's config kept.
   const env: NodeJS.ProcessEnv = { OPENCODE_CONFIG_CONTENT: JSON.stringify({ agents: { build: { permissions: [{ action: "bash", resource: "*", effect: "deny" }] } }, theme: "x" }) }

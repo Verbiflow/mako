@@ -22,11 +22,6 @@ answers; it must not implement a replacement tool-classification/approval policy
 Legacy journal modes are filtered on read without deleting saved history. A mode id of the form
 `access:<tier>` is Mako's normalized selection id; anything else is the provider's own.
 
-One native allow rule is Mako's: Claude Code runs Mako's `automation` tool unasked (`allowedTools`, `sdk-options.ts`).
-That tool puts every change it would make (a proposal, a run, a switch) to the person on its own card, and its result
-and memory write only the calling run's record, so Claude's ask would be a second card for the same change, and in an
-automation's unattended run at plan or ask access a card nobody answers.
-
 A remembered answer is the harness's own: Mako offers it only when the
 harness does, sends exactly what the harness would save, and lets the harness
 save it. Claude Code's "Always allow" hands back its own non-session
