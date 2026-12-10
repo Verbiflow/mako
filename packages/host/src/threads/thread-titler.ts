@@ -149,10 +149,20 @@ export function sameTitle(left: string | undefined, right: string | undefined): 
  */
 export function standInTitle(prompt: string): string | undefined {
   const line = prompt.split("\n")
-    .map((each) => each.replace(/\[[A-Z][\w ]*\d+(?::[^\]]*)?\]/g, "").replace(/<[^>]*>/g, "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim())
+    .map((each) => withoutTags(each.replace(/\[[A-Z][\w ]*\d+(?::[^\]]*)?\]/g, "")).replace(/\s+/g, " ").trim())
     .find((each) => /[\p{L}\p{N}]/u.test(each))
   if (!line) return undefined
   return [...line].length > TITLE_MAX_CHARS ? `${[...line].slice(0, TITLE_MAX_CHARS - 1).join("").trimEnd()}…` : line
+}
+
+/** Text without its tags, taken out until none is left (one pass leaves `<script>` of `<scr<b>ipt>`), and no stray bracket. */
+function withoutTags(text: string): string {
+  let left = text
+  for (let before = ""; before !== left; ) {
+    before = left
+    left = left.replace(/<[^<>]*>/g, "")
+  }
+  return left.replace(/[<>]/g, "")
 }
 
 /**

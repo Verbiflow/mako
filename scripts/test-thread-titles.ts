@@ -391,7 +391,7 @@ try {
     assert.equal(standInTitle(picked), "Can we pick this back up and finish the README sc…", "the person's own words, without the conversation it pointed at, cut to fit")
     assert.equal(standInTitle(`[Conversation 1: ${SOURCE}]`), undefined, "nothing of its own is no title")
     assert.equal(standInTitle("Fix the retry"), "Fix the retry")
-    assert.equal(standInTitle("<<b>script>Fix the <i>retry</i> a < b"), "scriptFix the retry a b", "no angle bracket is left: a title is never markup")
+    assert.equal(standInTitle("<scr<b>ipt>Fix the <i>retry</i> a < b"), "Fix the retry a b", "tags inside tags go too, and no angle bracket is left: a title is never markup")
     assert.match(titlePrompt({ prompt: "p", answer: "a" }, SOURCE), /came from another named "Renderer port review".*never that name/)
     assert.doesNotMatch(titlePrompt({ prompt: "p", answer: "a" }), /came from/, "a Thread that came from none is asked as before")
 
