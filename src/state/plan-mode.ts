@@ -506,10 +506,10 @@ export async function buildPlanInNewSession(source: PlanSource, plan: ProposedPl
     await acp.cancel()
   }
   if (!newSessionInThread())
-    throw new Error("This conversation isn't in a Thread, so there's no Thread to add a session to.")
+    throw new Error("This conversation isn't in a Thread, so there's no place to start one beside it.")
   const draft = openSessionDraft(threadGroupsStore.get())
   const key = sessionDraftKey(draft)
-  if (!key) throw new Error("The new session's tab did not open.")
+  if (!key) throw new Error("The draft beside this Thread didn't open.")
   setPendingPlan(currentSettingsTarget(), null)
   rememberDraftPlan(key, plan)
   const request = proposedPlanReply(plan, "implement")

@@ -27,12 +27,15 @@ work, then the one they last sent a message to), the same rule a phone and a
 browser open it by. It was the Thread's first Session once, which on
 2026-11-01 was a fork untouched for twenty days; when the person last worked
 is their last message, never a journal's write, so a Session read on another
-device never looks newest. `+` and Cmd+T open the Thread's
-new tab; nothing is created until its first message is sent, an empty new
-tab disappears when you leave it, and one holding unsent text stays as a
-Draft tab, its text kept per Thread (`src/state/thread-sessions.ts`). An
-untitled Session's tab shows its agent's name, never a shared placeholder. A fork
-joins its parent's Thread as a tab unless Option-click asks for a new one.
+device never looks newest. `+` and Cmd+T start a draft: on a plain Thread
+"New Thread here", a new Thread in its place that opens on its first send; on
+an Apex "New conversation", which leads the Apex from then on while its earlier
+conversations turn read-only. Nothing is created until the first message is
+sent, an empty draft disappears when you leave it, and one holding unsent text
+stays as a Draft tab, its text kept per Thread (`src/state/thread-sessions.ts`).
+An untitled Session's tab shows its agent's name, never a shared placeholder. A
+fork is a Thread of its own in its parent's place, opened under a "Forked from
+…" crumb; how the host files it is the host's (`docs/one-conversation.md`).
 Moves are per Thread; no control offers to move one Session.
 
 This is changing: a Thread becomes one conversation (`docs/one-conversation.md`).

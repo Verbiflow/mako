@@ -663,7 +663,8 @@ export const acp = {
   },
 
   /**
-   * A fork joins this conversation's Thread as a tab unless `thread` is `new`. It opens at once unless `open` is false
+   * A fork is a Thread of its own in this conversation's place (`docs/one-conversation.md`); the host decides, so
+   * `thread` only matters to a host that still keeps several conversations in a Thread. It opens at once unless `open` is false
    * (the web app opens it as the Thread's new tab once its owner lists it). Its conversation, or undefined when it
    * wasn't made (the reason is said).
    */

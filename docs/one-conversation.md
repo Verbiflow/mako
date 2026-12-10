@@ -252,6 +252,13 @@ type OpenTab =
 - **What it replaces.** `session-tabs.tsx`, `threadSessionTabs`, the Draft tab and `lastViewed`. A Thread is opened, not
   one of its Sessions, so the incident can't happen: the tab you type into is the conversation the rail row is.
 
+## An Apex keeps its conversations
+
+A plain Thread is one conversation and owns the Fins it started. An Apex is one identity: `+` on it starts a new
+conversation of the same Apex, and that one leads its Fins from then on (`ThreadGroup.live`, the newest). Every
+conversation of an Apex sees its whole Fin tree, but only the live one is written to: an earlier one is history, never
+woken. So an Apex is the one Thread that still has several Session tabs, and the rail's fold stays for it.
+
 ## What landed first, and what's left
 
 Landed with this page:
@@ -282,16 +289,38 @@ Landed on 2026-12-09, with the ownership rule above:
   Session became 0, the split making 140 Threads and moving 109 Fin edges; no Fin was unplaced; a second open changed
   nothing.
 
-Left, in this order, each its own pull request behind the same switch, turned on by the last:
+Landed next, in the windows (step 3 below, and the Apex rule):
 
-1. **The host's last pieces.** A `threadSplits` method for windows; passing the place's owner on when it moves away
-   (above); `forksOf` naming a harness's own forks for the crumb; `live-forks.ts` dropping `thread: "new"`.
-2. **The windows read one conversation per Thread.** `rowThread` stops consulting groups; the rail stops folding
-   (`foldThreads`, `FoldGlyph`, `MarkStack`, `SessionCount` go; `thread-row.tsx` and `active-threads.tsx` only lose
-   their fold branches); the notifications drop `threadSiblings`. `test-rail-calm.ts` and `test:workspace-ui` cover it.
-3. **New Thread here.** `+` and Cmd+T start a draft in the place; forks open their own tab; Option-click goes;
-   `carryDrafts` runs once over `mako.thread-session-drafts.v1` with the host's splits.
+- **`+` and Cmd+T** (`newSessionInThread`, `startInThread` in `src/state/thread-sessions.ts`). On a plain Thread they
+  read "New Thread here" and start a draft beside it; its first send asks `threadCreateSession` and starts in the
+  Thread the host returns, which opens with a row of its own while the source stays as it was. The draft keeps that
+  Thread (`SessionDraft.placed`), so a retry after a failed start lands in the same one. On an Apex they read "New
+  conversation"; the new conversation leads the Apex.
+- **An Apex's earlier conversations** (`apexHistory`): their tabs say they're history, and the composer gives way to one
+  line, "An earlier conversation of this Apex. Its Fins went on with the newest.", with Open the newest
+  (`src/components/stage/apex-history.tsx`).
+- **Forks** pass no Option-click choice any more: every fork control makes a Thread of its own in the parent's place
+  (the host decides), and it opens.
+- **The crumb** over a Thread that came from another: "Forked from …", "Split from …" or "Opened beside …", which
+  opens the source, where its Fins stay (`src/components/stage/thread-origin.tsx`, `src/state/thread-origins.ts`).
+- **The web client and phone**: `addSession` returns the Thread the host placed it in and the sheet opens it; its words
+  are "New Thread here" (an Apex's, "New conversation"); "Fork from here" on a reply opens the fork's own Thread once
+  it's listed; the same crumb sits under the Thread's bar (`src/web-client/thread-origin.tsx`).
+- **The mock desk** (`?mock`) answers `threadOrigin`, makes a new Thread from `threadCreateSession` unless the Thread is
+  an Apex (`?mock&app=apex` shows one), and gives each fork its own Thread.
+
+Not in this step: the rail still folds (only an Apex has several Sessions once split, so it folds nothing else), the
+workbench's cross-Thread tab strip (step 4) and the place chip (step 5). `carryDrafts` over
+`mako.thread-session-drafts.v1` waits on the host's `threadSplits` method (step 1).
+
+Left, each its own pull request:
+
+1. **The host's last pieces.** A `threadSplits` method for windows, so `carryDrafts` can run once over
+   `mako.thread-session-drafts.v1`; passing the place's owner on when it moves away (above); `forksOf` naming a
+   harness's own forks for the crumb; `live-forks.ts` dropping `thread: "new"`.
+2. **The notifications drop `threadSiblings`.** The rail's fold stays: an Apex keeps its conversations, so it is the
+   one row that folds.
+3. **The phone and split panes read an Apex's earlier conversations as history**, as the desk's main composer does.
 4. **The workbench's tabs** as above, replacing `session-tabs.tsx`, with the live mark from the rail's.
 5. **The place chip** in the header, reading `placeOf`'s worktree.
-6. **Turn it on.** `oneConversation` defaults on for every host (the isolation check goes); the Product surface
-   (`docs/product-surface.md`) is rewritten to match; `ThreadGroup` and `threadGroups` retire once no window reads them.
+6. **`ThreadGroup` and `threadGroups`** narrow to Apexes once no window reads them for anything else.

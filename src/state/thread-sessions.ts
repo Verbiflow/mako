@@ -11,6 +11,7 @@ import { acp, acpStore, activeAcp, useAcp, type AcpState, type StartFirst } from
 import { sameAcpPresence, selectAcpPresence, type AcpPresence } from "@/state/acp-presence"
 import { currentDescriptor, sayUnavailable } from "@/state/new-thread-start"
 import { prefsStore } from "@/state/prefs"
+import { apexesStore, useApexes } from "@/state/apexes"
 import { shallowEqual } from "@/state/store"
 import { tabsStore } from "@/state/tabs"
 import { toast } from "sonner"
@@ -202,6 +203,83 @@ export function currentThreadTabs(thread: string): SessionTab[] {
   })
 }
 
+/**
+ * Whether `thread` is an Apex. An Apex is one identity with many conversations, so its `+` starts a new conversation of
+ * it; a plain Thread is one conversation, so its `+` starts a new Thread in its place (`docs/one-conversation.md`).
+ */
+export function threadIsApex(thread: string | undefined): boolean {
+  return thread !== undefined && apexesStore.get().byThread[thread] !== undefined
+}
+
+export function useThreadIsApex(thread: string | undefined): boolean {
+  return useApexes((state) => thread !== undefined && state.byThread[thread] !== undefined)
+}
+
+/** What `+` makes, in the words its tab, its receipt and its button say. */
+export interface DraftWords {
+  /** The `+` button and the draft's tab. */
+  tab: string
+  /** The receipt over an empty draft: "New Thread beside …". */
+  heading: (title: string) => string
+  /** What sending does, under the heading. */
+  detail: string
+  /** The toast when a draft with text is put away. */
+  putAway: string
+}
+
+export function draftWords(apex: boolean): DraftWords {
+  return apex
+    ? {
+        tab: "New conversation",
+        heading: (title) => `New conversation of ${title}`,
+        detail: "Its Fins go on with this one, and earlier conversations become history. Nothing starts until you send.",
+        putAway: "Draft put away. A new conversation brings it back.",
+      }
+    : {
+        tab: "New Thread here",
+        heading: (title) => `New Thread beside ${title}`,
+        detail: "Same folder and branch. Nothing starts until you send.",
+        putAway: "Draft put away. New Thread here brings it back.",
+      }
+}
+
+/**
+ * An Apex's conversation that isn't its newest: history, read and never written to. Only the newest leads its Fins
+ * (`ThreadGroup.live`), so a message here would wake a conversation that no longer speaks for the Apex.
+ */
+export function apexHistory(group: ThreadGroup | undefined, session: string | undefined, apex: boolean): boolean {
+  return apex && group?.live !== undefined && session !== undefined && session !== group.live
+}
+
+/** The Thread on screen, when what's on screen is one of its Apex's earlier conversations. */
+export function useApexHistory(): string | undefined {
+  const { thread, session, draft } = useOnScreen()
+  const group = useThreadGroups((state) => (thread ? state.groups[thread] : undefined))
+  const apex = useThreadIsApex(thread)
+  return !draft && apexHistory(group, session, apex) ? thread : undefined
+}
+
+/**
+ * Open a Thread by its ID: an Apex's live conversation, else the one last shown in it, else its first. An archived
+ * Thread opens too: a fork's crumb names the Thread it came from wherever that went. False when this window lists
+ * nothing of it.
+ */
+export function openThreadById(thread: string): boolean {
+  inboxView.close()
+  const groups = threadGroupsStore.get()
+  const tabs = threadSessionTabs({
+    thread,
+    group: groups.groups[thread],
+    refs: threadsStore.get().threads,
+    presences: selectAcpPresence(acpStore.get()),
+    threadOf: groups.threadOf,
+  }).filter((tab): tab is Extract<SessionTab, { kind: "session" }> => tab.kind === "session")
+  const tab = tabs.find((each) => each.id === groups.groups[thread]?.live) ?? tabs.find((each) => each.id === groups.lastViewed[thread]) ?? tabs[0]
+  if (!tab) return false
+  openSessionTab(tab)
+  return true
+}
+
 /** The tab on screen: the new tab by its draft, any other by its Session. */
 export function onScreenTab(here: OnScreen): string | undefined {
   return here.draft ? here.draft.id : here.session
@@ -213,7 +291,7 @@ export function onScreenTab(here: OnScreen): string | undefined {
  * first Session's path), name the Thread in the rail, never one of its tabs.
  */
 export function sessionTabTitle(tab: SessionTab): string {
-  if (tab.kind === "draft") return "New session"
+  if (tab.kind === "draft") return draftWords(threadIsApex(tab.draft.thread)).tab
   const harness = tab.presence?.harness ?? tab.ref?.harness
   return tab.presence?.title ?? tab.ref?.title ?? (harness ? harnessLabel(harness) : "Untitled session")
 }
@@ -334,9 +412,9 @@ export function openSessionTab(tab: SessionTab, intent: "person" | "restore" = "
 }
 
 /**
- * Open the Thread's new tab: the one it already has, else a fresh one that
- * reuses an empty Session left by a start that failed. Nothing is created
- * until the first message is sent.
+ * `+` and Cmd+T: a draft beside the Thread on screen, the one it already has, else a fresh one. On a plain Thread it
+ * becomes a new Thread in the same place on its first send; on an Apex, a new conversation of the Apex, reusing an
+ * empty Session a start that failed left. Nothing is created until the first message is sent.
  */
 export function newSessionInThread(): boolean {
   inboxView.close()
@@ -373,7 +451,7 @@ export function closeSessionDraft(): boolean {
   const last = threadGroupsStore.get().lastViewed[draft.thread]
   const back = tabs.find((tab) => tab.id === last) ?? tabs.at(-1)
   if (back) openSessionTab(back)
-  if (kept) toast("Draft put away. A new tab in this Thread brings it back.")
+  if (kept) toast(draftWords(threadIsApex(draft.thread)).putAway)
   return true
 }
 
@@ -385,7 +463,7 @@ export function closeDraftTab(draft: SessionDraft): void {
   }
   const kept = draftHasContent(draft)
   discardSessionDraft(draft.thread)
-  if (kept) toast("Draft put away. A new tab in this Thread brings it back.")
+  if (kept) toast(draftWords(threadIsApex(draft.thread)).putAway)
 }
 
 /** Step through the Thread's tabs; false when the Thread on screen has one. */
@@ -436,10 +514,10 @@ export function openFoldedThread(thread: string, members: readonly FoldRow[]): v
 }
 
 /**
- * Send the new tab's first message, or set its goal or start its review in
- * place of one. The Session is created under the tab's ID, so a retry after
- * an unknown outcome finds the same Session. A start that fails brings the
- * tab back with the message restored.
+ * Send the draft's first message, or set its goal or start its review in place of one. The host makes the Session
+ * under the draft's ID, so a retry after an unknown outcome finds the same Session, and says which Thread it's in: a
+ * new Thread beside a plain one, which opens, or the Apex itself. A start that fails brings the draft back with the
+ * message restored.
  */
 export async function startInThread(
   draft: SessionDraft,
@@ -451,10 +529,11 @@ export async function startInThread(
     sayUnavailable(harness)
     return false
   }
-  const session = draft.session ?? (await getMako().threadCreateSession(draft.id, draft.thread)).session
-  const placed = { ...draft, session, harness }
+  const placement = draft.session
+    ? { thread: draft.placed ?? draft.thread, session: draft.session }
+    : await getMako().threadCreateSession(draft.id, draft.thread)
+  const placed: SessionDraft = { ...draft, session: placement.session, harness, ...(placement.thread !== draft.thread && { placed: placement.thread }) }
   putSessionDraft(placed, false)
-  const placement = { thread: draft.thread, session }
   const started = "prompt" in first
     ? await acp.startFresh(harness, draft.cwd, first.prompt, first.attachments, first.prompt, undefined, placement)
     : await acp.startWith(harness, draft.cwd, first, placement)
