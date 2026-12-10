@@ -178,13 +178,19 @@ function dayIndex(wall: { year: number; month: number; day: number }): number {
   return Math.round(Date.UTC(wall.year, wall.month - 1, wall.day) / 86_400_000)
 }
 
+/** A trigger's sentence, and the same schedule as written when the sentence says it in the person's own time. */
+export interface TriggerWords {
+  text: string
+  note?: string
+}
+
 /**
  * A schedule as the person reads it: in their own time when its zone isn't theirs ("Every day at 2:30 AM your time",
  * with "9:30 AM UTC" as its note), as written when it is ("Every day at 9:30 AM"). A day that moves between the zones
  * moves with it ("Every Sunday at 5:00 PM your time"); where no plain sentence says the shift (every weekday, a date of
  * the month), the schedule's own zone leads and the note says the person's time.
  */
-export function scheduleWords(cron: string, timezone: string, now = Date.now(), local = localZone()): { text: string; note?: string } {
+export function scheduleWords(cron: string, timezone: string, now = Date.now(), local = localZone()): TriggerWords {
   const preset = presetOf(cron)
   if (preset.kind === "minutes") return { text: `Every ${preset.every} minutes` }
   const next = nextRuns(cron, timezone, 1, now)[0]
@@ -225,7 +231,7 @@ function cadence(preset: Extract<ReturnType<typeof presetOf>, { hour: number }>,
 }
 
 /** A trigger as the form says it, with its condition; a schedule in the person's own time. */
-export function triggerFormWords(trigger: AutomationTrigger, now = Date.now(), local = localZone()): { text: string; note?: string } {
+export function triggerFormWords(trigger: AutomationTrigger, now = Date.now(), local = localZone()): TriggerWords {
   if (trigger.kind !== "schedule") return { text: triggerWithCondition(trigger) }
   const words = scheduleWords(trigger.cron, trigger.timezone, now, local)
   return { ...words, text: trigger.runWhen ? `${words.text}, only if ${lowerFirst(trigger.runWhen)}` : words.text }
