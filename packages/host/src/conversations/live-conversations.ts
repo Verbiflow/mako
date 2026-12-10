@@ -546,6 +546,12 @@ export class LiveConversations {
     return this.closing.closeForExit(ids)
   }
 
+  /** Whether Mako's exit now would cut this conversation's running turn and the next start go on with it by itself. */
+  continuesAfterExit(id: string): boolean {
+    const resident = this.records.get(id)
+    return resident !== undefined && this.closing.continuesAfterExit(resident)
+  }
+
   /** The listing's line for every conversation, without its Fins: what a job that looks often reads. */
   listed(): LiveSummary[] {
     return this.records.listing()
