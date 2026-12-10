@@ -760,13 +760,20 @@ export class LiveTransfers {
           (resident.bindingGenerations.get(dormantId) ?? 0) + 1
         )
       phase.phase = "closing"
-      try {
-        await Promise.all(
-          retiring.map(([dormantId, dormant]) =>
-            dormant.driver.close(dormantId)
-          )
-        )
-      } catch (error) {
+      const closes = await Promise.allSettled(retiring.map(([dormantId, dormant]) => Promise.resolve().then(() => dormant.driver.close(dormantId))))
+      // A source whose close failed but which its admission closes again until it's gone (`AdmittedLiveDriver.lingering`) is let go,
+      // and the switch completes: the destination runs its own session, and a later start of the source's binding waits
+      // for that process. Taken back instead, the conversation kept a process that takes no input and refused every
+      // message, or prepared its destination again at every attempt (2026-12-10). Only one nothing closes again is.
+      const kept = closes.find((result, index) => {
+        const [dormantId, dormant] = retiring[index]!
+        return result.status === "rejected" && !dormant.driver.lingering?.(dormantId)
+      })
+      const lingering = new Set(retiring.filter((_, index) => closes[index]?.status === "rejected").map(([dormantId]) => dormantId))
+      if (lingering.size && !kept)
+        hostWarn("transfer", "a switch completes while the harness it leaves closes; Mako closes that process again by itself", { conversation: source.session.id, from: previous.session.harness })
+      if (kept?.status === "rejected") {
+        const error: unknown = kept.reason
         // Back before its commit: only what this switch did to the binding is undone, on the state as it is now, so
         // whatever else was accepted meanwhile (a Stop, an edit, a removal, another switch behind it) stands. Its
         // message stays in the queue, and the switch waits with it under whatever hold it has.
@@ -790,7 +797,8 @@ export class LiveTransfers {
         const dormantBinding = bindings.find(
           (candidate) => candidate.id === dormantId
         )
-        if (dormantBinding?.nativeId)
+        // A process still closing keeps its session's hold; the conversation's close lets it go.
+        if (dormantBinding?.nativeId && !lingering.has(dormantId))
           this.host.dependencies.memory?.release(
             dormantBinding.provider,
             dormantBinding.nativeId,

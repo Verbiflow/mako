@@ -58,28 +58,36 @@ export class LiveClosing {
   async closeForExit(ids = this.parts.records.ids()): Promise<void> {
     const results = await Promise.allSettled(ids.map(async (id) => {
       const resident = this.access.resident(id)
-      if (
-        !resident ||
-        (resident.snapshot.session.status === "closed" &&
-          !resident.driver &&
-          !resident.connections.size &&
-          !resident.opening &&
-          !resident.hibernating &&
-          !resident.waking &&
-          !resident.transferOperation)
-      )
-        return
-      resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((request) => request.status === "queued" ? { ...request, status: "held" } : request) }
-      // The next host continues ordinary Threads by default, and Fins/Apexes regardless of that setting.
-      this.cutForNextHost(resident)
-      this.access.flush(resident)
+      if (!resident) return
+      const closed = resident.snapshot.session.status === "closed" &&
+        !resident.driver &&
+        !resident.connections.size &&
+        !resident.opening &&
+        !resident.hibernating &&
+        !resident.waking &&
+        !resident.transferOperation
+      if (!closed) {
+        resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((request) => request.status === "queued" ? { ...request, status: "held" } : request) }
+        // The next host continues ordinary Threads by default, and Fins/Apexes regardless of that setting.
+        this.cutForNextHost(resident)
+        this.access.flush(resident)
+      }
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
-        await Promise.race([this.close(id, true), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("A provider did not finish closing. Mako stayed open; wait for it to settle before trying again.")), 30_000) })])
+        // A process whose close failed is waited for too: the next host knows nothing of it, and would start its
+        // session beside it. Its admission closes it again by itself meanwhile (`AdmittedLiveDriver.lingering`).
+        const done = (closed ? Promise.resolve() : this.close(id, true)).then(() => this.lingering(resident))
+        await Promise.race([done, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("A provider did not finish closing. Mako stayed open; wait for it to settle before trying again.")), 30_000) })])
       } finally { clearTimeout(timer) }
     }))
     const failure = results.find((result) => result.status === "rejected")
     if (failure?.status === "rejected") throw failure.reason
+  }
+
+  /** Settles once no process of the conversation's bindings lingers after a close of it failed. */
+  private async lingering(resident: Resident): Promise<void> {
+    const { dependencies } = this.access
+    await Promise.all(this.access.control(resident).bindings.map((binding) => dependencies.driver(binding.provider)?.lingering?.(binding.id)))
   }
 
   /**
@@ -172,6 +180,7 @@ export class LiveClosing {
     const closings = [...resident.connections].map(
       ([bindingId, connection]) => ({
         bindingId,
+        driver: connection.driver,
         close: Promise.resolve().then(() =>
           connection.driver.close(bindingId)
         ),
@@ -185,6 +194,7 @@ export class LiveClosing {
       const openingDriver = resident.driver
       closings.push({
         bindingId: activeBindingId,
+        driver: openingDriver,
         close: Promise.resolve().then(() =>
           openingDriver.close(activeBindingId)
         ),
@@ -231,8 +241,16 @@ export class LiveClosing {
             : []
         })
       )
+      // A process whose close failed is let go as a closed one is: its admission closes it again until it's gone, and a
+      // message that reopens the conversation starts once it is (`AdmittedLiveDriver.lingering`). Kept, the conversation stayed closed
+      // with its process, and every message to it was refused as "still closing" (2026-12-10).
+      const lingering = closings.flatMap((closing) => {
+        const gone = failedBindings.has(closing.bindingId) ? closing.driver.lingering?.(closing.bindingId) : undefined
+        return gone ? [{ bindingId: closing.bindingId, gone }] : []
+      })
+      const kept = new Set([...failedBindings].filter((bindingId) => !lingering.some((each) => each.bindingId === bindingId)))
       for (const closing of closings)
-        if (!failedBindings.has(closing.bindingId))
+        if (!kept.has(closing.bindingId))
           resident.connections.delete(closing.bindingId)
       const retainedConnection =
         resident.connections.get(activeBindingId) ??
@@ -240,7 +258,8 @@ export class LiveClosing {
       resident.driver = retainedConnection?.driver ?? null
       // A session closed while still opening never reported its native id, so
       // the hold taken before its start is let go through the binding. A
-      // binding whose process did not confirm exit keeps its hold.
+      // binding whose process did not confirm exit keeps its hold until it's
+      // gone, unless the conversation opened again on it meanwhile.
       for (const binding of this.access.control(resident).bindings)
         if (binding.nativeId && !failedBindings.has(binding.id))
           releaseHold(
@@ -249,8 +268,19 @@ export class LiveClosing {
             binding.nativeId,
             id
           )
-      const failures = closeResults.flatMap((result) =>
-        result.status === "rejected" ? [result.reason] : []
+      for (const { bindingId, gone } of lingering) {
+        const binding = this.access.control(resident).bindings.find((candidate) => candidate.id === bindingId)
+        const nativeId = binding?.nativeId
+        if (binding && nativeId)
+          void gone.then(() => {
+            if (resident.snapshot.session.status === "closed" && !resident.driver)
+              releaseHold(dependencies.memory, binding.provider, nativeId, id)
+          })
+      }
+      if (lingering.length)
+        hostWarn("live", "a conversation closed while a provider's close failed; Mako closes its process again by itself", { conversation: id, bindings: lingering.length })
+      const failures = closeResults.flatMap((result, index) =>
+        result.status === "rejected" && kept.has(closings[index]?.bindingId ?? "") ? [result.reason] : []
       )
       if (failures.length) {
         resident.snapshot = {

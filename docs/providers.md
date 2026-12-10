@@ -465,7 +465,8 @@ stop also pauses what was queued for the Fin (`halt`), and a stop of one
 stopped already ends whatever still runs there. A paused message first in
 line holds the ones behind it (the person editing it keeps its place), and
 nobody presses Resume on a Fin's queue, so a message that reaches a Fin
-sends on what its stop or an exit paused behind it (`resumeFin`), never
+sends on what its stop or an exit paused behind it (`resumeFin`), its Apex's
+messages and Mako's notes, never
 one the person paused to edit (`LiveRequest.editing`); a stopped
 Fin that is an Apex hears its own Fins' digests only then (`ready`). A Fin
 reads working only from `LiveConversations.atWork`: a turn running, a
@@ -899,7 +900,12 @@ default) wakes the Apex for results and questions, `finish` for results
 only, `never` for none unless it waited; a question its Apex doesn't hear is
 the person's, never dropped. A Fin's turn an exit or an update cut short
 always continues in the next host (`LeftTurn.always`), and its messages the
-exit paused go on. So does an Apex's own turn while it has open Fins
+exit paused go on: its Apex's, and Mako's own notes (a wait that fired, an ask
+to report, a pull request's outcome), which only Mako would send on. A note
+the host quit while handing over waited again, paused, and the next host sent
+on only the Apex's, so it held every message behind it, the person's too, for
+good (2026-12-10, `test:held-note-restart`). An ask to report the Fin answered
+since is dropped at its handoff (`Agents.admits`). So does an Apex's own turn while it has open Fins
 (`inTree`, `continueCrashed`), under the same loop guard. The next host reads
 every journal that resume looks at in first, one at a time and a slice at a
 time (`Agents.resumeInSlices`, `LiveConversations.readIn`): read whole, a
