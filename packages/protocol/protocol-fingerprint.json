@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 39
     },
-    "sha256": "498f8f0762722b56226370a5db44cc18b747db0f24e594a2f58acc5326b978c5",
+    "sha256": "4aad7e55c06726423992711bc36f0785d714b91bb2fffda49afd687511d6ed37",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -161,11 +161,13 @@
       "automations-cloud:AWAY_STEPS[0]": "b4e2330b0476ebe4",
       "automations-cloud:AWAY_STEPS[1]": "bf99c34ab6beaa66",
       "automations-cloud:AWAY_STEPS[2]": "f3010736707aae1a",
+      "automations-cloud:AccountPullSchema": "9b8f58aa0b7c8522",
+      "automations-cloud:AccountPullsSchema": "03a521d9d442fff8",
       "automations-cloud:AutomationsChangedEventSchema": "0fa86d027faf2a20",
       "automations-cloud:AwayOrderSchema": "af7277036e083748",
       "automations-cloud:AwayStepSchema": "4ee4d05a2b9c3289",
       "automations-cloud:CloudAutomationIdSchema": "2bfe0dca043e4ada",
-      "automations-cloud:CloudAutomationSchema": "1059e3191db3b128",
+      "automations-cloud:CloudAutomationSchema": "da5f48179405fe83",
       "automations-cloud:CloudCauseSchema": "3679455b97f38c4f",
       "automations-cloud:CloudClaimSchema": "7773d234b84ffd3b",
       "automations-cloud:CloudHookSchema": "058b13e876456346",
@@ -173,7 +175,7 @@
       "automations-cloud:CloudRunStartSchema": "4b7d321f591886d0",
       "automations-cloud:CloudRunStartedSchema": "7eafb236bc528d9c",
       "automations-cloud:CloudRunsSchema": "72391d421b081928",
-      "automations-cloud:CloudTriggerSchema": "4a2c89231778f2ec",
+      "automations-cloud:CloudTriggerSchema": "bf1fe2bd1fb3d1c2",
       "automations-cloud:DEFAULT_AWAY_ORDER[0]": "b4e2330b0476ebe4",
       "automations-cloud:DEFAULT_AWAY_ORDER[1]": "bf99c34ab6beaa66",
       "automations-cloud:DEFAULT_AWAY_ORDER[2]": "f3010736707aae1a",
@@ -204,7 +206,16 @@
       "automations-cloud:PLACEMENT_STEPS[2]": "bf99c34ab6beaa66",
       "automations-cloud:PLACEMENT_STEPS[3]": "f3010736707aae1a",
       "automations-cloud:PLACEMENT_STEPS[4]": "8cbbdb54001b660d",
+      "automations-cloud:PULLS_MAX": "983bd614bb5afece",
+      "automations-cloud:PULLS_PATH": "00023843b95696c0",
+      "automations-cloud:PULLS_PER_REPORT": "ad57366865126e55",
+      "automations-cloud:PULL_ATTEMPTS_A_DAY": "d4735e3a265e16ee",
+      "automations-cloud:PULL_KEPT_MS": "349f072a14b59b1b",
       "automations-cloud:PlacementSchema": "1eaf4e8c1586f5b1",
+      "automations-cloud:PullClaimAnswerSchema": "659c1d9fff7af4b8",
+      "automations-cloud:PullClaimSchema": "21e6fc508ab863ea",
+      "automations-cloud:PullReportSchema": "09a5df8608389dd7",
+      "automations-cloud:ReportedPullSchema": "6c84d820536244e1",
       "automations-cloud:RuleTargetSchema": "99cf4547282d7d13",
       "automations-cloud:SENTRY_EVENTS[0]": "bab2aaebb58226e4",
       "automations-cloud:SENTRY_EVENTS[1]": "d8f4609784dacf36",
@@ -981,6 +992,10 @@
       {
         "sha256": "498f8f0762722b56226370a5db44cc18b747db0f24e594a2f58acc5326b978c5",
         "reason": "Automations' placement order is additive. A registration keeps whenAway as its old word (whenAwayWord) beside the new optional away, device and waitGraceMs, which an older account's object schema drops. A run's placeName and placedBecause are optional; missed reaches only a reader that asks /runs with v=2 (AUTOMATIONS_RUNS_VERSION), and runForReader writes it as skipped for every older Mac, claim answers included. packages/protocol/test/automations-placement.mjs and scripts/test-automations-cloud.ts prove both."
+      },
+      {
+        "sha256": "4aad7e55c06726423992711bc36f0785d714b91bb2fffda49afd687511d6ed37",
+        "reason": "A registration's triggers gain pull-checks, sent only for Fix failing checks under the person's own key. Older builds never send or read it. A newer build registering with an older account is refused and retried, and until it's registered it watches only its own pull requests as before (PullChecks reads the account only once cloudRegistered). An older account answers 404 for the pulls routes, which reads as none. Held by scripts/test-pull-checks.ts (not linked) and scripts/test-automations-cloud.ts (registered under the person's key)."
       }
     ]
   },

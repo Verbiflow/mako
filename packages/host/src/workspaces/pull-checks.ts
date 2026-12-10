@@ -358,7 +358,7 @@ export class PullChecks {
         this.#due.delete(headKey)
       } else this.#later(headKey, now)
     }
-    if (account && seen.length) await account.report(seen).catch((error: unknown) => hostWarn("automations", "what this device read of pull requests couldn't be reported", { error: errorMessage({ error }) }))
+    if (account && seen.length) await account.report(seen).catch((error: Error) => hostWarn("automations", "what this device read of pull requests couldn't be reported", { error: error.message }))
     // A head waiting on its checks with no window's pass reading them: the summaries are asked, now and then.
     if (waiting && now - this.#refreshedAt >= REFRESH_MS) {
       this.#refreshedAt = now
@@ -489,8 +489,8 @@ export class PullChecks {
       if (await this.#deps.exists(each.own.worktree)) return { folder: each.own.worktree, branch: pull.branch }
       return { folder: each.own.repoRoot, branch: pull.branch, worktree: true, pull: pull.number }
     }
-    const root = await this.#deps.checkout?.(each.repository).catch((error: unknown) => {
-      hostWarn("automations", "a checkout for a failed pull request couldn't be made", { pull: each.key, error: errorMessage({ error }) })
+    const root = await this.#deps.checkout?.(each.repository).catch((error: Error) => {
+      hostWarn("automations", "a checkout for a failed pull request couldn't be made", { pull: each.key, error: error.message })
       return undefined
     })
     return root ? { folder: root, branch: pull.branch, worktree: true, pull: pull.number } : undefined

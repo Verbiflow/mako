@@ -539,6 +539,13 @@ export const PullClaimSchema = z.lazy(() => z.object({
 }))
 export type PullClaim = z.infer<typeof PullClaimSchema>
 
+/** `POST PULLS_PATH/claim`'s answer: 200 the device's, 409 why not, with the run that holds it when one does. */
+export const PullClaimAnswerSchema = z.lazy(() => z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), run: CloudRunSchema }),
+  z.object({ ok: z.literal(false), why: z.string().max(80), run: CloudRunSchema.optional() }),
+]))
+export type PullClaimAnswer = z.infer<typeof PullClaimAnswerSchema>
+
 /** `owner/name#12`, lower-cased: a pull request's key in the set and in a head's occurrence. */
 export function pullKey(repository: string, number: number): string {
   return `${repository.toLowerCase()}#${number}`
@@ -554,7 +561,7 @@ export async function pullChecksOccurrence(repository: string, number: number, h
 }
 
 /** What a failed head's run reads of it, fenced as its event: the pull request, its head, and what failed. */
-export function pullChecksEvent(claim: PullClaim): { summary: string; url: string; payload: { repository: string; number: number; branch: string; head: string; failed: string[] } } {
+export function pullChecksEvent(claim: PullClaim) {
   const named = claim.failed.slice(0, 4).join(", ") + (claim.failed.length > 4 ? `, ${claim.failed.length - 4} more` : "")
   return {
     summary: neutral(`Checks failed on ${pullKey(claim.repository, claim.number)} at ${claim.head.slice(0, 12)}: ${named}`),

@@ -1,4 +1,4 @@
-import { CloudAutomationSchema, whenAwayWord, type AccountPull, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger, type PullClaim, type ReportedPull } from "@mako/protocol/automations-cloud"
+import { CloudAutomationSchema, whenAwayWord, type AccountPull, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger, type PullClaim, type PullClaimAnswer, type ReportedPull } from "@mako/protocol/automations-cloud"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { z } from "zod"
 import {
@@ -61,7 +61,7 @@ export interface AutomationCloudApi {
   /** Fix failing checks' pull requests (`PULLS_PATH`): the account's set, this device's report, and a failed head's claim. */
   pulls?(): Promise<AccountPull[]>
   reportPulls?(pulls: ReportedPull[]): Promise<void>
-  claimPull?(claim: PullClaim): Promise<CloudClaim>
+  claimPull?(claim: PullClaim): Promise<PullClaimAnswer>
 }
 
 /** The device that registers an automation, as the account keeps each one that does. */

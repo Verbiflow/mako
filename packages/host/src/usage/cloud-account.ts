@@ -3,7 +3,7 @@ import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRun
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
-import { AccountPullsSchema, AUTOMATIONS_PATH, AUTOMATIONS_RUNS_VERSION, CloudClaimSchema, CloudHookSchema, CloudRunSchema, PULLS_PATH, type AccountPull, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type PullClaim, type ReportedPull } from "@mako/protocol/automations-cloud"
+import { AccountPullsSchema, AUTOMATIONS_PATH, AUTOMATIONS_RUNS_VERSION, CloudClaimSchema, CloudHookSchema, CloudRunSchema, PullClaimAnswerSchema, PULLS_PATH, type AccountPull, type PullClaimAnswer, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type PullClaim, type ReportedPull } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
 import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadDesktopPath, ThreadDesktopSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadDesktop, type ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
@@ -137,6 +137,9 @@ import { Agent as HttpsAgent } from "node:https"
 import type WebSocketClient from "ws"
 import { askDirectRoutes } from "../contracts/direct-routes.js"
 import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
+
+/** The account's pull request records, each read on its own so one this build can't read is passed over. */
+const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).loose())
 
 /** How long a browser sign-in may take; the cloud's sign-in request lasts as long. */
 const SIGN_IN_MS = 10 * 60_000
@@ -1109,7 +1112,7 @@ export class CloudAccounts {
   async automationPulls(): Promise<AccountPull[]> {
     const response = await this.#call("automations.pulls", "GET", PULLS_PATH, undefined, false, [404])
     if (response.status === 404) return []
-    const page = z.object({ pulls: z.array(z.unknown()) }).loose().parse(await response.json())
+    const page = PullsPageSchema.parse(await response.json())
     return page.pulls.flatMap((pull) => AccountPullsSchema.safeParse({ pulls: [pull] }).data?.pulls ?? [])
   }
 
@@ -1119,8 +1122,8 @@ export class CloudAccounts {
   }
 
   /** Claims a failed head before this device handles it: this device's (200), or the run that holds it and why (409). */
-  async claimAutomationPull(claim: PullClaim): Promise<CloudClaim> {
-    return CloudClaimSchema.parse(await (await this.#call("automations.pulls.claim", "POST", `${PULLS_PATH}/claim`, claim, false, [409])).json())
+  async claimAutomationPull(claim: PullClaim): Promise<PullClaimAnswer> {
+    return PullClaimAnswerSchema.parse(await (await this.#call("automations.pulls.claim", "POST", `${PULLS_PATH}/claim`, claim, false, [409])).json())
   }
 
   /** A webhook made in the account, or its secret rotated: the secret is in this answer only. */
