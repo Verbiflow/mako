@@ -868,9 +868,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       claim: (input) => cloud.claimAutomationRun(input),
       decline: (input) => cloud.declineAutomationRun(input),
       hook: (input) => cloud.automationHook(input),
-      pulls: () => cloud.automationPulls(),
-      reportPulls: (pulls) => cloud.reportAutomationPulls(pulls),
-      claimPull: (claim) => cloud.claimAutomationPull(claim),
     },
     onAutomationsChanged: (listener) => {
       automationListeners.add(listener)

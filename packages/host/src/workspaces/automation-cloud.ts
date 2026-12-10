@@ -1,4 +1,4 @@
-import { CloudAutomationSchema, whenAwayWord, type AccountPull, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger, type PullClaim, type PullClaimAnswer, type ReportedPull } from "@mako/protocol/automations-cloud"
+import { CloudAutomationSchema, whenAwayWord, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger } from "@mako/protocol/automations-cloud"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { z } from "zod"
 import {
@@ -14,7 +14,6 @@ import {
   type AutomationRun,
   type AutomationRunStatus,
   type AutomationTrigger,
-  USER_AUTOMATIONS,
 } from "../contracts/automations.js"
 import type { FinTarget } from "../contracts/fin-tuning.js"
 import type { ForwardedOutcome } from "../contracts/config-proposals.js"
@@ -58,10 +57,6 @@ export interface AutomationCloudApi {
   claim(input: { project: string; id: string; occurrence: string; cause: CloudRun["cause"] }): Promise<CloudClaim>
   decline(input: { project: string; id: string; occurrence: string; why: string }): Promise<void>
   hook(input: { name: string; provider: "webhook" | "linear" | "sentry"; rotate?: boolean; secret?: string }): Promise<CloudHook>
-  /** Fix failing checks' pull requests (`PULLS_PATH`): the account's set, this device's report, and a failed head's claim. */
-  pulls?(): Promise<AccountPull[]>
-  reportPulls?(pulls: ReportedPull[]): Promise<void>
-  claimPull?(claim: PullClaim): Promise<PullClaimAnswer>
 }
 
 /** The device that registers an automation, as the account keeps each one that does. */
@@ -73,8 +68,7 @@ export interface RegisteringDevice {
 /** A project's GitHub repository, as the account names it: its stable key, and what a cloud run clones. */
 export interface ProjectRepository {
   key: string
-  /** Absent for one the account holds under the person's own key (`heldUnderPerson`), whose runs bring their own. */
-  repository?: { url: string; branch?: string }
+  repository: { url: string; branch?: string }
 }
 
 export interface AutomationCloudDeps {
@@ -90,8 +84,6 @@ export interface AutomationCloudDeps {
   device?(): Promise<RegisteringDevice | undefined>
   /** What the person's rule for Fins number `rule` names now; undefined when they have no such rule. */
   ruleTarget?(rule: number): FinTarget | undefined
-  /** A failed head the account offered this device (Fix failing checks), handled by its watch (`PullChecks.offered`). */
-  pullOffered?(run: CloudRun): Promise<void>
   /** A sync that couldn't reach the account is tried again after this long. */
   retryMs?: number
   /**
@@ -116,15 +108,7 @@ export function wantsCloud(definition: AutomationDefinition): boolean {
   const { place } = definition.start
   const order = awayOrderOf(definition.start)
   const onlyHere = place === "here" && order.length === 1 && order[0] === "wait"
-  return definition.triggers.some((trigger) => triggerFiresInCloud(trigger) || trigger.kind === "pull-checks" || (trigger.kind === "schedule" && !onlyHere))
-}
-
-/**
- * Whether the account holds it under the person's own key (`USER_AUTOMATIONS`), with no repository of its own: Fix
- * failing checks, whose every run is a pull request's, in that pull request's repository.
- */
-export function heldUnderPerson(project: string, definition: AutomationDefinition): boolean {
-  return project === USER_AUTOMATIONS && definition.triggers.every((trigger) => trigger.kind === "pull-checks")
+  return definition.triggers.some((trigger) => triggerFiresInCloud(trigger) || (trigger.kind === "schedule" && !onlyHere))
 }
 
 /** The triggers the account holds of a definition, as it reads them: a schedule and the cloud kinds, nothing of this Mac's own. */
@@ -137,7 +121,6 @@ function cloudTriggers(triggers: readonly AutomationTrigger[]): CloudTrigger[] {
       case "linear":
       case "sentry":
       case "webhook":
-      case "pull-checks":
         return [trigger]
       default:
         return []
@@ -158,7 +141,7 @@ export function registrationOf(definition: AutomationDefinition, local: Automati
     name: definition.name,
     fingerprint: automationFingerprint(definition),
     brief: automationBriefText(definition.prompt),
-    ...(project.repository && { repository: project.repository }),
+    repository: project.repository,
     start: {
       ...(start.harness && { harness: start.harness }),
       ...(start.model && { model: start.model }),
@@ -291,7 +274,7 @@ export class AutomationCloud {
         const on = local.enabled && !local.paused && isApproved(local, view.fingerprint) && view.standing !== "paused" && view.standing !== "off"
         if (!on || !wantsCloud(definition)) continue
         wanted.add(definition.id)
-        const repository = heldUnderPerson(project, definition) ? { key: USER_AUTOMATIONS } : await this.#deps.repository(project)
+        const repository = await this.#deps.repository(project)
         if (!repository) {
           await automations.setCloudRegistered(project, definition.id, { issue: "Its project has no GitHub origin, so the cloud account can't hold its triggers." })
           wanted.delete(definition.id)
@@ -312,11 +295,7 @@ export class AutomationCloud {
         const held = this.#registration(project, definition.id)
         if (held && held.key === repository.key && held.fingerprint === sent && local.cloudRegistered) continue
         if (held && held.key !== repository.key) await api.unregister(held.key, definition.id)
-        // One held under the person's key that an account from before it refuses (it doesn't know its trigger) waits on
-        // its row and is asked again on the next sync; the rest of the person's automations are still registered.
-        const answer = heldUnderPerson(project, definition)
-          ? await api.register(registrationOf(definition, local, repository, Date.now(), ruled, device)).catch((error: Error) => ({ conflict: `The cloud account can't hold it yet: ${error.message}` }))
-          : await api.register(registrationOf(definition, local, repository, Date.now(), ruled, device))
+        const answer = await api.register(registrationOf(definition, local, repository, Date.now(), ruled, device))
         if ("ok" in answer) {
           store.setCloudRegistration(project, definition.id, { key: repository.key, fingerprint: sent })
           await automations.setCloudRegistered(project, definition.id, { ok: true })
@@ -367,9 +346,7 @@ export class AutomationCloud {
         const project = store.cloudRegistrations().find((each) => each.key === run.project && each.id === run.automation)?.project
         if (!project) continue
         try {
-          // A failed head the account offered this device: Fix failing checks takes it, in the pull request's checkout.
-          if (run.status === "offered" && run.place !== undefined && run.place === this.#self && this.#deps.pullOffered && run.occurrence.startsWith("checks-")) await this.#deps.pullOffered(run)
-          else if (run.status === "offered" && run.place !== undefined && run.place === this.#self) await automations.offered(project, run)
+          if (run.status === "offered" && run.place !== undefined && run.place === this.#self) await automations.offered(project, run)
           else if (!(run.status === "device" && run.place === this.#self)) await automations.recordCloud(cloudRunRecord(project, run, this.#self))
         } catch (error) {
           hostWarn("automations", "a cloud run couldn't be taken here", { automation: run.automation, occurrence: run.occurrence, error: error instanceof Error ? error.message : String(error) })

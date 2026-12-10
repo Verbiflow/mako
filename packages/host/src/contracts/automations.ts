@@ -69,10 +69,9 @@ export const CommitTriggerSchema = z.lazy(() => z.object({
 export const ManualTriggerSchema = z.lazy(() => z.object({ kind: z.literal("manual") }))
 
 /**
- * When a pull request one of the person's Threads opened, wherever it ran, has its head's checks settle with a failure,
- * and that Thread is gone (`PullChecks`, `workspaces/pull-checks.ts`): a Thread that still exists is told instead, and
- * no run starts. Only the person's own automations hear it; linked to their account, each head is claimed there so one
- * place handles it.
+ * When a pull request one of this device's Threads opened has its head's checks settle with a failure, and that
+ * Thread is gone (`PullChecks`, `workspaces/pull-checks.ts`): a Thread that still exists is told instead, and no run
+ * starts. Only the person's own automations hear it.
  */
 export const PullChecksTriggerSchema = z.lazy(() => z.object({ kind: z.literal("pull-checks") }))
 
@@ -506,10 +505,9 @@ export const AutomationRunSchema = z.lazy(() => z.object({
   }).optional(),
   /**
    * The checkout it works in, when that's a pull request's and not its project's (`pull-checks`): `folder` as it is, or
-   * with `worktree`, a new worktree of the repository at `folder` on `branch`; with `pull`, that pull request's head
-   * branch, fetched and tracking the remote's when only the remote has it.
+   * with `worktree`, a new worktree of the repository at `folder` on `branch`.
    */
-  checkout: z.object({ folder: z.string().min(1).max(4096), branch: z.string().min(1).max(200), worktree: z.literal(true).optional(), pull: z.number().int().positive().optional() }).optional(),
+  checkout: z.object({ folder: z.string().min(1).max(4096), branch: z.string().min(1).max(200), worktree: z.literal(true).optional() }).optional(),
   /** Its Thread: the conversation on this host, its Thread id once known, and the message this run sent. */
   thread: z.object({ conversation: z.string().max(200), thread: z.string().max(200).optional(), request: z.string().max(200), place: z.string().max(200).optional(), branch: z.string().max(200).optional() }).optional(),
   /** How its Thread's turn ended, in a Fin report's words: done, failed, blocked or needs-input, and its last reply. */
