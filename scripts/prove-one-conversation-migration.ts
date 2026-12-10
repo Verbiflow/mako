@@ -114,6 +114,7 @@ const started = performance.now()
 const first = openThreadStore(path, { oneConversation: true })
 const elapsed = performance.now() - started
 assert.equal(first.problem, undefined, first.problem)
+assert.ok(first.store, "the store opened")
 first.store.close()
 const stampDb = new DatabaseSync(path, { readOnly: true })
 const stampRow = stampDb.prepare("SELECT value FROM store_meta WHERE key = ?").get(SPLIT_STAMP)
@@ -127,6 +128,7 @@ assert.equal(digest(copy), beforeDigest, "and the copy is the store as it was")
 
 const second = openThreadStore(path, { oneConversation: true })
 assert.equal(second.problem, undefined)
+assert.ok(second.store, "the store opened again")
 second.store.close()
 assert.equal(digest(path), afterDigest, "a second open changes nothing")
 

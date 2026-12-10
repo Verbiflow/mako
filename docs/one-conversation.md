@@ -324,3 +324,5 @@ Left, each its own pull request:
 4. **The workbench's tabs** as above, replacing `session-tabs.tsx`, with the live mark from the rail's.
 5. **The place chip** in the header, reading `placeOf`'s worktree.
 6. **`ThreadGroup` and `threadGroups`** narrow to Apexes once no window reads them for anything else.
+7. **`scripts/test-packaged-thread-sessions.mjs`**, the installed-app evidence run by hand, still expects `+` and a fork
+   to join their Thread as tabs; it reads them as Threads beside it once rewritten.

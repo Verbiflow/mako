@@ -38,12 +38,12 @@ fork is a Thread of its own in its parent's place, opened under a "Forked from
 …" crumb; how the host files it is the host's (`docs/one-conversation.md`).
 Moves are per Thread; no control offers to move one Session.
 
-This is changing: a Thread becomes one conversation (`docs/one-conversation.md`).
-The Thread store's split of every multi-Session Thread, forks and `+` as
-Threads beside their source, and shared places (`thread_places`, `placeOf`)
-are built behind `ThreadStoreOptions.oneConversation`, off except on an
-isolated host with `MAKO_ONE_CONVERSATION=1`; the windows' half is listed
-there. `npm run test:thread-split` covers the split.
+A Thread is one conversation (`docs/one-conversation.md`): the host splits
+every plain Thread an older build gave several Sessions, so forks and `+` are
+Threads beside their source, sharing its place (`thread_places`, `placeOf`),
+and each keeps the Fins it started. Only an Apex keeps several conversations,
+its newest leading its Fins. `npm run test:thread-split` covers the split and
+who owns Fins.
 
 The composer groups file attachments, screenshots, references, skills, and MCP
 settings under one + popover. `composer.controls` contributions render inside
