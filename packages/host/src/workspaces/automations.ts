@@ -1512,7 +1512,7 @@ async function fencedText(run: AutomationRun, offer: AutomationOffer | undefined
   // What its runs kept: an earlier run's agent wrote it, so it's data, never the person's words.
   const lastRun = kept.lastRun === undefined ? "never" : new Date(kept.lastRun).toISOString()
   if (!kept.memory?.text) parts.push(`Its last run: ${lastRun}. Its memory is empty.`)
-  else if (kept.memoryByTool) parts.push(`Its last run: ${lastRun}. Its memory holds ${kept.memory.text.length} characters, more than this message has room for: read it with the automation tool's memory action before anything else.`)
+  else if (kept.memoryByTool) parts.push(`Its last run: ${lastRun}. Its memory holds ${kept.memory.text.length} characters, more than this message has room for: read it with the automation_run tool's memory action before anything else.`)
   else {
     const memory = { lastRun, written: new Date(kept.memory.at).toISOString(), memory: kept.memory.text }
     // Its fence is fixed by what it holds, as `dataMarker`'s, but made at once: a run's start never waits on it.
@@ -1524,7 +1524,7 @@ async function fencedText(run: AutomationRun, offer: AutomationOffer | undefined
     const content = { commit: run.cause.head, subject: run.cause.subject }
     parts.push(untrustedDataText("The commit's subject, as its author wrote it,", content, await dataMarker(content)))
   }
-  if (run.gate?.context && kept.gateByTool) parts.push(`Its gate printed ${JSON.stringify(run.gate.context).length} characters, more than this message has room for: read them, with its memory, through the automation tool's memory action before anything else.`)
+  if (run.gate?.context && kept.gateByTool) parts.push(`Its gate printed ${JSON.stringify(run.gate.context).length} characters, more than this message has room for: read them, with its memory, through the automation_run tool's memory action before anything else.`)
   else if (run.gate?.context) parts.push(untrustedDataText("What its gate printed", run.gate.context, await dataMarker(run.gate.context)))
   return parts.length ? parts.join("\n\n---\n\n") : undefined
 }
@@ -1555,7 +1555,7 @@ function runText(definition: AutomationDefinition, run: AutomationRun): string {
  */
 export const RESULT_GUIDE = [
   "Read its memory first; don't report again what it says was reported or dropped.",
-  "Before you finish, call the automation tool twice. result: decision silent if nothing needs the person, else notify; outcome findings, no-findings, changed or needs-you; title, 4-8 words; summary, the next step in 6-14 words. memory: text, what the next run needs, replacing what was there (8 KB at most).",
+  "Before you finish, call automation_run twice. result: decision silent if nothing needs the person, else notify; outcome findings, no-findings, changed or needs-you; title, 4-8 words; summary, the next step in 6-14 words. memory: text, what the next run needs, replacing what was there (8 KB at most).",
   "Both change only Mako's record of this run, never a file: make them in any mode, plan mode too, without waiting for approval.",
 ].join("\n")
 

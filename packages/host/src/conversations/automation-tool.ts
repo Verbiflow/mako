@@ -9,7 +9,7 @@ import { approvedDefinitionOf, AUTOMATION_DEFINITION_GUIDE, AutomationRunReportS
 import type { ProposalChange } from "../contracts/config-proposals.js"
 import type { JsonValue } from "../contracts/json.js"
 import { dataMarker, untrustedDataText } from "@mako/protocol/automations-cloud"
-import { AFTER_ACT, type AutomationActInput, type AutomationActResult } from "../contracts/thread-tools.js"
+import { AFTER_ACT, type AutomationActInput, type AutomationActResult, type AutomationRunInput } from "../contracts/thread-tools.js"
 import type { AgentAskGate } from "./agent-ask-gate.js"
 import { OnceByKey } from "./once-by-key.js"
 
@@ -58,13 +58,13 @@ export class AutomationTool {
     this.#deps = deps
   }
 
-  async act(caller: AgentCaller, input: AutomationActInput): Promise<AutomationActResult> {
+  async act(caller: AgentCaller, input: AutomationActInput | AutomationRunInput): Promise<AutomationActResult> {
     const automations = this.#deps.automations()
     if (!automations) return { refused: "unavailable", why: "This host has no automations." }
     const own = caller.kind === "agent" ? this.#deps.conversationOf(caller.session) : undefined
     if (caller.kind === "agent" && !own) return { refused: "no-thread", why: "No conversation here has that Session. Call it from a Thread's mako tools, or its shell, where MAKO_SESSION_ID names it." }
     // A run's own bookkeeping: its Thread names the run, so no project is asked for.
-    if (input.action === "result" || input.action === "memory") {
+    if (isRunInput(input)) {
       if (!own) return { refused: "no-thread", why: `${input.action} is for an automation's run, from its own Thread.` }
       try {
         return input.action === "result" ? await this.#result(automations, own, input) : await this.#memory(automations, own, input)
@@ -115,7 +115,7 @@ export class AutomationTool {
       this.run(change, id, project, own ? { kind: "agent", conversation: own } : { kind: "person" }, `${own ?? "person"}\0${input.clientKey}`))
   }
 
-  async #result(automations: AutomationToolApi, own: string, input: AutomationActInput): Promise<AutomationActResult> {
+  async #result(automations: AutomationToolApi, own: string, input: AutomationRunInput): Promise<AutomationActResult> {
     const parsed = AutomationRunReportSchema.safeParse({ decision: input.decision, outcome: input.outcome, title: input.title, summary: input.summary, at: 0 })
     if (!parsed.success) return { refused: "invalid", why: `result takes decision (notify or silent), outcome (findings, no-findings, changed or needs-you), title (4-8 words) and summary (6-14 words): ${parsed.error.issues.slice(0, 3).map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}` }
     if (!automations.report) return { refused: "unavailable", why: "This host keeps no run results." }
@@ -125,7 +125,7 @@ export class AutomationTool {
     return { outcome: "reported", decision: parsed.data.decision, next: parsed.data.decision === "silent" ? "Finish your turn without more words: the person hears nothing of this run, and its Thread is archived if it's its own." : "Finish your turn with your report as your last reply: the person reads it." }
   }
 
-  async #memory(automations: AutomationToolApi, own: string, input: AutomationActInput): Promise<AutomationActResult> {
+  async #memory(automations: AutomationToolApi, own: string, input: AutomationRunInput): Promise<AutomationActResult> {
     if (!automations.memory) return { refused: "unavailable", why: "This host keeps no automation memory." }
     const kept = await automations.memory(own, input.text)
     if ("refused" in kept) return { refused: input.text !== undefined && kept.refused.startsWith("Its memory holds") ? "invalid" : "no-thread", why: kept.refused }
@@ -228,8 +228,15 @@ function proposalJson(proposal: AutomationProposal): JsonValue {
   return json({ proposal: proposal.id, status: proposal.status, change: proposal.change, id: proposal.automation, expiresAt: new Date(proposal.expiresAt).toISOString(), diff: automationDiff(proposal.before, proposal.after), ...(proposal.note && { note: proposal.note }) })
 }
 
-/** `mako:automations-act`. */
+/** A run's own record (`automation_run`), told from the `automation` tool's actions by its action. */
+function isRunInput(input: AutomationActInput | AutomationRunInput): input is AutomationRunInput {
+  return input.action === "result" || input.action === "memory"
+}
+
+/** `mako:automations-act`, the `automation` tool, and `mako:automations-run`, a run's `automation_run`. */
 export function declareAutomationToolMethods(methods: MethodTable, tool: () => Pick<AutomationTool, "act"> | undefined): void {
   methods.handle("mako:automations-act", (caller: AgentCaller, input: AutomationActInput) =>
+    caller.kind === "person" && machineCall() ? { refused: "no-thread" as const, why: NOT_THE_PERSON } : tool()?.act(caller, input) ?? { refused: "unavailable", why: "This host has no automations." })
+  methods.handle("mako:automations-run", (caller: AgentCaller, input: AutomationRunInput) =>
     caller.kind === "person" && machineCall() ? { refused: "no-thread" as const, why: NOT_THE_PERSON } : tool()?.act(caller, input) ?? { refused: "unavailable", why: "This host has no automations." })
 }

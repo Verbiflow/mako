@@ -737,7 +737,8 @@ export interface AutomationDraft {
  * | `cloud-start` | `(launch: JsonValue)`, a `CloudRunStart` | `{ harness, modeId }`: on a cloud Thread's host, a cloud run started as one on the Mac |
  * | `hook` | `(name: string, provider?: "webhook" \| "linear" \| "sentry", rotate?: boolean, secret?: string)` | `AutomationHook`: made, or its secret rotated |
  *
- * and `mako:automations-act`, the agent's `automation` tool (`contracts/thread-tools.ts`).
+ * and `mako:automations-act`, the agent's `automation` tool, and `mako:automations-run`, a run's `automation_run` tool
+ * (`contracts/thread-tools.ts`).
  */
 export const AUTOMATION_CALLS = {
   read: "mako:automations-read",
@@ -755,6 +756,7 @@ export const AUTOMATION_CALLS = {
   forwardSettle: "mako:automations-forward-settle",
   cloudStart: "mako:automations-cloud-start",
   act: "mako:automations-act",
+  run: "mako:automations-run",
 } as const
 
 /**

@@ -2167,8 +2167,6 @@ const inputs = {
           z.literal("runs"),
           z.literal("disable"),
           z.literal("run_now"),
-          z.literal("result"),
-          z.literal("memory"),
         ]),
         project: z.string().optional(),
         id: z.string().optional(),
@@ -2185,20 +2183,6 @@ const inputs = {
         why: z.string().optional(),
         proposal: z.string().optional(),
         limit: z.number().optional(),
-        decision: z
-          .union([z.literal("silent"), z.literal("notify")])
-          .optional(),
-        outcome: z
-          .union([
-            z.literal("findings"),
-            z.literal("changed"),
-            z.literal("no-findings"),
-            z.literal("needs-you"),
-          ])
-          .optional(),
-        title: z.string().optional(),
-        summary: z.string().optional(),
-        text: z.string().optional(),
         clientKey: z.string(),
       }),
     ]),
@@ -2232,6 +2216,28 @@ const inputs = {
       z.string().optional(),
     ]),
   "mako:automations-read": () => z.tuple([z.string().optional()]),
+  "mako:automations-run": () =>
+    z.tuple([
+      sharedInput1(),
+      z.object({
+        action: z.union([z.literal("result"), z.literal("memory")]),
+        decision: z
+          .union([z.literal("silent"), z.literal("notify")])
+          .optional(),
+        outcome: z
+          .union([
+            z.literal("findings"),
+            z.literal("changed"),
+            z.literal("no-findings"),
+            z.literal("needs-you"),
+          ])
+          .optional(),
+        title: z.string().optional(),
+        summary: z.string().optional(),
+        text: z.string().optional(),
+        clientKey: z.string(),
+      }),
+    ]),
   "mako:automations-run-now": () =>
     z.tuple([z.string(), z.string(), z.string(), z.string().optional()]),
   "mako:automations-run-of": () => z.tuple([z.string()]),
@@ -5594,6 +5600,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:automations-forwarded", "workspaces"],
   ["mako:automations-hook", "workspaces"],
   ["mako:automations-read", "workspaces"],
+  ["mako:automations-run", "conversations"],
   ["mako:automations-run-now", "workspaces"],
   ["mako:automations-run-of", "workspaces"],
   ["mako:automations-runs", "workspaces"],
