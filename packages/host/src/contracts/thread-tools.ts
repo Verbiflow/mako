@@ -149,7 +149,7 @@ export type HarnessActResult =
  * The person's automations (`contracts/automations.ts`), for an agent: read them and their runs, run one now, turn one
  * off, and propose creating, changing, deleting or turning one on, which waits for the person's approval.
  */
-export type AutomationAction = "list" | "get" | "runs" | "create" | "update" | "delete" | "enable" | "disable" | "run_now" | "proposal"
+export type AutomationAction = "list" | "get" | "runs" | "create" | "update" | "delete" | "enable" | "disable" | "run_now" | "proposal" | "result" | "memory"
 
 export interface AutomationActInput {
   action: AutomationAction
@@ -165,6 +165,16 @@ export interface AutomationActInput {
   proposal?: string
   /** runs: at most this many, newest first (default 10). */
   limit?: number
+  /** result, from a run's own Thread: whether the person hears of it; `silent` when nothing needs them. */
+  decision?: "notify" | "silent"
+  /** result: what the run came to. */
+  outcome?: "findings" | "no-findings" | "changed" | "needs-you"
+  /** result: what it is now, state and object, four to eight words. */
+  title?: string
+  /** result: the next step, six to fourteen words. */
+  summary?: string
+  /** memory, from a run's own Thread: what the next run should know, replacing what was kept (8 KB at most); absent reads it. */
+  text?: string
   /** The caller's own key for this: a repeat with it is the same action. */
   clientKey: string
 }
@@ -180,6 +190,10 @@ export type AutomationActResult =
   /** disable and run_now: done now. `run` names the run run_now recorded, and its Thread once it has one. */
   | { outcome: "done"; action: string; id: string; run?: JsonValue }
   | { outcome: "asked"; ask: string; next: string }
+  /** result: kept on the run; it settles when this turn ends. */
+  | { outcome: "reported"; decision: "notify" | "silent"; next: string }
+  /** memory: what's kept now, and when it was written. */
+  | { outcome: "memory"; text: string; at?: string }
   | { refused: "unavailable" | "no-thread" | "no-automation" | "no-project" | "invalid" | "failed"; why: string }
 
 /**
@@ -373,15 +387,20 @@ export const AUTOMATION_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "automation",
-    description: "The person's automations, prompts Mako runs as Threads on a trigger or Run now; call it when the person asks, or as an Apex for a routine of your area you keep repeating. list (with a definition guide), get, runs and proposal read. disable and run_now act on full access, else once allowed. create, update, delete and enable propose: the person decides, you hear later, so go on. to says where runs go: an Apex's create goes to itself unless it names another; route suits events that vary, never a schedule.",
+    description: "The person's automations, prompts Mako runs as Threads on a trigger or Run now; call it when the person asks, or as an Apex for a routine of your area you keep repeating. list (with a definition guide), get, runs and proposal read. disable and run_now act on full access, else once allowed. create, update, delete and enable propose: the person decides, you hear later, so go on. to says where runs go: an Apex's create goes to itself unless it names another; route suits events that vary, never a schedule. In an automation's run: result ends it (silent when nothing needs the person), memory reads or replaces what the next run knows.",
     fields: {
-      action: "list, get, runs, proposal, create, update, delete, enable, disable or run_now.",
+      action: "list, get, runs, proposal, create, update, delete, enable, disable, run_now; in a run, result or memory.",
       id: "The automation, as list names it.",
       proposal: "proposal: its id, to read how it stands.",
       limit: "runs: how many, newest first (10).",
       project: "Default: this Thread's.",
       definition: "create: all of it; update: what changes.",
       why: "Read with the proposal.",
+      decision: "result: notify, or silent when nothing needs the person.",
+      outcome: "result: findings, no-findings, changed or needs-you.",
+      title: "result: what it is now, 4-8 words.",
+      summary: "result: the next step, 6-14 words.",
+      text: "memory: replaces what the next run reads (8 KB); absent reads it.",
       clientKey: "Same key, same action.",
     },
     objects: ["definition"],
