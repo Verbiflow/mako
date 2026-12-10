@@ -282,6 +282,8 @@ export interface PrintedLooseEnd {
   kind: LooseEndKind
   title?: string
   conversation?: string
+  /** Its Thread as `thread_history` reads it (`thread:<harness>:<id>`); a run's first message grants it. */
+  ref?: string
   detail: string
   worktree?: string
   branch?: string
@@ -299,11 +301,13 @@ export interface PrintedLooseEnds {
  * What `mako diagnostics loose-ends --json` and the Loose ends gate print: a run's message holds it whole, within its
  * goal's limit, for the few items a morning finds; Automations draws each item's buttons from its kind.
  */
-export function printedLooseEnds(reading: LooseEndsReading): PrintedLooseEnds {
+export function printedLooseEnds(reading: LooseEndsReading, refOf: (conversation: string) => string | undefined = () => undefined): PrintedLooseEnds {
   const items = reading.items.map((item): PrintedLooseEnd => {
     const printed: PrintedLooseEnd = { key: item.key, kind: item.kind, detail: item.detail }
     if (item.title) printed.title = item.title
     if (item.conversation) printed.conversation = item.conversation
+    const ref = item.conversation ? refOf(item.conversation) : undefined
+    if (ref) printed.ref = ref
     if (item.actions.includes("remove-worktree") && item.worktree) {
       printed.worktree = item.worktree
       if (item.branch) printed.branch = item.branch

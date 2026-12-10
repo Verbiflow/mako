@@ -3452,6 +3452,7 @@ const inputs = {
         goal: z
           .object({ objective: z.string(), tokenBudget: z.number().optional() })
           .optional(),
+        goalGrants: z.array(z.string()).optional(),
         review: z
           .union([
             z.object({ kind: z.literal("changes") }),
@@ -4077,7 +4078,7 @@ const inputs = {
         confirmedAt: z.number(),
         folder: z.string().optional(),
         by: z.string().optional(),
-        kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
+        kind: z.union([z.literal("decision"), z.literal("lesson")]).optional(),
         quote: z.string().optional(),
         saidBy: z.union([z.literal("agent"), z.literal("person")]).optional(),
         supersededBy: z.string().optional(),
@@ -4094,7 +4095,7 @@ const inputs = {
         ]),
         topic: z.string(),
         lesson: z.string(),
-        kind: z.union([z.literal("lesson"), z.literal("decision")]).optional(),
+        kind: z.union([z.literal("decision"), z.literal("lesson")]).optional(),
         quote: z.string().optional(),
         replaces: z.string().optional(),
         rule: z.boolean().optional(),

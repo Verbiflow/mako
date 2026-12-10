@@ -101,6 +101,8 @@ export interface AutomationLaunch {
   branch?: string
   /** A standing Thread that already exists takes the run as its next message. */
   standing: boolean
+  /** Threads its first message gives it to read (`LiveRequest.grants`): those its gate named (`gateGrants`). */
+  grants?: string[]
 }
 
 /** How a run's Thread stands, as the host holds it. */
@@ -268,6 +270,25 @@ const RECOVER_WITHIN_MS = 10 * 60_000
 const COUNTED = new Set<AutomationRun["status"]>(["queued", "fired", "completed", "failed"])
 /** Runs a gate key already covers: one under way, waiting, or done. A failed one may run again. */
 const COVERED = new Set<AutomationRun["status"]>(["queued", "fired", "completed"])
+
+const GateItemsSchema = z.lazy(() => z.object({ items: z.array(z.unknown()).max(50).optional(), threads: z.array(z.unknown()).max(50).optional() }))
+const GateItemRefSchema = z.lazy(() => z.object({ ref: z.string().max(1024).regex(/^thread:[^:]+:.+$/) }))
+
+/**
+ * The Threads a run of the person's own automations may read: those its gate's `items` or `threads` name by `ref`. They work in the
+ * Chats folder, outside any project, so `thread_history` reads another Thread only by grant; a project's automation
+ * reads its project's Threads already, and its gate grants nothing.
+ */
+export function gateGrants(project: string, run: Pick<AutomationRun, "gate">): string[] {
+  if (!isUserAutomations(project)) return []
+  const parsed = GateItemsSchema.safeParse(run.gate?.context)
+  if (!parsed.success) return []
+  const refs = [...(parsed.data.items ?? []), ...(parsed.data.threads ?? [])].flatMap((item) => {
+    const named = GateItemRefSchema.safeParse(item)
+    return named.success ? [named.data.ref] : []
+  })
+  return [...new Set(refs)]
+}
 
 export class Automations {
   readonly #deps: AutomationsDeps
@@ -843,6 +864,7 @@ export class Automations {
           message = whole(await fencedText(run, offer, kept))
         }
       }
+      const grants = gateGrants(project, run)
       const started = await this.#deps.startThread({
         project,
         definition,
@@ -852,6 +874,7 @@ export class Automations {
         text: message,
         ...(thread.branch && { branch: thread.branch }),
         standing: definition.thread === "standing",
+        ...(grants.length && { grants }),
       })
       hostLog("automations", "run started", { automation: definition.id, occurrence: run.occurrence, conversation: thread.conversation })
       const now = this.#deps.store.run(project, definition.id, run.occurrence) ?? run

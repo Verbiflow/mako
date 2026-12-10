@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { z } from "zod"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
 import { AutomationTool } from "@mako/host/conversations/automation-tool"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
@@ -11,7 +12,8 @@ import { GOAL_OBJECTIVE_LIMIT } from "@mako/host/contracts/live-goals"
 import { AUTOMATION_MEMORY_MAX, AutomationDefinitionSchema, automationWeek, runQuiet, USER_AUTOMATIONS, type AutomationDefinitionInput, type AutomationRun, type AutomationRunUsage } from "@mako/host/contracts/automations"
 import { AGENT_FRICTION, installJitter, LOOSE_ENDS, shippedWidens, type ShippedDefault } from "@mako/host/workspaces/automation-defaults"
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
-import { Automations, automationUsageOf, type AutomationLaunch, type AutomationThreadReading, type GateOutcome } from "@mako/host/workspaces/automations"
+import { planAutomationStart, type AutomationStartPorts } from "@mako/host/workspaces/automation-start"
+import { Automations, automationUsageOf, gateGrants, type AutomationLaunch, type AutomationThreadReading, type GateOutcome } from "@mako/host/workspaces/automations"
 import { correctionsIn, FRICTION_CORRECTIONS } from "@mako/host/workspaces/agent-friction"
 import { readLooseEnds } from "@mako/host/workspaces/loose-ends"
 import { UserAutomations } from "@mako/host/workspaces/user-automations"
@@ -382,6 +384,29 @@ await test("a Loose ends run's first message holds three found items whole, with
   assert.doesNotMatch(text, /more than this message has room for/)
   assert.match(text, /Its last run: never\. Its memory is empty\./)
   assert.match(text, /plan mode too/)
+})
+
+await test("a run of the person's own automations is granted the Threads its gate names, and only those", async () => {
+  const ref = (n: number) => `thread:claude:${"0".repeat(35)}${n}`
+  const gate = { key: "loose-ends:0123456789abcdef", items: [{ key: "a", kind: "unsaved-work", detail: "x", ref: ref(1) }, { key: "b", kind: "unanswered", detail: "y" }, { key: "c", kind: "turn-failed", detail: "z", ref: "../not-a-ref" }], threads: [{ conversation: "c", count: 3, ref: ref(2) }, { conversation: "d", count: 1, ref: ref(1) }] }
+  const run = { gate: { context: z.json().parse(gate) } }
+  assert.deepEqual(gateGrants(USER_AUTOMATIONS, run), [ref(1), ref(2)], "each ref once; an item without one, or with what isn't a thread ref, grants nothing")
+  assert.deepEqual(gateGrants("/Users/someone/projects/app", run), [], "a project's automation reads its project's Threads already: its gate grants nothing")
+
+  const folder = join(scratch, "granted")
+  const world = makeWorld(folder, [], { user: new UserAutomations(folder, { timezone: () => "UTC" }) })
+  await world.automations.read()
+  world.setGate(() => ({ exit: 0, stdout: JSON.stringify(gate), stderr: "" }))
+  const view = (await world.automations.reading(USER_AUTOMATIONS)).automations[0]!
+  await world.automations.runNow(USER_AUTOMATIONS, "loose-ends", "k", { kind: "person" }, view.fingerprint)
+  assert.deepEqual(world.starts[0]!.grants, [ref(1), ref(2)], "the run's launch carries them")
+
+  const ports: AutomationStartPorts = { harnesses: () => ["claude"], modes: () => undefined, profile: async (id) => ({ id, label: id, available: true, transport: "sdk", models: [] }), reading: () => ({ chosen: {}, used: {}, policy: { rules: [] }, onRunOut: "continue" }), label: (id) => id }
+  const input = { cwd: "/Users/someone/Chats", start: { access: "chat" as const }, title: "Loose ends", conversationId: "c-1", requestId: "r-1", text: "Do it.", grants: [ref(1)] }
+  const goal = await planAutomationStart(ports, { ...input, tokenBudget: 150_000 })
+  assert.deepEqual(goal.options.goalGrants, [ref(1)], "a budgeted run's goal message grants them")
+  const plain = await planAutomationStart(ports, input)
+  assert.deepEqual(plain.options.initialRequest?.grants, [ref(1)], "and a run's first message does")
 })
 
 await test("D4 and D5 are templates, off", () => {

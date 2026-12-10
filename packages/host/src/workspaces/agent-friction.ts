@@ -35,7 +35,7 @@ export interface CorrectionsReading {
   until: string
   count: number
   /** Conversations by how many corrections each had, most first. */
-  threads: Array<{ conversation: string; count: number }>
+  threads: Array<{ conversation: string; count: number; ref?: string }>
   corrections: Correction[]
 }
 

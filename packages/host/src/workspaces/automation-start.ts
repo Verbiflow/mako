@@ -45,6 +45,8 @@ export interface AutomationStartInput {
   requestId: string
   text: string
   tokenBudget?: number
+  /** Threads its first message gives it to read (`LiveRequest.grants`). */
+  grants?: string[]
 }
 
 export async function planAutomationStart(ports: AutomationStartPorts, input: AutomationStartInput): Promise<{ harness: string; options: LiveStartOptions; access: AccessTier }> {
@@ -92,8 +94,8 @@ export async function planAutomationStart(ports: AutomationStartPorts, input: Au
       modeId: mode.id,
       ...(tuned.settings && { tuning: tuned.settings }),
       ...(input.tokenBudget
-        ? { goal: { objective: input.text, tokenBudget: input.tokenBudget } }
-        : { initialRequest: { id: input.requestId, text: input.text, attachments: [] } }),
+        ? { goal: { objective: input.text, tokenBudget: input.tokenBudget }, ...(input.grants && { goalGrants: input.grants }) }
+        : { initialRequest: { id: input.requestId, text: input.text, attachments: [], ...(input.grants && { grants: input.grants }) } }),
     },
   }
 }

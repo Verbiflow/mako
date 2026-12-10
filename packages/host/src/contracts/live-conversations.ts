@@ -82,6 +82,8 @@ export interface LiveStartOptions {
   purpose?: ThreadPurposeKind
   /** A goal to set once the conversation starts, in place of a first message. */
   goal?: import("./live-goals.js").StartGoal
+  /** What the goal's first message gives the Thread to read, as a first message's `grants` do. */
+  goalGrants?: string[]
   /** A code review to start once the conversation starts, in place of a first message. */
   review?: import("./live-reviews.js").ReviewTarget
   /** Run this new conversation on a cloud machine instead, in a clone of the repository; `cwd` is then the machine's. */

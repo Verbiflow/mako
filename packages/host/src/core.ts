@@ -73,6 +73,7 @@ import { commonDirOf } from "@mako/git"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { makoRecords, streamsRoot } from "@mako/sessions/record-streams"
 import { makoViews, type ThreadRef } from "@mako/sessions"
+import { threadToken } from "@mako/sessions/thread-references"
 import { unreadCounts } from "@mako/sessions/unread-index"
 import { watchWake } from "./base/wake.js"
 import { busySinceLastAsk } from "./base/machine-load.js"
@@ -2952,11 +2953,21 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (isUserAutomations(project) && SHIPPED_GATES.some((gate) => gate === command.trim())) {
         try {
           const now = Date.now()
+          // Each Thread a gate names carries its ref, the way thread_history reads one, so the run is granted exactly those.
+          const summaries = live.summaries()
+          const refOf = (conversation: string) => {
+            const session = summaries.find((summary) => summary.session.id === conversation)?.session
+            return session?.nativeId ? threadToken(session.harness, session.nativeId).slice(1) : undefined
+          }
           if (command.includes("loose-ends")) {
             const reading = await readLooseEnds({ userRoot: environment.userRoot, dataRoot: environment.dataRoot, now })
-            return { exit: reading.items.length ? 0 : 1, stdout: JSON.stringify(printedLooseEnds(reading)), stderr: "" }
+            return { exit: reading.items.length ? 0 : 1, stdout: JSON.stringify(printedLooseEnds(reading, refOf)), stderr: "" }
           }
           const reading = await readFriction(environment.dataRoot, now - 7 * 24 * 3_600_000, now)
+          for (const thread of reading.threads) {
+            const ref = refOf(thread.conversation)
+            if (ref) thread.ref = ref
+          }
           return { exit: reading.enough ? 0 : 1, stdout: JSON.stringify(reading), stderr: "" }
         } catch (error) {
           return { error: error instanceof Error ? error.message : String(error) }
@@ -3092,6 +3103,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       requestId: launch.requestId,
       text: launch.text,
       ...(definition.limits.tokenBudget && { tokenBudget: definition.limits.tokenBudget }),
+      ...(launch.grants?.length && { grants: launch.grants }),
     })
     let conversationId = launch.conversationId
     if (launch.standing) {
@@ -3101,7 +3113,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return session && { harness: session.harness, mode: session.currentMode, ...(session.settings?.model && { model: session.settings.model }) }
       }, (signature) => automationUuid(`${launch.conversationId}\0${signature}`))
       if (target.submit) {
-        live.submit(target.conversationId, launch.requestId, launch.text)
+        live.submit(target.conversationId, launch.requestId, launch.text, [], undefined, undefined, undefined, undefined, launch.grants?.length ? { grants: launch.grants } : {})
         return { ...(target.conversationId !== launch.conversationId && { conversation: target.conversationId }), ...(to && { to }) }
       }
       conversationId = target.conversationId
@@ -3114,6 +3126,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       requestId: launch.requestId,
       text: launch.text,
       ...(definition.limits.tokenBudget && { tokenBudget: definition.limits.tokenBudget }),
+      ...(launch.grants?.length && { grants: launch.grants }),
     })
     const workspace = start.workspace
     const branch = launch.branch
