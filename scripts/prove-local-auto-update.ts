@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises"
 import { userInfo } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { parseArgs } from "node:util"
+import { extractFile, uncacheAll } from "@electron/asar"
 import WebSocket from "ws"
 import { z } from "zod"
 import { PackagedApp } from "./lib/packaged-app.mjs"
@@ -51,16 +52,10 @@ const say = async (event: string, fields: Fields = {}) => {
 }
 
 const Metadata = z.object({ makoBuild: z.object({ id: z.string(), revision: z.string().nullable(), dirty: z.boolean(), from: z.string().optional(), automatic: z.boolean().optional() }) }).loose()
-/** The bundle's stamped build, read out of its archive. */
+/** The bundle's stamped build, read out of its archive (read afresh: the install replaces it under the same path). */
 function stamped(bundle: string) {
-  const folder = join(run, `inspect-${randomUUID().slice(0, 8)}`)
-  execFileSync("mkdir", ["-p", folder])
-  execFileSync("npx", ["--yes", "@electron/asar", "extract-file", join(bundle, "Contents/Resources/app.asar"), "package.json"], { cwd: folder })
-  try {
-    return Metadata.parse(JSON.parse(readFileSync(join(folder, "package.json"), "utf8"))).makoBuild
-  } finally {
-    rmSync(folder, { recursive: true, force: true })
-  }
+  uncacheAll()
+  return Metadata.parse(JSON.parse(extractFile(join(bundle, "Contents/Resources/app.asar"), "package.json").toString("utf8"))).makoBuild
 }
 /** Whether the bundle's archive holds `text` anywhere. */
 const holds = (bundle: string, text: string) => readFileSync(join(bundle, "Contents/Resources/app.asar")).includes(Buffer.from(text))
