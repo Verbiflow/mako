@@ -4,6 +4,7 @@ import {
   AutomationTriggerSchema,
   automationBriefText,
   cloudTriggerWaiting,
+  isUserAutomations,
   triggerFiresInCloud,
   triggerLive as contractTriggerLive,
   type AutomationCause,
@@ -16,6 +17,7 @@ import {
   type AutomationStart,
   type AutomationTrigger,
   type AutomationView,
+  type AutomationWeek,
 } from "@mako/host/contracts/automations"
 import { ACCESS_TIERS } from "@mako/host/contracts/access"
 import type { Brief } from "@mako/host/contracts/agents"
@@ -517,10 +519,12 @@ export interface RunStatusWords {
 export function runStatus(run: AutomationRun): RunStatusWords {
   switch (run.status) {
     case "queued":
-      return { label: "Queued", tone: "faint" }
+      // It waits on this Mac or on the run before it: amber, with why on its line.
+      return { label: "Waiting", tone: "caution" }
     case "fired":
       return { label: "Running", tone: "working" }
     case "skipped":
+      if (run.missed) return { label: "Missed", tone: "caution" }
       return { label: run.mergedInto ? "Merged" : "Skipped", tone: "faint" }
     case "gate-skipped":
       return { label: "Nothing to do", tone: "faint" }
@@ -529,6 +533,8 @@ export function runStatus(run: AutomationRun): RunStatusWords {
     case "failed":
       return { label: "Failed", tone: "negative" }
     case "completed":
+      if (run.report?.decision === "silent") return { label: "Quiet", tone: "faint" }
+      if (run.report?.outcome === "needs-you") return { label: "Needs you", tone: "attention" }
       switch (run.result?.status) {
         case "blocked":
           return { label: "Blocked", tone: "caution" }
@@ -574,6 +580,7 @@ export const WHEN_AWAY_WORDS = {
 
 /** The line a run's row says under its status: the result's summary, or why it didn't run. */
 export function runLine(run: AutomationRun): string | undefined {
+  if (run.report) return `${run.report.title}. ${run.report.summary}`
   if (run.result?.summary) return run.result.summary
   if (run.status === "skipped" && run.runWhen?.verdict === "skip") return `Not worth a run: ${run.runWhen.reason}`
   if (run.why) return run.why
@@ -687,6 +694,7 @@ export function nextRunTitle(next: NextRun): string {
 
 /** A project's folder as a name: its last part. */
 export function projectName(project: string): string {
+  if (isUserAutomations(project)) return "Yours"
   return project.split("/").filter(Boolean).at(-1) ?? project
 }
 
@@ -778,4 +786,11 @@ export function toWords(to: string, nameOf: (handle: string) => string | undefin
     return nameOf(handle) ?? handle
   }
   return "A Thread of its own each run"
+}
+
+/** What an automation costs and how often it ran: "~40k tokens a run · 3 runs this week". */
+export function weekWords(week: AutomationWeek | undefined): string | undefined {
+  if (!week) return undefined
+  const runs = week.runs ? `${week.runs} ${week.runs === 1 ? "run" : "runs"} this week` : "No runs this week"
+  return week.tokensPerRun ? `~${Math.max(1, Math.round(week.tokensPerRun / 1000))}k tokens a run · ${runs}` : runs
 }

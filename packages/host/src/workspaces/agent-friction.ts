@@ -52,8 +52,8 @@ export interface FrictionReading {
   examples: Correction[]
 }
 
-const RequestRow = z.object({ value: z.string() })
-const RequestSchema = z.looseObject({
+const RequestRow = z.lazy(() => z.object({ value: z.string() }))
+const RequestSchema = z.lazy(() => z.looseObject({
   id: z.string(),
   text: z.string().default(""),
   actor: z.looseObject({ kind: z.string() }).optional(),
@@ -63,7 +63,7 @@ const RequestSchema = z.looseObject({
   admissionOrder: z.number().optional(),
   digest: z.unknown().optional(),
   notification: z.literal(true).optional(),
-})
+}))
 type StoredRequest = z.infer<typeof RequestSchema>
 
 /** The person's corrections in one journal's requests, oldest first. */

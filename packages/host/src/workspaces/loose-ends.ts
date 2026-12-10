@@ -33,8 +33,9 @@ export interface LooseEnd {
   title?: string
   /** A conversation of that Thread, to open it with. */
   conversation?: string
-  /** Its worktree, when the item is one. */
+  /** Its worktree and branch, when the item is one. */
   worktree?: string
+  branch?: string
   /** Since when it's been so. */
   since: number
   /** One line: what was left. */
@@ -75,28 +76,28 @@ const RECENT_MS = 14 * DAY
 const PULL_AGE_MS = 3 * DAY
 const ITEMS_MAX = 40
 
-const ThreadRow = z.object({ id: z.string(), title: z.string().nullable() })
-const JournalRow = z.object({ conversation_id: z.string(), thread_id: z.string() })
-const WorktreeRow = z.object({ path: z.string(), thread_id: z.string(), branch: z.string(), created_at: z.number() })
-const FinRow = z.object({ child_thread: z.string(), name: z.string() })
-const ReportRow = z.object({ child_thread: z.string(), record: z.string(), at: z.number() })
-const PendingRow = z.object({ child_thread: z.string(), parent_thread: z.string(), record: z.string(), at: z.number() })
-const KeyRow = z.object({ key: z.string() })
-const RequestRow = z.object({ status: z.string().nullable(), at: z.number().nullable() })
-const ReportRecord = z.looseObject({ status: z.string(), summary: z.string().default(""), question: z.string().optional() })
-const SummaryFile = z.looseObject({ worktrees: z.record(z.string(), z.unknown()).default({}) })
-const HeldSummary = z.looseObject({
+const ThreadRow = z.lazy(() => z.object({ id: z.string(), title: z.string().nullable() }))
+const JournalRow = z.lazy(() => z.object({ conversation_id: z.string(), thread_id: z.string() }))
+const WorktreeRow = z.lazy(() => z.object({ path: z.string(), thread_id: z.string(), branch: z.string(), created_at: z.number() }))
+const FinRow = z.lazy(() => z.object({ child_thread: z.string(), name: z.string() }))
+const ReportRow = z.lazy(() => z.object({ child_thread: z.string(), record: z.string(), at: z.number() }))
+const PendingRow = z.lazy(() => z.object({ child_thread: z.string(), parent_thread: z.string(), record: z.string(), at: z.number() }))
+const KeyRow = z.lazy(() => z.object({ key: z.string() }))
+const RequestRow = z.lazy(() => z.object({ status: z.string().nullable(), at: z.number().nullable() }))
+const ReportRecord = z.lazy(() => z.looseObject({ status: z.string(), summary: z.string().default(""), question: z.string().optional() }))
+const SummaryFile = z.lazy(() => z.looseObject({ worktrees: z.record(z.string(), z.json()).default({}) }))
+const HeldSummary = z.lazy(() => z.looseObject({
   summary: z.looseObject({
     changes: z.number().default(0),
     ahead: z.number().default(0),
     landing: z.looseObject({ kind: z.string() }).default({ kind: "unknown" }),
     pull: z.looseObject({ number: z.number(), url: z.string(), state: z.string(), checks: z.string().nullable() }).nullable().default(null),
   }),
-})
-const StateFile = z.looseObject({
+}))
+const StateFile = z.lazy(() => z.looseObject({
   projects: z.record(z.string(), z.looseObject({ automations: z.record(z.string(), z.looseObject({ local: z.looseObject({ memory: z.looseObject({ text: z.string() }).optional() }).optional(), runs: z.array(z.looseObject({ thread: z.looseObject({ conversation: z.string() }).optional() })).default([]) })).default({}) })).default({}),
   proposals: z.array(z.looseObject({ id: z.string(), status: z.string(), at: z.number(), automation: z.string(), change: z.string(), by: z.looseObject({ conversation: z.string(), title: z.string().optional() }).optional() })).default([]),
-})
+}))
 
 /** Opens a SQLite file read-only, or undefined when it isn't there or can't be read. */
 function readOnly(path: string, unread: string[], what: string): DatabaseSync | undefined {
@@ -184,7 +185,7 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
 
   // Worktrees, as their summaries were last cached: uncommitted or unpushed work, merged branches, failed checks.
   const summariesText = await readFile(join(userRoot, "worktrees", "summaries.json"), "utf8").catch(() => undefined)
-  let summaries: Record<string, unknown> = {}
+  let summaries: z.infer<typeof SummaryFile>["worktrees"] = {}
   try {
     summaries = summariesText === undefined ? {} : SummaryFile.parse(JSON.parse(summariesText)).worktrees
   } catch (error) {
@@ -199,16 +200,16 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
       const thread = about(worktree.thread_id)
       const pull = held?.pull ?? null
       if (held && (held.landing.kind === "merged" || pull?.state === "merged") && idle > HOUR) {
-        items.push({ key: `merged-worktree:${worktree.path}`, kind: "merged-worktree", ...thread, worktree: worktree.path, since: active, detail: `${worktree.branch} merged; its worktree is still here`, actions: ["remove-worktree", "archive"] })
+        items.push({ key: `merged-worktree:${worktree.path}`, kind: "merged-worktree", ...thread, worktree: worktree.path, branch: worktree.branch, since: active, detail: `${worktree.branch} merged; its worktree is still here`, actions: ["remove-worktree", "archive"] })
         continue
       }
       if (pull && (pull.state === "open" || pull.state === "draft") && pull.checks === "failed" && now - worktree.created_at > PULL_AGE_MS) {
-        items.push({ key: `pull-request:${pull.url}`, kind: "pull-request", ...thread, worktree: worktree.path, since: worktree.created_at, detail: `Pull request #${pull.number} has failing checks, open ${Math.floor((now - worktree.created_at) / DAY)} days`, actions: ["continue", "open-pull"], pull: { url: pull.url, number: pull.number } })
+        items.push({ key: `pull-request:${pull.url}`, kind: "pull-request", ...thread, worktree: worktree.path, branch: worktree.branch, since: worktree.created_at, detail: `Pull request #${pull.number} has failing checks, open ${Math.floor((now - worktree.created_at) / DAY)} days`, actions: ["continue", "open-pull"], pull: { url: pull.url, number: pull.number } })
         continue
       }
       if (held && idle > IDLE_MS && (held.changes > 0 || (held.ahead > 0 && !pull))) {
         const what = held.changes > 0 ? `${held.changes} uncommitted change${held.changes === 1 ? "" : "s"}` : `${held.ahead} commit${held.ahead === 1 ? "" : "s"} in no pull request`
-        items.push({ key: `unsaved-work:${worktree.path}`, kind: "unsaved-work", ...thread, worktree: worktree.path, since: active, detail: `${what} on ${worktree.branch}, quiet ${Math.floor(idle / DAY)} days`, actions: ["continue", "archive"] })
+        items.push({ key: `unsaved-work:${worktree.path}`, kind: "unsaved-work", ...thread, worktree: worktree.path, branch: worktree.branch, since: active, detail: `${what} on ${worktree.branch}, quiet ${Math.floor(idle / DAY)} days`, actions: ["continue", "archive"] })
       }
     }
 
@@ -237,7 +238,10 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
   for (const proposal of state?.proposals ?? []) {
     if (proposal.status !== "pending" || now - proposal.at < IDLE_MS) continue
     const thread = proposal.by ? threadOf.get(proposal.by.conversation) : undefined
-    items.push({ key: `unanswered:proposal:${proposal.id}`, kind: "unanswered", ...(thread ? about(thread) : {}), ...(proposal.by && { conversation: proposal.by.conversation }), since: proposal.at, detail: `A proposal to ${proposal.change} the automation ${proposal.automation} waits ${Math.floor((now - proposal.at) / DAY)} days`, actions: ["continue"] })
+    const item: LooseEnd = { key: `unanswered:proposal:${proposal.id}`, kind: "unanswered", since: proposal.at, detail: `A proposal to ${proposal.change} the automation ${proposal.automation} waits ${Math.floor((now - proposal.at) / DAY)} days`, actions: ["continue"] }
+    if (thread) Object.assign(item, about(thread))
+    if (proposal.by) item.conversation = proposal.by.conversation
+    items.push(item)
   }
 
   // Threads whose last turn ended failed, read from their journals' newest request.
@@ -258,7 +262,10 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
     const [last] = rows(journal, RequestRow, "SELECT json_extract(value, '$.status') AS status, COALESCE(json_extract(value, '$.dispatchedAt'), json_extract(value, '$.createdAt')) AS at FROM requests ORDER BY rowid DESC LIMIT 1")
     journal.close()
     if (last?.status !== "failed" && last?.status !== "uncertain") continue
-    items.push({ key: `turn-failed:${conversation}:${last.at ?? written}`, kind: "turn-failed", ...(thread ? about(thread) : {}), conversation, since: last.at ?? written, detail: `Its last turn ${last.status === "failed" ? "failed" : "ended without knowing whether it finished"}`, actions: ["continue", "archive"] })
+    const item: LooseEnd = { key: `turn-failed:${conversation}:${last.at ?? written}`, kind: "turn-failed", since: last.at ?? written, detail: `Its last turn ${last.status === "failed" ? "failed" : "ended without knowing whether it finished"}`, actions: ["continue", "archive"] }
+    if (thread) Object.assign(item, about(thread))
+    item.conversation = conversation
+    items.push(item)
   }
   store?.close()
 

@@ -35,8 +35,13 @@ export function installJitter(salt: string, id: string, span = 5): number {
   return (value % (2 * span + 1)) - span
 }
 
+interface ClockTime {
+  minute: number
+  hour: number
+}
+
 /** `hour:minute` moved by `offset` minutes, as a cron's minute and hour fields. */
-function shifted(hour: number, minute: number, offset: number): { minute: number; hour: number } {
+function shifted(hour: number, minute: number, offset: number): ClockTime {
   const total = (hour * 60 + minute + offset + 24 * 60) % (24 * 60)
   return { hour: Math.floor(total / 60), minute: total % 60 }
 }
@@ -104,7 +109,7 @@ export const SHIPPED_DEFAULTS: readonly ShippedDefault[] = [LOOSE_ENDS, AGENT_FR
 /** The `mako diagnostics` reads shipped defaults' gates run, which a host answers itself rather than in a shell. */
 export const SHIPPED_GATES = [LOOSE_ENDS_GATE, FRICTION_GATE] as const
 
-const ACCESS_RANK: Record<AutomationDefinition["start"]["access"], number> = { deny: 0, plan: 1, chat: 2, ask: 3, edits: 4, auto: 5, full: 6 }
+const ACCESS_RANK = { deny: 0, plan: 1, chat: 2, ask: 3, edits: 4, auto: 5, full: 6 } satisfies Record<AutomationDefinition["start"]["access"], number>
 
 /**
  * Whether a release's new definition of a shipped default reads or does more than the one the person had: higher

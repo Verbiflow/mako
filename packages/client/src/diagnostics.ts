@@ -4,8 +4,8 @@ import { userRootFor } from "@mako/host/base/host-environment"
 import { logsRoot } from "@mako/host/base/host-log"
 import { readToolRefusals, refusalTallyText, tallyToolRefusals } from "@mako/host/base/tool-refusals"
 import { appDataFolder, runtimeDataRoot } from "@mako/host/transport/service"
-import { readCorrections, readFriction } from "@mako/host/workspaces/agent-friction"
-import { looseEndsText, readLooseEnds } from "@mako/host/workspaces/loose-ends"
+import { readCorrections, readFriction, type CorrectionsReading, type FrictionReading } from "@mako/host/workspaces/agent-friction"
+import { looseEndsText, readLooseEnds, type LooseEndsReading } from "@mako/host/workspaces/loose-ends"
 
 export const DIAGNOSTICS_HELP = `  mako diagnostics refusals [--since <n>h|<n>d] [--json]
                     The mako tool calls agents had refused or failed (the mako server's and this command's), by tool
@@ -40,7 +40,7 @@ export async function diagnosticsMain(argv: string[]): Promise<void> {
   const until = Date.now()
   const appData = appDataFolder()
   const dataRoot = runtimeDataRoot(appData, process.env)
-  const print = (json: unknown, text: string): void => void process.stdout.write(`${values.json ? JSON.stringify(json) : text}\n`)
+  const print = (json: ReturnType<typeof tallyToolRefusals> | LooseEndsReading | CorrectionsReading | FrictionReading, text: string): void => void process.stdout.write(`${values.json ? JSON.stringify(json) : text}\n`)
   switch (read) {
     case "refusals": {
       const since = until - sinceSpan(values.since)
