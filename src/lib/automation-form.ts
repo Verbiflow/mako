@@ -31,7 +31,7 @@ import {
   upperFirst,
   lowerFirst,
   WEEKDAY_NAMES,
-  WHEN_AWAY_WORDS,
+  whenAwayWords,
   zoneWords,
   localZone,
   whenAhead,
@@ -295,7 +295,7 @@ function startFields(start: AutomationStart, harnessLabel: (id: string) => strin
   if (start.rule) fields.push([FORM_LABELS.rule, `Your rule ${start.rule} for Fins`])
   fields.push([FORM_LABELS.access, accessWords(start.access)], [FORM_LABELS.place, placeWords(start.place)])
   const away = whenAwayLabel(start.place)
-  if (away) fields.push([away, WHEN_AWAY_WORDS[start.whenAway]])
+  if (away) fields.push([away, whenAwayWords(start)])
   const workspace = start.workspace
   fields.push([
     FORM_LABELS.worktree,

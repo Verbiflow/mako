@@ -23,6 +23,7 @@ export const AutomationFormView = memo(function AutomationFormView({
   nameOf,
   cloudRegistered,
   triggerExtra,
+  afterTriggers,
   className,
 }: {
   /** The definition shown: what it says now, or what a delete removes. */
@@ -37,6 +38,8 @@ export const AutomationFormView = memo(function AutomationFormView({
   cloudRegistered?: boolean
   /** More under a trigger's sentence (a schedule's next runs on the automation's page). */
   triggerExtra?: (trigger: AutomationTrigger) => ReactNode
+  /** More at the end of When it runs (where its runs go, on the automation's page). */
+  afterTriggers?: ReactNode
   className?: string
 }) {
   const form = useMemo(() => automationForm(after, before, { harnessLabel, ...(nameOf && { nameOf }), ...(cloudRegistered !== undefined && { cloudRegistered }) }), [after, before, nameOf, cloudRegistered])
@@ -65,6 +68,7 @@ export const AutomationFormView = memo(function AutomationFormView({
               <Trigger key={`${item.mark}:${index}`} item={item} extra={item.trigger && item.mark !== "removed" ? triggerExtra?.(item.trigger) : undefined} />
             ))}
           </ul>
+          {afterTriggers}
         </Section>
       ) : null}
       {form.sections.map((section) => (
