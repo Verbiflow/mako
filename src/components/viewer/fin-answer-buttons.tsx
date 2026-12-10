@@ -1,5 +1,6 @@
 import { CheckIcon, XIcon } from "lucide-react"
-import { approvalWords } from "@mako/host/contracts/children"
+import { approvalWords, REVIEW_ON_MAC } from "@mako/host/contracts/children"
+import type { AskReview } from "@mako/host/contracts/config-proposals"
 import type { FinAsk, NativeAgent } from "@mako/host/contracts/native-agents"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { ASK_TOUCH } from "@/lib/ask-card"
@@ -9,6 +10,8 @@ import type { FinAnswer } from "@/state/fin-asks"
 /**
  * An ask's answers as buttons, wherever a Fin's ask is drawn (the Shiver card, the Overview): an approval's two, or its
  * options with the recommended one first, and the person's own words (`typed`). `hint` adds who else could answer.
+ * A proposal (`review`) is never approved here: its first answer leads to where its change is shown (`onReview`), or,
+ * where there's no way there, says where that is; its second declines.
  */
 export function FinAnswerButtons({
   agent,
@@ -18,6 +21,7 @@ export function FinAnswerButtons({
   send,
   hint,
   typed = true,
+  onReview,
   className,
 }: {
   agent: NativeAgent
@@ -28,9 +32,13 @@ export function FinAnswerButtons({
   hint?: boolean
   /** Whether the person's own words are offered beside the options; a narrow list leaves them to the Fin's own page. */
   typed?: boolean
+  /** Opens where a proposal's change is shown; without it, the buttons say where that is. */
+  onReview?: (review: AskReview) => void
   className?: string
 }) {
   const approval = ask.kind === "approval"
+  const review = approval ? ask.review : undefined
+  const words = approvalWords(ask)
   const options = ask.options ?? []
   const order = options
     .map((_, index) => index)
@@ -41,20 +49,24 @@ export function FinAnswerButtons({
     <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
       {approval ? (
         <>
-          <button
-            type="button"
-            data-fin-answer="allow"
-            disabled={Boolean(sent)}
-            data-chosen={sent?.allow === true || undefined}
-            onClick={() => send({ allow: true })}
-            className={cn(
-              "pressable flex items-center gap-1.5 bg-foreground px-2.5 text-label font-medium text-background hover:bg-foreground/90 disabled:opacity-50",
-              "h-7", ASK_TOUCH
-            )}
-          >
-            <CheckIcon className="size-3.5" />
-            {approvalWords(ask).allow}
-          </button>
+          {review && !onReview ? (
+            <p data-fin-review className="w-full text-label text-muted-foreground">{REVIEW_ON_MAC}</p>
+          ) : (
+            <button
+              type="button"
+              data-fin-answer={review ? "review" : "allow"}
+              disabled={!review && Boolean(sent)}
+              data-chosen={(!review && sent?.allow === true) || undefined}
+              onClick={() => (review ? onReview?.(review) : send({ allow: true }))}
+              className={cn(
+                "pressable flex items-center gap-1.5 bg-foreground px-2.5 text-label font-medium text-background hover:bg-foreground/90 disabled:opacity-50",
+                "h-7", ASK_TOUCH
+              )}
+            >
+              {review ? null : <CheckIcon className="size-3.5" />}
+              {words.allow}
+            </button>
+          )}
           <button
             type="button"
             data-fin-answer="refuse"
@@ -67,7 +79,7 @@ export function FinAnswerButtons({
             )}
           >
             <XIcon className="size-3.5" />
-            {approvalWords(ask).refuse}
+            {words.refuse}
           </button>
         </>
       ) : (

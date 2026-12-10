@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react"
 import { FIN_WORD } from "@mako/host/contracts/agents"
-import { approvalWords, askWords } from "@mako/host/contracts/children"
+import { approvalWords, askWords, REVIEW_ON_MAC } from "@mako/host/contracts/children"
 import { answerFin, type FinAnswer, type PersonAsk } from "@/state/fin-asks"
 import { VARIABLES_ON_MAC } from "./variables-words"
 import { WebVariablesFields } from "./variables-fields"
@@ -87,7 +87,7 @@ function AnswerableFinAskCard({ apex, ask, more, answerTyped, from, onOpen }: { 
           ) : ask.ask.review || ask.ask.provide ? (
             // A proposal is approved only where its change is shown, and an MCP server's values are kept on the Mac that runs it.
             <>
-              <p data-fin-review className="w-full text-label text-muted-foreground">{ask.ask.provide ? `${VARIABLES_ON_MAC}.` : "Approve it in Automations or the Inbox on your Mac, where its change is shown."}</p>
+              <p data-fin-review className="w-full text-label text-muted-foreground">{ask.ask.provide ? `${VARIABLES_ON_MAC}.` : REVIEW_ON_MAC}</p>
               <button type="button" data-fin-answer="refuse" disabled={busy} data-chosen={sent?.allow === false || undefined} onClick={() => send({ allow: false })} className={cn(ASK_BUTTON, ASK_TOUCH, ASK_QUIET)}>
                 <XIcon className="size-3" />
                 Decline

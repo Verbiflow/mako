@@ -11,6 +11,7 @@ import {
 } from "react"
 import { FinRowActions } from "@/components/viewer/fin-row-actions"
 import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
+import { reviewProposal } from "@/components/composer/review-proposal"
 import { useFinAnswer } from "@/components/viewer/use-fin-answer"
 import { useRowRef } from "@/lib/virtual-row-ref"
 import { useVirtualRows } from "@/lib/virtual-rows"
@@ -175,7 +176,7 @@ export const NeedsRow = memo(function NeedsRow({
         <ShiverElapsed agent={agent} className="text-label text-faint" />
       </div>
       <p className="mt-1.5 pl-7 text-ui text-foreground/90">{askWords(open)}</p>
-      {ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} hint={!compact} className="mt-2 pl-7" /> : null}
+      {ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} hint={!compact} onReview={reviewProposal} className="mt-2 pl-7" /> : null}
     </div>
   )
 })
