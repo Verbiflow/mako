@@ -32,7 +32,8 @@ device never looks newest. `+` and Cmd+T start a draft: on a plain Thread
 an Apex "New conversation", which leads the Apex from then on while its earlier
 conversations turn read-only. Either starts in the mode the Thread on screen
 runs under (its access, or plan mode), which the draft's access picker shows
-and a pick there changes. Nothing is created until the first message is
+and a pick there changes; the web app's `+` sheet starts the same way. The new
+Thread's "Opened beside …" crumb names the Thread `+` was pressed on. Nothing is created until the first message is
 sent, an empty draft disappears when you leave it, and one holding unsent text
 stays as a Draft tab, its text kept per Thread (`src/state/thread-sessions.ts`).
 An untitled Session's tab shows its agent's name, never a shared placeholder. A

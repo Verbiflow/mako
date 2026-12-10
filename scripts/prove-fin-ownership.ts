@@ -35,6 +35,7 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  *   which lists the Fin and hears it; the earlier conversation is history and isn't woken.
  * - Beside a Fin: a fork the person made of a Fin before the split (a tab of the Fin's Thread then) is a Thread of its
  *   own after it, under the Fin's parent and never a row at the top of the list; so is a `+` on a Fin after the split.
+ * - `+` on the fork's Thread, which works in the Thread's place, says "Opened beside" the fork, not the place's owner.
  * - Mako's check-in ("Waiting for the Shiver") is left only where a conversation leads Fins: not on an Apex's earlier
  *   conversation, nor on the Thread the split left with none.
  *
@@ -409,6 +410,11 @@ async function runProof() {
   const besideFin = await start(t.cwd, "beside fin", { session: besidePlacement.session })
   const besideUnder = await under(besideFin.thread, forkAfter)
   check("under the Fin's parent, never at the top of the list", besideUnder.ok, besideUnder.found)
+  // `+` on the fork's Thread, which works in the Thread's place: its header names the fork, not the place's owner.
+  const besideForkPlacement = Placement.parse(await call("mako:thread-create-session", [randomUUID(), forkAfter.thread]))
+  const besideFork = await start(t.cwd, "beside fork", { session: besideForkPlacement.session })
+  const besideForkOrigin = await originOf(besideFork.thread)
+  check("+ on the fork's Thread is opened beside the fork, not the place's owner", besideForkOrigin?.why === "new" && besideForkOrigin.from === forkAfter.thread, besideForkOrigin)
   await hold("split", true)
   const counted = await threadCount()
   await stopHost()
