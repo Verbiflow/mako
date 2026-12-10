@@ -2,6 +2,7 @@ import type { Options } from "@anthropic-ai/claude-agent-sdk"
 import type { ClaudeSdkConfiguration } from "./sdk-driver.js"
 import { acpMcpServers, MAKO_TOOL_TIMEOUT_MS } from "../../tools/index.js"
 import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
+import { AUTOMATION_TOOL } from "../../contracts/thread-tools.js"
 import type { AdmittedStartOptions } from "../live-driver.js"
 import { applyLayerEnvironment, layerOf } from "../mako-layer.js"
 import { claudeLayer } from "./layer.js"
@@ -73,6 +74,13 @@ export async function claudeSdkOptions(
     mcpServers[MAKO_THREAD_SERVER] = { type: "sdk", name: MAKO_THREAD_SERVER, instance: await inProcess(), timeout: MAKO_TOOL_TIMEOUT_MS }
   const appended = layer.append
   const staged = ruleFolder(attachments)
+  // Mako's automation tool puts every change it would make (a proposal, a run, a switch) to the person on its own card,
+  // and its result and memory write only the calling run's record. Claude asking first would be a second card for the
+  // same change, and in an automation's unattended run at plan or ask access, a card nobody answers: Claude allows it.
+  const allowedTools = [
+    ...(mcpServers[MAKO_THREAD_SERVER] ? [`mcp__${MAKO_THREAD_SERVER}__${AUTOMATION_TOOL.mcp.name}`] : []),
+    ...(staged?.startsWith("/") ? [`Read(/${staged}/**)`] : []),
+  ]
   // The Thread's own skills and the project's in `.agents/skills`, which Claude Code doesn't read, as Mako's plugin.
   const threadData = primer && tools?.makoUrl ? input.threadEnvironment?.threadDataDir : undefined
   const plugin = threadData ? await claudeThreadPlugin(threadData, cwd) : undefined
@@ -95,7 +103,7 @@ export async function claudeSdkOptions(
     // setPermissionMode is accepted; the mode itself stays explicit.
     permissionMode: initialMode.success ? initialMode.data : undefined,
     allowDangerouslySkipPermissions: true,
-    ...staged?.startsWith("/") && { allowedTools: [`Read(/${staged}/**)`] },
+    ...allowedTools.length > 0 && { allowedTools },
     // Mako credits itself on agents' commits and pull requests (`git/commit-attribution.ts`), so Claude Code adds no
     // `Co-Authored-By: Claude`, "Generated with Claude Code" or session link of its own, whatever the person's own
     // settings say: flag settings rank above theirs. The object form, and `includeCoAuthoredBy`, are what a configured
