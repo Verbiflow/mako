@@ -87,6 +87,7 @@ export { planAutomationStart, standingTarget, type AutomationStartInput, type Au
 export { parseAutomationFile, readAutomationFile } from "./automation-file.js"
 export { UserAutomations, type UserAutomationReading } from "./user-automations.js"
 export { SHIPPED_DEFAULTS, SHIPPED_GATES, shippedWidens } from "./automation-defaults.js"
+export { PullChecks, PULL_CHECKS_EVERY_MS } from "./pull-checks.js"
 export { printedLooseEnds, readLooseEnds, type LooseEnd, type LooseEndsReading } from "./loose-ends.js"
 export { readFriction, readCorrections } from "./agent-friction.js"
 export { checkoutConversations } from "./checkout-conversations.js"

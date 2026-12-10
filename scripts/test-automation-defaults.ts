@@ -15,7 +15,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { AUTOMATION_MEMORY_MAX, AutomationDefinitionSchema, automationWeek, runQuiet, USER_AUTOMATIONS, type AutomationDefinitionInput, type AutomationRun, type AutomationRunUsage } from "@mako/host/contracts/automations"
-import { AGENT_FRICTION, installJitter, LOOSE_ENDS, shippedWidens, type ShippedDefault } from "@mako/host/workspaces/automation-defaults"
+import { AGENT_FRICTION, FIX_CHECKS, fixChecksMessage, installJitter, LOOSE_ENDS, shippedWidens, type ShippedDefault } from "@mako/host/workspaces/automation-defaults"
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
 import { planAutomationStart, type AutomationStartPorts } from "@mako/host/workspaces/automation-start"
 import { Automations, automationUsageOf, gateGrants, type AutomationLaunch, type AutomationThreadReading, type GateOutcome } from "@mako/host/workspaces/automations"
@@ -277,7 +277,7 @@ const PLAIN: ShippedDefault = {
   definition: ({ timezone }) => AutomationDefinitionSchema.parse({ id: "plain", name: "Plain", prompt: brief, start: { access: "chat" }, thread: "standing", triggers: [{ kind: "schedule", cron: "0 9 * * *", timezone }], gate: { command: "true" }, limits: { tokenBudget: 60_000, timeoutMin: 15 } }),
 }
 
-await test("a fresh profile has Loose ends and Agent friction on, approved by the release, as the person's own", async () => {
+await test("a fresh profile has Loose ends, Agent friction and Fix failing checks on, approved by the release, as the person's own", async () => {
   const folder = join(scratch, "fresh")
   const user = new UserAutomations(folder, { timezone: () => "Europe/Paris" })
   const world = makeWorld(folder, [], { user })
@@ -285,7 +285,7 @@ await test("a fresh profile has Loose ends and Agent friction on, approved by th
   const own = reading.projects.find((each) => each.project === USER_AUTOMATIONS)
   assert.ok(own, "the person's own automations are served first")
   assert.equal(reading.projects[0]?.project, USER_AUTOMATIONS)
-  assert.deepEqual(own.automations.map((view) => [view.definition.id, view.standing, view.shipped]), [["loose-ends", "on", true], ["agent-friction", "on", true]])
+  assert.deepEqual(own.automations.map((view) => [view.definition.id, view.standing, view.shipped]), [["loose-ends", "on", true], ["agent-friction", "on", true], ["fix-checks", "on", true]])
   const loose = own.automations[0]!.definition
   assert.equal(loose.start.access, "chat")
   assert.equal(loose.start.whenAway, "queue", "waits for this device; never the cloud")
@@ -304,8 +304,41 @@ await test("a fresh profile has Loose ends and Agent friction on, approved by th
   assert.equal(friction.gate?.command, "mako diagnostics friction --since 7d --json")
   // The file keeps no definitions of the shipped ones, only that they were turned on once.
   const file = JSON.parse(await readFile(user.path, "utf8"))
-  assert.deepEqual(file.seen, ["loose-ends", "agent-friction"])
+  assert.deepEqual(file.seen, ["loose-ends", "agent-friction", "fix-checks"])
   assert.deepEqual(file.edits, {})
+})
+
+await test("Fix failing checks: on, edits in the pull request's checkout, one run per head, held to its cap, off hears nothing", async () => {
+  const folder = join(scratch, "fix-checks")
+  const user = new UserAutomations(folder, { timezone: () => "UTC" })
+  const world = makeWorld(folder, [], { user })
+  const definition = await world.automations.pullChecks()
+  assert.ok(definition, "on for a fresh profile, approved by the release")
+  assert.equal(definition.id, "fix-checks")
+  assert.equal(definition.start.access, "edits")
+  assert.deepEqual(definition.start.whenAway, ["devices", "cloud", "wait"])
+  assert.deepEqual(definition.triggers, [{ kind: "pull-checks" }])
+  assert.equal(definition.gate, undefined, "the check state is its gate")
+  assert.equal(shippedWidens(definition, FIX_CHECKS.definition({ salt: "other", timezone: "Asia/Tokyo" })), false, "the same definition on another install")
+  const failure = { pull: "acme/app#12", url: "https://github.com/acme/app/pull/12", head: "a".repeat(40), failed: ["lint", "e2e"], checkout: { folder: "/Users/someone/Mako/worktrees/app/fix", branch: "mako/fix" } }
+  const run = await world.automations.pullChecksFailed(definition, failure)
+  assert.equal(run.status, "fired")
+  assert.equal(run.cause.kind, "event")
+  assert.deepEqual(run.checkout, failure.checkout)
+  assert.equal(run.thread?.branch, "mako/fix", "it works on the pull request's branch")
+  const launch = world.starts.at(-1)!
+  assert.match(launch.text, /Fix failing checks/)
+  assert.match(launch.text, /Mako turned on Fix failing checks for you/, "its first run says what it is")
+  assert.match(launch.text, /Checks failed on acme\/app#12/, "the failure, fenced as untrusted")
+  assert.match(launch.text, /Never loosen, skip or delete a check/)
+  const again = await world.automations.pullChecksFailed(definition, failure)
+  assert.equal(again.occurrence, run.occurrence, "one run per head")
+  assert.equal(world.starts.length, 1)
+  const other = await world.automations.pullChecksFailed(definition, { ...failure, head: "b".repeat(40) })
+  assert.equal(other.status, "skipped", "overlap: one run at a time")
+  await world.automations.setEnabled(USER_AUTOMATIONS, "fix-checks", false)
+  assert.equal(await world.automations.pullChecks(), undefined, "off: nothing hears a failure")
+  assert.equal(fixChecksMessage("#12", "c".repeat(40), ["lint"]), "Checks failed on #12 at cccccccccccc: lint. Read the failed job logs with pull_request_status, reproduce, fix on this branch and push. If it isn't the change's fault (flake, infra, secret), rerun once with pull_request_rerun and say so. Don't widen the change or loosen a check.")
 })
 
 await test("jitter is fixed per install and within five minutes; installs differ", () => {
@@ -323,7 +356,7 @@ await test("off stays off: a later start never turns a default on again; deletin
   await world.automations.remove(USER_AUTOMATIONS, "agent-friction")
   const again = makeWorld(folder, [], { user: new UserAutomations(folder, { timezone: () => "UTC" }) })
   const own = (await again.automations.reading(USER_AUTOMATIONS)).automations
-  assert.deepEqual(own.map((view) => [view.definition.id, view.local.enabled]), [["loose-ends", false], ["agent-friction", false]], "both still listed, both off")
+  assert.deepEqual(own.map((view) => [view.definition.id, view.local.enabled]), [["loose-ends", false], ["agent-friction", false], ["fix-checks", true]], "both still listed, both off; the third untouched")
 })
 
 await test("a release that changes a default re-approves it by itself unless it reads or does more", async () => {
@@ -443,7 +476,7 @@ await test("D4 and D5 are templates, off", () => {
   const keys = AUTOMATION_TEMPLATES.map((template) => template.key)
   assert.ok(keys.includes("security-advisories"))
   assert.ok(keys.includes("weekly-review"))
-  for (const shipped of [LOOSE_ENDS, AGENT_FRICTION]) assert.ok(!keys.includes(shipped.id), "a default isn't also a template")
+  for (const shipped of [LOOSE_ENDS, AGENT_FRICTION, FIX_CHECKS]) assert.ok(!keys.includes(shipped.id), "a default isn't also a template")
 })
 
 /* ------------------------------------------------------------------ the gates */
