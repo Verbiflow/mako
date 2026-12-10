@@ -198,9 +198,9 @@ await test("memory: written by a run, at most 8 KB, read by the next run fenced 
 await test("usage: a run records what its turns spent; the strip says tokens a run and runs this week", async () => {
   assert.deepEqual(automationUsageOf([
     { id: "before", spend: { tokens: { input: 999, cacheRead: 0, cacheWrite: 0, output: 0 } } },
-    { id: "run", spend: { tokens: { input: 30_000, cacheRead: 8_000, cacheWrite: 1_000, output: 1_000 }, cost: 0.2 } },
-    { id: "after", spend: { tokens: { input: 1_000, cacheRead: 0, cacheWrite: 0, output: 0 }, estimate: { amount: 0.01 } } },
-  ], "run"), { tokens: 41_000, usd: 0.21 }, "the run's request and the turns after it, not before")
+    { id: "run", spend: { tokens: { input: 30_000, cacheRead: 8_000, cacheWrite: 1_000, output: 1_000 }, cost: 0.25 } },
+    { id: "after", spend: { tokens: { input: 1_000, cacheRead: 0, cacheWrite: 0, output: 0 }, estimate: { amount: 0.25 } } },
+  ], "run"), { tokens: 41_000, usd: 0.5 }, "the run's request and the turns after it, not before")
   assert.equal(automationUsageOf([{ id: "run" }], "run"), undefined)
   const folder = await project([{ id: "u", name: "U", prompt: brief }])
   const world = makeWorld(join(scratch, "usage"), [folder])
