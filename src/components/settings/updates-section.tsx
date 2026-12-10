@@ -10,6 +10,7 @@ import {
 } from "lucide-react"
 import type { BuildFailure, RevisionChanges, UncommittedChanges, UnsurePerformance, UpdateInstallation } from "@mako/host/contracts/app-lifecycle"
 import {
+  autoUpdateText,
   builtWith,
   missingDependenciesText,
   shortRevision,
@@ -18,7 +19,7 @@ import {
   updateSourceText,
   type UpdateSourceText,
 } from "@mako/host/contracts/update-source-text"
-import { Action, Chip } from "@/components/ui/kit"
+import { Action, Chip, SettingRow, Toggle } from "@/components/ui/kit"
 import { IfCanChooseFolder } from "@/components/ui/machine-gate"
 import { MakoTile } from "@/components/ui/mako-mark"
 import { Spinner } from "@/components/ui/spinner"
@@ -134,6 +135,22 @@ function FailureDetails({ failure }: { failure: BuildFailure }) {
   )
 }
 
+const clock = (iso: string) => new Date(iso).toLocaleString(undefined, { hour: "numeric", minute: "2-digit" })
+
+/** The switch for building and installing by itself, and what it's doing now. */
+function AutomaticUpdates({ installation, upstream, disabled }: { installation: UpdateInstallation; upstream: string | null; disabled: boolean }) {
+  const auto = installation.auto
+  if (!auto || !installation.source) return null
+  const unavailable = auto.step.kind === "unavailable"
+  return (
+    <div className="mx-4 mb-4 bg-background/40 px-3" data-testid="update-automatic">
+      <SettingRow title="Builds and installs itself when agents are quiet" description={autoUpdateText(auto, upstream, clock)}>
+        <Toggle label="Build and install updates by itself" on={auto.on && !unavailable} disabled={disabled || unavailable} onChange={() => void application.setAutomatic(!auto.on)} />
+      </SettingRow>
+    </div>
+  )
+}
+
 const minutes = (ms: number) => ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`
 
 /** The card's headline and the sentence under it. */
@@ -153,6 +170,8 @@ function localCopy(installation: UpdateInstallation, text: UpdateSourceText | nu
       title: localWords("Your Mac was too busy to measure performance"),
       detail: localWords("The update is built and verified. Mako will check its performance again when the Mac is quieter, or you can install it without that check."),
     }
+  if (local.kind === "ready" && local.automatic)
+    return { title: "Your update is ready", detail: "Mako built it by itself and installs it once agents are quiet. Install it now, after agents finish, if you'd rather not wait." }
   if (local.kind === "ready") return { title: "Your update is ready", detail: "Verified and ready. Install after agents finish, or choose when to stop them." }
   if (local.kind === "building" && local.remeasuring)
     return {
@@ -263,7 +282,8 @@ export function UpdatesSection() {
               {build.revision ? (
                 <>
                   Revision <span className="font-mono text-muted-foreground">{shortRevision(build.revision)}</span>
-                  {builtWith(build) ? ` ${builtWith(build)}` : ""} ·{" "}
+                  {builtWith(build) ? ` ${builtWith(build)}` : ""}
+                  {build.automatic ? " built by itself" : ""} ·{" "}
                 </>
               ) : null}
               Build <span className="font-mono">{build.id}</span>
@@ -355,6 +375,7 @@ export function UpdatesSection() {
             </p>
           </div>
         )}
+        {local && <AutomaticUpdates installation={installation} upstream={checkout?.kind === "checkout" ? checkout.upstream?.name ?? null : null} disabled={busy} />}
         {coming && coming.count > 0 && (
           <div className="mx-4 mb-4">
             <ChangeList changes={coming} label="Changes Build brings" />

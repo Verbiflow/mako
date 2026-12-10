@@ -136,6 +136,22 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
     },
   })
   dependencies.admission.follow(() => lifecycle.blocked)
+  // An automatic update installs through the same wait as Install once agents finish, so it never stops a turn.
+  updates.useLifecycle({
+    // Its own build is work an install waits for, but not the person's: a turn during it is.
+    working: () => work().some((item) => item.id !== "local-build"),
+    pending: () => {
+      const kind = lifecycle.snapshot().operation.kind
+      return kind !== "idle" && kind !== "error"
+    },
+    install: async () => {
+      const state = await lifecycle.command({ kind: "wait", action: "install" })
+      if (state.operation.kind !== "error") return {}
+      // The failure is the automatic update's to retry and the log's to keep, never a notice left for the person.
+      await lifecycle.command({ kind: "cancel" })
+      return { failed: state.operation.message }
+    },
+  })
   methods.handle("mako:lifecycle-state", () => lifecycle.snapshot())
   methods.handle("mako:lifecycle-command", (command: LifecycleCommand) =>
     lifecycle.command(LifecycleCommandSchema.parse(command))
@@ -166,6 +182,7 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
       )
     updates.build(from)
   })
+  methods.handle("mako:set-update-automatic", (on: boolean) => updates.setAutomatic(on))
   methods.handle("mako:measure-update-again", () => {
     if (operationPending())
       throw new Error(

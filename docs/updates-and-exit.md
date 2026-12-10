@@ -145,6 +145,72 @@ approved: the build needs none of the ones npm's `allowScripts` would hold
 back, and `test-local-update-dependencies.mjs` (in `test:update-source`)
 names each and fails when one arrives or leaves.
 
+### Building and installing by itself
+
+A locally signed install keeps itself current with no step of the person's (approved 2026-12-09:
+"auto build + install when idle"). `application/local-auto-updates.ts` drives Settings' own builder
+(`LocalUpdates`) and the lifecycle; Settings › Maintenance shows it under "Builds and installs itself when
+agents are quiet", with its switch (on unless the person turns it off, kept in `updates/auto.json`).
+
+- **What it builds.** Always the upstream (`origin/main` of the chosen checkout), at its newest commit, in
+  Mako's own clean clone (`upstream-copy.ts`): never the checkout as it is, so no uncommitted file of any
+  session's goes in. The fetch goes into the checkout's remote-tracking branch only; its working tree, index
+  and branches are never touched. The bundle says how it was made: `makoBuild.from` (`upstream` or `checkout`)
+  and `makoBuild.automatic`, from `MAKO_BUILD_FROM` and `MAKO_BUILD_AUTOMATIC` (`updateEnvironment`), shown
+  under the installed revision as "built by itself". Build in Settings stays the person's explicit choice of
+  either source, the checkout as it is included.
+- **When.** Five minutes after the host starts, then about hourly (up to ten minutes of jitter), it fetches.
+  It builds only when the running build lacks the upstream's commit (`git merge-base --is-ancestor`), so a
+  build of the person's own commits on top of main isn't replaced until main moves past it. It doesn't build
+  while the Mac's memory is under pressure (it looks again in 15 minutes), while a build runs, while the
+  person's own ready build waits for them, or while an install, quit or restart they asked for is pending.
+- **How heavy.** One build at a time, as every local build. Its steps run at niceness 10
+  (`AUTOMATIC_BUILD_NICENESS`, `GroupRunOptions.niceness`, inherited by everything a step starts), except the
+  performance check, which times code and runs at the host's own priority. A commit CI passed on GitHub runs
+  only the compile and `test:update-machine` (above). On 2026-12-09, a proof's automatic build of main on an
+  M-series Mac took about two minutes with its checks stubbed out (copy 22 s, compile 19 s, package 80 s); the
+  compile's largest process peaked at about 2 GB resident, packaging's at about 1 GB. A real build adds its
+  checks' time.
+- **When it installs.** Once built, it waits for quiet and reads it every 30 seconds: no work the lifecycle
+  counts (turns, queued replies, native runs, a build) for 10 minutes, nobody at the Mac for 2 minutes (its
+  HID idle time, `macIdleSeconds`, the same reading that keeps a notice from buzzing the phone beside the
+  Mac), the next release's harness builds in place (`fetchNextBuilds`, below), and the performance check
+  settled. A turn, during the build or after it, restarts the 10 minutes, counted from the first reading that
+  finds it ended (never from the last that saw it, a whole reading earlier); the build itself doesn't count.
+  Then it asks the lifecycle to install once work ends
+  (`wait`, `install`), the same path as Install once agents finish, so it never stops a turn; the windows save
+  their drafts, the installer replaces the app and opens it again.
+- **Failures.** A failed build or install is logged (`the automatic update failed`) and tried again an hour
+  later, doubling to a day for failures in a row; the count survives a restart. Settings says when it tries
+  again. A refused install leaves no lifecycle error behind: the failure is the automatic update's to retry.
+- **Asked by another device.** When another of the person's Macs asks for this one's update
+  (`mako:place-update`, Settings › Devices or `DeviceFollow`), a locally signed Mac with this on looks at its
+  upstream at once rather than at its next hour (`LocalAutoUpdates.ask`), and builds and installs it exactly as
+  above: clean copy, once quiet. It answers in `PlaceUpdate`'s words (`localPlaceUpdate`): `downloading` while
+  it builds and `installing` while it waits for quiet, each with the commit it builds as the version;
+  `current` with the running commit when its look found the upstream already in its build; `failed` with the
+  failure while its backoff holds (asking again doesn't build a broken commit again); and `unsupported` when
+  it's off, has no checkout, or runs from outside the install target. `mako:place-version` says the same,
+  read without starting anything, beside the build's version (a checkout's 0.0.1), build ID and revision. No
+  device can order a local build's version, so `DeviceFollow` asks such a Mac once per build of its own, and the
+  Mac's answer, from its own `git merge-base --is-ancestor`, decides whether it's behind.
+- **Where it runs.** Only in an app running from the bundle an install replaces (`localInstallTarget`,
+  `/Applications/Mako.app`), so a copy run from anywhere else, a scratch build or a release folder, never
+  replaces the person's app by itself. Settings says so in place of the switch.
+
+A proof runs it on a scratch app: `MAKO_LOCAL_INSTALL_TARGET` names the scratch `Mako.app`, so the install
+stages beside it, replaces it and starts it directly with the installer's environment (its scratch home), and
+skips the TCC grant reset the person's app shares by bundle id; `MAKO_AUTO_UPDATE_TIMING` (JSON of
+`AutoUpdateTiming` fields) shortens the waits. `scripts/test-local-auto-updates.ts` (in `test:update-source`)
+covers the schedule, each wait, the backoff and the switch, and builds a dirty checkout's upstream end to end
+with Settings' builder: the checks run in the clean copy, nice, the dirty files absent. It also has one Mac's
+`DeviceFollow` ask another's automatic update through `placeUpdate` and `placeUpdateState`: built now, Updating…
+while it builds and waits, installed only once quiet, current after it reopens on the new build.
+`scripts/prove-local-auto-update.ts` drives the scratch app end to end. It strips what the launching shell
+carries (npm's variables, which point the packager at the wrong project, and sign-ins), and puts a `codesign`
+shim on the scratch app's `PATH`. The shim alone reaches the login keychain, because a scratch home has no
+keychains and the local signing identity lives in the person's.
+
 `npm run test:application` covers the lifecycle state machine, draft-close
 acknowledgements, source-copy isolation, replacement rollback and real Electron
 private-socket clients.

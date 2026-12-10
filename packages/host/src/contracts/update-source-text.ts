@@ -1,4 +1,5 @@
 import type { BuildIdentity, MissingDependencies, UncommittedFile, UpdateBuildFrom, UpdateSource } from "./app-lifecycle.js"
+import type { AutoUpdateState, AutoUpdateWait } from "./auto-update.js"
 
 /**
  * How a source checkout's reading is said, in Settings › Maintenance and by
@@ -148,3 +149,37 @@ export function updateSourceText(reading: Extract<UpdateSource, { kind: "checkou
   )
 }
 
+
+/** What each wait of a ready automatic update says, after "Built <rev>; it installs". */
+const AUTO_WAITS = {
+  turns: "once no agent has worked for a while",
+  person: "once you step away from the Mac",
+  "harness-builds": "once its harness builds finish downloading",
+  performance: "once the Mac is quiet enough to measure its performance",
+  pending: "after what you asked Mako to do finishes",
+} satisfies Record<AutoUpdateWait, string>
+
+/**
+ * The automatic update in a sentence or two, under its switch in Settings › Maintenance: what it does now, and when it
+ * looks or tries again. `time` says an ISO time the way the window does.
+ */
+export function autoUpdateText(auto: AutoUpdateState, upstream: string | null, time: (iso: string) => string): string {
+  const where = upstream ?? "the upstream"
+  const step = auto.step
+  const failed = auto.failed && auto.nextAt ? ` Updating to ${shortRevision(auto.failed.revision)} failed at ${time(auto.failed.at)}${auto.failed.count > 1 ? ` (${count(auto.failed.count, "time")} in a row)` : ""}; it tries again at ${time(auto.nextAt)}.` : ""
+  switch (step.kind) {
+    case "off":
+      return `Off. Mako builds and installs only when you choose.`
+    case "unavailable":
+      return step.why
+    case "building":
+      return `Building ${where} at ${shortRevision(step.revision)} in a clean copy, at low priority. Your checkout, agents and app stay as they are.`
+    case "waiting":
+      return `Built ${where} at ${shortRevision(step.revision)}; it installs ${AUTO_WAITS[step.for]}, and Mako reopens by itself.`
+    case "installing":
+      return `Installing ${shortRevision(step.revision)}; Mako reopens by itself.`
+    case "watching":
+      if (failed) return failed.trim()
+      return `Builds ${where} in a clean copy when it moves, never your uncommitted files, and installs once agents are quiet.${auto.lookedAt ? ` Looked at ${time(auto.lookedAt)}` : ""}${auto.nextAt ? `${auto.lookedAt ? "; next" : " Next look"} at ${time(auto.nextAt)}.` : auto.lookedAt ? "." : ""}`
+  }
+}

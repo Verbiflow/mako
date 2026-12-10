@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
+import { closeSync, openSync } from "node:fs"
 import {
   lstat,
   mkdtemp,
@@ -11,7 +12,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, isAbsolute, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
@@ -224,7 +225,16 @@ export async function runningBundleProcesses(
       ...bundleProcessIds(byExecutable!, bundle),
     ]),
   ].filter((pid) => !daemons.has(pid))
-  const retained = await Promise.all(candidates.map(async (pid) => {
+  // A proof's scratch app (`MAKO_LOCAL_INSTALL_TARGET`) shares its processes' names with the person's own Mako: one
+  // matched by name alone counts only when its executable is in the scratch bundle, so the proof's install never waits
+  // for, or ends, a process of the person's.
+  const scratch = bundle !== APPLICATIONS_TARGET && bundle === localInstallTarget()
+  const byPath = new Set(processLines(byTitle!).flatMap(({ pid, command }) => command.startsWith(`${bundle}/Contents/`) ? [pid] : []))
+  const excluded = await Promise.all(candidates.map(async (pid) => {
+    if (scratch && !byPath.has(pid)) {
+      const files = await run("lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"]).catch(() => null)
+      if (!files?.stdout.split("\n").some((line) => line.startsWith(`n${bundle}/Contents/MacOS/`) || line.startsWith(`n${bundle}/Contents/Frameworks/`))) return true
+    }
     if (titles.get(pid) !== "mako-browser-host") return false
     const files = await run("lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"]).catch(() => null)
     const helpers = files?.stdout.split("\n").filter(line => line.startsWith("n/") &&
@@ -233,7 +243,7 @@ export async function runningBundleProcesses(
     // cannot affect it. Its OS executable name is still "Mako Helper".
     return helpers.length > 0 && helpers.every(line => !line.startsWith(`n${bundle}/Contents/`))
   }))
-  return candidates.filter((_pid, index) => !retained[index])
+  return candidates.filter((_pid, index) => !excluded[index])
 }
 
 /** A Mako process that keeps the app from being replaced, as the person is told of it: what it is, and what ends it. */
@@ -534,6 +544,57 @@ export type LocalInstallReceipt =
   | { ok: false; message: string }
 
 export const MAKO_BUNDLE_ID = "dev.mako.app"
+
+/** Where a local install puts Mako. */
+export const APPLICATIONS_TARGET = "/Applications/Mako.app"
+
+/**
+ * The bundle a local install replaces: `/Applications/Mako.app`, unless a proof's scratch app names its own
+ * (`MAKO_LOCAL_INSTALL_TARGET`, a `Mako.app` by absolute path), so a scratch app's install never touches the person's.
+ */
+export function localInstallTarget(env: NodeJS.ProcessEnv = process.env): string {
+  const named = env.MAKO_LOCAL_INSTALL_TARGET
+  return named && isAbsolute(named) && basename(named) === "Mako.app" ? named : APPLICATIONS_TARGET
+}
+
+/**
+ * What a proof's scratch app reopens with after its install: the host's own environment, its scratch home and data
+ * root kept (`open` would start it in the person's), only what makes a process a host's taken out.
+ */
+export function proofLaunchEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const kept = { ...env }
+  for (const key of ["ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "MAKO_WEB_SOCKET", "MAKO_HOST_EXECUTABLE", "MAKO_AGENT_VIEWS", "MAKO_PROD", "VITE_DEV_SERVER_URL"]) delete kept[key]
+  return kept
+}
+
+/**
+ * Opens the installed app. In /Applications through LaunchServices, as a person would, with what the host handed
+ * this installer (`desktopLaunchEnvironment`). A proof's scratch bundle is started directly, with the proof's
+ * environment (`proofLaunchEnvironment`), a mock keychain so it never reads the person's login keychain, and a
+ * DevTools port of its own on loopback, written to its profile's `DevToolsActivePort`, for the proof to drive.
+ */
+async function launchInstalled(target: string): Promise<void> {
+  const env = process.env
+  if (target === APPLICATIONS_TARGET) {
+    // `-n` matters: the bundle was just swapped under a path LaunchServices
+    // still associates with the killed instance, and a plain `open` can be
+    // routed as an activation of that dead registration — macOS then shows
+    // "The application "Mako" is not open anymore." Forcing a new instance
+    // never takes the activate-existing path.
+    await execute("open", ["-n", target], { timeout: 10_000, env: desktopLaunchEnvironment(env) })
+    return
+  }
+  // What the scratch app prints goes beside it, so a proof that doesn't see it reopen can read why.
+  const log = openSync(join(dirname(target), ".mako-launch.log"), "a", 0o600)
+  // Electron's fork, which started this installer, set ELECTRON_RUN_AS_NODE again: left in, the app starts as Node.
+  const child = spawn(join(target, "Contents/MacOS/Mako"), ["--use-mock-keychain", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"], { detached: true, stdio: ["ignore", log, log], env: proofLaunchEnvironment(env) })
+  closeSync(log)
+  await new Promise<void>((resolve, reject) => {
+    child.once("spawn", resolve)
+    child.once("error", reject)
+  })
+  child.unref()
+}
 export const MAKO_GRANT_SERVICES = ["Accessibility", "ScreenCapture"] as const
 export const GRANTS_RESET_MESSAGE =
   "Mako's signing identity changed, so macOS no longer honours its Accessibility and Screen Recording grants. Grant both again in Settings > Integrations."
@@ -667,10 +728,14 @@ export async function awaitApplicationClosed(target: string, hostPid: number, op
 }
 
 async function runInstaller(): Promise<void> {
-  const [staging, identity, pidText, receipt, build, socket] = process.argv.slice(2)
+  const [staging, identity, pidText, receipt, build, socket, named] = process.argv.slice(2)
+  const target = named ?? APPLICATIONS_TARGET
   if (
     !staging ||
-    !/^\/Applications\/\.mako-update-[a-zA-Z0-9]+$/.test(staging) ||
+    !isAbsolute(target) ||
+    basename(target) !== "Mako.app" ||
+    dirname(staging) !== dirname(target) ||
+    !/^\.mako-update-[a-zA-Z0-9]+$/.test(basename(staging)) ||
     !identity ||
     !/^[a-fA-F0-9]{40}$/.test(identity) ||
     !pidText ||
@@ -678,7 +743,6 @@ async function runInstaller(): Promise<void> {
     !receipt || !build || !/^[a-f0-9]{12,64}$/.test(build) || !socket
   )
     throw new Error("Invalid local installer arguments")
-  const target = "/Applications/Mako.app"
   const hostPid = Number(pidText)
   let authorized = false
   let release: (() => Promise<void>) | undefined
@@ -742,10 +806,7 @@ async function runInstaller(): Promise<void> {
         }),
         { mode: 0o600 }
       )
-      await execute("open", ["-n", target], {
-        timeout: 10_000,
-        env: desktopLaunchEnvironment(process.env),
-      }).catch(() => {})
+      await launchInstalled(target).catch(() => {})
     }
     await release?.()
     process.exitCode = 1
@@ -767,23 +828,14 @@ async function runInstaller(): Promise<void> {
     save: async (result) => {
       await writeFile(receipt, JSON.stringify(result), { mode: 0o600 })
     },
-    grants: (backup) => reconcileGrantIdentity(target, backup),
+    // A scratch bundle shares the bundle id, and so the TCC rows, of the person's app: its install leaves them alone.
+    ...target === APPLICATIONS_TARGET && { grants: (backup: string | null) => reconcileGrantIdentity(target, backup) },
     verifyStarted: async () => {
       // SAFETY: preparation copies our bundled local-update-startup module into this private directory.
       const { verifyLocalStartup } = await import(pathToFileURL(join(staging, "local-update-startup.mjs")).href) as typeof import("./local-update-startup.js")
       await verifyLocalStartup({ socket, build, previousPid: hostPid })
     },
-    launch: async () => {
-      // `-n` matters: the bundle was just swapped under a path LaunchServices
-      // still associates with the killed instance, and a plain `open` can be
-      // routed as an activation of that dead registration — macOS then shows
-      // "The application "Mako" is not open anymore." Forcing a new instance
-      // never takes the activate-existing path.
-      await execute("open", ["-n", target], {
-        timeout: 10_000,
-        env: desktopLaunchEnvironment(process.env),
-      })
-    },
+    launch: () => launchInstalled(target),
     prune: async (backup) => {
       await pruneRetainedApplications(target, backup)
     },

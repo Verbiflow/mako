@@ -1,0 +1,455 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { dirname } from "node:path"
+import { z } from "zod"
+import type { LocalBuildState, UpdateSource } from "../contracts/app-lifecycle.js"
+import type { AutoUpdateState, AutoUpdateWait } from "../contracts/auto-update.js"
+import type { MachineReading } from "../base/machine-load.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
+import { errorMessage } from "../base/error-message.js"
+
+/**
+ * A locally signed install keeping itself current, with no step of the person's (approved 2026-12-09: "auto build +
+ * install when idle"). See docs/updates-and-exit.md, "Building and installing by itself".
+ *
+ *   * **Look.** Soon after the host starts, then about hourly (jittered), it fetches the source checkout's upstream
+ *     (`origin/main`). When the running build lacks the upstream's newest commit, it builds that commit.
+ *   * **Build.** Always the upstream, in Mako's own clean clone (`upstream-copy.ts`): never the checkout as it is, so no
+ *     uncommitted file of anyone's goes in. One build at a time (`LocalUpdates` runs one job), its steps nice
+ *     (`AUTOMATIC_BUILD_NICENESS`), and not while the Mac's memory is under pressure. The bundle records it
+ *     (`makoBuild.from` `upstream`, `makoBuild.automatic`).
+ *   * **Install.** Once its build is ready, it waits for quiet: no turn or other work the lifecycle counts for
+ *     `quietMs`, nobody at the Mac for `awaySeconds`, the next release's harness builds in place, nothing the person
+ *     asked the lifecycle for. Then it asks the lifecycle to install once work ends (`wait`, `install`), which never
+ *     stops a turn, and the app reopens as after Install once agents finish.
+ *   * **Fail.** A failed build or install is logged and tried again later, an hour after the first failure and
+ *     doubling to a day; Settings › Maintenance shows when.
+ *
+ * A build the person made (Build in Settings) is theirs: it's never replaced or installed from here, and looking waits
+ * until it's installed or gone. The person turns all of this off in Settings › Maintenance.
+ */
+
+/** What it drives: Settings' builder (`LocalUpdates`). */
+export interface AutoUpdateBuilder {
+  check(options: { fetch: boolean; force?: boolean }): Promise<UpdateSource | null>
+  start(from: "upstream", options: { automatic: true }): void
+  snapshot(): { source: string | null; local: LocalBuildState }
+  readonly building: boolean
+  runningHas(commit: string): Promise<boolean>
+}
+
+/** The host's lifecycle, as an install waits on it (`application/index.ts`). */
+export interface AutoUpdateLifecycle {
+  /** Turns, queued replies, native runs: whatever an install waits for, but a build of the update itself. */
+  working(): boolean
+  /** An install, quit or restart is pending, or one is under way. */
+  pending(): boolean
+  /** Install once no work runs (`wait`, `install`); answers whether it failed, and why. */
+  install(): Promise<{ failed?: string }>
+}
+
+export interface AutoUpdateTiming {
+  /** The first look after the host starts. */
+  firstAfterMs: number
+  /** Then a look this often, plus up to `spreadMs` at random, so Macs and restarts don't all fetch at once. */
+  everyMs: number
+  spreadMs: number
+  /** How long no work must have run before an install. */
+  quietMs: number
+  /** How long nobody may have touched the Mac before an install. */
+  awaySeconds: number
+  /** How often a ready build reads whether it's quiet. */
+  tickMs: number
+  /** After a failure, the wait before the next try, doubling with each failure in a row up to `retryMaxMs`. */
+  retryMs: number
+  retryMaxMs: number
+  /** A Mac under memory pressure is looked at again after this. */
+  busyRetryMs: number
+}
+
+export const AUTO_UPDATE_TIMING: AutoUpdateTiming = {
+  firstAfterMs: 5 * 60_000,
+  everyMs: 60 * 60_000,
+  spreadMs: 10 * 60_000,
+  quietMs: 10 * 60_000,
+  awaySeconds: 120,
+  tickMs: 30_000,
+  retryMs: 60 * 60_000,
+  retryMaxMs: 24 * 60 * 60_000,
+  busyRetryMs: 15 * 60_000,
+}
+
+/**
+ * Proofs shorten the timing (`MAKO_AUTO_UPDATE_TIMING`, JSON of any `AutoUpdateTiming` fields): a scratch app can't
+ * wait an hour. Anything it can't read leaves the defaults.
+ */
+export function autoUpdateTiming(env: NodeJS.ProcessEnv = process.env): AutoUpdateTiming {
+  const text = env.MAKO_AUTO_UPDATE_TIMING
+  if (!text) return AUTO_UPDATE_TIMING
+  try {
+    const parsed = TimingSchema.parse(JSON.parse(text))
+    return { ...AUTO_UPDATE_TIMING, ...Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined)) }
+  } catch {
+    hostWarn("updates", "MAKO_AUTO_UPDATE_TIMING isn't timing JSON; the defaults hold")
+    return AUTO_UPDATE_TIMING
+  }
+}
+
+const TimingSchema = z.lazy(() => z.object({
+  firstAfterMs: z.number().nonnegative(),
+  everyMs: z.number().positive(),
+  spreadMs: z.number().nonnegative(),
+  quietMs: z.number().nonnegative(),
+  awaySeconds: z.number().nonnegative(),
+  tickMs: z.number().positive(),
+  retryMs: z.number().positive(),
+  retryMaxMs: z.number().positive(),
+  busyRetryMs: z.number().positive(),
+}).partial().strict())
+
+const FailedSchema = z.lazy(() => z.object({ revision: z.string(), at: z.string(), count: z.number().int().positive(), message: z.string(), retryAt: z.number() }))
+const SavedSchema = z.lazy(() => z.object({ on: z.boolean(), failed: FailedSchema.nullable().optional() }))
+type Failed = z.infer<typeof FailedSchema>
+
+export interface LocalAutoUpdatesOptions {
+  builder: AutoUpdateBuilder
+  lifecycle: AutoUpdateLifecycle
+  /** Where the person's choice and the last failure are kept: `updates/auto.json`. */
+  file: string
+  /** Seconds since the person last touched the Mac; undefined when it can't be read, which counts as away. */
+  idleSeconds(): Promise<number | undefined>
+  /** The Mac now: a build waits while its memory is under pressure. */
+  machine(): Promise<Pick<MachineReading, "memory">>
+  /** Whether the next release's harness builds are in place, or their fetch has ended either way. */
+  harnessBuildsReady(): boolean
+  /** Why it can't run here, or null when it can. */
+  unavailable: string | null
+  changed(): void
+  timing?: AutoUpdateTiming
+  now?: () => number
+  random?: () => number
+}
+
+type Step = AutoUpdateState["step"]
+
+/** How the automatic update stands, beside the upstream commit its last look found the running build already has. */
+export interface AutoUpdateAnswer {
+  state: AutoUpdateState
+  current: string | null
+}
+
+export class LocalAutoUpdates {
+  readonly #options: LocalAutoUpdatesOptions
+  readonly #timing: AutoUpdateTiming
+  readonly #now: () => number
+  readonly #random: () => number
+  #on = true
+  #step: Step = { kind: "watching" }
+  #failed: Failed | null = null
+  #lookedAt: number | null = null
+  #nextAt: number | null = null
+  #lookTimer: NodeJS.Timeout | null = null
+  #tickTimer: NodeJS.Timeout | null = null
+  #looking: Promise<void> | null = null
+  /** The upstream commit the last look found the running build already has; null once it's behind or unread. */
+  #current: string | null = null
+  #ticking = false
+  /**
+   * When work the lifecycle counts was last seen going, or first seen gone: the quiet period counts from the first
+   * tick that finds it ended, never from the last that saw it, which can be a whole tick before it ended.
+   */
+  #workAt: number
+  /** Whether the last reading saw work. */
+  #sawWork = false
+  /** No install is asked before this, after one that failed. */
+  #installAfter = 0
+  #stopped = false
+
+  constructor(options: LocalAutoUpdatesOptions) {
+    this.#options = options
+    this.#timing = options.timing ?? AUTO_UPDATE_TIMING
+    this.#now = options.now ?? Date.now
+    this.#random = options.random ?? Math.random
+    this.#workAt = this.#now()
+  }
+
+  /** Reads the person's choice and the last failure, then looks soon after. */
+  async start(): Promise<void> {
+    const saved = await readFile(this.#options.file, "utf8").then((text) => SavedSchema.parse(JSON.parse(text)), (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") hostWarn("updates", "the automatic update's saved state couldn't be read; it starts on", { error: error.message })
+      return null
+    }).catch(() => null)
+    this.#on = saved?.on ?? true
+    this.#failed = saved?.failed ?? null
+    if (this.#options.unavailable) this.#step = { kind: "unavailable", why: this.#options.unavailable }
+    else if (!this.#on) this.#step = { kind: "off" }
+    else this.#schedule(this.#failed ? Math.max(this.#failed.retryAt - this.#now(), this.#timing.firstAfterMs) : this.#timing.firstAfterMs + this.#random() * this.#timing.spreadMs / 4)
+    this.#options.changed()
+  }
+
+  stop(): void {
+    this.#stopped = true
+    this.#clear()
+  }
+
+  state(): AutoUpdateState {
+    const iso = (at: number | null) => at === null ? null : new Date(at).toISOString()
+    return {
+      on: this.#on,
+      step: this.#step,
+      lookedAt: iso(this.#lookedAt),
+      nextAt: this.#step.kind === "watching" ? iso(this.#nextAt) : null,
+      failed: this.#failed && { revision: this.#failed.revision, at: this.#failed.at, count: this.#failed.count, message: this.#failed.message },
+    }
+  }
+
+  /** The person's switch in Settings › Maintenance. Off, a build of its own already under way finishes but isn't installed. */
+  async setOn(on: boolean): Promise<void> {
+    this.#on = on
+    await this.#save()
+    if (this.#options.unavailable) return
+    if (!on) {
+      this.#clear()
+      this.#step = { kind: "off" }
+      hostLog("updates", "building and installing by itself is off")
+    } else {
+      this.#step = { kind: "watching" }
+      hostLog("updates", "building and installing by itself is on")
+      this.#builderChanged()
+      if (this.#step.kind === "watching") this.#schedule(0)
+    }
+    this.#options.changed()
+  }
+
+  /** Settings' builder moved: a build of its own started, ended or failed, or the person's replaced it. */
+  builderChanged(): void {
+    if (!this.#on || this.#options.unavailable || this.#stopped) return
+    const before = JSON.stringify(this.#step)
+    this.#builderChanged()
+    if (JSON.stringify(this.#step) !== before) this.#options.changed()
+  }
+
+  #builderChanged(): void {
+    const local = this.#options.builder.snapshot().local
+    const step = this.#step
+    if (local.kind === "ready" && local.automatic) {
+      const revision = local.build.revision ?? (step.kind === "building" ? step.revision : "")
+      if (step.kind === "waiting" || step.kind === "installing") return
+      hostLog("updates", "the automatic update is built; it installs once agents are quiet", { revision: revision.slice(0, 12) })
+      this.#step = { kind: "waiting", revision, for: "turns", since: new Date(this.#now()).toISOString() }
+      this.#tickSoon()
+      return
+    }
+    if (local.kind === "building" && local.automatic) {
+      if (step.kind !== "building" && local.revision) this.#step = { kind: "building", revision: local.revision }
+      return
+    }
+    if (step.kind === "building" && local.kind === "error") {
+      void this.#fail(step.revision, local.message)
+      this.#step = { kind: "watching" }
+      return
+    }
+    if (step.kind === "building" && local.kind === "building") return
+    // Nothing to build after all, or the person's own build replaced this one.
+    if (step.kind === "building" || step.kind === "waiting") {
+      this.#step = { kind: "watching" }
+      this.#stopTicking()
+      this.#schedule(this.#interval())
+    }
+  }
+
+  /** Fetch the upstream and build its newest commit when the running build lacks it; a look under way is the one answered. */
+  look(): Promise<void> {
+    if (this.#looking) return this.#looking
+    if (!this.#on || this.#options.unavailable || this.#stopped) return Promise.resolve()
+    if (this.#lookTimer) clearTimeout(this.#lookTimer)
+    this.#lookTimer = null
+    const looking = this.#look().then((next) => {
+      if (next !== null) this.#schedule(next)
+    }, (error: Error) => {
+      hostWarn("updates", "the automatic update couldn't look at the upstream; it looks again later", { error: errorMessage({ error }) })
+      this.#schedule(this.#interval())
+    }).finally(() => {
+      this.#looking = null
+      this.#options.changed()
+    })
+    this.#looking = looking
+    return looking
+  }
+
+  /**
+   * Another of the person's devices asked for this Mac's update (`mako:place-update`): it looks now rather than at its
+   * next hour, unless a build of its own already runs or waits to install. A failure's backoff still holds, so a
+   * device that asks again and again doesn't build a broken commit again and again. Answers how it stands after.
+   */
+  async ask(): Promise<AutoUpdateAnswer> {
+    if (this.#step.kind === "watching") {
+      hostLog("updates", "another device asked for this Mac's update; the automatic update looks now")
+      await this.look()
+    }
+    return this.answer()
+  }
+
+  /** How it stands, read without starting anything, beside the upstream commit the running build was last found to have. */
+  answer(): AutoUpdateAnswer {
+    return { state: this.state(), current: this.#step.kind === "watching" ? this.#current : null }
+  }
+
+  /** One look; answers when to look next, or null when a build of its own now runs or waits. */
+  async #look(): Promise<number | null> {
+    const { builder, lifecycle } = this.#options
+    const local = builder.snapshot()
+    if (!local.source) return this.#interval()
+    if (builder.building) return local.local.kind === "building" && local.local.automatic ? null : this.#interval()
+    if (local.local.kind === "ready") {
+      // Its own waits for quiet; the person's is theirs to install.
+      if (local.local.automatic) return null
+      hostLog("updates", "a build the person made is ready; the automatic update waits for it to be installed")
+      return this.#interval()
+    }
+    if (lifecycle.pending()) return this.#interval()
+    if (this.#failed && this.#now() < this.#failed.retryAt) return this.#failed.retryAt - this.#now()
+    const reading = await builder.check({ fetch: true, force: true })
+    this.#lookedAt = this.#now()
+    this.#current = null
+    if (!reading || reading.kind === "unreadable") {
+      hostWarn("updates", "the automatic update couldn't read the source checkout; it looks again later", { reason: reading?.reason ?? "no source" })
+      return this.#interval()
+    }
+    if (!reading.upstream) return this.#interval()
+    const commit = reading.upstream.commit
+    if (reading.fetch.kind === "failed") hostLog("updates", "the upstream couldn't be fetched; the automatic update reads the last fetch", { reason: reading.fetch.reason })
+    if (await builder.runningHas(commit)) {
+      this.#current = commit
+      if (this.#failed) {
+        this.#failed = null
+        await this.#save()
+      }
+      return this.#interval()
+    }
+    const machine = await this.#options.machine().catch(() => ({ memory: "normal" as const }))
+    if (machine.memory !== "normal") {
+      hostLog("updates", "the Mac's memory is under pressure; the automatic update builds later", { memory: machine.memory, revision: commit.slice(0, 12) })
+      return this.#timing.busyRetryMs
+    }
+    if (builder.building || builder.snapshot().local.kind === "ready") return this.#interval()
+    hostLog("updates", "the upstream has a commit the running build lacks; building it by itself", { revision: commit.slice(0, 12), upstream: reading.upstream.name })
+    this.#step = { kind: "building", revision: commit }
+    builder.start("upstream", { automatic: true })
+    // Turns that run while it builds count toward the quiet period after it.
+    this.#tickSoon()
+    return null
+  }
+
+  /**
+   * Reads whether it's quiet enough to install, and asks the install once it is. While its build runs, it only notes
+   * whether a turn does, so one that ends just before the build does still holds the install for the quiet period.
+   */
+  async tick(): Promise<void> {
+    if (this.#ticking || this.#stopped) return
+    this.#ticking = true
+    this.#tickTimer = null
+    const before = JSON.stringify(this.#step)
+    try {
+      const step = this.#step
+      if (step.kind === "building") this.#working()
+      if (!this.#on || step.kind !== "waiting") return
+      const waiting = await this.#waitingFor()
+      if (waiting) {
+        if (waiting !== step.for) this.#step = { ...step, for: waiting }
+        return
+      }
+      this.#step = { kind: "installing", revision: step.revision }
+      this.#options.changed()
+      hostLog("updates", "agents are quiet and nobody is at the Mac; installing the automatic update", { revision: step.revision.slice(0, 12) })
+      const outcome = await this.#options.lifecycle.install().catch((error: Error) => ({ failed: errorMessage({ error }) }))
+      // Installed, the host has left by now. Still here, the install was refused or failed: it waits, and tries later.
+      if (outcome.failed) {
+        await this.#fail(step.revision, outcome.failed)
+        this.#installAfter = this.#failed ? this.#failed.retryAt : this.#now() + this.#timing.retryMs
+      }
+      if (this.#step.kind === "installing") this.#step = { ...step, for: "turns" }
+    } finally {
+      this.#ticking = false
+      if (JSON.stringify(this.#step) !== before) this.#options.changed()
+      if (this.#step.kind === "waiting" || this.#step.kind === "building") this.#tickSoon()
+    }
+  }
+
+  /** What a ready build of its own still waits on, or null when nothing does. */
+  async #waitingFor(): Promise<AutoUpdateWait | null> {
+    const { lifecycle, builder } = this.#options
+    const now = this.#now()
+    this.#working()
+    if (lifecycle.pending()) return "pending"
+    if (now - this.#workAt < this.#timing.quietMs || now < this.#installAfter) return "turns"
+    const local = builder.snapshot().local
+    if (local.kind === "ready" && local.performance) return "performance"
+    if (!this.#options.harnessBuildsReady()) return "harness-builds"
+    const idle = await this.#options.idleSeconds().catch(() => undefined)
+    if (idle !== undefined && idle < this.#timing.awaySeconds) return "person"
+    // Read last: the person may have started a turn while the Mac was read.
+    return this.#working() ? "turns" : null
+  }
+
+  /** Reads whether work runs, moving `#workAt` while it does and once more on the first reading that finds it gone. */
+  #working(): boolean {
+    const working = this.#options.lifecycle.working()
+    if (working || this.#sawWork) this.#workAt = this.#now()
+    this.#sawWork = working
+    return working
+  }
+
+  async #fail(revision: string, message: string): Promise<void> {
+    const count = this.#failed?.revision === revision ? this.#failed.count + 1 : 1
+    const wait = Math.min(this.#timing.retryMs * 2 ** (count - 1), this.#timing.retryMaxMs)
+    const at = this.#now()
+    this.#failed = { revision, at: new Date(at).toISOString(), count, message, retryAt: at + wait }
+    hostWarn("updates", "the automatic update failed; it tries again later", { revision: revision.slice(0, 12), count, retryInMs: wait, error: message })
+    this.#schedule(wait)
+    await this.#save()
+  }
+
+  #interval(): number {
+    return this.#timing.everyMs + this.#random() * this.#timing.spreadMs
+  }
+
+  #schedule(afterMs: number): void {
+    if (this.#stopped || !this.#on) return
+    if (this.#lookTimer) clearTimeout(this.#lookTimer)
+    this.#nextAt = this.#now() + afterMs
+    const timer = setTimeout(() => void this.look(), Math.max(0, afterMs))
+    timer.unref()
+    this.#lookTimer = timer
+  }
+
+  #tickSoon(): void {
+    if (this.#tickTimer || this.#stopped) return
+    const timer = setTimeout(() => void this.tick(), this.#timing.tickMs)
+    timer.unref()
+    this.#tickTimer = timer
+  }
+
+  #stopTicking(): void {
+    if (this.#tickTimer) clearTimeout(this.#tickTimer)
+    this.#tickTimer = null
+  }
+
+  #clear(): void {
+    if (this.#lookTimer) clearTimeout(this.#lookTimer)
+    this.#lookTimer = null
+    this.#nextAt = null
+    this.#stopTicking()
+  }
+
+  async #save(): Promise<void> {
+    const file = this.#options.file
+    const part = `${file}.${process.pid}.part`
+    try {
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      await writeFile(part, JSON.stringify({ on: this.#on, failed: this.#failed } satisfies z.infer<typeof SavedSchema>), { mode: 0o600 })
+      await rename(part, file)
+    } catch (error) {
+      hostWarn("updates", "the automatic update's state couldn't be saved", { error: errorMessage({ error }) })
+    }
+  }
+}

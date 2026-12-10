@@ -530,6 +530,7 @@ export const HOST_CHANNELS = [
   "mako:set-model",
   "mako:set-name",
   "mako:set-thinking",
+  "mako:set-update-automatic",
   "mako:settings-act",
   "mako:setup",
   "mako:setup-act",

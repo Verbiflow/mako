@@ -301,6 +301,28 @@ try {
   await rm(scratch, { recursive: true, force: true })
 }
 
+// Building and installing by itself: a switch under the source, what it does now, and how the installed app was made.
+{
+  const auto = { on: true, step: { kind: "watching" as const }, lookedAt: null, nextAt: null, failed: null }
+  const watching = decode(draw({ checkout: reading(), auto }))
+  assert.match(watching, /data-testid="update-automatic"/)
+  assert.match(watching, /Builds and installs itself when agents are quiet/)
+  assert.match(watching, /role="switch" aria-label="Build and install updates by itself" aria-checked="true"/)
+  assert.match(watching, /Builds origin\/main in a clean copy when it moves, never your uncommitted files, and installs once agents are quiet\./)
+  const off = decode(draw({ checkout: reading(), auto: { ...auto, on: false, step: { kind: "off" } } }))
+  assert.match(off, /aria-checked="false"/)
+  assert.match(off, /Off\. Mako builds and installs only when you choose\./)
+  const waiting = decode(draw({ checkout: reading(), auto: { ...auto, step: { kind: "waiting", revision: UPSTREAM, for: "turns", since: "2026-10-28T08:20:00.000Z" } }, local: { kind: "ready", build: { ...build, revision: UPSTREAM, from: "upstream", automatic: true }, changes: CHANGES, from: "upstream", automatic: true } }))
+  assert.match(waiting, /Built origin\/main at 079f9b31; it installs once no agent has worked for a while, and Mako reopens by itself\./)
+  assert.match(waiting, /Mako built it by itself and installs it once agents are quiet\./)
+  const elsewhere = decode(draw({ checkout: reading(), auto: { ...auto, step: { kind: "unavailable", why: "This copy of Mako runs from outside /Applications/Mako.app, so it doesn't update itself." } } }))
+  assert.match(elsewhere, /role="switch"[^>]*disabled=""/)
+  assert.match(elsewhere, /runs from outside \/Applications\/Mako\.app/)
+  assert.doesNotMatch(decode(draw({ source: null, auto })), /update-automatic/, "nothing to say before a checkout is chosen")
+  const selfBuilt = decode(draw({ build: { ...build, from: "upstream", automatic: true } }))
+  assert.match(selfBuilt, /Revision <span[^>]*>9a7a5c0c<\/span> built by itself · Build/)
+}
+
 // The CLI reads the same words.
 const text = updateSourceText(reading())
 assert.equal(text.action, "Update to origin/main 079f9b31 (21 new changes)")
