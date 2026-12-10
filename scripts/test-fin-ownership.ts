@@ -123,6 +123,37 @@ function plusOnPlainAndApex(): void {
   store.close()
 }
 
+/**
+ * `+` on a Thread that was itself opened beside another: the new one works in the place's owner's worktree, and its
+ * header names the Thread `+` was pressed on. A row from before that was kept names the owner, as it did then.
+ */
+function plusBesideABesideNamesIt(): void {
+  const store = open("plus-beside", true)
+  const owner = startThread(store)
+  const first = plus(store, owner.thread)
+  const second = plus(store, first.thread)
+  assert.equal(store.placeOf(second.thread), owner.thread, "in the owner's place")
+  assert.deepEqual(store.threadOrigin(second.thread), { thread: second.thread, why: "new", from: first.thread }, "named after the Thread + was pressed on")
+  assert.deepEqual(store.threadOrigin(first.thread), { thread: first.thread, why: "new", from: owner.thread })
+  store.close()
+  // As a build before `from_thread` left the row: the owner, still.
+  const raw = new DatabaseSync(join(root, "plus-beside.sqlite"))
+  raw.prepare("UPDATE thread_places SET from_thread = NULL WHERE thread_id = ?").run(second.thread)
+  raw.close()
+  const again = open("plus-beside", true)
+  assert.deepEqual(again.threadOrigin(second.thread), { thread: second.thread, why: "new", from: owner.thread })
+  again.close()
+  // A store made before the column gets it at its next open, its rows kept.
+  const older = new DatabaseSync(join(root, "plus-beside.sqlite"))
+  older.exec("ALTER TABLE thread_places DROP COLUMN from_thread")
+  older.close()
+  const reopened = open("plus-beside", true)
+  assert.deepEqual(reopened.threadOrigin(second.thread), { thread: second.thread, why: "new", from: owner.thread })
+  const third = plus(reopened, second.thread)
+  assert.deepEqual(reopened.threadOrigin(third.thread), { thread: third.thread, why: "new", from: second.thread })
+  reopened.close()
+}
+
 /** 2. A plain Thread made an Apex: its Fins are the Apex's tree as they are; each new conversation takes the whole tree. */
 function plainBecomesApex(): void {
   const store = open("promote", true)
@@ -346,7 +377,7 @@ function staleCheckInsEnd(): void {
 }
 
 try {
-  for (const test of [forksStartWithNoFins, plusOnPlainAndApex, plainBecomesApex, apexBecomesPlain, migrationOfAnOlderStore, leadFinSplits, besideAFin, splitFinGetsSiblings, staleCheckInsEnd]) {
+  for (const test of [forksStartWithNoFins, plusOnPlainAndApex, plusBesideABesideNamesIt, plainBecomesApex, apexBecomesPlain, migrationOfAnOlderStore, leadFinSplits, besideAFin, splitFinGetsSiblings, staleCheckInsEnd]) {
     test()
     console.log(`ok ${test.name}`)
   }

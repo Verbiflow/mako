@@ -61,7 +61,7 @@ import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../cont
 import { FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
-import { handTree, isApex, keepPreSplitCopy, liveSession, placeBesideFin, placeBesideFins, retireStaleCheckIns, SPLIT_TABLES, splitApex, splitThreads, type Statements } from "./thread-split.js"
+import { handTree, isApex, keepPlaceSources, keepPreSplitCopy, liveSession, placeBesideFin, placeBesideFins, retireStaleCheckIns, SPLIT_TABLES, splitApex, splitThreads, type Statements } from "./thread-split.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
 
 /**
@@ -690,7 +690,7 @@ CREATE TABLE IF NOT EXISTS thread_api_runs (
 `
 const LooseRecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 const SplitOriginRowSchema = z.lazy(() => z.object({ from_thread: z.string(), from_title: z.string().nullable() }))
-const PlaceOriginRowSchema = z.lazy(() => z.object({ why: z.string(), place_thread: z.string() }))
+const PlaceOriginRowSchema = z.lazy(() => z.object({ why: z.string(), place_thread: z.string(), from_thread: z.string().nullable() }))
 const AtRowSchema = z.lazy(() => z.object({ at: z.number() }))
 const MarkRowSchema = z.lazy(() => z.object({
   thread_id: z.string(),
@@ -2774,9 +2774,11 @@ export class ThreadStore {
     const thread = randomUUID()
     this.sql("INSERT INTO threads (id, owner_id, created_at, created_by) VALUES (?, ?, ?, ?)").run(thread, this.localPrincipal, this.now(), JSON.stringify(actor))
     this.addMember(ThreadIdSchema.parse(thread), session, actor)
-    this.sql(`INSERT INTO thread_places (thread_id, place_thread, why, created_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT (thread_id) DO UPDATE SET place_thread = excluded.place_thread, why = excluded.why, created_at = excluded.created_at`)
-      .run(thread, this.placeOf(ThreadIdSchema.parse(source)), why, this.now())
+    // The place is its owner's; the Thread it was made from is kept apart, for its header to name.
+    const from = this.thread(ThreadIdSchema.parse(source))?.id ?? source
+    this.sql(`INSERT INTO thread_places (thread_id, place_thread, why, created_at, from_thread) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (thread_id) DO UPDATE SET place_thread = excluded.place_thread, why = excluded.why, created_at = excluded.created_at, from_thread = excluded.from_thread`)
+      .run(thread, this.placeOf(ThreadIdSchema.parse(source)), why, this.now(), from)
     // Beside a Fin, it's a sibling under the same parent, never a Thread at the top of the rail.
     placeBesideFin(this.prepared, thread, source, actor, this.now())
     return session
@@ -3075,7 +3077,7 @@ export class ThreadStore {
   threadOrigin(thread: ThreadId): ThreadOrigin | undefined {
     const record = this.thread(thread)
     if (!record) return undefined
-    const placed = this.sql("SELECT why, place_thread FROM thread_places WHERE thread_id = ?").get(record.id)
+    const placed = this.sql("SELECT why, place_thread, from_thread FROM thread_places WHERE thread_id = ?").get(record.id)
     const split = this.sql("SELECT from_thread, from_title FROM thread_splits WHERE thread_id = ?").get(record.id)
     const session = record.sessions[0]
     const parent = session ? this.sessionRow(session).parent_session : null
@@ -3094,7 +3096,10 @@ export class ThreadStore {
     }
     if (!placed) return undefined
     const row = PlaceOriginRowSchema.parse(placed)
-    return { thread: record.id, why: row.why === "fork" ? "fork" : "new", from: this.placeOf(ThreadIdSchema.parse(row.place_thread)) }
+    // The Thread `+` was pressed on, which may be one beside the owner; a row from before that was kept, or one whose
+    // source is gone, names the place's owner.
+    const source = row.from_thread ? this.thread(ThreadIdSchema.parse(row.from_thread))?.id : undefined
+    return { thread: record.id, why: row.why === "fork" ? "fork" : "new", from: source ?? this.placeOf(ThreadIdSchema.parse(row.place_thread)) }
   }
 
   /**
@@ -4666,6 +4671,7 @@ export class ThreadStore {
       WHERE merged_into IS NULL AND NOT EXISTS (SELECT 1 FROM executions WHERE session_id = sessions.id)`)
       .run(kind, id, this.now(), JSON.stringify(actor))
     this.db.exec(SPLIT_TABLES)
+    keepPlaceSources(this.db)
     if (this.oneConversation) {
       const self = ExecutionOwnerSchema.parse(JSON.parse(z.string().parse(this.meta("self"))))
       const counts = splitThreads(this.db, { self, now: this.now(), actor, ...(this.afterSplitThread && { afterThread: this.afterSplitThread }) })

@@ -13,7 +13,8 @@ import { TurnWaitSchema } from "../contracts/turn-waits.js"
  *
  * `thread_places`: a Thread that works in another Thread's place (its worktree on each device, its project and
  * branch) names that Thread, the place's owner. A split, a fork and a second conversation opened beside one all share
- * their source's place; the owner keeps the `thread_worktrees` row.
+ * their source's place; the owner keeps the `thread_worktrees` row. `from_thread` names the Thread a fork or `+` was
+ * made from, which is the owner only when it was made from the owner itself (`keepPlaceSources`).
  *
  * `thread_splits`: each Thread a split made, the Thread and Session it came from, the Session's tab position and the
  * source's title then, so `undoThreadSplits` can put every Session back where it was.
@@ -21,13 +22,23 @@ import { TurnWaitSchema } from "../contracts/turn-waits.js"
 export const SPLIT_TABLES = `
 CREATE TABLE IF NOT EXISTS thread_places (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id), place_thread TEXT NOT NULL REFERENCES threads(id),
-  why TEXT NOT NULL CHECK (why IN ('split', 'fork', 'new')), created_at INTEGER NOT NULL);
+  why TEXT NOT NULL CHECK (why IN ('split', 'fork', 'new')), created_at INTEGER NOT NULL, from_thread TEXT);
 CREATE INDEX IF NOT EXISTS thread_places_place ON thread_places(place_thread);
 CREATE TABLE IF NOT EXISTS thread_splits (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id), from_thread TEXT NOT NULL REFERENCES threads(id),
   session_id TEXT NOT NULL REFERENCES sessions(id), position INTEGER NOT NULL, from_title TEXT, split_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS thread_splits_from ON thread_splits(from_thread);
 `
+
+/**
+ * `thread_places.from_thread`, added after migration 7 and so without a number: a store made before it gets the column
+ * at its next open. Older builds name the columns they write and read, so they leave it alone. A row from before it has
+ * none, and its Thread's header names the place's owner, as it did then.
+ */
+export function keepPlaceSources(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(thread_places)").all().map((row) => ColumnRowSchema.parse(row).name)
+  if (!columns.includes("from_thread")) db.exec("ALTER TABLE thread_places ADD COLUMN from_thread TEXT")
+}
 
 /** The `store_meta` key the first split stamps, with when it ran and what it split. */
 export const SPLIT_STAMP = "one-conversation"
@@ -64,6 +75,7 @@ export interface SplitOptions {
 }
 
 const IdRowSchema = z.lazy(() => z.object({ id: z.string() }))
+const ColumnRowSchema = z.lazy(() => z.object({ name: z.string() }))
 const MemberRowSchema = z.lazy(() => z.object({ session_id: z.string(), position: z.number(), created_at: z.number() }))
 const ThreadRowSchema = z.lazy(() => z.object({ id: z.string(), owner_id: z.string(), title: z.string().nullable(), merged_into: z.string().nullable() }))
 const ExecutionRowSchema = z.lazy(() => z.object({ owner_kind: z.string().nullable(), owner_id: z.string().nullable() }))
@@ -375,7 +387,7 @@ export function placeBesideFins(db: Statements, actor: Actor, now: number): numb
       UNION ALL SELECT p.thread_id, (SELECT src.thread_id FROM memberships m JOIN sessions se ON se.id = m.session_id
         JOIN memberships src ON src.session_id = se.parent_session WHERE m.thread_id = p.thread_id LIMIT 1), p.created_at
         FROM thread_places p WHERE p.why = 'fork'
-      UNION ALL SELECT p.thread_id, p.place_thread, p.created_at FROM thread_places p WHERE p.why = 'new')
+      UNION ALL SELECT p.thread_id, coalesce(p.from_thread, p.place_thread), p.created_at FROM thread_places p WHERE p.why = 'new')
     WHERE NOT EXISTS (SELECT 1 FROM thread_parents e WHERE e.child_thread = thread)
       AND EXISTS (SELECT 1 FROM threads t WHERE t.id = thread AND t.merged_into IS NULL)
     ORDER BY at, thread`).all().map((row) => BesideRowSchema.parse(row))
