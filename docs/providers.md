@@ -476,7 +476,10 @@ working Fins hold room against the Mac and the tree (`test:fin-states`). A
 Fin's harness asking (`askApex`) wakes its Apex, told whether it may
 answer, and so does its agent asking through Mako's tools (an `AgentAsk`, kept
 in its conversation and read as a pending approval, `LiveAsks.pending`, which
-`agents_answer` and the person answer through `LiveConversations.permission`):
+`agents_answer` and the person answer through `LiveConversations.permission`; its first open ask is on the
+conversation's listing line too, as `waitingOn` and `waitingFor` (`askedListing`, read from its control whether it's
+loaded or only on disk), so a window that hasn't read the Thread in still lists the ask in its Inbox and marks its row,
+and opening it shows the ask whole: a proposal filed before a restart, or by a Thread nobody opened, isn't lost):
 an approval under an Apex below full access is the person's at once, and the Apex hears so in the digest's "waits on the person" (`Report.told`).
 One the Apex may answer that it leaves for `APEX_ANSWER_MS` (a minute) goes
 to the person too (`escalate`), as an Apex mid-turn on a harness that hears

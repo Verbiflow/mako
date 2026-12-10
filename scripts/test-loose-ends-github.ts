@@ -24,7 +24,7 @@ async function test(name: string, run: () => Promise<void> | void) {
   console.log(`ok ${name}`)
 }
 
-const Variables = z.record(z.string(), z.union([z.string(), z.number()]))
+const Blocked = z.object({ blockedUntil: z.number(), failures: z.number().optional() })
 
 interface FakePull {
   number: number
@@ -70,15 +70,15 @@ function fakeGitHub(pulls: Map<number, FakePull>, viewer = "someone") {
       }
       calls.push({ kind: "graphql", status: 200 })
       graphRemaining -= 1
-      const parsed = Variables.parse(variables)
-      const data: Record<string, unknown> = { viewer: { login: viewer } }
-      for (let at = 0; parsed[`k${at}`] !== undefined; at++) {
-        const pull = pulls.get(Number(parsed[`k${at}`]))
-        data[`p${at}`] = pull ? { pullRequest: {
+      const numbers = variables.filter((variable) => variable.int).map((variable) => Number(variable.text))
+      const pulled = Object.fromEntries(numbers.map((number, at) => {
+        const pull = pulls.get(number)
+        return [`p${at}`, pull ? { pullRequest: {
           reviewThreads: { nodes: pull.threads.map((thread) => ({ isResolved: thread.resolved ?? false, isOutdated: thread.outdated ?? false, comments: { nodes: [{ databaseId: thread.id, author: { login: thread.by }, createdAt: thread.at, url: `https://github.com/acme/app/pull/${pull.number}#discussion_r${thread.id}` }] } })) },
           latestOpinionatedReviews: { nodes: pull.reviews.map((review) => ({ databaseId: review.id, state: review.state, author: { login: review.by }, submittedAt: review.at, commit: { oid: review.commit } })) },
-        } } : null
-      }
+        } } : null]
+      }))
+      const data = { viewer: { login: viewer }, ...pulled }
       assert.match(query, /viewer \{ login \}/)
       return { status: 200, headers: headers({ "x-ratelimit-remaining": String(graphRemaining) }), body: JSON.stringify({ data }) }
     },
@@ -190,7 +190,7 @@ await test("a 429 stops every read until GitHub's retry-after, kept across runs;
   const limited = await readPullWaits({ pulls: candidates, github: fake.github, path, now })
   assert.equal(fake.calls.length, 1, "the first refusal stops the run")
   assert.match(limited.unread.join("\n"), /GitHub refused a read \(429\)/)
-  const kept = z.object({ blockedUntil: z.number(), failures: z.number() }).parse(JSON.parse(await readFile(path, "utf8")))
+  const kept = Blocked.parse(JSON.parse(await readFile(path, "utf8")))
   assert.equal(kept.blockedUntil, now + 3_600_000)
   fake.refuse(undefined)
   fake.calls.length = 0
@@ -203,7 +203,7 @@ await test("a 429 stops every read until GitHub's retry-after, kept across runs;
   const forbidden = join(scratch, "forbidden.json")
   fake.refuse({ status: 403, headers: new Map([["x-ratelimit-remaining", "0"], ["x-ratelimit-reset", String(Math.floor((now + 20 * MINUTE) / 1000))]]), body: "{}" })
   await readPullWaits({ pulls: candidates, github: fake.github, path: forbidden, now })
-  const backoff = z.object({ blockedUntil: z.number() }).parse(JSON.parse(await readFile(forbidden, "utf8")))
+  const backoff = Blocked.parse(JSON.parse(await readFile(forbidden, "utf8")))
   assert.equal(backoff.blockedUntil, now + 20 * MINUTE, "past the 15 minutes' backoff, GitHub's reset")
 })
 
@@ -241,7 +241,7 @@ await test("gh's answers: a 304 or a refusal on exit 1 is an answer, headers apa
   const unchanged = await github.get("github.com", "repos/acme/app/pulls/1", 'W/"abc"')
   assert.equal(unchanged.status, 304)
   assert.deepEqual(asked[0], ["api", "--hostname", "github.com", "--include", "-H", 'If-None-Match: W/"abc"', "repos/acme/app/pulls/1"])
-  await github.graphql("github.com", "query { viewer { login } }", { o0: "acme", k0: 3 })
+  await github.graphql("github.com", "query { viewer { login } }", [{ name: "o0", text: "acme" }, { name: "k0", text: "3", int: true }])
   assert.deepEqual(asked[1]!.slice(-4), ["-f", "o0=acme", "-F", "k0=3"])
 })
 
@@ -256,7 +256,7 @@ await test("the gate lists the Threads' pull requests that wait, with Open Threa
     CREATE TABLE journals (conversation_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
     CREATE TABLE memberships (session_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL);
     CREATE TABLE thread_worktrees (path TEXT PRIMARY KEY, thread_id TEXT NOT NULL, branch TEXT NOT NULL, created_at INTEGER NOT NULL);`)
-  const summaries: Record<string, unknown> = {}
+  const summaries = new Map<string, { summary: { path: string; into: string; ahead: number; changes: number; landing: { kind: string; into: string; commits: number }; pull: { number: number; url: string; state: string; checks: string; title: string; branch: string; head: string }; behind: null } }>()
   for (const number of [1, 2, 4]) {
     const worktree = join(userRoot, "worktrees", `w${number}`)
     await mkdir(worktree, { recursive: true })
@@ -264,10 +264,10 @@ await test("the gate lists the Threads' pull requests that wait, with Open Threa
     db.prepare("INSERT INTO journals VALUES (?, ?)").run(`00000000-0000-4000-8000-00000000000${number}`, `s${number}`)
     db.prepare("INSERT INTO memberships VALUES (?, ?)").run(`s${number}`, `t${number}`)
     db.prepare("INSERT INTO thread_worktrees VALUES (?, ?, ?, ?)").run(worktree, `t${number}`, `b${number}`, now - HOUR)
-    summaries[worktree] = { summary: { path: worktree, into: "main", ahead: 1, changes: 0, landing: { kind: "open", into: "main", commits: 1 }, pull: { number, url: url(number), state: "open", checks: "passed", title: "x", branch: `b${number}`, head: "x" }, behind: null } }
+    summaries.set(worktree, { summary: { path: worktree, into: "main", ahead: 1, changes: 0, landing: { kind: "open", into: "main", commits: 1 }, pull: { number, url: url(number), state: "open", checks: "passed", title: "x", branch: `b${number}`, head: "x" }, behind: null } })
   }
   db.close()
-  await writeFile(join(userRoot, "worktrees", "summaries.json"), JSON.stringify({ version: 1, worktrees: summaries }))
+  await writeFile(join(userRoot, "worktrees", "summaries.json"), JSON.stringify({ version: 1, worktrees: Object.fromEntries(summaries) }))
   const offline = await readLooseEnds({ userRoot, dataRoot, now })
   assert.deepEqual(offline.items, [], "no GitHub given: nothing asked, nothing found")
   const fake = fakeGitHub(world())

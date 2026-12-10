@@ -68,7 +68,9 @@ type StoredRequest = z.infer<typeof RequestSchema>
 
 /** The person's corrections in one journal's requests, oldest first. */
 export function correctionsIn(conversation: string, requests: readonly StoredRequest[], since: number, until: number): Correction[] {
-  const ordered = [...requests].sort((a, b) => (a.admissionOrder ?? a.createdAt ?? 0) - (b.admissionOrder ?? b.createdAt ?? 0))
+  // By when each was admitted, then by admission order: a Thread's first message, sent with its start, has no admission
+  // order, so ordered by that or its time, whichever it had, a correction (order 2) went before it and read as the first.
+  const ordered = [...requests].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0))
   const byId = new Map(ordered.map((request) => [request.id, request]))
   const found: Correction[] = []
   ordered.forEach((request, index) => {

@@ -2963,6 +2963,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
             // GitHub is read for what waits on the Threads' own pull requests, within its day's budget and conditionally.
             const ownPulls = workspaces.worktrees ? new Set(workspaces.worktrees.pullsHeld().map((each) => each.worktree)) : undefined
             const reading = await readLooseEnds({ userRoot: environment.userRoot, dataRoot: environment.dataRoot, now, github: ghLooseEndsGitHub(), ...(ownPulls && { ownPulls }) })
+            // What it asked GitHub, as counts only: a budget can be read from the log.
+            if (reading.github) hostLog("automations", "loose ends read GitHub", reading.github)
             return { exit: reading.items.length ? 0 : 1, stdout: JSON.stringify(printedLooseEnds(reading, refOf)), stderr: "" }
           }
           const reading = await readFriction(environment.dataRoot, now - 7 * 24 * 3_600_000, now)

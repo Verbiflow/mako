@@ -595,5 +595,14 @@ await test("corrections: an early steer or a message reversing the turn counts; 
   assert.equal(FRICTION_CORRECTIONS, 3)
 })
 
+await test("corrections: a Thread's first message, sent with its start, has no admission order and still comes first", () => {
+  const at = Date.parse("2026-12-08T10:00:00Z")
+  const found = correctionsIn("c", [
+    { id: "1", text: "What's the test command?", createdAt: at, dispatchedAt: at, actor: { kind: "person" } },
+    { id: "2", text: "No, this project uses pnpm.", createdAt: at + 6_000, admissionOrder: 2, actor: { kind: "person" } },
+  ], at - DAY, at + DAY)
+  assert.deepEqual(found.map((each) => [each.how, each.words]), [["words", "No, this project uses pnpm."]])
+})
+
 console.log(`${passed} automation default checks passed`)
 await rm(scratch, { recursive: true, force: true })

@@ -49,11 +49,24 @@ export interface GitHubAnswer {
   body: string
 }
 
+/** A GraphQL variable: its text, sent typed as an integer when `int`. */
+export interface GraphVariable {
+  name: string
+  text: string
+  int?: true
+}
+
 /** GitHub as Loose ends reads it; `gh` by default (`ghLooseEndsGitHub`), a stand-in in tests. */
 export interface LooseEndsGitHub {
   /** A REST GET on `host`, conditional on `etag` when there is one. */
   get(host: string, path: string, etag?: string): Promise<GitHubAnswer>
-  graphql(host: string, query: string, variables: Readonly<Record<string, string | number>>): Promise<GitHubAnswer>
+  graphql(host: string, query: string, variables: readonly GraphVariable[]): Promise<GitHubAnswer>
+}
+
+/** One GraphQL query and its variables. */
+export interface GraphQuery {
+  query: string
+  variables: GraphVariable[]
 }
 
 /** A pull request one of this device's Threads opened, as the worktree summaries last held it. */
@@ -82,9 +95,9 @@ export interface PullWaitsReading {
   unread: string[]
 }
 
-const CommentSchema = z.object({ id: z.number(), by: z.string(), at: z.number(), url: z.string() })
-const ReviewSchema = z.object({ id: z.number(), by: z.string(), at: z.number() })
-const PullEntrySchema = z.object({
+const CommentSchema = z.lazy(() => z.object({ id: z.number(), by: z.string(), at: z.number(), url: z.string() }))
+const ReviewSchema = z.lazy(() => z.object({ id: z.number(), by: z.string(), at: z.number() }))
+const PullEntrySchema = z.lazy(() => z.object({
   etag: z.string().optional(),
   readAt: z.number(),
   seenAt: z.number(),
@@ -100,7 +113,7 @@ const PullEntrySchema = z.object({
   reviewedAt: z.number().optional(),
   waiting: z.array(CommentSchema).default([]),
   requested: z.array(ReviewSchema).default([]),
-})
+}))
 const CacheSchema = z.lazy(() => z.object({
   version: z.literal(1),
   /** The UTC day `spent` counts. */
@@ -122,7 +135,7 @@ const RestPull = z.lazy(() => z.looseObject({
   head: z.looseObject({ sha: z.string() }),
   user: z.looseObject({ login: z.string() }).nullable(),
 }))
-const Login = z.object({ login: z.string() }).nullable()
+const Login = z.lazy(() => z.object({ login: z.string() }).nullable())
 const GraphPullSchema = z.lazy(() => z.object({
   reviewThreads: z.object({ nodes: z.array(z.object({
     isResolved: z.boolean(),
@@ -131,6 +144,7 @@ const GraphPullSchema = z.lazy(() => z.object({
   }).nullable()) }),
   latestOpinionatedReviews: z.object({ nodes: z.array(z.object({ databaseId: z.number().nullable(), state: z.string(), author: Login, submittedAt: z.string().nullable(), commit: z.object({ oid: z.string() }).nullable() }).nullable()) }).nullable(),
 }).nullable())
+const GraphRepository = z.lazy(() => z.object({ pullRequest: GraphPullSchema }).nullable())
 const GraphAnswer = z.lazy(() => z.object({ data: z.record(z.string(), z.unknown()).nullable().optional(), errors: z.array(z.unknown()).optional() }))
 
 /** `host`, `owner/name` and number from a pull request's address. */
@@ -178,14 +192,12 @@ const REVIEWS_SELECTION = `reviewThreads(first:100) { nodes { isResolved isOutda
  latestOpinionatedReviews(first:30) { nodes { databaseId state author { login } submittedAt commit { oid } } }`
 
 /** One query for several pull requests' review threads and reviews, and who the login is. */
-export function reviewsQuery(pulls: ReadonlyArray<{ repository: string; number: number }>): { query: string; variables: Record<string, string | number> } {
-  const variables: Record<string, string | number> = {}
+export function reviewsQuery(pulls: ReadonlyArray<{ repository: string; number: number }>): GraphQuery {
+  const variables: GraphVariable[] = []
   const declared: string[] = []
   const selected = pulls.map((pull, at) => {
-    const [owner, name] = pull.repository.split("/")
-    variables[`o${at}`] = owner!
-    variables[`n${at}`] = name!
-    variables[`k${at}`] = pull.number
+    const [owner = "", name = ""] = pull.repository.split("/")
+    variables.push({ name: `o${at}`, text: owner }, { name: `n${at}`, text: name }, { name: `k${at}`, text: String(pull.number), int: true })
     declared.push(`$o${at}:String!,$n${at}:String!,$k${at}:Int!`)
     return `p${at}: repository(owner:$o${at},name:$n${at}) { pullRequest(number:$k${at}) { ${REVIEWS_SELECTION} } }`
   })
@@ -267,9 +279,9 @@ export async function readPullWaits(input: {
           break
         }
         const mergeable = pull.mergeable ?? null
+        const etag = answer.headers.get("etag") ?? entry?.etag
         entry = {
           ...entry,
-          ...(answer.headers.get("etag") ? { etag: answer.headers.get("etag")! } : {}),
           readAt: now,
           seenAt: now,
           updatedAt: pull.updated_at,
@@ -280,6 +292,8 @@ export async function readPullWaits(input: {
           waiting: entry?.waiting ?? [],
           requested: entry?.requested ?? [],
         }
+        if (etag) entry.etag = etag
+        else delete entry.etag
         if (mergeable === false) entry.conflictSince ??= now
         else delete entry.conflictSince
         cache.pulls[candidate.key] = entry
@@ -343,7 +357,7 @@ export async function readPullWaits(input: {
         const viewer = Login.safeParse((parsed?.data?.viewer ?? null)).data?.login
         stale.forEach((candidate, at) => {
           const entry = cache.pulls[candidate.key]!
-          const node = z.object({ pullRequest: GraphPullSchema }).nullable().safeParse(parsed?.data?.[`p${at}`] ?? null).data?.pullRequest
+          const node = GraphRepository.safeParse(parsed?.data?.[`p${at}`] ?? null).data?.pullRequest
           if (!node) {
             unread.push(`GitHub didn't say how #${candidate.number}'s review comments stand`)
             return
@@ -394,8 +408,8 @@ export async function readPullWaits(input: {
   }
   for (const [key, entry] of Object.entries(cache.pulls)) if (now - entry.seenAt > KEPT_MS) delete cache.pulls[key]
   if (JSON.stringify(cache) !== before) {
-    await publishFile(input.path, `${JSON.stringify(cache)}\n`, { mode: 0o600, dirMode: 0o700 }).catch((error: unknown) => {
-      unread.push(`what Loose ends read of GitHub couldn't be kept: ${error instanceof Error ? error.message : String(error)}`)
+    await publishFile(input.path, `${JSON.stringify(cache)}\n`, { mode: 0o600, dirMode: 0o700 }).catch((error: Error) => {
+      unread.push(`what Loose ends read of GitHub couldn't be kept: ${error.message}`)
     })
   }
   return { waits, asked, unread }
@@ -413,7 +427,7 @@ export function ghAnswer(output: string): GitHubAnswer {
   return { status: Number(/^HTTP\/\S+ (\d+)/.exec(head)?.[1] ?? 0), headers, body: end < 0 ? output : output.slice(end).replace(/^\r?\n\r?\n/, "") }
 }
 
-const Failed = z.object({ stdout: z.string() })
+const Failed = z.lazy(() => z.object({ stdout: z.string() }))
 type GhRun = (args: readonly string[]) => Promise<string>
 
 /**
@@ -437,6 +451,6 @@ export function ghLooseEndsGitHub(run?: GhRun): LooseEndsGitHub {
   }
   return {
     get: (host, path, etag) => answer(["api", "--hostname", host, "--include", ...(etag ? ["-H", `If-None-Match: ${etag}`] : []), path]),
-    graphql: (host, query, variables) => answer(["api", "graphql", "--hostname", host, "--include", "-f", `query=${query}`, ...Object.entries(variables).flatMap(([name, value]) => (typeof value === "number" ? ["-F", `${name}=${value}`] : ["-f", `${name}=${value}`]))]),
+    graphql: (host, query, variables) => answer(["api", "graphql", "--hostname", host, "--include", "-f", `query=${query}`, ...variables.flatMap((variable) => [variable.int ? "-F" : "-f", `${variable.name}=${variable.text}`])]),
   }
 }

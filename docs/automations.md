@@ -139,8 +139,15 @@ own approval for every change it would make.
 `decision` notify or silent, `outcome` findings, no-findings, changed or needs-you, a 4-8 word `title` and a 6-14 word
 `summary` saying the next step. The run's message tells it how (`RESULT_GUIDE`). A silent result makes the run quiet
 (`runQuiet`): it never raises a notice or counts in the Inbox (`quietRun` in `acp-live.ts`), and a run in a new Thread of
-its own has that Thread archived when it settles (`run.archived`); a standing Thread keeps the exchange, since the
-run's message is already in it. A run the person opened and left, that ended done in a Thread of its own nobody wrote in
+its own has that Thread archived when it settles (`run.archived`). In a Thread that isn't its own (a standing Thread's,
+an Apex's) the run's exchange is folded out of the transcript instead (`run.folded`): the host marks its message and the
+requests after it `quiet` (`LiveConversations.foldQuiet`, `LiveRequest.quiet`) unless the person wrote among them, and
+the desk draws the Thread without them (`withoutQuietRuns` in `src/lib/exchanges.ts`). Nothing is removed: the journal,
+the run's usage and the harness's own context keep the run, which is what a standing Thread is for, so the next run
+still knows what the last one checked. Removing the exchange would leave the agent knowing what the person could never
+find again, and a side session that never posts would cost a second turn whenever a run did have something to say. The
+projection keeps every turn, so paging, residency and recovery count the conversation as the harness holds it; only
+what's drawn leaves them out. A notify run posts as it always did. `test-quiet-fold.ts` holds it. A run the person opened and left, that ended done in a Thread of its own nobody wrote in
 after, is archived as they leave it (`archiveOnceRead`). Only a failed run counts in the Inbox's badge.
 
 Each automation keeps a memory of at most 8 KB (`AUTOMATION_MEMORY_MAX`, `local.memory`), written by its runs with
@@ -165,17 +172,37 @@ budget, timeout, runs a day, place, workspace, gate, triggers' kinds, result, th
 to approve, and any other change is approved with the release. Deleting one turns it off. The first run's message says
 what it is, what it reads and spends, and how to turn it off, and the run line over its Thread offers Turn off.
 
-Both gates read this device's store and nothing else, so a morning with nothing to say costs no model call. `mako
+Both gates read this device's store, and Loose ends GitHub within a budget, never a model, so a morning with nothing to say costs no model call. `mako
 diagnostics loose-ends --json` (`readLooseEnds`, `workspaces/loose-ends.ts`) opens the Thread store, journals, archive
 and worktree summaries read-only and lists Threads quiet a day with uncommitted or unpushed work, Fins whose last report
 was failed or blocked with nothing after, asks and proposals unanswered a day, Threads whose last turn failed, pull
-requests three days old with failing checks (as the worktree summaries last cached them; Mako polls nothing new for
-this), and worktrees whose branch merged; it leaves out automations' own Threads, archived ones and whatever the Loose
+requests three days old with failing checks (as the worktree summaries last cached them), pull requests a Thread
+opened that wait on the person (below), and worktrees whose branch merged; it leaves out automations' own Threads, archived ones and whatever the Loose
 ends memory already names, keys the reading by a hash of its items, and exits 1 when nothing is left. A run's row lists
 the items with Open Thread, Archive and Remove worktree where Mako has the action (`LooseEndItems`). `mako diagnostics
 friction --since 7d --json` (`readFriction`, `workspaces/agent-friction.ts`) adds to the refused tool calls the person's
 corrections (`correctionsIn`): a steer in a turn's first three minutes, or a message starting no, don't, I said, again or
-wrong; it exits 1 below 5 refusals and 3 corrections. `mako diagnostics corrections` prints the corrections alone. Two
+wrong; it exits 1 below 5 refusals and 3 corrections. `mako diagnostics corrections` prints the corrections alone.
+
+What waits on a Thread's pull request is the gate's one network read (`readPullWaits`, `workspaces/loose-ends-github.ts`),
+through the person's own `gh` login: a review comment nobody on the pull request's side answered (unresolved, not
+outdated, its thread's last word neither the author's nor the login's the Thread speaks as, and ten minutes old, so a
+Thread at work on it isn't told), changes a reviewer requested of the head as it still is, and a merge conflict. Each is
+an item with Open Thread and Open PR (`pull-comments`, `pull-changes`, `pull-conflict`), keyed by its newest comment or
+head so a new one is new to memory. Only the open pull requests the worktree summaries hold for this device's Threads
+are read, not one on a branch a Thread took up that existed before it (`pullsHeld`). The installed host's pull request
+list already spends most of the login's GraphQL room, so each pull request is read over REST, conditionally: the ETag it
+kept goes as `If-None-Match`, and an unchanged pull request answers 304, which costs nothing of the login's limit. Only a
+pull request whose answer changed (its `updated_at`, head or mergeability), or one whose waiting comments were read 20
+hours ago (resolving a thread doesn't move `updated_at`), goes to the one GraphQL query a run makes for review threads,
+at most ten at a time; a mergeability GitHub hasn't worked out yet is asked again twice, conditionally. What it read is
+kept by pull request in `<dataRoot>/automations/loose-ends-github.json` with the `updated_at` and head its reviews were
+read at, so a morning with nothing changed asks for 304s only. A day's counted reads are at most `READS_A_DAY` (60, 304s
+not counted), a run reads at most 30 pull requests, least recently read first; a 403 or 429 stops every read until
+GitHub's `retry-after` or reset, at least a backoff of 15 minutes doubling to a day, kept across runs; and below 500 REST
+or 1,500 GraphQL requests left in the login's hour, it leaves the rest to the person's work. Whatever it didn't read is
+answered from what was kept and said in `unread`. The host logs the counts (`loose ends read GitHub`); `--offline`
+asks nothing. `test-loose-ends-github.ts` holds it. Two
 more starting points, Security advisories and Weekly review, are templates, off until the person turns one on.
 `test-automation-defaults.ts` holds this part.
 

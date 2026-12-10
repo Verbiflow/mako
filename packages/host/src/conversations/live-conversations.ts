@@ -62,8 +62,8 @@ import type { Relocation } from "../workspaces/index.js"
 import { changedEntryStart, compactLiveUpdates, deliverLiveUpdates, queueLiveUpdate, reduceLiveUpdates } from "@mako/sessions/live-content"
 import type { DirectRoute } from "@mako/sessions/events"
 import { bareCommand } from "@mako/sessions/tool-identity"
-import { needsYouWaiting, questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
-import { agentAskLine } from "../contracts/agent-asks.js"
+import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
+import { askedWaiting } from "../contracts/agent-asks.js"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { steerHeard, sameNativeSource, type VerifiedSignIn } from "../harnesses/index.js"
 import { LiveAccounts } from "./live-accounts.js"
@@ -868,8 +868,7 @@ export class LiveConversations {
 
   /** What its agent asked the person through Mako's tools, as its row says it. */
   askWaiting(id: string): Waiting | undefined {
-    const ask = this.asks.open(id)[0]
-    return ask && needsYouWaiting(agentAskLine(ask.want))
+    return askedWaiting(this.asks.open(id))
   }
 
   /** What `waitingOn` names, whole, so an answer can reach it through `permission`. */
