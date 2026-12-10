@@ -28,7 +28,8 @@ apply nothing. A kind supplies only `current` (its target's fingerprint now), `a
 project's stable key (`github.com/<owner>/<name>[/<folder>]`, never a path; `cloudRegistered`, or `cloudIssue` on a
 409), the account's runs are read every half minute while one is registered, on the account's `automations-changed`
 event and when its link opens, and kept as runs marked `cloud`, which only the account settles. An offered run is held to
-this Mac's cap, overlap and gate, then claimed (`POST /claim`) or declined; a registered schedule's slot or event is
+this Mac's cap, overlap and gate, then claimed (`POST /claim`) or declined (where the account sends it: "Where a run
+happens" below); a registered schedule's slot or event is
 claimed before it runs here, and a 409 or an unreachable account means it doesn't. A cloud run's agent's proposals stay
 on its machine's host (`relaysProposals`) until the Mac reads them (`mako:automations-forwarded`), applies the
 person's decision to the project's file here, and says how it went (`mako:automations-forward-settle`).
@@ -64,6 +65,52 @@ what it was struck under it, and every section that didn't change folded to a li
 line diff with `+` gutters and chip-boxed values it replaced: "It almost reads like code." The editor uses the same
 section titles and labels (`FORM_SECTIONS`, `FORM_LABELS`), so reading and editing look like one form.
 `npm run test:automation-form` holds the words and the marks, `npm run test:automations-ui` the form on each surface.
+
+## Where a run happens
+
+Every place is equal: this Mac, another Mac, a Linux machine and the cloud. A definition names a **preferred place**
+(`start.place`: `here`, the device that turned it on; `device:<name>`, one of the person's devices by the name it has in
+the account; or `cloud`) and an **away order** (`start.whenAway`, an ordered list of `devices`, `cloud` and `wait`). The
+account decides each occurrence of an automation it holds in one transaction, so exactly one place runs it:
+
+1. The preferred place, offered for `OFFER_MS` (90 s) while that device's link is up. It claims it, or declines it with
+   why (its own cap, overlap or gate).
+2. `devices`: another online device of the person's that registered the same project key, id and approved fingerprint
+   and has the harness, most recently active first, 90 s each, at most two (`AWAY_DEVICES_TRIED`).
+3. `cloud`: the cloud, when the account has it, the project has a GitHub repository, and the order allows it.
+4. `wait`: kept for the preferred device's return within a grace that scales with cadence, measured as lateness
+   (`waitGraceMs`: 30 minutes hourly or more often, 12 hours up to daily, 24 hours weekly or rarer, 12 hours for an
+   event). One waiting occurrence per automation; a newer one takes its place.
+5. Past the grace it's `missed`: amber with its reason, not a failure, and never in the Inbox's count. An empty order
+   skips it while the preferred place is away. Missed occurrences are never replayed.
+
+`whenAway` still reads its first word, so every older definition keeps its fingerprint and approval: absent from the
+file it's `queue` (`["wait"]`), and `cloud` is `["cloud"]`, `skip` is `[]` (`awayOrderOf`). A new automation (the
+editor, a template, Make this an automation, an agent's create proposal) writes `["devices", "cloud", "wait"]`
+(`newAwayOrder`); one that only reads this device's history should write `["wait"]`. The editor and the page keep the
+first word while the order it says doesn't change.
+
+On a Mac (`Automations`, `AutomationCloud`): a schedule registers with the account whenever its place isn't `here` or
+its order is anything but `["wait"]` (`wantsCloud`); every device that approved the fingerprint registers it under its
+own name (`CloudAutomation.device`), with its order (`away`, beside `whenAway` as its nearest word for an account
+from before the order, `whenAwayWord`) and its grace (`waitGraceMs`). A device whose place is another device by name
+doesn't fire that schedule itself: it runs a slot only when offered, as preferred or as a fallback, and an offered run
+always runs here, whatever place it names. Run now runs here. A Mac's own catch-up after sleep uses the same grace
+(`automationGrace`). The runs feed is read with `v=AUTOMATIONS_RUNS_VERSION` (2): `missed` and `placedBecause` reach
+only such a reader, `runForReader` writing a missed run as `skipped` for an older Mac, and a run this build can't read
+is passed over, never the page. Each run keeps where the account put it and why (`AutomationRun.placed`, from
+`placeName` and `placedBecause`); one another device took is `elsewhere`. A waiting occurrence's row offers Run here now
+and, where the order allows the cloud, Run in the cloud now (`mako:automations-run-waiting`): claimed from the account
+like an offer, then run on this device or started in the cloud.
+
+On the automation's page, at the end of When it runs, one line says it: "Runs on Studio · else another device · else the cloud
+· else waits up to 12 h", and where the next run would go now, "Next: Mon 9:00 on Studio" (`automation-placement-words.ts`).
+The line is a control: its popover, anchored to it with no dim, picks the place from the person's devices (live, online
+first) and the cloud, and switches each step; the editor's Runs on is the same picker. Each run row says where it ran
+and why: "Ran on MacBook (Studio was offline)", "Ran in the cloud (no device was online)", "Waiting for Studio until
+9:00 PM", "Missed: Studio was away past 12 h". `test-automations-cloud.ts` and `packages/protocol/test/automations-placement.mjs` hold it.
+
+## Where its work goes
 
 Where a run goes is its definition's `to`, decided when the person approves it (`AutomationToSchema`): `new` (the
 default, left out of the file and the fingerprint so every older definition keeps its approval), `apex:<handle>` or

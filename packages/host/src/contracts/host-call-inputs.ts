@@ -2219,6 +2219,13 @@ const inputs = {
   "mako:automations-run-now": () =>
     z.tuple([z.string(), z.string(), z.string(), z.string().optional()]),
   "mako:automations-run-of": () => z.tuple([z.string()]),
+  "mako:automations-run-waiting": () =>
+    z.tuple([
+      z.string(),
+      z.string(),
+      z.string(),
+      z.union([z.literal("cloud"), z.literal("here")]),
+    ]),
   "mako:automations-runs": () =>
     z.tuple([z.string(), z.string().optional(), z.number().optional()]),
   "mako:automations-save": () =>
@@ -5579,6 +5586,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:automations-read", "workspaces"],
   ["mako:automations-run-now", "workspaces"],
   ["mako:automations-run-of", "workspaces"],
+  ["mako:automations-run-waiting", "workspaces"],
   ["mako:automations-runs", "workspaces"],
   ["mako:automations-save", "workspaces"],
   ["mako:automations-templates", "workspaces"],

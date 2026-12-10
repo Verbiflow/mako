@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { ArrowLeftIcon, CloudIcon, CopyIcon, PencilLineIcon, PlayIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { AutomationRuns } from "@/components/automations/automation-runs"
+import { RunsOnLine } from "@/components/automations/automation-placement"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { NextRuns } from "@/components/automations/trigger-fields"
 import { Action, Keys, Toggle } from "@/components/ui/kit"
@@ -116,7 +117,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
           ))}
 
           {/* What each run runs, as the form the editor fills in: its prompt, when, and what it starts with. */}
-          <AutomationFormView after={shown} nameOf={nameOf} cloudRegistered={local.cloudRegistered} triggerExtra={nextRunsOf} className="-mx-2" />
+          <AutomationFormView after={shown} nameOf={nameOf} cloudRegistered={local.cloudRegistered} triggerExtra={nextRunsOf} afterTriggers={<RunsOnLine view={view} />} className="-mx-2" />
           <Part title="Shared and local">
             <p className="text-label leading-relaxed text-muted-foreground">
               Its definition is in <span className="font-mono">{projectName(project)}/.mako/automations.json</span>{localWords(", committed with the repo. Whether it runs is this Mac's alone: a clone never turns it on, and a change to the file after you turned it on pauses it until you turn it on again.")}
@@ -124,7 +125,7 @@ export function AutomationPage({ project, id }: { project: string; id: string })
           </Part>
 
           <Part title="Runs" wide>
-            <AutomationRuns project={project} id={id} harness={definition.start.harness} />
+            <AutomationRuns project={project} id={id} harness={definition.start.harness} definition={definition} />
           </Part>
 
           {decided.length ? (

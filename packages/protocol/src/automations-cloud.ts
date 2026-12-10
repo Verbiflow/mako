@@ -1,20 +1,22 @@
 import { z } from "zod"
 import type { Json } from "./ids.js"
+import { nextCron, parseCron } from "./automations-cron.js"
 
 /**
  * An automation between a Mac and its Mako account: what a Mac registers, what the account fires and records, and what
  * a run's agent may read of the event that started it. The definition stays the person's, in the project's
  * `.mako/automations.json`, and whether it's on stays on their Mac; a Mac registers each automation that's on and has a
  * trigger the account holds (a schedule, or a GitHub, Slack, Linear, Sentry or signed webhook event). The account fires
- * it, decides who runs it (its Mac while it's linked, else the cloud or a queue, as `whenAway` says) and records each
- * run under its client key, `automation:<id>:<occurrence>`, so a repeat anywhere reaches the same run, and neither side
- * runs one the other claimed.
+ * it, decides who runs it (`placeOrder`: its preferred place, else another of the person's devices, else the cloud,
+ * else it waits, as its `away` order says) and records each run under its client key, `automation:<id>:<occurrence>`,
+ * so a repeat anywhere reaches the same run, and neither side runs one the other claimed.
  *
  * Over HTTP, with a device's connection token, at `AUTOMATIONS_PATH`:
  *
  *   - `PUT /` registers one (`CloudAutomation`): 200, or 409 with why (a GitHub repository Mako's App can't read).
  *   - `DELETE /<id>?project=<project>` unregisters one: 204, or 404.
- *   - `GET /runs?after=<seq>` reads runs on from a sequence: `{ runs: CloudRun[], next }`.
+ *   - `GET /runs?after=<seq>&v=<AUTOMATIONS_RUNS_VERSION>` reads runs on from a sequence: `{ runs: CloudRun[], next }`.
+ *     A reader that sends no `v`, or one below 2, gets each run as `runForReader` writes it for that version.
  *   - `POST /claim` `{ project, id, occurrence, cause }` claims an occurrence before the device runs it: 200
  *     `{ ok: true, run }`, or 409 `{ ok: false, run, why }` with the run that holds it.
  *   - `POST /decline` `{ project, id, occurrence, why }` declines one offered to the device.
@@ -65,6 +67,88 @@ export const RuleTargetSchema = z.lazy(() => z.object({
   settings: z.object({ model: z.string().min(1).max(200).optional(), options: z.record(z.string().max(80), z.union([z.string().max(200), z.boolean()])).optional() }).optional(),
 }))
 
+/**
+ * Where an occurrence goes when its preferred place can't take it, in order (`placeOrder`):
+ *
+ *   * `devices`: another online device of the person's that registered the same automation (project key, id and
+ *     approved fingerprint) and has its harness, most recently active first, offered `OFFER_MS` each, at most
+ *     `AWAY_DEVICES_TRIED` of them.
+ *   * `cloud`: the cloud, when the account has it, the project has a GitHub repository, and the order allows it.
+ *   * `wait`: kept for the preferred device's return within `waitGraceMs`, measured as lateness; one waits per
+ *     automation, a newer one taking its place. Past it, the occurrence is `missed`.
+ *
+ * An empty order skips it while its preferred place is away.
+ */
+export const AWAY_STEPS = ["devices", "cloud", "wait"] as const
+export const AwayStepSchema = z.enum(AWAY_STEPS)
+export type AwayStep = z.infer<typeof AwayStepSchema>
+export const AwayOrderSchema = z.lazy(() => z.array(AwayStepSchema).max(AWAY_STEPS.length).refine((steps) => new Set(steps).size === steps.length, { message: "Each step comes once." }))
+/** The first word for an order, which every account and every Mac reads: `queue` = `["wait"]`, `cloud` = `["cloud"]`, `skip` = `[]`. */
+export const WhenAwayWordSchema = z.enum(["cloud", "queue", "skip"])
+export type WhenAwayWord = z.infer<typeof WhenAwayWordSchema>
+/** What a new automation's order is, when it says none. One that only reads this device's history waits instead (`["wait"]`). */
+export const DEFAULT_AWAY_ORDER: readonly AwayStep[] = ["devices", "cloud", "wait"]
+/** How long an offer stands before the next place is asked. */
+export const OFFER_MS = 90_000
+/** Other devices offered one occurrence, at most. */
+export const AWAY_DEVICES_TRIED = 2
+
+/** An order, from either way of writing it. */
+export function awayOrder(whenAway: WhenAwayWord | readonly AwayStep[]): AwayStep[] {
+  if (Array.isArray(whenAway)) return [...whenAway]
+  return whenAway === "queue" ? ["wait"] : whenAway === "cloud" ? ["cloud"] : []
+}
+
+/**
+ * The first word nearest an order, for an account that reads only the word: the cloud if the order reaches it, else
+ * waiting, else skipping. What `whenAway` says beside `away` in a registration.
+ */
+export function whenAwayWord(order: readonly AwayStep[]): WhenAwayWord {
+  return order.includes("cloud") ? "cloud" : order.includes("wait") ? "queue" : "skip"
+}
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
+
+/**
+ * How late an occurrence may still start, by how often its automation runs (`periodMs`, the shortest gap between its
+ * schedule's slots): 30 minutes for hourly or more often, 12 hours up to daily, 24 hours for weekly or rarer. Without a
+ * schedule (an event), 12 hours. The same on a Mac (its catch-up after sleep) and in the account (a waiting occurrence).
+ */
+export function waitGraceMs(periodMs: number | undefined): number {
+  if (periodMs === undefined) return 12 * HOUR_MS
+  if (periodMs <= HOUR_MS) return 30 * MINUTE_MS
+  if (periodMs < 7 * DAY_MS) return 12 * HOUR_MS
+  return DAY_MS
+}
+
+/** The shortest gap between a schedule's next slots after `at`: how often it runs. Undefined for one that never fires. */
+export function cronPeriodMs(cron: string, timezone: string, at: number): number | undefined {
+  const parsed = parseCron(cron)
+  if (!parsed.ok) return undefined
+  let shortest: number | undefined
+  let previous = nextCron(parsed.spec, timezone, at)
+  for (let index = 0; index < 12 && previous !== undefined; index++) {
+    const next = nextCron(parsed.spec, timezone, previous)
+    if (next === undefined) break
+    shortest = shortest === undefined ? next - previous : Math.min(shortest, next - previous)
+    previous = next
+  }
+  return shortest
+}
+
+/** An automation's grace (`waitGraceMs`) by its most frequent schedule; one without a schedule gets an event's. */
+export function automationGraceMs(triggers: ReadonlyArray<{ kind: string; cron?: string; timezone?: string }>, at: number): number {
+  const periods = triggers.flatMap((trigger) => (trigger.kind === "schedule" && trigger.cron ? [cronPeriodMs(trigger.cron, trigger.timezone ?? "UTC", at)] : [])).filter((period) => period !== undefined)
+  return waitGraceMs(periods.length ? Math.min(...periods) : undefined)
+}
+
+/** A grace as its words: "30 min", "12 h". */
+export function graceWords(ms: number): string {
+  return ms < HOUR_MS ? `${Math.round(ms / MINUTE_MS)} min` : `${Math.round(ms / HOUR_MS)} h`
+}
+
 /** One automation as a Mac registers it with the account. */
 export const CloudAutomationSchema = z.lazy(() => z.object({
   /**
@@ -88,17 +172,34 @@ export const CloudAutomationSchema = z.lazy(() => z.object({
     rule: z.number().int().positive().max(64).optional(),
     ruled: RuleTargetSchema.optional(),
     access: z.string().min(1).max(40).default("edits"),
-    /** `here` (the owning Mac), `cloud`, or `device:<name>`. */
+    /**
+     * The preferred place: `cloud`, `device:<name>` (a device of the person's by its name), or `here`: the device that
+     * turned it on first, of those that registered it (the earliest `enabledAt`).
+     */
     place: z.string().min(1).max(120).default("here"),
-    /** What happens when the owning Mac is away. */
-    whenAway: z.enum(["cloud", "queue", "skip"]).default("queue"),
+    /** The first word for `away`, nearest it (`whenAwayWord`): what an account from before `away` reads. */
+    whenAway: WhenAwayWordSchema.default("queue"),
+    /** Where it goes when its preferred place can't take it, in order. Absent: `awayOrder(whenAway)`. */
+    away: AwayOrderSchema.optional(),
   }),
   triggers: z.array(CloudTriggerSchema).min(1).max(8),
   limits: z.object({ overlap: z.enum(["skip", "queue"]).default("skip"), maxRunsPerDay: z.number().int().min(1).max(96).optional(), timeoutMin: z.number().int().min(1).max(1440).default(60) }).default({ overlap: "skip", timeoutMin: 60 }),
   /** When the person turned it on: no catch-up reaches behind it. */
   enabledAt: z.number().int().nonnegative(),
+  /**
+   * The device that registers it, as the person names it. Every device that approved the same fingerprint registers
+   * it, and the account keeps each: the places `devices` and `device:<name>` reach. Its id is the device's sign-in's.
+   */
+  device: z.object({ id: z.string().min(1).max(200).optional(), name: z.string().min(1).max(120) }).optional(),
+  /** How late an occurrence may still start (`waitGraceMs` of its cadence). Absent: 12 hours. */
+  waitGraceMs: z.number().int().min(60_000).max(7 * DAY_MS).optional(),
 }))
 export type CloudAutomation = z.infer<typeof CloudAutomationSchema>
+
+/** An automation's order, as the account reads a registration from any Mac. */
+export function registeredOrder(automation: Pick<CloudAutomation, "start">): AwayStep[] {
+  return automation.start.away ? [...automation.start.away] : awayOrder(automation.start.whenAway)
+}
 
 /** What started an account-held run: its schedule's slot, or an outside event. */
 export const CloudCauseSchema = z.lazy(() => z.discriminatedUnion("kind", [
@@ -120,10 +221,38 @@ export type CloudCause = z.infer<typeof CloudCauseSchema>
  * How an account-held occurrence stands. `offered`: handed to its Mac, which claims it within the offer; `device`: its
  * Mac claimed it and runs it (its Mac's own run record says the rest); `queued`: waiting for its Mac to come back;
  * `starting`: the cloud reserved and is making its Thread; `fired`: its cloud Thread runs; `completed` or `failed`:
- * its cloud Thread's turn ended (`result`), or it ran past `timeoutMin`; `skipped`; `failed-to-start`.
+ * its cloud Thread's turn ended (`result`), or it ran past `timeoutMin`; `skipped`; `failed-to-start`; `missed`: it
+ * waited for its preferred device past `waitGraceMs` (said to a reader of `AUTOMATIONS_RUNS_VERSION` 2 or later).
  */
-export const OccurrenceStatusSchema = z.enum(["offered", "device", "queued", "starting", "fired", "completed", "failed", "skipped", "failed-to-start"])
+export const OccurrenceStatusSchema = z.enum(["offered", "device", "queued", "starting", "fired", "completed", "failed", "skipped", "failed-to-start", "missed"])
 export type OccurrenceStatus = z.infer<typeof OccurrenceStatusSchema>
+
+/**
+ * The runs feed's version a Mac reads (`GET /runs?v=`). 2: `missed` and `placedBecause`. A reader without it gets
+ * `runForReader`'s run: a missed one as `skipped`, saying why.
+ */
+export const AUTOMATIONS_RUNS_VERSION = 2
+
+/**
+ * Why an occurrence went where it went, the step of its order that took it:
+ *
+ *   * `step`: `preferred` (its preferred place took it), `devices`, `cloud`, `wait`, or `missed` (it waited past its grace).
+ *   * `preferred`: the preferred place's name, as a run's row says it ("Studio", or `cloud`).
+ *   * `reason`: why the steps before didn't: its preferred device was `offline`, or `declined` it (with `why`); no other
+ *     device was online (`no-device`) or each declined (`devices-declined`); the cloud wasn't allowed (`no-cloud`).
+ *   * `until`: a waiting occurrence's deadline. `graceMs`: the grace it waited within.
+ */
+export const PLACEMENT_STEPS = ["preferred", "devices", "cloud", "wait", "missed"] as const
+export const PLACEMENT_REASONS = ["offline", "declined", "no-device", "devices-declined", "no-cloud"] as const
+export const PlacementSchema = z.lazy(() => z.object({
+  step: z.enum(PLACEMENT_STEPS),
+  preferred: z.string().max(120),
+  /** A reason a later account adds reads as none. */
+  reason: z.enum(PLACEMENT_REASONS).optional().catch(undefined),
+  until: z.number().optional(),
+  graceMs: z.number().int().nonnegative().optional(),
+}))
+export type Placement = z.infer<typeof PlacementSchema>
 
 /** One occurrence as the account keeps it and a Mac reads it (`GET /runs`). Read leniently: a newer field is passed over. */
 export const CloudRunSchema = z.lazy(() => z.object({
@@ -139,6 +268,10 @@ export const CloudRunSchema = z.lazy(() => z.object({
   at: z.number(),
   /** The device it's offered to or claimed by, or `cloud`. */
   place: z.string().optional(),
+  /** That device's name, as the person named it. */
+  placeName: z.string().max(120).optional(),
+  /** Why it went there (readers of `AUTOMATIONS_RUNS_VERSION` 2). */
+  placedBecause: PlacementSchema.optional(),
   offerUntil: z.number().optional(),
   why: z.string().max(2000).optional(),
   runWhen: z.object({ verdict: z.enum(["run", "skip"]), reason: z.string().max(400), model: z.string().max(80).optional() }).optional(),
@@ -161,6 +294,17 @@ export type CloudRun = z.infer<typeof CloudRunSchema>
 
 /** `GET /runs`'s answer. */
 export const CloudRunsSchema = z.lazy(() => z.object({ runs: z.array(CloudRunSchema), next: z.number().int().nonnegative() }))
+
+/**
+ * A run as a reader of runs feed version `version` reads it: from before 2, a `missed` one is `skipped` with its why,
+ * since that reader's schema has no `missed`. What the account sends each Mac.
+ */
+export function runForReader(run: CloudRun, version: number | undefined): CloudRun {
+  if ((version ?? 1) >= 2 || run.status !== "missed") return run
+  const { placedBecause, ...rest } = run
+  const grace = placedBecause?.graceMs
+  return { ...rest, status: "skipped", why: run.why ?? `Missed: its device was away past ${grace !== undefined ? graceWords(grace) : "its grace"}.` }
+}
 
 /** `POST /claim`'s answer: 200 the device's, 409 the run that holds it. */
 export const CloudClaimSchema = z.lazy(() => z.discriminatedUnion("ok", [

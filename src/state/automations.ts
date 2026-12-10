@@ -11,7 +11,9 @@ import type {
   AutomationTemplate,
   AutomationView,
 } from "@mako/host/contracts/automations"
-import { automationFingerprint, isApproved } from "@mako/host/contracts/automations"
+import { automationFingerprint, awayOrderOf, isApproved } from "@mako/host/contracts/automations"
+import type { AwayStep } from "@mako/protocol/automations-cloud"
+import { PlaceSchema } from "@mako/host/contracts/agents"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -345,6 +347,42 @@ export const automations = {
     }
   },
 
+  /**
+   * Run here now or Run in the cloud now, on an occurrence the account keeps waiting for its preferred device: claimed
+   * from the account and started on this device or in the cloud.
+   */
+  async runWaiting(project: string, id: string, occurrence: string, place: "here" | "cloud"): Promise<AutomationRun | undefined> {
+    try {
+      const result = await getMako().runWaitingAutomation(project, id, occurrence, place)
+      if ("refused" in result) {
+        toast(`${nameOf(project, id)} didn't run`, { description: result.refused })
+        void automations.loadRuns(project, id)
+        return undefined
+      }
+      noteAutomationRun(result.run)
+      return result.run
+    } catch (error) {
+      toast.error(`Couldn't run ${nameOf(project, id)}`, { description: failure(error instanceof Error ? error : String(error)) })
+      return undefined
+    }
+  },
+
+  /**
+   * Where it runs, from its Runs on line: its preferred place and its away order, saved to the project's file as the
+   * person's own edit (`save`), so one that's on stays on with the change approved.
+   */
+  async setPlacement(project: string, id: string, place: string, away: AwayStep[]): Promise<boolean> {
+    const view = automationView(automationsStore.get(), project, id)
+    const parsed = PlaceSchema.safeParse(place)
+    if (!view || !parsed.success) return false
+    const { definition } = view
+    // The first word stays while it says the same order, so an older definition's fingerprint doesn't move for nothing.
+    const whenAway = sameOrder(awayOrderOf(definition.start), away) ? definition.start.whenAway : away
+    const saved = await automations.save(project, { ...definition, start: { ...definition.start, place: parsed.data, whenAway } })
+    if (!saved.ok) toast.error(`Couldn't change where ${definition.name} runs`, { description: saved.error })
+    return saved.ok
+  },
+
   /** Approve or decline from Automations; the Inbox answers the same proposal through its ask. */
   async decide(proposal: string, approve: boolean): Promise<AutomationProposal | undefined> {
     try {
@@ -389,4 +427,8 @@ export const automations = {
       return undefined
     }
   },
+}
+
+function sameOrder(a: readonly AwayStep[], b: readonly AwayStep[]): boolean {
+  return a.length === b.length && a.every((step, index) => step === b[index])
 }
