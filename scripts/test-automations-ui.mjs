@@ -197,7 +197,7 @@ async function checkWindow() {
   assert.ok(await text("[data-automation-page-yours]"), "says it's Mako's and what it reads")
   const labels = await evaluate(`[...document.querySelectorAll('[data-run]')].map((row) => row.querySelector('.font-medium')?.innerText)`)
   assert.deepEqual(labels.slice(0, 4), ["Done", "Quiet", "Nothing to do", "Missed"], `run labels: ${jsString(labels)}`)
-  assert.match(await evaluate(`document.querySelector('[data-run-status="skipped"] [data-run-line]').className`), /text-caution/, "missed is amber with why")
+  assert.match(await evaluate(`document.querySelector('[data-run-status="missed"] [data-run-line]').className`), /text-caution/, "missed is amber with why")
   assert.equal(await evaluate(`document.querySelectorAll('[data-run-item]').length`), 3, "what it found, one line each")
   assert.equal(await evaluate(`document.querySelectorAll('[data-run-item="merged-worktree"] [data-run-item-action="remove-worktree"]').length`), 1, "a merged worktree offers Remove worktree")
   assert.equal(await evaluate(`document.querySelectorAll('[data-run-item] [data-run-item-action="continue"]').length`), 3, "each opens its Thread")
