@@ -259,8 +259,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Tells the host whether anyone can see this window; a host before this refuses the call, and goes on sending everything. */
     windowShown: (shown: boolean) => invokeTrustedHost<boolean>("mako:window-shown", shown),
     followConversationApp: (conversation: string, demand: RemoteAppDemand) => invokeTrustedHost<RemoteAppReply>("mako:conversation-app-demand", conversation, demand),
-    /** This window shows `conversation`, visible and focused, or no longer does (`ThreadViewers`): said as it starts and each minute. */
-    threadWatched: (conversation: string, watched: boolean) => invokeTrustedHost<void>("mako:thread-watched", conversation, watched),
     conversationApp: (conversation: string, view: string) => invokeTrustedHost<RemoteAppSnapshot>("mako:conversation-app", conversation, view),
     viewHints: () => invokeTrustedHost<ViewHintsStatus | null>("mako:view-hints"),
     probeThreadApp: (cwd: string) => invokeTrustedHost<AppProbeView>("mako:thread-app-probe", cwd),

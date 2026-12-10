@@ -40,14 +40,6 @@ export const WAKE_COALESCE_MS = 2_000
  */
 export const HOLD_RESULTS_MS = 5 * 60_000
 /**
- * A window that shows a Thread, visible and focused, says so this often while it does (`mako:thread-watched`,
- * `ThreadViewers`), as a usage surface says it's shown: while the person watches an Apex's Thread, its results go to it
- * within the burst's window, never held for the Fins still at work.
- */
-export const THREAD_WATCHED_MS = 60_000
-/** What a window said of a Thread lapses this long after, two of its minutes and a half: one gone without a word stops counting. */
-export const THREAD_WATCHED_LEASE_MS = 150_000
-/**
  * A Fin that reads as working with nothing from it this long (no output, no step, no report) is named to its Apex once,
  * in its digest (`QuietWatch`): a hung turn otherwise reads as working until the person asks. A command that runs this
  * long makes no activity either, so the notice names it and the Apex decides.

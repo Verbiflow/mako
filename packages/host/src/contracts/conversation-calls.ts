@@ -33,8 +33,6 @@ export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:agents-thread-spend",
   // A conversation's wait is kept where it runs.
   "mako:live-wait-stop",
-  // Who watches a conversation is what its own host's Fins' results go by (`ThreadViewers`).
-  "mako:thread-watched",
   // What its turns made is copied to the account by the host whose disk holds it, once the conversation is shared.
   "mako:live-keep-made",
 ])

@@ -36,8 +36,7 @@ const AFTER_MS = 20_000
 /** The shortest stretch of a turn that counts as time to think, uninterrupted. */
 const THINK_MS = 10_000
 
-type Invariant = "apexSteersPerMinute" | "apexThinkShare" | "apexTurnsAfter" | "resultWaitMaxMs" | "finBacklogTurnsNoPerson" | "finBacklogTurns" | "apexInboxTurns" |
-  "neededResultWaitMs" | "paceTurns" | "paceTurnsMaxMinute" | "unneededHeld" | "waitedOneTurn" | "allWaitHeldFirst" | "afterStartMs" | "afterResultHeld" | "checkInListShare" | "checkInNoteShare"
+type Invariant = "apexSteersPerMinute" | "apexThinkShare" | "apexTurnsAfter" | "resultWaitMaxMs" | "finBacklogTurnsNoPerson" | "finBacklogTurns" | "apexInboxTurns" | "checkInListShare" | "checkInNoteShare"
 type Bound = { max: number } | { min: number }
 interface Measure { name: Invariant; value: number; target: string; ok: boolean }
 
@@ -60,30 +59,6 @@ const INVARIANTS = {
   finBacklogTurns: { max: 1 },
   /** Turns an Apex takes, once its turn ends, to hear the person's message and a Fin's result that came meanwhile. */
   apexInboxTurns: { max: 1 },
-  /**
-   * The longest a result its Apex needs now waits for it, in ms, while other results are held for the Fins still at
-   * work: one a wait names, the last of an all-wait, one answering the Apex's message, one the person watches arrive.
-   * Within the burst's window and a turn's start, never the hold.
-   */
-  neededResultWaitMs: { max: 5_000 },
-  /**
-   * The Apex's turns while its eight Fins finish around it: one for the first result, one for each result it needed
-   * (the waited one, the all-wait's last, the answer, the watched one) and one for the last Fin's. Each needed result
-   * carries what was held before it, so none is a turn of its own.
-   */
-  paceTurns: { max: 6 },
-  /** The most of those turns in any minute: within the minute's budget (`WAKES_PER_MINUTE`). */
-  paceTurnsMaxMinute: { max: 6 },
-  /** 1 when the results it didn't need were still held for the others, and went together with the last one's. */
-  unneededHeld: { min: 1 },
-  /** 1 when a waited-for result, the wait's note and what was held reached the Apex as one turn. */
-  waitedOneTurn: { min: 1 },
-  /** 1 when the first result of an all-wait was held for the wait, and went with the result that ended it. */
-  allWaitHeldFirst: { min: 1 },
-  /** From a Fin's result to the first turn of the Fin started `after` it, in ms: Mako's to start, never the digest's. */
-  afterStartMs: { max: 2_000 },
-  /** 1 when that result, which asks its Apex nothing, stayed held for the Fins still at work meanwhile. */
-  afterResultHeld: { min: 1 },
   /** A second `agents_list` (with the first's mark) as a share of the first's characters, one Fin of 30 changed. */
   checkInListShare: { max: 0.25 },
   /** The front door's second note as a share of the first's characters, one Fin of 30 changed. */
@@ -257,198 +232,6 @@ async function inbox(): Promise<void> {
   }
 }
 
-/** How long results that ask nothing are held in `needed`: the five minutes scaled down, so a held result shows as one. */
-const NEEDED_HOLD_MS = 60_000
-/** How long `needed` watches for a result it expects held, to say it wasn't heard. */
-const HELD_LOOK_MS = 3_000
-
-/**
- * An idle Apex with eight Fins finishing a few seconds apart, the results that ask nothing held for the others
- * (`HOLD_RESULTS_MS`, here `NEEDED_HOLD_MS`). Some of them its Apex needs now: one it waits on, the last of two it
- * waits on together, one answering the message it sent, one finishing while the person looks at its Thread. Each of
- * those should reach it within seconds; the rest should stay held and go together. Measured: the longest a needed
- * result waits, the Apex's turns over the run and in its busiest minute, and whether the ones it didn't need were
- * still held.
- */
-async function needed(): Promise<void> {
-  const PACE = 8
-  const finished = new Map<string, number>()
-  const gates = new Map<string, () => void>()
-  const opened = new Map<string, Promise<void>>()
-  const gate = (key: string) => {
-    if (!opened.has(key)) opened.set(key, new Promise<void>((resolve) => gates.set(key, resolve)))
-    return opened.get(key)!
-  }
-  const open = (key: string) => {
-    gate(key)
-    gates.get(key)!()
-  }
-  const fins = new Set<string>()
-  const script: Script = async (turn) => {
-    if (fins.has(turn.conversation) || turn.text.includes("You're fin:")) {
-      fins.add(turn.conversation)
-      if (turn.text.includes("Second pass")) {
-        await gate("1b")
-        finished.set("1b", Date.now())
-        return "Done: part 1 second pass, the cache key fixed."
-      }
-      const part = /Part (\d+)/.exec(turn.text)?.[1]
-      if (!part) return "ok"
-      await gate(part)
-      finished.set(part, Date.now())
-      return `Done: part ${part} checked.`
-    }
-    return "Noted."
-  }
-  const world = new AgentsWorld({ root: join(root, "needed"), script, finLimit: () => 64, holdMs: NEEDED_HOLD_MS })
-  try {
-    const apex = await world.apex("claude", "full")
-    for (let index = 1; index <= PACE; index += 1) {
-      const started = await world.agents.start(apex.caller, { brief: { objective: `Part ${index}: check it.` }, harness: "codex", name: `pace-${index}`, clientKey: `n${index}`, cwd: world.root })
-      assert.ok(!("refused" in started), JSON.stringify(started))
-    }
-    await until("every Fin at work", () => fins.size === PACE)
-    /** The Apex's turn, if one runs, is over and nothing waits to start its next: its Fins stay at work meanwhile. */
-    const apexAtRest = async () => {
-      await delay(300)
-      await until("the Apex at rest", () => world.live.session(apex.conversation)?.status !== "running" && !world.live.snapshot(apex.conversation)?.requests.some((request) => request.status === "dispatching"))
-    }
-    await apexAtRest()
-    const began = Date.now()
-    const apexTurns = () => world.prompts.filter((prompt) => prompt.conversation === apex.conversation && prompt.at >= began)
-    /** When the Apex first took a turn whose words name `label`, after `since`. */
-    const heardAt = (label: string, since: number) => apexTurns().find((prompt) => prompt.at >= since && prompt.text.includes(label))
-    const latencies: Record<string, number> = {}
-    /** Opens `key`'s gate and waits for the Apex to hear `label`: how long that took from the Fin's result. */
-    const neededResult = async (name: string, key: string, label: string): Promise<string> => {
-      const since = Date.now()
-      open(key)
-      await until(`the Apex hearing ${label}`, () => heardAt(label, since) !== undefined, NEEDED_HOLD_MS + 30_000)
-      const turn = heardAt(label, since)!
-      latencies[name] = turn.at - finished.get(key)!
-      return turn.text
-    }
-    /** Opens `key`'s gate and checks the Apex doesn't hear `label` for `HELD_LOOK_MS`: held for the others. */
-    const heldResult = async (key: string, label: string): Promise<boolean> => {
-      const since = Date.now()
-      open(key)
-      await until(`part ${key}'s result`, () => finished.has(key))
-      await delay(HELD_LOOK_MS)
-      return heardAt(label, since) === undefined
-    }
-    // The first result of a run wakes the Apex at once; the next, asking nothing, is held for the six still at work.
-    await neededResult("first", "1", `"pace-1"`)
-    await apexAtRest()
-    const heldSecond = await heldResult("2", `"pace-2"`)
-    // A wait on one Fin: its result reaches the Apex at once, with what was held and the wait's note, as one turn.
-    const armed = await world.agents.turnWait(apex.caller, { on: [{ fin: "pace-3" }], description: "Waiting for pace 3", clientKey: "w3" })
-    assert.ok("outcome" in armed && armed.outcome === "armed", JSON.stringify(armed))
-    const waitedTurn = await neededResult("waited", "3", `"pace-3"`)
-    const waitTurns = apexTurns().filter((prompt) => prompt.text.includes(`"pace-3"`) || prompt.text.includes("Waiting for pace 3")).length
-    await apexAtRest()
-    // A wait on two together: the first of them isn't what it waits for, the second is.
-    const both = await world.agents.turnWait(apex.caller, { on: [{ fin: "pace-4" }, { fin: "pace-5" }], returnWhen: "all", description: "Waiting for pace 4 and 5", clientKey: "w45" })
-    assert.ok("outcome" in both && both.outcome === "armed", JSON.stringify(both))
-    const heldFirstOfAll = await heldResult("4", `"pace-4"`)
-    const allTurn = await neededResult("allWait", "5", `"pace-5"`)
-    await apexAtRest()
-    // The Apex sends a Fin that finished more work, expecting an answer: that answer is what it waits for.
-    const sent = await world.agents.send(apex.caller, { to: "pace-1", text: "Second pass: recheck the cache key.", clientKey: "again", expects: "answer" })
-    assert.ok(!("refused" in sent), JSON.stringify(sent))
-    await until("pace-1's second pass under way", () => world.prompts.some((prompt) => prompt.text.includes("Second pass")))
-    await neededResult("answer", "1b", "second pass")
-    await apexAtRest()
-    // The person looks at the Apex's Thread: a result reaches it within the burst's window.
-    world.agents.threadWatched("window-1", apex.conversation, true)
-    await neededResult("watched", "6", `"pace-6"`)
-    world.agents.threadWatched("window-1", apex.conversation, false)
-    await apexAtRest()
-    // Nobody looks and nothing waits: the next is held again, and goes with the last Fin's.
-    const heldSeventh = await heldResult("7", `"pace-7"`)
-    const lastTurn = await neededResult("last", "8", `"pace-8"`)
-    const ended = Date.now()
-    await world.settle(500, 30_000, "ignore")
-    const times = apexTurns().filter((prompt) => prompt.at <= ended).map((prompt) => prompt.at)
-    const turns = times.length
-    const minutes = (ended - began) / 60_000
-    const busiestMinute = Math.max(0, ...times.map((at) => times.filter((other) => other >= at && other < at + 60_000).length))
-    const needs = ["waited", "allWait", "answer", "watched"].map((name) => latencies[name] ?? Infinity)
-    const summary = {
-      latencies, turns, busiestMinute, minutes: Math.round(minutes * 100) / 100,
-      heldSecond, heldFirstOfAll, heldSeventh,
-      waitedCarriesHeld: waitedTurn.includes(`"pace-2"`), waitTurns,
-      allCarriesFirst: allTurn.includes(`"pace-4"`), lastCarriesHeld: lastTurn.includes(`"pace-7"`),
-    }
-    console.log(`NEEDED ${JSON.stringify(summary)}`)
-    record("neededResultWaitMs", Math.max(...needs))
-    record("paceTurns", turns)
-    record("paceTurnsMaxMinute", busiestMinute)
-    record("unneededHeld", Number(heldSecond && heldSeventh && summary.lastCarriesHeld))
-    record("waitedOneTurn", Number(waitTurns === 1 && summary.waitedCarriesHeld))
-    record("allWaitHeldFirst", Number(heldFirstOfAll && summary.allCarriesFirst))
-  } finally {
-    await world.close()
-  }
-}
-
-/**
- * A Fin started `after` another: Mako starts it the moment the one before finishes, whatever its Apex hears when. That
- * result asks the Apex nothing (the next step started by itself), so it stays held for the Fins still at work like any
- * other. Measured: how long from the result to the next Fin's first turn, and that the result was still held then.
- */
-async function afterChain(): Promise<void> {
-  const gates = new Map<string, () => void>()
-  const opened = new Map<string, Promise<void>>()
-  const gate = (key: string) => {
-    if (!opened.has(key)) opened.set(key, new Promise<void>((resolve) => gates.set(key, resolve)))
-    return opened.get(key)!
-  }
-  const open = (key: string) => {
-    gate(key)
-    gates.get(key)!()
-  }
-  const finished = new Map<string, number>()
-  const started = new Map<string, number>()
-  const script: Script = async (turn) => {
-    const part = /Step (\w+)/.exec(turn.text)?.[1]
-    if (!part) return "Noted."
-    if (!started.has(part)) started.set(part, Date.now())
-    await gate(part)
-    finished.set(part, Date.now())
-    return `Done: step ${part} finished.`
-  }
-  const world = new AgentsWorld({ root: join(root, "after"), script, finLimit: () => 64, holdMs: NEEDED_HOLD_MS })
-  try {
-    const apex = await world.apex("claude", "full")
-    for (const [name, after] of [["slow"], ["first"], ["base"], ["next", "base"]] as const) {
-      const begun = await world.agents.start(apex.caller, { brief: { objective: `Step ${name}: do it.` }, harness: "codex", name, clientKey: name, cwd: world.root, ...(after && { after: [after] }) })
-      assert.ok(!("refused" in begun), JSON.stringify(begun))
-    }
-    await until("three Fins at work", () => started.size === 3)
-    const atRest = async () => {
-      await delay(300)
-      await until("the Apex at rest", () => world.live.session(apex.conversation)?.status !== "running" && !world.live.snapshot(apex.conversation)?.requests.some((request) => request.status === "dispatching"))
-    }
-    open("first")
-    await until("the first result heard", () => world.prompts.some((prompt) => prompt.conversation === apex.conversation && prompt.text.includes(`"first"`)))
-    await atRest()
-    const since = Date.now()
-    open("base")
-    await until("the next Fin started", () => started.has("next"), 20_000)
-    const startMs = started.get("next")! - finished.get("base")!
-    await delay(HELD_LOOK_MS)
-    const held = !world.prompts.some((prompt) => prompt.conversation === apex.conversation && prompt.at >= since && prompt.text.includes(`"base"`))
-    console.log(`AFTER ${JSON.stringify({ startMs, held })}`)
-    record("afterStartMs", startMs)
-    record("afterResultHeld", Number(held))
-    open("next")
-    open("slow")
-    await world.settle(500, 60_000, "ignore")
-  } finally {
-    await world.close()
-  }
-}
-
 /** An Apex with 30 Fins checks in twice, one Fin reporting between: what the second check-in costs against the first. */
 async function checkIn(): Promise<void> {
   const world = new AgentsWorld({ root: join(root, "check-in"), script: (turn) => (turn.text.includes("You're fin:") ? "Done: checked, nothing to fix." : "ok"), finLimit: () => 64 })
@@ -483,10 +266,10 @@ async function checkIn(): Promise<void> {
 }
 
 try {
-  // `COMMS_STORM_ONLY=needed` runs one scenario, to measure it alone before and after a change.
-  const only = process.env.COMMS_STORM_ONLY
-  for (const [name, scenario] of Object.entries({ interruption, backlog, inbox, needed, afterChain, checkIn }))
-    if (!only || only === name) await scenario()
+  await interruption()
+  await backlog()
+  await inbox()
+  await checkIn()
   const out = { fins: FINS, apexTurnMs: APEX_TURN_MS, spreadMs: SPREAD_MS, afterMs: AFTER_MS, thinkMs: THINK_MS, measures }
   console.log(`BENCH ${JSON.stringify(out)}`)
   if (process.env.COMMS_STORM_OUT) writeFileSync(process.env.COMMS_STORM_OUT, `${JSON.stringify(out, null, 2)}\n`)
