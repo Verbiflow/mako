@@ -839,15 +839,43 @@ after the last digest went (`RESULT_COALESCE_MS` for a result it waited on)
 when that turn is already over, its provider waking through that wait when it
 sleeps (`AgentWakes.start`). Once it was woken within `HOLD_RESULTS_MS` (5
 minutes), a result that asks nothing (done, no question or decision, not a
-`wait` start's nor a turn wait's) is held in that unsent digest while another
-of its Fins is working, starting or queued, while the Apex is idle or in a
-turn its Fins' news started. What's held goes as one digest when a report
-that asks or went wrong joins it, with the person's next message
+`wait` start's) and that its Apex doesn't need now is held in that unsent
+digest while another of its Fins is working, starting or queued, while the
+Apex is idle or in a turn its Fins' news started. Its Apex needs it now
+(`ResultNeed`, `Agents.resultNeed`), read from what Mako keeps and never from
+a reply's words, when a turn wait it armed ends with it (one naming the Fin
+with nothing else still to come: `returnWhen` any, or the last of an all; or
+one this very result met and fired, as when the Apex's conversation had to be
+read in before the notice, `noticeOf`), when it answers a message the Apex
+sent that Fin (one its harness took since its last result, or one its report
+names in `answers`; its brief is none), or while the person watches the
+Apex's Thread on any client (`ThreadViewers`: a desk window visible and
+focused on it, `bindThreadWatched`, or its screen open in a focused browser
+or phone, `useThreadWatched`, each saying so through `mako:thread-watched`
+at once and each minute, passive, lapsing 150 s after the last word). Such a
+result goes within its window and takes everything held with it; one a wait
+ends with waits `RESULT_COALESCE_MS` so the wait's note, queued in the same
+step, carries it and the held ones as one turn (`foldQueued`); and a look
+beginning sends what was held at once. The first result of an all-wait is
+held for that wait like any other. What's held goes as one digest when a
+report that asks or went wrong joins it, with the person's next message
 (`foldQueued`), when none of its Fins is at work, when a turn of the Apex's
 own ends, or `HOLD_RESULTS_MS` after the first was held; the hold is the
 digest's own time in the queue (`RequestWake.since`), so a restart keeps it.
 Twelve Fins finishing over ten minutes are three digests, twelve before
-(`test:wake-queue`). Some wait the window even so: reports a previous
+(`test:wake-queue`). A Fin started `after` another is Mako's to start the
+moment that one finishes (`drain`), never the digest's, and that result
+stays held: the step it unblocked started by itself, and the Apex hears it
+with the next digest (`test:comms-storm`'s `afterStartMs`). The five minutes
+stay: with needed results no longer held, the cap bounds only how stale a
+result the Apex didn't need gets, and on four shapes of a Shiver finishing
+(`test:wake-queue`'s `HOLD-CAPS`) ten minutes saved one digest in ten
+minutes at twice the staleness, two minutes gave back most of the saving,
+and a cap scaled by the Fins at work saved no more than ten minutes did
+while a burst with stragglers left results as stale as it. Capy, by
+comparison, holds nothing by time: a wake drains every pending input and its
+captain paces itself with a ten-minute `wait`. Mako's digest drains the same
+way, and the hold is its pacing for an Apex that didn't arm a wait. Some wait the window even so: reports a previous
 host left unheard (a receipt read back as the Apex is taken up, a steer its
 harness had, takes them back rather than the Apex hearing them twice), and a
 digest for an Apex moving off a harness that ran out (sent at once, it knocks
@@ -874,7 +902,13 @@ holds both ways this can go wrong: a 30-Fin storm around a working Apex
 (steers per minute, the share of its turn left uninterrupted, its turns once
 free, the longest a result waits), a Fin's backlog after a long turn (the
 turns it takes to hear it all), an Apex's inbox (the person's message and a
-Fin's result that came during its turn) and an Apex's second check-in (what a
+Fin's result that came during its turn), an idle Apex's paced Fins (the
+longest a result it needs waits while the others are held: one its wait
+names, the last of an all-wait, one answering its message, one the person
+watches, one waited while its conversation was out of memory; its turns over
+the run and in its busiest minute; that what it didn't need stayed held), an
+`after` chain (how soon the next Fin starts, and that the result stayed
+held) and an Apex's second check-in (what a
 list and a note cost once one Fin of 30 changed); targets Mako misses are in its
 `EXPECTED_FAILING`. A steer the harness doesn't take goes as the Apex's next turn,
 never dropped. The digest is an entry in the Apex's own queue

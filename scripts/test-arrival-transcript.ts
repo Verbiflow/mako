@@ -89,6 +89,7 @@ async function check(harness: string) {
     installed: () => ({ version: "1.0.0", offer: { kind: "owner", owner: "Mako" } }),
     restore: async () => ({ kind: "outdated", wrote: { version: "1.1.0", source: "record" }, installed: "1.0.0" }),
     writers: () => ({ record: ["1.1.0"], observed: [] }),
+    foreign: async () => null,
     label: (name) => name,
   })
   const live = new LiveConversations({

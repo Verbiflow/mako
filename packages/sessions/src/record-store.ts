@@ -587,6 +587,9 @@ interface LookupSession {
   bound?: WriterEvidence["bound"]
 }
 
+/** The newest mtime among a session's stream files, as the store last captured them (`RecordStore.streamsWritten`). */
+const StreamsWrittenSchema = z.lazy(() => z.object({ at: z.number().nullable() }))
+
 const WriterVersionSchema = z.lazy(() => z.object({ kind: VersionKindSchema, at: z.number(), size: z.number(), writer: z.string().nullable(), writer_source: z.enum(["record", "observed"]).nullable() }))
 
 const UnitSummarySchema = z.lazy(() => z.object({
@@ -1672,6 +1675,20 @@ export class RecordStore {
     if (session === null) return null
     const kept = this.mark(session, WRITERS)
     return kept ? SessionWritersSchema.parse(JSON.parse(kept)) : { record: [], observed: [] }
+  }
+
+  /**
+   * When the newest of Mako's launches of the session last wrote its stream, as the store last captured each stream
+   * file (its mtime): a launch's stream ends with its process (`{ "ended": true }`), so nothing that launch ran wrote
+   * the session after it. Null when the store holds no stream of the session.
+   */
+  streamsWritten(harness: string, nativeId: string): number | null {
+    const session = this.sessionId(harness, nativeId, false)
+    if (session === null) return null
+    const row = StreamsWrittenSchema.parse(this.prepared(`
+      SELECT MAX(u.seen_mtime) AS at FROM session_units su JOIN units u ON u.id = su.unit
+      WHERE su.session = ? AND u.role = 'file' AND substr(u.key, 1, ?) = ?`).get(session, STREAMS_ROOT.length + 1, `${STREAMS_ROOT}:`))
+    return row.at
   }
 
   /**

@@ -1,3 +1,4 @@
+import type { PullRequest } from "../contracts/git-workspace-search.js"
 import { RecipeRefresh } from "./setup-runs.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { AppDataRetention } from "./app-data-retention.js"
@@ -86,8 +87,8 @@ export { AutomationCloud, type AutomationCloudApi } from "./automation-cloud.js"
 export { planAutomationStart, standingTarget, type AutomationStartInput, type AutomationStartPorts, type StandingSession } from "./automation-start.js"
 export { parseAutomationFile, readAutomationFile } from "./automation-file.js"
 export { UserAutomations, type UserAutomationReading } from "./user-automations.js"
-export { SHIPPED_DEFAULTS, SHIPPED_GATES, shippedWidens } from "./automation-defaults.js"
-export { PullChecks, PULL_CHECKS_EVERY_MS } from "./pull-checks.js"
+export { FIX_CHECKS, SHIPPED_DEFAULTS, SHIPPED_GATES, shippedWidens } from "./automation-defaults.js"
+export { PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository } from "./pull-checks.js"
 export { printedLooseEnds, readLooseEnds, type LooseEnd, type LooseEndsReading } from "./loose-ends.js"
 export { ghLooseEndsGitHub } from "./loose-ends-github.js"
 export { readFriction, readCorrections } from "./agent-friction.js"
@@ -550,6 +551,8 @@ export interface WorkspaceMovers {
 export interface WorkspaceMoversDeps {
   /** A pull request body an agent wrote, as it goes to GitHub (`CommitAttribution.credit`). */
   pullRequestCredit?(body: string): string
+  /** A pull request a Thread here opened or pushed to (`pull_request_open`), as the account's set of the person's hears of it. */
+  pullOpened?(conversationId: string, pull: PullRequest, root: string): void
   appChanged?: () => void
   outputChanged?: (fields: string[]) => void
   watchOutputs?: WatchBackend
@@ -725,7 +728,7 @@ function worktreesChanged(worktrees: Workspaces["worktrees"], emit: (event: Host
   emit({ type: "github-changed" })
 }
 
-function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestCredit, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined, comments: DiffComments): MakoTools[] {
+function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestCredit, pullOpened, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined, comments: DiffComments): MakoTools[] {
   const { worktrees } = workspaces
   const cwd = (id: string) => live.session(id)?.cwd
   const changed = () => worktreesChanged(worktrees, emit)
@@ -748,6 +751,7 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     ...(land && { land }),
     ...(pullRequestCredit && { credit: pullRequestCredit }),
     ...(hidden && { hidden }),
+    ...(pullOpened && { opened: pullOpened }),
     threadOf: (id) => store?.journalPlacement(id)?.thread,
     turnOf: (id) => turnOf(live.snapshot(id)?.requests),
     title: (id) => {

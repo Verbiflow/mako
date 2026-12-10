@@ -146,6 +146,7 @@ for (const harness of chosen) {
           return restored
         },
         writers: (at) => recordWritersAt(join(root, "records"), at)?.writers ?? null,
+        foreign: (at) => catalog.foreignWrites(at),
         label: (name) => name,
       })({ id: ref.nativeId, provider: ref.harness, nativeId: ref.nativeId, path: ref.path, coveredBlocks: 0, includesBase: false }),
       nativeInstalled: () => true, running: () => false, external: () => null,
