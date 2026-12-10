@@ -5,7 +5,6 @@ import {
   automationBriefText,
   awayOrderOf,
   cloudTriggerWaiting,
-  isUserAutomations,
   triggerFiresInCloud,
   triggerLive as contractTriggerLive,
   type AutomationCause,
@@ -18,7 +17,6 @@ import {
   type AutomationStart,
   type AutomationTrigger,
   type AutomationView,
-  type AutomationWeek,
 } from "@mako/host/contracts/automations"
 import { ACCESS_TIERS } from "@mako/host/contracts/access"
 import type { Brief } from "@mako/host/contracts/agents"
@@ -498,8 +496,8 @@ export interface RunStatusWords {
 export function runStatus(run: AutomationRun): RunStatusWords {
   switch (run.status) {
     case "queued":
-      // It waits: for this Mac, the run before it, or the account's preferred device. Amber, with why on its line.
-      return { label: "Waiting", tone: "caution" }
+      // The account's, waiting for its preferred device: amber with its deadline, never a failure.
+      return run.cloud ? { label: "Waiting", tone: "caution" } : { label: "Queued", tone: "faint" }
     case "missed":
       return { label: "Missed", tone: "caution" }
     case "elsewhere":
@@ -515,8 +513,6 @@ export function runStatus(run: AutomationRun): RunStatusWords {
     case "failed":
       return { label: "Failed", tone: "negative" }
     case "completed":
-      if (run.report?.decision === "silent") return { label: "Quiet", tone: "faint" }
-      if (run.report?.outcome === "needs-you") return { label: "Needs you", tone: "attention" }
       switch (run.result?.status) {
         case "blocked":
           return { label: "Blocked", tone: "caution" }
@@ -566,7 +562,6 @@ export function whenAwayWords(start: Pick<AutomationStart, "whenAway">): string 
 
 /** The line a run's row says under its status: the result's summary, or why it didn't run. */
 export function runLine(run: AutomationRun): string | undefined {
-  if (run.report) return `${run.report.title}. ${run.report.summary}`
   // Where the account placed it is what a waiting, missed or elsewhere run has to say.
   if (PLACED_STATUSES.has(run.status)) {
     const placed = placementWords(run)
@@ -694,7 +689,6 @@ export function nextRunTitle(next: NextRun): string {
 
 /** A project's folder as a name: its last part. */
 export function projectName(project: string): string {
-  if (isUserAutomations(project)) return "Yours"
   return project.split("/").filter(Boolean).at(-1) ?? project
 }
 
@@ -786,11 +780,4 @@ export function toWords(to: string, nameOf: (handle: string) => string | undefin
     return nameOf(handle) ?? handle
   }
   return "A Thread of its own each run"
-}
-
-/** What an automation costs and how often it ran: "~40k tokens a run · 3 runs this week". */
-export function weekWords(week: AutomationWeek | undefined): string | undefined {
-  if (!week) return undefined
-  const runs = week.runs ? `${week.runs} ${week.runs === 1 ? "run" : "runs"} this week` : "No runs this week"
-  return week.tokensPerRun ? `~${Math.max(1, Math.round(week.tokensPerRun / 1000))}k tokens a run · ${runs}` : runs
 }

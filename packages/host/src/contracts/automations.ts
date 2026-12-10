@@ -370,11 +370,6 @@ export const AutomationLocalSchema = z.lazy(() => z.object({
   cloudRegistered: z.boolean().optional(),
   /** Why the cloud account wouldn't register it (a repository Mako's GitHub App can't read), in its words; its row says so. */
   cloudIssue: z.string().max(1000).optional(),
-  /**
-   * What its runs keep for the next one, written by a run's agent through the `automation` tool (`memory`): what it
-   * reported, what the person dismissed. The next run reads it fenced as untrusted, with when it was written.
-   */
-  memory: z.object({ text: z.string().max(AUTOMATION_MEMORY_MAX), at: z.number() }).optional(),
 }))
 export type AutomationLocal = z.infer<typeof AutomationLocalSchema>
 
@@ -389,8 +384,6 @@ export const AUTOMATION_CATCH_UP_GRACE_MS = 12 * 60 * 60_000
 export const AUTOMATION_QUEUE_LIMIT = 3
 /** Run records kept for each automation. */
 export const AUTOMATION_RUNS_KEPT = 100
-/** What an automation's memory holds at most, in characters: about two pages. */
-export const AUTOMATION_MEMORY_MAX = 8192
 
 /* ------------------------------------------------------------------ */
 /* runs                                                                 */
@@ -430,29 +423,6 @@ export const AutomationCauseSchema = z.lazy(() => z.discriminatedUnion("kind", [
   }),
 ]))
 export type AutomationCause = z.infer<typeof AutomationCauseSchema>
-
-/**
- * How a run's agent ends it, through the `automation` tool's `result`: whether the person hears of it (`silent` when
- * nothing needs them), what it came to, and its line in a few words. `title` is what the run is now (state and object,
- * four to eight words); `summary` the next step (six to fourteen).
- */
-export const AutomationRunReportSchema = z.lazy(() => z.object({
-  decision: z.enum(["notify", "silent"]),
-  outcome: z.enum(["findings", "no-findings", "changed", "needs-you"]),
-  title: z.string().trim().min(1).max(120),
-  summary: z.string().trim().min(1).max(400),
-  at: z.number(),
-}))
-export type AutomationRunReport = z.infer<typeof AutomationRunReportSchema>
-
-/** What a run's Thread spent, from the usage its turns recorded (`LiveRequest.spend`). */
-export const AutomationRunUsageSchema = z.lazy(() => z.object({
-  /** Every token its turns read and wrote, cache reads included. */
-  tokens: z.number().int().nonnegative(),
-  /** At API prices, when the harness or Mako's table priced it; never a bill. */
-  usd: z.number().nonnegative().optional(),
-}))
-export type AutomationRunUsage = z.infer<typeof AutomationRunUsageSchema>
 
 /** One run, from its trigger to its Thread's result. */
 export const AutomationRunSchema = z.lazy(() => z.object({
@@ -504,12 +474,6 @@ export const AutomationRunSchema = z.lazy(() => z.object({
    * its cloud Thread once made. Its record follows the account's (`AutomationCloud`'s runs feed), not this Mac's clock.
    */
   cloud: z.object({ seq: z.number().int().nonnegative(), thread: z.string().max(200).optional() }).optional(),
-  /** Its agent's result (`AutomationRunReport`); a `silent` one is a quiet run: no notice, no Inbox, its Thread archived. */
-  report: AutomationRunReportSchema.optional(),
-  /** What it spent, once its Thread's turn ended. */
-  usage: AutomationRunUsageSchema.optional(),
-  /** Its Thread was archived: quiet, or read after it ended (`archiveOnceRead`). */
-  archived: z.literal(true).optional(),
   /**
    * Where the account placed it and why (`@mako/protocol/automations-cloud`'s `Placement`): `where` the place that took
    * it by name (a device's, or `cloud`), absent while it waits.
@@ -524,62 +488,6 @@ export const AutomationRunSchema = z.lazy(() => z.object({
   }).optional(),
 }))
 export type AutomationRun = z.infer<typeof AutomationRunSchema>
-
-/** Whether a run ended quiet: its agent said nothing needs the person. */
-export function runQuiet(run: Pick<AutomationRun, "status" | "report">): boolean {
-  return run.status === "completed" && run.report?.decision === "silent"
-}
-
-/** One day's runs on an automation's strip: done, quiet, failed and missed. */
-export const AutomationDaySchema = z.lazy(() => z.object({
-  /** The day's start, in the host's timezone. */
-  day: z.number(),
-  done: z.number().int().nonnegative(),
-  quiet: z.number().int().nonnegative(),
-  failed: z.number().int().nonnegative(),
-  missed: z.number().int().nonnegative(),
-}))
-export type AutomationDay = z.infer<typeof AutomationDaySchema>
-
-/** An automation's last seven days: a day each, oldest first, how many runs started, and what one spends. */
-export const AutomationWeekSchema = z.lazy(() => z.object({
-  days: z.array(AutomationDaySchema).max(7),
-  /** Runs whose Thread started in the seven days. */
-  runs: z.number().int().nonnegative(),
-  /** The mean tokens of the runs that recorded usage (up to the last ten); absent before one has. */
-  tokensPerRun: z.number().int().nonnegative().optional(),
-}))
-export type AutomationWeek = z.infer<typeof AutomationWeekSchema>
-
-/**
- * The seven days up to `now` (the host's local days) of `runs`: each run counted once, on the day it was recorded.
- * Quiet is a completed run whose agent said silent; failed takes those that didn't start; missed, the occurrences
- * this Mac was away for.
- */
-export function automationWeek(runs: readonly AutomationRun[], now: number): AutomationWeek {
-  const today = new Date(now)
-  today.setHours(0, 0, 0, 0)
-  const days: AutomationDay[] = Array.from({ length: 7 }, (_, index) => {
-    const day = new Date(today)
-    day.setDate(day.getDate() - (6 - index))
-    return { day: day.getTime(), done: 0, quiet: 0, failed: 0, missed: 0 }
-  })
-  const from = days[0]!.day
-  let started = 0
-  for (const run of runs) {
-    if (run.at < from || run.at > now) continue
-    const day = [...days].reverse().find((each) => each.day <= run.at)
-    if (!day) continue
-    if (run.thread || run.status === "fired" || run.status === "completed" || run.status === "failed") started += 1
-    if (run.status === "missed") day.missed += 1
-    else if (runQuiet(run)) day.quiet += 1
-    else if (run.status === "completed") day.done += 1
-    else if (run.status === "failed" || run.status === "failed-to-start") day.failed += 1
-  }
-  const spent = runs.filter((run) => run.usage !== undefined).slice(0, 10)
-  const tokensPerRun = spent.length ? Math.round(spent.reduce((sum, run) => sum + run.usage!.tokens, 0) / spent.length) : undefined
-  return { days, runs: started, ...(tokensPerRun !== undefined && { tokensPerRun }) }
-}
 
 /**
  * A schedule occurrence's name (`2026-11-19T06:17Z`) and the client key every repeat of one occurrence starts under,
@@ -687,27 +595,11 @@ export const AutomationViewSchema = z.lazy(() => z.object({
   fingerprint: z.string(),
   /** What can't be read or won't fire, in words. */
   issues: z.array(z.string()).default([]),
-  /** Its last seven days of runs and what they spent (`automationWeek`): the strip and the spend line on its row. */
-  week: z.lazy(() => AutomationWeekSchema).optional(),
-  /** A default Mako ships (`workspaces/automation-defaults.ts`): approved by the release, the person's to turn off. */
-  shipped: z.literal(true).optional(),
 }))
 export type AutomationView = z.infer<typeof AutomationViewSchema>
 
-/**
- * The automations that are the person's, not a project's (`<dataRoot>/automations/user.json` and the defaults Mako
- * ships): served under this key in place of a project folder. Their runs work in a Chats folder of their own.
- */
-export const USER_AUTOMATIONS = "user:"
-
-/** Whether `project` names the person's own automations rather than a project folder. */
-export function isUserAutomations(project: string): boolean {
-  return project === USER_AUTOMATIONS
-}
-
 /** A project's automations, its proposals, and its file as read. */
 export const AutomationProjectReadingSchema = z.lazy(() => z.object({
-  /** A project folder, or `USER_AUTOMATIONS` for the person's own. */
   project: z.string(),
   automations: z.array(AutomationViewSchema),
   /** Pending first, then the newest decided. */
@@ -790,8 +682,7 @@ export interface AutomationDraft {
  * | `cloud-start` | `(launch: JsonValue)`, a `CloudRunStart` | `{ harness, modeId }`: on a cloud Thread's host, a cloud run started as one on the Mac |
  * | `hook` | `(name: string, provider?: "webhook" \| "linear" \| "sentry", rotate?: boolean, secret?: string)` | `AutomationHook`: made, or its secret rotated |
  *
- * and `mako:automations-act`, the agent's `automation` tool, and `mako:automations-run`, a run's `automation_run` tool
- * (`contracts/thread-tools.ts`).
+ * and `mako:automations-act`, the agent's `automation` tool (`contracts/thread-tools.ts`).
  */
 export const AUTOMATION_CALLS = {
   read: "mako:automations-read",
@@ -810,7 +701,6 @@ export const AUTOMATION_CALLS = {
   forwardSettle: "mako:automations-forward-settle",
   cloudStart: "mako:automations-cloud-start",
   act: "mako:automations-act",
-  run: "mako:automations-run",
 } as const
 
 /**

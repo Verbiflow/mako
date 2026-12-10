@@ -14,7 +14,7 @@ import { automationFix } from "@/lib/automation-fix"
 import { everyWhileShown } from "@/lib/window-shown"
 import { hasSchedule, lowerFirst, needsYou, nextRunOf, projectName, readTriggers, shortTriggers, triggersLine } from "@/lib/automation-words"
 import { cn } from "@/lib/utils"
-import { apexNamedBy, automationOwner, isUserAutomations } from "@mako/host/contracts/automations"
+import { apexNamedBy, automationOwner } from "@mako/host/contracts/automations"
 import { useApexList } from "@/state/apexes"
 import { automations, automationsStore, automationView, useAutomations } from "@/state/automations"
 import { automationsBack, automationsViewStore, closeAutomations, editAutomation, goAutomations, rowKey, showAutomation, useAutomationsView, type AutomationsFilter } from "@/state/automations-view"
@@ -150,14 +150,10 @@ function AutomationsList() {
   const proposed = projects.reduce((sum, reading) => sum + reading.proposals.filter((proposal) => proposal.status === "pending").length, 0)
   const creates = filter === "all" || filter === "needs" ? (query ? [] : projects.flatMap((reading) => reading.proposals.filter((proposal) => proposal.status === "pending" && proposal.change === "create"))) : []
   const entries = projects.flatMap((reading) => matches(reading, filter, query).map((view) => ({ view, proposals: reading.proposals.filter((proposal) => proposal.automation === view.definition.id && proposal.change !== "create") })))
-  // The person's own (Mako's defaults among them) stand above every project's, each with its switch on the row.
-  const yours = entries.filter((entry) => isUserAutomations(entry.view.project))
-  const groups = groupsOf(entries.filter((entry) => !isUserAutomations(entry.view.project)), now)
+  const groups = groupsOf(entries, now)
   const files = filter === "all" && !query ? projects.filter((reading) => reading.file.error || reading.file.skipped?.length) : []
-  const showProject = projects.filter((reading) => !isUserAutomations(reading.project)).length > 1
-  const ownCount = projects.filter((reading) => isUserAutomations(reading.project)).reduce((sum, reading) => sum + reading.automations.length, 0)
-  // Mako's own defaults don't make the list "not empty": with nothing else, it still asks what should run.
-  const empty = loaded && !failed && total === ownCount && !proposed
+  const showProject = projects.length > 1
+  const empty = loaded && !failed && !total && !proposed
 
   useEffect(() => {
     for (const reading of projects)
@@ -281,21 +277,9 @@ function AutomationsList() {
         ) : failed ? (
           <p data-automations-failed className="pt-16 text-center text-ui text-negative">Mako couldn't read automations: {failed}</p>
         ) : empty ? (
-          <>
-            {yours.length ? (
-              <ListSection label="Yours" count={yours.length} data-automations-group="yours">
-                {yours.map(row)}
-              </ListSection>
-            ) : null}
-            <EmptyState />
-          </>
+          <EmptyState />
         ) : (
           <>
-            {yours.length ? (
-              <ListSection label="Yours" count={yours.length} data-automations-group="yours">
-                {yours.map(row)}
-              </ListSection>
-            ) : null}
             {creates.length || groups.needs.length || files.length ? (
               <ListSection label="Needs you" count={creates.length + groups.needs.length + files.length} attention data-automations-group="needs">
                 {files.map((reading) => (

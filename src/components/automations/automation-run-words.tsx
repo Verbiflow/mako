@@ -1,7 +1,6 @@
 import { WorkflowIcon } from "lucide-react"
 import { causeWords, localTime, nextRunOf, nextRunTitle, whenAheadIn } from "@/lib/automation-words"
 import type { RunLineProps } from "./automation-run-line"
-import { automations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -38,17 +37,6 @@ export function AutomationRunWords({ run, heard, asked, view }: RunLineProps) {
           {heard ? <span aria-hidden>·</span> : null}
           <span className="shrink-0">{localWords("off on this Mac")}</span>
         </>
-      ) : null}
-      {view?.shipped && view.local.enabled ? (
-        // One Mako turned on by itself is turned off from its own Thread with one press.
-        <button
-          type="button"
-          data-automation-run-turn-off
-          onClick={() => void automations.setEnabled(run.project, run.id, false)}
-          className="pressable ml-auto flex h-6 shrink-0 items-center px-1.5 text-muted-foreground hover:bg-fill-hover hover:text-foreground"
-        >
-          Turn off
-        </button>
       ) : null}
     </nav>
   )

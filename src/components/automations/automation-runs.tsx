@@ -1,7 +1,6 @@
 import { memo, useEffect, useState } from "react"
 import { ChevronRightIcon, ExternalLinkIcon, GitPullRequestIcon, KeyRoundIcon } from "lucide-react"
 import type { AutomationDefinition, AutomationRun } from "@mako/host/contracts/automations"
-import { LooseEndItems } from "@/components/automations/loose-end-items"
 import { WaitingRunActions } from "@/components/automations/automation-placement"
 import { placementWords } from "@/lib/automation-placement-words"
 import { LiveMark } from "@/components/ui/live-mark"
@@ -69,7 +68,7 @@ const RunRow = memo(function RunRow({ run, harness, definition }: { run: Automat
               {harness ? <HarnessIcon harness={harness} /> : null}
             </LiveMark>
           ) : (
-            <span aria-hidden className={cn("size-1.5 rounded-full", status.tone === "negative" ? "bg-negative" : status.tone === "caution" ? "bg-caution" : "bg-foreground/25")} />
+            <span aria-hidden className={cn("size-1.5 rounded-full", status.tone === "negative" ? "bg-negative" : "bg-foreground/25")} />
           )}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -84,18 +83,12 @@ const RunRow = memo(function RunRow({ run, harness, definition }: { run: Automat
                 <span className="max-w-32 truncate font-mono">{run.gate.key}</span>
               </span>
             ) : null}
-            {run.usage ? (
-              <span data-run-usage={run.usage.tokens} className="ml-auto shrink-0 tabular text-label text-faint" title="Tokens its turns used">
-                ~{Math.max(1, Math.round(run.usage.tokens / 1000))}k tokens
-              </span>
-            ) : null}
-            <span className={cn("shrink-0 tabular text-label text-faint", !run.usage && "ml-auto")} title={new Date(runAt(run)).toLocaleString()}>
+            <span className="ml-auto shrink-0 tabular text-label text-faint" title={new Date(runAt(run)).toLocaleString()}>
               {whenAgo(runAt(run))}
             </span>
           </div>
           {placed ? <p data-run-placed className="text-label text-muted-foreground">{placed}</p> : null}
-          {line ? <p data-run-line className={cn("text-label leading-relaxed", status.tone === "negative" ? "text-negative/90" : status.tone === "caution" ? "text-caution" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
-          {thread && run.report?.decision !== "silent" ? <LooseEndItems run={run} /> : null}
+          {line ? <p data-run-line className={cn("text-label leading-relaxed", status.tone === "negative" ? "text-negative/90" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
           <div className="flex min-w-0 flex-wrap items-center gap-1 pt-0.5">
             <WaitingRunActions run={run} definition={definition} />
             {thread ? (
