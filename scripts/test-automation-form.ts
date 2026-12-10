@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import type { JsonValue } from "@mako/host/contracts/json"
+import { z } from "zod"
 import { automationForm, clockWords, compareItems, durationWords, paragraphs, scheduleWords, secondsWords } from "@/lib/automation-form"
 
 /**
@@ -11,6 +11,8 @@ import { automationForm, clockWords, compareItems, durationWords, paragraphs, sc
 const NOW = Date.UTC(2026, 11, 9, 12, 0) // a Wednesday
 const LA = "America/Los_Angeles"
 const harnessLabel = (id: string) => (id === "claude" ? "Claude Code" : id)
+/** Fixtures read as the JSON a proposal carries. */
+const JSON_VALUE = z.json()
 
 // Schedules: as written in the person's own zone, else in their time with the zone as written beside.
 assert.deepEqual(scheduleWords("30 9 * * *", LA, NOW, LA), { text: `Every day at ${clockWords(9, 30)}` })
@@ -49,17 +51,17 @@ const BEFORE = {
   limits: { overlap: "skip", maxRunsPerDay: 2, timeoutMin: 90, tokenBudget: 2_000_000 },
   thread: "new",
   result: "pull-request",
-} satisfies JsonValue
+}
 const AFTER = {
   ...BEFORE,
   prompt: { ...BEFORE.prompt, objective: "Read the failures on main and release.\n\nFix ours.", doneWhen: [...BEFORE.prompt.doneWhen, "Flaky tests are named"], boundaries: ["No new dependencies"] },
   start: { ...BEFORE.start, model: "sonnet" },
   triggers: [{ kind: "schedule", cron: "0 6 * * 1-5", timezone: LA }, { kind: "manual" }],
   limits: { ...BEFORE.limits, timeoutMin: 240 },
-} satisfies JsonValue
+}
 
 // Whole: every field as it reads, nothing marked.
-const whole = automationForm(AFTER, undefined, { harnessLabel, now: NOW, zone: LA })
+const whole = automationForm(JSON_VALUE.parse(AFTER), undefined, { harnessLabel, now: NOW, zone: LA })
 assert.equal(whole.changed, false)
 assert.deepEqual(whole.prompt.blocks.map((block) => [block.key, block.title ?? null, block.items.length, block.list]), [["objective", null, 2, false], ["doneWhen", "Done when", 2, true], ["boundaries", "Boundaries", 1, true], ["output", "Output", 1, false]])
 assert.deepEqual(whole.sections.map((section) => section.title), ["Runs with", "Thread", "Limits", "Result"])
@@ -78,7 +80,7 @@ assert.ok(whole.sections.every((section) => section.fields.every((field) => fiel
 console.log("PASS: a definition reads as a filled-in form")
 
 // Compared: only what changed is marked, each with what it was.
-const change = automationForm(AFTER, BEFORE, { harnessLabel, now: NOW, zone: LA })
+const change = automationForm(JSON_VALUE.parse(AFTER), JSON_VALUE.parse(BEFORE), { harnessLabel, now: NOW, zone: LA })
 assert.equal(change.changed, true)
 const objective = change.prompt.blocks.find((block) => block.key === "objective")!
 assert.deepEqual(objective.items.map((item) => item.mark), ["changed", "same"], "only the paragraph that changed")
@@ -96,10 +98,10 @@ console.log("PASS: a change marks only the fields, paragraphs and triggers it to
 // A gate added, a setting removed, and a part that doesn't parse shown as written.
 const { reasoning: _reasoning, ...plainStart } = BEFORE.start
 const { gate: _gate, ...ungated } = BEFORE
-const gated = automationForm({ ...BEFORE, gate: { command: "true", timeoutS: 30 }, start: plainStart }, ungated, { harnessLabel, now: NOW, zone: LA })
+const gated = automationForm(JSON_VALUE.parse({ ...BEFORE, gate: { command: "true", timeoutS: 30 }, start: plainStart }), JSON_VALUE.parse(ungated), { harnessLabel, now: NOW, zone: LA })
 assert.equal(gated.gate?.command?.mark, "added")
 assert.equal(gated.gate?.changed, true)
 assert.deepEqual(gated.sections[0]!.fields.filter((field) => field.mark !== "same").map((field) => [field.label, field.mark, field.was]), [["Reasoning", "removed", "High"]])
-const odd = automationForm({ ...BEFORE, limits: "whatever" }, undefined, { harnessLabel, now: NOW, zone: LA })
+const odd = automationForm(JSON_VALUE.parse({ ...BEFORE, limits: "whatever" }), undefined, { harnessLabel, now: NOW, zone: LA })
 assert.deepEqual(odd.sections.find((section) => section.key === "limits")!.fields.map((field) => [field.label, field.value]), [["Limits", "whatever"]])
 console.log("PASS: gates, removed settings and unreadable parts")
