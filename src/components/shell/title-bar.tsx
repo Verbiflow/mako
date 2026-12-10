@@ -143,7 +143,7 @@ export function TitleStrip({
   const railOpen = usePrefs((prefs) => prefs.railOpen)
   const railWidth = usePrefs((prefs) => prefs.railWidth)
   return (
-    <header className={cn("relative flex h-[38px] shrink-0 items-center bg-shell", inset ? "window-controls-end" : "pr-2", className)}>
+    <header data-chrome className={cn("relative flex h-[38px] shrink-0 items-center bg-shell", inset ? "window-controls-end" : "pr-2", className)}>
       <div
         style={railOpen ? { width: railWidth } : undefined}
         className={cn(
