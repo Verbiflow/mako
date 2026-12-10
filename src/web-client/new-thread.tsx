@@ -11,14 +11,15 @@ import { modelByIdentity } from "@mako/sessions/settings"
 import { startFailure } from "@mako/host/contracts/cloud-threads"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
-import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
+import type { LiveSessionMode, PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { formatRelative } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { activeLiveAcp, useAcp } from "@/state/acp"
 import { titleFromPrompt } from "@/state/acp-start"
 import { accessTierInfo } from "@mako/host/contracts/access"
-import { accessInEffect, chooseAccess, macLadders, orderedModes, readAccessChoices, type AccessChoices, type AccessInEffect, type Ladder } from "./access"
+import { chooseAccess, macLadders, orderedModes, readAccessChoices, startAccess, type AccessChoices, type AccessInEffect, type CarriedAccess, type Ladder } from "./access"
 import { accountProjects, cloudHarnesses, typedRepository } from "./account"
 import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
@@ -50,6 +51,9 @@ export interface AddingTo {
   owner: Owner
   /** Where it runs, in words, for the sheet's line. */
   where: string
+  /** The conversation on screen when `+` was pressed, and its harness: the sheet starts on both, in its live mode. */
+  conversation: string
+  harness: string
 }
 
 /** A new Thread asked for in one project (a rail folder's +): where it runs and its folder, chosen to begin with. */
@@ -145,6 +149,11 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   // The person's access choices, as the account keeps them; each harness's ladder, as a Mac of theirs declares it.
   const [choices, setChoices] = useState<AccessChoices | undefined>(undefined)
   const [ladders, setLadders] = useState<Record<string, Ladder> | undefined>(undefined)
+  // A `+` starts on its Thread's harness and live mode; a level picked in its sheet is for this start alone, as the
+  // desk's draft keeps it, never the account's choice for every new session.
+  const live = useLiveMode(adding?.conversation)
+  const [pickedHere, setPickedHere] = useState<CarriedAccess | undefined>(undefined)
+  const carried: CarriedAccess | undefined = pickedHere ?? (adding ? { harness: adding.harness, ...(live && { mode: live.id, ...(live.access && { access: live.access }) }) } : undefined)
 
   useEffect(() => {
     let current = true
@@ -215,7 +224,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   // The one to start on: the person's pick, else the last started here, else the desk's first; one still being asked
   // there is held rather than passed over, so the chip doesn't change under the person as the answers arrive.
   const usable = offered.filter((each) => each.available || each.pending)
-  const preferred = usable.find((each) => each.harness === picked?.harness) ?? usable.find((each) => each.harness === remembered?.harness) ?? usable[0]
+  const preferred = usable.find((each) => each.harness === picked?.harness) ?? usable.find((each) => each.harness === adding?.harness) ?? usable.find((each) => each.harness === remembered?.harness) ?? usable[0]
   const chosenHarness = preferred?.available ? preferred : undefined
   const harness = chosenHarness?.harness
   const model = chosenHarness
@@ -224,7 +233,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
       : ((remembered?.harness === chosenHarness.harness ? modelByIdentity(chosenHarness.models, remembered.model)?.id : undefined) ?? chosenHarness.defaultModel)
     : undefined
   const modelLabel = chosenHarness ? (modelByIdentity(chosenHarness.models, model)?.label ?? (chosenHarness.models.length ? undefined : "Default model")) : undefined
-  const access = harness && choices ? accessInEffect(harness, choices, ladders?.[harness]) : undefined
+  const access = harness && choices ? startAccess(harness, carried, choices, ladders?.[harness]) : undefined
   const projectName = adding ? adding.folder.split("/").filter(Boolean).at(-1) : (projects?.find((each) => each.id === project)?.name ?? (project ? typedRepository(project)?.url.split("/").slice(-2).join("/") : undefined))
   const ready = place !== undefined && startable(place) && project !== undefined && harness !== undefined && status === undefined
 
@@ -366,6 +375,11 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
         access={access}
         onPick={async (mode) => {
           if (!harness) return
+          if (adding) {
+            setPickedHere({ harness, mode: mode.id, ...(mode.access && { access: mode.access }) })
+            setPicking(undefined)
+            return
+          }
           const before = choices
           setChoices({ ...choices, [harness]: mode.access ? { mode: mode.id, access: mode.access } : { mode: mode.id } })
           setPicking(undefined)
@@ -392,6 +406,15 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
       />
     </div>
   )
+}
+
+/** The mode a conversation runs in now, while it's the one on screen; undefined for any other or before it says. */
+function useLiveMode(conversation: string | undefined): LiveSessionMode | undefined {
+  return useAcp((state) => {
+    const live = activeLiveAcp(state)
+    if (!conversation || live?.key !== conversation) return undefined
+    return live.session.modes?.find((mode) => mode.id === live.session.currentMode)
+  })
 }
 
 /**

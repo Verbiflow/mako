@@ -88,3 +88,25 @@ export function orderedModes(modes: readonly LiveSessionMode[]): LiveSessionMode
   const order = (mode: LiveSessionMode) => (mode.access ? ACCESS_TIERS.findIndex((info) => info.tier === mode.access) : ACCESS_TIERS.length)
   return [...modes].sort((left, right) => order(left) - order(right))
 }
+
+/**
+ * What a Thread's `+` carries from it: its harness, and the mode its conversation runs in now, so a Thread opened
+ * beside a Full access one runs at Full access too, as the desk's New Thread here does (`docs/one-conversation.md`).
+ */
+export interface CarriedAccess {
+  harness: string
+  mode?: string
+  access?: AccessTier
+}
+
+/**
+ * What a start from a `+` sheet runs in: the mode it carries while the harness is still the one it carries, else the
+ * person's choice for the harness. A carried mode the harness no longer offers names nothing, so the choice decides.
+ */
+export function startAccess(harness: string, carried: CarriedAccess | undefined, choices: AccessChoices | undefined, ladder: Ladder | undefined): AccessInEffect {
+  if (carried?.mode && carried.harness === harness) {
+    const kept = accessInEffect(harness, { [harness]: carried.access ? { mode: carried.mode, access: carried.access } : { mode: carried.mode } }, ladder)
+    if (kept.mode) return kept
+  }
+  return accessInEffect(harness, choices, ladder)
+}

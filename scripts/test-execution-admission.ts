@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
@@ -11,6 +12,7 @@ import { CREDENTIAL_HOLD_MS, CredentialRevisions, unheld } from "@mako/host/harn
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { createProviderHost } from "@mako/host/harnesses/host"
 import { withExecutionAdmission } from "@mako/host/harnesses/execution-admission"
+import { ProviderProcessOutlivedError } from "@mako/host/harnesses/provider-process"
 import type { ProviderLiveDriver, ProviderStartOptions } from "@mako/host/harnesses/live-driver"
 import type { PromptDispatch } from "@mako/host/harnesses/prompt-dispatch"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
@@ -35,6 +37,15 @@ const state = (provider: string, id: string): LiveSessionState => ({ harness: pr
 const evidence: string[] = []
 const identityChecks = { principal: async () => undefined, mismatch: (principal: string, expected: string) => new Error(`signed in as ${principal}, not ${expected}`), observeUsage: () => {} }
 const dispatch = (): PromptDispatch => ({ operationId: randomUUID(), attemptId: randomUUID(), report: value => evidence.push(value.kind) })
+/** A real process standing for a provider's, which a close couldn't prove gone, until `exit` ends it. */
+const children: ChildProcess[] = []
+const fakeChild = () => {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" })
+  children.push(child)
+  return child
+}
+const exit = (child: ChildProcess) => { child.kill("SIGKILL") }
+const outlived = (child: ChildProcess) => new ProviderProcessOutlivedError(child)
 try {
   // Real registry/account facade and actual private selection files, in an
   // isolated home. No native service or real account is changed.
@@ -196,9 +207,11 @@ try {
   let check = Promise.resolve()
   let sent = 0
   let cleanupFails = false
+  let raceStarts = 0
+  let raceChild = fakeChild()
   const race = withExecutionAdmission({ ...prototype, provider: "race-fixture",
-    start: async (_cwd, options) => state("race-fixture", options.conversationId),
-    prompt: async () => { sent++ }, close: async () => { if (cleanupFails) throw new Error("child cleanup unavailable") },
+    start: async (_cwd, options) => { raceStarts++; return state("race-fixture", options.conversationId) },
+    prompt: async () => { sent++ }, close: async () => { if (cleanupFails) throw outlived(raceChild) },
   }, { ...identityChecks, resolve: async () => launch("one"), assertCurrent: async () => check })
   await race.start(root, startOptions("race"))
   const pending = Promise.withResolvers<void>()
@@ -212,10 +225,43 @@ try {
   check = Promise.resolve()
   await race.start(root, startOptions("race"))
   cleanupFails = true
-  await assert.rejects(async () => race.close("race"), /cleanup unavailable/)
-  await assert.rejects(race.start(root, startOptions("race")), /execution owner/)
+  await assert.rejects(async () => race.close("race"), /still running after Mako tried to end it/)
+  assert.ok(race.lingering?.("race"), "admission keeps that the binding's process may still be alive")
   await assert.rejects(race.prompt("race", "unsafe retry", [], undefined, dispatch()), /closing/)
+  // A start of the binding isn't refused for it: it closes that process again at once and waits, starting nothing
+  // beside it, until a close confirms it gone. Its exit is enough; no caller has to ask again.
+  const startsBefore = raceStarts
+  let restarted = false
+  const restart = race.start(root, startOptions("race")).then(() => { restarted = true })
+  await delay(10)
+  assert.deepEqual([restarted, raceStarts], [false, startsBefore], "nothing starts while the process may still be alive")
   cleanupFails = false
+  exit(raceChild)
+  await restart
+  assert.equal(raceStarts, startsBefore + 1, "and the start goes once it's gone")
+  assert.equal(race.lingering?.("race"), undefined)
+  // A Close of the binding turns away a start still waiting for its earlier process.
+  raceChild = fakeChild()
+  cleanupFails = true
+  await assert.rejects(async () => race.close("race"), /still running/)
+  const turnedAway = assert.rejects(race.start(root, startOptions("race")), /closed before its earlier process finished closing/)
+  await delay(5)
+  cleanupFails = false
+  await race.close("race")
+  await turnedAway
+  assert.equal(raceStarts, startsBefore + 1, "nothing started for the start turned away")
+  // Nothing has to ask at all: a process whose close failed is closed again once it exits, and its binding is free.
+  await race.start(root, startOptions("race"))
+  raceChild = fakeChild()
+  cleanupFails = true
+  await assert.rejects(async () => race.close("race"), /still running/)
+  const gone = race.lingering?.("race")
+  assert.ok(gone)
+  cleanupFails = false
+  exit(raceChild)
+  await gone
+  assert.equal(race.lingering?.("race"), undefined, "the binding healed by itself")
+  await race.start(root, startOptions("race"))
   await race.close("race")
 
   // A message waiting for its checkpoint has its admission's reads begun meanwhile (`admitAhead`): they decide nothing
@@ -275,7 +321,9 @@ try {
   await Promise.all([lateRejected, cleanupRejected])
   assert.equal(lateAlive, false, "early cancellation errors cannot leave a late process alive")
   assert.equal(lateCloses, 2)
-  await assert.rejects(late.start(root, startOptions("late")), /execution owner/)
+  // The owner kept for that early failure is closed again before the next start of its binding, which then goes.
+  await late.start(root, startOptions("late"))
+  assert.equal(lateCloses, 3)
   await late.close("late")
 
   // A failed native handshake can leave a process alive. Failed cleanup must
@@ -283,16 +331,20 @@ try {
   let orphanAlive = false
   let orphanCleanupFails = true
   let orphanStarts = 0
+  const orphanChild = fakeChild()
   const orphan = withExecutionAdmission({ ...prototype, provider: "failed-handshake-fixture",
-    start: async () => { orphanStarts++; orphanAlive = true; throw new Error("native handshake failed") },
-    close: async () => { if (orphanCleanupFails) throw new Error("startup child still alive"); orphanAlive = false },
+    start: async () => { assert.equal(orphanAlive, false, "nothing starts beside a process that may still be alive"); orphanStarts++; orphanAlive = true; throw new Error("native handshake failed") },
+    close: async () => { if (orphanCleanupFails) throw outlived(orphanChild); orphanAlive = false },
   }, { ...identityChecks, resolve: async () => launch("one"), assertCurrent: async () => {} })
-  await assert.rejects(orphan.start(root, startOptions("orphan")), /process could not close/)
-  await assert.rejects(orphan.start(root, startOptions("orphan")), /execution owner/)
-  assert.equal(orphanStarts, 1)
-  assert.equal(orphanAlive, true)
+  await assert.rejects(orphan.start(root, startOptions("orphan")), /native handshake failed/)
+  let orphanSettled = false
+  const orphanAgain = orphan.start(root, startOptions("orphan")).finally(() => { orphanSettled = true })
+  await delay(10)
+  assert.deepEqual([orphanSettled, orphanStarts, orphanAlive], [false, 1, true], "a second start waits for the first process")
   orphanCleanupFails = false
-  await orphan.close("orphan")
+  exit(orphanChild)
+  await assert.rejects(orphanAgain, /native handshake failed/)
+  assert.equal(orphanStarts, 2, "and goes once it's gone")
   assert.equal(orphanAlive, false)
 
   // The launch account stays held exactly while its owner exists: through a
@@ -322,7 +374,7 @@ try {
   await delay(0)
   assert.equal(releases.get("refused-open"), 1, "a failed open lets go once its cleanup succeeded")
   holdCleanupFails = true
-  await assert.rejects(held.start(root, startOptions("refused-orphan")), /process could not close/)
+  await assert.rejects(held.start(root, startOptions("refused-orphan")), /native handshake failed/)
   await delay(0)
   assert.equal(releases.get("refused-orphan"), undefined, "a process cleanup could not close keeps the account")
   holdCleanupFails = false
@@ -541,8 +593,9 @@ try {
   assert.equal(configured.account.name, "isolated")
   assert.equal(configured.options.env?.FIXTURE_IDENTITY, "isolated")
   assert.deepEqual(Object.fromEntries(Object.entries(configured.options.mcpServers ?? {}).map(([name, server]) => [name, "timeout" in server ? server.timeout : undefined])), { "mako-computer": 900_000, mako: 900_000 }, "Claude Code ends an MCP call after 60 s unless the server's entry gives it longer, and app_check waits up to ten minutes")
-  console.log("Execution admission: real selection files, warm refusal, preserved approvals/Stop, shared reopen, all-six/future startup cancellation, late-owner fences, failed cleanup retention and reported-identity confirmation (mismatch refused, unverified never matched) verified")
+  console.log("Execution admission: real selection files, warm refusal, preserved approvals/Stop, shared reopen, all-six/future startup cancellation, late-owner fences, failed cleanup kept and closed again until gone, starts waiting for it, and reported-identity confirmation (mismatch refused, unverified never matched) verified")
 } finally {
+  for (const child of children) child.kill("SIGKILL")
   mock.restoreAll()
   syncBuiltinESMExports()
   await rm(root, { recursive: true, force: true })

@@ -1498,6 +1498,7 @@ export function installMockBridge() {
       return placement
     },
     threadOrigin: async (thread: string) => origins.get(thread) ?? null,
+    threadSplits: async () => [],
     archiveThread: async (command) => {
       const { threadArchiveKey } =
         await import("@mako/host/contracts/thread-lifecycle")
