@@ -153,6 +153,20 @@ async function check() {
   }
   const META = process.platform === "darwin" ? 4 : 2
   const opened = () => until(`Boolean(document.querySelector(${JSON.stringify(PICTURE)})?.naturalWidth)`, "the lightbox's picture")
+  /**
+   * A pinch out on a thumbnail at `point`, which opens the lightbox: one ⌃-wheel notch, as a mouse sends it, so it
+   * opens however slowly a busy runner hands the page its events. If it doesn't, the error says which wheels the page
+   * saw and what they landed on.
+   */
+  const pinchOpen = async (point) => {
+    await evaluate(`window.__zoomWheels = [], addEventListener("wheel", (event) => window.__zoomWheels.push({ at: Math.round(event.timeStamp), ctrl: event.ctrlKey, deltaY: event.deltaY, mode: event.deltaMode, on: event.target.closest?.("button")?.getAttribute("aria-label") ?? event.target.tagName, prevented: event.defaultPrevented }), true), true`)
+    await wheel(point, -40, { ctrl: true })
+    try {
+      await opened()
+    } catch (error) {
+      throw new Error(`${error.message}; the page saw these wheels: ${JSON.stringify(await evaluate("window.__zoomWheels"))}`, { cause: error })
+    }
+  }
   const LONE = "[data-inline-media=image] button"
 
   try {
@@ -163,8 +177,7 @@ async function check() {
     // A picture drawn lazily loads once it's near the screen.
     await until(`Boolean(document.elementFromPoint(${inline.x}, ${inline.y})?.closest(${JSON.stringify(LONE)})?.querySelector("img")?.naturalWidth)`, "the screenshot loaded")
     // A pinch out on it opens the lightbox; the window never zooms.
-    await wheel(inline, -8, { ctrl: true, times: 6 })
-    await opened()
+    await pinchOpen(inline)
     assert.equal(page.getZoomFactor(), 1, "the window's zoom never moved")
     await resting("fit")
     let state = await picture()
@@ -247,8 +260,7 @@ async function check() {
     await until(`Boolean(document.querySelector(${JSON.stringify(TILE)}))`, "the shown pictures' tiles")
     const tile = await middleOf(TILE)
     await until(`Boolean(document.elementFromPoint(${tile.x}, ${tile.y})?.closest(${JSON.stringify(TILE)})?.querySelector("img")?.naturalWidth)`, "the tile loaded")
-    await wheel(tile, -8, { ctrl: true, times: 6 })
-    await opened()
+    await pinchOpen(tile)
     await resting("fit")
     assert.equal(page.getZoomFactor(), 1)
     const name = () => evaluate("document.querySelector('[data-expanded-file-preview]')?.getAttribute('data-expanded-file-preview')")
