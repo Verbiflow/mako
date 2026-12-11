@@ -263,6 +263,34 @@ alone), which a pull request that reaches the UI runs once on one Mac with every
 page's CPU slowed four times (`suites-slow`, `MAKO_UI_CPU_THROTTLE=4`, applied by `navigate`). Set
 `MAKO_UI_CPU_THROTTLE` to run any check slowed on this Mac.
 
+### Timing-safe UI checks
+
+A CI Mac hands a page its input late: a trackpad pinch's wheels, made 8 ms apart, reached the page 0.4 to 1.2 s after
+they were made and up to half a second apart (`test:image-zoom-ui`, December 2026), where this Mac hands them over in
+about 25 ms. A check that passes here and fails there almost always assumed input arrives when it's sent. The rules,
+and what replaced each wall-clock wait:
+
+- **Stamp input as the hardware does.** Send CDP input with its own `timestamp`: a pinch's wheels 8 ms apart, a
+  gesture's touches 16 ms apart, a double tap's two taps inside the double-tap window. Without one, Chromium stamps
+  each when it dispatches it, so a slow runner stretches a double tap past its window or a pinch into two pinches.
+- **The product reads stamps, not arrival.** What tells gestures apart (one pinch or two, a tap or a press, a flick's
+  speed) compares the events' own `timeStamp`s, never `performance.now()` at handling or a timer's firing. A timer may
+  end a gesture that went quiet, but an event that its stamps say belongs to the gesture carries it on (`ZoomPan.wheel`,
+  `PinchOpen`). A real pinch on a loaded Mac arrives late too, so this is the product's fix, not the test's.
+- **Wait for the page to have handled what was sent**, not for a number of frames after sending it. `test-image-zoom-ui`
+  keeps a record in the page (`INPUT_SEEN`, capturing listeners on the window): every wheel's size added up, so
+  coalesced wheels still count; every finger down and up, which Chromium never coalesces; and the fingers the last touch
+  had down. Its `wheel` and `gesture` return once the record shows all of it. Then read the state.
+- **Wait on the state that means done**, not on a moment: the picture at rest (`will-change` cleared and its fit
+  attribute set), the dialog gone, the row present. `until` polls it on the page's own frames.
+- **Where the input's effect removes its own target**, as a release that closes a viewer does, the page never sees that
+  event's end: wait on the effect (the viewer closed) instead.
+- **Something must not happen?** First wait until the page handled the input that could have caused it, then let the
+  page draw (`frames`) or run what it queued (`pageIdle`), then check.
+- **Never raise a timeout or retry to make a check pass.** A longer wait only hides an assumption about timing; find it.
+  Run a changed check 30 times in a row with the CPU busy (`MAKO_UI_CPU_THROTTLE=4` and a busy loop per core) before
+  calling it fixed.
+
 `npm run test:workspace-ui` exercises production components with isolated fixtures
 and trusted CDP input, retaining screenshots in its printed temporary directory.
 `node scripts/test-composer-ui.mjs <dev-url>` checks attachment editing with trusted

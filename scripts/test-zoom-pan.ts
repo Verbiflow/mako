@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import {
   FIT,
   PINCH_OPEN_DISTANCE,
+  PINCH_IDLE_MS,
   PINCH_OPEN_GAP_MS,
   PinchOpen,
   ZoomPan,
@@ -166,8 +167,9 @@ function fakePage(measure: ZoomMeasure | null = large, reduced = false, pull?: Z
   }
 }
 
-function wheel(deltaY: number, clientX: number, clientY: number, ctrlKey: boolean, deltaX = 0): ZoomWheel {
-  return { deltaX, deltaY, deltaMode: 0, ctrlKey, clientX, clientY }
+/** A wheel, made at `timeStamp` on the page's clock: when the trackpad made it, not when the page handles it. */
+function wheel(deltaY: number, clientX: number, clientY: number, ctrlKey: boolean, deltaX = 0, timeStamp = 0): ZoomWheel {
+  return { deltaX, deltaY, deltaMode: 0, ctrlKey, clientX, clientY, timeStamp }
 }
 
 // A trackpad pinch (ctrl-wheels) zooms at the cursor, is the picture's and never the page's, and the point under the
@@ -186,6 +188,63 @@ function wheel(deltaY: number, clientX: number, clientY: number, ctrlKey: boolea
   assert.equal(page.drawn.at(-1)?.moving, false, "at rest once the pinch stops")
   assert.ok(page.rests.length > 0, "and the controls hear where it rests")
   assert.deepEqual(page.zoom.view, clampView(page.zoom.view, large), "resting where it can rest")
+}
+
+// A pinch a busy renderer hands over late, its wheels made 8 ms apart but handled 300 ms apart, is still one pinch:
+// the idle timer lets the picture settle between two of them (back to the middle, while it's no taller than its box),
+// and the next carries on from where the pinch had got to, so the point under the cursor stays under it the whole way
+// and it ends where the same pinch handled on time does (CI's Macs handled a pinch's wheels up to a second late).
+{
+  const at = { x: 700, y: 300 }
+  const pinch = (late: number) => {
+    const page = fakePage()
+    for (let i = 0; i < 18; i++) {
+      page.advance(late)
+      page.zoom.wheel(wheel(-6, at.x, at.y, true, 0, i * 8))
+    }
+    page.settle()
+    return page.zoom.view
+  }
+  const onTime = pinch(0)
+  const late = pinch(300)
+  assert.ok(late.scale > 2.5, `a late pinch zooms as far: ${late.scale}`)
+  near(late.scale, onTime.scale, "to the same scale", 0.001)
+  near(late.x, onTime.x, "and the same place", 0.5)
+  near(late.y, onTime.y, "on both axes", 0.5)
+  const anchor = { x: at.x - centre.x, y: at.y - centre.y }
+  near((anchor.y - late.y) / late.scale, anchor.y, "the picture point under the cursor stayed under it", 0.5)
+}
+
+// Two pinches, a pause apart by their stamps, are two: the second starts from where the first settled, however soon
+// the page handles it.
+{
+  const page = fakePage()
+  for (let i = 0; i < 10; i++) page.zoom.wheel(wheel(10, 500, 400, true, 0, i * 8))
+  page.settle()
+  assert.deepEqual(page.zoom.view, FIT, "a pinch below fitted springs back")
+  page.zoom.wheel(wheel(-5, 500, 400, true, 0, 72 + PINCH_IDLE_MS + 1))
+  assert.ok(page.zoom.view.scale > 1, `the next zooms in from fitted, not from below it: ${page.zoom.view.scale}`)
+}
+
+// The pinch that opened the picture, still going when it opens, never zooms it: its wheels were made before the
+// picture was, and those that follow on from them by their stamps are the same pinch. A pause, and the next pinch zooms.
+{
+  const page = fakePage()
+  for (const stamp of [-24, -16, -8, 0, 8, 16]) assert.equal(page.zoom.wheel(wheel(-4, 600, 400, true, 0, stamp)), true, "held from the page")
+  page.settle()
+  assert.deepEqual(page.zoom.view, FIT, "the picture opens fitted")
+  page.zoom.wheel(wheel(-6, 600, 400, true, 0, 16 + PINCH_IDLE_MS + 1))
+  assert.ok(page.zoom.zoomed, "a pinch after a pause zooms")
+}
+
+// A scroll between two pinches ends the first: the next starts from where the scroll left the picture.
+{
+  const page = fakePage()
+  for (let i = 0; i < 18; i++) page.zoom.wheel(wheel(-6, 500, 400, true, 0, i * 8))
+  page.zoom.wheel(wheel(0, 500, 400, false, 40, 140))
+  const scrolled = page.zoom.view
+  page.zoom.wheel(wheel(-1, 500, 400, true, 0, 150))
+  near(page.zoom.view.x, scrolled.x * pinchFactor(-1), "the pinch zooms the scrolled picture about the cursor", 0.5)
 }
 
 // A plain wheel on a fitted picture is the page's; on a zoomed one it pans, never past an edge.
