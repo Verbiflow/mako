@@ -3405,14 +3405,39 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 /*
- * The live preview over a transcript arrives as glass settling into place,
- * and while the task works a thin light travels its rim. The ring is a mask
- * over a wide gradient that only translates, so the sweep composites without
- * repainting the card.
+ * The live preview over a transcript: the picture itself, raised over the conversation it belongs to
+ * (`--elevation-raised`), floating (`--elevation-floating`) while it is enlarged over everything else in the pane. It
+ * arrives from its corner as the glass settling into place; the shadow follows the card between corner and middle.
+ * While the task works a thin light travels its rim: a mask over a wide gradient that only translates, so the sweep
+ * composites without repainting the card.
  */
 .control-preview-card {
-  animation: control-preview-arrive 180ms var(--ease-out) both;
+  box-shadow: var(--elevation-raised);
   transform-origin: top right;
+  transition: box-shadow var(--duration-panel) var(--ease-out);
+  animation: control-preview-arrive var(--duration-menu) var(--ease-out) both;
+}
+.control-preview-card[data-zoomed] {
+  box-shadow: var(--elevation-floating);
+}
+/* While the card flies between corner and middle only the picture morphs; its marks come back once it lands. */
+.control-preview-card[data-flying] .control-preview-mark {
+  opacity: 0;
+  transition: none;
+}
+.control-preview-mark {
+  transition: opacity var(--duration-tooltip) var(--ease-out);
+}
+/* Marks over a picture of any page: a breath of shadow keeps their edge on white as on dark. */
+.control-preview-card .glass-control {
+  box-shadow:
+    inset 0 0 0 0.5px var(--hairline),
+    inset 0 0.5px 0 0 var(--glass-rim),
+    0 1px 3px color-mix(in oklab, var(--shadow-ink) 22%, transparent);
+}
+.control-preview-pill {
+  transform-origin: top right;
+  animation: control-preview-arrive var(--duration-menu) var(--ease-out) both;
 }
 @keyframes control-preview-arrive {
   from {
@@ -3420,8 +3445,32 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
     scale: 0.96;
   }
 }
+/* What the agent says it does changes in place: the new words settle in, the old ones are simply replaced. */
+.control-preview-caption {
+  animation: control-preview-caption var(--duration-menu) var(--ease-out) both;
+}
+@keyframes control-preview-caption {
+  from {
+    opacity: 0;
+    translate: 0 2px;
+  }
+}
+/* A transition rather than an entrance, so a shrink pressed mid-way turns the dimming around from where it is. */
 .control-preview-scrim {
-  animation: pane-drop-in 180ms var(--ease-out) both;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-panel-out) var(--ease-swift),
+    visibility 0s linear var(--duration-panel-out);
+}
+.control-preview-scrim[data-open] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity var(--duration-panel) var(--ease-out),
+    visibility 0s;
 }
 .control-preview-rim {
   position: absolute;
@@ -3443,7 +3492,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   background: linear-gradient(
     100deg,
     transparent 40%,
-    color-mix(in oklab, var(--foreground) 38%, transparent) 50%,
+    color-mix(in oklab, var(--foreground) 30%, transparent) 50%,
     transparent 60%
   );
   animation: control-preview-sweep 2.8s linear infinite;
@@ -3462,8 +3511,14 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   .pane-drop,
   .workbench-pane-arrive,
   .control-preview-card,
-  .control-preview-scrim {
+  .control-preview-pill,
+  .control-preview-caption {
     animation: none;
+  }
+  .control-preview-card,
+  .control-preview-scrim,
+  .control-preview-scrim[data-open] {
+    transition: none;
   }
   .control-preview-rim {
     display: none;

@@ -14,17 +14,22 @@ export function RemoteControlPreview({
   label,
   className,
   onRate,
+  onSize,
 }: {
   id: string
   label: string
   className?: string
   onRate?: (rate: ControlPreviewRate | null) => void
+  /** The machine's picture size, from its first frame and whenever it changes: the card takes its shape from it. */
+  onSize?: (size: { width: number; height: number }) => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [painted, setPainted] = useState(false)
   const rate = useRef(onRate)
+  const sized = useRef(onSize)
   useLayoutEffect(() => {
     rate.current = onRate
+    sized.current = onSize
   })
   useEffect(() => {
     const element = canvas.current
@@ -41,7 +46,10 @@ export function RemoteControlPreview({
       if (element.width !== size.width) element.width = size.width
       if (element.height !== size.height) element.height = size.height
       const ratio = `${width} / ${height}`
-      if (element.style.aspectRatio !== ratio) element.style.aspectRatio = ratio
+      if (element.style.aspectRatio !== ratio) {
+        element.style.aspectRatio = ratio
+        sized.current?.({ width, height })
+      }
       context.imageSmoothingQuality = size.width * 2 < width ? "high" : "low"
       context.drawImage(picture, 0, 0, size.width, size.height)
       rates.painted({ id: String(++paints), sequence: received, capturedAt })
