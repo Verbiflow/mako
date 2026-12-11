@@ -33,12 +33,19 @@ export function pullMergeReason(pull: Pick<PullRequest, "state" | "mergeable" | 
   return undefined
 }
 
+const RATE_LIMIT_WORDS = "GitHub is rate limiting this login"
+
 /** The host and window say the same safe reason, without gh's output or request details. */
 export function githubRateLimitWords(retryAt: number): string {
   const deadline = new Date(retryAt)
   return Number.isNaN(deadline.getTime())
-    ? "GitHub is rate limiting this login. Mako is waiting before asking again."
-    : `GitHub is rate limiting this login until ${deadline.toISOString().slice(11, 23)} UTC on ${deadline.toISOString().slice(0, 10)}.`
+    ? `${RATE_LIMIT_WORDS}. Mako is waiting before asking again.`
+    : `${RATE_LIMIT_WORDS} until ${deadline.toISOString().slice(11, 23)} UTC on ${deadline.toISOString().slice(0, 10)}.`
+}
+
+/** Whether a call failed for a rate limit: what reaches the window is its words, not the host's error. */
+export function isGitHubRateLimitWords(message: string): boolean {
+  return message.includes(RATE_LIMIT_WORDS)
 }
 
 /** One safe retry message for repository metadata failures, shared by host and window. */

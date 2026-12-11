@@ -195,6 +195,8 @@ export class LocalAutoUpdates {
   /** No install is asked before this, after one that failed. */
   #installAfter = 0
   #stopped = false
+  /** The last save asked for (`#save`), which the next waits on. */
+  #saving: Promise<void> = Promise.resolve()
 
   constructor(options: LocalAutoUpdatesOptions) {
     this.#options = options
@@ -223,9 +225,11 @@ export class LocalAutoUpdates {
     this.#options.changed()
   }
 
-  stop(): void {
+  /** Stops looking and building; resolves once every save asked for has been written, so a host started after reads them. */
+  async stop(): Promise<void> {
     this.#stopped = true
     this.#clear()
+    await this.#saving
   }
 
   /**
@@ -507,7 +511,17 @@ export class LocalAutoUpdates {
     this.#stopTicking()
   }
 
-  async #save(): Promise<void> {
+  /**
+   * Saves one at a time, each writing the state as it is when its turn comes: two at once would share the one `.part`
+   * file, and the later rename could put an earlier state in place. `stop` waits for the last.
+   */
+  #save(): Promise<void> {
+    const saved = this.#saving.then(() => this.#write())
+    this.#saving = saved
+    return saved
+  }
+
+  async #write(): Promise<void> {
     const file = this.#options.file
     const part = `${file}.${process.pid}.part`
     try {

@@ -120,6 +120,7 @@ import {
   closedFinished,
   edgeStopped,
   FINISHED_CLOSE,
+  listedUnderApex,
 } from "../contracts/agents.js"
 import type { LiveAction } from "../contracts/live-actions.js"
 import {
@@ -233,7 +234,7 @@ import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAdd
 import { agoWords, ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, sentBackMail, type AccountApex, type MailAccount } from "./apex-mail.js"
 import { mailWords } from "../contracts/apex-mail-words.js"
 import { handleCode, threadCode } from "../contracts/thread-handles.js"
-import type { PullOutcome, PullReading, PullWaitUntil } from "../contracts/pull-waits.js"
+import { pullStandingOutcome, pullWakeNote, type PullOutcome, type PullReading, type PullWaitUntil } from "../contracts/pull-waits.js"
 import type { PullTarget as ReadTarget } from "../git/index.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { PollAnswers, turnOf } from "../base/poll-answers.js"
@@ -469,8 +470,11 @@ interface StartNote {
 export interface CloudFins {
   /** The harnesses the cloud's machines run, as the cloud says. */
   harnesses(): Promise<readonly string[]>
-  /** The Fin's folder as a committed, pushed source (`captureFinSource`); throws, saying why, when it isn't one. */
-  capture(folder: string): Promise<CommittedFinSource>
+  /**
+   * The Fin's folder as a committed, pushed source (`captureFinSource`), or with `branch`, the workspace branch it's
+   * asked to start on, that branch's pushed tip in each of the folder's repositories; throws, saying why, when it isn't one.
+   */
+  capture(folder: string, branch?: string): Promise<CommittedFinSource>
   reserve(start: CloudFinStart): Promise<CloudFinAnswer>
   start(place: CloudFinPlace): Promise<CloudFinPlaced>
   cancel(start: CloudFinStart): Promise<CloudFinAnswer>
@@ -2843,7 +2847,11 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (!cwd) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} in the cloud starts from its project's committed, pushed source, and this Thread has no folder to take it from. Pass cwd, or leave place out to start it here.`)
       const folder = cwd
       const made = await this.cloudAway(op, apex, asked, tier, harness, target.thread, folder).catch((error) => ({ refused: errorMessage({ error }) }))
-      if ("refused" in made) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} in the cloud starts from this project's committed, pushed source, and ${folder} isn't one: ${made.refused}. Commit and push it, or leave place out to start it here.`)
+      const branch = asked.workspace?.branch
+      if ("refused" in made)
+        return this.refuse(op, "place-unavailable", branch
+          ? `A ${FIN_WORD} in the cloud on the branch ${branch} starts from that branch's pushed tip in each repository of ${folder}, and it has none: ${made.refused}. Push ${branch} in each, with anything uncommitted or unpushed on it here, or leave place out to start it here.`
+          : `A ${FIN_WORD} in the cloud starts from this project's committed, pushed source, and ${folder} isn't one: ${made.refused}. Commit and push it, pass workspace with a branch pushed in each repository, or leave place out to start it here.`)
       cloudAway = made
     }
     const origin = remote ?? cloudAway?.repository.url
@@ -2898,7 +2906,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (cloudAway) {
       // Sent from its first call to the account: from here a reservation may exist, so a stop must ask the account.
       this.keepAway(op, (away) => ({ ...away, sent: away.sent ?? this.now() }))
-      const made = await this.makeCloud(op, cloudAway, harness, apex.thread)
+      // The account holds the Apex it's placed under to a Thread this device lists: a Fin's lead listed inside its own
+      // lead's Thread has no row of its own there, so the Thread whose row it is stands for it.
+      const made = await this.makeCloud(op, cloudAway, harness, this.listedThreadOf(apex.thread))
       if (!("folder" in made)) return made
       folder = made.folder
       if (start.cancelled) return this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
@@ -3048,7 +3058,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * and the start the account knows it by, its launch digest covering everything it launches.
    */
   private async cloudAway(op: string, apex: Apex, input: AgentsStartInput, tier: AccessTier, harness: string, thread: string, folder: string): Promise<CloudAway> {
-    const source = await this.deps.cloudFins!.capture(folder)
+    const source = await this.deps.cloudFins!.capture(folder, input.workspace?.branch)
     // A project folder's: its machine makes this folder's own path, with each repository at its place in it.
     let base = folder
     while (base.length > 1 && base.endsWith("/")) base = base.slice(0, -1)
@@ -5388,6 +5398,10 @@ export class Agents implements AgentOperations, ConversationChildren {
         if (item.until !== "merge") return { refused: "never", why: `${item.pull} is merged already: its checks and reviews won't change now.` }
         met[turnWaitItemKey(item)] = { at: this.now(), words: "merged" }
       }
+      // Out of the merge queue with nothing to put it back: a wait for its merge would never end by itself, so the
+      // agent hears so now, with the queue's reason, instead of waiting on it.
+      const standing = reading ? pullStandingOutcome(reading, item.until) : undefined
+      if (reading && standing) met[turnWaitItemKey(item)] = { at: this.now(), words: clipped(pullWakeNote(item.pull, reading.url, standing).slice(`Mako: PR ${item.pull} `.length), MET_WORDS_MAX) }
       pulls.set(index, item)
     }
     for (const [index, on] of asked.entries()) {
@@ -9684,6 +9698,22 @@ export class Agents implements AgentOperations, ConversationChildren {
   private spentWords(harness: string, limit: HarnessLimit): string {
     const until = limit.until ?? undefined
     return `${this.deps.harnessLabel(harness)} is at its limit on ${limit.account}${until === undefined ? "" : ` until ${resetWords(until, this.now())}`}`
+  }
+
+  /**
+   * The Thread whose row this device lists for `thread` in the account: itself, or for a Fin listed inside its lead's
+   * Thread here (`listedUnderApex`), the nearest lead up its tree that has a row of its own. One placed here from
+   * another place's Apex has its own row (`ThreadParent.remote`), so it stands for itself.
+   */
+  private listedThreadOf(thread: string): string {
+    const edges = this.store()?.edges()
+    const seen = new Set<string>()
+    let at = thread
+    for (let edge = edges?.of(at); listedUnderApex(edge) && !seen.has(edge.parent); edge = edges?.of(at)) {
+      seen.add(at)
+      at = edge.parent
+    }
+    return at
   }
 
   private rootOf(thread: string): string {

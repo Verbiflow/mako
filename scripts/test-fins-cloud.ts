@@ -161,6 +161,55 @@ try {
     }
   }
 
+  // A Fin starts a cloud Fin as its lead does. The account holds the Apex a placement names to a Thread the placing
+  // device lists, and a Fin listed inside its lead's Thread has no row of its own: the Thread whose row it is goes,
+  // never the Fin's, which the account would refuse. A workspace branch is the Fin's source, captured at that branch.
+  {
+    const cloud = account()
+    const reserve = cloud.fins.reserve
+    cloud.fins.reserve = async (start) => {
+      const answer = await reserve(start)
+      return answer.ok ? { ...answer, limits: { ...answer.limits, apexes: true } } : answer
+    }
+    const captured: [string, string | undefined][] = []
+    cloud.fins.capture = async (folder, branch) => {
+      captured.push([folder, branch])
+      return SOURCE
+    }
+    const named: (string | undefined)[] = []
+    let listed = ""
+    const start = cloud.fins.start
+    cloud.fins.start = async (place) => {
+      named.push(place.apex)
+      if (place.apex !== listed) return { ok: false, reason: "thread", detail: "That Apex isn't one this device runs" }
+      return start(place)
+    }
+    const link: string[] = []
+    const host = await world("fin-starts-cloud", cloud.fins, link)
+    try {
+      const apex = await host.apex("claude", "full")
+      listed = host.store.journalPlacement(apex.conversation)!.thread
+      const fin = started(await host.agents.start(apex.caller, { brief: { objective: "Run the benchmark." }, harness: "codex", name: "bench", clientKey: "bench", cwd: host.root }))
+      assert.ok(fin.conversation, "a Fin here, with its own conversation")
+      const finCaller = host.caller(fin.conversation!)
+      const finThread = host.store.journalPlacement(fin.conversation!)!.thread
+      assert.notEqual(finThread, listed)
+      const answer = started(await host.agents.start(finCaller, { ...START, clientKey: "from-fin", cwd: host.root, workspace: { branch: "fin/bench" } }))
+      assert.equal(answer.state, "working")
+      assert.deepEqual(named, [listed], "the placement names the Thread the device lists, not the Fin that started it")
+      assert.deepEqual(captured, [[host.root, "fin/bench"]], "its source is the workspace branch's")
+      const edge = host.store.edges().all.find((each) => each.placed)
+      assert.equal(edge?.parent, finThread, "and it's the Fin's own Fin, reporting to it")
+      // Its lead, starting one itself, names its own Thread as it always did.
+      started(await host.agents.start(apex.caller, { ...START, clientKey: "from-lead", cwd: host.root }))
+      assert.deepEqual(named, [listed, listed])
+      assert.deepEqual(captured[1], [host.root, undefined], "with no workspace, the folder's own committed source")
+      console.log("a Fin's cloud Fin: placed under the Thread this device lists, from its workspace branch's source")
+    } finally {
+      await host.close()
+    }
+  }
+
   // A lost answer at each account step: the start is asked again under the same op and digest, never twice reserved.
   for (const step of ["reserve", "start"] as const) {
     const cloud = account()

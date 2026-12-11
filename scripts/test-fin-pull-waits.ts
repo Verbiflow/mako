@@ -8,7 +8,7 @@ import { frontDoorNote } from "@mako/host/contracts/agent-tools"
 import { childState, ReportSchema, waitingStateWords, type ChildState, type Report, type ThreadParent, type WaitingOn } from "@mako/host/contracts/agents"
 import { childLine, childWord } from "@mako/host/contracts/children"
 import { ChildStateSchema } from "@mako/host/contracts/native-agents"
-import { NO_CHECKS_MS, pullOutcome, pullWakeNote, pullWakeWords, type PullOutcome, type PullReading } from "@mako/host/contracts/pull-waits"
+import { NO_CHECKS_MS, pullOutcome, pullStandingOutcome, pullWakeNote, pullWakeWords, type PullOutcome, type PullReading } from "@mako/host/contracts/pull-waits"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { PULL_WATCH_EVERY_MS, PULL_WATCH_MAX_MS, PullWatch, type PullWait } from "@mako/host/conversations/pull-watch"
@@ -277,6 +277,68 @@ console.log('words: "Mako: PR acme/app#371 checks settled: 2 failed (lint, e2e).
   const plain = await readPull({ repository: "acme/app", number: 371, cwd: "/work" }, plainGh, new RequiredChecks(plainGh, () => at))
   assert.equal(plain.mergeQueue, undefined, "no queue: nothing read, nothing said")
   console.log("PASS: a merge queue's removal ends a wait for the merge, saying why")
+}
+// #2258 on 2026-12-11, as GitHub answered it: queued at 07:32:27, its merge group's "Lint and typecheck" failed, and the
+// queue took it out at 07:36:16 (`failed_checks`). The reading names the group's failed check and its run; the wake says
+// both; a removal GitHub writes as it merges, or one it went back in after, is no drop; and with GraphQL failing, the
+// issue's REST events still say it was taken out.
+{
+  const run = "https://github.com/Verbiflow/mako/actions/runs/48737204237"
+  const removedAt = "2026-12-11T07:36:16Z"
+  const at = Date.parse(removedAt)
+  const armedAt = Date.parse("2026-12-11T07:33:02Z")
+  const queueRules = JSON.stringify([{ type: "merge_queue" }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: "pr-gate" }] } }])
+  const removal = (reason: string, nodes: object[] = []) => ({ __typename: "RemovedFromMergeQueueEvent", createdAt: removedAt, reason, beforeCommit: { statusCheckRollup: { contexts: { nodes } } } })
+  const added = { __typename: "AddedToMergeQueueEvent" }
+  let last = added
+  let inQueue = true
+  let graphql = true
+  const events = [{ event: "labeled", created_at: "2026-12-11T07:30:00Z" }, { event: "added_to_merge_queue", created_at: "2026-12-11T07:32:27Z" }, { event: "removed_from_merge_queue", created_at: removedAt }]
+  const asked: string[][] = []
+  const gh = async (_cwd: string, args: string[]) => {
+    asked.push(args)
+    if (args[0] === "pr") return JSON.stringify({ state: "OPEN", url: "https://github.com/Verbiflow/mako/pull/2258", headRefOid: "e957d5d24641af04475f053f941ddcde65710823", baseRefName: "main", statusCheckRollup: [{ __typename: "CheckRun", name: "pr-gate", status: "COMPLETED", conclusion: "SUCCESS" }] })
+    if (args[1] === "graphql") {
+      if (!graphql) throw new Error("gh: Something went wrong while executing your query.")
+      return JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: inQueue, autoMergeRequest: null, mergeStateStatus: "CLEAN", mergeable: "MERGEABLE", reviewDecision: null, timelineItems: { nodes: [last] } } } } })
+    }
+    if (args[1] === "repos/verbiflow/mako/rules/branches/main") return queueRules
+    if (args[1] === "repos/verbiflow/mako/issues/2258/events?per_page=100") return JSON.stringify(events)
+    throw new Error("gh: HTTP 404: Branch not protected")
+  }
+  const read = () => readPull({ repository: "verbiflow/mako", number: 2258, cwd: "/work" }, gh, new RequiredChecks(gh, () => at))
+  const queued = await read()
+  assert.deepEqual(queued.mergeQueue, { queued: true }, "in the queue: nothing removed")
+  assert.equal(pullOutcome(queued, "merge", armedAt), undefined, "queued: the wait waits")
+  assert.equal(pullStandingOutcome(queued, "merge"), undefined)
+  inQueue = false
+  last = removal("failed_checks", [
+    { __typename: "CheckRun", name: "Public text", conclusion: "SUCCESS", checkSuite: { workflowRun: { url: "https://github.com/Verbiflow/mako/actions/runs/48737204111" } } },
+    { __typename: "CheckRun", name: "Lint and typecheck", conclusion: "FAILURE", checkSuite: { workflowRun: { url: run } } },
+    { __typename: "CheckRun", name: "pr-gate", conclusion: "FAILURE", checkSuite: { workflowRun: { url: "https://github.com/Verbiflow/mako/actions/runs/48737204300" } } },
+  ])
+  const dropped = await read()
+  assert.deepEqual(dropped.mergeQueue, { queued: false, removed: { at, reason: "failed_checks", failed: ["Lint and typecheck", "pr-gate"], run } })
+  const outcome = pullOutcome(dropped, "merge", armedAt)
+  assert.deepEqual(outcome, { kind: "dequeued", at, reason: "failed_checks", failed: ["Lint and typecheck", "pr-gate"], run }, "the removal three minutes after the wait armed ends it")
+  const note = pullWakeNote("verbiflow/mako#2258", dropped.url, outcome!, dropped.head)
+  assert.equal(note, `Mako: PR verbiflow/mako#2258 left the merge queue without merging: failed checks (Lint and typecheck, pr-gate); run ${run}; observed head e957d5d24641af04475f053f941ddcde65710823. https://github.com/Verbiflow/mako/pull/2258`)
+  assert.deepEqual(pullWakeWords(note)?.url, "https://github.com/Verbiflow/mako/pull/2258", "a saved transcript reads the note back")
+  assert.equal(pullOutcome(dropped, "merge", at + 60 * 60_000), undefined, "the watch hears a removal once, near its wait")
+  assert.deepEqual(pullStandingOutcome(dropped, "merge")?.kind, "dequeued", "but a wait arming an hour on is answered at once: nothing would end it")
+  assert.equal(pullStandingOutcome(dropped, "checks"), undefined, "a wait for checks waits for checks")
+  assert.equal(pullStandingOutcome({ ...dropped, mergeQueue: { ...dropped.mergeQueue!, autoMerge: true } }, "merge"), undefined, "auto-merge puts it back by itself")
+  last = removal("merged")
+  assert.equal(pullOutcome(await read(), "merge", armedAt), undefined, "GitHub's own removal as it merges isn't a drop: the state says merged next")
+  last = added
+  assert.equal(pullOutcome(await read(), "merge", armedAt), undefined, "added again after the removal: not dropped, even before isInMergeQueue says so")
+  graphql = false
+  asked.length = 0
+  const fallback = await read()
+  assert.deepEqual(fallback.mergeQueue, { queued: false, removed: { at } }, "GraphQL failing: the issue's events still say it was taken out")
+  assert.ok(asked.some((args) => args[1] === "repos/verbiflow/mako/issues/2258/events?per_page=100" && args.length === 2), "a plain REST GET, read by its ETag")
+  assert.equal(pullWakeNote("verbiflow/mako#2258", undefined, pullOutcome(fallback, "merge", armedAt)!), "Mako: PR verbiflow/mako#2258 left the merge queue without merging.")
+  console.log("PASS: #2258's queue removal, replayed: the wake names the reason, the failed checks and their run")
 }
 // Auto-merge on (`gh pr merge`, an older Mac) but GitHub blocking it from the queue: #2206 on 2026-12-11, two code scanning
 // alerts of its own. A wait for the merge wakes naming them, never sits; an alert open on main too isn't its, and

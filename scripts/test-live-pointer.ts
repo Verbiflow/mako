@@ -15,20 +15,61 @@ assert.equal(glideMs(0, diagonal), GLIDE_MIN_MS)
 assert.equal(glideMs(diagonal, diagonal), GLIDE_MAX_MS)
 assert.ok(GLIDE_MAX_MS <= 700, "A watched agent waits at most about two thirds of a second a move")
 
-let clock = 10_000
+// A fake clock and its timers, so the order is proven by the clock and not by luck. Time runs in fractions of a
+// millisecond and the clock reads whole ones, as Date.now does: two calls a fraction apart can read different
+// milliseconds. `advance` fires each timer due by `to` in the order it falls due, letting promise chains run between.
+let real = 10_000.95
+const now = () => Math.floor(real)
+const timers: { due: number; fire: () => void }[] = []
+const sleep = (ms: number) => new Promise<void>((resolve) => timers.push({ due: real + ms, fire: resolve }))
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+const advance = async (to: number) => {
+  for (;;) {
+    await settle()
+    timers.sort((a, b) => a.due - b.due)
+    const next = timers[0]
+    if (!next || next.due > to) break
+    timers.shift()
+    real = Math.max(real, next.due)
+    next.fire()
+  }
+  real = Math.max(real, to)
+  await settle()
+}
+
 const heard: LivePointerSample[] = []
-const live = new LivePointer(() => view, (sample) => heard.push(sample), () => clock)
+const order: string[] = []
+const live = new LivePointer(() => view, (sample) => heard.push(sample), now, sleep)
 const first = live.gate({ x: 100, y: 100, type: "mouseMoved", buttons: 0 })
 const glide = glideMs(Math.hypot(540, 260), diagonal)
 assert.ok(first instanceof Promise, "A move waits")
-assert.deepEqual(heard[0], { at: clock + glide, x: 100, y: 100, pressed: false, glideMs: glide, ...view }, "and the view hears where and when first")
+assert.deepEqual(heard[0], { at: now() + glide, x: 100, y: 100, pressed: false, glideMs: glide, ...view }, "and the view hears where and when first")
+void first.then(() => order.push("move"))
+// The clock ticks over between the move and the press, a tenth of a millisecond apart. On a timer of its own the press
+// would wait a millisecond less than the move and leave first.
+real += 0.1
 const press = live.gate({ x: 100, y: 100, type: "mousePressed", buttons: 1 })
-assert.ok(press instanceof Promise && heard[1]!.at === clock + glide && heard[1]!.pressed, "A press right behind it waits for the move, not longer")
-clock += glide
-assert.equal(live.gate({ x: 100, y: 100, type: "mouseReleased", buttons: 0 }), undefined, "A release in place goes at once")
+assert.ok(press instanceof Promise && heard[1]!.at === heard[0]!.at && heard[1]!.pressed, "A press right behind it waits for the move, not longer")
+void press.then(() => order.push("press"))
+await advance(heard[0]!.at + 1)
+assert.deepEqual(order, ["move", "press"], "The press is let through after the move it follows, though the clock ticked between them")
+assert.equal(live.gate({ x: 100, y: 100, type: "mouseReleased", buttons: 0 }), undefined, "A release in place, nothing held, goes at once")
 const dragged = live.gate({ x: 101, y: 140, type: "mouseMoved", buttons: 1 })
 assert.equal(dragged, undefined, "A drag's step goes at once")
 assert.equal(heard.at(-1)!.glideMs, 0)
+// An event with no wait of its own still waits for one held ahead of it: here the move's timer fires late, after the
+// clock passed its time, and the press behind it must not overtake it.
+order.length = 0
+const far = live.gate({ x: 1200, y: 700, type: "mouseMoved", buttons: 0 })
+assert.ok(far instanceof Promise)
+void far.then(() => order.push("far move"))
+real = heard.at(-1)!.at + 40
+const late = live.gate({ x: 1200, y: 700, type: "mousePressed", buttons: 1 })
+assert.ok(late instanceof Promise, "A press with no wait left still waits behind a held move")
+void late.then(() => order.push("press"))
+await advance(real)
+assert.deepEqual(order, ["far move", "press"])
+assert.equal(timers.length, 0, "nothing is left waiting")
 const unknown = new LivePointer(() => undefined, () => assert.fail("nothing is said without the page's size"))
 assert.equal(unknown.gate({ x: 1, y: 1, type: "mouseMoved", buttons: 0 }), undefined, "Without the page's size, nothing waits")
 

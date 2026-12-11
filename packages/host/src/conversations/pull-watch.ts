@@ -2,7 +2,7 @@ import { hostWarn } from "../base/host-log.js"
 import { createHash } from "node:crypto"
 import { errorMessage } from "../base/error-message.js"
 import { PULL_READ_FAILED_MS, pullOutcome, pullWakeNote, type PullOutcome, type PullReading, type PullWaitUntil } from "../contracts/pull-waits.js"
-import { GitHubRateLimitError, type PullTarget as ReadTarget } from "../git/index.js"
+import { GitHubRateLimitError, LIMIT_CHECK_EVERY_MS, type PullTarget as ReadTarget } from "../git/index.js"
 
 /** How often a watched pull request is read: the worktree summaries read a branch's pull requests no more often. */
 export const PULL_WATCH_EVERY_MS = 60_000
@@ -118,9 +118,11 @@ export class PullWatch {
         reading = await this.deps.read(watched.target)
       } catch (cause) {
         if (cause instanceof GitHubRateLimitError) {
-          // An intentional reader pause breaks the continuous request-failure interval.
+          // An intentional reader pause breaks the continuous request-failure interval. A limit GitHub can be asked
+          // about is asked again each minute (the reader answers from its block, checking GitHub's free
+          // \`GET /rate_limit\` at most once a minute), so a limit GitHub lifts early doesn't hold the wait to its deadline.
           watched.failedSince = undefined
-          watched.dueAt = cause.retryAt
+          watched.dueAt = cause.secondary ? cause.retryAt : Math.min(cause.retryAt, this.deps.now() + LIMIT_CHECK_EVERY_MS)
           continue
         }
         reading = null
@@ -171,7 +173,10 @@ export class PullWatch {
         .map((check) => JSON.stringify([check.name, check.state, check.at ?? null])).sort()
       const observation = createHash("sha256").update(JSON.stringify([
         outcome.kind === "unreadable" ? null : reading?.head ?? null, outcome.kind,
-        outcome.kind === "settled" || outcome.kind === "failed" ? checks : outcome.kind === "incomplete" || outcome.kind === "unreadable" ? null : outcome,
+        // A removal is one event, by when and why, keyed as builds before its failed checks were read keyed it: what
+        // the merge group says of its checks can fill in after it, and isn't a second removal.
+        outcome.kind === "settled" || outcome.kind === "failed" ? checks : outcome.kind === "incomplete" || outcome.kind === "unreadable" ? null
+          : outcome.kind === "dequeued" ? { kind: outcome.kind, at: outcome.at, ...(outcome.reason && { reason: outcome.reason }) } : outcome,
       ])).digest("hex")
       await this.deps.fire({ ...wait, observation }, outcome, note, reading?.head)
     } catch (error) {

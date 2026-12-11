@@ -251,7 +251,21 @@ count, as the code scanning rule doesn't count them). A wait on it until merge
 (`dequeued`), or when auto-merge is on (`gh pr merge`, a Mac built before the
 queue) but GitHub blocks it once its checks finish (`blocked`, with the same
 reasons), all read over GraphQL only for a base with a queue
-(`RequiredChecks.queue`, `readPull`'s `mergeQueue`). The lease is the account's once this
+(`RequiredChecks.queue`, `readPull`'s `mergeQueue`). The removal's note says
+GitHub's reason and, when the merge group's checks failed, which failed and the
+run to read, from the same query (the removal's `beforeCommit` is the group's
+head): "left the merge queue without merging: failed checks (Lint and
+typecheck); run <url>". A removal GitHub writes as it merges (`merged`) is no
+drop, and the queue's last word is what counts, so one it went back in after
+isn't either. When that GraphQL reading fails, the issue's REST events
+(`added_to_merge_queue`, `removed_from_merge_queue`, a conditional read) still
+say whether it was taken out, without the reason (`readQueueEvents`). The watch
+hears a removal from within `DEQUEUED_GRACE_MS` of the wait; a `wait` armed
+later on a pull request the queue dropped, with auto-merge off, is answered at
+once instead of armed (`pullStandingOutcome`), since nothing would end it until
+someone queued it again. On 2026-12-11, #2258's wait for its merge sat an hour
+after the queue dropped it for failed checks: the host ran a build from before
+the queue's outcomes, and `test-turn-waits-engine.ts` replays that sequence. The lease is the account's once this
 host's link agreed version 37 (`AccountLandLeases`, `@mako/protocol/land-lease`,
 `LAND_LEASE_PATH` on a device's sign-in, `machineLandLeasePath` on a machine's
 credential): one per repository and base across every device and machine, the
@@ -285,7 +299,10 @@ time, against a gateway the driver names in `MAKO_PROOF_CLOUDS` whose
 `/health` says `staging`, and ending through one path that signs out, stops
 the host's process group and removes its folders): opened, a start keeps
 its row (with its launch digest, `cloudFinInputSha256`, and its folder's
-committed source) before the account reserves it and makes it into its own
+committed source, or with `workspace.branch` that branch's pushed tip in each
+repository, as `docs/cloud-experience.md` says) before the account reserves it,
+under the Thread this device lists for its lead (`listedThreadOf`, so a Fin
+starts one as its lead does), and makes it into its own
 cloud Thread (`cloudFinThread(op)`), then is placed there through
 `mako:agents-place`, each step repeated under its op after a lost answer, and a
 stop asks the account first (`scripts/test-fins-cloud.ts`, in
