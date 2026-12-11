@@ -12,14 +12,17 @@
  * call returned. Every run checks its effect (a counter, a value, a URL, a scroll position), so a run that "worked"
  * fast but did nothing counts as a failure, and the same flow twenty times is the determinism check.
  *
- * Run: npm run -s build:control-runtime && tsx scripts/bench-control-actions.ts [--runs 20] [--only <regex>] [--visible] [--out results.json]
+ * Run: npm run -s build:control-runtime && tsx scripts/bench-control-actions.ts [--runs 20] [--only <regex>] [--visible] [--pause <ms>] [--three <three.js build dir>] [--out results.json]
+ * --three also measures a three.js scene's own frame rate (400 lit torus knots, a WebGL load like a real 3D page) in
+ * the agent's tab: idle, while the agent acts on it, and after the agent pauses. Give it the `build` folder of the
+ * `three` npm package; nothing is downloaded.
  * --visible opens the tab in the foreground. By default it opens in the background, as agents' tabs do, where Chrome hides
  * it and throttles its timers.
  * Chromium: CHROMIUM_EXECUTABLE, else Chrome for Testing or the system Chrome binary, always with a scratch profile.
  */
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { cpus, loadavg, platform, arch } from "node:os"
@@ -36,10 +39,11 @@ import { invokeControlSession, readControlSession, serveControlSession } from "@
 import { BrowserConnection } from "../packages/control-runtime/dist/browser-connection.js"
 
 const { values: flags } = parseArgs({
-  options: { out: { type: "string" }, runs: { type: "string" }, only: { type: "string" }, visible: { type: "boolean" } },
+  options: { out: { type: "string" }, runs: { type: "string" }, only: { type: "string" }, visible: { type: "boolean" }, pause: { type: "string" }, three: { type: "string" } },
 })
 const RUNS = Number(flags.runs ?? 20)
 const WARMUP = 3
+const PAUSE_MS = Number(flags.pause ?? 0)
 const candidates = [
   process.env.CHROMIUM_EXECUTABLE,
   // The system Chrome binary, never its profile: Chrome for Testing hangs on every http navigation on some Macs.
@@ -140,6 +144,23 @@ window.count = 0;
 </main>`
 const nextPage = `<!doctype html><title>Bench next</title><link rel="stylesheet" href="/style.css">
 <main><h1>Next</h1><img src="/pixel.png" width="10" height="10" alt="pixel"><p>Loaded.</p></main>`
+const scenePage = `<!doctype html><title>Bench scene</title><style>html,body{margin:0;overflow:hidden;background:#000}</style>
+<button id="poke" style="position:fixed;left:8px;top:8px;z-index:1">Poke</button>
+<script type="module">
+import * as THREE from "/three/three.module.js";
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight); document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100); camera.position.z = 30;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 2));
+const geometry = new THREE.TorusKnotGeometry(1, 0.3, 128, 32);
+const meshes = [];
+for (let i = 0; i < 400; i++) { const m = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(i / 400, 0.6, 0.5), roughness: 0.4, metalness: 0.3 })); m.position.set((i % 20 - 10) * 2.5, (Math.floor(i / 20) - 10) * 2.5, 0); scene.add(m); meshes.push(m) }
+window.sceneFrames = 0;
+function tick(t) { for (const m of meshes) { m.rotation.x = t / 700; m.rotation.y = t / 900 } renderer.render(scene, camera); window.sceneFrames++; requestAnimationFrame(tick) }
+requestAnimationFrame(tick);
+const gl = renderer.getContext(); const info = gl.getExtension("WEBGL_debug_renderer_info");
+window.glRenderer = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+</script>`
 const pixel = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
   "base64"
@@ -156,6 +177,15 @@ const server = createServer((request, response) => {
   else if (path === "/next") send("text/html", nextPage)
   else if (path === "/style.css") send("text/css", "h1{color:#345}", 20)
   else if (path === "/pixel.png") send("image/png", pixel, 20)
+  else if (path === "/scene") send("text/html", scenePage)
+  else if (path.startsWith("/three/") && flags.three && /^[\w.-]+\.js$/.test(path.slice(7)))
+    void readFile(join(flags.three, path.slice(7))).then(
+      (body) => send("text/javascript", body),
+      () => {
+        response.writeHead(404)
+        response.end()
+      }
+    )
   else {
     response.writeHead(404)
     response.end()
@@ -364,6 +394,8 @@ for (const flow of flows) {
   const methods: Record<string, number> = {}
   for (let run = -WARMUP; run < RUNS; run++) {
     await js(`${reset}; ${flow.setup ?? ""}; return "ready"`)
+    // --pause: the agent stopped to think after setting up, so its action finds the page as a pause leaves it.
+    if (PAUSE_MS > 0) await new Promise((resolve) => originalSetTimeout(resolve, PAUSE_MS))
     cdpLog.length = 0
     firedTimers.length = 0
     const hostStart = performance.timeOrigin + performance.now()
@@ -437,6 +469,35 @@ for (const flow of flows) {
   )
 }
 
+let sceneResult: { renderer: string; idleFps: number; actingFps: number; pausedFps: number } | undefined
+if (flags.three) {
+  // Each phase counts the frames the page drew over two seconds, read on the page's own counter.
+  const frames = async () => Number(lastLine(await js(`const n = await state.tab.evaluate("window.sceneFrames"); return n`)))
+  await js(`await state.tab.navigate(${JSON.stringify(`${origin}/scene`)}); await state.tab.waitFor({selector:"canvas"}); return "ok"`)
+  await new Promise((resolve) => originalSetTimeout(resolve, 2_500))
+  const renderer = lastLine(await js(`const r = await state.tab.evaluate("window.glRenderer"); return r`))
+  const phase = async (during: () => Promise<void>) => {
+    const before = await frames()
+    const started = performance.now()
+    await during()
+    return round(((await frames()) - before) / ((performance.now() - started) / 1000))
+  }
+  const idle = () => new Promise<void>((resolve) => originalSetTimeout(resolve, 2_000))
+  const idleFps = await phase(idle)
+  // An agent working on the page: a click every 200 ms for two seconds.
+  const actingFps = await phase(async () => {
+    const until = performance.now() + 2_000
+    while (performance.now() < until) {
+      await js(`await state.tab.click({x:20,y:20,view:(await state.tab.screenshot({maxSide:256})).view}); return "ok"`)
+      await new Promise((resolve) => originalSetTimeout(resolve, 200))
+    }
+  })
+  await idle()
+  const pausedFps = await phase(idle)
+  sceneResult = { renderer, idleFps, actingFps, pausedFps }
+  console.log(`three.js scene (${renderer}): ${idleFps} fps idle, ${actingFps} fps while the agent acts, ${pausedFps} fps two seconds after it pauses`)
+}
+
 const environment = {
   platform: platform(),
   arch: arch(),
@@ -448,11 +509,12 @@ const environment = {
     .safeParse(await fetch(`http://${new URL(endpoint).host}/json/version`).then((r) => r.json()).catch(() => null)).data?.Browser,
   runs: RUNS,
   visible: flags.visible === true,
+  pauseMs: PAUSE_MS,
   chromiumFlags: process.env.CHROMIUM_FLAGS ?? "",
   pageTimer,
 }
 console.log(`\n${environment.platform}/${environment.arch}, ${environment.cpus} CPUs, load ${environment.loadavg.join(" ")}; p50/p95 ms over ${RUNS} runs each`)
-if (flags.out) await writeFile(flags.out, JSON.stringify({ environment, results }, null, 2))
+if (flags.out) await writeFile(flags.out, JSON.stringify({ environment, results, scene: sceneResult }, null, 2))
 
 await client.close().catch(() => {})
 await mcp.close().catch(() => {})
