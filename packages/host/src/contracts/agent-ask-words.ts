@@ -98,11 +98,7 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
           ? "It removes this automation from the project's .mako/automations.json. Automations shows what it was."
           : want.change === "enable"
             ? "It lets this automation start Threads on its own, as its triggers say. Automations shows what it runs."
-            : want.change === "create"
-              ? "startOff" in want && want.startOff
-                ? "It writes this automation to the project's .mako/automations.json, off until you turn it on. Automations shows all it says."
-                : "It writes this automation to the project's .mako/automations.json and turns it on, to run as its triggers say. Automations shows all it says."
-              : "It writes this change to the project's .mako/automations.json. Automations shows what changes.",
+            : "It writes this automation to the project's .mako/automations.json; it stays off until you turn it on. Automations shows what changes.",
         allow: want.change === "delete" ? "Delete" : want.change === "enable" ? "Turn on" : "Approve",
         keep: "Decline",
       }

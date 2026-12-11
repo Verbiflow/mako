@@ -2181,7 +2181,6 @@ const inputs = {
           ])
           .optional(),
         why: z.string().optional(),
-        startOff: z.boolean().optional(),
         proposal: z.string().optional(),
         limit: z.number().optional(),
         clientKey: z.string(),

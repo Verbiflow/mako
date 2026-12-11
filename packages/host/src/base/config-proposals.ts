@@ -167,23 +167,6 @@ export class ConfigProposals<P extends ProposalCore> {
     }
   }
 
-  /**
-   * A pending one that what it asks for already happened by another way (an automation turned on as its card showed):
-   * settled with nothing more applied, its ask cleared, and its agent told why, in `note`. Recorded as approved, since
-   * what it asked for is what holds now. Not on a cloud machine's host, whose copy the person's Mac decides for.
-   */
-  async done(id: string, note: string): Promise<P | undefined> {
-    const proposal = this.#store.proposal(id)
-    if (!proposal || proposal.status !== "pending" || this.#deps.relays) return proposal
-    if (proposal.ask) this.#deps.asks.settle(proposal.by.conversation, proposal.ask)
-    const settled: P = { ...proposal, status: "approved", decidedAt: this.#deps.now(), note: note.slice(0, 1000) }
-    this.#store.putProposal(settled)
-    hostLog("proposals", "a proposal settled itself: what it asks for holds already", { kind: this.#kind.name, proposal: id })
-    await this.#kind.changed?.(settled)
-    await this.tell(settled)
-    return this.#store.proposal(id) ?? settled
-  }
-
   /** On a cloud machine's host: its agents' proposals the person's Mac hasn't settled, pending or decided here. */
   forwarded(): P[] {
     return this.#store.proposals().filter((proposal) => proposal.status === "pending" || proposal.relay === "awaiting")

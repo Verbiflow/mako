@@ -314,7 +314,6 @@ export const AUTOMATION_DEFINITION_GUIDE = [
   "gate?: {command: exit 0 runs, 1 skips; timeoutS = 60}",
   "limits?: {overlap = skip (skip|queue), maxRunsPerDay?, timeoutMin = 60, tokenBudget?}",
   "result = report (report|pull-request|act)",
-  "A create turns on when the person approves it: don't propose an enable after it. startOff: true leaves it off once approved (a template, or one they turn on later).",
 ].join("\n")
 /** What a writer may leave out: every default filled on reading. */
 export type AutomationDefinitionInput = z.input<typeof AutomationDefinitionSchema>
@@ -639,11 +638,6 @@ export const AutomationProposalSchema = z.lazy(() => z.object({
   before: z.json().optional(),
   /** The definition it would write (absent for delete); for enable, the file's, which turning it on approves. */
   after: z.json().optional(),
-  /**
-   * A create its agent asked to leave off (a template, or one the person turns on later): approving writes it and
-   * approves it, off. Absent, approving a create turns it on, as its card says.
-   */
-  startOff: z.literal(true).optional(),
 }))
 export type AutomationProposal = z.infer<typeof AutomationProposalSchema>
 

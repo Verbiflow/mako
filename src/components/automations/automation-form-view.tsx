@@ -5,7 +5,7 @@ import type { JsonValue } from "@mako/host/contracts/json"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { Collapse } from "@/components/ui/collapse"
-import { automationForm, createApprovalWords, foldRuns, FORM_SECTIONS, marked, sectionSummary, type FormField, type FormMark, type FormTrigger, type PromptBlock } from "@/lib/automation-form"
+import { automationForm, foldRuns, FORM_SECTIONS, marked, sectionSummary, type FormField, type FormMark, type FormTrigger, type PromptBlock } from "@/lib/automation-form"
 import { cn } from "@/lib/utils"
 
 /**
@@ -245,15 +245,14 @@ function Details({ gate, open: initial }: { gate: NonNullable<ReturnType<typeof 
 
 /**
  * What a proposal, or a definition changed since it was approved, asks the person to approve, as the form: a create
- * whole, led by whether approving it turns it on (and when it then runs) or leaves it off, a change with what changed
- * marked in place, a delete as what goes. Turning on one never approved approves all it says, and says so.
+ * whole, a change with what changed marked in place, a delete as what goes. Turning on one never approved approves all
+ * it says, and says so.
  */
 export function DefinitionChange({
   change,
   before,
   after,
   settled = false,
-  startOff = false,
   nameOf,
   className,
 }: {
@@ -262,8 +261,6 @@ export function DefinitionChange({
   after?: JsonValue
   /** Decided already: its settings fold under the prompt and triggers, a press away. */
   settled?: boolean
-  /** A create its agent asked to leave off once approved: its lead says it stays off, not that it turns on. */
-  startOff?: boolean
   nameOf?: (handle: string) => string | undefined
   className?: string
 }) {
@@ -280,14 +277,12 @@ export function DefinitionChange({
           : "Turning it on approves what changed since you approved it:"
         : change === "update" && before === undefined
           ? "Never approved: approving approves all it says."
-          : change === "create" && !settled
-            ? createApprovalWords(after, startOff)
-            : undefined
+          : undefined
   const shown = change === "delete" ? before : after
   const compare = change === "update" || change === "enable" ? before : undefined
   return (
     <div className={cn("flex flex-col gap-3", className)}>
-      {lead ? <p data-form-lead data-form-starts={change === "create" ? (startOff ? "off" : "on") : undefined} className="px-2 text-label text-muted-foreground">{lead}</p> : null}
+      {lead ? <p data-form-lead className="px-2 text-label text-muted-foreground">{lead}</p> : null}
       <AutomationFormView
         after={shown}
         {...(compare !== undefined && { before: compare })}
