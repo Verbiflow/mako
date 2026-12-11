@@ -7,7 +7,7 @@
 // differently aligned strips of rows, see MV_RESIZE_ROW_STRIP) and checked against sharp given the decoded pixels.
 //
 // A helper says whether it reduces exactly (MV_COMPOSITE_REDUCE in composite.h, `reduce` in `mako-video features`),
-// and is given reduced pictures only if it does. Built where it doesn't (x86-64 today), each reduce case must go to the
+// and is given reduced pictures only if it does. Built where it doesn't (an architecture other than arm64 and x86-64), each reduce case must go to the
 // host's renderer instead (`helperDraws`): that is what this checks there, printing how far scale.c is from sharp for
 // the work that would turn it on, without failing on it.
 //

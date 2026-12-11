@@ -20,8 +20,8 @@ before encoding. One timeline of glides, a click, typed keys and the zoom after 
 | Ratio 2, device pixels | 2560×1600 → 1280×800 | 3, 0.0120, 67.2 dB | 2, 0.0025, 74.1 dB | 0 |
 | Ratio 2, device pixels, zoom | 2560×1600 → 1280×800 | 4, 0.0111, 67.4 dB | 2, 0.0036, 72.6 dB | 0 |
 
-Mac: 120 frames per scenario. Linux: 150, in a 2-CPU arm64 container, not a cloud machine. On x86-64 a helper doesn't
-declare `reduce`, so the ratio 2 scenarios (pictures made smaller) are rendered by the host there, as before. Pointer, ripple, key hint
+Mac: 120 frames per scenario. Linux: 150, in a 2-CPU arm64 container, not a cloud machine. Until a later change made x86-64
+reductions exact, a helper there didn't declare `reduce`, and the ratio 2 scenarios were rendered by the host. Pointer, ripple, key hint
 and zoom frames, split out by case, fall in the same ranges (Mac max 3–4, Linux max 1–2).
 
 Why they differ at all:

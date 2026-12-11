@@ -58,11 +58,20 @@ static size_t align16(size_t n) { return (n + 15) & ~(size_t)15; }
 
 /* A product rounded to double on its own. A compiler may fuse a * b + c into one fma, which rounds once and can move
    a position across a 1/128 boundary. Where libvips rounds the product first these few per-row and per-column steps
-   call this, and where its build fuses them they call fma(), whatever -ffp-contract this file is built with. */
+   call this, and where its build fuses them they call FUSED, whatever -ffp-contract this file is built with. */
 static double product(double a, double b) {
   volatile double p = a * b;
   return p;
 }
+
+/* a * b + c as sharp's libvips build computes the few positions that call this: its arm64 build fuses them into one
+   fma, which rounds once; its x86-64 build, made for the baseline instruction set with no fma, rounds the product
+   first. Fused on x86-64 these moved some reduced pixels by up to 5 levels against sharp there. */
+#if defined(__aarch64__) || defined(__arm64__)
+#define FUSED(a, b, c) fma((a), (b), (c))
+#else
+#define FUSED(a, b, c) (product((a), (b)) + (c))
+#endif
 
 static int clamp_index(int i, int n) { return i < 0 ? 0 : i >= n ? n - 1 : i; }
 static uint8_t clamp_byte(int32_t v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
@@ -102,7 +111,7 @@ static int plan_axis(int in, double shrink, axis_plan *plan) {
     if (reduce == 1.0) return 0;
     plan->kind = AXIS_REDUCE;
     plan->shrink = reduce;
-    plan->offset = (1 + fma((double)out, reduce, -(double)in)) / 2.0 - 1;
+    plan->offset = (1 + FUSED((double)out, reduce, -(double)in)) / 2.0 - 1;
     plan->points = 2 * (int)rint(3 * reduce) + 1;
     if (plan->points > MAX_POINTS) return -1;
   } else if (scale > 1.0) {
@@ -169,9 +178,9 @@ static void reduce_tables(const axis_plan *plan, int16_t tables[POSITIONS + 1][M
 }
 
 /* The source position of output index `first`, where a strip starts: (first + 0.5) * shrink - 0.5 - offset, with the
-   multiply-subtract fused as libvips's build does. Later indices in the strip add the shrink. */
+   multiply-subtract rounded as libvips's build rounds it (FUSED). Later indices in the strip add the shrink. */
 static double reduce_start(const axis_plan *plan, int first) {
-  return fma(first + 0.5, plan->shrink, -0.5) - plan->offset;
+  return FUSED(first + 0.5, plan->shrink, -0.5) - plan->offset;
 }
 
 /* Vertical lanczos over len bytes: sum c[i] * row_i, rounded, clamped. Two taps per pass over an accumulator row keeps
