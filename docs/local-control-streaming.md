@@ -1167,10 +1167,19 @@ accident, not a look, so the host path now keeps raw pixels too (zoomed frames a
 scratch Chromium at a device pixel ratio of 1 (1920×1080) and 2 (1280×800, whose JPEGs Chrome sends at 1728×1080 or
 2560×1600), and drives one timeline of glides, a click, typed keys and zoom through `pointerAt`, `captionAt` and
 `zoomAt`. On a Mac, 120 frames per scenario, every case (pointer, ripple, key hint, zoom, each at both ratios) has a
-largest channel difference of 3 or 4, a mean of 0.005–0.015 and a PSNR of 66–71 dB. The page alone, without sprites,
-differs by the same amount, so it's the JPEG decoders' inverse DCT, which rounds a level or two apart between
-VideoToolbox and libjpeg. The blend adds at most a level where libvips truncates in floating point and the helper
-rounds.
+largest channel difference of 3 to 5, a mean of 0.005–0.015 and a PSNR of 66–71 dB. The page alone, without sprites,
+differs by nearly as much, so it's the JPEG decoders' inverse DCT, which rounds a level or two apart between
+VideoToolbox and libjpeg. In a Linux container (150 frames per scenario), where libjpeg-turbo's accurate DCT is
+sharp's own decoder, the page alone is identical in all 27 cases, and a composed picture differs by at most 2 (mean
+0.001–0.005, 71–78 dB), only under a sprite: the host rounds each premultiplied sprite channel and the helper rounds
+the blend, where libvips blends the unpremultiplied sprite in floating point and rounds once.
+
+**Few pictures in flight.** A write used to count as done once the pipe took it. On Linux the helper's input is a
+socket whose kernel buffer holds some 200 KB: one rendered 640×480 picture, or dozens of small composed ones queued
+ahead of a helper that's behind, which then reach the video late and all at once (a recording whose encoder was
+throttled froze for 0.7 s). `RecordingEncoderProcess` now sends a picture only while at most four given before it
+are unanswered by a unit. Units come in order, so one skipped by the encoder is dropped from the count when a later
+one comes.
 
 **Negotiated.** The host asks `mako-video features` as a recording starts and composes only with one that answers
 `"composite":1`. The Windows helper, an older helper and one whose answer can't be read get rendered pictures as
@@ -1195,3 +1204,15 @@ per 25 s 1080p60 recording before, 14–16 ms of layout after) and the headroom 
 before and 0.77 after. All six runs fail the audit's own marker check the same way (174–179 unreadable frames, the
 longest about 2.9 s), on main as on this branch: the audit's recording runs with zoom on, the default since
 #2256, and a zoomed frame moves the markers the check reads.
+
+In a 2-CPU, 4 GB arm64 Linux container (Debian, Chromium, Xvfb; not a cloud machine), one run each:
+
+| Case | Distinct fps before | after | Host cores before | after | Helper cores before | after | Helper peak RSS MB before | after | Finalize ms before | after |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1920×1080 at 60 | 57.1 | 58.4 | 0.57 | 0.19 | 0.44 | 0.60 | 61 | 65 | 812 | 606 |
+| 1280×800 at 60 | 59.7 | 59.9 | 0.43 | 0.15 | 0.32 | 0.41 | 30 | 32 | 604 | 609 |
+| 1920×1080 at 30 | 29.8 | 29.8 | 0.34 | 0.15 | 0.22 | 0.30 | 62 | 65 | 607 | 408 |
+| 1280×800 at 30 | 28.2 | 30.0 | 0.28 | 0.13 | 0.15 | 0.20 | 30 | 32 | 404 | 403 |
+
+The host and helper together went from 1.01 to 0.79 cores at 1080p60 there, and the host's peak memory fell by 50–95
+MB. `scripts/test-recording-composite.ts` passed 20 runs of 20 on the Mac and in the container.

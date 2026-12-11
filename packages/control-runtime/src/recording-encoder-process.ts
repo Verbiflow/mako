@@ -9,6 +9,11 @@ import { RECORDING_BACKGROUND, type RecordingLayout, type Sprite } from "./recor
 const RECORDING_QUALITY = 85
 
 /** Sprite pixels a composing helper keeps at most; past it the least recently drawn are released. */
+/**
+ * Pictures given to the helper and not yet answered with a unit, at most, this one included. The Mac helper works on
+ * up to three at once (reading, drawing, encoding) and a real-time session may hold one until the next comes.
+ */
+const UNANSWERED = 4
 const SPRITE_BUDGET = 48 * 1024 * 1024
 
 /** A sprite's straight-alpha RGBA as premultiplied RGBA, rounded to the nearest level, as the helper blends it. */
@@ -97,6 +102,10 @@ export class RecordingEncoderProcess {
   private sequence = 0
   /** The time each picture was given, by its sequence, until its unit comes. */
   private readonly times = new Map<number, number>()
+  /** The newest picture the helper answered with a unit; units come in order. */
+  private answered = 0
+  /** A picture waiting for the helper to answer enough of those before it. */
+  private wake?: () => void
   /** Writes into the file, in order. */
   private writing: Promise<void> = Promise.resolve()
   private finishing?: Promise<{ path: string; durationMs: number; retainedFrames?: number; error?: string }>
@@ -119,12 +128,24 @@ export class RecordingEncoderProcess {
     this.helper = new VideoHelper(recordingEncoder(), { kind: "frames" }, { fps, keyint: fps, quality: RECORDING_QUALITY }, {
       unit: (packet) => {
         const at = this.times.get(packet.sequence)
-        this.times.delete(packet.sequence)
         if (at === undefined) return fail("The video helper returned a picture it was never given")
+        // Units come in order, so one before this that never came (an encoder may drop a picture) never will.
+        for (const sequence of this.times.keys()) if (sequence <= packet.sequence) this.times.delete(sequence)
+        this.answered = Math.max(this.answered, packet.sequence)
+        this.release()
         this.writing = this.writing.then(() => this.writer.add(packet, at)).catch((error: Error) => fail(`Writing the recording failed: ${error.message}`))
       },
-      ended: (reason) => fail(`Video encoder ended unexpectedly: ${reason}`),
+      ended: (reason) => {
+        fail(`Video encoder ended unexpectedly: ${reason}`)
+        this.release()
+      },
     })
+  }
+
+  private release() {
+    const wake = this.wake
+    this.wake = undefined
+    wake?.()
   }
 
   /** An RGB picture presented `atMs` into the video. */
@@ -168,17 +189,32 @@ export class RecordingEncoderProcess {
         this.abort("Video encoder stopped consuming frames")
         reject(new Error(this.failure))
       }, 5000)
-      send(sequence, (error) => {
-        clearTimeout(timeout)
-        if (error || this.failure) reject(new Error(this.failure ?? `Video encoder input failed: ${error?.message}`))
-        else resolve()
-      })
+      const go = () => {
+        if (this.failure) {
+          clearTimeout(timeout)
+          return reject(new Error(this.failure))
+        }
+        // The pipe's taking a picture isn't the helper's: on Linux it's a socket whose kernel buffer holds some 200 KB,
+        // which is dozens of small composed pictures ahead of a helper that can't keep up, shown late and then all at
+        // once. A picture goes when the helper has answered all but a few of those before it.
+        if (sequence - this.answered > UNANSWERED) {
+          this.wake = go
+          return
+        }
+        send(sequence, (error) => {
+          clearTimeout(timeout)
+          if (error || this.failure) reject(new Error(this.failure ?? `Video encoder input failed: ${error?.message}`))
+          else resolve()
+        })
+      }
+      go()
     })
   }
 
   abort(reason: string) {
     this.failure ??= reason
     this.helper.close()
+    this.release()
   }
 
   finish() {

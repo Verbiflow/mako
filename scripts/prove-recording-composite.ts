@@ -84,6 +84,8 @@ const ScreencastFrame = z.lazy(() => z.object({
   sessionId: z.number(),
   metadata: z.object({ deviceWidth: z.number(), deviceHeight: z.number(), pageScaleFactor: z.number(), offsetTop: z.number() }),
 }))
+const CreatedTarget = z.lazy(() => z.object({ targetId: z.string() }))
+const AttachedSession = z.lazy(() => z.object({ sessionId: z.string() }))
 type CdpParams = { [key: string]: string | number | boolean | CdpParams }
 type CdpMessage = z.infer<typeof CdpMessage>
 
@@ -149,8 +151,8 @@ async function capture(viewport: { width: number; height: number; scale: number 
     }
     const page = join(scratch, "page.html")
     writeFileSync(page, PAGE)
-    const { targetId } = z.object({ targetId: z.string() }).parse(await send("Target.createTarget", { url: `file://${page}` }))
-    sessionId = z.object({ sessionId: z.string() }).parse(await send("Target.attachToTarget", { targetId, flatten: true })).sessionId
+    const { targetId } = CreatedTarget.parse(await send("Target.createTarget", { url: `file://${page}` }))
+    sessionId = AttachedSession.parse(await send("Target.attachToTarget", { targetId, flatten: true })).sessionId
     await send("Emulation.setDeviceMetricsOverride", { width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.scale, mobile: false }, sessionId)
     await send("Page.enable", {}, sessionId)
     // As the product asks for a recording's frames (browser-capture.ts): JPEG at 90, at most the largest consumer.
