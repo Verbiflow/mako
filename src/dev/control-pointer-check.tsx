@@ -55,7 +55,8 @@ window.makoLive = {
       capturedAt,
       sequence,
     }
-    for (const done of [...waiting]) done()
+    // Each one removes itself; a Set iterates safely past deletions.
+    for (const done of waiting) done()
   },
   pointer: (pointer) => receiveControlPointer({ conversationId: ID, ...pointer }),
   zoom: (on) => zoomControlPreview(on ? ID : null),
