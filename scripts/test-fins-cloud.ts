@@ -14,7 +14,7 @@ import { cloudAvailable, cloudMakoLacks } from "@mako/host/contracts/cloud-place
 import type { AgentsStartResult } from "@mako/host/contracts/agent-tools"
 import type { PlaceLink } from "@mako/host/conversations/agent-places"
 import type { CloudFins } from "@mako/host/conversations/agents"
-import { sealFinSource } from "@mako/host/conversations/fin-source"
+import { type FinSourceStart, sealFinSource } from "@mako/host/conversations/fin-source"
 import { processHostConfig } from "@mako/host/host-config"
 import { AgentsWorld } from "./lib/agents-world"
 
@@ -171,9 +171,9 @@ try {
       const answer = await reserve(start)
       return answer.ok ? { ...answer, limits: { ...answer.limits, apexes: true } } : answer
     }
-    const captured: [string, string | undefined][] = []
-    cloud.fins.capture = async (folder, branch) => {
-      captured.push([folder, branch])
+    const captured: [string, FinSourceStart | undefined][] = []
+    cloud.fins.capture = async (folder, from) => {
+      captured.push([folder, from])
       return SOURCE
     }
     const named: (string | undefined)[] = []
@@ -197,13 +197,22 @@ try {
       const answer = started(await host.agents.start(finCaller, { ...START, clientKey: "from-fin", cwd: host.root, workspace: { branch: "fin/bench" } }))
       assert.equal(answer.state, "working")
       assert.deepEqual(named, [listed], "the placement names the Thread the device lists, not the Fin that started it")
-      assert.deepEqual(captured, [[host.root, "fin/bench"]], "its source is the workspace branch's")
+      assert.deepEqual(captured, [[host.root, { branch: "fin/bench" }]], "its source is the workspace branch's")
       const edge = host.store.edges().all.find((each) => each.placed)
       assert.equal(edge?.parent, finThread, "and it's the Fin's own Fin, reporting to it")
       // Its lead, starting one itself, names its own Thread as it always did.
       started(await host.agents.start(apex.caller, { ...START, clientKey: "from-lead", cwd: host.root }))
       assert.deepEqual(named, [listed, listed])
       assert.deepEqual(captured[1], [host.root, undefined], "with no workspace, the folder's own committed source")
+      // A base and no branch starts from the base's pushed tip, as a local start makes its worktree from base; never ignored.
+      started(await host.agents.start(apex.caller, { ...START, clientKey: "from-base", cwd: host.root, workspace: { base: "origin/release" } }))
+      assert.deepEqual(captured[2], [host.root, { base: "origin/release" }], "a base alone is the source's start")
+      started(await host.agents.start(apex.caller, { ...START, clientKey: "both", cwd: host.root, workspace: { branch: "fin/next", base: "main" } }))
+      assert.deepEqual(captured[3], [host.root, { branch: "fin/next" }], "with both, the branch it works on")
+      cloud.fins.capture = async () => { throw new Error("The Fin's committed source could not be verified (unpublished in web).") }
+      const tag = refused(await host.agents.start(apex.caller, { ...START, clientKey: "from-tag", cwd: host.root, workspace: { base: "v1.0" } }))
+      assert.equal(tag.refused, "place-unavailable")
+      assert.match(tag.why, /from the base v1\.0 starts from the pushed tip of the branch v1\.0 .*unpublished in web.*a tag or a commit can't be its base/, "a base that isn't a pushed branch is refused, saying why")
       console.log("a Fin's cloud Fin: placed under the Thread this device lists, from its workspace branch's source")
     } finally {
       await host.close()

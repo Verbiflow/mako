@@ -384,7 +384,7 @@ type CloudFinAccount = Pick<CloudAccount, "cloudHarnesses" | "reserveCloudFin" |
  * A host's cloud Fins, through the account it's signed in to: each call says why when it isn't. Whether the account
  * starts one is its own word (its plan, its spend ceiling, a cloud that keeps them closed), said in each refusal.
  */
-function accountCloudFins(git: Git, account: () => CloudFinAccount | undefined): CloudFins {
+export function accountCloudFins(git: Git, account: () => CloudFinAccount | undefined): CloudFins {
   const call = <Name extends keyof CloudFinAccount>(name: Name): NonNullable<CloudFinAccount[Name]> => {
     const method = account()?.[name]
     if (!method) throw new Error("this host isn't signed in to an account that starts cloud Fins")
@@ -392,7 +392,8 @@ function accountCloudFins(git: Git, account: () => CloudFinAccount | undefined):
   }
   return {
     harnesses: async () => Object.keys((await call("cloudHarnesses")())?.harnesses ?? {}),
-    capture: (folder) => captureFinSource(git, folder),
+    // Every argument goes through: a start's workspace branch or base is what its source is captured at.
+    capture: (folder, start) => captureFinSource(git, folder, start),
     reserve: (start) => call("reserveCloudFin")(start),
     start: (place) => call("startCloudFin")(place),
     cancel: (start) => call("cancelCloudFin")(start),
