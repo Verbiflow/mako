@@ -72,6 +72,8 @@ const layoutViewport = z.lazy(() => {
 const SESSION_GONE = ["Session with given id not found", "Detached while handling command", EXTENSION_SESSION_GONE]
 const sessionGone = (message: string) => SESSION_GONE.some((words) => message.includes(words))
 const TARGET_GONE = /No target with given id|Target closed/i
+/** `Browser.getVersion`: its user agent says whether the browser is headless. */
+const browserVersion = z.lazy(() => z.object({ userAgent: z.string() }))
 const pointResult = z.lazy(() => z.object({
   result: z.object({
     value: z.union([
@@ -370,6 +372,11 @@ export interface BrowserServiceOptions {
   focusPolicy?: BrowserFocusPolicy
   /** How long a browser has to acknowledge a capture's stop before its attachment is released; a test that holds that acknowledgement sets it. */
   captureStopMs?: number
+  /**
+   * How long an action keeps its tab visible after it ends (FOCUS_LINGER_MS by default), so the agent's next action,
+   * wait or screenshot finds the page running at full speed. 0 restores the page as each action ends.
+   */
+  focusLingerMs?: number
   /** Why a command to the Mako Browser extension got no answer, as it says once asked (`BrowserConnection.onStall`). */
   onStall?: (stall: BrowserStall & { browser: string }) => void
 }
@@ -381,6 +388,21 @@ const FOCUS_INPUT_ACTIONS: ReadonlySet<BrowserCommand["action"]> = new Set([
   "type",
   "press",
 ])
+/**
+ * Actions that hold the tab visible while they run. A background tab is hidden: Chrome runs its timers about once a
+ * second and draws no frames, so a wait for the page's own change took 975 ms where the page answered in 150, and a
+ * headless Linux screenshot 2.7 s at the median and 16 s at p95 (scripts/bench-control-actions.ts). Reads that
+ * aren't waits (observe, evaluate) don't take it, so reading never changes the page's visibility on its own.
+ */
+const FOCUS_ACTIONS: ReadonlySet<BrowserCommand["action"]> = new Set([
+  ...FOCUS_INPUT_ACTIONS,
+  "screenshot",
+  "wait",
+  "navigate",
+  "history",
+])
+/** Long enough to cover the next call of a program, short enough that the page is hidden again between turns. */
+const FOCUS_LINGER_MS = 1_500
 function fault(
   code:
     | "target-closed"
@@ -483,6 +505,7 @@ export class BrowserService {
   private refreshing: Promise<BrowserControlStatus[]> | undefined
   private readonly focusPolicy: BrowserFocusPolicy
   private readonly captureStopMs: number | undefined
+  private readonly focusLingerMs: number
   private readonly onStall: BrowserServiceOptions["onStall"]
   /**
    * Applications attached at run time (`attach`): an Electron or Chromium
@@ -494,6 +517,7 @@ export class BrowserService {
   private readonly profileMutations = new Set<string>()
   private readonly uncertainProfiles = new Set<string>()
   private readonly browserOperations = new Map<string, number>()
+  private readonly headlessBrowsers = new WeakMap<BrowserConnection, Promise<boolean>>()
 
   private authorizeBrowser(owner: string, browser: string): void {
     const attachedOwner = this.attachmentOwners.get(browser)
@@ -522,6 +546,7 @@ export class BrowserService {
     this.defaultBrowser = options.defaultBrowser
     this.focusPolicy = options.focusPolicy ?? "action"
     this.captureStopMs = options.captureStopMs
+    this.focusLingerMs = options.focusLingerMs ?? FOCUS_LINGER_MS
     this.onStall = options.onStall
     this.browsers = new Map(
       (Array.isArray(definitions) ? definitions : []).map((definition) => [
@@ -1736,10 +1761,11 @@ export class BrowserService {
       }
       let targetId: string
       try {
+        const headless = await this.headless(browser, connection, signal)
         const targetParameters: JsonObject = {
           url: this.entry(browser).definition.kind === "desk" ? url : "about:blank",
-          background: this.entry(browser).definition.foreground ? false : command.background,
-          newWindow: command.disposition === "window",
+          background: this.entry(browser).definition.foreground || headless ? false : command.background,
+          newWindow: headless || command.disposition === "window",
         }
         if (this.entry(browser).definition.transport === "extension") {
           targetParameters.makoTaskLifetime = command.lifetime === "task"
@@ -2034,15 +2060,19 @@ export class BrowserService {
     // same as managed input.
     if (
       this.focusPolicy !== "action" ||
-      !(FOCUS_INPUT_ACTIONS.has(command.action) ||
+      !(FOCUS_ACTIONS.has(command.action) ||
         (command.action === "cdp" && command.method.startsWith("Input.")))
     )
       return operation()
     const release = await binding.focus.acquire(signal)
+    let succeeded = false
     try {
-      return await operation()
+      const value = await operation()
+      succeeded = true
+      return value
     } finally {
-      await release()
+      // A failed action restores the page at once: the agent observes before it acts again.
+      await release(succeeded ? this.focusLingerMs : 0)
     }
   }
 
@@ -3267,6 +3297,30 @@ export class BrowserService {
   }
 
   /** Resolve once this session's main frame reports load, or after ten seconds. */
+  /**
+   * Whether a directly reached browser runs headless. Its windows show on no screen, so each agent's tab opens in a
+   * window of its own, in front: there it is visible to its page, which then runs its timers and draws its frames, and
+   * covers nobody's tab. A headless background tab is hidden, and Linux Chromium then held its screenshots for 3 to
+   * over 8 seconds at random, where a tab in its own window answered every one in 18–52 ms.
+   */
+  private headless(browser: string, connection: BrowserConnection, signal: AbortSignal): Promise<boolean> {
+    // The extension reaches the person's own Chrome, and a desk page is the app's own window: neither is headless.
+    const { transport, kind } = this.entry(browser).definition
+    if (transport === "extension" || kind === "desk") return Promise.resolve(false)
+    const known = this.headlessBrowsers.get(connection)
+    if (known) return known
+    const asked = connection.send("Browser.getVersion", {}, signal).then(
+      (version) => browserVersion.safeParse(version).data?.userAgent.includes("HeadlessChrome") ?? false,
+      () => {
+        // Asked again next time: a cancelled read says nothing about the browser.
+        this.headlessBrowsers.delete(connection)
+        return false
+      }
+    )
+    this.headlessBrowsers.set(connection, asked)
+    return asked
+  }
+
   private awaitLoad(binding: Binding, signal: AbortSignal) {
     let settle: ((value: "load" | "timeout") => void) | undefined
     const timer = setTimeout(() => settle?.("timeout"), 10_000)
