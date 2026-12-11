@@ -215,6 +215,8 @@ const chromium = spawn(
   ],
   { stdio: ["ignore", "ignore", "pipe"] }
 )
+// A run that throws still ends its browser, so a failed run never leaves a headless Chromium behind.
+process.on("exit", () => chromium.kill("SIGKILL"))
 const endpoint = await new Promise<string>((done, fail) => {
   let stderr = ""
   const timer = originalSetTimeout(() => fail(new Error("Chromium startup timed out")), 20_000)
