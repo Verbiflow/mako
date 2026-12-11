@@ -26,7 +26,8 @@ five seeds at the same lightness, never the status, syntax, ANSI or diff hues. `
   - `--elevation-raised` (`.raised-panel`, on `--raised`): what stands over the conversation and belongs to it. Every
     ask over the composer (a Fin's, an approval, a question, a proposal, a setup ask, a recipe to approve), the notice
     stack, the goal, the queue, a plan to decide, a side question, the web app's ask and unsent rows, the jump to the
-    end, the waiting pill, controls over an image, a tooltip, a drag ghost. A card over the composer is its width and
+    end, the waiting pill, controls over an image, a tooltip, a drag ghost, the live preview card in a transcript's
+    corner (floating while it's enlarged over the pane). A card over the composer is its width and
     8px above it, a tone up as the composer is, so it reads as a panel of the composer's and not as text on the page.
     The person, on 2026-12-09, of an ask that sat flat on the transcript: "why don't we have a shadow over it to
     denote some difference compared to the background and also the composer".

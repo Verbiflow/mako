@@ -12,6 +12,7 @@ import type {
   BrowserTarget,
   ControlActivity,
   ControlImage,
+  ControlPointer,
   ControlPreview,
 } from "@mako/control-runtime/contracts"
 import { heavy } from "../base/heavy-packages.js"
@@ -21,6 +22,10 @@ import type { PreviewFrames } from "./preview-frames.js"
 
 interface PreviewEntry {
   preview: ControlPreview
+  /** Stops the live pointer on the shown tab, while a watcher watches it (`point`). */
+  unpoint?: () => void
+  /** The tab and owner the pointer follows, as JSON, while it is starting or running. */
+  pointing?: string
   generation: number
   watchers: Map<string, number>
   /** The host client each watcher reads through. */
@@ -108,7 +113,7 @@ export interface PreviewVideoOptions extends BrowserVideoOptions {
 }
 /** The part of the browser a preview reads: its tab's screencast, and its transport's own sink for it. */
 export type PreviewBrowser = Pick<BrowserService, "previewStream" | "previewResized" | "previewPoster"> &
-  Partial<Pick<BrowserService, "previewTap" | "previewUntap">>
+  Partial<Pick<BrowserService, "previewTap" | "previewUntap" | "previewPointer">>
 /** What previews need of the frame server (`PreviewFrames`); casting only where it casts browsers itself. */
 export type PreviewFrameStreams = Pick<PreviewFrames, "open" | "close"> & Partial<Pick<PreviewFrames, "cast" | "resize">>
 
@@ -135,15 +140,19 @@ export class ControlPreviews {
   private readonly videoCapture: PreviewCapture | undefined
   private readonly frames: PreviewFrameStreams | undefined
   private readonly deskPage: ((target: BrowserTarget) => string | undefined) | undefined
+  private readonly pointed: ((pointer: ControlPointer) => void) | undefined
   constructor(
     browser: PreviewBrowser,
     thumbnail: Thumbnail,
     changed: (activity: ControlActivity) => void,
-    videoOptions: PreviewVideoOptions = {}
+    videoOptions: PreviewVideoOptions = {},
+    /** Hears where the agent's pointer goes next on a watched tab, for the live view to draw it. */
+    pointed?: (pointer: ControlPointer) => void
   ) {
     this.browser = browser
     this.thumbnail = thumbnail
     this.changed = changed
+    this.pointed = pointed
     const { capture, frames, deskPage, ...options } = videoOptions
     this.videoOptions = options
     this.videoCapture = capture
@@ -343,6 +352,15 @@ export class ControlPreviews {
     entry.preview.window = target
     entry.authorize = authorize
     this.showVideo(entry)
+  }
+
+  /** Whether someone watches a conversation's preview of an app's window now, for the agent's pointer there. */
+  watching(conversationId: string): boolean {
+    const entry = this.entries.get(conversationId)
+    if (!entry || entry.preview.activity.kind !== "computer") return false
+    const now = Date.now()
+    for (const until of entry.watchers.values()) if (until >= now) return true
+    return false
   }
 
   /** The browser tab a conversation's preview shows, for a person to pick in. */
@@ -635,8 +653,49 @@ export class ControlPreviews {
     this.wake(entry)
   }
 
+  /**
+   * Follows the agent's pointer on the shown tab while someone watches, so the live view draws it moving before each
+   * input. A watcher keeps it; when the last one leaves, the tab changes or the turn ends, `unpoint` stops it and the
+   * agent's input goes through without waiting again.
+   */
+  private point(entry: PreviewEntry) {
+    const { target, authorize } = entry
+    const follow = this.browser.previewPointer
+    const owner = entry.owner ?? entry.preview.activity.conversationId
+    const key = target && JSON.stringify([owner, target])
+    if (entry.pointing === key) return
+    this.unpoint(entry)
+    if (!follow || !target || !authorize || !this.pointed || !entry.watchers.size || !key) return
+    entry.pointing = key
+    const conversationId = entry.preview.activity.conversationId
+    const pointed = this.pointed
+    void follow
+      .call(this.browser, owner, target, () => {
+        if (entry.pointing !== key) throw new Error("Preview target changed")
+        entry.authorize?.()
+      }, (sample) => pointed({ conversationId, ...sample }))
+      .then(
+        (stop) => {
+          if (entry.pointing === key) entry.unpoint = stop
+          else stop()
+        },
+        () => {
+          // A tab that can't be followed shows no pointer; its input is never held.
+          if (entry.pointing === key) entry.pointing = undefined
+        }
+      )
+  }
+
+  private unpoint(entry: PreviewEntry) {
+    entry.pointing = undefined
+    const stop = entry.unpoint
+    entry.unpoint = undefined
+    stop?.()
+  }
+
   private stop(entry: PreviewEntry) {
     this.untap(entry)
+    this.unpoint(entry)
     this.wake(entry)
     entry.generation++
     clearTimeout(entry.expiry)
@@ -649,6 +708,10 @@ export class ControlPreviews {
     void stop?.().catch(() => {})
   }
   private capture(entry: PreviewEntry) {
+    this.captureFrames(entry)
+    this.point(entry)
+  }
+  private captureFrames(entry: PreviewEntry) {
     clearTimeout(entry.expiry)
     entry.expiry = setTimeout(() => {
       for (const [id, until] of entry.watchers)

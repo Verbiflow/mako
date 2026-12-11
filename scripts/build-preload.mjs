@@ -50,11 +50,32 @@ export const liveVideoBuildOptions = [
   },
 ]
 
+/**
+ * The agent pointer overlay's page (`src/agent-pointer/page.ts`), one script beside its HTML, which the desktop's
+ * overlay windows load (`electron/agent-pointer-electron.ts`). It needs only the pointer's artwork and motion.
+ */
+export const agentPointerBuildOptions = {
+  entryPoints: [join(root, "src/agent-pointer/page.ts")],
+  outfile: join(root, "dist-electron/agent-pointer-page.js"),
+  bundle: true,
+  format: "iife",
+  platform: "browser",
+  target: "chrome150",
+  tsconfig: join(root, "tsconfig.app.json"),
+  alias: { "@mako/control-runtime/pointer": join(root, "packages/control-runtime/src/pointer.ts") },
+  sourcemap: false,
+  legalComments: "none",
+  logLevel: "warning",
+}
+
+const AGENT_POINTER_HTML = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; img-src data:; style-src 'unsafe-inline'"><title>Mako agent pointer</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;pointer-events:none;-webkit-user-select:none}img{position:absolute;top:0;left:0;max-width:none;opacity:0}img.arrow{will-change:transform}</style><body><script src="agent-pointer-page.js"></script>\n`
+
 const LIVE_VIDEO_HTML = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:"><title>Mako live video</title><script src="live-video-page.js"></script>\n`
 
 function writeLiveVideoPage() {
   mkdirSync(join(root, "dist-electron"), { recursive: true })
   writeFileSync(join(root, "dist-electron/live-video.html"), LIVE_VIDEO_HTML)
+  writeFileSync(join(root, "dist-electron/agent-pointer.html"), AGENT_POINTER_HTML)
 }
 
 /** Build once, or keep rebuilding while `electron/` changes; returns the disposer. */
@@ -70,10 +91,10 @@ export async function buildPreload({ watch = false } = {}) {
   }
   writeLiveVideoPage()
   if (!watch) {
-    await Promise.all([build(preloadBuildOptions), build(startupOptions), ...liveVideoBuildOptions.map((options) => build(options))])
+    await Promise.all([build(preloadBuildOptions), build(startupOptions), ...liveVideoBuildOptions.map((options) => build(options)), build(agentPointerBuildOptions)])
     return async () => {}
   }
-  const watchers = await Promise.all([preloadBuildOptions, startupOptions, ...liveVideoBuildOptions].map((options) => context(options)))
+  const watchers = await Promise.all([preloadBuildOptions, startupOptions, ...liveVideoBuildOptions, agentPointerBuildOptions].map((options) => context(options)))
   await Promise.all(watchers.map((watcher) => watcher.watch()))
   return () => Promise.all(watchers.map((watcher) => watcher.dispose()))
 }

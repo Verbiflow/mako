@@ -215,7 +215,7 @@ try {
     assert.equal(lifecycle.installs, 3, "then again")
     builder.set({ kind: "idle" })
     auto.builderChanged()
-    auto.stop()
+    await auto.stop()
   }
 
   {
@@ -241,25 +241,24 @@ try {
     assert.equal(builder.started.length, 2)
     builder.set({ kind: "error", message: "npm run build exited with 2." })
     auto.builderChanged()
-    await new Promise((resolve) => setTimeout(resolve, 20))
     state = auto.state()
     assert.equal(state.failed?.count, 2)
     assert.equal(state.nextAt, new Date(clock + timing.retryMs * 2).toISOString(), "doubling")
     assert.match(autoUpdateText(state, "origin/main", (iso) => iso.slice(11, 16)), /^Updating to 22222222 failed at \d\d:\d\d \(2 times in a row\); it tries again at \d\d:\d\d\.$/)
-    auto.stop()
+    await auto.stop()
 
     const again = make(fakeBuilder(upstream, () => false), hooks, file).auto
     await again.start()
     assert.equal(again.state().failed?.count, 2, "a restart keeps the failure")
     await again.setOn(false)
-    again.stop()
+    await again.stop()
     const off = make(builder, hooks, file).auto
     await off.start()
     assert.deepEqual(off.state().step, { kind: "off" })
     const before = builder.started.length
     await off.look()
     assert.equal(builder.started.length, before, "off never looks")
-    off.stop()
+    await off.stop()
     assert.deepEqual(SavedSchema.parse(JSON.parse(readFileSync(file, "utf8"))).on, false)
   }
 
@@ -273,7 +272,7 @@ try {
     await auto.start()
     await auto.look()
     assert.deepEqual(builder.started, [], "the running build has it")
-    auto.stop()
+    await auto.stop()
 
     const theirs = fakeBuilder(upstream, () => false)
     theirs.set({ kind: "ready", build: { ...built("4".repeat(40)), from: "checkout", automatic: undefined }, changes: null, from: "checkout" })
@@ -284,13 +283,13 @@ try {
     await person.tick()
     assert.deepEqual(theirs.started, [], "a build the person made isn't replaced")
     assert.equal(lifecycle.installs, 0, "nor installed")
-    person.stop()
+    await person.stop()
 
     const elsewhere = make(fakeBuilder(upstream, () => false), hooks, join(root, "e/auto.json"), { unavailable: "This copy of Mako runs from outside /Applications/Mako.app, so it doesn't update itself." })
     await elsewhere.auto.start()
     await elsewhere.auto.look()
     assert.equal(elsewhere.auto.state().step.kind, "unavailable")
-    elsewhere.auto.stop()
+    await elsewhere.auto.stop()
   }
 
   {
@@ -354,7 +353,7 @@ try {
     advance(timing.quietMs)
     await auto.tick()
     assert.equal(lifecycle.installs, 1, "installed once quiet")
-    auto.stop()
+    await auto.stop()
     // It reopened on the new build: the follower reads it current, and asked again it has nothing newer.
     running = { build: "c".repeat(12), revision: upstream }
     has = true
@@ -369,7 +368,7 @@ try {
     assert.deepEqual(builder.started, ["upstream"], "nothing more to build")
     await reopened.setOn(false)
     assert.deepEqual(await placeUpdate(place), { kind: "unsupported", why: "Mako there builds its updates only when someone there asks it to." })
-    reopened.stop()
+    await reopened.stop()
     // A failed build reads failed, and asking again within its backoff doesn't build it again.
     const broken = "7".repeat(40)
     const failing = fakeBuilder(broken, () => false)
@@ -380,7 +379,7 @@ try {
     again.builderChanged()
     assert.deepEqual(await localPlaceAsk(again), { kind: "failed", why: "Packaging failed on origin/main at 77777777." })
     assert.deepEqual(failing.started, ["upstream"], "backoff holds against a device that asks again")
-    again.stop()
+    await again.stop()
     assert.deepEqual(localPlaceUpdate({ state: { on: true, step: { kind: "watching" }, lookedAt: null, nextAt: null, failed: null }, current: null, source: false }), { kind: "unsupported", why: "Mako there has no checkout to build its updates from." })
   }
 
@@ -422,18 +421,18 @@ try {
     assert.equal(lifecycle.handedOff, 1, "past the safe point, away, every turn one the next start continues: it installs, handing them off")
     assert.equal(lifecycle.installs, 0, "not through the wait for quiet, which agents at work never end")
     assert.deepEqual(z.object({ install: z.object({ revision: z.string(), handedOff: z.number() }).passthrough() }).passthrough().parse(JSON.parse(readFileSync(file, "utf8"))).install, { revision: upstream, at: new Date(clock).toISOString(), handedOff: 3 }, "the install is written before it's asked")
-    auto.stop()
+    await auto.stop()
 
     // The next host runs that revision: it says so once, with the turns it handed off, and forgets the record.
     has = true
     const after = make(fakeBuilder(upstream, (commit) => commit === upstream), hooks, file).auto
     await after.start()
     assert.deepEqual(after.state().installed, { revision: upstream, at: new Date(clock).toISOString(), handedOff: 3 })
-    after.stop()
+    await after.stop()
     const later = make(fakeBuilder(upstream, (commit) => commit === upstream), hooks, file).auto
     await later.start()
     assert.equal(later.state().installed, undefined, "said by the host that came from it, not by every one after")
-    later.stop()
+    await later.stop()
 
     // A ready build of its own an earlier host kept (`LocalUpdates` takes it back) waits again from the start.
     const kept = fakeBuilder(upstream, () => false)
@@ -441,7 +440,7 @@ try {
     const resumed = make(kept, hooks, join(root, "kept/auto.json")).auto
     await resumed.start()
     assert.equal(resumed.state().step.kind, "waiting", "a kept build waits for quiet again, never dropped")
-    resumed.stop()
+    await resumed.stop()
   }
 
   {
@@ -586,7 +585,7 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ script: process.argv[
     advance(timing.quietMs / 2)
     await auto.tick()
     assert.equal(lifecycle.installs, 1, "installed once quiet")
-    auto.stop()
+    await auto.stop()
 
     // The host restarts before the install happens (the person's restart, a crash): the next host takes the ready
     // build back as it was, and its automatic update waits for quiet again. It used to delete every build as it
@@ -600,7 +599,7 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ script: process.argv[
     const resumed = make(restarted, hooks, join(updatesRoot, "auto-restarted.json")).auto
     await resumed.start()
     assert.equal(resumed.state().step.kind, "waiting", "and its automatic update waits for quiet again")
-    resumed.stop()
+    await resumed.stop()
 
     // The host that runs that very build lets the kept one go.
     assert.ok(ready.kind === "ready")
