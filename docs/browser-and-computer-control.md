@@ -163,6 +163,24 @@ Refs belong to the exact target's latest observation and expire on mutation.
 Coordinates require that target's latest screenshot `view` token. Reobserve
 before the next ref-based action; never carry tokens by label or position.
 Unknown outcomes require observation and are never automatically replayed.
+
+`handle.steps([...], {allowDestructive?})` sends several inputs in one call,
+so a short flow costs one turn without the agent writing its own checks
+between them. Each step is sent once, in order, and finds its element fresh
+by role and name, since a ref expires after the first input. A step's
+`expect` is waited for before the next step is sent; the first change that
+doesn't appear stops the rest with `step-unmet`, naming the step, what it
+expected and what the target showed instead. A step that fails keeps its own
+code and outcome, and an unknown one is never sent again. Before anything is
+sent, every step and expectation is checked, and a press on a control named
+for deleting, sending, paying, publishing or closing (or a command chord
+that quits, closes, sends or deletes) is refused with `destructive-step`
+unless the call passes `allowDestructive: true`. A click on a point can't be
+judged by its name, so it must say `destructive` itself. The judgment is a
+word list, so a step that only looks destructive can say `destructive:
+false`; `packages/control/test/batch-steps.mjs` replays an unmet change, an
+unknown outcome and the destructive refusals against a fake window.
+
 Native background/foreground routing remains host-owned. Page leases,
 generations and action-scoped focus emulation remain BrowserService-owned.
 Raw driver/page access is explicit through `control.native`, `window.raw` or
