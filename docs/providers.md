@@ -285,7 +285,10 @@ time, against a gateway the driver names in `MAKO_PROOF_CLOUDS` whose
 `/health` says `staging`, and ending through one path that signs out, stops
 the host's process group and removes its folders): opened, a start keeps
 its row (with its launch digest, `cloudFinInputSha256`, and its folder's
-committed source) before the account reserves it and makes it into its own
+committed source, or with `workspace.branch` that branch's pushed tip in each
+repository, as `docs/cloud-experience.md` says) before the account reserves it,
+under the Thread this device lists for its lead (`listedThreadOf`, so a Fin
+starts one as its lead does), and makes it into its own
 cloud Thread (`cloudFinThread(op)`), then is placed there through
 `mako:agents-place`, each step repeated under its op after a lost answer, and a
 stop asks the account first (`scripts/test-fins-cloud.ts`, in
