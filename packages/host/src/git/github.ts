@@ -10,7 +10,7 @@ import { findExecutable } from "../base/executable.js"
 import { MACHINE_GITHUB_ENV } from "../contracts/machine-agent.js"
 import type { PullRequest, GitHubStatus, CheckSummary, ReviewSummary } from "../contracts/git-workspace-search.js"
 import type { PullRequestListing } from "../contracts/pull-request-search.js"
-import { CI_INCOMPLETE_MS, type PullReading } from "../contracts/pull-waits.js"
+import { CI_INCOMPLETE_MS, type PullReading, type QueueRemoval } from "../contracts/pull-waits.js"
 import type { WorktreeBranchPull, WorktreePull } from "../contracts/thread-worktrees.js"
 import { MERGE_METHODS, type MergeMethod } from "../contracts/git-actions.js"
 import type { BranchPull } from "./pull-request-credit.js"
@@ -842,7 +842,19 @@ export async function readPull(target: PullTarget, runner: GitHubRunner = gh, re
   }
 }
 
-const QUEUE_ENTRY_QUERY = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { isInMergeQueue autoMergeRequest { enabledAt } mergeStateStatus mergeable reviewDecision timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } } } } } }"
+// The queue's last word on the pull request, added or removed, and for a removal the merge group's checks: its
+// `beforeCommit` is the group's head, whose failed checks name what to fix and link the run.
+const QUEUE_ENTRY_QUERY = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { isInMergeQueue autoMergeRequest { enabledAt } mergeStateStatus mergeable reviewDecision timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { statusCheckRollup { contexts(first: 50) { nodes { __typename ... on CheckRun { name conclusion checkSuite { workflowRun { url } } } ... on StatusContext { context state targetUrl } } } } } } } } } } }"
+
+const GroupCheckSchema = z.lazy(() => z.looseObject({
+  __typename: z.string().optional(),
+  name: z.string().nullish(),
+  conclusion: z.string().nullish(),
+  checkSuite: z.looseObject({ workflowRun: z.looseObject({ url: z.string().nullish() }).nullish() }).nullish(),
+  context: z.string().nullish(),
+  state: z.string().nullish(),
+  targetUrl: z.string().nullish(),
+}))
 
 const QueueEntrySchema = z.lazy(() => z.object({
   data: z.object({
@@ -853,11 +865,29 @@ const QueueEntrySchema = z.lazy(() => z.object({
         mergeStateStatus: z.string().nullish(),
         mergeable: z.string().nullish(),
         reviewDecision: z.string().nullish(),
-        timelineItems: z.object({ nodes: z.array(z.looseObject({ createdAt: z.string().optional(), reason: z.string().nullish() }).nullable()) }),
+        timelineItems: z.object({ nodes: z.array(z.looseObject({
+          __typename: z.string().optional(),
+          createdAt: z.string().optional(),
+          reason: z.string().nullish(),
+          beforeCommit: z.looseObject({ statusCheckRollup: z.looseObject({ contexts: z.looseObject({ nodes: z.array(GroupCheckSchema.nullable()) }) }).nullish() }).nullish(),
+        }).nullable()) }),
       }),
     }),
   }),
 }))
+
+const FAILED_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"])
+
+/** A merge group's failed checks by name, and the first one's run (a workflow run, else its status's link). */
+function groupFailures(nodes: readonly (z.infer<typeof GroupCheckSchema> | null)[]): Pick<QueueRemoval, "failed" | "run"> {
+  const failed = nodes.flatMap((node) => {
+    const verdict = (node?.conclusion ?? node?.state ?? "").toUpperCase()
+    const name = node?.name ?? node?.context
+    return node && name && FAILED_CONCLUSIONS.has(verdict) ? [{ name, run: node.checkSuite?.workflowRun?.url ?? node.targetUrl ?? undefined }] : []
+  })
+  const run = failed.find((each) => each.run?.startsWith("https://"))?.run
+  return { ...(failed.length && { failed: [...new Set(failed.map((each) => each.name))] }), ...(run && { run }) }
+}
 
 /** An open pull request's place with its base's merge queue, as `readQueueEntry` reads it. */
 interface QueueEntry {
@@ -871,26 +901,57 @@ interface QueueEntry {
 }
 
 /**
- * Whether an open pull request is in its base's merge queue, the queue's last removal of it (when and why), and what
- * GitHub says of merging it, over GraphQL: `gh pr view` has none of the queue's. Undefined when GitHub can't say, and
- * the reading goes on without it.
+ * Whether an open pull request is in its base's merge queue, the queue's last removal of it (when, why, and the merge
+ * group's failed checks and run), and what GitHub says of merging it, over GraphQL: `gh pr view` has none of the
+ * queue's. When GraphQL can't say, the issue's REST events still can whether the queue's last word was taking it out
+ * (`readQueueEvents`), so a wait for its merge isn't left on a pull request that will never merge by itself.
  */
 async function readQueueEntry(cwd: string, repository: string, number: number, runner: GitHubRunner): Promise<QueueEntry | undefined> {
   const [owner, name] = repository.split("/")
   if (!owner || !name || !Number.isSafeInteger(number)) return undefined
+  let read: ReturnType<typeof QueueEntrySchema.safeParse>
   try {
-    const read = QueueEntrySchema.safeParse(JSON.parse(await runner(cwd, ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`, "-f", `query=${QUEUE_ENTRY_QUERY}`])))
-    if (!read.success) return undefined
-    const pull = read.data.data.repository.pullRequest
-    const last = pull.timelineItems.nodes.at(-1)
-    const at = timeOf(last?.createdAt)
-    return {
-      entry: { queued: pull.isInMergeQueue, ...(at !== undefined && { removed: { at, ...(last?.reason && { reason: last.reason }) } }) },
-      armed: Boolean(pull.autoMergeRequest),
-      ...(pull.mergeStateStatus && { state: pull.mergeStateStatus }),
-      ...(pull.mergeable && { mergeable: pull.mergeable }),
-      ...(pull.reviewDecision && { reviewDecision: pull.reviewDecision }),
-    }
+    read = QueueEntrySchema.safeParse(JSON.parse(await runner(cwd, ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`, "-f", `query=${QUEUE_ENTRY_QUERY}`])))
+  } catch (cause) {
+    if (cause instanceof GitHubRateLimitError) throw cause
+    return readQueueEvents(cwd, repository, number, runner)
+  }
+  if (!read.success) return readQueueEvents(cwd, repository, number, runner)
+  const pull = read.data.data.repository.pullRequest
+  const last = pull.timelineItems.nodes.at(-1)
+  // A node without its type is a removal as builds before the added event read them: only removals were asked for.
+  const removal = last && (last.__typename === undefined || last.__typename === "RemovedFromMergeQueueEvent") ? last : undefined
+  const at = timeOf(removal?.createdAt)
+  const group = removal?.beforeCommit?.statusCheckRollup ? groupFailures(removal.beforeCommit.statusCheckRollup.contexts.nodes) : {}
+  return {
+    entry: {
+      queued: pull.isInMergeQueue,
+      ...(pull.autoMergeRequest && { autoMerge: true as const }),
+      ...(at !== undefined && { removed: { at, ...(removal?.reason && { reason: removal.reason }), ...group } }),
+    },
+    armed: Boolean(pull.autoMergeRequest),
+    ...(pull.mergeStateStatus && { state: pull.mergeStateStatus }),
+    ...(pull.mergeable && { mergeable: pull.mergeable }),
+    ...(pull.reviewDecision && { reviewDecision: pull.reviewDecision }),
+  }
+}
+
+const QueueEventsSchema = z.lazy(() => z.array(z.looseObject({ event: z.string(), created_at: z.string().optional() })))
+
+/**
+ * The queue's last word on a pull request from its issue's REST events (`added_to_merge_queue`,
+ * `removed_from_merge_queue`), when GraphQL couldn't answer: a conditional read, free while nothing changed. It has no
+ * reason and nothing of auto-merge. Undefined when it can't say either, or when a long history may hide the latest.
+ */
+async function readQueueEvents(cwd: string, repository: string, number: number, runner: GitHubRunner): Promise<QueueEntry | undefined> {
+  // Said at each such reading: the watch reads an unchanged pull request every eight minutes at most.
+  hostLog("github", "the merge queue's GraphQL reading failed; reading the pull request's events instead", { repository, number })
+  try {
+    const events = QueueEventsSchema.safeParse(JSON.parse(await runner(cwd, ["api", `repos/${repository}/issues/${number}/events?per_page=100`])))
+    if (!events.success || events.data.length >= 100) return undefined
+    const last = events.data.filter((each) => each.event === "added_to_merge_queue" || each.event === "removed_from_merge_queue").at(-1)
+    const at = last?.event === "removed_from_merge_queue" ? timeOf(last.created_at) : undefined
+    return { entry: { queued: last?.event === "added_to_merge_queue", ...(at !== undefined && { removed: { at } }) }, armed: false }
   } catch (cause) {
     if (cause instanceof GitHubRateLimitError) throw cause
     return undefined

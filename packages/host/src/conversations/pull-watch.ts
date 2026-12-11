@@ -171,7 +171,10 @@ export class PullWatch {
         .map((check) => JSON.stringify([check.name, check.state, check.at ?? null])).sort()
       const observation = createHash("sha256").update(JSON.stringify([
         outcome.kind === "unreadable" ? null : reading?.head ?? null, outcome.kind,
-        outcome.kind === "settled" || outcome.kind === "failed" ? checks : outcome.kind === "incomplete" || outcome.kind === "unreadable" ? null : outcome,
+        // A removal is one event, by when and why, keyed as builds before its failed checks were read keyed it: what
+        // the merge group says of its checks can fill in after it, and isn't a second removal.
+        outcome.kind === "settled" || outcome.kind === "failed" ? checks : outcome.kind === "incomplete" || outcome.kind === "unreadable" ? null
+          : outcome.kind === "dequeued" ? { kind: outcome.kind, at: outcome.at, ...(outcome.reason && { reason: outcome.reason }) } : outcome,
       ])).digest("hex")
       await this.deps.fire({ ...wait, observation }, outcome, note, reading?.head)
     } catch (error) {
