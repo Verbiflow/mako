@@ -32,5 +32,10 @@ export const NativePointRequestSchema = z.lazy(() => z.object({
 }).strict())
 export type NativePointRequest = z.infer<typeof NativePointRequestSchema>
 
-/** The host's answer: how long it held the input while the pointer glided there; 0 when nobody watched. */
-export const NativePointAnswerSchema = z.lazy(() => z.object({ heldMs: z.number().min(0) }))
+/**
+ * The host's answer: how long it held the input while the pointer glided there, 0 when nobody watched; and whether a
+ * screen could show the pointer at all (a desktop app is open on the host's machine), so the session knows whether to
+ * check what the person can see before its next action.
+ */
+export const NativePointAnswerSchema = z.lazy(() => z.object({ heldMs: z.number().min(0), screen: z.boolean().optional() }))
+export type NativePointAnswer = z.infer<typeof NativePointAnswerSchema>

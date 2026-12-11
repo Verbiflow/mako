@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { NativePointAnswerSchema, type NativePointRequest } from "./contracts/native-pointer.js"
+import { NativePointAnswerSchema, type NativePointAnswer, type NativePointRequest } from "./contracts/native-pointer.js"
 import type { JsonValue } from "./json.js"
 
 /**
@@ -201,6 +201,9 @@ export function nativePointVisible(onScreen: JsonValue | undefined, request: Nat
 
 const AnswerSchema = z.lazy(() => z.object({ ok: z.literal(true), value: NativePointAnswerSchema }))
 
+/** The longest the session waits to learn what the person can see; slower, the screen shows no pointer this time. */
+export const VISIBILITY_LIMIT_MS = 150
+
 /** The longest the host may hold one action: a glide is at most 220 ms, and the call's round trip is beside it. */
 export const HOLD_LIMIT_MS = 600
 
@@ -216,14 +219,20 @@ export class NativePointerAnnouncer {
     this.send = send
   }
 
-  /** Waits for the pointer to arrive while someone watches; resolves with how long it held, or 0. */
-  async before(request: NativePointRequest, signal?: AbortSignal): Promise<number> {
+  /**
+   * Whether a screen may show the pointer, from the host's last answer: until one says no, the session checks what the
+   * person can see before each pointer action.
+   */
+  screen = true
+
+  /** Waits for the pointer to arrive while someone watches; resolves with how long it held, 0 when nothing did. */
+  async before(request: NativePointRequest, signal?: AbortSignal): Promise<NativePointAnswer> {
     const url = this.env.MAKO_CONTROL_URL
     const token = this.env.MAKO_CONTROL_TOKEN
-    if (!url || !token) return 0
+    if (!url || !token) return { heldMs: 0 }
     try {
       const endpoint = new URL(url)
-      if (endpoint.protocol !== "http:" || endpoint.hostname !== "127.0.0.1") return 0
+      if (endpoint.protocol !== "http:" || endpoint.hostname !== "127.0.0.1") return { heldMs: 0 }
       endpoint.pathname = "/computer-pointer"
       const timeout = AbortSignal.timeout(HOLD_LIMIT_MS)
       const response = await this.send(endpoint, {
@@ -234,10 +243,12 @@ export class NativePointerAnnouncer {
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       })
       const answer = AnswerSchema.safeParse(await response.json())
-      return answer.success ? answer.data.value.heldMs : 0
+      if (!answer.success) return { heldMs: 0 }
+      if (answer.data.value.screen !== undefined) this.screen = answer.data.value.screen
+      return answer.data.value
     } catch {
       // The pointer is a courtesy to whoever watches; the action never waits on its failure.
-      return 0
+      return { heldMs: 0 }
     }
   }
 }

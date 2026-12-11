@@ -36,16 +36,21 @@ coordinates scale from the driver's picture to the window's points, and an eleme
 element's frame. It then asks the host (`POST /computer-pointer`), whose `NativePointers` runs the browser's
 `LivePointer` gate for the Thread's window: it announces the move, and answers once the pointer has arrived, 110–220
 ms by distance. A drag glides to its start and presses; its end is drawn over the driver's own drag and isn't waited
-for. A zoomed picture's pixels, a token from a snapshot never read and any point outside the window move no pointer.
+for. A driver click is a press and a release in one call, so the host follows each press (and a drag's end) with its
+release 40 ms later: two presses in a row are how the motion reads a drag, which it draws starting from the first
+press, and without the release each click's pointer would set off from the last click while the driver was still
+busy and be most of the way over before its sample arrived. A zoomed picture's pixels, a token from a snapshot never read and any point outside the window move no pointer.
 Nothing waits when nobody watches, and the session never waits more than 600 ms or on a failure.
 
 **Who watches.** The card watches while the desk reads the Thread's preview. The person watches their own screen,
 through the desktop app they opened, unless the screen is locked or they have been idle two minutes. On the screen
 the pointer is drawn only where the person can see the input land: the session reads the window server's list of
-on-screen windows (`list_windows({on_screen_only: true})`, 6–18 ms) and the point must be in the window, the window on
+on-screen windows (`list_windows({on_screen_only: true})`, 6–18 ms, given at most 150 ms, after which this action's
+pointer stays off the screen) and the point must be in the window, the window on
 this Space, and no app window in front of it over the point. Otherwise the agent works in a window behind another and
 a pointer over the window in front would say it acts there, so the screen shows none, and a pointer already shown
-leaves.
+leaves. The host's answer says whether a desktop app is open on its machine to show a pointer at all; while none is,
+the session skips the window list.
 
 **The overlay.** `electron/agent-pointer-electron.ts` makes one window per display the pointer goes to: transparent,
 frameless, click-through (`setIgnoreMouseEvents`), a non-activating panel that is never focusable and is only ever
@@ -63,7 +68,11 @@ it is drawn only over the window the agent acts in.
 **What it costs.** Measured on an Apple silicon Mac against a scratch Electron window and the real driver, through the
 host's control service (`scripts/test-native-pointer.ts` prints the latency on every run): nobody watching, a pointer
 action pays the request's loopback round trip, 1–3 ms (median), and the on-screen window list, 6–18 ms; watched, it
-waits for the glide, 110–220 ms by distance, and 2–5 ms besides.
+waits for the glide, 110–220 ms by distance, and 2–5 ms besides. The overlay, measured on a 14-core M3 Max over
+three runs (`app.getAppMetrics()`, a share of the whole machine): while the pointer drifts its page takes 0.36% and
+the GPU process 0.24% (about 5% and 3% of one core); gliding, an action every 0.7 s, the GPU process takes 0.35%;
+hidden, after the turn, both take nothing. The window server's own load (78–99% of one core on that machine, from
+its other displays and apps) moved by no more than its run-to-run noise between the phases.
 
 ## Keys
 

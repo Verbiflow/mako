@@ -1,5 +1,5 @@
 import { LivePointer, type LivePointerSample } from "@mako/control-runtime/browser"
-import type { ControlPointer, NativePointRequest } from "@mako/control-runtime/contracts"
+import type { ControlPointer, NativePointAnswer, NativePointRequest } from "@mako/control-runtime/contracts"
 import type { ScreenPointer } from "../contracts/desktop-channel.js"
 
 /**
@@ -26,6 +26,8 @@ export interface NativePointersOptions {
    * host with no desktop app on its machine.
    */
   screen?(pointer: ScreenPointer): Promise<boolean>
+  /** Whether a screen could show the pointer now: the desktop app is open on this machine. */
+  screenOpen?(): boolean
   now?: () => number
   /** How often a Thread's turn is checked while its pointer shows, so the pointer leaves when the turn ends. */
   checkMs?: number
@@ -50,6 +52,8 @@ interface Following {
   timer?: ReturnType<typeof setInterval>
 }
 
+/** How long after a click's press its release comes: the button's own travel. */
+const RELEASE_MS = 40
 /** The longest a desk sample's glide may say; a longer drag still lands where it ends. */
 const DESK_GLIDE_MAX_MS = 2_000
 
@@ -66,7 +70,8 @@ export class NativePointers {
    * Shows where the action goes and resolves once the pointer is there: at once when nobody watches. `authorize`
    * throws once the Thread may no longer act.
    */
-  async point(conversationId: string, request: NativePointRequest, authorize: () => void): Promise<{ heldMs: number }> {
+  async point(conversationId: string, request: NativePointRequest, authorize: () => void): Promise<NativePointAnswer> {
+    const screenOpen = this.options.screenOpen?.() ?? this.options.screen !== undefined
     const started = this.now()
     const follow = this.follow(conversationId, request, authorize)
     const deskWatching = this.options.watching(conversationId)
@@ -76,11 +81,18 @@ export class NativePointers {
     const [first, end] = request.points
     const wait = first ? follow.pointer.gate({ x: first.x, y: first.y, type: first.kind === "press" ? "mousePressed" : "mouseMoved", buttons: 0 }) : undefined
     const arrival = samples[0]
-    if (!arrival) return { heldMs: 0 }
+    if (!arrival) return { heldMs: 0, screen: screenOpen }
     if (end) {
       const dragMs = request.dragMs ?? 0
       samples.push({ ...arrival, at: arrival.at + dragMs, x: end.x, y: end.y, pressed: true, glideMs: dragMs })
       follow.pointer.movedTo(end, arrival.at + dragMs)
+    }
+    // A driver click or drag is press and release in one call. The release says so: without it, the next click's
+    // press would read as this press held down, a drag, and the pointer would be drawn sliding there from this click on.
+    const last = samples.at(-1)
+    if (last?.pressed) {
+      samples.push({ ...last, at: last.at + RELEASE_MS, pressed: false, glideMs: 0 })
+      follow.pointer.movedTo(last, last.at + RELEASE_MS)
     }
     // The person's screen shows only a pointer they can see land; a window behind another gets none there.
     const screen = request.visible ? this.options.screen : undefined
@@ -102,10 +114,10 @@ export class NativePointers {
     if (!deskWatching && !onScreen) {
       // Nobody saw it: the next action needn't wait behind this one's glide.
       follow.pointer.release()
-      return { heldMs: 0 }
+      return { heldMs: 0, screen: screenOpen }
     }
     await wait
-    return { heldMs: Math.max(0, this.now() - started) }
+    return { heldMs: Math.max(0, this.now() - started), screen: screenOpen }
   }
 
   /** The Thread's turn ended or its grant went: its pointer leaves the screen. */

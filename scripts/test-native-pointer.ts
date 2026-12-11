@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { NativePointerAnnouncer, NativePointerGeometry, nativePointVisible } from "../packages/control-runtime/src/native-pointer.js"
-import { LIVE_GLIDE_MAX_MS, LIVE_GLIDE_MIN_MS } from "../packages/control-runtime/src/pointer-motion.js"
+import { LIVE_GLIDE_MAX_MS, LIVE_GLIDE_MIN_MS, pointerAt } from "../packages/control-runtime/src/pointer-motion.js"
 import type { ControlPointer, NativePointRequest } from "../packages/control-runtime/src/contracts.js"
 import type { ScreenPointer } from "../packages/host/src/contracts/desktop-channel.js"
 import { NativePointers } from "../packages/host/src/control/native-pointers.js"
@@ -116,7 +116,7 @@ const visible = { ...request, visible: true }
 // Nobody watching (the screen says it doesn't show, the desk doesn't watch): no wait.
 screenShows = false
 let started = performance.now()
-assert.deepEqual(await pointers.point("thread", visible, authorize), { heldMs: 0 })
+assert.deepEqual(await pointers.point("thread", visible, authorize), { heldMs: 0, screen: true })
 assert.ok(performance.now() - started < 50, "An unwatched action goes at once")
 assert.equal(desk.length, 0, "The desk isn't told while nobody watches it")
 
@@ -131,11 +131,29 @@ assert.ok(shown && !("leave" in shown), "The screen hears the move")
 assert.ok(!("leave" in shown) && shown.glideMs >= LIVE_GLIDE_MIN_MS && shown.glideMs <= LIVE_GLIDE_MAX_MS, "with a live glide")
 assert.ok(!("leave" in shown) && shown.pressed && shown.x === 10 && shown.y === 590 && shown.width === 900 && shown.screen.x === 200, "where it lands, in the window's points, with the window's frame")
 assert.ok(held.heldMs >= LIVE_GLIDE_MIN_MS - 5 && took < LIVE_GLIDE_MAX_MS + 60, `It held ${held.heldMs} ms, ${Math.round(took)} ms in all`)
+const released = screen[1]
+assert.ok(
+  released && !("leave" in released) && !released.pressed && released.at === shown.at + 40 && released.x === 10 && released.glideMs === 0,
+  "A click's release follows its press, where it pressed"
+)
+
+// The next click glides from the last one, not from a press held down: its sample isn't drawn as a drag.
+screen.length = 0
+await pointers.point("thread", { ...visible, points: [{ x: 600, y: 100, kind: "press" }] }, authorize)
+const moves = screen.filter((each): each is Exclude<ScreenPointer, { leave: true }> => !("leave" in each))
+const nextPress = moves[0]
+assert.ok(nextPress && nextPress.pressed && nextPress.glideMs >= LIVE_GLIDE_MIN_MS, "It glides there")
+// The sample reaches the screen as its glide starts: the pointer must still be on the last click then, not most of
+// the way over, which is how a press after a press (a drag) would be drawn.
+const setOff = pointerAt([released, nextPress], nextPress.at - nextPress.glideMs + 1, { width: 900, height: 600 }).pose
+assert.ok(setOff && setOff.x < 20, `As the glide starts the pointer is still on the last click, at ${setOff?.x.toFixed(0)}`)
+const arrived = pointerAt([released, nextPress], nextPress.at, { width: 900, height: 600 }).pose
+assert.ok(arrived && Math.abs(arrived.x - 600) < 1, "and it lands as the click does")
 
 // A covered point isn't drawn on the screen and isn't held for it; the pointer already there leaves.
 screen.length = 0
 started = performance.now()
-assert.deepEqual(await pointers.point("thread", { ...request, visible: false }, authorize), { heldMs: 0 })
+assert.deepEqual(await pointers.point("thread", { ...request, visible: false }, authorize), { heldMs: 0, screen: true })
 assert.ok(performance.now() - started < 50)
 assert.deepEqual(screen, [{ conversationId: "thread", leave: true }], "Not shown over another window: it leaves the screen")
 
@@ -167,13 +185,13 @@ assert.deepEqual(screen.at(-1), { conversationId: "thread", leave: true }, "The 
 pointers.close()
 
 // --- The agent's side: never held past its limit, never failed -----------------------------------------------------
-assert.equal(await new NativePointerAnnouncer({}).before(request), 0, "Without a host, nothing waits")
+assert.deepEqual(await new NativePointerAnnouncer({}).before(request), { heldMs: 0 }, "Without a host, nothing waits")
 const failing = new NativePointerAnnouncer({ MAKO_CONTROL_URL: "http://127.0.0.1:1/browser", MAKO_CONTROL_TOKEN: "t" }, async () => {
   throw new Error("refused")
 })
-assert.equal(await failing.before(request), 0, "A failed request lets the action go")
+assert.deepEqual(await failing.before(request), { heldMs: 0 }, "A failed request lets the action go")
 const remote = new NativePointerAnnouncer({ MAKO_CONTROL_URL: "http://example.com/browser", MAKO_CONTROL_TOKEN: "t" }, async () => assert.fail("only the loopback host is asked"))
-assert.equal(await remote.before(request), 0)
+assert.deepEqual(await remote.before(request), { heldMs: 0 })
 
 // --- Through the host's control service, as a control session asks ------------------------------------------------
 let shows = true
@@ -194,7 +212,7 @@ try {
   for (let i = 0; i < 20; i++) {
     shows = i % 2 === 0
     const at = performance.now()
-    const heldMs = await announcer.before({ ...request, visible: true, points: [{ x: shows ? (i % 4 === 0 ? 20 : 880) : 450, y: 300, kind: "press" }] })
+    const { heldMs } = await announcer.before({ ...request, visible: true, points: [{ x: shows ? (i % 4 === 0 ? 20 : 880) : 450, y: 300, kind: "press" }] })
     const ms = performance.now() - at
     if (shows) {
       timings.watched.push(ms)

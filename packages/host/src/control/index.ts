@@ -392,11 +392,12 @@ export function openControl(
   }, (pointer) => emit({ type: "control-pointer", pointer }))
   // The agent's pointer in apps' windows: on the desk's card while it is watched, and on the person's own screen
   // through the desktop app they opened, which draws it over the window.
+  const screenOpen = () => desktop.attached()?.role === "desktop" && desktop.answers("agent-pointer")
   const nativePointers = new NativePointers({
     watching: (conversationId) => previews.watching(conversationId),
     desk: (pointer) => emit({ type: "control-pointer", pointer }),
-    screen: (pointer) =>
-      desktop.attached()?.role === "desktop" && desktop.answers("agent-pointer") ? desktop.ask("agent-pointer", pointer) : Promise.resolve(false),
+    screen: (pointer) => (screenOpen() ? desktop.ask("agent-pointer", pointer) : Promise.resolve(false)),
+    screenOpen: () => screenOpen(),
   })
   const elementPicks = new ElementPicks(browser, previews, onMac() ? "mac" : "other")
   // A task's computer use goes through the embedded driver where Mako runs one: a Mac's, a Windows desktop's or a

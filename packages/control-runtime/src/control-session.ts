@@ -10,7 +10,7 @@ import { AppshotTargetSchema } from "./contracts/appshots.js"
 import { captureAppshot, type AppshotRead } from "./native-appshot.js"
 import { verifyForegroundInput } from "./computer-input-target.js"
 import { ComputerObservationClient } from "./computer-observation-client.js"
-import { NativePointerAnnouncer, NativePointerGeometry, nativePointVisible } from "./native-pointer.js"
+import { NativePointerAnnouncer, NativePointerGeometry, nativePointVisible, VISIBILITY_LIMIT_MS } from "./native-pointer.js"
 import { resolveDriverPaths } from "./computer-paths.js"
 import {
   ControlProgramRequestSchema,
@@ -1387,10 +1387,13 @@ export function createControlSession(
     // While someone watches, the pointer glides to where this lands before it is sent (`native-pointer.ts`).
     const pointed = nativePointerGeometry.plan(tool.name, driverArgs)
     if (pointed) {
-      // Drawn on the person's screen only where they can see it land: never over another window in front.
-      const onScreen = await connection
-        .callTool("list_windows", { on_screen_only: true }, { signal, timeout: 2_000 })
-        .then((reply) => reply.structuredContent, () => undefined)
+      // Drawn on the person's screen only where they can see it land: never over another window in front. Only asked
+      // where a screen may show it, and never for long.
+      const onScreen = nativePointer.screen
+        ? await connection
+            .callTool("list_windows", { on_screen_only: true }, { signal, timeout: VISIBILITY_LIMIT_MS })
+            .then((reply) => reply.structuredContent, () => undefined)
+        : undefined
       await nativePointer.before({ ...pointed, visible: nativePointVisible(onScreen, pointed) }, signal)
       signal.throwIfAborted()
     }
