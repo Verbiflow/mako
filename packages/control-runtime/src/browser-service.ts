@@ -111,7 +111,7 @@ const boxResult = z.lazy(() => z.object({
 }))
 const editableResult = z.lazy(() => z.object({
   result: z.object({
-    value: z.object({ tag: z.string(), length: z.number() }),
+    value: z.object({ tag: z.string(), length: z.number(), secret: z.boolean().optional() }),
   }),
 }))
 const scrollResult = z.lazy(() => z.object({
@@ -286,6 +286,18 @@ function keySpec(name: string): KeySpec {
     text: name,
   }
 }
+const KEY_GLYPHS = new Map([
+  ["Enter", "⏎"], ["Tab", "⇥"], ["Backspace", "⌫"], ["Delete", "⌦"], ["Escape", "esc"], ["Space", "space"],
+  ["ArrowUp", "↑"], ["ArrowDown", "↓"], ["ArrowLeft", "←"], ["ArrowRight", "→"], ["PageUp", "page up"], ["PageDown", "page down"],
+])
+/** How a recording's key hint names a key and its modifiers: "⌘A", "⇧⇥", "⏎". */
+function keyLabel(name: string, modifiers: number) {
+  const glyphs = (modifiers & MODIFIER_BITS.Control ? "⌃" : "") + (modifiers & MODIFIER_BITS.Alt ? "⌥" : "") +
+    (modifiers & MODIFIER_BITS.Shift ? "⇧" : "") + (modifiers & MODIFIER_BITS.Meta ? "⌘" : "")
+  const key = KEY_GLYPHS.get(name) ?? ([...name].length === 1 && modifiers ? name.toUpperCase() : name)
+  return glyphs + key
+}
+
 function modifierMask(modifiers: readonly Modifier[] | undefined): number {
   return (modifiers ?? []).reduce((mask, name) => mask | MODIFIER_BITS[name], 0)
 }
@@ -2511,9 +2523,15 @@ export class BrowserService {
         // empty input event that controlled forms may reject or use to move focus.
         if (command.clear && field.length > 0 && command.text === "")
           await this.keyPress(binding, keySpec("Backspace"), 0, signal)
-        else if (command.text !== "")
+        else if (command.text !== "") {
+          // A recording's key hint shows what was typed, never a password: secret fields show dots.
+          this.recordings.key(binding.target, { text: field.secret ? "•".repeat(Math.min(12, command.text.length)) : command.text })
           await send("Input.insertText", { text: command.text })
-        if (command.submit) await this.keyPress(binding, keySpec("Enter"), 0, signal)
+        }
+        if (command.submit) {
+          this.recordings.key(binding.target, { key: keyLabel("Enter", 0) })
+          await this.keyPress(binding, keySpec("Enter"), 0, signal)
+        }
         return {
           field: field.tag,
           cleared: command.clear && field.length > 0 ? field.length : 0,
@@ -2524,9 +2542,11 @@ export class BrowserService {
       case "press": {
         if (command.ref)
           await this.focusEditable(binding, command.ref, signal, false)
+        const spec = keySpec(command.key)
+        this.recordings.key(binding.target, { key: keyLabel(command.key, modifierMask(command.modifiers)) })
         await this.keyPress(
           binding,
-          keySpec(command.key),
+          spec,
           modifierMask(command.modifiers),
           signal
         )
@@ -3379,11 +3399,11 @@ export class BrowserService {
     ref: string,
     signal: AbortSignal,
     requireEditable = true
-  ): Promise<{ tag: string; length: number }> {
+  ): Promise<{ tag: string; length: number; secret?: boolean }> {
     const result = await this.callOnNode(
       binding,
       ref,
-      `function(){if(!this.isConnected)throw Error('Element detached: observe again');const tag=this.tagName.toLowerCase();const editable=this.isContentEditable||((tag==='input'||tag==='textarea')&&!this.disabled&&!this.readOnly)||tag==='select';if(${requireEditable}&&!editable)throw Error('Element <'+tag+'> is not editable; choose a text field, textarea, select or contenteditable ref');this.scrollIntoView({block:'center',inline:'center',behavior:'instant'});this.focus();const active=this.getRootNode().activeElement;if(active!==this&&!this.contains(active))throw Error('Element <'+tag+'> did not take focus; click it first or use coordinates');return {tag,length:String(this.value??this.textContent??'').length}}`,
+      `function(){if(!this.isConnected)throw Error('Element detached: observe again');const tag=this.tagName.toLowerCase();const editable=this.isContentEditable||((tag==='input'||tag==='textarea')&&!this.disabled&&!this.readOnly)||tag==='select';if(${requireEditable}&&!editable)throw Error('Element <'+tag+'> is not editable; choose a text field, textarea, select or contenteditable ref');this.scrollIntoView({block:'center',inline:'center',behavior:'instant'});this.focus();const active=this.getRootNode().activeElement;if(active!==this&&!this.contains(active))throw Error('Element <'+tag+'> did not take focus; click it first or use coordinates');return {tag,length:String(this.value??this.textContent??'').length,secret:tag==='input'&&(this.type==='password'||/password|one-time-code|cc-/.test(this.autocomplete||''))}}`,
       signal
     )
     return editableResult.parse(result).result.value
@@ -3392,12 +3412,12 @@ export class BrowserService {
   private async activeEditable(
     binding: Binding,
     signal: AbortSignal
-  ): Promise<{ tag: string; length: number }> {
+  ): Promise<{ tag: string; length: number; secret?: boolean }> {
     const result = await binding.connection.send(
       "Runtime.evaluate",
       {
         expression:
-          "(()=>{let a=document.activeElement;while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;if(!a||a===document.body)return null;const tag=a.tagName.toLowerCase();const editable=a.isContentEditable||((tag==='input'||tag==='textarea')&&!a.disabled&&!a.readOnly)||tag==='select';return editable?{tag,length:String(a.value??a.textContent??'').length}:{tag,length:-1}})()",
+          "(()=>{let a=document.activeElement;while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;if(!a||a===document.body)return null;const tag=a.tagName.toLowerCase();const editable=a.isContentEditable||((tag==='input'||tag==='textarea')&&!a.disabled&&!a.readOnly)||tag==='select';return editable?{tag,length:String(a.value??a.textContent??'').length,secret:tag==='input'&&(a.type==='password'||/password|one-time-code|cc-/.test(a.autocomplete||''))}:{tag,length:-1}})()",
         returnByValue: true,
       },
       signal,
@@ -3406,7 +3426,7 @@ export class BrowserService {
     const active = z
       .object({
         result: z.object({
-          value: z.object({ tag: z.string(), length: z.number() }).nullable(),
+          value: z.object({ tag: z.string(), length: z.number(), secret: z.boolean().optional() }).nullable(),
         }),
       })
       .parse(result).result.value
