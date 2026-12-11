@@ -163,6 +163,24 @@ Refs belong to the exact target's latest observation and expire on mutation.
 Coordinates require that target's latest screenshot `view` token. Reobserve
 before the next ref-based action; never carry tokens by label or position.
 Unknown outcomes require observation and are never automatically replayed.
+
+`handle.steps([...], {allowDestructive?})` sends several inputs in one call,
+so a short flow costs one turn without the agent writing its own checks
+between them. Each step is sent once, in order, and finds its element fresh
+by role and name, since a ref expires after the first input. A step's
+`expect` is waited for before the next step is sent; the first change that
+doesn't appear stops the rest with `step-unmet`, naming the step, what it
+expected and what the target showed instead. A step that fails keeps its own
+code and outcome, and an unknown one is never sent again. Before anything is
+sent, every step and expectation is checked, and a press on a control named
+for deleting, sending, paying, publishing or closing (or a command chord
+that quits, closes, sends or deletes) is refused with `destructive-step`
+unless the call passes `allowDestructive: true`. A click on a point can't be
+judged by its name, so it must say `destructive` itself. The judgment is a
+word list, so a step that only looks destructive can say `destructive:
+false`; `packages/control/test/batch-steps.mjs` replays an unmet change, an
+unknown outcome and the destructive refusals against a fake window.
+
 Native background/foreground routing remains host-owned. Page leases,
 generations and action-scoped focus emulation remain BrowserService-owned.
 Raw driver/page access is explicit through `control.native`, `window.raw` or
@@ -278,11 +296,34 @@ Recordings draw their own pointer, click ripples and key hints, and cut dead tim
 draws the same pointer with the same motion, and input waits for it to arrive while someone watches:
 [how a recording looks](local-control-recording-look.md) gives the motion, the rules and why.
 
+On a Mac, a recording's frames and a tab's live video are encoded by the video helper (`native/video-macos/main.swift`,
+VideoToolbox on the media engine), which holds no more memory than the few pictures it is working on. Its memory
+used to grow with every byte it was sent, to 2.3–3.6 GB in a 25 s recording, because the thread reading its input had
+no autorelease pool to free what it read; a 60 s 1080p60 recording now peaks at 62 MB. Reading, drawing and encoding
+overlap on three queues, so a picture is taken while the one before it is encoded and the encoder's own time no longer
+holds the next picture back. Live video's first frame waited 0.3–1 s for VideoToolbox to make
+the process's first low-latency session; the helper now starts that session, and an ordinary hardware one that encodes
+until it's ready, as soon as it knows the size. [The streaming notes](local-control-streaming.md#december-10-the-mac-helpers-memory-its-pipeline-and-its-first-frame)
+have the measurements.
+
 While someone watches, an agent's pointer input in an app's window waits for Mako's own pointer to glide there
 (280–650 ms), drawn over the window on the person's screen by a click-through, content-protected overlay from the
 desktop app and over the window's picture in the desk's preview card. The screen shows it only where the person can
 see the input land; nobody watching, nothing waits. [How a recording looks](local-control-recording-look.md#the-live-pointer-in-an-apps-window)
 has the gate, the overlay and their costs. The driver's own agent cursor stays quiet, below.
+
+While an agent sends input to an app on the person's own screen, the desktop app draws a soft glow around that window
+and a small bar under it, "Mako is using this window" with Stop. The person's own keyboard, mouse or trackpad in that
+window, a key while its app is in front, or Escape anywhere pauses the Thread's computer use at once: its next input is
+refused before the driver hears it as `person-paused`, a decision of the person's and never a failure, and it resumes
+with Resume on the bar or their next message. Stop ends it for the rest of the turn. Mako's own synthesized input
+never pauses it. [Who drives a window](local-control-drive.md) has the input watch, the host's gate and the words an
+agent reads.
+
+A native screenshot's view token holds where its window was. A coordinate action with it is refused before any input,
+as `window-changed`, once the window moved, was resized, left the screen or got a sheet or dialog of its app over it;
+the refusal says what changed and to take a new screenshot. Raw `get_window_state` screenshots return the same token,
+and actions without one go as before ([the API page](local-control-api.md) has the rules and their cost).
 
 The driver's agent cursor is quieted per session. It glides an overlay
 along a Dubins path to every new target and awaits the arrival before
@@ -418,6 +459,22 @@ An unchanged semantic observation refreshes its refs to the newest backend
 node ids. If the exact target disappears after an action dispatch, the outcome
 is `target-closed`/`unknown`; no other tab is selected and nothing is retried.
 
+A screenshot gives at most one image pixel per CSS pixel (fewer under `maxSide` or the 16-megapixel budget), in the
+format asked for, with the device pixel ratio and a clip in CSS pixels beside it. An area inside the view is taken
+from an unclipped capture of the whole view, never a CDP clip, because a clip resizes Chromium's capture surface:
+a screencast someone is watching gets frames of the clip's size, and a visible window would show them too. When the
+caller wants a JPEG of the whole view and the view is already at one pixel per CSS pixel (a device pixel ratio of
+1 and no classic scrollbar to leave out), Chromium encodes that JPEG at the requested quality and nothing else
+touches it. Every other shot (a PNG, a region or element, a resize for a higher ratio or `maxSide`, a scrollbar
+crop) starts from a lossless PNG of the view that sharp crops, resizes and encodes. The direct JPEG is checked
+against the crop and resize the sharp path would make and is taken again losslessly if either would change it, so
+both paths return the same format, size and fields. Skipping the PNG saved about 11 ms of a 48 ms screenshot at
+the median on a Mac (`scripts/bench-control-actions.ts`, headless Chrome at a ratio of 1). Chromium and sharp both
+encode with libjpeg-turbo, and the two JPEGs decoded to identical pixels. A Linux page that scrolls has a 15 px
+classic scrollbar and keeps the PNG path: cropping a JPEG from Chromium measured 3 ms slower than the PNG path in a
+2-CPU container and lost 2 dB. A higher ratio also keeps the PNG path, since only a clip would let Chromium do the
+resize. The page metrics and the window's size and ratio are read concurrently before the capture.
+
 A Chromium that Mako starts on a profile of its own never reaches the operating
 system's keychain. This covers the machine's browser, a cloud worker's, the
 artifact poster's, and every test and benchmark browser.
@@ -427,6 +484,23 @@ those flags, Chromium asks the login keychain for its "Chromium Safe Storage"
 key and the person sees a dialog for it. Its navigations can also stall until
 someone answers. A person's own browser on their own profile never gets these
 flags, because its cookies are encrypted with their real key.
+
+The dialog does more harm than the one browser it stalls. While it is open,
+other programs' reads of the login keychain wait behind it, and agents' coding
+tools keep their sign-ins there. On 2026-12-11 a benchmark started Chrome for
+Testing by hand, without the flags, and its dialog stayed open for over an hour.
+Fins failed as signed out, Threads hung while starting, and Mako had to be
+restarted. So the flags are a rule, not a habit: every launch takes them from
+`ownProfileChromiumFlags`, directly or through `HEADLESS_CHROME_ARGS`
+(`scripts/lib/headless-chrome.ts`), and never copies the flag by hand.
+`scripts/check-chromium-launch-flags.mjs` runs in `npm run lint`. It fails any
+array of launch arguments that holds `--remote-debugging-port`,
+`--remote-debugging-pipe`, `--user-data-dir=` or `--headless=` without them. It
+also fails a Playwright launch with `ignoreDefaultArgs`, which drops the
+no-keychain flags Playwright otherwise adds itself. The few launches that rightly
+go without the flags are listed in the check, each with its reason: the person's
+own application, Mako itself, and Windows-only scripts. A scratch script outside
+the repository isn't checked, so it imports the same function.
 
 External browsers are capability-discovered Chromium profiles, not a product
 allowlist: `browser-extension-setup.ts` recognizes bounded user-data roots from
@@ -526,6 +600,45 @@ covers it against a fake daemon, `scripts/benchmark-control-driver.mjs`
 measures the topology, and the audits are
 `docs/audits/2026-10-12/control-driver-broker.md` and
 `docs/audits/2026-10-12/driver-snapshots/README.md`.
+
+## Granting computer use on a Mac: the permission card
+
+Computer use on a Mac needs two grants for Mako, which only the person can
+give in System Settings › Privacy & Security: Accessibility, to click and type,
+and Screen Recording, to see the windows agents work in. Asking for them
+(Settings › Integrations' Allow access, the Appshot shortcut, or
+`mako:computer-permissions-request` from any other surface) no longer raises
+the system's prompts in front of Mako. The desktop app opens the pane for the
+first grant still missing and stands a small card beside System Settings'
+window (`electron/permission-card-electron.ts`, its page
+`src/permission-card/page.ts`): Mako's icon, which the person drags straight
+into the pane's list, and one line saying what to do.
+
+- **Beside, never centered.** The card finds System Settings' window by its
+  bundle id's process through Core Graphics (`WINDOW_LIST_SCRIPT`, a window's
+  frame needs no grant, only its title would) and stands to its right, else
+  to its left, else over its sidebar's foot (`cardPlacement`). It follows the
+  window as it moves. It is a non-activating panel floating over System
+  Settings: pressing it never brings Mako's own windows forward.
+- **The drag is the app.** Dragging the icon starts a file drag of the
+  running app's bundle (`webContents.startDrag`), which the list takes as
+  Finder's own drag would. The row added is the running build's own, by its
+  bundle id: before the pane opens, a row macOS no longer honours is dropped
+  for this app's id only, read from its Info.plist, so a review or scratch
+  build never touches the release's grants.
+- **Each grant is seen as it lands.** The card reads the grants every 400 ms
+  (`isTrustedAccessibilityClient`, the capture preflight). Accessibility on,
+  it says so, opens the Screen Recording pane and moves beside it; both on,
+  it says computer use is ready and leaves. The host reads the grants from
+  the desktop at each use, so agents carry on with no restart; Settings reads
+  them again when its window is focused.
+- **No dead end.** System Settings closed with the grant still off: the card
+  offers to open it again. The card has a close button, and gives up by
+  itself after 15 minutes so nothing polls forever.
+
+`scripts/test-permission-card.ts` holds the order of grants, the placement,
+the words and the window it finds. A checkout runs as `Electron.app`, so the
+card offers that bundle; the packaged app offers itself.
 
 ## The live preview card
 

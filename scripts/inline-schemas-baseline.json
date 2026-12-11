@@ -138,7 +138,7 @@
   "scripts/bench-views.ts": 2,
   "scripts/benchmark-control-agents.ts": 12,
   "scripts/benchmark-control-runtime.ts": 3,
-  "scripts/browser-control-fixture.ts": 18,
+  "scripts/browser-control-fixture.ts": 17,
   "scripts/check-streams.ts": 1,
   "scripts/decode-native.ts": 3,
   "scripts/desktop-crash-check.ts": 2,

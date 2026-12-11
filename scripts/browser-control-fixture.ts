@@ -4,6 +4,8 @@ import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 
 const screenshotPixels = (await sharp({ create: { width: 1600, height: 1200, channels: 3, background: "white" } }).png().toBuffer()).toString("base64")
+const CaptureFormatSchema = z.enum(["png", "jpeg"]).default("png")
+const CaptureClipSchema = z.object({ width: z.number(), height: z.number(), scale: z.number() }).optional()
 
 const commandSchema = z.object({
   id: z.number(),
@@ -65,6 +67,12 @@ export async function browserFixture() {
     selectorPresent: boolean
     inflight: number
     coarseView: boolean
+    /** window.devicePixelRatio. Screenshots come back at this many pixels per CSS pixel. */
+    density: number
+    /** Pixels a classic scrollbar takes from the 800-px CSS view: window.innerWidth includes it, clientWidth doesn't. */
+    scrollbar: number
+    /** Pixels per CSS pixel of an unclipped capture, when the view changed after its density was read. */
+    captureDensity?: number
     /** What Browser.getVersion reports; a headless Chrome says HeadlessChrome here. */
     userAgent: string
   }
@@ -84,6 +92,8 @@ export async function browserFixture() {
     selectorPresent: false,
     inflight: 0,
     coarseView: false,
+    density: 2,
+    scrollbar: 0,
     userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/156.0.0.0 Safari/537.36",
   }
   let delayed: (() => void) | undefined
@@ -212,9 +222,9 @@ export async function browserFixture() {
           if (expression === "document.visibilityState")
             reply({ result: { value: page.hidden ? "hidden" : "visible" } })
           else if (expression.includes("width: window.innerWidth"))
-            reply({ result: { value: { density: 2, width: 800, height: 600 } } })
+            reply({ result: { value: { density: page.density, width: 800 + page.scrollbar, height: 600 } } })
           else if (expression === "window.devicePixelRatio")
-            reply({ result: { value: 2 } })
+            reply({ result: { value: page.density } })
           else if (expression.includes("window.scrollX"))
             reply({ result: { value: { x: page.scroll.x, y: page.scroll.y } } })
           else if (expression.includes("MutationObserver")) {
@@ -377,13 +387,26 @@ export async function browserFixture() {
           break
         }
         case "Page.captureScreenshot": {
-          if (!page.coarseView) {
+          const format = CaptureFormatSchema.parse(command.params.format)
+          const clip = CaptureClipSchema.parse(command.params.clip)
+          if (!page.coarseView && page.density === 2 && !page.scrollbar && page.captureDensity === undefined) {
             reply({ data: screenshotPixels })
+            break
+          }
+          if (!page.coarseView) {
+            // A capture as Chromium makes it: the requested format, a clip at its scale times the density, else the
+            // whole window (its scrollbar too) at the density.
+            const ratio = page.captureDensity ?? page.density
+            const [width, height] = clip
+              ? [Math.round(clip.width * clip.scale * page.density), Math.round(clip.height * clip.scale * page.density)]
+              : [Math.round((800 + page.scrollbar) * ratio), Math.round(600 * ratio)]
+            const image = sharp({ create: { width, height, channels: 3, background: "white" } })
+            void (format === "jpeg" ? image.jpeg() : image.png()).toBuffer()
+              .then((bytes) => reply({ data: bytes.toString("base64") }))
             break
           }
           // The 800×600 CSS view returned 2.5% below one pixel per CSS pixel;
           // clips honour their requested scale.
-          const clip = z.object({ width: z.number(), height: z.number(), scale: z.number() }).optional().parse(command.params.clip)
           const [width, height] = clip
             ? [Math.round(clip.width * clip.scale * 2), Math.round(clip.height * clip.scale * 2)]
             : [780, 585]

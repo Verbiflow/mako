@@ -153,3 +153,53 @@ Mako's drivers against the `mako` stub. The primer cases in `scripts/eval-orch-t
 tempt a wrong route: raw Git branches, `gh pr`, a hand-started server, `osascript` or `screencapture`, a browser
 library of the agent's own, a crontab, or telling the person to click. `--primer off` is the arm without the slot
 layers. Per-call routing still runs there, so the difference between the two arms is what the words add.
+
+### What the model saw
+
+The arms above measure what the words add across many runs; one turn's trace says whether they arrived. With
+Settings › Maintenance' originals on, a finished turn's footer offers **What it saw**: the context the model received
+for that turn, read from the harness's own record on this computer (`contracts/model-trace.ts`). It opens in the page
+under the turn, not over it: a list of the parts moved through with the arrow keys, the chosen part beside it, and
+Escape or ✕ to close it with focus back on its button. Its parts:
+
+- **Instructions**: the system prompt, developer context and messages the request carried, in order, each marked as
+  the harness's, Mako's, the person's (a project's AGENTS.md) or the tool list. Mako's blocks are named where they
+  sit: Codex tags each of Mako's entries (`<mako_01>`), and inside Claude Code's system prompt the primer's blocks are
+  found whole (`namedLayers`).
+- **Delivered**: the prompt, steers and queued messages as the harness recorded them, Mako's note split off the words
+  (`withoutMakoFraming`).
+- **Compactions**: tokens before and after, the summary where the record has it, and how many messages were kept
+  word for word.
+- **Cut**: a tool output saved to a file or cut in the middle, older tool results cleared, a response stopped at its
+  token limit.
+- **Responses**: each response's model, id, stop reason, tokens, and what its request carried.
+- **Not shown**: what this harness doesn't let Mako see, said rather than guessed.
+
+It's a harness-contract capability (`live.modelTrace`, the contract's "What the model saw"): a harness that records
+its requests reads them (`harnesses/<id>/model-trace.ts`), and every other declares why it can't and what stays
+unknowable. Shared code picks the turn by the prompt's ids, else its time and words (`pickTurn`), and never names a
+harness.
+
+OpenCode keeps no record of its requests, so Mako's plugin (`opencode/call-plugin.ts`, loaded into every launch) writes
+one: a line per request its `context` and `compaction` session hooks pass, in a folder in the system's temporary
+folder (`mako-opencode-requests`, one file a session, readable only by the person), the system blocks and tool list
+only when they change, up to 8 MB a session, after which the trace says the rest isn't recorded. The system clears
+that folder in time; a session whose record is gone says so. `scripts/test-model-trace-opencode-live.ts` runs
+OpenCode itself against the scripted model and checks the trace against the request the model got.
+
+It holds a session's context, so it stays local. `mako:model-trace` answers only this computer's desk
+(`LOCAL_ONLY` in `transport/callers.ts`): another device, a cloud machine, the account and an agent's shell are
+refused. Before an answer leaves the host every value this computer holds is hidden as its name (`redactHeld`, the
+held-redaction path) and bearer and `KEY=value` credentials are scrubbed; each text is then cut to 32,000 characters
+and the whole to 400,000, each cut marked `[trimmed: N more characters]` and the total left out said above the part
+shown. Nothing writes a trace to a log, a snapshot, sync or the cloud. `npm run test:model-trace` holds the readers, the redaction
+(with a fake secret), the cap and the door.
+
+| Harness | Read from | Shown | Unknowable |
+| --- | --- | --- | --- |
+| Claude Code | Its transcript: `api-request-shape` and `api-request` (builds that record requests, 2.1.3xx on), `compact_boundary`, `user` and `assistant` records | System prompt blocks with Mako's named, the tool list, request parameters and message count, prompt and steers with Mako's note, queued messages, compactions with summary, tokens and the kept tail, cut and cleared tool outputs, each response's model, id, stop reason, usage, tier | The request's messages themselves (named by hash; the turn's own records stand for them); an older build's request (it records none) |
+| Codex | Its rollout: `session_meta`, `response_item`, `turn_context`, `token_usage_record`, `compacted` | Base instructions, developer context with Mako's `<mako_NN>` entries, the tool list, the project's AGENTS.md and environment, prompt and steers with Mako's note, compactions' tokens and kept messages, outputs and entries cut in the middle, each response's id, model, effort, usage and timing | A compaction's summary (compacted on OpenAI's side and kept encrypted); tools' descriptions and schemas |
+| Cursor | Nothing: its service builds the request; the SDK's store keeps turns as blobs | The reason | System prompt and the rules applied, Mako's note in place, tools and parameters, compaction summaries and tail, response model and stop reason |
+| OpenCode | Mako's record of its requests: Mako's plugin writes each request OpenCode's `context` and `compaction` session hooks pass (2.4.4 on) | System blocks with Mako's named, the tool list with each tool's description, the model and agent, token limit and message count of each request, the person's words and queued messages, compaction requests with their message count, tool outputs OpenCode cut | Responses' usage and stop reason (OpenCode keeps them in its session, outside the request); earlier messages' text (counted only); tools' input schemas; turns run before Mako recorded them or outside Mako |
+| Devin | Its CLI store (`sessions.db`): the session's main chain, each chain it compacted read before it (`summarized_from`) | Its system prompt and the system messages added on the way (system info, rules, skills) with Mako's named, prompt and steers, compactions with their trigger (`file_compactor`, `async_file_compactor`) and summary, lists and outputs it cut, each response's model, request id, finish reason and usage | The tools and their schemas; each request's parameters |
+| Grok, Antigravity | Nothing: ACP carries the prompt, replies and a usage reading, never the request | The reason | System prompt and where Mako's words sit in it, tools and parameters, compaction summary and tail, response model and stop reason |

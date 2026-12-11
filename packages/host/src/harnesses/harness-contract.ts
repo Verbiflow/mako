@@ -309,6 +309,18 @@ export const HARNESS_CONTRACT = {
   spend: { area: "usage", label: "Tokens spent", asks: "The tokens a session spent.", declared: "`usage.tokens`", proof: "`test-usage-declarations.ts`; `test-session-usage.ts`", read: ({ usage }) => usage.tokens },
   cost: { area: "usage", label: "Cost", asks: "What a session cost.", declared: "`usage.cost`", proof: "`test-usage-declarations.ts`", read: ({ usage }) => usage.cost },
   limits: { area: "usage", label: "Limits", asks: "Each account's limits, and another account offered as one nears its limit.", declared: "`usage.limitSwitch`, `accounts.accountUsage`", proof: "`scripts/test-limit-or-cut.ts`; the harness's usage tests", read: ({ usage }) => usage.limitSwitch },
+  modelTrace: {
+    area: "usage", label: "What the model saw",
+    asks: "Each turn's context as its model received it, under the turn's debug view: the instruction layers with Mako's named, the words delivered, compactions with the verbatim tail kept, what was cut, and each response's metadata; and what it can't show, said rather than guessed.",
+    declared: "`live.modelTrace`",
+    proof: "`scripts/test-model-trace.ts`",
+    read: ({ definition: { live } }) => {
+      const trace = live.modelTrace
+      const unknown = trace.unknowable.length ? ` Not shown: ${trace.unknowable.join(" ")}` : ""
+      if (trace.kind === "recorded") return implemented(`${trace.via}${unknown}`)
+      return driverAbsent({ ...trace, reason: `${trace.reason}${unknown}` })
+    },
+  },
   contextBreakdown: { area: "usage", label: "Context breakdown", asks: "What fills the context window, itemized.", declared: "`live.contextBreakdown`", proof: "the harness's live context test", read: ({ capabilities }) => capabilities.contextBreakdown },
   limitsRead: {
     area: "usage", label: "Limits kept current",

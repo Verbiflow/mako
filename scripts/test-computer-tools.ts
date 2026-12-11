@@ -284,6 +284,8 @@ try {
   }> = []
   const browserCommands: unknown[] = []
   let browserOwnerReleases = 0
+  /** What each input asked the desktop before it went (`NativeDriveGate`): the window and the tool. */
+  const driveAsks: unknown[] = []
   const control = createServer((request, response) => {
     let body = ""
     request.on("data", (chunk: Buffer) => {
@@ -298,6 +300,14 @@ try {
         return
       }
       const parsed = z.json().parse(JSON.parse(body))
+      // The desktop answers each input's ask with the drive's state; nobody here has paused or stopped it.
+      if (request.url === "/computer-drive") {
+        driveAsks.push(parsed)
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ ok: true, value: { state: "active" } }))
+        return
+      }
       if (request.url === "/browser") {
         browserCommands.push(parsed)
         response
@@ -969,6 +979,7 @@ try {
 
     await server.close()
     assert.ok(browserOwnerReleases > 0)
+    assert.ok(driveAsks.some((ask) => JSON.stringify(ask) === JSON.stringify({ pid: 42, windowId: 7, tool: "click" })), "an input asks the desktop first, naming its window")
     control.close()
     delete process.env.MAKO_CONTROL_URL
     delete process.env.MAKO_CONTROL_TOKEN

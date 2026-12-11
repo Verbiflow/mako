@@ -222,6 +222,8 @@ const reads = [
   /** A viewer's next packets of a simulator's screen: a repeat answered with the first answer loses nothing it can't redraw from the next key frame. */
   "mako:simulators-watch",
   "mako:live-context-breakdown",
+  /** What the model saw in a turn, read from the harness's record; changes nothing. */
+  "mako:model-trace",
   "mako:live-read",
   "mako:live-attach",
   "mako:live-locate",
@@ -237,6 +239,8 @@ const reads = [
   /** Answers from memory: where this device listens directly, and what it carries there. */
   "mako:direct-routes",
   "mako:direct-routes-reading",
+  /** Reads this Mac's idle time and banner settings; tells the account nothing. */
+  "mako:notice-route",
   /** Reads every place's usage from the account; asked twice, read twice. */
   "mako:account-usage-places",
   /** Reads the account's machine time; asked twice, read twice. */

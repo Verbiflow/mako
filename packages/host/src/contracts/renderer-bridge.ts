@@ -93,6 +93,7 @@ import type {
   NotificationDelivery,
   NotificationPermission,
 } from "./notifications.js"
+import type { NoticeRoute } from "./notice-route.js"
 import type { LiveAction, LiveActionInput } from "./live-actions.js"
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { ChildTranscripts } from "@mako/sessions/children"
@@ -597,6 +598,9 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<LiveSnapshot | null>("mako:live-snapshot", id),
     liveContextBreakdown: (id: string) =>
       invokeTrustedHost<ContextBreakdown | null>("mako:live-context-breakdown", id),
+    /** What the model saw in a turn; answered only to this computer's desk. */
+    modelTrace: (target: import("./model-trace.js").ModelTraceTarget, turn: import("./model-trace.js").ModelTraceTurn) =>
+      invokeTrustedHost<import("./model-trace.js").ModelTraceAnswer>("mako:model-trace", target, turn),
     liveSuggest: (id: string) =>
       invokeTrustedHost<import("./prompt-suggestions.js").PromptSuggestion | null>("mako:live-suggest", id),
     liveRead: (id: string, input: LiveHistoryRead) =>
@@ -718,6 +722,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudAccount: () => invokeTrustedHost<CloudAccount>("mako:cloud-account"),
     /* What every place of the account spent, and its plans, as each last said; null with no account or a cloud without them. */
     accountUsagePlaces: () => invokeTrustedHost<AccountUsageAnswer | null>("mako:account-usage-places"),
+    /* Where an ask that needs the person goes from this Mac now, and why; null where the host never holds one for its banner. */
+    noticeRoute: () => invokeTrustedHost<NoticeRoute | null>("mako:notice-route"),
     cloudMachineTime: () => invokeTrustedHost<CloudMachineTimeView | null>("mako:cloud-machine-time"),
     cloudThreadMachine: (conversationId: string) => invokeTrustedHost<CloudThreadMachineView | null>("mako:cloud-thread-machine", conversationId),
     cloudKeepAwake: (conversationId: string, until: number | null) => invokeTrustedHost<CloudThreadMachineView | null>("mako:cloud-keep-awake", conversationId, until),
