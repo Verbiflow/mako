@@ -25,7 +25,6 @@ import { FileIcon } from "lucide-react"
 import { formatBytes } from "@/lib/format"
 import { Prose } from "@/components/transcript/markdown"
 import { TabularPreview } from "@/components/viewer/tabular-preview"
-import { ZoomImage } from "@/components/viewer/zoom-surface"
 import type { FileContents } from "@/lib/types"
 import { viewerFileUrl, type ViewerRenderMode } from "@/state/viewer"
 
@@ -316,14 +315,14 @@ function workspaceUrlTransform(url: string): string {
 function MediaPreview({ file }: { file: FileContents }) {
   if (file.previewUrl && file.media === "image") {
     return (
-      // Zooms and pans in place, as the lightbox does (`ZoomImage`): pinch, scroll, drag, double-click, ⌘+ ⌘− ⌘0.
-      <ZoomImage
-        src={viewerFileUrl(file.previewUrl)}
-        alt={file.path}
-        natural={file.width && file.height ? { width: file.width, height: file.height } : undefined}
-        className="flex h-full min-h-56 w-full bg-shell/40 p-5"
-        imageClassName="m-auto block max-h-full max-w-full object-contain shadow-[var(--elevation-surface)]"
-      />
+      <div className="flex min-h-full items-center justify-center overflow-auto bg-shell/40 p-5">
+        <img
+          src={viewerFileUrl(file.previewUrl)}
+          alt={file.path}
+          draggable={false}
+          className="max-h-full max-w-full object-contain shadow-[var(--elevation-surface)]"
+        />
+      </div>
     )
   }
   if (file.previewUrl && file.media === "pdf") {

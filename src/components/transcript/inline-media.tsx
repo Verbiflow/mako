@@ -6,7 +6,6 @@ import { MediaVideo } from "@/components/viewer/media-video"
 import type { MediaTile } from "@/components/viewer/media-tile-context"
 import { mediaBox, naturalSize, type MediaSize } from "@/components/viewer/media-tile-layout"
 import { useDevicePixelRatio } from "@/components/viewer/use-device-pixel-ratio"
-import { usePinchToOpen } from "@/components/viewer/use-pinch-to-open"
 import type { FileContents } from "@/lib/types"
 import { lonePictureUrl } from "@/lib/transcript-media"
 import { cn } from "@/lib/utils"
@@ -46,15 +45,12 @@ export function InlineMedia({ hostRef, path, name, format, file, error, tile, si
   const pixels = naturalSize(known?.width, known?.height, ratio)
   const url = file?.previewUrl
   const lone = file && format === "image" ? lonePictureUrl(file, ratio) : url
-  // A pinch out on the picture opens it in the lightbox, where it zooms; it never zooms the page.
-  const pinch = usePinchToOpen(onOpen)
   if (tile?.kind === "hidden") return <div ref={hostRef} hidden data-inline-file-preview={path} />
   if (tile) {
     const picture = format === "image" ? file?.thumbnailUrl ?? url : file?.posterUrl
     return (
       <div ref={hostRef} data-inline-file-preview={path} data-media-tile className="w-full min-w-0">
         <button
-          ref={pinch}
           type="button"
           aria-label={tile.more ? `Open ${name} and ${tile.more} more` : `Open ${name}`}
           onClick={onOpen}
@@ -126,7 +122,7 @@ export function InlineMedia({ hostRef, path, name, format, file, error, tile, si
     <div ref={hostRef} data-inline-file-preview={path} data-inline-media={format} className="not-prose my-3 w-full">
       <div className="group/media relative max-w-full" style={box}>
         {format === "image" ? (
-          <button ref={pinch} type="button" aria-label={`Open ${name}`} onClick={onOpen} className="pressable block size-full cursor-zoom-in overflow-hidden media-surface border border-hairline bg-shell/40">
+          <button type="button" aria-label={`Open ${name}`} onClick={onOpen} className="pressable block size-full cursor-zoom-in overflow-hidden media-surface border border-hairline bg-shell/40">
             {lone ? (
               <img
                 src={lone}

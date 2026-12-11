@@ -102,8 +102,6 @@ const SUITES = [
   [17, "test:agent-load-ui", LINUX],
   // Drawn with ⌘ chords and a finger's touches, as the desk and a phone take them.
   [25, "test:image-markup-ui", MAC],
-  // A picture zoomed by a trackpad's pinch, a scroll, a double-click and ⌘ keys on the desk, and by fingers on a phone.
-  [30, "test:image-zoom-ui", MAC],
   // A desk window under another app's of its own size hears it's covered, through the Mac helper.
   [15, "test:window-cover", MAC],
   [20, "test:page-assets-ui", MAC],
