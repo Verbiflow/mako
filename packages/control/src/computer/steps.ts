@@ -125,6 +125,15 @@ const QUIET_MS = 1_000
  */
 const RECHECK_MIN_MS = 25
 const RECHECK_MAX_MS = 200
+/** What a driver says when an element has no confirm action. */
+const UNSUPPORTED_CONFIRM = [
+  "unsupported",
+  "not supported",
+  "not available",
+  "not implemented",
+  "-25205",
+  "-25206",
+]
 const DEFAULT_TIMEOUT_MS = 5_000
 const DEFAULT_EVERY_MS = 250
 const FILL_WAIT_MS = 1_500
@@ -327,10 +336,21 @@ export function computerHelpers(
     )
     return line ? lineAddress(line) : undefined
   }
+  // A plain search rather than a backtracking pattern: the message is the
+  // driver's, and `confirm.*unsupported` ran in polynomial time on a long
+  // run of "confirm". A line names confirm (AXConfirm included), then says
+  // it is unsupported.
   const unsupportedConfirm = (error: Error): boolean =>
-    /(?:confirm|AXConfirm).*(?:unsupported|not supported|not available|not implemented|-25205|-25206)/i.test(
-      error.message
-    )
+    error.message
+      .toLowerCase()
+      .split(/\r\n|[\n\r\u2028\u2029]/)
+      .some((line) => {
+        const at = line.indexOf("confirm")
+        return (
+          at >= 0 &&
+          UNSUPPORTED_CONFIRM.some((term) => line.includes(term, at + 7))
+        )
+      })
   const listWindows = async (pid: number): Promise<JsonObject[]> => {
     if (!api.list_windows) return []
     const result = await call("list_windows", { pid })

@@ -453,6 +453,29 @@ const uncertain = computerHelpers(
 )
 await assert.rejects(() => uncertain.submit("s0000000c:1"), /outcome unknown/)
 assert.equal(uncertainCalls, 1, "an unknown confirm outcome is never repeated")
+// Which refusals mean "no confirm action": a line naming confirm, then that it
+// is unsupported. A plain search, so a long run of "confirm" stays linear.
+const fallsBack = async (message) => {
+  const actions = []
+  await computerHelpers(
+    {
+      click: async (args) => {
+        actions.push(args.action)
+        if (args.action === "confirm") throw new Error(message)
+        return { route: "accessibility" }
+      },
+    },
+    { target: { pid: 42, window_id: 7 } }
+  )
+    .submit("s0000000c:1")
+    .catch(() => undefined)
+  return actions.includes("press")
+}
+assert.equal(await fallsBack("Confirm: action not supported (-25206)"), true)
+assert.equal(await fallsBack("AXCONFIRM -25205"), true)
+assert.equal(await fallsBack("unsupported before confirm"), false)
+assert.equal(await fallsBack("confirm failed\nnot supported here"), false)
+assert.equal(await fallsBack(`${"confirm".repeat(100_000)}!`), false)
 
 // routes: verdicts before a round trip, from the window list and the page routes.
 const verdicts = await h.routes({ pid: 42, window_id: 7 })
