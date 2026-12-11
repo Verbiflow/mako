@@ -251,7 +251,10 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
       const { pull, method: used, author, queued } = await mergePullRequest(one.root, method, deps.person, as === "app", landingFor(conversationId, one.root))
       deps.changed()
       const named = place.repositories.length > 1 ? `${one.name}: ` : ""
-      if (queued) return `${named}Added #${pull.number} to ${pull.base}'s merge queue: GitHub lines it up with other landers, runs its checks against what lands first, and merges it. The branch is kept.`
+      if (queued) {
+        const place = queued.position ? ` at place ${queued.position}` : ""
+        return `${named}Added #${pull.number} to ${pull.base}'s merge queue${place}: GitHub checks it again on ${pull.base} with what lands ahead of it, and merges it once they pass. Nothing to bring in first. To hear how it ends, wait on #${pull.number} until merge: it wakes you when it merges, or if the queue takes it out (its merge group's checks failed, or it conflicts), and pull_request_status then says why. The branch is kept.`
+      }
       return `${named}${pull.state === "merged" ? "Merged" : "Asked GitHub to merge"} #${pull.number} into ${pull.base} (${used}${author ? `, ${authorWords(author)}` : ""}). The branch is kept.`
     },
     async rerun(conversationId, { repository } = {}) {
