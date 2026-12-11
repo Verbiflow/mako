@@ -389,11 +389,25 @@ await state.tab.locator({role: 'listitem', name: 'Card'}).dragTo(state.tab.locat
 await state.tab.locator({role: 'button', name: 'Far away'}).scrollIntoView();
 ```
 
-A page wait checks the page every 50 ms from the session, never from page
-timers: Chrome runs a hidden tab's timers about once a second, which would make
-each wait in a background task tab up to a second late. It slows its pace on pages where
-reading the text takes longer, and an invalid `selector` is refused as
+A page wait for `text` or `selector` (alone, or with `hidden`) checks once,
+then again on each change to the page's DOM, and answers on the change that
+meets it. Mutations need no page timer, so a hidden task tab, whose timers
+Chrome runs about once a second, is not late. The page re-checks at most once
+per twice its last check's time, so reading a large page's text takes no more
+than a third of its time. Each watch lasts at most a second and is armed again
+with a fresh check, which catches text a stylesheet shows without a DOM change.
+The session holds the deadline too, since a hidden or paused tab may never run
+the page's own timer, and a navigation that replaces the document is watched
+again in the new one. A wait that also names `url`, `title` or `networkIdle`
+checks every 50 ms from the session. An invalid `selector` is refused as
 `invalid-request`.
+
+A click sends its move, press and release at once rather than waiting for
+each reply: Chromium answers a move only at its next animation frame, which
+cost about 16 ms a click headless. Each event still leaves after the one before
+it, and a press that left is always followed by exactly one release. `scroll`
+answers when the page's scroll ends (`scrollend`), at once when nothing under
+the pointer can move that way, and after 250 ms at most.
 
 `inspect` is read-only. `hover`, `drag` and `scrollIntoView` return
 `{status:'dispatched', verification:'not-requested', result}`. `drag` handles both

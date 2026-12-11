@@ -183,11 +183,24 @@ and every model asked to list its windows counted them at every size of
 context (F11). `view(target)` reads a window as one line per element
 (~13 tokens a line against ~65 as JSON: 12,006 tokens for a real window's
 state, 838 as lines); `act(action, args)` performs one action and returns
-the lines that appeared and disappeared, re-reading every 250 ms while
-nothing has changed (a WebKit page transition outlasted one settle and
-the empty delta cost a turn), so a click and what it revealed are one
-call and one turn; its receipt also names same-application windows opened
-or closed by the action. `expect` stops a chained program with the current
+the lines that appeared and disappeared, so a click and what it revealed
+are one call and one turn; its receipt also names same-application windows
+opened or closed by the action. While nothing has changed it re-reads on
+evidence, not a fixed grid: the gap is a third of the time since dispatch
+(25 to 200 ms), and the driver's answer wakes a read at once (on a Mac the
+driver answers only once the application's accessibility notifications go
+quiet). With neither `wait` nor a postcondition it stops a second after
+dispatch if the window hasn't changed and has been read since the driver
+answered; `fill` stops once the window has stayed the same for a second
+without its text. It used to re-read every 250 ms for 2.5 s (`fill` every
+150 ms for 1.5 s), so every action with no visible effect cost 2.8 s and a
+change was seen up to 250 ms late. An explicit `wait` and a postcondition
+are still watched to their deadline, so a caller that knows a transition is
+slow (a WebKit page transition outlasted the old 400 ms settle) passes
+`wait`. The receipt's `verification.ended` says what ended the watch
+(`seen`, `quiet` or `wait`) and `verification.ms` when;
+[local-control-act-settle.md](local-control-act-settle.md) has the
+measurements and the risk. `expect` stops a chained program with the current
 view in the error when the screen is not what it assumed. Every read is a
 new driver snapshot and only its newest tokens are valid. `token(line)`
 extracts one without hand-parsing it; never remap an older token by role or
@@ -376,7 +389,9 @@ its README holds the coverage per compositor and what each needs.
 
 Browser actions publish input-mode JSON Schemas (defaults optional, every
 field described, `$defs` kept) through `help`. Input is real:
-click moves, presses with a buttons mask and releases on its own budget; type
+click sends its move, press and release together, as Playwright and Puppeteer do, since Chromium answers a move
+only at its next frame; each event still leaves only after the one before it, so an input gate (the live view's
+pointer) that holds events cannot reorder them. A press that left gets exactly one release, on its own budget; type
 checks editability and can clear and submit; press covers the keys insertText
 cannot. An attached Electron/Chromium route names one verified application
 generation as `app:<bundle>:<pid>:<nonce>`; a live id is never replaced,
@@ -385,7 +400,8 @@ application. Observations carry element states, viewport scroll context, paging
 (`offset`/`nextOffset`) and short per-observation refs. The navigation waiter
 marks its event boundary before dispatching `Page.navigate`: the reply and the
 new document's lifecycle events can share one frame. Wheel scrolls settle on the
-compositor, so the scroll position is read after it stops moving. A malformed
+compositor, so the page listens for the scroll before the wheel is sent and the position is read on its `scrollend`,
+at once when nothing under the pointer can move that way, or after 250 ms. A malformed
 frame is dropped, never allowed to close the shared socket. An open JavaScript
 dialog blocks every action on its tab except `dialog`, `events`, `release` and
 `close`; a per-tab `auto` policy answers dialogs as they open and records the
@@ -393,8 +409,9 @@ answer as a `mako.dialogAutoHandled` event through the connection's cursor
 sequence. Downloads use `Page.setDownloadBehavior` so they work over the
 extension transport, which has no `Browser` domain; the desk browser maps
 `Page.printToPDF` onto Electron's own printer because its debugger lacks it.
-Cookie listings omit values unless `includeValues` is set. `wait` polls inside
-the page in slices shorter than the request timeout, and `networkIdle` counts
+Cookie listings omit values unless `includeValues` is set. `wait` for a selector or text watches the page's DOM
+mutations in arms of at most a second, each shorter than the request timeout; url, title and `networkIdle` poll from
+the session, and `networkIdle` counts
 requests from `Network` events, so only network events the tab really emits
 belong in a fixture that tests it.
 An unchanged semantic observation refreshes its refs to the newest backend

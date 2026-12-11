@@ -2,6 +2,7 @@ import { retryWords } from "@mako/host/contracts/delivery-retry"
 import { describePromptRecovery } from "@mako/host/contracts/prompt-recovery"
 import type { InterruptionReason, LiveRequest } from "@/lib/types"
 import { turnStopLabel, type TurnStop } from "@/state/prompt-delivery"
+import { localWords } from "@mako/protocol/computer-words"
 
 /**
  * What a person can do about a message that didn't finish. One of them is
@@ -72,7 +73,7 @@ export function usageLimitReset(request: Pick<LiveRequest, "status" | "failure">
 }
 
 /** A new thread opens in the same folder over the same transport, so it can't escape these. */
-const NO_FRESH_ESCAPE = new Set<LiveRequest["failure"]>(["auth", "permission", "sign-in-check", "transport-limit", "missing-folder", "launch-failed"])
+const NO_FRESH_ESCAPE = new Set<LiveRequest["failure"]>(["auth", "permission", "sign-in-check", "transport-limit", "missing-folder", "launch-failed", "keychain-locked", "keychain-denied"])
 
 /**
  * The recovery a request offers, from what the host decided about it (its
@@ -264,6 +265,10 @@ function recoveryGuidance(
       return `Mako couldn't reopen this ${agent} session; the transcript and your message are kept, and a new thread can carry on.`
     case "rejected-input":
       return `${agent} refused the message as sent; change its text, attachments or model, then send it again.`
+    case "keychain-locked":
+      return localWords(`This Mac's keychain was locked or showing a dialog, so ${agent} never got it; sending it again is safe once the keychain reads.`)
+    case "keychain-denied":
+      return localWords(`This Mac's keychain refused ${agent}'s sign-in, so nothing was sent; send it again, and when macOS asks, unlock the keychain or choose Always Allow.`)
     default:
       return safe
   }
