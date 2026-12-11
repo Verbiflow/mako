@@ -105,6 +105,7 @@ export {
   type ComputerHelpers,
   type FillResult,
   type RouteVerdicts,
+  type StepClock,
   type SubmitResult,
   type Target,
 } from "./steps.js"
