@@ -1080,3 +1080,51 @@ host's own full frame again, read after the fixture stopped: 47.1 dB, mean
 difference 0.76, in each of three runs, where the frame kept from before scored
 22.5 dB. The rate is unchanged: 59.2 and 59.1 fps idle (gaps p95 21 and 20 ms),
 59.1 fps with the host's thread held 80% of the time (gaps p95 23 ms).
+
+## December 10: the Mac helper's memory, its pipeline and its first frame
+
+The control media baseline (`docs/public-audits/2026-12-10/control-perf/media-baseline.md`) found three things wrong
+with the Mac helper's `frames` mode. Its resident memory grew with every picture it was sent: 2.3–3.4 GB in a 25 s
+recording, 4.5 GB in 10 s of raw 1080p frames, where the Linux helper stays under 61 MB. VideoToolbox took 12.8 ms
+a 1080p recording frame. And live video's first frame took 0.6–1.06 s, against 58–81 ms on Linux.
+
+**Memory.** The helper read its input on a thread of its own with `FileHandle.availableData`, which returns an
+autoreleased buffer, and that thread had no autorelease pool to drain. Every byte ever read stayed alive until the
+helper exited. Ten seconds of raw 1920×1080 at 60 fps is 600 pictures of 6.2 MB, 3.7 GB, which is what the helper
+held. The input is now read with `read(2)` into one buffer per command, freed once its picture is encoded, inside an
+autorelease pool. Every queue drains its pool after each item, and pictures go into pooled IOSurface pixel buffers
+instead of a new one each. A 60 s 1920×1080 60 fps recording now peaks at 62 MB, and raw 1080p60 input stays at
+63 MB from its first second to its last.
+
+**Pipeline.** A picture used to be read, drawn and handed to VideoToolbox on the input's thread, so the next one
+waited in the pipe until all of that was done. Now each stage runs on its own queue: the input, `decode` (a JPEG
+drawn, or raw RGB rearranged into BGRA by vImage, which gives the same bytes as the CoreGraphics draw at a tenth of
+the cost) and `work` (the encoder, which submits and returns while the media engine encodes). Commands pass through
+the same two queues, so they stay in order behind the pictures before them. At most three pictures are read and not
+yet handed to VideoToolbox. Past that the input isn't read, and the writer skips its slot as it does with a busy
+Linux helper. The count ends at the hand-over, not at the encoded unit: a real-time session may hold a frame until
+more arrive, and counting held frames stopped the input that would bring them (a recording then ended with "Video
+encoder stopped consuming frames" in 5 of 20 runs).
+
+Sessions stay real time, recordings' too. Without real time the media engine encoded a 1920×1080 recording frame in
+6.3 ms against 11.8, and a 1280×800 one in 3.7 against 7.1, which looked like a free halving. On the desk, under
+load averages of 9 to 33 with its preview and a recording running (`audit-control-preview.mjs --recording`), it
+wasn't. One run's encode p95 reached 46 ms, against at most 27 ms in real time. In three rounds alternating the two
+with main's helper, recordings kept 37–51 encoded frames a second without real time, 46–57 with it, and 46–57 with
+main's helper. With pictures pipelined, the encoder's time per frame isn't what limits a recording: the host's drawing
+and its worker are.
+
+**First frame.** VideoToolbox takes 0.3–1 s to make a process's first low-latency session and about 90 ms for its
+first ordinary hardware session. Every later session, at any size, takes about a millisecond. Live video starts a
+helper on the screencast's first frame, so the whole cost came before its first unit. The helper now starts both
+sessions as soon as it knows the size (the viewers' box for `frames`, the capture's size for a window or display),
+off the work queue. The ordinary hardware session encodes the pictures that come before the low-latency one is ready,
+at the same bitrate. The first picture after that switches to the low-latency session with a key frame, whose avcC a
+viewer reconfigures to as it does at any key frame. From spawn to first unit the helper now takes 126 ms at
+1280×800 and 129 ms at 1920×1080 (p50 of 8), down from 378 and 380. What's left is the ordinary session's creation
+and its 26 ms first encode. Hardware is still required for both.
+
+The baseline's encode-only bench (`bench-video-helper-encode.mjs`) counts its own Node process in the helper's
+group, because its JSON argument contains the helper's path. Its process sampler also calls `ps -A` synchronously
+every 500 ms, which holds Node's event loop and skips slots on its own. Without the sampler, 1080p60 JPEG input
+skipped 34 of 602 slots with the old helper and none with this one, and raw 1080p60 input skipped 6 and 5.
