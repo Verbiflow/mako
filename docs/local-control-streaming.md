@@ -1209,11 +1209,11 @@ In a 2-CPU, 4 GB arm64 Linux container (Debian, Chromium, Xvfb; not a cloud mach
 
 | Case | Distinct fps before | after | Host cores before | after | Helper cores before | after | Helper peak RSS MB before | after | Finalize ms before | after |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1920×1080 at 60 | 57.1 | 58.4 | 0.57 | 0.19 | 0.44 | 0.60 | 61 | 65 | 812 | 606 |
-| 1280×800 at 60 | 59.7 | 59.9 | 0.43 | 0.15 | 0.32 | 0.41 | 30 | 32 | 604 | 609 |
-| 1920×1080 at 30 | 29.8 | 29.8 | 0.34 | 0.15 | 0.22 | 0.30 | 62 | 65 | 607 | 408 |
-| 1280×800 at 30 | 28.2 | 30.0 | 0.28 | 0.13 | 0.15 | 0.20 | 30 | 32 | 404 | 403 |
+| 1920×1080 at 60 | 57.1 | 59.9 | 0.57 | 0.18 | 0.44 | 0.58 | 61 | 65 | 812 | 803 |
+| 1280×800 at 60 | 59.7 | 59.8 | 0.43 | 0.17 | 0.32 | 0.42 | 30 | 32 | 604 | 607 |
+| 1920×1080 at 30 | 29.8 | 30.0 | 0.34 | 0.14 | 0.22 | 0.29 | 62 | 65 | 607 | 401 |
+| 1280×800 at 30 | 28.2 | 30.0 | 0.28 | 0.15 | 0.15 | 0.21 | 30 | 32 | 404 | 610 |
 
-The host and helper together went from 1.01 to 0.79 cores at 1080p60 there, and the host's peak memory fell by 50–95
+The host and helper together went from 1.01 to 0.76 cores at 1080p60 there, and the host's peak memory fell by 50–95
 MB. `scripts/test-recording-composite.ts` passed 20 runs of 20 on the Mac and in the container.
 [The audit](public-audits/2026-12-11/recording-composite.md) keeps the tables and sample pictures.

@@ -76,10 +76,13 @@ Linux, a 2-CPU, 4 GB arm64 container (Debian, Chromium, Xvfb; not a cloud machin
 
 | Case | Distinct fps | Encoded fps | Host cores | Helper cores | Helper peak RSS MB | Finalize ms |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1920×1080 at 60 | 57.1 → 58.4 | 57.1 → 58.4 | 0.57 → 0.19 | 0.44 → 0.60 | 61 → 65 | 812 → 606 |
-| 1280×800 at 60 | 59.7 → 59.9 | 59.7 → 59.9 | 0.43 → 0.15 | 0.32 → 0.41 | 30 → 32 | 604 → 609 |
-| 1920×1080 at 30 | 29.8 → 29.8 | 29.8 → 29.8 | 0.34 → 0.15 | 0.22 → 0.30 | 62 → 65 | 607 → 408 |
-| 1280×800 at 30 | 28.2 → 30.0 | 28.2 → 30.0 | 0.28 → 0.13 | 0.15 → 0.20 | 30 → 32 | 404 → 403 |
+| 1920×1080 at 60 | 57.1 → 59.9 | 57.1 → 59.9 | 0.57 → 0.18 | 0.44 → 0.58 | 61 → 65 | 812 → 803 |
+| 1280×800 at 60 | 59.7 → 59.8 | 59.7 → 59.8 | 0.43 → 0.17 | 0.32 → 0.42 | 30 → 32 | 604 → 607 |
+| 1920×1080 at 30 | 29.8 → 30.0 | 29.8 → 30.0 | 0.34 → 0.14 | 0.22 → 0.29 | 62 → 65 | 607 → 401 |
+| 1280×800 at 30 | 28.2 → 30.0 | 28.2 → 30.0 | 0.28 → 0.15 | 0.15 → 0.21 | 30 → 32 | 404 → 610 |
+
+Finalize times move in steps of about 200 ms (400, 600, 800) between runs on both machines: the bench reads the
+recording's status every 200 ms.
 
 The desk (`audit-control-preview.mjs --shared-host --seconds=20 --recording`, Mac), three runs each:
 
