@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.5.6"
+    "version": "1.5.7"
   },
   "about": "Plan how to move the release to Monday. Read notes.md first; don't change any file. Propose the plan when it's ready. / Thanks. Without changing anything, tell me in one line what the plan's first step is. A plan-mode turn that reads a file and proposes a plan, approved where the harness asks, then a turn in the session's own mode.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-691ae767856b91c31ac220b99e51cae94f42b1c2e612e6610dd5f12e123c3833/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-06fc98dc27f74da7ab08e6adb5fea92e24dc296adedc19b4b78f84fec173938f/store.db",
       "known": []
     }
   ]

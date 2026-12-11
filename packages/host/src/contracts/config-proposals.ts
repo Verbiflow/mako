@@ -49,7 +49,7 @@ export const PROPOSAL_FIELDS = {
   expiresAt: z.number(),
   status: ProposalStatusSchema,
   decidedAt: z.number().optional(),
-  /** Why approving it didn't apply, or why it went stale. */
+  /** Why approving it didn't apply, why it went stale, or, on one approved, why nothing more was needed (it held already). */
   note: z.string().max(1000).optional(),
   /** Whether its agent was told of the decision. */
   told: z.boolean().optional(),

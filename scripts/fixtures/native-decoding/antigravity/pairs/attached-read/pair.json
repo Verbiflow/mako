@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.26"
+    "version": "1.5.28"
   },
   "about": "Read the attached file with your file read tool, then say what it asks for. Don't run commands. A prompt that carries a text file, which the model reads with its own read tool from where Mako staged it, outside the project.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/a6cd2db9-0778-4462-a1af-1cc661476f2b.db",
+      "path": ".gemini/mako-antigravity-key/conversations/cfa63887-c9ad-4260-89ef-95e00154c15e.db",
       "known": [
         {
           "side": "-",

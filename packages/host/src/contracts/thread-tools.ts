@@ -161,6 +161,8 @@ export interface AutomationActInput {
   definition?: JsonValue
   /** create, update, delete, enable: why, in a sentence the person reads with the proposal. */
   why?: string
+  /** create: true leaves it off once the person approves it; by default approving a create turns it on. */
+  startOff?: boolean
   /** proposal: the proposal's id, to read how it stands. */
   proposal?: string
   /** runs: at most this many, newest first (default 10). */
@@ -406,6 +408,7 @@ export const AUTOMATION_TOOL: ThreadToolDefinition = {
       project: "Default: this Thread's.",
       definition: "create: all of it; update: what changes.",
       why: "Read with the proposal.",
+      startOff: "create: true stays off once approved; else it turns on.",
       clientKey: "Same key, same action.",
     },
     objects: ["definition"],

@@ -1,1 +1,0 @@
-{"conversationId":"86bbf31d-acb0-4d33-b096-1905e2c90817", "subagentDescriptor":{"typeName":"self", "role":"Read the release notes"}, "state":"SUBAGENT_STATE_ALIVE", "spawnStepIndex":2, "workspaceUris":["file:///tmp/mako-pair/project"]}
