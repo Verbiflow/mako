@@ -478,7 +478,17 @@ reply 150 ms later took 975 ms, and a Linux screenshot 2.7 s at the median and
 speed while the agent works and is hidden again once the agent pauses. A failed
 action lets go at once; releasing the tab ends the hold without waiting.
 Observation and `evaluate` never take it, so a read alone doesn't change the
-page's visibility. Embedders can choose `focusPolicy: "off"` when page focus or
+page's visibility.
+
+A headless browser (its user agent says `HeadlessChrome`) opens each new tab in
+a window of its own. Nobody sees a headless window, so there is no reason to
+hide the tab behind another, and a tab alone in its window stays visible: its
+page runs at full speed between an agent's actions. A three.js scene in headless
+Chrome on a Mac's GPU draws 60 fps this way; as a background tab it drew none. A headed browser and
+the extension transport keep opening background tabs, so an agent never takes
+focus from the person's window.
+
+Embedders can choose `focusPolicy: "off"` when page focus or
 visibility events must remain untouched; hidden capture may then refuse for lack
 of frames. `"lease"` retains its explicit whole-lease behavior.
 
