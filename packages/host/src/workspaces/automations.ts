@@ -1172,13 +1172,17 @@ export class Automations {
     // that couldn't be read leaves every one as it is.
     if (file.exists && !file.error) {
       const present = new Set(file.definitions.map((definition) => definition.id))
+      let left = false
       for (const id of store.ids(project)) {
         const local = store.local(project, id)
         if (present.has(id) || (!local.enabled && local.approved === undefined)) continue
         store.setLocal(project, id, { enabled: false, failures: 0 })
         this.#dropQueued(project, id, "It left the project's file.")
         hostLog("automations", "an automation left its file; what this Mac kept of it is cleared", { automation: id })
+        left = true
       }
+      // Kept now: the schedule below writes only when a slot comes.
+      if (left) await store.save()
     }
     for (const definition of file.definitions) {
       const local = this.#local(project, definition)
@@ -1221,7 +1225,11 @@ export class Automations {
     })
     const nextRunAt = this.#nextRun(definition, now)
     store.setLocal(project, definition.id, { ...local, scheduledThrough: now, ...(nextRunAt !== undefined ? { nextRunAt } : { nextRunAt: undefined }) })
-    await store.save()
+    // Written only when a slot came or the next run moved. A tick that found nothing due leaves the file as it was: a
+    // host that stops before the next write reads an older `scheduledThrough`, and the stretch since holds no slot, so
+    // it finds the same. Written every tick, the person's own automations, on by default, rewrote this file twice
+    // every 30 s on every idle Mac.
+    if (latest !== undefined || missedOld || nextRunAt !== local.nextRunAt) await store.save()
     // Another device's slot is its own to run or miss: this one neither runs nor records it.
     if (!(await this.#placedHere(definition))) return
     // A missed slot is recorded only when no catch-up runs in its place: the catch-up already says the schedule ran.

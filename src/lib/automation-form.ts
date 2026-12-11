@@ -55,6 +55,8 @@ export interface FormField {
   mark: FormMark
   /** A quieter line under the value (what a result means). */
   detail?: string
+  /** A command or an address, which keeps its own letters: drawn as inline code. */
+  code?: boolean
 }
 
 /** A paragraph, list item or trigger, kept, changed, added or removed. */
@@ -525,4 +527,31 @@ export function sectionSummary(fields: readonly FormField[]): string {
     .filter((field) => field.value !== undefined)
     .map((field) => field.value!)
     .join(", ")
+}
+
+/** Whether a part wears the changed bar and tint (`automation-form-view.tsx`). */
+export function marked(mark: FormMark): boolean {
+  return mark !== "same"
+}
+
+/** Runs of more than two unchanged items fold to a line that opens them, so what changed stands together. */
+type Shown = { item: FormItem; index: number } | { fold: number; at: number }
+
+export function foldRuns(items: readonly FormItem[], compared: boolean, open: boolean): Shown[] {
+  const shown: Shown[] = []
+  for (let index = 0; index < items.length; ) {
+    let end = index
+    while (end < items.length && items[end]!.mark === "same") end++
+    if (compared && !open && end - index > 2) {
+      shown.push({ fold: end - index, at: index })
+      index = end
+    } else if (end > index) {
+      for (let at = index; at < end; at++) shown.push({ item: items[at]!, index: at })
+      index = end
+    } else {
+      shown.push({ item: items[index]!, index })
+      index++
+    }
+  }
+  return shown
 }
