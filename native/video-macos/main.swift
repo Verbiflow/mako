@@ -10,12 +10,18 @@
 //   mako-video frames [options]           the pictures on its input
 //   mako-video overlay <video> [options]  a video's frames, each under the transparent RGBA picture sent for its time
 //                                         (a recording's cursor), at the pictures' size
+//   mako-video draw [options]             the pictures on its input as `frames` takes them, each written out as raw RGB
+//                                         instead of encoded (u32 length, u16 width, u16 height, u32 sequence, then
+//                                         the bytes): what a recording's composed pictures look like, for checks
+//   mako-video features                   what this build offers beyond capture and encoding, as JSON
 //   options: --fps N (30)  --bitrate BPS (from the size)  --box WxH (none)  --keyint N (0: only when asked)
 //            --quality Q (0–100, constant quality for recordings, instead of a bitrate)
 //
 // Its input and output are the Linux helper's: units out as length-prefixed ControlVideoPackets, commands in as a
-// type byte and a big-endian length ('K' key frame, 'B' box, 'R' bitrate, 'F' picture). The end of its input ends
-// it; a source that went away ends it with "ended: <why>" on stderr, and the last line on stderr is a JSON summary.
+// type byte and a big-endian length ('K' key frame, 'B' box, 'R' bitrate, 'F' picture, and a recording's 'S' sprite
+// and 'X' release with its composed pictures, 'F' formats 3 and 4: native/video-composite/composite.h). The end of
+// its input ends it; a source that went away ends it with "ended: <why>" on stderr, and the last line on stderr is a
+// JSON summary.
 import Accelerate
 import AVFoundation
 import CoreGraphics
@@ -28,7 +34,7 @@ import VideoToolbox
 
 // MARK: Options
 
-enum Source { case display(CGDirectDisplayID?), window(CGWindowID), frames, overlay(URL) }
+enum Source { case display(CGDirectDisplayID?), window(CGWindowID), frames, draw, overlay(URL) }
 
 struct Options {
   var source = Source.frames
@@ -40,7 +46,7 @@ struct Options {
 }
 
 func usage() -> Never {
-  FileHandle.standardError.write("usage: mako-video display [<id>]|window <id>|frames|overlay <video> [--fps N] [--bitrate BPS] [--box WxH] [--keyint N] [--quality Q]\n".data(using: .utf8)!)
+  FileHandle.standardError.write("usage: mako-video display [<id>]|window <id>|frames|draw|overlay <video>|features [--fps N] [--bitrate BPS] [--box WxH] [--keyint N] [--quality Q]\n".data(using: .utf8)!)
   exit(64)
 }
 
@@ -64,8 +70,14 @@ if kind == "poster" {
   CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
   exit(CGImageDestinationFinalize(destination) ? 0 : 1)
 }
+// A recording's pictures, composed here from its screencast's JPEGs and the sprites its host gives.
+if kind == "features" {
+  print("{\"composite\":\(MV_COMPOSITE_VERSION)}")
+  exit(0)
+}
 switch kind {
 case "frames": options.source = .frames
+case "draw": options.source = .draw
 case "display":
   if let first = arguments.first, !first.hasPrefix("--"), let id = UInt32(first) {
     options.source = .display(id)
@@ -387,6 +399,11 @@ final class Encoder {
     }
   }
 
+  /** The kept picture again at a later time, as any other picture (a recording's unchanged slot). */
+  func repeatLast(sequence: UInt32, capturedAt: Double) {
+    if let last { encode(last.buffer, sequence: sequence, capturedAt: capturedAt) }
+  }
+
   /** The kept picture again, as a key frame. */
   func again() {
     forceKey = true
@@ -493,6 +510,10 @@ func picture(_ body: Data) -> (buffer: CVPixelBuffer, sequence: UInt32, captured
   for index in 5..<13 { bits = bits << 8 | UInt64(bytes[index]) }
   let capturedAt = Double(bitPattern: bits)
   var image: CGImage?
+  if format == 3 {
+    guard let buffer = pages.compose(body) else { return nil }
+    return (buffer, sequence, capturedAt)
+  }
   if format == 0 {
     if let source = CGImageSourceCreateWithData(body.subdata(in: 13..<body.count) as CFData, nil) {
       image = CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -518,6 +539,144 @@ func picture(_ body: Data) -> (buffer: CVPixelBuffer, sequence: UInt32, captured
   let buffer = overlay != nil ? overlay!.compose(image, at: capturedAt / 1000) : pixelBuffer(image)
   return buffer.map { ($0, sequence, capturedAt) }
 }
+
+// MARK: A recording's composed pictures
+
+/**
+ * A recording's pictures, composed from its screencast's JPEGs (native/video-composite/composite.h): each JPEG is
+ * decoded on the media engine to its own 4:2:0 planes, which libjpeg's upsampling and colour conversion turn into the
+ * pixels sharp decodes it to, and the composite code lays it out and blends the host's sprites over it. Used on the
+ * decode queue alone.
+ */
+final class Pages {
+  private var session: VTDecompressionSession?
+  private var format: CMVideoFormatDescription?
+  /** The last page picture decoded, B,G,R,A: a picture without a JPEG draws it again. */
+  private var source: UnsafeMutableRawPointer?
+  private var capacity = 0
+  private(set) var width = 0, height = 0
+
+  deinit {
+    source?.deallocate()
+    if let session { VTDecompressionSessionInvalidate(session) }
+  }
+
+  private func reserve(_ width: Int, _ height: Int) {
+    if capacity < width * height * 4 {
+      source?.deallocate()
+      capacity = width * height * 4
+      source = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: 64)
+    }
+    self.width = width
+    self.height = height
+  }
+
+  /** A sequential 4:2:0 JPEG through VideoToolbox's decoder, into `source`. False when it can't. */
+  private func decodePlanes(_ jpeg: UnsafeRawBufferPointer, _ width: Int, _ height: Int) -> Bool {
+    if session == nil || CMVideoFormatDescriptionGetDimensions(format!).width != Int32(width) ||
+        CMVideoFormatDescriptionGetDimensions(format!).height != Int32(height) {
+      if let session { VTDecompressionSessionInvalidate(session) }
+      session = nil
+      guard CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCMVideoCodecType_JPEG, width: Int32(width), height: Int32(height),
+                                           extensions: nil, formatDescriptionOut: &format) == noErr, let format else { return false }
+      let attributes = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange] as CFDictionary
+      guard VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil, imageBufferAttributes: attributes,
+                                         outputCallback: nil, decompressionSessionOut: &session) == noErr else { return false }
+    }
+    guard let session else { return false }
+    // The JPEG is read where it lies, for the length of this synchronous decode.
+    var block: CMBlockBuffer?
+    guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: UnsafeMutableRawPointer(mutating: jpeg.baseAddress!), blockLength: jpeg.count,
+                                             blockAllocator: kCFAllocatorNull, customBlockSource: nil, offsetToData: 0, dataLength: jpeg.count,
+                                             flags: 0, blockBufferOut: &block) == kCMBlockBufferNoErr else { return false }
+    var sample: CMSampleBuffer?
+    var size = jpeg.count
+    guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 0,
+                                    sampleTimingArray: nil, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr,
+          let sample else { return false }
+    var planes: CVPixelBuffer?
+    guard VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil, outputHandler: { status, _, image, _, _ in
+      if status == noErr { planes = image }
+    }) == noErr, let planes, CVPixelBufferGetPixelFormatType(planes) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+          CVPixelBufferGetWidth(planes) == width, CVPixelBufferGetHeight(planes) == height else { return false }
+    CVPixelBufferLockBaseAddress(planes, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(planes, .readOnly) }
+    guard let luma = CVPixelBufferGetBaseAddressOfPlane(planes, 0), let chroma = CVPixelBufferGetBaseAddressOfPlane(planes, 1) else { return false }
+    reserve(width, height)
+    mv_ycc420_to_bgra(luma.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRowOfPlane(planes, 0),
+                      chroma.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRowOfPlane(planes, 1), Int32(width), Int32(height),
+                      source!.assumingMemoryBound(to: UInt8.self), width * 4)
+    return true
+  }
+
+  /** Any other JPEG through ImageIO, drawn in its own colour space so its pixels aren't converted for a screen. */
+  private func decodeImage(_ jpeg: UnsafeRawBufferPointer) -> Bool {
+    guard let data = CFDataCreateWithBytesNoCopy(nil, jpeg.baseAddress!.assumingMemoryBound(to: UInt8.self), jpeg.count, kCFAllocatorNull),
+          let made = CGImageSourceCreateWithData(data, nil), let image = CGImageSourceCreateImageAtIndex(made, 0, nil) else { return false }
+    reserve(image.width, image.height)
+    guard let context = CGContext(data: source, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return false }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return true
+  }
+
+  /** A format 3 picture composed into a pooled pixel buffer; nil for one that can't be. */
+  func compose(_ body: Data) -> CVPixelBuffer? {
+    body.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> CVPixelBuffer? in
+      var picture = mv_picture()
+      let start = bytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+      guard mv_picture_read(start, bytes.count, &picture) == 0 else { finish("A composed picture was malformed") }
+      if picture.jpeg_length > 0 {
+        let jpeg = UnsafeRawBufferPointer(start: picture.jpeg, count: Int(picture.jpeg_length))
+        var width: Int32 = 0, height: Int32 = 0, planar: Int32 = 0
+        guard mv_jpeg_size(picture.jpeg, Int(picture.jpeg_length), &width, &height, &planar) == 0,
+              width <= 16384, height <= 16384 else { return nil }
+        guard (planar != 0 && decodePlanes(jpeg, Int(width), Int(height))) || decodeImage(jpeg) else { return nil }
+      }
+      guard let source, width > 0 else { return nil }
+      guard let buffer = buffers.make(Int(picture.width), Int(picture.height)) else { return nil }
+      CVPixelBufferLockBaseAddress(buffer, [])
+      defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+      guard mv_compose(&picture, source.assumingMemoryBound(to: UInt8.self), Int32(width), Int32(height), width * 4,
+                       CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRow(buffer)) == 0 else {
+        finish("A composed picture named a sprite it wasn't given")
+      }
+      return buffer
+    }
+  }
+}
+
+let pages = Pages()
+
+// MARK: Pictures written out (draw)
+
+/** A picture as raw RGB on the output, instead of encoded. */
+func drawn(_ buffer: CVPixelBuffer, sequence: UInt32) {
+  CVPixelBufferLockBaseAddress(buffer, .readOnly)
+  defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+  let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer), row = CVPixelBufferGetBytesPerRow(buffer)
+  var packet = Data(be32(8 + width * height * 3) + be16(width) + be16(height) + be32(Int(sequence)))
+  packet.reserveCapacity(12 + width * height * 3)
+  let pixels = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+  var rgb = [UInt8](repeating: 0, count: width * 3)
+  for y in 0..<height {
+    let line = pixels + y * row
+    for x in 0..<width {
+      rgb[x * 3] = line[x * 4 + 2]
+      rgb[x * 3 + 1] = line[x * 4 + 1]
+      rgb[x * 3 + 2] = line[x * 4]
+    }
+    packet.append(contentsOf: rgb)
+  }
+  output.async {
+    stats.frames += 1
+    FileHandle.standardOutput.write(packet)
+  }
+}
+
+/** The last picture taken, for a draw's "again". */
+var lastDrawn: CVPixelBuffer?
 
 // MARK: A video under pictures
 
@@ -621,7 +780,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
       case .display(let id):
         guard let display = content.displays.first(where: { id == nil || $0.displayID == id }) else { finish("That display is gone") }
         filter = SCContentFilter(display: display, excludingWindows: [])
-      case .frames, .overlay: return
+      case .frames, .draw, .overlay: return
       }
       let scale = Double(filter.pointPixelScale)
       size = (Int(filter.contentRect.width * scale), Int(filter.contentRect.height * scale))
@@ -690,7 +849,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
 
 let capture = Capture()
 switch options.source {
-case .frames, .overlay: break
+case .frames, .draw, .overlay: break
 default:
   // ScreenCaptureKit needs this process's window server connection, which nothing else here would open.
   _ = CGMainDisplayID()
@@ -732,6 +891,24 @@ func ended() -> Never {
 func command(_ type: UInt8, _ body: Data) {
   let bytes = [UInt8](body.prefix(4))
   switch type {
+  case UInt8(ascii: "F") where body.first == 4 && body.count == 13:
+    // The last picture again: nothing to decode, but in order behind the pictures before it.
+    let head = [UInt8](body)
+    let sequence = UInt32(head[1]) << 24 | UInt32(head[2]) << 16 | UInt32(head[3]) << 8 | UInt32(head[4])
+    var bits: UInt64 = 0
+    for index in 5..<13 { bits = bits << 8 | UInt64(head[index]) }
+    let capturedAt = Double(bitPattern: bits)
+    inflight.wait()
+    decode.async {
+      work.async {
+        if case .draw = options.source {
+          if let lastDrawn { drawn(lastDrawn, sequence: sequence) }
+        } else {
+          encoder.repeatLast(sequence: sequence, capturedAt: capturedAt)
+        }
+        inflight.signal()
+      }
+    }
   case UInt8(ascii: "F"):
     inflight.wait()
     decode.async {
@@ -740,8 +917,25 @@ func command(_ type: UInt8, _ body: Data) {
         return
       }
       work.async {
-        encoder.encode(made.buffer, sequence: made.sequence, capturedAt: made.capturedAt)
+        if case .draw = options.source {
+          lastDrawn = made.buffer
+          drawn(made.buffer, sequence: made.sequence)
+        } else {
+          encoder.encode(made.buffer, sequence: made.sequence, capturedAt: made.capturedAt)
+        }
         inflight.signal()
+      }
+    }
+  case UInt8(ascii: "S"):
+    decode.async {
+      body.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+        if mv_sprite_put(raw.baseAddress!.assumingMemoryBound(to: UInt8.self), raw.count) != 0 { finish("A sprite was malformed or past the limits") }
+      }
+    }
+  case UInt8(ascii: "X"):
+    decode.async {
+      body.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+        if mv_sprite_release(raw.baseAddress!.assumingMemoryBound(to: UInt8.self), raw.count) != 0 { finish("A sprite release was malformed") }
       }
     }
   case UInt8(ascii: "K"):

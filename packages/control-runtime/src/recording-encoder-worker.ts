@@ -1,11 +1,13 @@
 /// <reference lib="es2024.arraybuffer" />
 import { parentPort, workerData } from "node:worker_threads"
 import { z } from "zod"
-import { RecordingEncoderProcess } from "./recording-encoder-process.js"
+import { RecordingEncoderProcess, recordingEncoder } from "./recording-encoder-process.js"
 import {
   RecordingRenderSchema,
   RecordingRenderer,
+  type RecordingLayout,
 } from "./recording-render.js"
+import { helperComposes } from "./video-helper.js"
 
 const port = parentPort
 if (!port) throw new Error("Video encoder must run in its owned worker")
@@ -38,6 +40,9 @@ let width = 0,
   height = 0
 let pixels: Buffer | undefined
 let queuedFrames = 0
+/** The helper decodes and composes pictures itself (`helperComposes`), and the JPEG it was last given. */
+let composes = false
+let lastJpeg: Buffer | undefined
 let rendering: Promise<void> = Promise.resolve()
 let writing: Promise<void> = Promise.resolve()
 let finishing = false
@@ -55,6 +60,13 @@ function releasePixels() {
     throw new Error("Video worker cannot release unowned frame memory")
   pixels.buffer.transfer(0)
   pixels = undefined
+}
+/**
+ * Whether the helper draws this picture as sharp would. sharp decodes a JPEG it shrinks by three or more at a fraction
+ * of its size (shrink-on-load), which the helper doesn't; such a picture is rendered here.
+ */
+function helperDraws(frame: { width: number; height: number }, layout: RecordingLayout) {
+  return Math.max(frame.width / layout.canvas.width, frame.height / layout.canvas.height) < 3
 }
 port.on("message", (input) => {
   const parsed = command.safeParse(input)
@@ -88,27 +100,32 @@ port.on("message", (input) => {
     rendering = rendering
       .then(async () => {
         const renderStart = performance.now()
-        let image = pixels
+        // A picture rendered here, or one the helper composes; neither repeats the last picture.
+        let image: Buffer | undefined
+        let composed: { layout: RecordingLayout; jpeg?: Buffer } | undefined
         if (value.image) {
           const { bytes, frame, ...overlay } = value.image
-          image = await renderer.render(
-            Buffer.from(bytes),
-            frame,
-            value.at,
-            overlay,
-            width,
-            height,
-            "rgb"
-          )
+          const source = Buffer.from(bytes)
+          const layout = composes ? await renderer.layout(frame, value.at, overlay, width, height) : undefined
+          if (layout && helperDraws(frame, layout)) {
+            // The same page picture as last time (the pointer moved over a still page) isn't sent again.
+            composed = { layout, jpeg: lastJpeg?.equals(source) ? undefined : source }
+            lastJpeg = source
+          } else image = await renderer.render(source, frame, value.at, overlay, width, height, "rgb")
         }
-        if (!image || image.length !== frameBytes)
-          throw new Error("Video worker received invalid frame dimensions")
         const renderMs = performance.now() - renderStart
         await writing
-        if (image !== pixels) releasePixels()
-        pixels = image
         const pipeStart = performance.now()
-        writing = encoder!.write(image, value.pts)
+        if (composed) writing = encoder!.compose(composed.layout, composed.jpeg, value.pts)
+        else if (!image && composes) writing = encoder!.again(value.pts)
+        else {
+          image ??= pixels
+          if (!image || image.length !== frameBytes)
+            throw new Error("Video worker received invalid frame dimensions")
+          if (image !== pixels) releasePixels()
+          pixels = image
+          writing = encoder!.write(image, value.pts)
+        }
         void writing.then(
           () => {
             queuedFrames--
@@ -134,6 +151,7 @@ port.on("message", (input) => {
   void (async () => {
     if (value.kind === "initialize") {
       if (encoder) throw new Error("Video encoder is already initialized")
+      composes = await helperComposes(recordingEncoder())
       encoder = new RecordingEncoderProcess(
         settings.directory,
         value.width,
