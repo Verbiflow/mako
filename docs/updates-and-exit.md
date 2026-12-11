@@ -212,7 +212,9 @@ agents are quiet", with its switch (on unless the person turns it off, kept in `
   person's own ready build waits for them, or while an install, quit or restart they asked for is pending.
 - **How heavy.** One build at a time, as every local build. Its steps run at niceness 10
   (`AUTOMATIC_BUILD_NICENESS`, `GroupRunOptions.niceness`, inherited by everything a step starts), except the
-  performance check, which times code and runs at the host's own priority. A commit CI passed on GitHub runs
+  performance check, which times code and runs at the host's own priority. That is niceness 10, not 10 nicer than
+  Mako (`niceIncrement`): a Mako started at a negative niceness, as CI's macOS runner starts its jobs at -10, would
+  otherwise build ahead of the person's own apps. A Mako already nicer than 10 builds at its own niceness. A commit CI passed on GitHub runs
   only the compile and `test:update-machine` (above). On 2026-12-09, a proof's automatic build of main on an
   M-series Mac took about two minutes with its checks stubbed out (copy 22 s, compile 19 s, package 80 s); the
   compile's largest process peaked at about 2 GB resident, packaging's at about 1 GB. A real build adds its

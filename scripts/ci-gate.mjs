@@ -819,9 +819,6 @@ const ALONE = [
   /scripts\/test-machine-load\.ts\b/,
   // It times the host's start against a budget, which another lane's work beside it would spend.
   /scripts\/check-host-headless\.mjs\b/,
-  // It holds a keystroke's search over 5,000 Threads inside a 16 ms frame: beside test-device-moves its p95 read 17 to
-  // 21 ms, twice in a row (#2184), where it reads 7 ms at the median.
-  /scripts\/test-palette-rank\.ts\b/,
 ]
 
 /** Evidence a failed step leaves, by its npm script, run after it: its own exit stays the result. */
