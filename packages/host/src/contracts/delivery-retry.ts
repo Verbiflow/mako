@@ -5,15 +5,9 @@ import { limitReset } from "./limit-reset.js"
 import { cooldownStep, limitKind, THROTTLE_OUTLIVES_MS, type LimitKind } from "./limit-cooldown.js"
 import { permanentFailure, type ProviderFailureKind } from "./provider-failure.js"
 
-/**
- * Why a message that didn't reach its harness waits and goes again by itself
- * rather than failing: the harness's service was at capacity or rate-limited
- * (its usage limit included), failed on its side, the network dropped, it
- * went quiet starting, or its session was busy in another process, Mako's own
- * one still closing included. Each clears without anyone doing anything, so
- * none is a failure the person has to act on.
- */
-export type RetryCause = "rate-limited" | "provider-unavailable" | "network" | "launch-stalled" | "busy"
+import type { RetryCause } from "./retry-cause.js"
+import { localWords } from "@mako/protocol/computer-words"
+export type { RetryCause } from "./retry-cause.js"
 
 /** A held message's next attempt (`LiveRequest.retry`): when, which one, since when it has waited, and why. */
 export interface RequestRetry {
@@ -62,6 +56,14 @@ export function retimed(retry: RequestRetry, until: { kind: "reset" } | { kind: 
 export const RETRY_STEPS_MS = [10_000, 30_000, 60_000, 120_000, 300_000, 600_000] as const
 
 /**
+ * The waits for a keychain that couldn't be read, the last repeating: a minute at most, so a message goes within about
+ * one once the keychain reads again. Polling is what tells: macOS posts no unlock a host process can hear without
+ * native code, and the dialog that held the keychain on 2026-12-11 had no unlock to post. Each attempt costs one
+ * `security` read, shared by every conversation waiting on the same sign-in (`CredentialRevisions`).
+ */
+export const KEYCHAIN_STEPS_MS = [10_000, 30_000, 60_000] as const
+
+/**
  * A check that only ran out of time (`NativeVerificationPendingError.soon`) found nothing against the message: it is
  * asked again this soon, this many times, before the steps above. On a busy Mac a wake's ownership check timed out
  * more often than it answered, and each time the message sat ten seconds or more for a check that takes a quarter of
@@ -83,6 +85,8 @@ export const GIVE_UP_MS = {
   network: 60 * 60_000,
   "launch-stalled": 60 * 60_000,
   busy: 30 * 60_000,
+  // A Mac locked overnight unlocks in the morning: its Fins carry on then, however long that is.
+  keychain: Number.POSITIVE_INFINITY,
 } as const satisfies Record<RetryCause, number>
 
 /** The cause a failure is waited out for, or undefined when it's one the person must act on. */
@@ -94,6 +98,8 @@ export function retryCause(kind: ProviderFailureKind, busy: boolean): RetryCause
     case "network":
     case "launch-stalled":
       return kind
+    case "keychain-locked":
+      return "keychain"
     default:
       return undefined
   }
@@ -135,7 +141,8 @@ export function nextRetry(previous: RequestRetry | undefined, cause: RetryCause,
   // The plan's steps count only waits with no reset ahead: one for a reset doesn't use a step up.
   const stepped = previous?.cause === "rate-limited" && previous.limit !== "throttle" ? previous.step ?? 0 : 0
   const planStep = limit !== "plan" ? undefined : reset !== undefined && reset > now ? (stepped || undefined) : stepped + 1
-  const wait = limit === "plan" ? cooldownStep(planStep ?? 1) : step < 1 ? QUICK_RETRY_MS : RETRY_STEPS_MS[Math.min(step, RETRY_STEPS_MS.length) - 1]!
+  const steps = cause === "keychain" ? KEYCHAIN_STEPS_MS : RETRY_STEPS_MS
+  const wait = limit === "plan" ? cooldownStep(planStep ?? 1) : step < 1 ? QUICK_RETRY_MS : steps[Math.min(step, steps.length) - 1]!
   const at = cause === "rate-limited" && reset !== undefined && reset > now ? reset + RESET_MARGIN_MS : now + wait
   // A time the person chose that's still ahead stands: their Try now went sooner, and was refused.
   const chosen = previous?.chosen !== undefined && previous.chosen > now ? previous.chosen : undefined
@@ -253,6 +260,8 @@ export function retryWords(retry: Pick<RequestRetry, "cause" | "until" | "limit"
       return `${harness} went quiet while starting`
     case "busy":
       return `${harness} still has this session open`
+    case "keychain":
+      return localWords(`this Mac's keychain is locked or showing a dialog, so ${harness}'s sign-in can't be read yet`)
   }
 }
 

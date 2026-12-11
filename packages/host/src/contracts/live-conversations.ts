@@ -965,9 +965,9 @@ export function exactFailures<Value extends { failure?: ProviderFailureKind; fai
 
 /**
  * The evidence of kinds older builds don't know, each by its JSON as it's sent beside the reading every build knows
- * (`storedFailureEvidence`): a native refusal, and a process Linux ended for memory.
+ * (`storedFailureEvidence`): a native refusal, a process Linux ended for memory, and a keychain that couldn't be read.
  */
-const SENT_NEWER_EVIDENCE = new Map<string, ProviderFailureEvidence>(([{ kind: "model-refusal", source: "native-error" }, { kind: "out-of-memory", source: "host" }] as const)
+const SENT_NEWER_EVIDENCE = new Map<string, ProviderFailureEvidence>(([{ kind: "model-refusal", source: "native-error" }, { kind: "out-of-memory", source: "host" }, { kind: "keychain-locked", source: "host" }, { kind: "keychain-denied", source: "host" }] as const)
   .map((exact) => [JSON.stringify({ kind: "unknown", source: "provider-error", exact }), exact]))
 
 /** Whether `batch` changed the session at all. */
