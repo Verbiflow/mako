@@ -314,7 +314,7 @@ sprites and encodes. The pointer still has one source: the host rasterizes every
 as before (`recording-render.ts`, `pointer-art.ts`), and the helper never draws, eases or moves anything, so a
 recording looks as it did. A helper that can't compose (Windows, an older build) says so to `mako-video features` and
 gets pictures rendered on the host as before; so does a picture sharp would decode at a fraction of its size, and a
-picture made smaller where the helper doesn't say it reduces exactly (`"reduce"`, x86-64 today). At
+picture made smaller where the helper doesn't say it reduces exactly (`"reduce"`, on any architecture but arm64 and x86-64). At
 1080p60 the host went from 0.63–0.65 cores to 0.16–0.17 on a Mac.
 [The streaming notes](local-control-streaming.md#december-11-recordings-composed-in-the-video-helper) have the
 measurements and the frame-by-frame comparison with the host's drawing.

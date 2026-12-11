@@ -1155,15 +1155,15 @@ pointer. `native/video-composite/composite.h` documents the commands.
   decoder.
 - Scale. `native/video-composite/scale.c` ports libvips 8.18's resize as sharp 0.35 runs it, byte for byte: Lanczos3
   reduce in libvips's row strips, bicubic enlarge, its rounding and fused multiply-adds
-  (`npm run test:video-composite-scale`, 472 cases, 0 bytes differ on a Mac and in an arm64 Linux container). sharp
-  decodes a JPEG it shrinks three times or more at a fraction of its size, which the helper doesn't, so such a picture
-  is still rendered on the host. On x86-64, sharp's own reductions differ from it by up to 5 levels at some positions
-  (CI's x64 runner, 54–82 dB, in synthetic boundary cases only; the same scale.c built for x86-64 matches a Mac's
-  sharp), so a helper declares `"reduce":1` only where it is proven exact (arm64, `MV_COMPOSITE_REDUCE`). Elsewhere the
-  host renders any picture it makes smaller; pictures kept at their size or enlarged, as zoom draws them, go to the
-  helper everywhere.
+  (`npm run test:video-composite-scale`, 472 cases, 0 bytes differ on a Mac, in an arm64 Linux container and on CI's
+  x86-64 runner). sharp decodes a JPEG it shrinks three times or more at a fraction of its size, which the helper
+  doesn't, so such a picture is still rendered on the host.
+  sharp's builds round two of the resize's multiply-adds differently: its arm64 libvips fuses them into one `fma`, its
+  x86-64 one (built for the baseline instruction set) rounds the product first, which moved some reduced pixels by up
+  to 5 levels. scale.c does as each build does (`FUSED`). A helper declares `"reduce":1` only where it is proven
+  exact (`MV_COMPOSITE_REDUCE`: arm64 and x86-64); for any other, the host renders the pictures it makes smaller.
 
-  | Picture | arm64 (Mac, Linux) | x86-64 (Linux) |
+  | Picture | arm64 and x86-64 | Another architecture |
   | --- | --- | --- |
   | Kept at its size (1:1) | helper | helper |
   | Enlarged (zoom, a small page in a larger video) | helper | helper |
