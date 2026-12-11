@@ -150,11 +150,6 @@ export function regenerate({ merged, queue, inQueue, conflicts, lastRunOn, main 
   return Boolean(queue && conflicts > 0 && inQueue === 0 && main && lastRunOn !== main)
 }
 
-/** Joins a pull request to its base's merge queue at `$head`. */
-const ENQUEUE = "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head }) { mergeQueueEntry { position } } }"
-/** The same through auto-merge: on a base with a queue it joins the queue once its checks pass, which a green bump's have. */
-const AUTO_MERGE = "mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, expectedHeadOid: $head }) { clientMutationId } }"
-
 /** One line of the summary for a bump. */
 export function summaryRow(pull, decision, outcome) {
   const names = (list) => list.map((result) => result.name).join(", ")
@@ -241,15 +236,9 @@ async function main() {
             merged += 1
             outcome = "merged"
           } else if (action.kind === "enqueue") {
-            const join = (mutation) => gh(["api", "graphql", "-f", `id=${state.id}`, "-f", `head=${action.sha}`, "-f", `query=${mutation}`], process.env.MERGE_TOKEN)
-            try {
-              join(ENQUEUE)
-            } catch (error) {
-              // The bot's App holds contents and pull requests, which GitHub doesn't document as enough to enqueue. Auto-merge,
-              // pinned to the same head, joins the queue too, on a repository that allows it: what `gh pr merge` does.
-              console.log(`#${pull.number}: enqueuePullRequest refused (${`${error.stderr ?? error.message}`.trim().split("\n").at(-1)}); joining through auto-merge`)
-              join(AUTO_MERGE)
-            }
+            gh(["api", "graphql", "-f", `id=${state.id}`, "-f", `head=${action.sha}`,
+              "-f", "query=mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head }) { mergeQueueEntry { position } } }"],
+            process.env.MERGE_TOKEN)
             inQueue += 1
             outcome = "queued"
           }
