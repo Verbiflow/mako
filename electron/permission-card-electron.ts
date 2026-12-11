@@ -8,7 +8,7 @@ import { PERMISSION_CARD_CHANNEL, type CardAsk, type CardState, type GrantStep }
 import { privacyPaneUrl, resetMakoGrant, type GrantedApp } from "@mako/host/control/computer-permissions"
 import { electronPrivacy } from "./computer-permissions-electron.js"
 import { bundleIdFromPlist } from "./desktop-notifications.js"
-import { appBundleOf, cardPlacement, cardState, nextGrant, settingsWindow, stepGranted, WINDOW_LIST_SCRIPT, type Rect } from "./permission-card.js"
+import { appBundleOf, bundleNameFromPlist, cardPlacement, cardState, nextGrant, settingsWindow, stepGranted, WINDOW_LIST_SCRIPT, type Rect } from "./permission-card.js"
 
 type Grants = Pick<MakoComputerPermissions, "accessibility" | "screenRecording">
 
@@ -272,19 +272,21 @@ export class PermissionGuide {
   }
 }
 
-/** This app's own bundle id, read from the Info.plist beside its executable: a review build's isn't the release's. */
-const ownBundleId = () => readFile(join(dirname(process.execPath), "..", "Info.plist"), "utf8").then(bundleIdFromPlist, () => null)
-
-/** The guide for the running desktop app: its own bundle, its grants as Electron reads them, and its own TCC rows. */
-export function appPermissionGuide(directory: string, granted: GrantedApp): PermissionGuide {
+/**
+ * The guide for the running desktop app: its own bundle and the name System Settings lists it by, its grants as
+ * Electron reads them, and its own TCC rows. The bundle's Info.plist says its id and name: a review build's aren't the
+ * release's.
+ */
+export async function appPermissionGuide(directory: string, granted: GrantedApp): Promise<PermissionGuide> {
+  const plist = await readFile(join(dirname(process.execPath), "..", "Info.plist"), "utf8").catch(() => "")
+  const bundleId = bundleIdFromPlist(plist)
   return new PermissionGuide({
     directory,
     executable: process.execPath,
-    appName: app.getName(),
+    appName: bundleNameFromPlist(plist) ?? app.getName(),
     read: () => ({ accessibility: electronPrivacy.accessibility(false), screenRecording: electronPrivacy.screen() }),
     // Only this app's own row, by its own bundle id: never another build's, and never the release's from a review build.
     reset: async (step) => {
-      const bundleId = await ownBundleId()
       if (bundleId) await resetMakoGrant(granted, step === "accessibility" ? "Accessibility" : "ScreenCapture", bundleId)
     },
     openUrl: (url) => shell.openExternal(url),

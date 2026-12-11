@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { appBundleOf, CARD_GAP, cardPlacement, cardState, nextGrant, settingsWindow } from "../electron/permission-card.ts"
+import { appBundleOf, bundleNameFromPlist, CARD_GAP, cardPlacement, cardState, nextGrant, settingsWindow } from "../electron/permission-card.ts"
 import { privacyPaneUrl } from "@mako/host/control/computer-permissions"
 
 const NONE = { accessibility: false, screenRecording: "denied" } as const
@@ -72,4 +72,11 @@ test("the app the person drags is the bundle around the running executable", () 
   assert.equal(appBundleOf("/Applications/Mako.app/Contents/MacOS/Mako"), "/Applications/Mako.app")
   assert.equal(appBundleOf("/Users/someone/mako/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"), "/Users/someone/mako/node_modules/electron/dist/Electron.app")
   assert.equal(appBundleOf("/usr/local/bin/node"), undefined)
+})
+
+test("the card names the app as System Settings lists it", () => {
+  const plist = (keys: string) => `<?xml version="1.0"?><plist><dict><key>CFBundleIdentifier</key><string>dev.mako.app</string>${keys}</dict></plist>`
+  assert.equal(bundleNameFromPlist(plist("<key>CFBundleName</key><string>Mako</string>")), "Mako")
+  assert.equal(bundleNameFromPlist(plist("<key>CFBundleDisplayName</key><string>Mako Review</string><key>CFBundleName</key><string>Mako</string>")), "Mako Review")
+  assert.equal(bundleNameFromPlist(plist("")), undefined)
 })

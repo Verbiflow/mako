@@ -133,3 +133,9 @@ export function appBundleOf(executable: string): string | undefined {
   const match = /^(.*?\.app)\/Contents\/MacOS\/[^/]+$/.exec(executable)
   return match?.[1]
 }
+
+/** The name System Settings lists an app by: its bundle's display name, else its bundle name (XML Info.plist). */
+export function bundleNameFromPlist(plist: string): string | undefined {
+  const value = (key: string) => new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`).exec(plist)?.[1]?.trim()
+  return value("CFBundleDisplayName") ?? value("CFBundleName")
+}
