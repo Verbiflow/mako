@@ -233,6 +233,29 @@ draws the host's `inline` rendition rather than the original
 (`lonePictureUrl`; `MediaRenditions` keeps a picture's renditions by its
 content's hash, so the staged file and the kept one share one, and
 attaching a picture asks for it ahead). The original loads in the lightbox.
+Every picture that zooms in place zooms through one surface, `ZoomImage`
+(`components/viewer/zoom-surface.tsx`, its math and gestures React-free in
+`lib/zoom-pan.ts`): the lightbox (and so every picture in the transcript, an
+attachment, `show`, the web app and the share page, which all open in it),
+the Files view and a changed picture's before and after. It zooms as Preview
+does: a trackpad pinch (Chromium's ctrl-wheel, Safari's gesture events) at
+the cursor, two fingers on a phone at their middle, a double-click or double
+tap in at that point (to actual size where that's a real step in, to twice
+fitted otherwise) and out, ⌘+ ⌘− ⌘0 while the lightbox or the picture has
+focus, and Fit and Actual size above it. Zoomed, a two-finger scroll, a drag
+or a finger pans it, an arrow pans before it steps the gallery, a flick
+coasts, and its edges and a pinch past its bounds resist and spring back
+(critically damped, from where it's drawn; at once with reduced motion). It
+never zooms the page or the window: the wheel and the keys are prevented
+only when the picture used them. A new picture or a closed viewer starts
+fitted. A pinch out on a picture that opens the lightbox (a transcript
+thumbnail, a reply card's picture, a share page's) opens it
+(`usePinchToOpen`, `PinchOpen`): a trackpad's small wheels add up until
+they pass 24 px, and a pause of more than 240 ms between two of them starts
+a new pinch. The pause is read from the wheels' own stamps, not a timer, so
+a busy page that hands them over late still opens.
+`scripts/test-zoom-pan.ts` and
+`npm run test:image-zoom-ui` hold it.
 A preview that fails to load (a picture, video, sound, PDF or Office file,
 inline or in the lightbox) is read again once by whoever read it, for a URL
 a restarted host or a rewritten file can't have spoiled
