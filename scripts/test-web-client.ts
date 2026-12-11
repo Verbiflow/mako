@@ -783,10 +783,6 @@ test("a run of steps is one line: its count and its newest step, present while i
   assert.equal(stepsLine([call("c", "shell", "sleep 9", { pending: true })], false).running, false)
   assert.equal(stepsLine([...three.slice(0, 2), call("c", "shell", "npm run lint", { isError: true })], false).failed, true)
   assert.equal(stepsLine([call("c", "shell", "npm test", { isCanceled: true })], false).newest, "Ran npm test · stopped")
-  // The person pausing or stopping the computer is their decision: said calmly, never red.
-  const held = stepsLine([...three.slice(0, 2), call("c", "shell", "npm run lint", { isError: true, result: "Error person-stopped (nothing dispatched): Stopped by the person." })], false)
-  assert.equal(held.failed, false)
-  assert.equal(held.newest, "ran npm run lint · stopped by you")
   // One step is its own words: a count of one says nothing.
   assert.deepEqual(stepsLine([call("a", "read", "README.md")], false), { count: "", newest: "Read README.md", running: false, failed: false })
   assert.equal(freshStep({ startedAt: 10_000 }, 12_000), true)

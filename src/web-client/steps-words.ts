@@ -1,6 +1,6 @@
 import type { ToolKind } from "@mako/sessions/tool-identity"
 import { liveVerb } from "@/state/agent-activity"
-import { callTarget, factsNote, makoCallRefusal, makoCallWords, personHold, personHoldWords, toolLabel } from "@/lib/tools"
+import { callTarget, factsNote, makoCallRefusal, makoCallWords, toolLabel } from "@/lib/tools"
 import { harnessLabel } from "@/lib/harness-label"
 import type { ToolCall } from "@/extend/slots"
 
@@ -72,17 +72,15 @@ export interface StepsLine {
 /**
  * "3 steps · ran node test/payments.mjs": the run's count, and what its newest step did, in the present tense while it
  * runs ("running npm test"). One step is only its words ("Ran ls test"): a count of one says nothing. A run whose newest
- * step failed says so in red; one stopped or cut off says it ended there, and one the person paused or stopped says
- * that, calmly.
+ * step failed says so in red; one stopped or cut off says it ended there.
  */
 export function stepsLine(calls: readonly ToolCall[], live: boolean): StepsLine {
   const newest = calls.at(-1)
   const running = Boolean(live && newest?.pending)
   const count = `${calls.length} ${calls.length === 1 ? "step" : "steps"}`
   if (!newest) return { count, newest: live ? "starting" : "", running: false, failed: false }
-  const held = personHold(newest)
-  const failed = Boolean(newest.isError) && !newest.pending && !makoCallRefusal(newest) && !held
-  const ended = held ? ` · ${personHoldWords(held).toLowerCase()}` : newest.isCanceled ? " · stopped" : newest.isCutOff ? " · cut off" : ""
+  const failed = Boolean(newest.isError) && !newest.pending && !makoCallRefusal(newest)
+  const ended = newest.isCanceled ? " · stopped" : newest.isCutOff ? " · cut off" : ""
   const words = `${stepWords(newest, running)}${ended}`
   if (calls.length === 1) return { count: "", newest: words.charAt(0).toUpperCase() + words.slice(1), running, failed }
   return { count, newest: words, running, failed }

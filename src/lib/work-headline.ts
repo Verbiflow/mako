@@ -1,12 +1,10 @@
 import type { ToolKind } from "@mako/sessions/tool-identity"
-import { personHoldWords, type ToolWorkSummary } from "@/lib/tools"
+import type { ToolWorkSummary } from "@/lib/tools"
 
 /**
  * What a stretch of tool calls did, said the way the transcript says everything else, from its counts: "Made 3
  * edits · ran 5 commands · read 12 files". What failed and stayed failed comes first ("2 commands failed (exit
- * 1)"), and the line never says more than three phrases: past that the rest are counted ("9 more steps"). A turn the
- * person paused or stopped says so first among what it did, calmly ("Stopped by you · used another tool"): their own
- * decision, never a failure.
+ * 1)"), and the line never says more than three phrases: past that the rest are counted ("9 more steps").
  */
 const WORK_PHRASES = [
   { glyph: "edit", count: (work) => work.edits, phrase: (n) => `made ${n === 1 ? "an edit" : `${n} edits`}` },
@@ -53,11 +51,10 @@ export function workHeadline(work: ToolWorkSummary): WorkHeadline {
     return count > 0 ? [{ glyph: entry.glyph, count, text: entry.phrase(count) }] : []
   })
   const failed = failedPhrase(work)
-  const held = work.held && personHoldWords(work.held).toLowerCase()
-  const room = PHRASES - (failed ? 1 : 0) - (held ? 1 : 0)
+  const room = PHRASES - (failed ? 1 : 0)
   const shown = done.length > room ? done.slice(0, room - 1) : done
   const rest = done.slice(shown.length).reduce((total, entry) => total + entry.count, 0)
-  const did = [...(held ? [held] : []), ...shown.map((entry) => entry.text), ...(rest > 0 ? [`${rest} more ${rest === 1 ? "step" : "steps"}`] : [])]
+  const did = [...shown.map((entry) => entry.text), ...(rest > 0 ? [`${rest} more ${rest === 1 ? "step" : "steps"}`] : [])]
   if (!did.length && !failed) did.push(`used ${work.tools} tools`)
   return { kinds: done.map((entry) => entry.glyph), ...(failed && { failed }), did, text: [failed, ...did].filter(Boolean).join(" · ") }
 }

@@ -16,8 +16,6 @@ import { pairTools, summarizeToolWork } from "../src/lib/tools"
 import { HARNESS_TOOL_SAMPLES } from "../src/dev/harness-tool-samples"
 import { wordsBlocks } from "../src/dev/tool-words-fixture"
 import { workHeadline } from "../src/lib/work-headline"
-import { programErrorText } from "../packages/control/src/program/runtime"
-import { driveRefusal } from "../packages/control-runtime/src/native-drive"
 
 // The desk preloads its lazy panels when idle; a static render has no idle time.
 Reflect.set(globalThis, "window", { requestIdleCallback: () => 0, cancelIdleCallback: () => undefined })
@@ -116,32 +114,3 @@ console.log(`Tool row words: ${checked} rows, settled and running, each one line
   assert.equal(workHeadline(work).failed, "a command and another step failed", "and the summary's line says so first")
 }
 console.log("Tool row words: the fixture's Mako tools and row facts each say what happened, none names the mako server, and the summary counts what stayed failed")
-
-// A computer call the person paused or stopped reads as their decision, in calm colours, for every harness: no red,
-// no "failed", its own words at the row's end. A computer call that broke still reads as failed.
-{
-  const js = HARNESS_TOOL_SAMPLES.filter((sample) => sample.source.name && sample.expect.kind === "computer")
-  assert.ok(js.length > 1, "the samples hold the computer tool for more than one harness")
-  for (const [index, sample] of js.entries())
-    for (const [held, output] of [
-      ["paused", programErrorText(driveRefusal({ state: "paused", input: "scroll" }))],
-      ["stopped", programErrorText(driveRefusal({ state: "stopped" }))],
-      [undefined, "Error native-driver-error (outcome unknown): The driver stopped answering."],
-    ] as const) {
-      const entry: Entry = { type: "tool", id: `held-${index}`, name: sample.source.name!, input: sample.source.input, output, status: "failed" }
-      const call = pairTools(entriesToMessages([entry], { kind: "live", running: false, provider: sample.source.harness }).messages[0]!.blocks)[0]!
-      const markup = renderToStaticMarkup(
-        <TranscriptSourceContext value={{ threadPath: "/fixture/thread" }}>
-          <HarnessContext value={sample.source.harness}>
-            <ToolRow call={call} />
-          </HarnessContext>
-        </TranscriptSourceContext>
-      )
-      const label = `${sample.source.harness} ${held ?? "broken"}`
-      if (held) {
-        assert.match(markup, new RegExp(`data-person-hold="${held}"[^>]*>${held} by you<`), `${label}: the row says who held it`)
-        assert.doesNotMatch(markup, /text-negative|>failed</, `${label}: no red and no "failed"`)
-      } else assert.match(markup, /text-negative[^>]*>failed</, `${label}: a broken call still reads as failed`)
-    }
-}
-console.log("Tool row words: a computer call the person paused or stopped says so in calm colours for every harness; one that broke still fails")

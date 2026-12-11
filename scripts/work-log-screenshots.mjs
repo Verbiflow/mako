@@ -15,10 +15,8 @@ import { capturedPage } from "./lib/test-window.mjs"
 //   finished    `several` settled, its work folded under one row
 //   opened      the settled turn's fold opened
 //   steps       `several` with its steps opened
-//   held        a finished turn whose computer use the person stopped from the bar: the fold says so calmly
-//   held-open   the same fold opened onto the stopped call's row
 //
-//   node scripts/work-log-screenshots.mjs <out> [--prefix before-] [--port 20028] [--cut slice] [--only held,held-open]
+//   node scripts/work-log-screenshots.mjs <out> [--prefix before-] [--port 20028] [--cut slice]
 //
 // `--cut slice` previews a long input as the host did before it kept the JSON whole (its first 2048 characters).
 if (process.versions.electron) {
@@ -38,7 +36,7 @@ if (process.versions.electron) {
   const server = await createServer({ server: { host: "127.0.0.1", port, strictPort: true, hmr: false, watch: null } })
   await server.listen()
   await writeFile(join(out, "electron", "package.json"), JSON.stringify({ name: "mako-work-log-screenshots", main: fileURLToPath(import.meta.url) }))
-  const env = { ...process.env, MAKO_WORK_SHOTS: out, MAKO_WORK_PREFIX: option("--prefix") ?? "", MAKO_WORK_CUT: option("--cut") ?? "json", MAKO_WORK_ONLY: option("--only") ?? "", MAKO_WORK_URL: `http://127.0.0.1:${port}/scripts/live-workflow.html` }
+  const env = { ...process.env, MAKO_WORK_SHOTS: out, MAKO_WORK_PREFIX: option("--prefix") ?? "", MAKO_WORK_CUT: option("--cut") ?? "json", MAKO_WORK_URL: `http://127.0.0.1:${port}/scripts/live-workflow.html` }
   delete env.ELECTRON_RUN_AS_NODE
   try {
     const child = spawn(electronPath, [join(out, "electron")], { env, stdio: "inherit" })
@@ -68,9 +66,7 @@ const PUBLISH = (name, cut) => `(async () => {
   const preview = (text) => text.length <= 2048 ? text : ${JSON.stringify(cut)} === "slice" ? text.slice(0, 2048)
     : JSON.stringify(JSON.parse(text), (_key, value) => typeof value === "string" && value.length > 256 ? value.slice(0, 256) + "…" : value)
   const tool = (id, name, input, status, at, output = "") => ({ type: "tool", id, name, input: preview(JSON.stringify(input)), output, status, at, endedAt: status === "pending" ? undefined : at + 2_000, ...(JSON.stringify(input).length > 2048 ? { historyRest: { index: 0, length: output.length } } : {}) })
-  const settled = scene === "finished" || scene === "opened" || scene.startsWith("held")
-  // The control runtime's own answer to a call the person stopped (\`driveRefusal\`, read by \`personHold\`).
-  const stoppedAnswer = "Error person-stopped (nothing dispatched): Stopped by the person: they pressed Stop on the bar under the window, which ends your computer use for this turn. Nothing was sent. This is not an error. Tell them what you were doing and what is left, and use the computer again only once they ask in a new message."
+  const settled = scene === "finished" || scene === "opened"
   const prompt = { type: "user", text: "The expired-session redirect drops the deep link. Fix it, add a regression test and run the router suite.", requestId: turn, at: now - (settled ? 212_000 : scene === "quiet" ? 340_000 : 96_000) }
   const done = [
     { type: "thinking", text: "**Finding the guard**\\n\\nThe redirect is decided in the route guard; the refresh path is where returnTo gets lost.", at: now - 92_000 },
@@ -119,13 +115,6 @@ const PUBLISH = (name, cut) => `(async () => {
           agent("agent-expiry", "Audit session expiry handling", 40, "pending"),
         ]
       }
-      case "held":
-      case "held-open":
-        return [
-          prompt, ...done,
-          tool("check-desk", "mcp__mako-computer__js", { title: "Check the redirect in the app", code: "await win.locator({role:'button',name:'Sign in'}).click()" }, "failed", now - 26_000, stoppedAnswer),
-          { type: "text", text: "You stopped me while I was checking the redirect in the app. The fix and its test are in, and the router suite passes; what's left is clicking through an expired session in the app once you want me to.", at: now },
-        ]
       case "finished":
       case "opened":
         return [
@@ -159,17 +148,13 @@ const PUBLISH = (name, cut) => `(async () => {
   return true
 })()`
 
-const SCENES = ["quiet", "several", "parallel", "agents", "agents-open", "finished", "opened", "steps", "held", "held-open"]
-// `--only held,held-open` shoots just those scenes.
-const ONLY = process.env.MAKO_WORK_ONLY ? process.env.MAKO_WORK_ONLY.split(",") : undefined
+const SCENES = ["quiet", "several", "parallel", "agents", "agents-open", "finished", "opened", "steps"]
 
 async function shoot() {
   const { app, BrowserWindow, nativeTheme } = await import("electron")
   const out = process.env.MAKO_WORK_SHOTS
   const prefix = process.env.MAKO_WORK_PREFIX
   app.commandLine.appendSwitch("force-device-scale-factor", "2")
-  // A screenshot app has no business with the login keychain.
-  app.commandLine.appendSwitch("use-mock-keychain")
   app.setPath("userData", join(out, "electron", "profile"))
   await app.whenReady()
   const window = new BrowserWindow({ width: 1180, height: 1200, show: false, webPreferences: { contextIsolation: true, backgroundThrottling: false } })
@@ -190,13 +175,13 @@ async function shoot() {
     await window.loadURL(process.env.MAKO_WORK_URL)
     await until("Boolean(document.querySelector('.composer-input'))")
     await evaluate(`import("/src/state/prefs.ts").then(({ setPref, bindTheme }) => (setPref("theme", ${JSON.stringify(theme)}), bindTheme(), true))`)
-    for (const scene of SCENES.filter((name) => !ONLY || ONLY.includes(name))) {
+    for (const scene of SCENES) {
       await evaluate(PUBLISH(scene, process.env.MAKO_WORK_CUT))
       await until(`Boolean(${turn})`)
       await evaluate("document.fonts.ready.then(() => true)")
       if (scene === "steps") await evaluate(`(${turn}.querySelector('[data-live-step] button[aria-expanded], [data-work-summary]')).click(), true`)
       if (scene === "agents-open") await evaluate(`(${turn}.querySelector('[data-agent-group] > button')).click(), true`)
-      if (scene === "opened" || scene === "held-open") await evaluate(`(${turn}.querySelector('[data-turn-fold] > button')).click(), true`)
+      if (scene === "opened") await evaluate(`(${turn}.querySelector('[data-turn-fold] > button')).click(), true`)
       await pause(700)
       await settledAnimations()
       await evaluate(`${turn}.scrollIntoView({ block: "end" }), true`)

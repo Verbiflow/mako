@@ -72,19 +72,6 @@ refused as `person-stopped`, which tells the agent to say what it was doing and 
 person asks. It doesn't cancel the turn, so the agent can still say where it got to; the preview card's Stop and the
 composer's stop the whole turn.
 
-## In the transcript
-
-A call the person held back says so calmly, the same in every harness: its row ends "paused by you" or "stopped by
-you" in the faint tone, never "failed" in red, and the turn's line puts it first among what the turn did ("Stopped by
-you · used another tool"). It never counts as a failure, so it doesn't make the turn's line ask for attention. The
-transcript knows it by the answer's first words, `Error person-paused (` or `Error person-stopped (`, which the control
-runtime writes for every harness (`personHold` in `src/lib/tools.ts`; `scripts/test-turn-rows.ts` builds the answer with
-the runtime's own `driveRefusal` and `programErrorText`, so the two can't drift apart).
-
-A known limit: a computer program that a pause or Stop ends partway fails as a whole, so whatever that program had
-already emitted (a screenshot taken between two inputs, say) doesn't reach the agent. What it typed or clicked before
-the refusal did happen; the agent reads the window again before going on, as it does after any failed program.
-
 ## Across harnesses
 
 Nothing here knows which harness runs the agent. The gate sits in the control session every provider's agent shares
