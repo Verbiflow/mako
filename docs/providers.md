@@ -242,10 +242,16 @@ in first; a base whose rules use GitHub's merge queue gets it queued instead
 (`mergeQueueRequired`, `queuePull`: GraphQL `enqueuePullRequest`, pinned to the
 head its checks passed on, which needs no auto-merge setting), and the person's
 own merge from the Git sidebar is queued the same way. The tool says its place
-in line; a wait on it until merge (`pullOutcome`) ends when it merges, or when
-the queue takes it out without merging (`dequeued`, read over GraphQL only for a
-base with a queue: `RequiredChecks.queue`, `readPull`'s `mergeQueue`), saying
-the queue's reason. The lease is the account's once this
+in line. It says queued only with the queue's entry to show for it; a pull
+request GitHub won't take is refused naming why (`mergeBlockers`): a conflict, a
+review it needs, a required check missing or failed, or the code scanning alerts
+its change brings, by number, rule and file (those open on the base too don't
+count, as the code scanning rule doesn't count them). A wait on it until merge
+(`pullOutcome`) ends when it merges, when the queue takes it out without merging
+(`dequeued`), or when auto-merge is on (`gh pr merge`, a Mac built before the
+queue) but GitHub blocks it once its checks finish (`blocked`, with the same
+reasons), all read over GraphQL only for a base with a queue
+(`RequiredChecks.queue`, `readPull`'s `mergeQueue`). The lease is the account's once this
 host's link agreed version 37 (`AccountLandLeases`, `@mako/protocol/land-lease`,
 `LAND_LEASE_PATH` on a device's sign-in, `machineLandLeasePath` on a machine's
 credential): one per repository and base across every device and machine, the
