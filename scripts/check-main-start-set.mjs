@@ -44,9 +44,11 @@ for (const file of kept)
  * reads load with import() past the first window. 908,000: `control-pointer`, the agent's next pointer move on a watched
  * tab, in the host's events and the preview contract the live view draws it from. 909,000: `agent-pointer`, the
  * desktop channel's method for the agent's pointer on the person's screen, whose params main parses; the overlay itself
- * loads with import() at an agent's first native action.
+ * loads with import() at an agent's first native action. 914,000 and 125 files: `agent-drive` and the `drive` frame, the
+ * glow and Stop around a window an agent drives and the person's pause, whose params and frames main parses, with the
+ * drive's small contract (`native-drive.ts`) beside the preview's; its overlay loads with import() at the first drive.
  */
-const BUDGET = { files: 124, bytes: 909_000 }
+const BUDGET = { files: 125, bytes: 914_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

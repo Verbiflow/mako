@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build, context } from "esbuild"
@@ -68,6 +68,59 @@ export const agentPointerBuildOptions = {
   logLevel: "warning",
 }
 
+/**
+ * The drive overlay's page (`src/agent-drive/page.ts`) and the bar's preload, which the desktop's glow and bar windows
+ * load (`electron/agent-drive-electron.ts`).
+ */
+export const agentDriveBuildOptions = [
+  { ...preloadBuildOptions, entryPoints: [join(root, "electron/agent-drive-preload.ts")], outfile: join(root, "dist-electron/agent-drive-preload.cjs") },
+  {
+    entryPoints: [join(root, "src/agent-drive/page.ts")],
+    outfile: join(root, "dist-electron/agent-drive-page.js"),
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: "chrome150",
+    tsconfig: join(root, "tsconfig.app.json"),
+    alias: { "@mako/host/contracts/agent-drive": join(root, "packages/host/src/contracts/agent-drive.ts") },
+    sourcemap: false,
+    legalComments: "none",
+    logLevel: "warning",
+  },
+]
+
+/** The body of the block `selector {…}` that starts a line of `css`, braces balanced. */
+function cssBlock(css, selector) {
+  const escaped = selector.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&")
+  const start = css.search(new RegExp("^" + escaped + " \\{", "m"))
+  if (start < 0) throw new Error(`src/index.css has no ${selector} block`)
+  let depth = 0
+  for (let at = css.indexOf("{", start); at < css.length; at++) {
+    if (css[at] === "{") depth++
+    else if (css[at] === "}" && --depth === 0) return css.slice(css.indexOf("{", start) + 1, at)
+  }
+  throw new Error(`src/index.css's ${selector} block never closes`)
+}
+
+/** The custom properties a block declares, one per line, comments left out. */
+function declarations(block) {
+  return [...block.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map(([, name, value]) => `${name}:${value.replace(/\s+/g, " ").trim()}`)
+}
+
+/**
+ * The drive overlay's HTML: the desk's own tokens (the theme's type and motion, the dark look and the light one) read
+ * from `src/index.css` as it builds, so the glow and the bar wear the desk's sea, surfaces and type and change with it.
+ */
+function agentDriveHtml() {
+  const css = readFileSync(join(root, "src/index.css"), "utf8")
+  const tokens = [
+    `:root{${[...declarations(cssBlock(css, "@theme inline")), ...declarations(cssBlock(css, ":root"))].join(";")}}`,
+    `.light{${declarations(cssBlock(css, ".light")).join(";")}}`,
+  ].join("")
+  const page = readFileSync(join(root, "src/agent-drive/agent-drive.css"), "utf8")
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; font-src file:; style-src 'unsafe-inline'"><title>Mako drive</title><style>${tokens}\n${page}</style><body><script src="agent-drive-page.js"></script>\n`
+}
+
 const AGENT_POINTER_HTML = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; img-src data:; style-src 'unsafe-inline'"><title>Mako agent pointer</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;pointer-events:none;-webkit-user-select:none}img{position:absolute;top:0;left:0;max-width:none;opacity:0}img.arrow{will-change:transform}</style><body><script src="agent-pointer-page.js"></script>\n`
 
 const LIVE_VIDEO_HTML = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:"><title>Mako live video</title><script src="live-video-page.js"></script>\n`
@@ -76,6 +129,8 @@ function writeLiveVideoPage() {
   mkdirSync(join(root, "dist-electron"), { recursive: true })
   writeFileSync(join(root, "dist-electron/live-video.html"), LIVE_VIDEO_HTML)
   writeFileSync(join(root, "dist-electron/agent-pointer.html"), AGENT_POINTER_HTML)
+  writeFileSync(join(root, "dist-electron/agent-drive.html"), agentDriveHtml())
+  copyFileSync(join(root, "node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2"), join(root, "dist-electron/agent-drive-geist.woff2"))
 }
 
 /** Build once, or keep rebuilding while `electron/` changes; returns the disposer. */
@@ -91,10 +146,10 @@ export async function buildPreload({ watch = false } = {}) {
   }
   writeLiveVideoPage()
   if (!watch) {
-    await Promise.all([build(preloadBuildOptions), build(startupOptions), ...liveVideoBuildOptions.map((options) => build(options)), build(agentPointerBuildOptions)])
+    await Promise.all([build(preloadBuildOptions), build(startupOptions), ...liveVideoBuildOptions.map((options) => build(options)), build(agentPointerBuildOptions), ...agentDriveBuildOptions.map((options) => build(options))])
     return async () => {}
   }
-  const watchers = await Promise.all([preloadBuildOptions, startupOptions, ...liveVideoBuildOptions, agentPointerBuildOptions].map((options) => context(options)))
+  const watchers = await Promise.all([preloadBuildOptions, startupOptions, ...liveVideoBuildOptions, agentPointerBuildOptions, ...agentDriveBuildOptions].map((options) => context(options)))
   await Promise.all(watchers.map((watcher) => watcher.watch()))
   return () => Promise.all(watchers.map((watcher) => watcher.dispose()))
 }
