@@ -189,8 +189,9 @@ try {
   assert.match(missed.text, /^Error assertion-failed \(nothing dispatched\): Not established within 300 ms/)
   // A hidden tab runs its timers about once a second, so a wait that polled with the page's own timers would be a
   // second late. This Chromium runs with that throttling off, so a tab whose timers never fire stands in for it: text
-  // put there mid-wait, from outside the session, is seen only by a wait that polls from the session. It judges no
-  // wall time; a 400 ms bound on a hidden tab here measured a busy runner's round trips once the throttling was off.
+  // put there mid-wait, from outside the session, is seen by a wait that answers on the page's mutations, which need
+  // no timer. It judges no wall time; a 400 ms bound on a hidden tab here measured a busy runner's round trips once
+  // the throttling was off.
   const still = await js(
     `const still = await control.openTab({browser:"live", url:"data:text/html,<title>Still</title>"}); await still.cdp("Emulation.setVirtualTimePolicy", {policy:"pause"}); await still.evaluate("setTimeout(()=>{window.timerRan=true},0)")`
   )
@@ -284,6 +285,19 @@ try {
   )
   assert.equal(scrolled.error, false, scrolled.text)
   assert.ok(scrolled.value() > 1000)
+
+  // A wheel settles on the page's scrollend, or at once when nothing under the pointer can move that way. Neither
+  // needs the page's timers: on a page whose setTimeout never fires, a 16 ms poll or the 250 ms cap would never
+  // answer, so a scroll that returns there settled by the event, and its position is where the page came to rest.
+  const scroller = await js(
+    `const scroller = await control.openTab({browser:"live", url:"data:text/html,<title>Scroller</title><div style='height:5000px'>Tall</div>"}); await scroller.evaluate("window.setTimeout = () => 0"); await scroller.scroll({deltaY:600}); const moved = await scroller.evaluate("window.scrollY"); const rest = await scroller.evaluate("new Promise((done) => { let frames = 10; const next = () => --frames ? requestAnimationFrame(next) : done(window.scrollY); requestAnimationFrame(next) })"); await scroller.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)"); const bottom = await scroller.evaluate("window.scrollY"); await scroller.scroll({deltaY:600}); const edge = await scroller.evaluate("window.scrollY"); await scroller.close(); [moved, rest, edge, bottom]`
+  )
+  assert.equal(scroller.error, false, scroller.text)
+  const [movedY, restY, edgeY, bottomY] = scroller.value()
+  assert.ok(movedY > 0, `the wheel scrolled: ${scroller.text}`)
+  assert.equal(movedY, restY, "a scroll returns once the page has come to rest")
+  assert.ok(bottomY > movedY)
+  assert.equal(edgeY, bottomY, "a wheel at the page's edge answers without waiting for a move")
 
   const kept = await js(
     `const view = await tab.observe({interactive:true}); await tab.screenshot(); await tab.click(view.get({role:"button",name:"Far away"}).ref); true`

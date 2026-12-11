@@ -5,6 +5,8 @@ import { checkpointCountersAvailable, type WalPrimer, type WalCheckpoint } from 
 import type { JournalDormancy, Sleeper } from "./journal-dormancy.js"
 import { ProviderFailureEvidenceSchema, StoredFailureFields, readStoredFailure, savedFailure, storedFailureEvidence, type ProviderFailureEvidence } from "../contracts/provider-failure-evidence.js"
 import type { ProviderFailureKind } from "../contracts/provider-failure.js"
+import type { RequestRetry } from "../contracts/delivery-retry.js"
+import { savedRetry } from "../contracts/retry-cause.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
 import { LiveInputQuestionSchema } from "../contracts/live-questions.js"
 import { ApprovalOriginSchema, NativeApprovalIdentitySchema } from "../contracts/approval-response.js"
@@ -118,13 +120,13 @@ export const HarnessTurnSchema = z.lazy(() => z.object({ id: z.string(), kind: z
  * one they read it as, with the exact one beside it (`OLDER_READING`), so a
  * journal this build writes still opens in a build before it.
  */
-/** Only owned slots (failure evidence and kind) are encoded; native permission/tool payloads remain opaque. */
-const RequestEvidenceFieldsSchema = z.lazy(() => z.looseObject({ ...StoredFailureFields, failureEvidence: ProviderFailureEvidenceSchema.optional() }).overwrite(readStoredFailure))
+/** Only owned slots (failure evidence and kind, a retry's cause) are encoded; native permission/tool payloads remain opaque. */
+const RequestEvidenceFieldsSchema = z.lazy(() => z.looseObject({ ...StoredFailureFields, failureEvidence: ProviderFailureEvidenceSchema.optional(), retry: RequestRetrySchema.optional() }).overwrite(readStoredFailure))
 const RequestEvidencePatchSchema = z.lazy(() => z.looseObject({ set: RequestEvidenceFieldsSchema.optional() }))
 const TransferFailureFieldsSchema = z.lazy(() => z.looseObject({ state: z.looseObject(StoredFailureFields).overwrite(readStoredFailure).optional() }))
 const TransferFailurePatchSchema = z.lazy(() => z.looseObject({ set: TransferFailureFieldsSchema.optional() }))
-function storedRequestFields<Fields extends { failure?: ProviderFailureKind | undefined; failureEvidence?: ProviderFailureEvidence | undefined }>(fields: Fields): Fields {
-  return { ...fields, ...savedFailure(fields.failure), failureEvidence: fields.failureEvidence && storedFailureEvidence(fields.failureEvidence) }
+function storedRequestFields<Fields extends { failure?: ProviderFailureKind | undefined; failureEvidence?: ProviderFailureEvidence | undefined; retry?: RequestRetry | undefined }>(fields: Fields) {
+  return { ...fields, ...savedFailure(fields.failure), failureEvidence: fields.failureEvidence && storedFailureEvidence(fields.failureEvidence), ...fields.retry && { retry: savedRetry(fields.retry) } }
 }
 function storedTransferFields(fields: z.infer<typeof TransferFailureFieldsSchema>) {
   return fields.state ? { ...fields, state: { ...fields.state, ...savedFailure(fields.state.failure) } } : fields

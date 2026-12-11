@@ -465,6 +465,8 @@ export const STEPS = [
   [1, "tsx scripts/test-prompt-clipboard.ts"],
   [1, "tsx scripts/test-provider-access.ts"],
   [2, "tsx scripts/test-provider-failure.ts"],
+  // A sign-in the keychain can't read for now (locked, or a dialog left open) holds the message until it reads; a refusal fails it with Send again.
+  [2, "npm run -s test:keychain-turns"],
   // On Linux every child the host starts asks the kernel to end it before the host, and a provider process the kernel
   // ends for memory fails its turn in those words, for the person to continue (`test:memory-kills-linux` boots systemd).
   [2, "npm run -s test:memory-kills"],

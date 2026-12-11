@@ -130,9 +130,9 @@ assert.equal(
 // A context overflow that mentions "request too large" is still context, not capacity.
 assert.equal(classifyProviderText("413 request too large: too many tokens").kind, "context-exhausted")
 
-// Only the transient kinds offer Send again.
+// Only the transient kinds offer Send again, and a keychain's: sent again, macOS asks again.
 const retriable = new Set(PROVIDER_FAILURE_KINDS.filter((kind) => describeProviderFailure(kind).retriable))
-assert.deepEqual([...retriable].sort(), ["launch-stalled", "network", "out-of-memory", "provider-unavailable", "rate-limited", "unknown"])
+assert.deepEqual([...retriable].sort(), ["keychain-denied", "keychain-locked", "launch-stalled", "network", "out-of-memory", "provider-unavailable", "rate-limited", "unknown"])
 for (const kind of PROVIDER_FAILURE_KINDS) {
   const described = describeProviderFailure(kind, "OpenCode")
   assert.equal(described.kind, kind)
