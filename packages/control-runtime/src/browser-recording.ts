@@ -144,6 +144,11 @@ export class BrowserRecordings {
       this.pending.delete(key)
     }
   }
+  /** A key or text the agent sent to this tab, for its recordings' key hints. */
+  key(target: BrowserTarget, event: { text?: string; key?: string }) {
+    for (const entry of this.recordings.values())
+      if (entry.target.lease === target.lease && entry.target.tab === target.tab) entry.recording.key(event)
+  }
   get(owner: string, target: BrowserTarget, id: string) {
     const entry = this.recordings.get(id)
     if (

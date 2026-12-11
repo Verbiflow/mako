@@ -34,7 +34,7 @@ let peakRssBytes = 0
 try {
   for (let index = 0; index < frames; index++) {
     const pixels = await renderer.render(input, { width: 1920, height: 1080 },
-      100, { at: 0, x: 400, y: 400, pressed: true }, undefined, 1920, 1080, "rgb")
+      100, { pointer: { at: 0, x: 400, y: 400, pressed: true } }, 1920, 1080, "rgb")
     assert.equal(pixels.byteOffset, 0)
     assert.equal(pixels.byteLength, pixels.buffer.byteLength)
     assert.ok(pixels.buffer instanceof ArrayBuffer)
