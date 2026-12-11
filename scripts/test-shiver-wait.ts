@@ -2,14 +2,15 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { SHIVER_WAIT, SHIVER_WAIT_S, turnWaitDescription } from "@mako/host/contracts/turn-waits"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /*
  * The Shiver check-in (`npm run test:turn-waits`): an Apex whose turn ends with a Fin at work and no wait of its own
  * armed waits an hour for the Shiver (Mako's own wait, `armedBy: mako`); at the hour it hears how each Fin stands, as
- * Mako's words. A wait its agent armed is never replaced by it; one due while the Apex is at work, or with no Fin at
- * work, passes quietly; with no Fin at work none is armed. Time is moved by hand.
+ * Mako's words. A wait its agent armed is never replaced by it; one due while the Apex is at work passes quietly; with
+ * no Fin at work none is armed, and one armed ends as the last Fin's work does, its line with it. Time is moved by hand.
  */
 
 const root = mkdtempSync(join(tmpdir(), "mako-shiver-wait-"))
@@ -21,7 +22,14 @@ try {
   let release: (() => void) | undefined
   const held = new Promise<void>((resolve) => { release = resolve })
   let longTurn: (() => void) | undefined
+  let decide: (() => void) | undefined
+  const deciding = new Promise<void>((resolve) => { decide = resolve })
   const script: Script = async (turn) => {
+    if (fins.has(turn.conversation) && turn.text.includes("Choose a home")) {
+      await deciding
+      await turn.world.agents.report(turn.caller, { status: "done", summary: "Built the runner.", question: "Which home for the runner?", options: [{ label: "Cloud" }, { label: "This Mac" }], decides: "person", clientKey: "home" })
+      return "Asked."
+    }
     if (!fins.has(turn.conversation)) {
       apexTexts.push(turn.text)
       if (turn.text.endsWith("A long turn")) await new Promise<void>((resolve) => { longTurn = resolve })
@@ -168,13 +176,18 @@ try {
   assert.equal(notes().length, heardBefore, "a Fin that showed work within QUIET_MS isn't quiet: no wake")
   assert.equal(shiverOf()?.crewStep ?? 0, 0, "armed again at its step")
 
-  // The Fin finishes: its report wakes the Apex as ever, and that turn ends with no check-in; one still armed then
-  // passes quietly at its hour.
+  // The Fin finishes: its report wakes the Apex as ever, and the check-in, with nothing left to check on, ends with it.
+  // The person's "Waiting for the Shiver" clears then, not at its hour, and the Apex hears nothing of it.
   const left = shiverOf()
+  assert.ok(left, "a check-in is armed while the Fin works")
+  assert.equal(world.live.snapshot(apex.conversation)?.turnWait?.description, SHIVER_WAIT)
   release!()
   await world.settle(400, undefined, "ignore")
-  const after = shiverOf()
-  assert.ok(!after || after.id === left?.id, "no new check-in once no Fin is at work")
+  assert.equal(shiverOf(), undefined, "no check-in once no Fin is at work")
+  const ended = world.store.turnWaitsOf(apex.conversation).find((wait) => wait.id === left.id)
+  assert.equal(ended?.state, "fired", "it ended with the work it waited for")
+  assert.equal(ended?.fired?.why, "met")
+  assert.equal(world.live.snapshot(apex.conversation)?.turnWait, undefined, "the person's line cleared at once")
   const finished = apexTexts.length
   offset += SHIVER_WAIT_S * 1000 + 1000
   world.agents.turnWaits.check()
@@ -182,7 +195,28 @@ try {
   assert.ok(!apexTexts.slice(finished).some((text) => text.startsWith("Mako: an hour passed")), "with no Fin at work, it says nothing")
   assert.equal(shiverOf(), undefined)
 
-  process.stdout.write("ok Shiver check-in: armed when an Apex's turn ends with Fins at work, its hour's note, never over the agent's own wait, quiet mid-turn or with no Fin at work\n")
+  // A Fin done with the person's decision still waits on someone: the check-in stays. Once its Apex's message sets the
+  // decision aside (`AskAside`), the Fin is done, with nothing left to check on, and the check-in ends with it.
+  const choice = await world.agents.start(apex.caller, { brief: { objective: "Choose a home for the runner" }, harness: "codex", name: "choice", clientKey: "choice", cwd: world.root })
+  assert.ok(!("refused" in choice) && choice.conversation)
+  fins.add(choice.conversation!)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  world.say(apex.conversation, "Start the choice Fin")
+  await apexDone("the choice turn")
+  const forChoice = shiverOf()
+  assert.ok(forChoice, "armed while the choice Fin works")
+  decide!()
+  await world.settle(400, undefined, "ignore")
+  assert.equal(world.agents.roster(apex.conversation).find((agent) => agent.child?.name === "choice")?.child?.state?.kind, "ended")
+  assert.ok(shiverOf(), "a Fin waiting on the person keeps a check-in")
+  const sent = await world.agents.send(apex.caller, { to: "choice", text: "Keep it on this Mac for now.", clientKey: "go-on" })
+  assert.ok(!("refused" in sent) && sent.closes?.length === 1, JSON.stringify(sent))
+  await world.settle(400, undefined, "ignore")
+  assert.equal(world.store.openReportAsks(ThreadIdSchema.parse(choice.child)).length, 0, "the message set the decision aside")
+  assert.equal(shiverOf(), undefined, "the check-in ended with it")
+  assert.equal(world.live.snapshot(apex.conversation)?.turnWait, undefined)
+
+  process.stdout.write("ok Shiver check-in: armed when an Apex's turn ends with Fins at work, its hour's note, never over the agent's own wait, quiet mid-turn, ended with the Shiver's work\n")
   await world.close()
 } finally {
   rmSync(root, { recursive: true, force: true })

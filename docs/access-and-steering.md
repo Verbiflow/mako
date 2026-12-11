@@ -248,7 +248,11 @@ ones become Threads beside it (`splitApex`). A Thread that leads Fins of its own
 Fins coming along as the Apex's grandchildren. A `+` or fork on a Fin is that Fin's sibling, under the same parent
 (`placeBesideFin`). Mako's own check-in ("Waiting for the Shiver") stays only on the conversation that leads Fins, so
 an Apex's earlier conversation is never woken by it. `test:fin-ownership`, `test:orch-front-door` and `test:apexes`
-hold it.
+hold it. The check-in waits on a Shiver at work, so it ends with that work: once none of the Thread's Fins is at
+work, queued or waiting on the person, it fires as met and passes quietly (`Agents.checkInsPast`), and its line leaves
+the transcript then rather than at its hour. Each Fin's result woke its Apex already. A host's start ends one whose
+Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose
+one Fin was done. `test-shiver-wait.ts` (in `test:turn-waits`) holds it.
 
 ### When a question stops waiting
 
@@ -505,12 +509,18 @@ named by the same Sessions), and the web, the phone and another Mac read that
 word; a row from a host before it is named by the same rule where it's read
 (`threadTitleOf`). A title a new Thread is started under (a start's `title`,
 not `placeholderTitle`: not the desk's, the web's or a goal's first prompt cut
-short, nor a resume's, a `+` tab's or a Fin's) is the Thread's own name, kept
+short, nor a resume's or a `+` tab's) is the Thread's own name, kept
 in the store as Mako's (`frozen`, `startNamesThread`, `LiveThreads.markTitle`)
 for every harness alike: a Session's title is its harness's, which Codex's
 session never keeps and a move or a harness switch leaves behind, so a Thread
 named only there was listed as "Codex session" on the phone while its Mac said
-its name. The store's name goes with the Thread when it moves.
+its name. The store's name goes with the Thread when it moves. A Fin keeps the
+title its Apex started it under (`agents_start`'s `title`) the same way, and its
+row reads its Thread's name first (`Agents.childReading`), whether or not its
+conversation is loaded: on 2026-12-10 a Fin started as "Preview images for
+environments + actors" read "previews", its name, after its host restarted. A
+Fin given no title starts under its name, which names nothing, so a generated
+title may still name it; `test-fin-row-words.ts` (in `test:fin-states`) holds it.
 `test-thread-groups-host.ts` covers it. A captured or terminal session is named as any other: the
 generated title is for a Thread whose harness gave none, and with no API key
 or Title Threads off, the harness's title or the first message's stands.

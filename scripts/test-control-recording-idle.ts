@@ -13,7 +13,7 @@ import { resolveExecutable } from "../packages/control-runtime/src/executable.js
 import { readMp4 } from "../packages/control-runtime/src/mp4.js"
 
 // An agent starts a recording, then thinks for seconds between actions. Still
-// stretches longer than a second play for exactly a second; the timeline keeps
+// stretches longer than the hold play for exactly the hold; the timeline keeps
 // wall-clock times and every cut, and `idle: "keep"` keeps real time.
 const execute = promisify(execFile)
 // Recording needs no FFmpeg; inspecting its videos does (a check, not a dependency).
@@ -86,6 +86,30 @@ try {
   assert.equal(await colourAt(trimmed.video, (greenAt + hold / 2) / 1000), "green", "The result of the second change shows for the hold")
   assert.equal(await colourAt(trimmed.video, (greenAt + hold + 150) / 1000), "blue", "The next change follows one hold later, not 2.5 s later")
 
+  // A blinking caret is no activity: a few pixels toggling every half second still let the pause be cut.
+  {
+    const caret = (on: boolean) => sharp({ create: { width: 640, height: 360, channels: 3, background: { r: 240, g: 240, b: 240 } } })
+      .composite(on ? [{ input: { create: { width: 2, height: 18, channels: 3, background: { r: 20, g: 20, b: 20 } } }, left: 200, top: 170 }] : [])
+      .jpeg({ quality: 90 })
+      .toBuffer()
+    const [on, off] = await Promise.all([caret(true), caret(false)])
+    const recording = await ControlRecording.create(page, { directory: root, fps: 30, cursor: false }, async () => {})
+    await recording.frame(on, 640, 360)
+    for (let blink = 1; blink <= 5; blink++) {
+      await delay(500)
+      await recording.frame(blink % 2 ? off : on, 640, 360)
+    }
+    await delay(200)
+    await recording.frame(blue, 640, 360)
+    await delay(300)
+    await recording.stop()
+    const receipt = await recording.settled()
+    assert.equal(receipt.status, "finished", JSON.stringify(receipt))
+    const cuts = TimelineSchema.parse(JSON.parse(await readFile(receipt.timeline!, "utf8"))).idle.trims
+    // At most the first blink counts, as the change before it might have been real.
+    assert.ok(cuts.length >= 1 && cuts[0]!.trimmedMs > 1200, `A blinking caret must not keep a pause from being cut: ${JSON.stringify(cuts)}`)
+  }
+
   const kept = await browserRecording("keep")
   assert.equal(kept.timeline.idle.trims.length, 0)
   assert.equal(kept.receipt.idleTrimmedMs, undefined)
@@ -138,18 +162,20 @@ try {
     // The held last frame is a second cut where the fixture's FFmpeg wrote it (Debian's 5.1 ignores setts' duration).
     const heldLast = ((await readMp4(cursor ? nativeWithoutReordering : native))?.packets.at(-1)?.duration ?? 0) > 1
     assert.equal(nativeCuts.length, heldLast ? 2 : 1, JSON.stringify(nativeCuts))
-    assert.ok(Math.abs(nativeCuts[0]!.trimmedMs - 1500) < 100, JSON.stringify(nativeCuts))
-    if (heldLast) assert.ok(Math.abs(nativeCuts[1]!.trimmedMs - 2000) < 60, JSON.stringify(nativeCuts))
+    // Red ends at 2.1 s and blue starts at 4.6 s; the last frame lasts three seconds.
+    assert.ok(Math.abs(nativeCuts[0]!.trimmedMs - (2500 - RECORDING_IDLE_HOLD_MS)) < 100, JSON.stringify(nativeCuts))
+    if (heldLast) assert.ok(Math.abs(nativeCuts[1]!.trimmedMs - (3000 - RECORDING_IDLE_HOLD_MS)) < 60, JSON.stringify(nativeCuts))
     const video = receipt.video!
     const length = await durationOf(video)
     assert.ok(Math.abs(length - (receipt.durationMs - receipt.idleTrimmedMs!)) < 100, `${length} vs ${JSON.stringify(receipt)}`)
-    assert.equal(await colourAt(video, 2.9), "red")
-    assert.equal(await colourAt(video, 3.2), "blue", "The native gap plays for one hold")
+    const blueAt = 2.1 + RECORDING_IDLE_HOLD_MS / 1000
+    assert.equal(await colourAt(video, blueAt - 0.2), "red")
+    assert.equal(await colourAt(video, blueAt + 0.15), "blue", "The native gap plays for one hold")
     await execute(inspector, ["-v", "error", "-xerror", "-i", video, "-f", "null", "-"])
     if (!cursor) assert.equal(z.string().parse((await execute(inspector.replace(/ffmpeg$/, "ffprobe"), ["-v", "error", "-select_streams", "v", "-show_entries", "stream=has_b_frames", "-of", "csv=p=0", video])).stdout.trim()), "2",
       "A playable native video is cut by shifting packets, not re-encoded")
   }
-  console.log("recording idle: still stretches play for one second in browser and native video, cuts are timestamped, and idle: keep plays in real time")
+  console.log("recording idle: still stretches play for one hold in browser and native video, cuts are timestamped, and idle: keep plays in real time")
 } finally {
   await rm(root, { recursive: true, force: true })
 }
