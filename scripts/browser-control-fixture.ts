@@ -65,8 +65,6 @@ export async function browserFixture() {
     selectorPresent: boolean
     inflight: number
     coarseView: boolean
-    /** What Browser.getVersion reports; a headless Chrome says HeadlessChrome here. */
-    userAgent: string
   }
   const page: FixturePage = {
     editable: true,
@@ -84,7 +82,6 @@ export async function browserFixture() {
     selectorPresent: false,
     inflight: 0,
     coarseView: false,
-    userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/156.0.0.0 Safari/537.36",
   }
   let delayed: (() => void) | undefined
   let holdStop = false
@@ -507,9 +504,6 @@ export async function browserFixture() {
         case "Input.insertText":
           if (command.params.text === "delay") delayed = () => reply({})
           else reply({})
-          break
-        case "Browser.getVersion":
-          reply({ product: "Chrome/156.0.0.0", userAgent: page.userAgent })
           break
         default:
           reply({})

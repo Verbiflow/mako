@@ -350,7 +350,6 @@
     "test:workspace-snapshots": "tsx scripts/test-git-environment.ts && tsx scripts/test-folders-overlap.ts && tsx scripts/test-workspace-snapshots.ts && tsx scripts/test-checkpoint-unreadable.ts && tsx scripts/test-checkpoint-reuse.ts && tsx scripts/test-live-file-history.ts && tsx scripts/test-checkpoint-order.ts && tsx scripts/test-live-snapshots.ts && tsx scripts/test-snapshot-retention.ts && tsx scripts/test-snapshot-budget.ts && tsx scripts/test-global-snapshot-budget.ts && tsx scripts/test-snapshot-catalog.ts && tsx scripts/test-snapshot-budget-gone.ts && tsx scripts/test-snapshot-budget-drain.ts",
     "benchmark:control": "node --import tsx scripts/benchmark-control-runtime.ts",
     "bench:local-control": "npm run -s build:control-runtime && tsx scripts/bench-local-control.ts",
-    "bench:control-actions": "npm run -s build:control-runtime && tsx scripts/bench-control-actions.ts",
     "benchmark:snapshots": "node --max-old-space-size=256 --import tsx scripts/benchmark-snapshots.ts",
     "bench:snapshot-budget": "tsx scripts/bench-snapshot-budget.ts",
     "test:rewind-e2e": "npm run build:electron && node scripts/test-rewind-e2e.mjs",
