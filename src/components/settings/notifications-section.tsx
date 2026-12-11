@@ -2,8 +2,11 @@ import { CheckIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Action, Eyebrow, ListCard, SettingRow, Toggle } from "@/components/ui/kit"
 import { playFeedback } from "@/state/feedback"
+import { noticeRouteWords } from "@/lib/notice-route-words"
+import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
 import {
   openNotificationSettings,
+  refreshNoticeRoute,
   refreshNotificationPermission,
   requestNotificationPermission,
   sendTestBanner,
@@ -28,15 +31,32 @@ export function NotificationsSection() {
   const sound = usePrefs((prefs) => prefs.soundEnabled)
   const volume = usePrefs((prefs) => prefs.soundVolume)
   const permission = useNotifications((state) => state.permission)
+  const route = useNotifications((state) => state.route)
+  const signingIn = useCloudAccount((state) => state.busy === "sign-in")
 
   // The user may flip the switch in System Settings and come back: re-read
-  // the platform's answer whenever the window regains focus.
+  // the platform's answer whenever the window regains focus. Where asks go
+  // turns on how long the Mac has been idle too, so it's read each half minute.
   useEffect(() => {
-    void refreshNotificationPermission()
-    const refresh = () => void refreshNotificationPermission()
+    const refresh = () => {
+      void refreshNotificationPermission()
+      void refreshNoticeRoute()
+    }
+    refresh()
     window.addEventListener("focus", refresh)
-    return () => window.removeEventListener("focus", refresh)
+    const every = window.setInterval(() => void refreshNoticeRoute(), 30_000)
+    return () => {
+      window.removeEventListener("focus", refresh)
+      window.clearInterval(every)
+    }
   }, [])
+  const routeWords = route ? noticeRouteWords(route) : undefined
+  const routeAction = async () => {
+    if (routeWords?.action === "allow") await requestNotificationPermission()
+    else if (routeWords?.action === "settings") await openNotificationSettings()
+    else if (routeWords?.action === "sign-in") await cloudAccount.signIn()
+    await refreshNoticeRoute()
+  }
 
   const enableDesktop = () => {
     const next = !desktop
@@ -102,6 +122,16 @@ export function NotificationsSection() {
                   Open System Settings
                 </Action>
               )}
+            </SettingRow>
+          ) : null}
+          {routeWords ? (
+            <SettingRow title="Where asks go" anchor="where-asks-go" description={routeWords.line}>
+              {/* With banners blocked, the row above already opens System Settings: one action, once. */}
+              {routeWords.action && !(blocked && routeWords.action === "settings") ? (
+                <Action tone="quiet" data-notice-route={routeWords.action} disabled={signingIn} onClick={() => void routeAction()}>
+                  {routeWords.action === "allow" ? "Allow banners" : routeWords.action === "settings" ? "Open System Settings" : "Sign in"}
+                </Action>
+              ) : null}
             </SettingRow>
           ) : null}
           {testable ? (

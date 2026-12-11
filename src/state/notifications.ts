@@ -3,7 +3,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import type { NotificationDelivery, NotificationPermission } from "@/lib/types"
 import { excerpt, notificationHeadline, type NotificationKind } from "@/lib/notification-text"
-import { ATTENTION_SUMMARY_FROM, asks, attentionLine, attentionSummary } from "@mako/host/contracts/notifications"
+import { ATTENTION_SUMMARY_FROM, asks, attentionLine, attentionSummary, type NoticeRoute } from "@mako/host/contracts/notifications"
 import { workspaceName } from "@/lib/format"
 import { finsWord } from "@mako/host/contracts/agents"
 import { playFeedback } from "@/state/feedback"
@@ -85,6 +85,8 @@ export interface NotificationsState {
   /** Newest first, bounded. */
   items: NotificationItem[]
   permission: NotificationPermission
+  /** Where an ask goes from this Mac now, and why (`mako:notice-route`); null where the host never says. */
+  route: NoticeRoute | null
   /** This window has keyboard focus and is visible. */
   focused: boolean
 }
@@ -119,6 +121,7 @@ export function subjectId(target: NotificationTarget): string {
 export const notificationsStore = createStore<NotificationsState>({
   items: [],
   permission: "default",
+  route: null,
   focused: true,
 })
 export const useNotifications = createHook(notificationsStore)
@@ -605,6 +608,13 @@ export async function refreshNotificationPermission(): Promise<NotificationPermi
     .catch((): NotificationPermission => "unsupported")
   notificationsStore.set({ permission })
   return permission
+}
+
+/** Re-read where an ask goes from this Mac; a host that can't say (a fixture desk, a browser's) leaves it unsaid. */
+export async function refreshNoticeRoute(): Promise<NoticeRoute | null> {
+  const route = hasBridge() ? await getMako().noticeRoute().catch(() => null) : null
+  notificationsStore.set({ route })
+  return route
 }
 
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
