@@ -261,8 +261,7 @@ background with a private DevTools port and registers it as browser
 computer program, so keyboard, pointer and DOM reads that never touch
 focus reach the one kind of window the pid keyboard cannot.
 
-Recordings draw their own pointer, click ripples and key hints, and cut dead time; the live view of a watched tab
-draws the same pointer with the same motion, and input waits for it to arrive while someone watches:
+Recordings draw their own pointer, click ripples and key hints, and cut dead time:
 [how a recording looks](local-control-recording-look.md) gives the motion, the rules and why.
 
 The driver's agent cursor is quieted per session. It glides an overlay

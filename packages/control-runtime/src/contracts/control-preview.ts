@@ -63,18 +63,3 @@ export const ControlPreviewSchema = z.object({
   frames: z.object({ stream: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), key: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/) }).optional(),
 })
 export type ControlPreview = z.infer<typeof ControlPreviewSchema>
-
-/** Where the agent's pointer goes next on a watched tab, sent before the input it leads to (`live-pointer.ts`). */
-export const ControlPointerSchema = z.lazy(() => z.object({
-  conversationId: z.string().max(1024),
-  /** Epoch milliseconds when it arrives and the input happens. */
-  at: z.number(),
-  x: z.number(),
-  y: z.number(),
-  pressed: z.boolean(),
-  glideMs: z.number().min(0).max(2_000),
-  /** The page's size, in the units of `x` and `y`. */
-  width: z.number().positive(),
-  height: z.number().positive(),
-}))
-export type ControlPointer = z.infer<typeof ControlPointerSchema>

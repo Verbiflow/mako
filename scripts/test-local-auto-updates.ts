@@ -241,13 +241,7 @@ try {
     assert.equal(builder.started.length, 2)
     builder.set({ kind: "error", message: "npm run build exited with 2." })
     auto.builderChanged()
-    // The second failure is saved asynchronously; wait for the file rather than a fixed pause, which a loaded Linux
-    // runner outlasted (the restart below read the first failure's count).
-    for (let waited = 0; waited < 2000; waited += 20) {
-      const saved: { failed?: { count?: number } } | undefined = await readFile(file, "utf8").then((text) => JSON.parse(text), () => undefined)
-      if (saved?.failed?.count === 2) break
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
+    await new Promise((resolve) => setTimeout(resolve, 20))
     state = auto.state()
     assert.equal(state.failed?.count, 2)
     assert.equal(state.nextAt, new Date(clock + timing.retryMs * 2).toISOString(), "doubling")

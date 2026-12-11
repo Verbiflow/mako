@@ -91,11 +91,6 @@ export class BrowserCapture {
   private closed = false
   private suspended = false
   private latest: BrowserFrame | undefined
-  /** The page's size in CSS pixels from its newest frame, while it streams. */
-  viewport(): { width: number; height: number } | undefined {
-    const latest = this.latest
-    return latest && { width: latest.viewportWidth, height: latest.viewportHeight }
-  }
   private readonly unlisten: () => void
   private readonly unclose: () => void
   private readonly connection: CaptureConnection

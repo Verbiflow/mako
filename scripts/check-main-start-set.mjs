@@ -41,10 +41,9 @@ for (const file of kept)
  * `mako:set-update-automatic`, Settings' switch for building and installing by itself, and the bundle saying how it was
  * built (`makoBuild.from`, `makoBuild.automatic`). 907,000: Quit leaving Mako in the macOS menu bar, which main does
  * itself (closing to it, the Dock icon, following the host out); the menu bar's own module, its icons and its lifecycle
- * reads load with import() past the first window. 908,000: `control-pointer`, the agent's next pointer move on a watched
- * tab, in the host's events and the preview contract the live view draws it from.
+ * reads load with import() past the first window.
  */
-const BUDGET = { files: 124, bytes: 908_000 }
+const BUDGET = { files: 124, bytes: 907_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

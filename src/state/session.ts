@@ -35,7 +35,6 @@ import { watchApexView } from "@/state/apex-fins"
 import { watchSessionPanes } from "@/state/session-panes"
 import { watchLiveResidency } from "@/state/live-residency"
 import { receiveControlActivity } from "@/state/control-preview"
-import { receiveControlPointer } from "@/state/control-pointer"
 import { hostConnectionStore, hostDisconnected } from "@/state/host-connection"
 import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
@@ -443,10 +442,6 @@ function apply(event: HostEvent) {
   }
   if (event.type === "control-activity") {
     receiveControlActivity(event.activity)
-    return
-  }
-  if (event.type === "control-pointer") {
-    receiveControlPointer(event.pointer)
     return
   }
   if (event.type === "browser-control") {

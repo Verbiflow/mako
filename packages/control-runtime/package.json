@@ -16,7 +16,6 @@
     "./desktop": "./dist/desktop.js",
     "./contracts": "./dist/contracts.js",
     "./preview-contracts": "./dist/preview-contracts.js",
-    "./pointer": "./dist/pointer.js",
     "./session": "./dist/session.js",
     "./session-launch": "./dist/session-launch.js",
     "./extension": "./dist/browser-extension-protocol.js",
