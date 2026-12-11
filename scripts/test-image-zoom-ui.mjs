@@ -17,8 +17,10 @@ import { atSize, bringIntoView, capturedPage, frames, navigate, press, withMotio
  *   staying under it; a two-finger scroll pans, never past an edge; a double-click goes back to fitted and in again at
  *   the point; ⌘+ and ⌘0 zoom and fit; Actual size and Fit press; an arrow on a fitted picture still steps to the next;
  *   a picture opened again starts fitted.
- * - On a phone (an iPhone's size, fingers): two fingers spread on the picture zoom it about their middle and the page
- *   stays at its own scale; a double tap goes back to fitted and in again.
+ * - On a phone (an iPhone's size, fingers): two fingers spread on a screenshot in the transcript open it in the
+ *   viewer, which fills the screen, and never zoom the page; there two fingers spread on the picture zoom it about
+ *   their middle and the page stays at its own scale; a double tap goes back to fitted and in again; and a fitted
+ *   picture pulled down follows the finger and closes the viewer.
  *
  * Screenshots go to the printed directory, kept when it's MAKO_ZOOM_SHOTS. `--url <base>` uses a running Vite server.
  */
@@ -305,14 +307,28 @@ async function check() {
     // On a phone.
     await load("/scripts/media-shelf-browser.html?scene=conversation", 390, 844, true)
     await until(`Boolean(document.querySelector(${literal(LONE)}))`, "a screenshot in the phone's transcript")
-    await middleOf(LONE)
-    await press(page, LONE, { touch: true })
+    const finger = (type, points) => send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+    // Two fingers spread on the screenshot in the transcript: Chrome on a phone sends no gesture event and no ⌃-wheel
+    // for them, only touches, and without the thumbnail's own hold on them they zoomed the whole page.
+    const thumb = await middleOf(LONE)
+    await finger("touchStart", [[thumb.x - 20, thumb.y], [thumb.x + 20, thumb.y]])
+    for (let step = 1; step <= 8; step++) await finger("touchMove", [[thumb.x - 20 - step * 8, thumb.y], [thumb.x + 20 + step * 8, thumb.y]])
+    await finger("touchEnd", [])
     await opened()
     await resting("fit")
     state = await picture()
+    assert.equal(state.pageScale, 1, "a pinch on the transcript's screenshot opened it and never zoomed the page")
+    const screen = await evaluate("(() => { const r = document.querySelector('[data-expanded-file-preview]').getBoundingClientRect(); return [r.x, r.y, r.width, r.height, innerWidth, innerHeight] })()")
+    assert.deepEqual(screen.slice(0, 4), [0, 0, screen[4], screen[5]], `on a phone the viewer is the whole screen: ${screen}`)
     await capture("phone-1-fitted.png")
+    // Two fingers on the viewer's bar, above the picture, hold the page still too: the viewer is all the phone shows.
+    const bar = await evaluate("(() => { const r = document.querySelector('[data-expanded-file-preview] h2, [data-expanded-file-preview] [data-slot=dialog-title]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()")
+    await finger("touchStart", [[bar.x - 20, bar.y], [bar.x + 20, bar.y]])
+    for (let step = 1; step <= 8; step++) await finger("touchMove", [[bar.x - 20 - step * 8, bar.y], [bar.x + 20 + step * 8, bar.y]])
+    await finger("touchEnd", [])
+    await frames(page, 10)
+    assert.equal(await evaluate("visualViewport.scale"), 1, "a pinch on the viewer's bar never zooms the page behind it")
     const middle = { x: state.rect.x + state.rect.width / 2, y: state.rect.y + state.rect.height / 2 }
-    const finger = (type, points) => send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
     // Two fingers spread from 30 px either side of the middle to 120 px.
     await finger("touchStart", [[middle.x - 30, middle.y], [middle.x + 30, middle.y]])
     for (let step = 1; step <= 10; step++) {
@@ -347,6 +363,20 @@ async function check() {
     assert.ok(scaleOf(state) > 1.5, `a double tap zooms in: ${scaleOf(state)}`)
     assert.equal(state.pageScale, 1)
     await capture("phone-4-double-tapped.png")
+
+    // Fitted again, a finger pulls the picture down after it, and let go it closes the viewer, as Photos' does.
+    await tap()
+    await tap()
+    await resting("fit")
+    await finger("touchStart", [[middle.x, middle.y]])
+    for (let step = 1; step <= 10; step++) await finger("touchMove", [[middle.x + step, middle.y + step * 20]])
+    await frames(page, 2)
+    state = await picture()
+    assert.ok(state.rect.y > middle.y - state.rect.height / 2 + 100 && scaleOf(state) < 1, `the picture follows the finger down, smaller: ${JSON.stringify(state.rect)}`)
+    await capture("phone-5-pulling.png")
+    await finger("touchEnd", [])
+    await until(`!document.querySelector("[data-expanded-file-preview]")`, "the viewer closed")
+    assert.equal(await evaluate("visualViewport.scale"), 1)
     console.log("image-zoom-ui: ok")
     guard.done()
     app.exit(0)

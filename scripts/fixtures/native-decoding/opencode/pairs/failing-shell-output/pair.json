@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.6"
+    "version": "2.5.1"
   },
   "about": "Run exactly this shell command once, with nothing added before or after it: `cat notes.md missing.md`. Then tell me what it printed and how it exited. A shell command that prints output and an error, then exits non-zero.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_da6a36747fferEEvgtfJ5xNjf2",
+      "path": ".local/share/opencode/opencode.db#v2:ses_d9ddf07bdffe0j5I2bJOOvOlea",
       "known": []
     }
   ]

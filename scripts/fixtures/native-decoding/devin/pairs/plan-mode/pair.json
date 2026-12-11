@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.16.16"
+    "version": "3000.17.16"
   },
   "about": "Plan how to move the release to Monday. Read notes.md first; don't change any file. Propose the plan when it's ready. / Thanks. Without changing anything, tell me in one line what the plan's first step is. A plan-mode turn that reads a file and proposes a plan, approved where the harness asks, then a turn in the session's own mode.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#mica-caption",
+      "path": ".local/share/devin/cli/sessions.db#tough-lake",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/ddb5b486-493a-4213-94ca-844d198242ab.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/3027c662-8c26-4343-962e-e18a55b280f3.db",
       "known": [
         {
           "side": "-",
