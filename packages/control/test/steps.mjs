@@ -143,6 +143,18 @@ assert.ok(Date.now() - t1 >= 120 && Date.now() - t1 < 1000)
 assert.ok(noopReads >= 2, `re-read while nothing changed (${noopReads} reads)`)
 assert.deepEqual([still.added, still.removed], [[], []])
 assert.equal(still.postcondition, null)
+assert.equal(still.receipt.verification.ended, "wait")
+// Without a wait, a step whose screen never moves ends on quiet a second
+// after dispatch, and says so, instead of re-reading for 2.5 s.
+const t1q = Date.now()
+const quietStep = await quiet.act("noop", {})
+assert.ok(
+  Date.now() - t1q >= 1000 && Date.now() - t1q < 1500,
+  `a no-op ends on quiet (${Date.now() - t1q} ms)`
+)
+assert.equal(quietStep.receipt.verification.status, "unchanged")
+assert.equal(quietStep.receipt.verification.ended, "quiet")
+assert.ok(quietStep.receipt.verification.ms >= 1000)
 assert.equal(step.action, "click")
 assert.deepEqual(step.result, {
   route: "accessibility",
@@ -155,8 +167,14 @@ assert.deepEqual(step.receipt, {
   route: "accessibility",
   delivery: "background",
   outcome: "unverifiable",
-  verification: { kind: "observation", status: "changed" },
+  verification: {
+    kind: "observation",
+    status: "changed",
+    ended: "seen",
+    ms: step.receipt.verification.ms,
+  },
 })
+assert.ok(Number.isInteger(step.receipt.verification.ms))
 assert.deepEqual(step.added, [
   's0000000b:1 Button "Back"',
   's0000000b:2 Link "General"',
@@ -271,6 +289,8 @@ await assert.rejects(() => h.act("refuse", {}, { settle: 0 }), /driver refused/)
   assert.deepEqual(acted.receipt.verification, {
     kind: "read-back",
     status: "confirmed",
+    ended: "seen",
+    ms: acted.receipt.verification.ms,
   })
   assert.deepEqual(
     reads,

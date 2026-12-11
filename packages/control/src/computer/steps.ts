@@ -17,6 +17,7 @@ import {
   diffLines,
   elementLines,
   lineAddress,
+  lineIdentity,
   lineToken,
   shownValue,
   windowKind,
@@ -62,12 +63,16 @@ export interface ViewOptions extends LineOptions {
   max?: number
 }
 export interface ActOptions {
-  /** Milliseconds to wait before the first re-read; default 400. */
+  /** Milliseconds to wait before the first re-read; default 50. */
   settle?: number
   /**
-   * Milliseconds to keep re-reading while nothing has changed; default
-   * 2500. A page transition in a WebKit shell took longer than one settle
-   * and the empty delta cost the model a turn to look again.
+   * Milliseconds to keep re-reading while nothing has changed. Without it
+   * act ends once the window has shown no change for a second after
+   * dispatch (the receipt's verification says `ended: "quiet"`); with it,
+   * act keeps watching until the change or this many milliseconds after
+   * the settle, exactly. A page transition in a WebKit shell took longer
+   * than one settle and the empty delta cost the model a turn to look
+   * again: pass `wait` for a transition known to be slow.
    */
   wait?: number
   target?: Target
@@ -85,7 +90,11 @@ export interface UntilOptions {
   target?: Target
 }
 export interface FillOptions {
-  /** Milliseconds to keep reading the control back; default 1500. */
+  /**
+   * Milliseconds to keep reading the control back, exactly. Without it
+   * fill reads back for up to 1500 ms, and stops sooner once the window
+   * has stayed the same for a second without showing the text.
+   */
   wait?: number
   target?: Target
 }
@@ -94,12 +103,31 @@ export type Expectation = boolean | Predicate
 
 const DEFAULT_MAX = 400
 const DEFAULT_SETTLE_MS = 50
+/** How long a postcondition is watched for when no `wait` is given. */
 const DEFAULT_WAIT_MS = 2_500
-const RECHECK_MS = 250
+/**
+ * How long after dispatch a window that has shown no change is taken to
+ * have none, when the caller gave neither `wait` nor a postcondition
+ * (fill: how long the window may stay the same without its text). A
+ * fixed 2.5 s made every action without a visible effect cost 2.5 s. The
+ * WebKit transition that outlasted a 400 ms settle is covered more than
+ * twice over, and on a Mac the driver itself answers only once the
+ * application's accessibility notifications have been quiet for 75 ms (up
+ * to a second), so the window is read after that too.
+ */
+const QUIET_MS = 1_000
+/**
+ * Re-reads come sooner early and further apart later: the gap is a third
+ * of the time since dispatch, between these bounds, so a change is seen at
+ * most a third of its own delay late (plus one read) and never more than
+ * 200 ms late. A fixed 250 ms grid saw a change 0 to 250 ms late however
+ * early it came.
+ */
+const RECHECK_MIN_MS = 25
+const RECHECK_MAX_MS = 200
 const DEFAULT_TIMEOUT_MS = 5_000
 const DEFAULT_EVERY_MS = 250
 const FILL_WAIT_MS = 1_500
-const FILL_RECHECK_MS = 150
 /**
  * How long a cached view stands in for the screen as a step's "before".
  * `state.last` outlives a program, and actions called by hand do not
@@ -110,6 +138,20 @@ const EXPECT_MAX_AGE_MS = 5_000
 
 const wait = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/** The pause before the next re-read, `elapsed` ms after dispatch. */
+const recheckGap = (elapsed: number) =>
+  Math.min(RECHECK_MAX_MS, Math.max(RECHECK_MIN_MS, Math.round(elapsed / 3)))
+
+/** Waits `ms`, or less when `early` settles first; never leaves a timer behind. */
+const waitUnless = (ms: number, early?: Promise<unknown>) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, Math.max(0, ms))
+    void early?.then(() => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
 
 export interface FillResult {
   action: "fill"
@@ -356,10 +398,11 @@ export function computerHelpers(
       const before = addressed
         ? (lastView(Number.POSITIVE_INFINITY, selected) ?? [])
         : (lastView(BEFORE_MAX_AGE_MS, selected) ?? (await view(selected)))
+      const dispatchedAt = Date.now()
       const pending = call(action, dispatchedArgs)
       let settled = false
       let failed = false
-      void pending.then(
+      const answered = pending.then(
         () => {
           settled = true
         },
@@ -371,20 +414,49 @@ export function computerHelpers(
       await wait(options.settle ?? DEFAULT_SETTLE_MS)
       if (failed) await pending
       const deadline = Date.now() + (options.wait ?? DEFAULT_WAIT_MS)
+      // Only a call that names neither a wait nor a postcondition may end
+      // on quiet; an explicit one is watched to its deadline as it always was.
+      const quietBy =
+        options.wait === undefined && !options.postcondition
+          ? dispatchedAt + QUIET_MS
+          : undefined
+      // Quiet counts only once the window was read after the driver
+      // answered: on a Mac that answer waits for the application's
+      // accessibility notifications to go quiet.
+      let readAfterAnswer = settled
       let after = await view(selected)
+      let readAt = Date.now()
       let delta = diffLines(before, after)
       let postcondition = options.postcondition
         ? options.postcondition(after)
         : null
-      while (
-        !failed &&
-        (options.postcondition
+      const unmet = () =>
+        options.postcondition
           ? postcondition === false
-          : delta.added.length === 0 && delta.removed.length === 0) &&
-        (!settled || Date.now() < deadline)
-      ) {
-        await wait(RECHECK_MS)
+          : delta.added.length === 0 && delta.removed.length === 0
+      let ended: "seen" | "quiet" | "wait" = "seen"
+      while (!failed && unmet()) {
+        const now = Date.now()
+        if (settled && now >= deadline) {
+          ended = "wait"
+          break
+        }
+        if (quietBy !== undefined && settled && readAfterAnswer && now >= quietBy) {
+          ended = "quiet"
+          break
+        }
+        // The driver's answer wakes the next read early; once it has
+        // answered, the last read lands on the quiet window's end or the
+        // deadline rather than past it.
+        const end = quietBy ?? deadline
+        const gap = settled
+          ? Math.min(recheckGap(now - dispatchedAt), Math.max(0, end - now))
+          : recheckGap(now - dispatchedAt)
+        await waitUnless(gap, settled ? undefined : answered)
+        const answeredBeforeRead = settled
         after = await view(selected)
+        readAt = Date.now()
+        if (answeredBeforeRead) readAfterAnswer = true
         delta = diffLines(before, after)
         postcondition = options.postcondition
           ? options.postcondition(after)
@@ -427,6 +499,8 @@ export function computerHelpers(
             : delta.added.length > 0 || delta.removed.length > 0
               ? "changed"
               : "unchanged",
+        ended,
+        ms: Math.max(0, readAt - dispatchedAt),
       })
       return {
         action,
@@ -485,6 +559,7 @@ export function computerHelpers(
         { element_token, value: text },
         selected
       )
+      const dispatchedAt = Date.now()
       const rawResult = await call("set_value", dispatchedArgs)
       const result = resultOf(rawResult)
       const baseReceipt = actionReceipt(
@@ -495,20 +570,55 @@ export function computerHelpers(
       )
       const expected = shownValue(text)
       const deadline = Date.now() + (options.wait ?? FILL_WAIT_MS)
+      // An explicit wait is read back to its end; without one, a window
+      // that stays the same for QUIET_MS without the text ends early. A
+      // shorter window (500 ms) missed a field that showed its text later.
+      const quietFor = options.wait === undefined ? QUIET_MS : undefined
       let line: string | undefined
       let lines: string[] = []
+      let shown: string | undefined
+      let shownSince = 0
+      let readAt = dispatchedAt
+      let ended: "seen" | "quiet" | "wait"
       for (;;) {
         lines = await view(selected)
+        readAt = Date.now()
         line = address
           ? lines.find((entry) => lineAddress(entry) === address)
           : lines.find((entry) => entry.includes(expected))
-        if (line?.includes(expected) || Date.now() >= deadline) break
-        await wait(FILL_RECHECK_MS)
+        if (line?.includes(expected)) {
+          ended = "seen"
+          break
+        }
+        if (readAt >= deadline) {
+          ended = "wait"
+          break
+        }
+        const identity = lines.map(lineIdentity).join("\n")
+        if (identity !== shown) {
+          shown = identity
+          shownSince = readAt
+        } else if (quietFor !== undefined && readAt - shownSince >= quietFor) {
+          ended = "quiet"
+          break
+        }
+        const end =
+          quietFor === undefined
+            ? deadline
+            : Math.min(deadline, shownSince + quietFor)
+        await wait(
+          Math.min(
+            recheckGap(readAt - dispatchedAt),
+            Math.max(0, end - readAt)
+          )
+        )
       }
       const confirmed = line?.includes(expected) ?? false
       const receipt = withReceiptVerification(baseReceipt, {
         kind: "read-back",
         status: confirmed ? "confirmed" : "unchanged",
+        ended,
+        ms: Math.max(0, readAt - dispatchedAt),
       })
       return line
         ? {
