@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.16.16"
+    "version": "3000.17.16"
   },
   "about": "Read only lines 10 to 20 of log.md with your file read tool, once, and tell me the last line you were shown. Don't run commands. A read of lines 10 to 20 of a long file, so a harness's own cut can be told from one the model asked for.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#thundering-pickup",
+      "path": ".local/share/devin/cli/sessions.db#capable-stew",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/676f23a6-cd6a-40a6-824f-fa8f3e1a232f.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/a7947381-bf52-46d4-80e4-5a20d156c609.db",
       "known": [
         {
           "side": "-",

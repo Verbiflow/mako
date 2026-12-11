@@ -221,12 +221,22 @@
    "turn": "request-1",
    "type": "message.delta",
    "message": "46.3",
-   "text": "on Friday, after QA signs off on Thursday."
+   "text": "on "
   },
   {
    "v": 1,
-   "seq": 74,
-   "at": "2026-12-07T12:01:13.000Z",
+   "seq": 55,
+   "at": "2026-12-07T12:00:54.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "46.3",
+   "text": "Friday, after QA signs off on Thursday."
+  },
+  {
+   "v": 1,
+   "seq": 75,
+   "at": "2026-12-07T12:01:14.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.completed",
@@ -235,8 +245,8 @@
   },
   {
    "v": 1,
-   "seq": 74,
-   "at": "2026-12-07T12:01:13.000Z",
+   "seq": 75,
+   "at": "2026-12-07T12:01:14.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.completed",
@@ -255,8 +265,8 @@
   },
   {
    "v": 1,
-   "seq": 74,
-   "at": "2026-12-07T12:01:13.000Z",
+   "seq": 75,
+   "at": "2026-12-07T12:01:14.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.result",
@@ -269,8 +279,8 @@
   },
   {
    "v": 1,
-   "seq": 74,
-   "at": "2026-12-07T12:01:13.000Z",
+   "seq": 75,
+   "at": "2026-12-07T12:01:14.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",

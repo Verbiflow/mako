@@ -24,6 +24,7 @@ import { heavy } from "./heavy-packages.js"
 import { imageSize } from "image-size"
 import { RecordingRenderer, poseKey, roundPose, type RecordingOverlay } from "./recording-render.js"
 import {
+  HINT_LOOKAHEAD_MS,
   MOTION_LOOKAHEAD_MS,
   PRESS_MS,
   PRESS_SQUASH_MS,
@@ -832,7 +833,8 @@ export class ControlRecording {
   private async encodeLive() {
     const encoder = this.encoder!
     const interval = 1000 / this.options.fps
-    const lookahead = this.options.cursor || this.options.keys ? MOTION_LOOKAHEAD_MS : 0
+    // The pointer's glides are drawn before the input they show; a zoom's lead-in shortly before, key hints after.
+    const lookahead = this.options.cursor ? MOTION_LOOKAHEAD_MS : this.options.keys || this.options.zoom ? HINT_LOOKAHEAD_MS : 0
     let current: QueuedImage | undefined
     const shown: ShownOverlay = { caption: "" }
     let previousState = "",

@@ -21,7 +21,8 @@ const target = {
 let stops = 0
 const recording = await ControlRecording.create(
   target,
-  { directory, maxDurationMs: 10_000 },
+  // A fixed frame: these checks read the pointer at page coordinates, and zoom (on by default) would move them.
+  { directory, maxDurationMs: 10_000, zoom: false },
   async () => {
     stops++
   }

@@ -53,94 +53,94 @@ export const HARNESS_BUILDS: HarnessBuilds = {
       }
     },
     "codex": {
-      "version": "0.174.0",
+      "version": "0.176.0",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-darwin-arm64.tgz",
-          "sha256": "e5a1b67b210b12e19e9c4b2e6d4718900bf11c2807e893f50e18c7fec930c543",
-          "size": 138086783,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-darwin-arm64.tgz",
+          "sha256": "c9bb2f2eb8be9413151785a33ad59665fb895cbcaff402d2f5c28fe72e07c2b8",
+          "size": 140782514,
           "archive": "tar.gz",
           "executable": "package/vendor/aarch64-apple-darwin/bin/codex"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-darwin-x64.tgz",
-          "sha256": "c84f3b855c2b282f98830944bab6bf26af89bcc446e296c384f21c4bfe0f1a4b",
-          "size": 148885797,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-darwin-x64.tgz",
+          "sha256": "44af779a44fe4287616d774b198e52574aeb35fb117968e1ebb479e3134d0565",
+          "size": 151646650,
           "archive": "tar.gz",
           "executable": "package/vendor/x86_64-apple-darwin/bin/codex"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-linux-x64.tgz",
-          "sha256": "8e5c8e15326c377a93e4fc713120dfe3c3bb0f29582ec89d053ac8c36fb29052",
-          "size": 152999284,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-linux-x64.tgz",
+          "sha256": "7ba73f8027b7e4b0b42b56dc9a9c5cad38aa74e5df1755903724e67dab34886f",
+          "size": 156147054,
           "archive": "tar.gz",
           "executable": "package/vendor/x86_64-unknown-linux-musl/bin/codex"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-linux-arm64.tgz",
-          "sha256": "f31e3687226ad881b746dae00d8398c00883c694c69b5f8672bcf1ef0534b4f2",
-          "size": 155233583,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-linux-arm64.tgz",
+          "sha256": "1db0092760a79dd444d0e11d412ed4a62d86130a5ba71018c97197896701a06b",
+          "size": 158270045,
           "archive": "tar.gz",
           "executable": "package/vendor/aarch64-unknown-linux-musl/bin/codex"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-win32-x64.tgz",
-          "sha256": "75476ea16558f31a44873c515d70b0fdd8296b524f9ab9fbe417677da7969ffa",
-          "size": 162219372,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-win32-x64.tgz",
+          "sha256": "3f9b85f3370dee941099b05b14ce6b0c526c99ddd386ec5faee80273f6bef5b6",
+          "size": 165518071,
           "archive": "tar.gz",
           "executable": "package/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-win32-arm64.tgz",
-          "sha256": "358e10e2ea4ece575204ed7468f0ddadccf19f95ca3fc68af8ea650e75da0ed5",
-          "size": 150854672,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-win32-arm64.tgz",
+          "sha256": "9ceae9885d86947a5198ef5fa7970548216c3224c868a5341e3ca43acd07998c",
+          "size": 153898270,
           "archive": "tar.gz",
           "executable": "package/vendor/aarch64-pc-windows-msvc/bin/codex.exe"
         }
       }
     },
     "opencode": {
-      "version": "2.4.6",
+      "version": "2.5.1",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.4.6.tgz",
-          "sha256": "ae777e905c135f1adbc2bba9b08eaa31cd3835673acb47fb4231f2896ad80b8b",
-          "size": 117727446,
+          "url": "https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.5.1.tgz",
+          "sha256": "fec6baef922b37ce0e6f9b8bc01fa15a745091ac4ca780d2edde19173070ea47",
+          "size": 118247088,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-darwin-x64/-/cli-darwin-x64-2.4.6.tgz",
-          "sha256": "f99aea1ec12ad69ec79153de7eb645e9bb353648d5193bdc10c8eea04daee9c4",
-          "size": 117980738,
+          "url": "https://registry.npmjs.org/@opencode/cli-darwin-x64/-/cli-darwin-x64-2.5.1.tgz",
+          "sha256": "923c53f35fdad4338743ebe688d6d32e6e1483d41d6f92c7d2d35916446fc86d",
+          "size": 118510321,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.4.6.tgz",
-          "sha256": "7ea1bb324f2b9953aef0c477fd34c32059f73c2e92eecac089f9243691574c95",
-          "size": 133132749,
+          "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.5.1.tgz",
+          "sha256": "1619d2272a1431b2fe3404a630d916b358979af24de908b1edf01048f849e308",
+          "size": 133651831,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.4.6.tgz",
-          "sha256": "a891efcfda191b692f2456f295a7d8a5081562b83b6446c23d8725b1ab4da1f9",
-          "size": 130898154,
+          "url": "https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.5.1.tgz",
+          "sha256": "c9d41425539eb25d55270ef97ab8ea24275f533d34d2eb08ce7101fb41207b14",
+          "size": 131421417,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.4.6.tgz",
-          "sha256": "990d68b4d540c171e32baa7e97b210055e71593dc422925bf7ec70cf43dbe97d",
-          "size": 135279654,
+          "url": "https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.5.1.tgz",
+          "sha256": "ebc2a0355029c800ebff92fa7233c214540d55e5b3ddfa9197411fc107d63e39",
+          "size": 135801749,
           "archive": "tar.gz",
           "executable": "package/bin/opencode.exe"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-windows-arm64/-/cli-windows-arm64-2.4.6.tgz",
-          "sha256": "d3c19937ea1265a6ed1f6dc678b40742242e67761a8e00e840a1c246caa0f2c9",
-          "size": 127970672,
+          "url": "https://registry.npmjs.org/@opencode/cli-windows-arm64/-/cli-windows-arm64-2.5.1.tgz",
+          "sha256": "c5077b0cf6ab82e739e2315f7b3e62102c95863eec4ad6620a895be9b1e27614",
+          "size": 128483571,
           "archive": "tar.gz",
           "executable": "package/bin/opencode.exe"
         }
@@ -200,51 +200,51 @@ export const HARNESS_BUILDS: HarnessBuilds = {
       }
     },
     "devin": {
-      "version": "3000.16.16",
+      "version": "3000.17.16",
       "targets": {
         "darwin-arm64": {
-          "url": "https://static.devin.ai/cli/3000.16.16/devin-3000.16.16-aarch64-apple-darwin.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.16.16/devin-3000.16.16-aarch64-apple-darwin.tar.gz",
-          "sha256": "67d056d3a49de614b63364651c0689ed740f70ec7a514cc81fba0821f49e8875",
-          "size": 89572001,
+          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-aarch64-apple-darwin.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.16/devin-3000.17.16-aarch64-apple-darwin.tar.gz",
+          "sha256": "0aba8924136a5c7ed5eb88b7ea8961e10433061a4e8b4aa6bf8cf9dba2caa54f",
+          "size": 87624551,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "darwin-x64": {
-          "url": "https://static.devin.ai/cli/3000.16.16/devin-3000.16.16-x86_64-apple-darwin.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.16.16/devin-3000.16.16-x86_64-apple-darwin.tar.gz",
-          "sha256": "f59e98fa3ab0c3544d528fc25bd62e3b7993bbbbd2eabce56fc833bec022059e",
-          "size": 97762201,
+          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-x86_64-apple-darwin.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.16/devin-3000.17.16-x86_64-apple-darwin.tar.gz",
+          "sha256": "dd48025245de332a6b41798ce92229fa1ac19c788286f10ab77f6d1c48b24c35",
+          "size": 95817829,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "linux-x64": {
-          "url": "https://static.devin.ai/cli/3000.16.16/devin-3000.16.16-x86_64-unknown-linux.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.16.16/devin-3000.16.16-x86_64-unknown-linux.tar.gz",
-          "sha256": "1cb9f1395caa1b430154fd8c9420d1f174d5b6a4fa211f472a4bfe957bc84c45",
-          "size": 98556776,
+          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-x86_64-unknown-linux.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.16/devin-3000.17.16-x86_64-unknown-linux.tar.gz",
+          "sha256": "5cba0c2d804949ef864fc6933efd61fddfd0b413fbc4d66e8c9a966895f6b9f1",
+          "size": 96386905,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "linux-arm64": {
-          "url": "https://static.devin.ai/cli/3000.16.16/devin-3000.16.16-aarch64-unknown-linux.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.16.16/devin-3000.16.16-aarch64-unknown-linux.tar.gz",
-          "sha256": "bfec88bd4d63fc91531b56f18567d07bf6553e57685b24ee26a48457e0040939",
-          "size": 91897363,
+          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-aarch64-unknown-linux.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.16/devin-3000.17.16-aarch64-unknown-linux.tar.gz",
+          "sha256": "1e79ca5f3ecb7d122c701d26d5dfd61fa43d1d5e831e83c6726c5e2a0f997cde",
+          "size": 89861699,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "win32-x64": {
-          "url": "https://static.devin.ai/cli/3000.16.16/devin-3000.16.16-x86_64-pc-windows.zip",
-          "sha256": "699b5aa193e93750c974f864ba190143ea6265ff9331fdcab6f9dc5e122522b4",
-          "size": 97718266,
+          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-x86_64-pc-windows.zip",
+          "sha256": "4916696dc8989435c90a2d2693647ec6ab5aad34830756d796414d60ad5ed74a",
+          "size": 95857503,
           "archive": "zip",
           "executable": "bin/devin.exe"
         },
         "win32-arm64": {
-          "url": "https://static.devin.ai/cli/3000.16.16/devin-3000.16.16-aarch64-pc-windows.zip",
-          "sha256": "a596646b4daf8787448adeaf0f9924ce1a8637849b14c95b00bbadd4360806ee",
-          "size": 87760143,
+          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-aarch64-pc-windows.zip",
+          "sha256": "7e673fb6f7024b6adaa0f7d7d0c5b4e59e9859cd3470a543f1414fd95963a71f",
+          "size": 85921826,
           "archive": "zip",
           "executable": "bin/devin.exe"
         }

@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { NativePointAnswerSchema, type NativePointAnswer, type NativePointRequest } from "./contracts/native-pointer.js"
 import type { JsonValue } from "./json.js"
+import { GLIDE_MAX_MS } from "./pointer-motion.js"
 
 /**
  * The agent's pointer for native computer use, on the agent's side: before each pointer action (a click, a scroll, a
@@ -204,8 +205,11 @@ const AnswerSchema = z.lazy(() => z.object({ ok: z.literal(true), value: NativeP
 /** The longest the session waits to learn what the person can see; slower, the screen shows no pointer this time. */
 export const VISIBILITY_LIMIT_MS = 150
 
-/** The longest the host may hold one action: a glide is at most 220 ms, and the call's round trip is beside it. */
-export const HOLD_LIMIT_MS = 600
+/**
+ * The longest the host may hold one action: the longest glide, with room for the click's release before it and the
+ * call's round trip beside it.
+ */
+export const HOLD_LIMIT_MS = GLIDE_MAX_MS + 150
 
 /**
  * Tells the host where the pointer goes before a native action, and waits while the host holds it. Every failure

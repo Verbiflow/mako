@@ -158,6 +158,31 @@ await test("a run's agent ends it silent: recorded quiet, its own Thread archive
   assert.equal(view.week?.days.at(-1)?.done, 0)
 })
 
+await test("a run whose turn ends on its Fins goes on: not settled, archived or stopped until the turn they wake ends it", async () => {
+  const folder = await project([{ id: "w", name: "W", prompt: brief, limits: { overlap: "skip", timeoutMin: 30 } }])
+  const world = makeWorld(join(scratch, "waiting"), [folder])
+  await turnOn(world, folder, "w")
+  const run = await runOnce(world, folder, "w", "k")
+  const conversation = run.thread!.conversation
+  const now = () => world.automations.runs(folder, "w").find((each) => each.occurrence === run.occurrence)!
+  // Its first turn started six Fins and armed a wait on them: the run's Thread is still at it.
+  world.threads.set(conversation, { state: "waiting", on: "its 6 Fins (bump-codex, bump-claude, …)" })
+  await world.automations.turnEnded(conversation)
+  assert.equal(now().status, "fired", "a turn that ended on its Fins doesn't end the run")
+  assert.equal(now().result, undefined, "its interim reply isn't the run's result")
+  world.clock.now += 3 * 60 * 60_000
+  await world.automations.tick(world.clock.now)
+  assert.equal(now().status, "fired", "its timeout caps a turn at work, never a Thread waiting on its Fins")
+  assert.deepEqual(world.archived, [])
+  // A Fin's report wakes it; that turn files the result, and its end ends the run, quiet.
+  const answered = await world.tool.act({ kind: "agent", session: conversation }, { action: "result", decision: "silent", outcome: "no-findings", title: "Every bump is green again", summary: "All six bumps were fixed and landed by the lander." })
+  assert.deepEqual("outcome" in answered && answered.outcome, "reported", "the run is still at work when its Fins are done")
+  const settled = await end(world, run, "All six bumps are green.")
+  assert.equal(settled.status, "completed")
+  assert.equal(settled.result?.summary, "All six bumps are green.")
+  assert.deepEqual(world.archived, [conversation], "a silent run's own Thread is archived once it ends, not before")
+})
+
 await test("a notify result is kept and the Thread stays; a standing Thread is never archived, a quiet run folded out of it", async () => {
   const folder = await project([{ id: "n", name: "N", prompt: brief }, { id: "s", name: "S", prompt: brief, thread: "standing" }])
   const world = makeWorld(join(scratch, "notify"), [folder])

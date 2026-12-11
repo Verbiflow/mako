@@ -30,13 +30,14 @@ import { decodeRuntimeArgs, RuntimeArgsSchema } from "@mako/host/contracts/runti
 import { z } from "zod"
 import { installMockBridge, MOCK_HEADS } from "./mock-bridge"
 import { mockThreads } from "./mock-runtime-fixtures"
+import { PICTURE_CONVERSATION, PICTURE_CWD, PICTURE_SESSION, PICTURE_THREAD, PICTURE_TITLE, pictureSnapshot } from "./mock-picture-thread"
 import "../web-client/style.css"
 
 /*
  * The web app in a laptop's browser (`Desk`) through its production pieces, on the mock bridge: the account's list
  * holds the threads the desktop's `?mock&app=busy` desk lists (the same titles, agents and folders, run on one Mac),
  * and opening one draws its conversation from the same fixtures.
- * `?thread=busy` opens the busy Thread, `?thread=apex` the mock Apex (`&turns=260` for a long one), `?settings` the
+ * `?thread=busy` opens the busy Thread, `?thread=pictures` one with screenshots in it, `?thread=apex` the mock Apex (`&turns=260` for a long one), `?settings` the
  * Settings pane, and `?setup=<project>` that project's Setup in it, on an account broker with nothing to list;
  * `?theme=light` draws it light; `?machine` runs the Threads on a Linux machine of the person's own. `?places` adds the
  * account's other devices in each state New's place sheet lists: a Linux machine online, one asleep or off since 3
@@ -135,6 +136,9 @@ getMako().onEvent((event) => {
   // A Mac that's off sends nothing: its conversation stands as its copy says until it's back (`?listed=off`).
   if (event.type === "live-batch" && event.batch.id === APEX_CONVERSATION && !(LISTED === "off" && accountListStore.get().quiet.has(STUDIO))) applyLiveBatch(event.batch)
 })
+// A Thread with the person's screenshot and an agent's, for zooming pictures on each form (`mock-picture-thread.ts`).
+const pictures = row({ session: PICTURE_SESSION, thread: PICTURE_THREAD, conversation: PICTURE_CONVERSATION, harness: "claude", title: PICTURE_TITLE, folder: PICTURE_CWD, createdAt: now, activityAt: new Date(Date.now() - 30_000).toISOString() })
+const picturesOpened = await pictureSnapshot()
 const apex = row({ session: APEX_SESSION, thread: APEX_THREAD, threadTitle: APEX_TITLE, conversation: APEX_CONVERSATION, harness: "claude", title: APEX_TITLE, folder: APEX_CWD, createdAt: now, activityAt: now })
 
 // `?listed=off`: the Apex's Mac is off and this page read nothing from it: its row says its deliberate Apex (`apex`)
@@ -169,7 +173,7 @@ accountListStore.set({
   ...(LISTED === "off" && { quiet: new Map([[STUDIO, new Date(Date.now() - 25 * 60_000).toISOString()]]) }),
   // `&why=sleep|quit|sign-out`: what the Mac said as it went, as the account's stream carries it.
   ...(QUIET_WHY && { quietWhy: new Map([[STUDIO, QUIET_WHY]]) }),
-  rows: [...busy, apex, ...native],
+  rows: [...busy, pictures, apex, ...native],
   // `?machine`: the Threads run on a machine of the person's own, so the rail, the strip and the chip wear its server.
   // Each online by its runtime link, as the account's devices say a device that's on.
   devices: new Map([
@@ -183,6 +187,7 @@ accountListStore.set({
 function opened(session: WebSession): LiveSnapshot {
   const index = BUSY_SESSIONS.findIndex((entry) => entry.conversation === session.row.conversation)
   if (index >= 0) return busySnapshot(index)
+  if (session.row.conversation === PICTURE_CONVERSATION) return picturesOpened
   // Its Mac off (`?listed=off`), the Apex is read from the copy its Mac keeps in the account, as `WebConversations` reads it.
   if (session.row.conversation === APEX_CONVERSATION) return LISTED === "off" && accountListStore.get().quiet.has(STUDIO) ? apexCopySnapshot("Studio", Date.now() - 26 * 60_000) : apexSnapshot()
   const request = { id: uuid(session.row.conversation, 4), text: session.row.title ?? "Go on", attachments: [], status: "completed" as const }
@@ -332,6 +337,7 @@ if (search.get("setup")) setSetupSource(webSetup(client.gateway, "acct", () => [
 
 function initialRoute(): WebRoute {
   if (search.get("thread") === "busy") return { kind: "thread", thread: BUSY_THREAD, session: BUSY_SESSIONS[0].session }
+  if (search.get("thread") === "pictures") return { kind: "thread", thread: PICTURE_THREAD, session: PICTURE_SESSION }
   if (search.get("thread") === "apex") return { kind: "thread", thread: APEX_THREAD, session: APEX_SESSION }
   if (search.get("setup")) return { kind: "setup", project: search.get("setup")! }
   if (search.get("settings") !== null) return { kind: "settings" }

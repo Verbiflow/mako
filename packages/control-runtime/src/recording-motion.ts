@@ -42,6 +42,12 @@ const ZOOM_FOLLOW_MS = 320
  * input they show.
  */
 export const MOTION_LOOKAHEAD_MS = Math.max(GLIDE_MAX_MS, ZOOM_IN_MS) + 50
+/**
+ * How far a recording that draws key hints or a zoom but no pointer trails capture: enough for the zoom's lead-in, the
+ * lead every recording had before glides grew to 650 ms. A hint never shows ahead of its key, and a longer lead only
+ * holds more source history; under an encoder stall it turned skipped slots into idle cuts in the receipt.
+ */
+export const HINT_LOOKAHEAD_MS = ZOOM_IN_MS + 50
 
 /** Minimum-jerk easing, for the zoom: quick in the middle and settling at both ends. */
 export function ease(u: number) {

@@ -16,7 +16,11 @@ read word for word); on/off, next runs, run records and agents' proposals are th
 Thread starts, under `automation:<id>:<occurrence>` (a schedule's occurrence is `scheduleOccurrence(slot)`), whose
 conversation id is fixed by that key, so a repeat or a restart reaches the same Thread; it completes when that
 Thread's turn ends (`turnEnded`, read back on each tick), an approval or a question its agent waits on holding it,
-never a proposal it filed: that waits on the person alone in the Inbox (`automationThreadOf`). One run at a time, one catch-up within
+never a proposal it filed: that waits on the person alone in the Inbox (`automationThreadOf`). A turn that ended on what
+wakes it again (its Fins at work, a wait it armed, their reports on the way: `Agents.waitingOn`) reads `waiting`: the
+run goes on, its timeout (a cap on a turn at work) doesn't stop it, and the turn they wake carries it on and ends it with
+its last reply. Read as ended there, a run that started Fins was done before they were: its quiet archive and
+`archiveOnceRead` put its Thread away while they worked, each report brought it back, and its own `result` was refused. One run at a time, one catch-up within
 `AUTOMATION_CATCH_UP_GRACE_MS`, a pause after `AUTOMATION_PAUSE_AFTER_FAILURES` failures in a row, and a pause when
 the definition changes after the person turned it on (a pull can't change what runs). An agent's create, update,
 delete or enable through the `automation` tool is a config proposal, the first kind of `ConfigProposals`

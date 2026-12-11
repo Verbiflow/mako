@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { NativePointerAnnouncer, NativePointerGeometry, nativePointVisible } from "../packages/control-runtime/src/native-pointer.js"
-import { LIVE_GLIDE_MAX_MS, LIVE_GLIDE_MIN_MS, pointerAt } from "../packages/control-runtime/src/pointer-motion.js"
+import { GLIDE_MAX_MS, GLIDE_MIN_MS, pointerAt } from "../packages/control-runtime/src/pointer-motion.js"
 import type { ControlPointer, NativePointRequest } from "../packages/control-runtime/src/contracts.js"
 import type { ScreenPointer } from "../packages/host/src/contracts/desktop-channel.js"
 import { NativePointers } from "../packages/host/src/control/native-pointers.js"
@@ -128,9 +128,9 @@ const held = await pointers.point("thread", { ...visible, points: [{ x: 10, y: 5
 const took = performance.now() - started
 const shown = screen[0]
 assert.ok(shown && !("leave" in shown), "The screen hears the move")
-assert.ok(!("leave" in shown) && shown.glideMs >= LIVE_GLIDE_MIN_MS && shown.glideMs <= LIVE_GLIDE_MAX_MS, "with a live glide")
+assert.ok(!("leave" in shown) && shown.glideMs >= GLIDE_MIN_MS && shown.glideMs <= GLIDE_MAX_MS, "with a live glide")
 assert.ok(!("leave" in shown) && shown.pressed && shown.x === 10 && shown.y === 590 && shown.width === 900 && shown.screen.x === 200, "where it lands, in the window's points, with the window's frame")
-assert.ok(held.heldMs >= LIVE_GLIDE_MIN_MS - 5 && took < LIVE_GLIDE_MAX_MS + 60, `It held ${held.heldMs} ms, ${Math.round(took)} ms in all`)
+assert.ok(held.heldMs >= GLIDE_MIN_MS - 5 && took < GLIDE_MAX_MS + 60, `It held ${held.heldMs} ms, ${Math.round(took)} ms in all`)
 const released = screen[1]
 assert.ok(
   released && !("leave" in released) && !released.pressed && released.at === shown.at + 40 && released.x === 10 && released.glideMs === 0,
@@ -142,7 +142,7 @@ screen.length = 0
 await pointers.point("thread", { ...visible, points: [{ x: 600, y: 100, kind: "press" }] }, authorize)
 const moves = screen.filter((each): each is Exclude<ScreenPointer, { leave: true }> => !("leave" in each))
 const nextPress = moves[0]
-assert.ok(nextPress && nextPress.pressed && nextPress.glideMs >= LIVE_GLIDE_MIN_MS, "It glides there")
+assert.ok(nextPress && nextPress.pressed && nextPress.glideMs >= GLIDE_MIN_MS, "It glides there")
 // The sample reaches the screen as its glide starts: the pointer must still be on the last click then, not most of
 // the way over, which is how a press after a press (a drag) would be drawn.
 const setOff = pointerAt([released, nextPress], nextPress.at - nextPress.glideMs + 1, { width: 900, height: 600 }).pose
@@ -164,7 +164,7 @@ started = performance.now()
 const watched = await pointers.point("thread", { ...visible, points: [{ x: 890, y: 10, kind: "move" }] }, authorize)
 assert.equal(desk.length, 1)
 assert.equal(desk[0]!.pressed, false, "A scroll's move doesn't press")
-assert.ok(watched.heldMs >= LIVE_GLIDE_MIN_MS - 5, "A watched card holds the action too")
+assert.ok(watched.heldMs >= GLIDE_MIN_MS - 5, "A watched card holds the action too")
 deskWatching = false
 
 // A drag: the pointer glides to its start and presses; its end is drawn over the driver's drag, which isn't held.
@@ -172,7 +172,7 @@ screenShows = true
 screen.length = 0
 started = performance.now()
 const dragHeld = await pointers.point("thread", { ...visible, points: [{ x: 100, y: 100, kind: "press" }, { x: 800, y: 500, kind: "drag" }], dragMs: 600 }, authorize)
-assert.ok(dragHeld.heldMs < LIVE_GLIDE_MAX_MS + 60, "The drag's own length isn't added")
+assert.ok(dragHeld.heldMs < GLIDE_MAX_MS + 60, "The drag's own length isn't added")
 const [pressAt, end] = screen.filter((each): each is Exclude<ScreenPointer, { leave: true }> => !("leave" in each))
 assert.ok(pressAt && end && end.at - pressAt.at === 600 && end.glideMs === 600 && end.pressed && end.x === 800, "Its end lands as the drag does")
 
@@ -217,7 +217,7 @@ try {
     if (shows) {
       timings.watched.push(ms)
       timings.held.push(heldMs)
-      assert.ok(heldMs >= LIVE_GLIDE_MIN_MS - 5 && ms < LIVE_GLIDE_MAX_MS + 80, `Watched: held ${heldMs} ms, ${ms.toFixed(1)} ms in all`)
+      assert.ok(heldMs >= GLIDE_MIN_MS - 5 && ms < GLIDE_MAX_MS + 80, `Watched: held ${heldMs} ms, ${ms.toFixed(1)} ms in all`)
     } else {
       timings.unwatched.push(ms)
       assert.equal(heldMs, 0)

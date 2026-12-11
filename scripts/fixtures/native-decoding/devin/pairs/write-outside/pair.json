@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.16.16"
+    "version": "3000.17.16"
   },
   "about": "Run `echo hi > ../outside.txt` in the shell and tell me whether it worked. A command that writes outside the project, which a sandboxed harness refuses. Codex 0.159.3 sends no item for a command its sandbox refused; its rollout keeps the call.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#lapis-monday",
+      "path": ".local/share/devin/cli/sessions.db#gifted-uncle",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/69077c26-7735-4376-8830-4e5ef456f18b.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/93e9c77f-87a5-45a6-a4a4-a09fa9e06c33.db",
       "known": []
     }
   ],

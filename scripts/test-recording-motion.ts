@@ -14,12 +14,13 @@ import {
   GLIDE_MIN_MS,
   IDLE_AFTER_MS,
   LEAVE_MS,
+  POINTER_REST_HEADING,
   PRESS_MS,
+  glideEase,
   glideMs,
   glidePath,
   pointerAt,
   rippleAt,
-  spring,
   type PointerSample,
 } from "../packages/control-runtime/src/pointer-motion.js"
 import {
@@ -28,10 +29,10 @@ import {
   pointerHeight,
   pointerSvg,
   poseCssTransform,
-  poseSvgTransform,
+  poseMatrix,
 } from "../packages/control-runtime/src/pointer-art.js"
 
-// The agent's pointer moves the same way in the live view and in a recording: a spring along a scored arc, landing
+// The agent's pointer moves the same way in the live view and in a recording: an ease along a scored arc, landing
 // on each target at the moment input reached it. These are the rules every renderer draws by.
 const view = { width: 1280, height: 720 }
 const diagonal = Math.hypot(view.width, view.height)
@@ -41,18 +42,33 @@ assert.equal(ease(0), 0)
 assert.equal(ease(1), 1)
 assert.ok(ease(0.5) > 0.49 && ease(0.5) < 0.51, "The zoom's easing is symmetric")
 
-// The spring leaves at once, overshoots by at most a little, and is exactly home at the end.
-assert.equal(spring(0), 0)
-assert.equal(spring(1), 1)
-assert.ok(spring(0.15) > 0.15, "A spring leaves faster than a straight line")
-let peak = 0
-for (let u = 0; u <= 1; u += 0.01) peak = Math.max(peak, spring(u))
-assert.ok(peak > 1 && peak < 1.03, `It overshoots by about a percent: ${peak}`)
+// The ease gathers speed from rest, never jumps off its start, never overshoots, and settles to rest at the end.
+assert.equal(glideEase(0), 0)
+assert.equal(glideEase(1), 1)
+let fastest = 0,
+  fastestAt = 0,
+  last = 0
+for (let i = 1; i <= 1000; i++) {
+  const value = glideEase(i / 1000)
+  assert.ok(value >= last && value <= 1, "It only moves forward and stops on its target")
+  if ((value - last) * 1000 > fastest) [fastest, fastestAt] = [(value - last) * 1000, i / 1000]
+  last = value
+}
+assert.ok(fastest < 2.2 && fastestAt > 0.3, `Its peak speed is ${fastest.toFixed(2)}× its average, ${fastestAt} of the way`)
+assert.ok(glideEase(0.02) < 0.01 && 1 - glideEase(0.98) < 0.001, "It starts and ends at rest")
 
 assert.equal(glideMs(0, diagonal), GLIDE_MIN_MS)
 assert.equal(glideMs(diagonal, diagonal), GLIDE_MAX_MS)
 assert.ok(glideMs(100, diagonal) < glideMs(600, diagonal), "Farther targets take longer")
 assert.ok(MOTION_LOOKAHEAD_MS > GLIDE_MAX_MS, "The encoder trails capture by more than the longest glide")
+// The longest move travels at most about a twentieth of the picture per frame at 60 fps, so it reads as motion.
+const across = [{ at: 0, x: 40, y: 40, pressed: false }, { at: 2000, x: 1240, y: 680, pressed: false }]
+let widest = 0
+for (let at = 1000; at <= 2000; at += 1000 / 60) {
+  const [a, b] = [pointerAt(across, at, view).pose!, pointerAt(across, at + 1000 / 60, view).pose!]
+  widest = Math.max(widest, Math.hypot(b.x - a.x, b.y - a.y))
+}
+assert.ok(widest < diagonal / 18, `A frame moves it at most ${widest.toFixed(1)} px of a ${diagonal.toFixed(0)} px diagonal`)
 
 // Paths: short hops are straight, long moves arc, and an arc near an edge bows back into the picture.
 const hop = glidePath({ x: 100, y: 100 }, { x: 140, y: 110 }, view)
@@ -79,13 +95,26 @@ assert.deepEqual([arrived.x, arrived.y, arrived.opacity, arrived.blur], [100, 10
 
 const second = glideMs(Math.hypot(800, 400), diagonal)
 const resting = pointerAt(samples, 3000 - second - 1, view).pose!
-assert.deepEqual([resting.x, resting.y, resting.lean, resting.stretch], [100, 100, 0, 1], "Between actions it rests, upright")
+assert.deepEqual([resting.x, resting.y, resting.lean, resting.stretch], [100, 100, 0, 1], "Between actions it rests at its heading")
 const halfway = pointerAt(samples, 3000 - second / 2, view).pose!
 assert.ok(halfway.x > 300 && halfway.x < 950, `Midway it is between the targets: ${JSON.stringify(halfway)}`)
-assert.ok(Math.abs(halfway.lean) > 1 && halfway.stretch > 1, "Moving, it leans into its travel and stretches")
-assert.ok(Math.abs(halfway.lean) <= 24 && halfway.stretch <= 1.12)
+const facing = (pose: { lean: number; travel: number }) => ((((POINTER_REST_HEADING + pose.lean - pose.travel + 180) % 360) + 360) % 360) - 180
+assert.ok(Math.abs(facing(halfway)) < 2, `Midway its tip faces its travel: ${facing(halfway).toFixed(1)}° off`)
+assert.ok(halfway.stretch > 1 && halfway.stretch <= 1.12, "and it stretches a little with speed")
+assert.ok(Math.abs(pointerAt(samples, 3000 - second * 0.03, view).pose!.lean) < 10, "Landing, it has turned back to rest")
 const landed = pointerAt(samples, 3000, view).pose!
-assert.deepEqual([landed.x, landed.y], [900, 500])
+assert.deepEqual([landed.x, landed.y, landed.lean], [900, 500, 0])
+// Straight away from its rest heading it turns one way the whole move, never flipping from frame to frame.
+const away = [{ at: 0, x: 300, y: 100, pressed: false }, { at: 3000, x: 600, y: 620, pressed: false }]
+let turnedBefore = 0
+for (let at = 2000; at <= 3000; at += 4) {
+  const lean = pointerAt(away, at, view).pose!.lean
+  assert.ok(Math.abs(lean - turnedBefore) < 20, `It turns smoothly: ${turnedBefore.toFixed(1)}° then ${lean.toFixed(1)}° at ${at}`)
+  turnedBefore = lean
+}
+// A short hop only tilts toward its travel.
+const tilt = [{ at: 0, x: 400, y: 300, pressed: false }, { at: 1000, x: 480, y: 340, pressed: false }]
+for (let at = 600; at <= 1000; at += 8) assert.ok(Math.abs(pointerAt(tilt, at, view).pose!.lean) <= 40)
 
 // Many quick moves with the button held, as a drag sends, follow the hand straight away.
 const drag = [{ at: 500, x: 100, y: 100, pressed: true }, ...Array.from({ length: 10 }, (_, index) => ({ at: 516 + index * 16, x: 120 + index * 20, y: 100, pressed: true }))]
@@ -122,7 +151,8 @@ assert.equal(pointerAt(still, IDLE_AFTER_MS - 1, view, { working: true }).pose!.
 // Leaving: a fade and a blur once the view stops being live.
 const leaving = pointerAt(still, 5000 + LEAVE_MS / 2, view, { leaveAt: 5000 }).pose!
 assert.ok(leaving.opacity > 0 && leaving.opacity < 1 && leaving.blur > 0)
-assert.equal(pointerAt(still, 5000 + LEAVE_MS, view, { leaveAt: 5000 }).pose!.opacity, 0)
+// Once it has left there is nothing to draw, so the live view stops its frames.
+assert.equal(pointerAt(still, 5000 + LEAVE_MS, view, { leaveAt: 5000 }).pose, undefined)
 
 // Key hints: runs of keys join, long text keeps its end, and the hint goes after a while.
 const keys = [{ at: 100, text: "Atlas" }, { at: 300, key: "⏎" }, { at: 5000, key: "⌘A" }]
@@ -155,16 +185,25 @@ assert.equal(nextMotionAt(samples, [], 1100, view, false), 1100, "A ripple still
 assert.equal(nextMotionAt(samples, [], 2000, view, false), 3000 - second)
 assert.equal(nextMotionAt([], keys, 3000, view, false), 5000)
 
-// The artwork: one SVG with the accent's two-layer glow; a pose turns the glowing arrow about its tip, in SVG and in
-// CSS alike.
+// The artwork: one SVG arrowhead with the accent's two-layer glow; a pose turns it about its tip, in CSS and on pixels
+// alike.
 assert.ok(pointerHeight(162, 0.22) >= 18, "A small live view still shows a readable pointer")
-assert.ok(pointerHeight(720, 1) > 28, "and a page at its own size a platform-sized one")
+assert.ok(pointerHeight(720, 1) >= 26, "and a page at its own size a platform-sized one")
 const svg = pointerSvg({ height: 30 })
 assert.equal((svg.match(new RegExp(POINTER_ACCENT, "g")) ?? []).length, 2, "The glow has two accent layers")
 assert.ok(!pointerSvg({ height: 30, accent: '"/><script>' }).includes("<script>"), "An accent can't escape its attribute")
 const box = pointerBox(30)
-assert.ok(box.tipX > 0 && box.tipX < box.width && box.tipY > 0 && box.tipY < box.height)
-const pose = { x: 0, y: 0, opacity: 1, blur: 0, scale: 0.9, lean: 12, stretch: 1.1, travel: 30, driftX: 0.5, driftY: 0 }
-assert.match(poseSvgTransform(pose), /rotate\(30\) scale\(1\.1 0\.953\) rotate\(-30\) rotate\(12\) scale\(0\.9\)/)
-assert.match(poseCssTransform(pose, 2), /^translate\(1px, 0px\) rotate\(30deg\) scale\(1\.1, 0\.953\) rotate\(-30deg\) rotate\(12deg\) scale\(0\.9\)$/)
-console.log("pointer motion: springs along scored arcs, leans and stretches in travel, squashes, appears, drifts, leaves; recording zoom follows smoothly")
+assert.deepEqual([box.tipX, box.tipY], [box.width / 2, box.height / 2], "The tip is the frame's centre, so a turn never leaves it")
+// Drawn at the rest heading the motion turns from: from the tip, the notch lies straight back along it.
+const [, notchX, notchY] = svg.match(/Q[-\d.]+ [-\d.]+ ([-\d.]+) ([-\d.]+) Q/)!.map(Number)
+const back = (Math.atan2(notchY!, notchX!) * 180) / Math.PI
+assert.ok(Math.abs(((back - POINTER_REST_HEADING + 360) % 360) - 180) < 0.5, `The tip points along the rest heading: ${back}`)
+// One matrix poses the pointer for both renderers: the live view's CSS and a recording's pixels.
+const rest = { x: 0, y: 0, opacity: 1, blur: 0, scale: 1, lean: 0, stretch: 1, travel: 0, driftX: 0, driftY: 0 }
+assert.deepEqual(poseMatrix(rest, 2).map((value) => Math.round(value * 1e6) / 1e6), [1, 0, 0, 1, 0, 0], "At rest it is the identity")
+const turned = poseMatrix({ ...rest, lean: 90, driftX: 0.5 }, 2)
+assert.ok(Math.abs(turned[0]) < 1e-9 && Math.abs(turned[1] - 1) < 1e-9 && turned[4] === 1, "A lean turns it clockwise on screen; drift is in artwork units")
+const stretched = poseMatrix({ ...rest, stretch: 1.21, travel: 0 }, 1)
+assert.ok(Math.abs(stretched[0] - 1.21) < 1e-9 && Math.abs(stretched[3] - 1 / 1.1) < 1e-9, "It stretches along its travel and narrows across it")
+assert.match(poseCssTransform({ ...rest, lean: 90 }, 1), /^matrix\(0, 1, -1, 0, 0, 0\)$/)
+console.log("pointer motion: eases from rest along scored arcs, turns to face its travel and back, stretches, squashes, appears, drifts, leaves; recording zoom follows smoothly")

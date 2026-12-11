@@ -3,23 +3,23 @@ import { z } from "zod"
 import { WebSocketServer } from "ws"
 import { BrowserConnection } from "../packages/control-runtime/src/browser-connection.js"
 import { LivePointer, type LivePointerSample } from "../packages/control-runtime/src/live-pointer.js"
-import { LIVE_GLIDE_MAX_MS, LIVE_GLIDE_MIN_MS, liveGlideMs } from "../packages/control-runtime/src/pointer-motion.js"
+import { GLIDE_MAX_MS, GLIDE_MIN_MS, glideMs } from "../packages/control-runtime/src/pointer-motion.js"
 import { ControlPreviews } from "../packages/host/src/control/previews.js"
 import type { BrowserTarget, ControlPointer } from "../packages/control-runtime/src/contracts.js"
 
-// The live view's pointer: while someone watches, each mouse event waits for the pointer to glide there, within a
-// small budget; nobody watching, nothing waits. Events keep their order.
+// The live view's pointer: while someone watches, each mouse event waits for the pointer to glide there, the same
+// glide a recording draws; nobody watching, nothing waits. Events keep their order.
 const view = { width: 1280, height: 720 }
 const diagonal = Math.hypot(view.width, view.height)
-assert.equal(liveGlideMs(0, diagonal), LIVE_GLIDE_MIN_MS)
-assert.equal(liveGlideMs(diagonal, diagonal), LIVE_GLIDE_MAX_MS)
-assert.ok(LIVE_GLIDE_MAX_MS <= 250, "A watched agent waits at most a quarter second a move")
+assert.equal(glideMs(0, diagonal), GLIDE_MIN_MS)
+assert.equal(glideMs(diagonal, diagonal), GLIDE_MAX_MS)
+assert.ok(GLIDE_MAX_MS <= 700, "A watched agent waits at most about two thirds of a second a move")
 
 let clock = 10_000
 const heard: LivePointerSample[] = []
 const live = new LivePointer(() => view, (sample) => heard.push(sample), () => clock)
 const first = live.gate({ x: 100, y: 100, type: "mouseMoved", buttons: 0 })
-const glide = liveGlideMs(Math.hypot(540, 260), diagonal)
+const glide = glideMs(Math.hypot(540, 260), diagonal)
 assert.ok(first instanceof Promise, "A move waits")
 assert.deepEqual(heard[0], { at: clock + glide, x: 100, y: 100, pressed: false, glideMs: glide, ...view }, "and the view hears where and when first")
 const press = live.gate({ x: 100, y: 100, type: "mousePressed", buttons: 1 })
@@ -62,7 +62,7 @@ try {
   const cancelled = connection.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 10, buttons: 0 }, cancel.signal, "page")
   cancel.abort()
   await assert.rejects(cancelled, (error: Error & { detail?: { outcome?: string } }) => error.detail?.outcome === "not-dispatched")
-  await new Promise((resolve) => setTimeout(resolve, LIVE_GLIDE_MAX_MS + 30))
+  await new Promise((resolve) => setTimeout(resolve, GLIDE_MAX_MS + 30))
   assert.equal(received.length, 0, "An input cancelled while the pointer travels is never sent")
   ungate()
   const at = performance.now()

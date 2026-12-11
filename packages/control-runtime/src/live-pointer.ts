@@ -1,5 +1,5 @@
 import type { InputGate } from "./browser-connection.js"
-import { liveGlideMs } from "./pointer-motion.js"
+import { glideMs } from "./pointer-motion.js"
 
 /** Where the agent's pointer goes next, for a live view: in the page's CSS pixels, with the page's size beside it. */
 export interface LivePointerSample {
@@ -51,11 +51,11 @@ export class LivePointer {
     const dragging = event.type === "mouseMoved" && event.buttons !== 0
     const from = this.last ?? { x: view.width / 2, y: view.height / 2 }
     const distance = Math.hypot(event.x - from.x, event.y - from.y)
-    const glideMs = !dragging && distance >= STILL_PX ? liveGlideMs(distance, Math.hypot(view.width, view.height)) : 0
-    const at = Math.max(now, this.freeAt) + glideMs
+    const glide = !dragging && distance >= STILL_PX ? glideMs(distance, Math.hypot(view.width, view.height)) : 0
+    const at = Math.max(now, this.freeAt) + glide
     this.freeAt = at
     this.last = { x: event.x, y: event.y }
-    this.emit({ at, x: event.x, y: event.y, pressed, glideMs, width: view.width, height: view.height })
+    this.emit({ at, x: event.x, y: event.y, pressed, glideMs: glide, width: view.width, height: view.height })
     const wait = at - now
     if (wait > 0) return new Promise((resolve) => setTimeout(resolve, wait))
   }

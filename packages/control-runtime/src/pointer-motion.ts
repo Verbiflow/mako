@@ -3,10 +3,12 @@
  * two never drift apart. Every function is pure and reads only the samples and the time, so a renderer can ask about
  * any moment in any order (the desk at each animation frame, a recording's encoder at each output frame).
  *
- * A move is a spring along a curved path. The path is the best of a few arcs, scored to stay inside the picture and
- * bow the way a wrist does; short hops go straight. While it travels the pointer leans into the direction it moves and
- * stretches a little with speed; it squashes as the button goes down; it fades in with a blur where it first appears;
- * and while the agent thinks with the pointer still, it drifts by a pixel or two so the picture reads as alive.
+ * A move eases along a curved path: it starts from rest, peaks a little before halfway and settles softly, never
+ * jumping off its start. The path is the best of a few arcs, scored to stay inside the picture and bow the way a wrist
+ * does; short hops go straight. While it travels the arrowhead turns its tip to the way it goes, like something
+ * flying, and settles back to its rest heading as it lands; it stretches a little with speed, squashes as the button
+ * goes down, fades in with a blur where it first appears, and while the agent thinks with the pointer still it drifts
+ * by a pixel or two so the picture reads as alive.
  *
  * No Node APIs: the desk imports this through `@mako/control-runtime/pointer`.
  */
@@ -30,9 +32,13 @@ export interface PointerView {
   height: number
 }
 
-/** The shortest and longest move between two targets. */
-export const GLIDE_MIN_MS = 150
-export const GLIDE_MAX_MS = 350
+/**
+ * The shortest and longest move between two targets. Long enough that a move across the picture travels at most about
+ * a twentieth of it per frame at 60 fps: shorter moves read as jumps, as ours did at 150–350 ms. The live view's input
+ * waits for exactly this, so it is also what watching costs an agent per move.
+ */
+export const GLIDE_MIN_MS = 280
+export const GLIDE_MAX_MS = 650
 /** How long a click's ripple plays. */
 export const PRESS_MS = 520
 /** How long the pointer squashes as the button goes down. */
@@ -49,23 +55,15 @@ const DWELL_AFTER_PRESS_MS = 120
 const GLIDE_SHORTEST_MS = 50
 /** Moves shorter than this share of the diagonal go straight: an arc on a short hop reads as a wobble. */
 const STRAIGHT_SHARE = 0.1
-/** The most the pointer leans into its travel, in degrees. */
-const MAX_LEAN = 16
+/**
+ * Where the arrowhead's tip points at rest, in degrees on screen (0 is right, 90 is down): up and to the left. The
+ * artwork is drawn this way (`pointer-art.ts`), and in flight the pointer turns from it toward its travel.
+ */
+export const POINTER_REST_HEADING = -120
+/** A short straight hop only tilts toward its travel, at most this many degrees, rather than turning around. */
+const HOP_TURN = 40
 /** How much it stretches along its travel at full speed. */
 const MAX_STRETCH = 0.12
-
-/**
- * The live view's moves, which the input waits for: shorter than a recording's, so a watched agent is slowed by at
- * most this much a move. A recording composes its moves afterwards and needs no wait.
- */
-export const LIVE_GLIDE_MIN_MS = 110
-export const LIVE_GLIDE_MAX_MS = 220
-
-/** A live move's length by distance, as `glideMs` but within the live range. */
-export function liveGlideMs(distance: number, diagonal: number) {
-  const share = Math.min(1, distance / Math.max(1, diagonal * 0.8))
-  return Math.round(LIVE_GLIDE_MIN_MS + (LIVE_GLIDE_MAX_MS - LIVE_GLIDE_MIN_MS) * Math.sqrt(share))
-}
 
 /** A move's length, from the shortest to the longest by distance as a share of the picture's diagonal. */
 export function glideMs(distance: number, diagonal: number) {
@@ -73,21 +71,17 @@ export function glideMs(distance: number, diagonal: number) {
   return Math.round(GLIDE_MIN_MS + (GLIDE_MAX_MS - GLIDE_MIN_MS) * Math.sqrt(share))
 }
 
-// A slightly underdamped spring: it leaves at once, settles with an overshoot of about one percent and is still by
-// the end of the move. Solved in closed form rather than stepped, so every renderer gets the same answer for a moment.
-const DAMPING = 0.8
-const STIFFNESS = 5.6 / DAMPING
-const DAMPED = STIFFNESS * Math.sqrt(1 - DAMPING * DAMPING)
-function springRaw(u: number) {
-  return 1 - Math.exp(-DAMPING * STIFFNESS * u) * (Math.cos(DAMPED * u) + (DAMPING / Math.sqrt(1 - DAMPING * DAMPING)) * Math.sin(DAMPED * u))
-}
-const SPRING_END = springRaw(1)
-
-/** A move's progress, 0 at its start and exactly 1 at its end. */
-export function spring(u: number) {
+/**
+ * A move's progress, 0 at its start and exactly 1 at its end: a minimum-jerk curve on a clock that runs a little fast
+ * early, so the pointer gathers speed from rest, peaks at about 2.1 times its average speed a little before halfway and
+ * settles with a long soft tail. (A spring released from rest peaked at 2.95 times its average 15% in: a jump off the
+ * start.) Closed form, so every renderer gets the same answer for a moment.
+ */
+export function glideEase(u: number) {
   if (u <= 0) return 0
   if (u >= 1) return 1
-  return springRaw(u) / SPRING_END
+  const t = 1 - (1 - u) ** 1.35
+  return t * t * t * (10 - 15 * t + 6 * t * t)
 }
 
 /** Ease-out for appearing, pressing and ripples. */
@@ -221,7 +215,7 @@ export interface PointerPose {
   blur: number
   /** Uniform scale: under 1 while it appears and as the button goes down. */
   scale: number
-  /** Degrees it leans, turning about the tip, into the direction it travels. */
+  /** Degrees it turns about its tip from its rest heading: toward its travel in flight, and a little as it drifts. */
   lean: number
   /** Stretch along its travel, 1 when still. */
   stretch: number
@@ -267,21 +261,25 @@ export function pointerAt(samples: readonly PointerSample[], at: number, view: P
     const path = glidePath(from, next, view)
     const span = Math.max(1, next.at - start)
     const u = (at - start) / span
-    point = bezier(path, spring(u))
-    // Velocity from a short step along the same spring, in diagonals per second.
+    point = bezier(path, glideEase(u))
+    // Velocity from a short step along the same ease, in diagonals per second.
     const step = 4 / span
-    const ahead = bezier(path, spring(Math.min(1, u + step)))
-    const behind = bezier(path, spring(Math.max(0, u - step)))
+    const ahead = bezier(path, glideEase(Math.min(1, u + step)))
+    const behind = bezier(path, glideEase(Math.max(0, u - step)))
     const vx = ahead.x - behind.x,
       vy = ahead.y - behind.y
     const speed = Math.hypot(vx, vy) / (8 * Math.max(1, diagonal)) * 1000
     if (speed > 0) {
       travel = (Math.atan2(vy, vx) * 180) / Math.PI
-      // The arrow trails its tip like something pulled: its body turns toward the side opposite the travel.
-      const body = 67.5
-      const trailing = wrap(travel + 180 - body)
-      const amount = Math.min(1, speed / 2.2)
-      lean = clamp(trailing * 0.22 * amount, -MAX_LEAN, MAX_LEAN)
+      // The tip turns to face the way it goes: in over the first fifth of the move, back to rest over the last third,
+      // so it banks into the arc and lands pointing as a pointer does. A short hop only tilts.
+      const hop = Math.hypot(next.x - from.x, next.y - from.y) < diagonal * STRAIGHT_SHARE
+      // Measured through the move's chord, which stays put for the whole move, so a travel straight away from the rest
+      // heading never flips between turning left and right from one frame to the next.
+      const chord = (Math.atan2(next.y - from.y, next.x - from.x) * 180) / Math.PI
+      const turn = wrap(chord - POINTER_REST_HEADING) + wrap(travel - chord)
+      const amount = smooth(u / 0.2) * (1 - smooth((u - 0.67) / 0.33))
+      lean = (hop ? clamp(turn, -HOP_TURN, HOP_TURN) : turn) * amount
       stretch = 1 + MAX_STRETCH * Math.min(1, speed / 3)
     }
     if (!current) appearedAt = start
@@ -289,6 +287,8 @@ export function pointerAt(samples: readonly PointerSample[], at: number, view: P
   // Appear where it first shows; leave when told.
   const appear = easeOut((at - appearedAt) / APPEAR_MS)
   const leave = moment.leaveAt !== undefined && at > moment.leaveAt ? easeOut((at - moment.leaveAt) / LEAVE_MS) : 0
+  // Gone once it has left, so whoever draws it can stop.
+  if (leave >= 1) return {}
   const opacity = appear * (1 - leave)
   const blur = (1 - appear) * 3 + leave * 3
   let scale = (0.72 + 0.28 * appear) * (1 - 0.2 * leave)
@@ -334,3 +334,8 @@ export function rippleAt(age: number) {
 
 const wrap = (degrees: number) => ((((degrees + 180) % 360) + 360) % 360) - 180
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
+/** 0 below 0, 1 above 1, an S between. */
+const smooth = (u: number) => {
+  const t = clamp(u, 0, 1)
+  return t * t * (3 - 2 * t)
+}
