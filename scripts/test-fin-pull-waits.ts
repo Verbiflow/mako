@@ -38,9 +38,9 @@ const check = (name: string, state: PullReading["checks"][number]["state"], at?:
   const stale = reading({ checks: [check("lint", "passed", SINCE - 50), check("e2e", "failed", SINCE - 10)] })
   assert.deepEqual(pullOutcome(stale, "checks", SINCE), { kind: "settled", passed: 1, failed: ["e2e"] }, "current-head checks already settled when the wait was registered still answer it")
   const first = reading({ checks: [check("lint", "failed", SINCE + 5), check("e2e", "running")] })
-  assert.deepEqual(pullOutcome(first, "checks", SINCE), { kind: "failed", check: "lint", running: 1 }, "the first failure, while others run")
+  assert.deepEqual(pullOutcome(first, "checks", SINCE), { kind: "failed", check: "lint", running: 1, still: ["e2e"] }, "the first failure, while others run, names them")
   const known = reading({ checks: [check("lint", "failed", SINCE - 5), check("e2e", "running")] })
-  assert.deepEqual(pullOutcome(known, "checks", SINCE), { kind: "failed", check: "lint", running: 1 }, "a current-head failure already present when the wait was registered still answers it")
+  assert.deepEqual(pullOutcome(known, "checks", SINCE), { kind: "failed", check: "lint", running: 1, still: ["e2e"] }, "a current-head failure already present when the wait was registered still answers it")
   assert.equal(pullOutcome(reading(), "checks", SINCE), undefined, "no checks yet: a push GitHub hasn't started on")
   assert.equal(pullOutcome(reading(), "checks", SINCE, SINCE + NO_CHECKS_MS - 1), undefined, "no checks a little while after the report: still starting")
   assert.deepEqual(pullOutcome(reading(), "checks", SINCE, SINCE + NO_CHECKS_MS), { kind: "no-checks", minutes: 15 }, "no checks long after the report: none are coming, and the Fin hears so")
@@ -84,6 +84,10 @@ console.log("outcomes: settled, first failure, review, merged and closed, each m
   assert.equal(note, `Mako: PR acme/app#371 checks settled: 2 failed (lint, e2e). ${URL}`)
   assert.equal(pullWakeNote("acme/app#371", URL, { kind: "settled", passed: 7, failed: [] }), `Mako: PR acme/app#371 checks settled: all 7 passed. ${URL}`)
   assert.equal(pullWakeNote("acme/app#371", URL, { kind: "failed", check: "lint", running: 3 }), `Mako: PR acme/app#371 check failed: lint, 3 still running. ${URL}`)
+  // Which still run, the first four by name: a failed job is rerun only once the whole run has finished.
+  const still = pullWakeNote("acme/app#371", URL, { kind: "failed", check: "lint", running: 6, still: ["e2e", "unit", "gate (1)", "gate (2)", "gate (3)", "gate (4)"] })
+  assert.equal(still, `Mako: PR acme/app#371 check failed: lint, 6 still running (e2e, unit, gate (1), gate (2), 2 more). ${URL}`)
+  assert.equal(pullWakeWords(still)?.line, "Mako: PR acme/app#371 check failed: lint, 6 still running (e2e, unit, gate (1), gate (2), 2 more).", "a saved transcript reads it back")
   assert.equal(pullWakeNote("acme/app#371", URL, { kind: "review", by: "ada", state: "changes" }), `Mako: PR acme/app#371 review: ada requested changes. ${URL}`)
   assert.equal(pullWakeNote("#371", undefined, { kind: "merged" }), "Mako: PR #371 merged.")
   assert.equal(pullWakeNote("acme/app#371", URL, { kind: "closed" }), `Mako: PR acme/app#371 closed without merging. ${URL}`)
@@ -352,7 +356,7 @@ console.log("readPull: one gh pr view by repository and number, parsed as the st
   readings.set("acme/app#371", reading({ checks: [check("lint", "failed", 10), check("e2e", "running")] }))
   now = watch.due("acme/app#371")!
   await watch.tick()
-  assert.deepEqual(fired, [`w1: Mako: PR acme/app#371 check failed: lint, 1 still running. ${URL}`], "the first failure fires the wait on checks, not the one on merge")
+  assert.deepEqual(fired, [`w1: Mako: PR acme/app#371 check failed: lint, 1 still running (e2e). ${URL}`], "the first failure fires the wait on checks, not the one on merge")
   assert.equal(watch.due("acme/app#371")! - now, PULL_WATCH_EVERY_MS, "a change brings the minute back")
   now = watch.due("acme/app#371")!
   await watch.tick()

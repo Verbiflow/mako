@@ -215,7 +215,7 @@ import { statedWrites } from "@mako/sessions/tool-effects"
 import { FinCollisions, type Mate } from "./fin-collisions.js"
 import type { ToolEffects } from "@mako/sessions/tool-effects"
 import { TurnWaits } from "./turn-waits.js"
-import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMovedNote, type ShiverFin, type TurnWait, type TurnWaitItem, type TurnWaitLine } from "../contracts/turn-waits.js"
+import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMet, turnWaitMovedNote, type ShiverFin, type TurnWait, type TurnWaitItem, type TurnWaitLine } from "../contracts/turn-waits.js"
 import { AFTER_WAIT, type TurnWaitInput, type TurnWaitResult } from "../contracts/thread-tools.js"
 import { AgentPlaces, placeName, type AwayRefused, type NoticePost, type OutboxNotice, type PlacedAsk, type PlaceLink, type ResolvedPlace, type TreeAccount } from "./agent-places.js"
 import { checkedFinSource } from "./fin-source.js"
@@ -296,6 +296,17 @@ function inputsOf(request: string, actions: readonly LiveAction[] | undefined): 
 const TURN_WAIT_ACTOR: Actor = { kind: "service", name: "turn-wait" }
 /** A pull request's key in PullWatch for a turn wait's item, so its outcome goes to the wait (`pullOutcome`). */
 const TURN_WAIT_PULL = "turn-wait:"
+/** The client key of the wait Mako arms after a wait on checks fired on a failure mid-run (`armSettles`). */
+const SETTLES_KEY = "mako settles"
+/** What a wait's note adds when Mako waits on for the rest of the run: GitHub reruns a failed job only once it's over. */
+const SETTLES_WORDS = "Mako wakes you again once they finish; a wait of your own replaces that."
+/** The longest an item's words are kept (`TurnWaitSchema.met`). */
+const MET_WORDS_MAX = 400
+
+/** `text` cut to `max` characters, an ellipsis saying so. */
+function clipped(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
 
 function firstLine(text: string): string {
   const line = text.trim().split("\n", 1)[0] ?? ""
@@ -1341,7 +1352,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.pulls = new PullWatch({
       waits: () => (read ? this.pullWaits() : []),
       read: (target) => read!(target),
-      fire: (wait, outcome, note) => this.pullOutcome(wait, outcome, note),
+      fire: (wait, outcome, note, head) => this.pullOutcome(wait, outcome, note, head),
       watching: (on) => watching.set(on),
       now: () => this.now(),
     })
@@ -4913,6 +4924,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         pull: item.pull,
         target: { key: ref.repository ? item.pull : `${item.pull}@${cwd}`, ...(ref.repository && { repository: ref.repository }), number: ref.number, cwd },
         ...(item.until && { until: item.until }),
+        ...(wait.failedOn !== undefined && { failedOn: wait.failedOn }),
       }]
     }))
   }
@@ -4979,14 +4991,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** A pull request's outcome: claimed once per retained dependency and observation, then sent as Mako's note. */
-  private async pullOutcome(wait: PullWait, outcome: PullOutcome, note: string): Promise<void> {
-    if (wait.key.startsWith(TURN_WAIT_PULL)) {
-      // The note says "Mako: PR acme/app#371 checks settled: …"; the wait's line names the pull request already.
-      const said = note.startsWith("Mako: PR ") ? note.slice("Mako: PR ".length) : note
-      const words = said.startsWith(`${wait.pull} `) ? said.slice(wait.pull.length + 1) : said
-      this.turnWaits.metWhere((item) => item.kind === "pull" && item.pull === wait.pullKey && item.until === wait.until, words)
-      return
-    }
+  private async pullOutcome(wait: PullWait, outcome: PullOutcome, note: string, head?: string): Promise<void> {
+    if (wait.key.startsWith(TURN_WAIT_PULL)) return this.turnPullMet(wait, outcome, note, head)
     const store = this.store()
     const edge = store?.edges().of(wait.child)
     if (!store || !edge || !this.pullWaitHolds(wait.child, wait.report, wait.pullKey)) return
@@ -5006,6 +5012,43 @@ export class Agents implements AgentOperations, ConversationChildren {
       hostLog("agents", "pull request outcome", { wait: wait.key, child: wait.child, outcome: outcome.kind })
       await this.sendPullWake(edge, wake)
     }
+  }
+
+  /**
+   * A turn wait's pull request had an outcome: its item is met with what happened. A wait on checks that a failure
+   * fires while others still run says which, and Mako waits on for the rest of that run (`armSettles`).
+   */
+  private turnPullMet(wait: PullWait, outcome: PullOutcome, note: string, head: string | undefined): void {
+    const armed = this.store()?.turnWait(wait.report)
+    const item = armed?.state === "armed" ? armed.items.find((each): each is Extract<TurnWaitItem, { kind: "pull" }> => each.kind === "pull" && each.pull === wait.pullKey && each.until === wait.until) : undefined
+    if (!armed || !item) return
+    // The note says "Mako: PR acme/app#371 checks settled: …"; the wait's line names the pull request already.
+    const said = note.startsWith("Mako: PR ") ? note.slice("Mako: PR ".length) : note
+    const words = said.startsWith(`${wait.pull} `) ? said.slice(wait.pull.length + 1) : said
+    const key = turnWaitItemKey(item)
+    const midRun = outcome.kind === "failed" && outcome.running > 0 && item.until === "checks"
+    const settles = midRun && turnWaitMet({ ...armed, met: { ...armed.met, [key]: { at: this.now(), words } } })
+    this.turnWaits.met(armed.id, item, clipped(settles ? `${words} ${SETTLES_WORDS}` : words, MET_WORDS_MAX))
+    if (settles && this.store()?.turnWait(armed.id)?.state === "fired") this.armSettles(armed, item, head)
+  }
+
+  /**
+   * After a wait on a pull request's checks fired on a failure while others still ran, Mako waits on for the rest of
+   * that run: GitHub reruns a failed job only once the whole run has finished, and agents woken mid-run armed a timer,
+   * or the same wait, which the same failure woke at once (37 of 49 such wakes in one person's waits, 2026-12-10). On the head
+   * that failed only every check finishing meets it (`failedOn`); a push starts over. The agent's own next wait
+   * replaces it, as any wait does.
+   */
+  private armSettles(fired: TurnWait, item: Extract<TurnWaitItem, { kind: "pull" }>, head: string | undefined): void {
+    const armed = this.turnWaits.arm({
+      conversation: fired.conversation,
+      thread: fired.thread,
+      clientKey: `${SETTLES_KEY}\0${fired.id}`,
+      description: `Waiting for the rest of ${item.pull}'s checks`,
+      items: [{ kind: "pull", pull: item.pull, until: "checks" }],
+      failedOn: head ?? "",
+    })
+    if ("wait" in armed) hostLog("waits", "waiting on for the rest of a run", { wait: armed.wait.id, after: fired.id, pull: item.pull })
   }
 
   /**
@@ -5234,6 +5277,10 @@ export class Agents implements AgentOperations, ConversationChildren {
       at = Date.parse(input.at)
       if (!Number.isFinite(at)) return { refused: "invalid", why: `${input.at} isn't a time: give it as ISO 8601, such as 2026-11-16T09:00:00-08:00.` }
     }
+    // A wait on the same checks Mako waits on for the rest of a run (`armSettles`) keeps its head: the failure it heard
+    // already doesn't wake it again.
+    const settling = this.store()?.armedTurnWaitOf(conversation)
+    const failedOn = settling?.failedOn !== undefined && items.some((item) => item.kind === "pull" && item.until === "checks" && settling.items.some((each) => each.kind === "pull" && each.pull === item.pull)) ? settling.failedOn : undefined
     const armed = this.turnWaits.arm({
       conversation,
       thread,
@@ -5243,6 +5290,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.returnWhen && { returnWhen: input.returnWhen }),
       ...(input.seconds !== undefined && { seconds: input.seconds }),
       ...(at !== undefined && { at }),
+      ...(failedOn !== undefined && { failedOn }),
       met,
     })
     if ("refused" in armed) return { refused: armed.refused, why: armed.why }
