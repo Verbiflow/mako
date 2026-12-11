@@ -403,7 +403,7 @@
     "test:agents-wake": "tsx scripts/test-agents-wake.ts",
     "test:fins-reach-released-apex": "tsx scripts/test-fins-reach-released-apex.ts",
     "test:orch-front-door": "tsx scripts/test-orch-front-door.ts && tsx --tsconfig tsconfig.app.json scripts/test-routed-transcript.ts",
-    "test:orch-answer": "tsx scripts/test-orch-answer.ts && tsx scripts/test-fin-decision-window.ts && tsx scripts/test-stale-asks.ts && tsx scripts/test-fin-obligations.ts && tsx scripts/test-report-actions.ts && tsx scripts/test-report-custody.ts",
+    "test:orch-answer": "tsx scripts/test-orch-answer.ts && tsx scripts/test-fin-decision-window.ts && tsx scripts/test-fin-obligations.ts && tsx scripts/test-report-actions.ts && tsx scripts/test-report-custody.ts",
     "test:fin-close": "tsx scripts/test-fin-auto-close.ts",
     "test:fin-resume": "tsx scripts/test-fin-resume.ts && npm run test:fin-own-move",
     "test:fin-own-move": "tsx scripts/test-fin-own-move.ts",

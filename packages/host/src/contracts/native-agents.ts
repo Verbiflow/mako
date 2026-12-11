@@ -70,16 +70,6 @@ export type FinAsk = z.infer<typeof FinAskSchema>
 export const FinDecisionSchema = z.lazy(() => z.object({ question: note, on: z.enum(["lead", "person"]), ask: FinAskSchema.optional() }))
 export type FinDecision = z.infer<typeof FinDecisionSchema>
 
-/** The most set-aside questions a Fin's entry carries: its newest, as its history's quiet lines. */
-export const SET_ASIDE_LIMIT = 3
-/**
- * A question of the person's a Fin asked and then went on from without an answer (`AskAside`): out of Needs you, the
- * counts and the Inbox, it's a quiet line of the Fin's history ("Asked: … · went on without an answer"), and an
- * answer given there still reaches the Fin, as a message. `words` say how it was left.
- */
-export const SetAsideAskSchema = z.lazy(() => z.object({ question: note, words: z.string().max(80), at: z.number(), ask: FinAskSchema }))
-export type SetAsideAsk = z.infer<typeof SetAsideAskSchema>
-
 /**
  * One thing a Fin waits on outside its tree, as its report names it: a pull request until its checks, a review or a
  * merge, whose outcome Mako wakes it with (`contracts/pull-waits.ts`); the person, for what they do ("merge"); or
@@ -203,8 +193,6 @@ export const NativeAgentObservationSchema = z.object({
       place: z.string().max(220).optional(),
       /** Why Mako put it there when its Apex named no place ("on Studio: here is full"): its row's tip says it. */
       placedBecause: z.string().max(300).optional(),
-      /** The person's questions it went on from unanswered, newest last (`SetAsideAsk`): its history's quiet lines. */
-      asides: z.array(SetAsideAskSchema).max(SET_ASIDE_LIMIT).optional(),
       /** The one notice of a limit its tree hit, on the first Fin it touched, until the person has seen it (`limitNoticeLine`). */
       limitNotice: z.object({
         id: z.string().min(1).max(600), line: z.string().max(512), harness: z.string().min(1).max(100),

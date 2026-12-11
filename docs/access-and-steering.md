@@ -250,39 +250,6 @@ Fins coming along as the Apex's grandchildren. A `+` or fork on a Fin is that Fi
 an Apex's earlier conversation is never woken by it. `test:fin-ownership`, `test:orch-front-door` and `test:apexes`
 hold it.
 
-### When a question stops waiting
-
-A Fin's question (a report's `question`, `done` with a decision or `blocked`/`needs-input`) is live until one of
-these settles it, and each is the host's, so every surface follows the same record:
-
-- **Answered**: `agents_answer`, the person's tap on a card, the Inbox or a phone (`respond`), or the person's own
-  message to a Fin blocked on an older-style question. The answer is kept by the ask's ID (`agent_answers`).
-- **Set aside**: the Fin went on past it without an answer (`AskAside`, `agent_asks_aside`, `Agents.setAside`):
-  - `message`: its Apex or the person sent it something else and its harness took it (`asideByMessage`). Its Apex
-    acting by message instead of `agents_answer` is the usual case. An `agents_send` names the questions it closes in
-    its receipt (`closes`) and in a line the Fin reads with it, so a Fin whose question still holds asks again. An Apex's
-    message closes only what reached it, a message written before a question leaves that one open, and another
-    agent's message (a sibling's) closes nothing.
-  - `reported`: the Fin's own newer result or question from a later turn (`asideByReport`). Questions asked in one
-    turn all stay, so a burst asks each of them; progress settles nothing.
-  - `stopped`, `archived` (`end`), `moved` (`agents_move`): its work there ended or went elsewhere.
-  - `repaired`: a host's start found one a build before this left open though the Fin went past it (`repairAsides`).
-
-Mako's own wakes (a wait firing, a pull request's outcome, a digest, an auto-continue) set nothing aside: a question
-the Fin still waits on stays the person's, through restarts, until its Fin reports past it. Escalation reads only open
-questions, so one set aside never reaches the person later. A set-aside question leaves Needs you, the counts, the
-rail, the Inbox and notifications at once, since they read `openReportAsks` and `childState` (`journal.aside`). It
-stays in the Fin's history: the roster entry carries the person's ones (`child.asides`, the newest three), the Shiver
-card draws each as a quiet line under the Fin's row ("Asked: … · went on without an answer"), and an answer given
-there, or `agents_answer` with its exact `ask`, reaches the Fin as a message and is kept as its answer.
-`repairAsides` is idempotent: what it sets aside is no longer open, and a question nothing went past is left as it
-was. On 2026-12-10 a Fin's "Which long-term home should the previews runner have?" stayed in Needs you for two hours
-after the person told its Apex, which passed the choice on with `agents_send`: a message closed nothing then.
-`test-stale-asks.ts` holds every path, `test-fin-decision-window.ts` and `test-fin-obligations.ts` (in
-`test:orch-answer`) the message and burst rules. `prove-stale-asks.ts` shows the same on a real host in a scratch home:
-the card in Needs you, its quiet line once the Fin takes its Apex's message, and a stranded store settled at the next
-start.
-
 ### Plan mode
 
 Plan is one composer control (Shift+Tab, the palette's "Toggle plan mode",
