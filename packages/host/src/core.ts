@@ -63,7 +63,7 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository, readLooseEnds, printedLooseEnds, ghLooseEndsGitHub, readFriction, automationUsageOf } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEnds, printedLooseEnds, ghLooseEndsGitHub, readFriction, automationUsageOf } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
@@ -3259,25 +3259,22 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     read: (target) => readPull({ ...(target.repository && { repository: target.repository }), number: target.number, cwd: target.cwd }, undefined, pullRequiredChecks),
     automation: () => workspaceAutomations.pullChecks(),
     conversation: newestConversation,
-    thread: (thread, reported) => {
-      const id = ThreadIdSchema.safeParse(thread)
-      const record = id.success ? threads.store?.thread(id.data) : undefined
-      const held = newestConversation(thread)
-      // A Thread this host doesn't hold: the conversation its own host reported, while the account lists it.
-      if (!record && reported && cloudConversations?.has(reported) && !live.session(reported)) {
-        const listed = cloudConversations.summaries().find((summary) => summary.session.id === reported)
-        return listed?.session.status === "running" || listed?.session.status === "starting" ? { kind: "working" } : { kind: "idle", conversation: reported }
-      }
-      const conversation = held
-      if (!record || !conversation || late.archivedHere?.(conversation)) return { kind: "gone" }
+    thread: (thread, reported) => threadNow(thread, reported, {
+      known: (each) => {
+        const id = ThreadIdSchema.safeParse(each)
+        return id.success && threads.store?.thread(id.data) !== undefined
+      },
+      held: newestConversation,
+      archivedHere: (conversation) => late.archivedHere?.(conversation) ?? false,
+      archivedInCloud: (each) => cloudConversations?.archiveOf(each) !== undefined,
       // Another place's: the account's list says whether its turn runs.
-      if (cloudConversations?.has(conversation) && !live.session(conversation)) {
-        const listed = cloudConversations.summaries().find((summary) => summary.session.id === conversation)
-        return listed?.session.status === "running" || listed?.session.status === "starting" ? { kind: "working" } : { kind: "idle", conversation }
-      }
-      if (!live.session(conversation)) return { kind: "gone" }
-      return live.atWork(conversation) ? { kind: "working" } : { kind: "idle", conversation }
-    },
+      elsewhere: (conversation) => {
+        if (!cloudConversations?.has(conversation) || live.session(conversation)) return undefined
+        const status = cloudConversations.summaries().find((summary) => summary.session.id === conversation)?.session.status
+        return status === "running" || status === "starting" ? "working" : "idle"
+      },
+      here: (conversation) => (live.session(conversation) ? (live.atWork(conversation) ? "working" : "idle") : undefined),
+    }),
     tell: async (conversation, request, text) => {
       // A Thread that runs elsewhere takes it as Mako's line there, as a move carries a wait's note.
       if (cloudConversations?.has(conversation) && !live.session(conversation)) {

@@ -234,7 +234,8 @@ this branch and push. If it isn't the change's fault (flake, infra, secret), rer
 so. Don't widen the change or loosen a check." A Thread here takes it as a turn wait's note (`noteFromMako`); one that
 runs in the cloud or on another device takes it there through `mako:live-prompt`, as a move carries a wait's note. A
 Thread at work isn't interrupted: it's asked on a later tick. Only when that Thread is gone (deleted, archived, or no
-longer a conversation this host knows) does the automation run (`Automations.pullChecksFailed`): an `event` cause, one
+longer a conversation this host knows; a cloud Thread the account lists as archived counts as gone, though every device
+still lists its Sessions at rest, since none takes a message: `threadNow`) does the automation run (`Automations.pullChecksFailed`): an `event` cause, one
 occurrence per head, in the pull request's checkout (`AutomationRun.checkout`): its worktree as it is when it's still
 there, else a new worktree of its repository on its branch. The run is auto access (at edits a harness asks before
 each command, and a fix runs the check and pushes with nobody there to answer), a new Thread, overlap skip, at most six
