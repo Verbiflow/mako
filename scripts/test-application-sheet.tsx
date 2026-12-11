@@ -189,31 +189,6 @@ scene([])
 }
 console.log("PASS: an Apex's Fins one row, handing off marked and stepped and quitting once all went, remembered, mixed, and an idle quit")
 
-// When I quit (a Mac, Settings › General): Mako stays in the menu bar by default, the client closing its windows; chosen
-// to quit completely, an idle quit asks the host to quit, and work the person keeps running still closes to the menu bar.
-{
-  const navigator = Object.getOwnPropertyDescriptor(globalThis, "navigator")
-  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { platform: "MacIntel" } })
-  scene([])
-  const quits = calls.quit
-  await application.request("quit")
-  assert.equal(calls.quit, quits + 1, "in the menu bar: the windows close, the host stays")
-  setPref("whenQuit", "quit")
-  scene([])
-  const before = calls.commands.length
-  await application.request("quit")
-  assert.equal(calls.quit, quits + 1, "quitting completely closes no window by itself")
-  assert.deepEqual(calls.commands.slice(before), [{ kind: "wait", action: "quit" }], "it asks the host to quit, which closes every window")
-  scene(WORK)
-  await application.request("quit")
-  await application.keepRunning()
-  assert.equal(calls.quit, quits + 2, "keeping agents running closes to the menu bar even so")
-  setPref("whenQuit", "menu-bar")
-  if (navigator) Object.defineProperty(globalThis, "navigator", navigator)
-  else Reflect.deleteProperty(globalThis, "navigator")
-}
-console.log("PASS: When I quit keeps Mako in the menu bar, or quits completely through the host with nothing at work, and keeping agents running closes to the menu bar either way")
-
 // Building: the upstream clean or the checkout as it is, as chosen; Retry measures again; Check for updates asks once.
 scene([])
 await application.build("upstream")

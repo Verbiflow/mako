@@ -86,7 +86,7 @@ import { workspaceName } from "@/lib/format"
 import { viewer, viewerStore } from "@/state/viewer"
 import { stage } from "@/state/stage"
 import { applyUpdate, updates } from "@/state/updates"
-import { application, applicationStore, sayAutomaticInstall } from "@/state/application"
+import { application, applicationStore } from "@/state/application"
 import { runCommand } from "@/extend/commands"
 import {
   applyAutomationsChanged,
@@ -605,22 +605,6 @@ function followEdits(git: GitStatus) {
   if (git.files.some((file) => file.path === path)) viewer.refresh()
 }
 
-/**
- * The menu bar's row for an agent at work (`electron/menu-bar.ts`). A window the row just opened may not have read its
- * conversations yet: it opens the row's once they're there, or gives up after a few seconds.
- */
-const MENU_BAR_OPEN_WAIT_MS = 8_000
-function openConversationFromMenuBar(id: string): void {
-  if (acp.open(id)) return
-  const stop = acpStore.subscribe(() => {
-    if (acp.open(id)) {
-      stop()
-      clearTimeout(timer)
-    }
-  })
-  const timer = setTimeout(stop, MENU_BAR_OPEN_WAIT_MS)
-}
-
 function applyToActive(event: HostEvent) {
   switch (event.type) {
     case "session":
@@ -667,16 +651,12 @@ function applyToActive(event: HostEvent) {
       break
     case "installation":
       applicationStore.set({ installation: event.installation })
-      sayAutomaticInstall(event.installation)
       break
     case "app-command":
       runCommand(event.command)
       break
     case "app-open-project":
       void actions.newConversationIn(event.path)
-      break
-    case "app-open-conversation":
-      openConversationFromMenuBar(event.id)
       break
     case "app-shutdown":
       void application.shutdown(event.requestId)

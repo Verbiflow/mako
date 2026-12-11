@@ -11,8 +11,7 @@ import { buildMetadataAt } from "../packages/host/src/base/build-identity"
 import type { BuildIdentity, CheckoutStanding, RevisionChanges, UncommittedChanges, UpdateInstallation, UpdateSource, UpdateSourcePlan } from "../packages/host/src/contracts/app-lifecycle"
 import { buildRevisionText, missingDependenciesText, updateSourceText } from "../packages/host/src/contracts/update-source-text"
 import { UpdatesSection } from "../src/components/settings/updates-section"
-import { applicationStore, sayAutomaticInstall } from "../src/state/application"
-import { UpdatePill } from "../src/components/shell/update-pill"
+import { applicationStore } from "../src/state/application"
 import { updatesStore } from "../src/state/updates"
 
 /**
@@ -309,49 +308,19 @@ try {
   assert.match(watching, /data-testid="update-automatic"/)
   assert.match(watching, /Builds and installs itself when agents are quiet/)
   assert.match(watching, /role="switch" aria-label="Build and install updates by itself" aria-checked="true"/)
-  assert.match(watching, /Builds origin\/main in a clean copy when it moves, never your uncommitted files, and installs once agents are quiet or at a safe point\./)
+  assert.match(watching, /Builds origin\/main in a clean copy when it moves, never your uncommitted files, and installs once agents are quiet\./)
   const off = decode(draw({ checkout: reading(), auto: { ...auto, on: false, step: { kind: "off" } } }))
   assert.match(off, /aria-checked="false"/)
   assert.match(off, /Off\. Mako builds and installs only when you choose\./)
-  const waiting = decode(draw({ checkout: reading(), auto: { ...auto, step: { kind: "waiting", revision: UPSTREAM, for: "turns", since: "2026-10-28T08:20:00.000Z", safeAt: "2026-10-28T09:20:00.000Z" } }, local: { kind: "ready", build: { ...build, revision: UPSTREAM, from: "upstream", automatic: true }, changes: CHANGES, from: "upstream", automatic: true } }))
+  const waiting = decode(draw({ checkout: reading(), auto: { ...auto, step: { kind: "waiting", revision: UPSTREAM, for: "turns", since: "2026-10-28T08:20:00.000Z" } }, local: { kind: "ready", build: { ...build, revision: UPSTREAM, from: "upstream", automatic: true }, changes: CHANGES, from: "upstream", automatic: true } }))
   assert.match(waiting, /Built origin\/main at 079f9b31; it installs once no agent has worked for a while, and Mako reopens by itself\./)
-  assert.match(waiting, /Mako built it by itself and installs it once agents are quiet or at a safe point\./)
-  assert.match(waiting, /If agents are still working at [^,]+, it installs once you(&#x27;|’|')re away: their turns pause and go on after it\./)
+  assert.match(waiting, /Mako built it by itself and installs it once agents are quiet\./)
   const elsewhere = decode(draw({ checkout: reading(), auto: { ...auto, step: { kind: "unavailable", why: "This copy of Mako runs from outside /Applications/Mako.app, so it doesn't update itself." } } }))
   assert.match(elsewhere, /role="switch"[^>]*disabled=""/)
   assert.match(elsewhere, /runs from outside \/Applications\/Mako\.app/)
   assert.doesNotMatch(decode(draw({ source: null, auto })), /update-automatic/, "nothing to say before a checkout is chosen")
   const selfBuilt = decode(draw({ build: { ...build, from: "upstream", automatic: true } }))
   assert.match(selfBuilt, /Revision <span[^>]*>9a7a5c0c<\/span> built by itself · Build/)
-}
-
-// The title bar says Restart to update for any ready build, a local one as much as a release, and keeps saying it until
-// it installs: before 2026-12-10 a local build showed only in Settings, so a build that waited all evening went unseen.
-{
-  const pill = (installation: Partial<UpdateInstallation>) => {
-    draw(installation)
-    return renderToStaticMarkup(<UpdatePill />)
-  }
-  assert.equal(pill({}), "", "nothing ready, nothing said")
-  const ready = pill({ local: { kind: "ready", build: { ...build, revision: UPSTREAM, from: "upstream", automatic: true }, changes: CHANGES, from: "upstream", automatic: true } })
-  assert.match(ready, /data-testid="restart-to-update"/)
-  assert.match(ready, />Restart to update</)
-  assert.match(ready, /Restart into 079f9b31\./)
-  updatesStore.set({ version: "0.0.1", status: "ready", available: "0.0.2" })
-  assert.match(pill({}), /Restart into 0\.0\.2\./, "a downloaded release says the same")
-  updatesStore.set({ version: "0.0.1", status: "unsupported" })
-}
-
-// Mako says its own install once, in the first window that hears it.
-{
-  const said = new Map<string, string>()
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => said.get(key) ?? null, setItem: (key: string, value: string) => void said.set(key, value) } })
-  const installation = (at: string): UpdateInstallation => ({ distribution: "local", build, source: null, local: { kind: "idle" }, checkout: null, reading: false, installed: null, auto: { on: true, step: { kind: "watching" }, lookedAt: null, nextAt: null, failed: null, installed: { revision: UPSTREAM, at, handedOff: 2 } } })
-  sayAutomaticInstall(installation("2026-10-28T09:20:00.000Z"))
-  assert.deepEqual([...said.values()], [`${UPSTREAM}@2026-10-28T09:20:00.000Z`])
-  sayAutomaticInstall(installation("2026-10-29T09:20:00.000Z"))
-  assert.deepEqual([...said.values()], [`${UPSTREAM}@2026-10-29T09:20:00.000Z`], "a later install is said again")
-  Reflect.deleteProperty(globalThis, "localStorage")
 }
 
 // The CLI reads the same words.

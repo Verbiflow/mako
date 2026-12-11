@@ -8,56 +8,10 @@ This page holds updates, quitting and restarting. It was a section of AGENTS.md 
 operations and the host's `Admission`, which refuses new prompts while it stops. Count native runs, live requests, queued work,
 permission waits, startup, workspace operations, and background builds. A stale
 Stop confirmation must never stop a newer turn. Ordinary Quit detaches the
-client (on a Mac, to the menu bar); explicit Stop closes managed agents and holds queued prompts.
+client; explicit Stop closes managed agents and holds queued prompts.
 `application/window-shutdown.ts` requires every affected window to acknowledge draft saving.
 Do not close a window with failed draft persistence or interpret a missing
 acknowledgement as consent.
-
-Restart Mako sits in the app menu (Mako › Restart Mako, the `app.restart` app command), the menu bar item and the
-command palette. It restarts the host with the windows (`mako:relaunch`, the lifecycle's `restart`), waiting for
-agents as Install once agents finish does. Before 2026-12-10 the palette was the only way to restart it.
-
-### Quitting and the menu bar
-
-The host outlives every window so agents keep working, which left a host nobody could see after ⌘Q, with no way
-to quit or restart it. Since 2026-12-10, on a Mac, Mako lives in the menu bar for as long as its desktop runs
-(`electron/menu-bar.ts`, decided over quitting everything as t3code does, which would stop automations, phone
-steering and device follow whenever the app is closed):
-
-- **The icon** is the fin as a template image (`scripts/build-menu-bar-icons.mjs` writes `electron/menu-bar-icons.ts`,
-  1x and 2x), recoloured by macOS for a light or dark menu bar. While any agent works or waits for the person it
-  carries a dot, with a clear ring cut around it; nothing animates. The tooltip says how many.
-- **The menu** (`electron/menu-bar-menu.ts`, its words tested in `scripts/test-menu-bar.ts`) reads the host's
-  lifecycle every 3 seconds and again as it opens: a line saying what Mako is doing, each agent at work by name with
-  the system's status dot (green working, yellow needs you) and its state, a Fin with the Thread that started it
-  (clicking one opens its Thread, `app-open-conversation`), then Open Mako, Restart Mako and Quit Mako Completely.
-  With agents at work Restart waits for them; Option as the menu opens offers Restart Mako Now, which cuts their turns
-  for the next start to continue. A pending restart, install or quit says so with its Cancel.
-- **Quit** (⌘Q, `application.request("quit")`) does what Settings › General › When I quit says: Keep in menu bar,
-  the default, closes the windows with their drafts saved and leaves the desktop in the menu bar with the host
-  (`closeClient("menu-bar")`); Quit completely asks the host to quit (`wait`, `quit`), which closes every window and
-  ends the host. While agents work the quit sheet still asks, as before (`quitWithAgents`), and keeping them running
-  always closes to the menu bar.
-- **Quit Mako Completely**, from the menu or the note, stops the host the way Stop agents and quit does
-  (`lifecycleCommandFor`): each running turn is cut as `host-quit` and the next start continues it, as after a
-  restart. The desktop follows the host out once it stops answering.
-- **The first quit's note** shows once (`menu-bar.json` beside the windows' storage), under the icon rather than in
-  the middle of the screen: Mako is still running, agents keep working, and where to change it. It closes on a click
-  elsewhere or after 14 seconds, and its Quit Completely is the menu's.
-- **The Dock icon** goes with the last window and comes back with the next. A Dock icon with no window reads as an
-  app still open, which is just what Quit said it wasn't; menu bar apps hide theirs the same way, and the menu bar
-  item is where Mako went. Launching Mako again, or Open Mako, brings a window and the Dock icon back.
-- **Leaving with no window**: when the host stops answering while only the menu bar is open (an automatic install,
-  a quit or restart asked from elsewhere), the desktop leaves too, relaunching for a restart, so an install never
-  waits on it; a system quit (logging out) quits without asking.
-
-`scripts/prove-menu-bar.ts` runs it on a packaged scratch app: two turns at work, Quit to the menu bar, Quit Mako
-Completely, and the next start continuing both. `MAKO_MENU_BAR_PROOF` names a file whose `open` or `open-alt` opens
-the menu as a click would, closing itself after a few seconds, so the proof photographs the real menu without taking
-the pointer.
-
-Windows keeps its own behaviour: closing the last window closes the client and the host stays. A desktop started
-with `--background` (the packaged tests, `test-packaged-startup.mjs`) has no menu bar item, and Quit ends it as before.
 
 Settings > Updates and the command palette share the same state actions.
 Local builds use an explicitly selected trusted checkout and a private copy with
@@ -226,22 +180,6 @@ agents are quiet", with its switch (on unless the person turns it off, kept in `
   Then it asks the lifecycle to install once work ends
   (`wait`, `install`), the same path as Install once agents finish, so it never stops a turn; the windows save
   their drafts, the installer replaces the app and opens it again.
-- **The safe point.** Fins and Apexes keep a Mac busy for hours, and on 2026-12-10 a build waited all
-  evening for a quiet that never came. So an hour after it began waiting (`safePointMs`, the waiting step's
-  `safeAt`), with the person still away, it installs the way a restart does: the lifecycle's `stop`,
-  `install` (`installHandingOff`) cuts each running turn as `host-quit`, and the next host continues it
-  (`continueRestarted`). It does this only when every piece of work is a running turn the next host would
-  continue by itself (`LiveConversations.continuesAfterExit`: the restart's own rule, `continueAfterRestart`
-  for an ordinary Thread, always for a Fin, an Apex or a turn another Thread waits on); a permission wait, a
-  queued reply, a native run or a build holds it (`held`), and it goes on waiting. A failed stop cancels and
-  continues the turns it cut. It writes what it installs before asking, and the next host, finding itself on
-  that revision, says it once: Settings' line and a toast, "Mako updated itself to …", with how many turns
-  went on (`AutoUpdateState.installed`, for a day).
-- **A ready build outlives the host.** A ready build's folder and identity are kept in `ready.json`
-  (`LocalUpdates.keepReady`), and the next host takes it back (`takeBackReady`) before it prunes old build
-  folders, unless it is the build now running or its app is gone. Before 2026-12-10 every start pruned it, so a
-  host restart dropped a built update without a word. The title bar shows Restart to update for any ready
-  build, local or released, until it installs; it never expires.
 - **Failures.** A failed build or install is logged (`the automatic update failed`) and tried again an hour
   later, doubling to a day for failures in a row; the count survives a restart. Settings says when it tries
   again. A refused install leaves no lifecycle error behind: the failure is the automatic update's to retry.

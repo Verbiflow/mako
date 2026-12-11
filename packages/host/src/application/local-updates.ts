@@ -21,7 +21,6 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import {
   BuildIdentitySchema,
   CHANGE_TITLES,
-  UpdateBuildFromSchema,
   type BuildIdentity,
   type BuildPhase,
   type LocalBuildState,
@@ -179,25 +178,6 @@ const revisionChanges = z.lazy(() => z.object({
 const BUILD_CHANGES = "build-changes.json"
 const buildChanges = z.lazy(() => z.object({ build: z.string(), changes: revisionChanges }))
 
-/**
- * A ready build, kept across a host restart. A host used to hold it only in memory and delete every build folder as it
- * started, so a restart before the install dropped a built update with no word, and an automatic one was built again
- * an hour later (2026-12-10). The next host takes it back as it was (`LocalUpdates.load`), unless it's the build now
- * running. One the Mac was too busy to measure isn't kept: measuring it again needs the build's own checks.
- */
-const READY = "ready.json"
-const BUILD_PHASES = ["copying", "installing", "compiling", "checking", "packaging", "verifying"] as const satisfies readonly BuildPhase[]
-const KeptReadySchema = z.lazy(() => z.object({
-  root: z.string(),
-  stamp: z.string(),
-  folder: z.string(),
-  build: BuildIdentitySchema,
-  changes: revisionChanges.nullable(),
-  from: UpdateBuildFromSchema.optional(),
-  took: z.object({ ms: z.number(), steps: z.partialRecord(z.enum(BUILD_PHASES), z.number()) }).optional(),
-  automatic: z.literal(true).optional(),
-}))
-
 /** A reading younger than this answers a check without fetching again; Check again and Build always fetch. */
 const FETCH_EVERY_MS = 60_000
 
@@ -260,8 +240,6 @@ export class LocalUpdates {
   private lastReady: LocalBuildState | null = null
   /** How the last build ran its checks, for measuring its performance again. */
   private checks: { npm: string; env: NodeJS.ProcessEnv; folder: string; script: string } | null = null
-  /** The copy the ready build was made from, where its harness builds are named; kept with it across a restart. */
-  private readyFolder: string | null = null
   /** How long each step of the build under way has taken so far. */
   private steps: Partial<Record<BuildPhase, number>> = {}
   /** What the build under way is making, for saying whose code a failure is. */
@@ -292,7 +270,6 @@ export class LocalUpdates {
   }
 
   async load(): Promise<void> {
-    await this.takeBackReady()
     await this.pruneBuilds()
     try {
       this.source = z
@@ -327,68 +304,14 @@ export class LocalUpdates {
       const result = z
         .object({ ok: z.boolean(), message: z.string().optional() })
         .parse(JSON.parse(receipt))
-      if (!result.ok || result.message) {
+      if (!result.ok || result.message)
         this.state = {
           kind: "error",
           message:
             result.message ??
             "The previous update could not be installed. Your previous app was retained.",
         }
-        // The build that didn't install isn't offered again: Build makes a fresh one.
-        this.candidate = null
-        this.lastReady = null
-        this.readyFolder = null
-        await this.forgetReady()
-      }
     }
-  }
-
-  /**
-   * Takes back the ready build an earlier host kept (`READY`): its folder is this updater's, its app is still there, and
-   * it isn't the build now running. Installing verifies its signature again, as any install does. Anything else is let
-   * go, and the folder goes with the rest.
-   */
-  private async takeBackReady(): Promise<void> {
-    const file = join(this.root, READY)
-    const text = await readFile(file, "utf8").catch(() => null)
-    if (text === null) return
-    const kept = KeptReadySchema.safeParse(JSON.parse(text))
-    const candidate = kept.success ? join(kept.data.root, "output/mac-arm64/Mako.app") : null
-    const ours = kept.success && dirname(kept.data.root) === this.root && /^build-[A-Za-z0-9]+$/.test(basename(kept.data.root))
-    const running = kept.success && this.running !== null && (kept.data.build.id === this.running.id || (!kept.data.build.dirty && kept.data.build.revision !== null && kept.data.build.revision === this.running.revision))
-    const present = candidate !== null && (await lstat(join(candidate, "Contents/Info.plist")).catch(() => null))?.isFile() === true
-    if (!kept.success || !ours || running || !present) {
-      if (!running) hostWarn("updates", "a ready build an earlier host kept couldn't be taken back; it's let go", { reason: !kept.success ? "unreadable" : !ours ? "not this updater's" : "its app is gone" })
-      await this.forgetReady()
-      return
-    }
-    const { root, stamp, folder, build, changes, from, took, automatic } = kept.data
-    this.preparedRoot = root
-    this.candidate = candidate
-    this.stamp = stamp
-    this.readyFolder = folder
-    this.state = { kind: "ready", build, changes, ...from && { from }, ...took && { took }, ...automatic && { automatic } }
-    this.lastReady = this.state
-    hostLog("updates", "a ready build waits again after the host restarted", { revision: build.revision?.slice(0, 12) ?? "", automatic: automatic === true })
-  }
-
-  /** Keeps the ready build for the next host. */
-  private async keepReady(): Promise<void> {
-    if (this.state.kind !== "ready" || this.state.performance || !this.preparedRoot || !this.stamp || !this.readyFolder) return
-    const { build, changes, from, took, automatic } = this.state
-    const kept: z.infer<typeof KeptReadySchema> = { root: this.preparedRoot, stamp: this.stamp, folder: this.readyFolder, build, changes, ...from && { from }, ...took && { took }, ...automatic && { automatic } }
-    const part = join(this.root, `${READY}.${process.pid}.part`)
-    try {
-      await writeFile(part, JSON.stringify(kept), { mode: 0o600 })
-      await rename(part, join(this.root, READY))
-    } catch (error) {
-      hostWarn("updates", "the ready build couldn't be kept for the next host", { error: error instanceof Error ? error.message : String(error) })
-    }
-  }
-
-  /** The ready build is no longer one to keep: another build started, the source changed, or it's the one running. */
-  private async forgetReady(): Promise<void> {
-    await (await physicalFiles()).rm(join(this.root, READY), { force: true }).catch(() => undefined)
   }
 
   snapshot() {
@@ -430,11 +353,11 @@ export class LocalUpdates {
    *
    * A finished build keeps its `output/` — some 850 MB of packaged app —
    * until this host builds again, so it can be installed. Installing copies
-   * it into `/Applications` first (`prepareLocalInstall`). Only the ready
-   * build an earlier host kept (`READY`, taken back just before this runs)
-   * survives a restart; every other `build-*` here is dead weight: four of
-   * them held 3.4 GB. A directory that is not one of ours, or is a symlink,
-   * stays.
+   * it into `/Applications` first (`prepareLocalInstall`), and the prepared
+   * state lives only in this process, so once a host has restarted every
+   * `build-*` here is dead weight: four of them held 3.4 GB. The current
+   * host's own job is never on disk yet when this runs, and a directory
+   * that is not one of ours, or is a symlink, stays.
    */
   private async pruneBuilds(): Promise<string[]> {
     const removed: string[] = []
@@ -508,7 +431,7 @@ export class LocalUpdates {
 
   /** The checkout the ready build was made from, and its build's id: where its harness builds are named. */
   builtFrom(): { folder: string; build: string } | null {
-    return this.ready && this.readyFolder && this.state.kind === "ready" ? { folder: this.readyFolder, build: this.state.build.id } : null
+    return this.ready && this.checks && this.state.kind === "ready" ? { folder: this.checks.folder, build: this.state.build.id } : null
   }
 
   async select(path: string): Promise<void> {
@@ -527,8 +450,6 @@ export class LocalUpdates {
     this.candidate = null
     this.stamp = null
     this.lastReady = null
-    this.readyFolder = null
-    await this.forgetReady()
     this.reading = null
     this.fetchedAt = 0
     this.state = { kind: "idle" }
@@ -549,8 +470,6 @@ export class LocalUpdates {
     const startedAt = new Date().toISOString()
     this.state = { kind: "building", phase: "copying", startedAt, phaseAt: startedAt, ...from && { from }, ...automatic && { automatic: true as const } }
     this.candidate = null
-    this.readyFolder = null
-    void this.forgetReady()
     this.failureContext = { from, revision: undefined, upstream: undefined, uncommitted: 0, otherSource: null }
     const build = () => this.build(source, from, automatic)
     this.job = (automatic ? buildNiceness.run(AUTOMATIC_BUILD_NICENESS, build) : build())
@@ -603,7 +522,6 @@ export class LocalUpdates {
         this.state = { kind: "ready", build: waiting.build, changes: waiting.changes, ...waiting.from && { from: waiting.from }, ...performance && { performance }, ...waiting.took && { took: waiting.took }, ...waiting.automatic && { automatic: true as const } }
         this.lastReady = performance ? null : this.state
         if (performance) this.waitForQuiet()
-        else return this.keepReady()
       })
       .catch((error) => {
         const failure = describeFailure(error instanceof Error ? error : new Error(String(error)), this.failureContext, "checking")
@@ -791,11 +709,9 @@ export class LocalUpdates {
       this.state = { kind: "ready", build, changes, from, took, ...performance && { performance }, ...automatic && { automatic: true as const } }
       this.stamp = stamp
       this.checks = { npm, env, folder: checkout, script: scripts.performance }
-      this.readyFolder = checkout
       // A build the Mac was too busy to measure isn't one to hand back unmeasured on the next Build.
       this.lastReady = performance ? null : this.state
       if (performance) this.waitForQuiet()
-      else await this.keepReady()
     } finally {
       if (this.preparedRoot !== job) {
         await unregisterBundle(join(output, "mac-arm64/Mako.app"))

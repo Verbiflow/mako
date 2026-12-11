@@ -48,8 +48,6 @@ import { deskUrlPolicy } from "@mako/host/control/desk-policy"
 import { guardDeskNavigation } from "./desk-browser-navigation.js"
 import { installDevEval } from "./dev-eval.js"
 import { AppshotShortcutHolder } from "./appshot-shortcut-electron.js"
-import type { MenuBar } from "./menu-bar.js"
-import { LifecycleStateSchema } from "@mako/host/contracts/app-lifecycle"
 import { AppshotFeedbackWindows } from "./appshot-feedback-electron.js"
 import type { WindowCovers } from "./window-cover-electron.js"
 
@@ -105,21 +103,12 @@ let agentViewsIdle: ReturnType<typeof setTimeout> | undefined
 const agentViews = new Set<number>()
 const personWindows = () => BrowserWindow.getAllWindows().filter((window) => !agentViews.has(window.webContents.id))
 let shuttingDown = false
-type AppCommand = "app.quit" | "app.restart" | "app.updates" | "workspace.open"
+type AppCommand = "app.quit" | "app.updates" | "workspace.open"
 let pendingCommand: AppCommand | null = null
 /** A folder the app was handed before a window could take it: the next window to boot opens it as a project. */
 let pendingProject: string | null = null
 /** A Thread a `mako://thread/` link asked for before a window could take it: the next window to boot opens it. */
 let pendingSubject: string | null = null
-/** A conversation the menu bar asked for before a window could take it: the next window to boot opens it. */
-let pendingConversation: string | null = null
-/**
- * macOS: Mako in the menu bar while its desktop runs, windows or none (`menu-bar.ts`). Quit closes the windows to it;
- * the Dock icon goes with the last window and comes back with the next.
- */
-let menuBar: MenuBar | null = null
-/** What the menu bar asked the host for, so the desktop follows the host out and, for a restart, comes back. */
-let leavingFor: "quit" | "restart" | null = null
 /** What the preload reports of the renderer's theme, for the caption buttons (`mako:window-theme`). */
 const WindowThemeSchema = z.tuple([z.enum(["light", "dark"])])
 /** Windows: the caption buttons are drawn by the system over the title strip, not by macOS beside it. */
@@ -312,62 +301,17 @@ function editCommand(way: "undo" | "redo"): void {
     .catch(() => undefined)
 }
 
-/**
- * Closes this client's windows once every one has saved its draft; the shared host and its agents keep running.
- * `menu-bar` (macOS's Quit, Mako in the menu bar) leaves the desktop running there, its Dock icon hidden; `exit` (a
- * signal, Windows) and `relaunch` end it.
- */
-function closeClient(how: "exit" | "menu-bar" | "relaunch" = "exit", beforeRelaunch?: () => Promise<void>): Promise<void> {
+/** Closes this client once every window has saved its draft; the shared host and its agents keep running. */
+function closeClient(relaunch = false, beforeRelaunch?: () => Promise<void>): Promise<void> {
   closingLocally = true
   return draftShutdown.request([...clients.keys()].filter((id) => !agentViews.has(id)).map(String), (requestId) => {
     for (const window of personWindows()) sendEvent(window.webContents, { type: "app-shutdown", requestId, action: "quit" })
   }).then(async () => {
-    if (how === "menu-bar" && menuBar) {
-      await toMenuBar()
-      return
-    }
     shuttingDown = true
-    if (how === "relaunch") await beforeRelaunch?.()
-    if (how === "relaunch") app.relaunch()
+    if (relaunch) await beforeRelaunch?.()
+    if (relaunch) app.relaunch()
     app.quit()
   })
-}
-
-/**
- * Quit, with Mako in the menu bar: the windows close, drafts saved, and the desktop stays there with the host and its
- * agents. The Dock icon goes too: a Dock icon with no window reads as an app still open, which is just what Quit
- * said it wasn't, and every menu bar app hides its own the same way. The first time, a note under the icon says
- * where Mako went.
- */
-async function toMenuBar(): Promise<void> {
-  // Still closing until every window has gone: a window's own Quit, sent once its draft is saved, finds it so.
-  await Promise.all(personWindows().map((window) => new Promise<void>((resolve) => {
-    window.once("closed", () => resolve())
-    window.close()
-  })))
-  closingLocally = false
-  app.dock?.hide()
-  hostLog("desktop", "closed to the menu bar", { pid: process.pid })
-  await menuBar?.noteOnce()
-}
-
-/** The person's window, opened or brought back: from the menu bar, a link, or Mako launched again. */
-function showMako(): void {
-  const window = personWindows()[0]
-  if (window) surfaceWindow(window)
-  else if (runtime) void openWindow().catch((error) => dialog.showErrorBox("Mako could not open", error instanceof Error ? error.message : "Try opening Mako again."))
-}
-
-/** A conversation's Thread, from its row in the menu bar: the window in front opens it, or the next one to boot. */
-function openConversation(id: string): void {
-  const window = BrowserWindow.getFocusedWindow() ?? personWindows()[0]
-  if (window && !window.webContents.isLoadingMainFrame()) {
-    surfaceWindow(window)
-    sendEvent(window.webContents, { type: "app-open-conversation", id })
-    return
-  }
-  pendingConversation = id
-  showMako()
 }
 
 /**
@@ -391,7 +335,7 @@ function closeOnSignals(): void {
       if (signalled) { app.exit(0); return }
       signalled = true
       hostLog("desktop", "closing on signal", { pid: process.pid, signal })
-      void closeClient("exit").catch((error) => {
+      void closeClient().catch((error) => {
         hostLog("desktop", "closing without saved drafts", { pid: process.pid, reason: error instanceof Error ? error.message : String(error) })
         app.exit(0)
       })
@@ -437,7 +381,7 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
   // (`endHungHost`), then this client opens again and attaches to its host or starts a fresh one.
   "mako:restart-client": () => {
     if (closingLocally || shutdownAction) return
-    void closeClient("relaunch", () => endHungHost({
+    void closeClient(true, () => endHungHost({
       answers: () => probeRuntime(runtimeLocation(launch.dataRoot).socket, { timeoutMs: 2_000 }).then((probe) => (probe.state === "closing" ? "silent" : probe.state), () => "silent" as const),
       holder: () => hostLockHolder(launch.dataRoot),
       commandOf: (pid) => hostProbe("ps", ["-o", "command=", "-p", String(pid)], { timeout: 5_000 }).then(({ stdout }) => stdout, () => ""),
@@ -460,7 +404,7 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
       BrowserWindow.fromWebContents(event.sender)?.close()
       finishClientShutdown()
     } else if (!closingLocally) {
-      void closeClient(menuBar ? "menu-bar" : "exit").catch((error) => {
+      void closeClient().catch((error) => {
         closingLocally = false
         for (const window of BrowserWindow.getAllWindows()) sendEvent(window.webContents, { type: "notice", level: "error", message: error instanceof Error ? error.message : "A draft could not be saved. Mako stayed open." })
       })
@@ -543,8 +487,6 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
   let shown = false
   // The window a sign-in launch opens stays hidden; a second launch, a link or the taskbar brings it (`surfaceWindow`).
   if (!agentView) personWindowOpened = true
-  // A window of the person's brings the Dock icon back, which the last one's closing hid (`toMenuBar`).
-  if (!agentView && menuBar) void app.dock?.show()
   const hidden = startedAtLogin && personWindows().length === 1
   const reveal = () => {
     if (agentView || shown || hidden || window.isDestroyed() || app.commandLine.hasSwitch("background")) return
@@ -695,7 +637,7 @@ async function start() {
   await app.whenReady()
   closeOnSignals()
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: "Mako", submenu: [{ role: "about" }, { label: "Updates…", click: () => requestCommand("app.updates") }, { label: "Restart Mako", click: () => requestCommand("app.restart") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
+    { label: "Mako", submenu: [{ role: "about" }, { label: "Updates…", click: () => requestCommand("app.updates") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
     { label: "File", submenu: [{ label: "Open Project…", accelerator: "CmdOrCtrl+O", click: () => requestCommand("workspace.open") }] },
     { label: "Edit", submenu: [
       // The composer keeps its own undo history, since its field's text is set from the draft and the field's own
@@ -777,41 +719,8 @@ async function start() {
     },
   })
   desktopLink.start()
-  // Tests and proofs that run windows hidden (`--background`) leave the person's menu bar alone.
-  if (process.platform === "darwin" && !app.commandLine.hasSwitch("background")) {
-    const menuBarClient = randomUUID()
-    // Loaded here, past the first window, so the menu bar's icons and menus stay off Electron's start path.
-    const { MenuBar } = await import("./menu-bar.js")
-    menuBar = new MenuBar({
-      // Beside the windows' own event streams, so it reads the host with no window open.
-      lifecycle: async (command) => {
-        if (!runtime) throw new Error("Mako's host isn't running.")
-        const answer = command
-          ? await invokeRuntime(runtime.socket, menuBarClient, "mako:lifecycle-command", [command])
-          : await invokeRuntime(runtime.socket, menuBarClient, "mako:lifecycle-state", [])
-        return LifecycleStateSchema.parse(answer)
-      },
-      stateFile: join(uiRoot, "menu-bar.json"),
-      open: showMako,
-      openConversation,
-      leaving: (action) => { leavingFor = action },
-      hostGone: (seen) => {
-        // With a window open, the window's own link follows the host (a restart, an install, a lost host).
-        if (personWindows().length || shuttingDown || closingLocally) return
-        const relaunch = (leavingFor ?? seen) === "restart"
-        hostLog("desktop", "the host left while Mako was only in the menu bar; leaving too", { pid: process.pid, relaunch })
-        shuttingDown = true
-        if (relaunch) app.relaunch()
-        app.quit()
-      },
-      log: (message, fields) => hostLog("desktop", message, fields),
-    })
-    menuBar.start()
-    const proof = process.env.MAKO_MENU_BAR_PROOF
-    if (proof) menuBar.watchProof(proof)
-  }
   await opening
-  app.on("activate", () => { if (!personWindows().length) showMako() })
+  app.on("activate", () => { if (!personWindows().length) void openWindow() })
 }
 
 /** The agent views app: windows for the host that started it, while it's there, and nothing for a person. */
@@ -937,7 +846,6 @@ async function serveWindows() {
         if (pendingCommand) { sendEvent(event.sender, { type: "app-command", command: pendingCommand }); pendingCommand = null }
         if (pendingProject) { sendEvent(event.sender, { type: "app-open-project", path: pendingProject }); pendingProject = null }
         if (pendingSubject) { sendEvent(event.sender, { type: "notification-activated", id: randomUUID(), subject: pendingSubject }); pendingSubject = null }
-        if (pendingConversation) { sendEvent(event.sender, { type: "app-open-conversation", id: pendingConversation }); pendingConversation = null }
         // This app answers the folder chooser with its own dialog, whatever the host's machine offers: said beside the
         // host's answer, which crosses unread, and read with it by the window (`bootMachine`).
         return withDesktopBoot(encoded, { chooseFolder: true, sourceRoot: isDev ? app.getAppPath() : undefined })
@@ -950,15 +858,10 @@ async function serveWindows() {
 app.on("before-quit", (event) => {
   // A quit the system asks the agent views app for needs no window's answer.
   if (!shuttingDown && role === "desktop") {
-    // In the menu bar with no window, a quit comes from the system (logging out, shutting down): nothing to ask.
-    if (menuBar && !personWindows().length) shuttingDown = true
-    else {
-      event.preventDefault()
-      requestCommand("app.quit")
-      return
-    }
+    event.preventDefault()
+    requestCommand("app.quit")
+    return
   }
-  menuBar?.dispose()
   desktopNotifier.dispose()
   appshotShortcut.dispose()
   appshotFeedback.dispose()
@@ -973,10 +876,8 @@ app.on("window-all-closed", () => {
     // stays. Only theirs: the storage bridge's page (`renderer-storage.ts`) closes before the first window opens.
     if (role !== "desktop" || !personWindowOpened || shuttingDown || closingLocally || shutdownAction) return
     hostLog("desktop", "the last window closed; closing", { pid: process.pid })
-    void closeClient("exit").catch(() => app.exit(0))
+    void closeClient().catch(() => app.exit(0))
   } else if (process.platform !== "darwin") app.quit()
-  // The red button on the last window: Mako stays in the menu bar, as Quit leaves it, and its Dock icon goes.
-  else if (menuBar && role === "desktop" && !shuttingDown) app.dock?.hide()
 })
 app.on("will-quit", () => {
   hostLog("desktop", "quitting", { pid: process.pid, action: shutdownAction ?? "client" })
