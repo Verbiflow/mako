@@ -12,7 +12,6 @@ import { MEMORY_KEPT, MEMORY_NOTED, MemorySchema, lessonsForTurn, notedMemories,
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { memoryCandidates, recallMemories } from "@mako/host/contracts/memory-recall"
 import { ProposalCards, type ConfigProposalsDeps } from "@mako/host/base/config-proposals"
-import { ProposalFile } from "@mako/host/base/proposal-file"
 import { Apexes, type ApexesDeps } from "@mako/host/conversations/apexes"
 import { MemoryMerges } from "@mako/host/conversations/memory-merges"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
