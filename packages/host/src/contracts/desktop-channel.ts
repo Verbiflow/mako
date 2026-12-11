@@ -66,6 +66,20 @@ export const DeviceGrantPromptSchema = z.lazy(() => z.object({
 }).strict())
 export type DeviceGrantPrompt = z.infer<typeof DeviceGrantPromptSchema>
 
+/**
+ * The agent's pointer on the person's screen (`agent-pointer-electron.ts`): one move of a Thread's pointer, `x` and
+ * `y` in the window's points and `screen` the window's frame, or the pointer leaving as the Thread's turn ends.
+ */
+export const ScreenPointerSchema = z.lazy(() => {
+  const rect = z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() })
+  const id = z.string().max(1024)
+  return z.union([
+    z.object({ conversationId: id, at: z.number(), x: z.number(), y: z.number(), pressed: z.boolean(), glideMs: z.number().min(0).max(10_000), width: z.number().positive(), height: z.number().positive(), screen: rect }).strict(),
+    z.object({ conversationId: id, leave: z.literal(true) }).strict(),
+  ])
+})
+export type ScreenPointer = z.infer<typeof ScreenPointerSchema>
+
 export const DESKTOP_METHODS = [
   "computer-permissions",
   "computer-permissions-request",
@@ -84,6 +98,7 @@ export const DESKTOP_METHODS = [
   "live-video-resize",
   "live-video-close",
   "device-grant-request",
+  "agent-pointer",
 ] as const
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number]
 
@@ -145,6 +160,8 @@ export const DESKTOP_CALLS = {
    * `dismissed` when the dialog went without an answer.
    */
   "device-grant-request": { params: DeviceGrantPromptSchema, result: z.enum(["thread", "apex", "deny", "dismissed"]) },
+  /** A move of the agent's pointer, answered with whether the person's screen draws it; or its leaving. */
+  "agent-pointer": { params: ScreenPointerSchema, result: z.boolean() },
 } as const satisfies Record<DesktopMethod, { params: z.ZodType; result: z.ZodType }>
 
 export type DesktopParams<Method extends DesktopMethod> = z.infer<(typeof DESKTOP_CALLS)[Method]["params"]>

@@ -42,9 +42,11 @@ for (const file of kept)
  * built (`makoBuild.from`, `makoBuild.automatic`). 907,000: Quit leaving Mako in the macOS menu bar, which main does
  * itself (closing to it, the Dock icon, following the host out); the menu bar's own module, its icons and its lifecycle
  * reads load with import() past the first window. 908,000: `control-pointer`, the agent's next pointer move on a watched
- * tab, in the host's events and the preview contract the live view draws it from.
+ * tab, in the host's events and the preview contract the live view draws it from. 909,000: `agent-pointer`, the
+ * desktop channel's method for the agent's pointer on the person's screen, whose params main parses; the overlay itself
+ * loads with import() at an agent's first native action.
  */
-const BUDGET = { files: 124, bytes: 908_000 }
+const BUDGET = { files: 124, bytes: 909_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

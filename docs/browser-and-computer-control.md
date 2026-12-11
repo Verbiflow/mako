@@ -265,6 +265,12 @@ Recordings draw their own pointer, click ripples and key hints, and cut dead tim
 draws the same pointer with the same motion, and input waits for it to arrive while someone watches:
 [how a recording looks](local-control-recording-look.md) gives the motion, the rules and why.
 
+While someone watches, an agent's pointer input in an app's window waits for Mako's own pointer to glide there
+(280–650 ms), drawn over the window on the person's screen by a click-through, content-protected overlay from the
+desktop app and over the window's picture in the desk's preview card. The screen shows it only where the person can
+see the input land; nobody watching, nothing waits. [How a recording looks](local-control-recording-look.md#the-live-pointer-in-an-apps-window)
+has the gate, the overlay and their costs. The driver's own agent cursor stays quiet, below.
+
 The driver's agent cursor is quieted per session. It glides an overlay
 along a Dubins path to every new target and awaits the arrival before
 acting, and `set_agent_cursor_enabled(false)` hides the overlay without

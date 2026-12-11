@@ -10,6 +10,7 @@ import { AppshotTargetSchema } from "./contracts/appshots.js"
 import { captureAppshot, type AppshotRead } from "./native-appshot.js"
 import { verifyForegroundInput } from "./computer-input-target.js"
 import { ComputerObservationClient } from "./computer-observation-client.js"
+import { NativePointerAnnouncer, NativePointerGeometry, nativePointVisible, VISIBILITY_LIMIT_MS } from "./native-pointer.js"
 import { resolveDriverPaths } from "./computer-paths.js"
 import {
   ControlProgramRequestSchema,
@@ -788,6 +789,8 @@ export function createControlSession(
   const unified = options.surface !== "driver"
   const namespace = unified ? "control" : "computer"
   const observations = new ComputerObservationClient(options.previewEnvironment)
+  const nativePointerGeometry = new NativePointerGeometry()
+  const nativePointer = new NativePointerAnnouncer(options.previewEnvironment)
   const recordingDesktop = options.recordingDesktop
   const nativeRecordings = new NativeRecordings(recordingDesktop)
   const protocol = new ProtocolReference()
@@ -1380,8 +1383,21 @@ export function createControlSession(
       status: "running",
       window: capturedWindow,
     })
-    const startedAt = Date.now()
     const driverArgs = computerArgumentsSchema.parse(args)
+    // While someone watches, the pointer glides to where this lands before it is sent (`native-pointer.ts`).
+    const pointed = nativePointerGeometry.plan(tool.name, driverArgs)
+    if (pointed) {
+      // Drawn on the person's screen only where they can see it land: never over another window in front. Only asked
+      // where a screen may show it, and never for long.
+      const onScreen = nativePointer.screen
+        ? await connection
+            .callTool("list_windows", { on_screen_only: true }, { signal, timeout: VISIBILITY_LIMIT_MS })
+            .then((reply) => reply.structuredContent, () => undefined)
+        : undefined
+      await nativePointer.before({ ...pointed, visible: nativePointVisible(onScreen, pointed) }, signal)
+      signal.throwIfAborted()
+    }
+    const startedAt = Date.now()
     beforeDispatch?.(driverArgs)
     let reply: Awaited<ReturnType<ComputerDriverClient["callTool"]>>
     try {
@@ -1403,8 +1419,10 @@ export function createControlSession(
           )
     }
     const raw = toolResultSchema.parse(reply)
-    if (tool.name === "get_window_state")
+    if (tool.name === "get_window_state") {
       rememberSnapshot(raw.structuredContent)
+      nativePointerGeometry.remember(raw.structuredContent)
+    }
     // A session start resets the session's cursor; quiet it again.
     if (hasCursor && SESSION_START_TOOLS.has(tool.name) && !raw.isError)
       await quietAgentCursor(signal)
