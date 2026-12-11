@@ -1,9 +1,13 @@
 import { execFile } from "node:child_process"
-import { join } from "node:path"
-import { BrowserWindow, ipcMain, nativeImage, screen, type IpcMainEvent, type NativeImage } from "electron"
+import { readFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { app, BrowserWindow, ipcMain, nativeImage, screen, shell, type IpcMainEvent, type NativeImage } from "electron"
+import { hostLog } from "@mako/host/base/host-log"
 import type { MakoComputerPermissions } from "@mako/host/contracts/mcp-skills-integrations"
 import { PERMISSION_CARD_CHANNEL, type CardAsk, type CardState, type GrantStep } from "@mako/host/contracts/permission-card"
-import { privacyPaneUrl } from "@mako/host/control/computer-permissions"
+import { privacyPaneUrl, resetMakoGrant, type GrantedApp } from "@mako/host/control/computer-permissions"
+import { electronPrivacy } from "./computer-permissions-electron.js"
+import { bundleIdFromPlist } from "./desktop-notifications.js"
 import { appBundleOf, cardPlacement, cardState, nextGrant, settingsWindow, stepGranted, WINDOW_LIST_SCRIPT, type Rect } from "./permission-card.js"
 
 type Grants = Pick<MakoComputerPermissions, "accessibility" | "screenRecording">
@@ -266,4 +270,24 @@ export class PermissionGuide {
       this.#locating = false
     })
   }
+}
+
+/** This app's own bundle id, read from the Info.plist beside its executable: a review build's isn't the release's. */
+const ownBundleId = () => readFile(join(dirname(process.execPath), "..", "Info.plist"), "utf8").then(bundleIdFromPlist, () => null)
+
+/** The guide for the running desktop app: its own bundle, its grants as Electron reads them, and its own TCC rows. */
+export function appPermissionGuide(directory: string, granted: GrantedApp): PermissionGuide {
+  return new PermissionGuide({
+    directory,
+    executable: process.execPath,
+    appName: app.getName(),
+    read: () => ({ accessibility: electronPrivacy.accessibility(false), screenRecording: electronPrivacy.screen() }),
+    // Only this app's own row, by its own bundle id: never another build's, and never the release's from a review build.
+    reset: async (step) => {
+      const bundleId = await ownBundleId()
+      if (bundleId) await resetMakoGrant(granted, step === "accessibility" ? "Accessibility" : "ScreenCapture", bundleId)
+    },
+    openUrl: (url) => shell.openExternal(url),
+    log: (message, fields) => hostLog("desktop", message, fields),
+  })
 }

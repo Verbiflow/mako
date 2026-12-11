@@ -1,4 +1,4 @@
-import type { NoticeRoute } from "@mako/host/contracts/notifications"
+import type { NoticeRoute } from "@mako/host/contracts/notice-route"
 
 /**
  * What Settings › Notifications says of where an ask goes from this Mac (`NoticeRoute`), and the one thing that changes

@@ -2,7 +2,7 @@ import { hostCommand } from "../base/host-command.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
 import type { MachineCapability } from "../base/machine.js"
 import { localWords } from "@mako/protocol/computer-words"
-import type { MacBanners, NoticeRoute } from "../contracts/notifications.js"
+import type { MacBanners, NoticeRoute } from "../contracts/notice-route.js"
 import { bannersShow } from "./mac-banners.js"
 
 const run = hostCommand
@@ -134,7 +134,7 @@ export class CloudAttention {
   }
 }
 
-function bannerFields(route: NoticeRoute): Record<string, string | number> {
+function bannerFields(route: NoticeRoute) {
   const banners = route.banners
   return {
     ...(route.idleSeconds !== undefined && { idleSeconds: route.idleSeconds }),

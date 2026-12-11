@@ -5,10 +5,8 @@ import { onMac } from "@mako/host/base/platform"
 import { BANNER_HELPER, parseBannerReadout, permissionFromReadout, type NotificationPermission } from "@mako/host/contracts/notifications"
 
 /**
- * The truth about macOS notification authorization, for Settings' permission line and the test banner: the packaged
- * app's `mako-notification-status` helper beside its executable, read as the host reads it (`usage/mac-banners.ts`) for
- * where asks go. Authorized but with no alert style is reported as denied: the person left notifications on and
- * picked "None", so nothing would show.
+ * macOS notification authorization for Settings and the test banner, from the packaged app's helper beside its
+ * executable, which the host reads too (`usage/mac-banners.ts`).
  */
 export const HELPER_NAME = BANNER_HELPER
 const HELPER_TIMEOUT_MS = 4_000

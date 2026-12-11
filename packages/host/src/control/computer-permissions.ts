@@ -121,12 +121,12 @@ async function requestScreenRecording(): Promise<void> {
 export async function requestComputerPermissions(
   app: GrantedApp,
   readings: PrivacyReadings,
-  { focus, openUrl, bundleId }: { focus(): void; openUrl(url: string): Promise<void>; /** The running app's own; the release's when unread. */ bundleId?: string }
+  { focus, openUrl }: { focus(): void; openUrl(url: string): Promise<void> }
 ): Promise<MakoComputerPermissions> {
   if (!onMac()) return computerPermissions(app, readings, linuxDesktop())
   focus()
   if (!readings.accessibility(false)) {
-    await resetMakoGrant(app, "Accessibility", bundleId)
+    await resetMakoGrant(app, "Accessibility")
     readings.accessibility(true)
     await new Promise((resolve) => setTimeout(resolve, 500))
     const permissions = computerPermissions(app, readings, linuxDesktop())
@@ -135,7 +135,7 @@ export async function requestComputerPermissions(
     return permissions
   }
   if (readings.screen() !== "granted") {
-    await resetMakoGrant(app, "ScreenCapture", bundleId)
+    await resetMakoGrant(app, "ScreenCapture")
     await requestScreenRecording()
     const permissions = computerPermissions(app, readings, linuxDesktop())
     if (permissions.screenRecording !== "granted")

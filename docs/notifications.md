@@ -181,7 +181,8 @@ Two facts were checked on macOS 26.6 rather than assumed:
   `electron/notification-authorization.ts` reads it with a shared in-flight
   call. Authorized with alert style "None" reads as denied. The host runs
   the same helper for where asks go (above); its answer's schema and the
-  permission it maps to live in `@mako/host/contracts/notifications`.
+  permission it maps to live in `@mako/host/contracts/notifications`, and
+  where an ask goes (`NoticeRoute`) in `@mako/host/contracts/notice-route`.
 
 Delivery is honest as well: `notify` resolves on `show` (delivered),
 `failed` (denied) or after a 1.5 s grace, so the test button's toast and the

@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
 import { app, shell, type BrowserWindow } from "electron"
 import { electronPrivacy } from "./computer-permissions-electron.js"
 import type { DesktopFrame } from "@mako/host/contracts/desktop-channel"
@@ -8,9 +6,7 @@ import { deskPageForWindow } from "./desk-browser-window.js"
 import { askDeviceGrant } from "./device-grant-prompt.js"
 import type { DesktopHandlers } from "./desktop-link.js"
 import { electronWindowCapturer } from "./window-capture-electron.js"
-import { bundleIdFromPlist } from "./desktop-notifications.js"
 import type { PermissionGuide } from "./permission-card-electron.js"
-import { hostLog } from "@mako/host/base/host-log"
 
 export interface DeskPageAnswersInput {
   /** A hidden window on the desk for agents to drive, already loading its preview. */
@@ -78,32 +74,12 @@ export function deskPageAnswers({ agentView, frame }: DeskPageAnswersInput): Des
  */
 const permissionReaders = () => Promise.all([import("@mako/host/control/computer-permissions"), import("@mako/control-runtime/desktop")])
 
-/** This app's own bundle id, read from the Info.plist beside its executable: a review build's isn't the release's. */
-const ownBundleId = () => readFile(join(dirname(process.execPath), "..", "Info.plist"), "utf8").then(bundleIdFromPlist, () => null)
-
-/**
- * What only the desktop app the person opened can answer about their Mac: Mako.app's grants and the windows on its screen.
- * `directory`: where the permission card's page was built; on a Mac, asking for the grants shows it beside System
- * Settings (`permission-card-electron.ts`) instead of the system's prompts.
- */
+/** What only the desktop app the person opened can answer about their Mac: Mako.app's grants and the windows on its screen. */
 export function machineAnswers(focus: () => void, directory?: string): DesktopHandlers {
   const granted = { packaged: app.isPackaged, appRoot: app.getAppPath() }
   let guide: Promise<PermissionGuide> | undefined
-  const permissionGuide = (directory: string) =>
-    (guide ??= Promise.all([import("./permission-card-electron.js"), permissionReaders()]).then(([{ PermissionGuide }, [{ resetMakoGrant }]]) =>
-      new PermissionGuide({
-        directory,
-        executable: process.execPath,
-        appName: app.getName(),
-        read: () => ({ accessibility: electronPrivacy.accessibility(false), screenRecording: electronPrivacy.screen() }),
-        // Only this app's own row, by its own bundle id: never another build's, and never the release's from a review build.
-        reset: async (step) => {
-          const bundleId = await ownBundleId()
-          if (bundleId) await resetMakoGrant(granted, step === "accessibility" ? "Accessibility" : "ScreenCapture", bundleId)
-        },
-        openUrl: (url) => shell.openExternal(url),
-        log: (message, fields) => hostLog("desktop", message, fields),
-      })))
+  // On a Mac, asking for the grants shows the card beside System Settings (`permission-card-electron.ts`).
+  const permissionGuide = (directory: string) => (guide ??= import("./permission-card-electron.js").then((card) => card.appPermissionGuide(directory, granted)))
   return {
     "computer-permissions": async () => {
       const [{ computerPermissions }, { linuxDesktop }] = await permissionReaders()
@@ -115,7 +91,7 @@ export function machineAnswers(focus: () => void, directory?: string): DesktopHa
         await (await permissionGuide(directory)).guide()
         return computerPermissions(granted, electronPrivacy, linuxDesktop())
       }
-      return requestComputerPermissions(granted, electronPrivacy, { focus, openUrl: (url) => shell.openExternal(url), bundleId: (await ownBundleId()) ?? undefined })
+      return requestComputerPermissions(granted, electronPrivacy, { focus, openUrl: (url) => shell.openExternal(url) })
     },
     "window-thumbnails": () => electronWindowCapturer.windows(),
     "window-source": ({ windowId }) => electronWindowCapturer.source(windowId),

@@ -44,9 +44,11 @@ for (const file of kept)
  * reads load with import() past the first window. 908,000: `control-pointer`, the agent's next pointer move on a watched
  * tab, in the host's events and the preview contract the live view draws it from. 909,000: `agent-pointer`, the
  * desktop channel's method for the agent's pointer on the person's screen, whose params main parses; the overlay itself
- * loads with import() at an agent's first native action.
+ * loads with import() at an agent's first native action. 910,000: `mako:notice-route`, where an ask goes from this Mac,
+ * in the channel list and the replay policy, and the banner helper's answer read by main and the host from one
+ * contract; the permission card loads with import() at the first ask for the grants.
  */
-const BUDGET = { files: 124, bytes: 909_000 }
+const BUDGET = { files: 124, bytes: 910_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

@@ -40,7 +40,13 @@ export const CARD_GAP = 12
  * either side, over the window's sidebar at the bottom, which the open pane doesn't need. With no window found yet, at
  * the screen's top right, where a notice stands. `side` is where the list is from the card, for its arrow.
  */
-export function cardPlacement(settings: Rect | undefined, screen: Rect, card: { width: number; height: number }): { x: number; y: number; side: "left" | "right" | "up" } {
+export interface CardPlacement {
+  x: number
+  y: number
+  side: CardState["side"]
+}
+
+export function cardPlacement(settings: Rect | undefined, screen: Rect, card: { width: number; height: number }): CardPlacement {
   const clampY = (y: number) => Math.round(Math.min(Math.max(y, screen.y + CARD_GAP), screen.y + screen.height - card.height - CARD_GAP))
   if (!settings) return { x: Math.round(screen.x + screen.width - card.width - CARD_GAP), y: Math.round(screen.y + CARD_GAP), side: "left" }
   // The pane's list starts below its title bar and heading.
@@ -56,12 +62,12 @@ export function cardPlacement(settings: Rect | undefined, screen: Rect, card: { 
   }
 }
 
-export const GRANT_LABELS: Record<GrantStep, string> = { accessibility: "Accessibility", "screen-recording": "Screen Recording" }
+export const GRANT_LABELS = { accessibility: "Accessibility", "screen-recording": "Screen Recording" } as const satisfies Record<GrantStep, string>
 
-const WHY: Record<GrantStep, string> = {
+const WHY = {
   accessibility: "So agents can click and type in your apps.",
   "screen-recording": "So agents can see the windows they work in.",
-}
+} as const satisfies Record<GrantStep, string>
 
 /** The card's words for a moment of the guide. `appName`: the app's own name, as the list shows it. */
 export function cardState(options: {
@@ -74,12 +80,12 @@ export function cardState(options: {
 }): CardState {
   const { phase, step, permissions, side, appName } = options
   const steps = GRANT_STEPS.map((each) => ({ step: each, label: GRANT_LABELS[each], granted: stepGranted(each, permissions) }))
-  const words: Record<CardState["phase"], { title: string; line: string }> = {
+  const words = {
     drag: { title: `Drag ${appName} into the list`, line: WHY[step] },
     granted: { title: `${GRANT_LABELS[step]} is on`, line: nextGrant(permissions) ? "Next, the other list." : WHY[step] },
     done: { title: "Computer use is ready", line: "Agents can use this Mac's apps now." },
     reopen: { title: "System Settings closed", line: `${GRANT_LABELS[step]} is still off.` },
-  }
+  } satisfies Record<CardState["phase"], { title: string; line: string }>
   return { phase, step, steps, side, ...words[phase], ...(options.icon && { icon: options.icon }) }
 }
 

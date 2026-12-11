@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { ATTENDED_WITHIN_SECONDS, attendable, CloudAttention, noticeRoute } from "@mako/host/usage/cloud-attention"
 import { bannersShow, focusFromAssertions, readMacBanners } from "@mako/host/usage/mac-banners"
-import type { MacBanners } from "@mako/host/contracts/notifications"
+import type { MacBanners } from "@mako/host/contracts/notice-route"
 
 const BANNERS_ON: MacBanners = { authorization: "authorized", alert: "enabled", alertStyle: "banner", focus: "off" }
 const BANNERS_OFF: MacBanners = { authorization: "denied", alert: "disabled", alertStyle: "none", focus: "off" }

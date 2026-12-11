@@ -92,8 +92,8 @@ import type {
   DesktopNotification,
   NotificationDelivery,
   NotificationPermission,
-  NoticeRoute,
 } from "./notifications.js"
+import type { NoticeRoute } from "./notice-route.js"
 import type { LiveAction, LiveActionInput } from "./live-actions.js"
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { ChildTranscripts } from "@mako/sessions/children"

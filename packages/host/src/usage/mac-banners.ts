@@ -5,7 +5,8 @@ import { z } from "zod"
 import { hostCommand } from "../base/host-command.js"
 import type { HostEnvironment } from "../base/host-environment.js"
 import { onMac } from "../base/platform.js"
-import { BANNER_HELPER, parseBannerReadout, permissionFromReadout, type MacBanners, type MacFocus } from "../contracts/notifications.js"
+import { BANNER_HELPER, parseBannerReadout, permissionFromReadout } from "../contracts/notifications.js"
+import type { MacBanners, MacFocus } from "../contracts/notice-route.js"
 
 /**
  * Whether Mako's banners on this Mac would be seen, as macOS's own settings say: the ones System Settings › Notifications
@@ -24,6 +25,9 @@ import { BANNER_HELPER, parseBannerReadout, permissionFromReadout, type MacBanne
 /** The helper answers in milliseconds; past this it's stuck, and the banners read unknown. */
 const HELPER_TIMEOUT_MS = 4_000
 
+/** The part of macOS's Focus assertions Mako reads: whether any assertion is in force. */
+const AssertionsSchema = z.lazy(() => z.object({ data: z.array(z.object({ storeAssertionRecords: z.array(z.unknown()).optional() }).loose()) }).loose())
+
 /**
  * A Focus on this Mac holds every app's banners that it doesn't allow, Mako's among them unless the person added it.
  * macOS keeps the Focus in force as assertions in `~/Library/DoNotDisturb/DB/Assertions.json`: one or more under
@@ -32,7 +36,7 @@ const HELPER_TIMEOUT_MS = 4_000
  */
 export function focusFromAssertions(text: string): MacFocus {
   try {
-    const parsed = z.object({ data: z.array(z.object({ storeAssertionRecords: z.array(z.unknown()).optional() }).loose()) }).loose().safeParse(JSON.parse(text))
+    const parsed = AssertionsSchema.safeParse(JSON.parse(text))
     if (!parsed.success) return "unknown"
     return parsed.data.data.some((entry) => (entry.storeAssertionRecords?.length ?? 0) > 0) ? "on" : "off"
   } catch {
