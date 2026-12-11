@@ -71,9 +71,11 @@ export type HostEventBody =
   | { type: "view-hint"; hint: import("./view-hints.js").ViewHint }
   | { type: "application-lifecycle"; lifecycle: LifecycleState }
   | { type: "installation"; installation: UpdateInstallation }
-  | { type: "app-command"; command: "app.quit" | "app.updates" | "workspace.open" }
+  | { type: "app-command"; command: "app.quit" | "app.restart" | "app.updates" | "workspace.open" }
   /** The desktop app was handed a folder (dropped on its Dock icon, or `open -a Mako <folder>`): open it as a project. */
   | { type: "app-open-project"; path: string }
+  /** The menu bar's row for an agent at work: open its conversation. */
+  | { type: "app-open-conversation"; id: string }
   /** How a clone a window asked for stands (`mako:project-clone`). */
   | { type: "project-clone"; clone: import("./projects.js").CloneProgress }
   /** The host's scan of home for checkouts finished (`mako:folders-found`). */
