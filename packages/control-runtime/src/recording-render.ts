@@ -1,6 +1,7 @@
 import { heavy } from "./heavy-packages.js"
 import { z } from "zod"
-import { PRESS_MS, PRESS_SQUASH_MS } from "./recording-motion.js"
+import { PRESS_MS, rippleAt, type PointerPose } from "./pointer-motion.js"
+import { POINTER_ACCENT, pointerBox, pointerHeight, pointerSvg, rippleSize, rippleSvg } from "./pointer-art.js"
 
 const pointer = z.lazy(() => z.object({
   at: z.number(),
@@ -8,12 +9,22 @@ const pointer = z.lazy(() => z.object({
   y: z.number(),
   pressed: z.boolean(),
 }))
-/** What is drawn over one picture: the pointer where it is now, the click it last made, a key hint and a zoom. */
+const pose = z.lazy(() => z.object({
+  x: z.number(),
+  y: z.number(),
+  opacity: z.number().min(0).max(1),
+  blur: z.number().min(0).max(8),
+  scale: z.number().min(0).max(2),
+  lean: z.number().min(-90).max(90),
+  stretch: z.number().min(0.5).max(2),
+  travel: z.number().min(-360).max(360),
+  driftX: z.number().min(-8).max(8),
+  driftY: z.number().min(-8).max(8),
+}))
+/** What is drawn over one picture: the pointer as it looks now, the click it last made, a key hint and a zoom. */
 export const RecordingOverlaySchema = z.object({
-  pointer: pointer.optional(),
+  pose: pose.optional(),
   press: pointer.optional(),
-  /** 0 to 1; the pointer fades in on its first glide. */
-  opacity: z.number().min(0).max(1).optional(),
   caption: z.string().max(120).optional(),
   zoom: z.object({ scale: z.number().min(1).max(4), x: z.number(), y: z.number() }).optional(),
 })
@@ -31,42 +42,31 @@ export const RecordingRenderSchema = RecordingOverlaySchema.extend({
 })
 export type RecordingRender = z.infer<typeof RecordingRenderSchema>
 
-/** The pointer's height in page pixels: about a platform pointer's, so it reads at any output size. */
-const POINTER_CSS_HEIGHT = 32
-const POINTER_VIEWBOX = { width: 24, height: 30 }
-/** The tip, in the artwork's own units. */
-const POINTER_TIP = { x: 5, y: 3 }
 const RIPPLE_PHASES = 16
-const ACCENT = "#f08c3c"
 
 /**
- * Mako's own pointer: a dark arrow with a light rim and a soft shadow, drawn at the size the page needs rather than
- * scaled from a small bitmap.
+ * A pose rounded to what a viewer can tell apart, so frames of a glide share rasterized sprites and the same pose
+ * always draws the same pixels.
  */
-function pointerSvg(height: number) {
-  const width = Math.round((height * POINTER_VIEWBOX.width) / POINTER_VIEWBOX.height)
-  return Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${POINTER_VIEWBOX.width} ${POINTER_VIEWBOX.height}">` +
-      '<defs><filter id="s" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur in="SourceAlpha" stdDeviation="1.1"/>' +
-      '<feOffset dy="1" result="b"/><feComponentTransfer><feFuncA type="linear" slope="0.38"/></feComponentTransfer>' +
-      '<feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' +
-      '<path filter="url(#s)" d="M5 3 L5 21.6 L9.4 17.6 L12.5 24.6 L15.7 23.2 L12.7 16.3 L18.6 16.3 Z" fill="#1c1a17" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>' +
-      "</svg>"
-  )
+export function roundPose(value: PointerPose): PointerPose {
+  const step = (number: number, size: number) => Math.round(number / size) * size
+  return {
+    x: value.x,
+    y: value.y,
+    opacity: step(value.opacity, 1 / 16),
+    blur: step(value.blur, 0.25),
+    scale: step(value.scale, 0.01),
+    lean: step(value.lean, 0.5),
+    stretch: step(value.stretch, 0.01),
+    travel: value.stretch > 1.005 ? step(value.travel, 3) : 0,
+    driftX: step(value.driftX, 0.1),
+    driftY: step(value.driftY, 0.1),
+  }
 }
 
-/** A click: a soft filled disc under a ring that widens and fades. `phase` runs from 0 to 1. */
-function rippleSvg(size: number, phase: number) {
-  const out = 1 - (1 - phase) ** 3
-  const radius = size * (0.1 + 0.34 * out)
-  const alpha = (1 - phase) ** 1.4
-  const stroke = Math.max(1.5, size * 0.045)
-  return Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">` +
-      `<circle cx="${size / 2}" cy="${size / 2}" r="${radius}" fill="${ACCENT}" fill-opacity="${(0.22 * alpha).toFixed(3)}" stroke="${ACCENT}" stroke-opacity="${(0.9 * alpha).toFixed(3)}" stroke-width="${stroke}"/>` +
-      "</svg>"
-  )
-}
+/** The parts of a pose that change its pixels, as a cache key. */
+export const poseKey = (value: PointerPose) =>
+  `${value.opacity},${value.blur},${value.scale},${value.lean},${value.stretch},${value.travel},${value.driftX},${value.driftY}`
 
 const escapeMarkup = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
@@ -76,10 +76,9 @@ interface Sprite {
   height: number
 }
 
-async function rasterize(svg: Buffer, opacity = 1): Promise<Sprite> {
+async function rasterize(svg: Buffer): Promise<Sprite> {
   const sharp = await heavy.sharp.load("recording cursor")
   const { data, info } = await sharp(svg).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
-  if (opacity < 1) for (let index = 3; index < data.length; index += 4) data[index] = Math.round(data[index]! * opacity)
   return { pixels: data, width: info.width, height: info.height }
 }
 
@@ -219,27 +218,27 @@ async function renderRecordingImage(
   const groups: Overlay[][] = []
   const pointerGroup: Overlay[] = []
   const scale = fit * (frame.pageScaleFactor ?? 1) * zoom
+  // Native pictures carry no page scale; the pointer still keeps at least a small share of the picture.
+  const arrowHeight = pointerHeight(height, scale)
   if (overlay.press) {
     const age = at - overlay.press.at
     if (age >= 0 && age < PRESS_MS) {
-      const size = Math.round(Math.max(height * 0.07, 96 * scale)) & ~1
+      const size = rippleSize(arrowHeight)
       const phase = Math.min(RIPPLE_PHASES - 1, Math.floor((age / PRESS_MS) * RIPPLE_PHASES))
-      const ripple = await sprite(`ripple:${size}:${phase}`, () => rasterize(rippleSvg(size, (phase + 0.5) / RIPPLE_PHASES)))
+      const ripple = await sprite(`ripple:${size}:${phase}`, () =>
+        rasterize(Buffer.from(rippleSvg(size, rippleAt(((phase + 0.5) / RIPPLE_PHASES) * PRESS_MS), POINTER_ACCENT))))
       const center = project(overlay.press)
       const placed = place(ripple, Math.round(center.x - size / 2), Math.round(center.y - size / 2), width, height)
       if (placed) pointerGroup.push(placed)
     }
   }
-  if (overlay.pointer && (overlay.opacity ?? 1) > 0) {
-    const tip = project(overlay.pointer)
-    const squash = overlay.press && overlay.pointer.x === overlay.press.x && overlay.pointer.y === overlay.press.y &&
-      at - overlay.press.at >= 0 && at - overlay.press.at < PRESS_SQUASH_MS
-    // Native pictures carry no page scale: hold the pointer near a platform pointer's share of the picture.
-    const pointerHeight = Math.round(Math.max(20, height * 0.022, Math.min(72, POINTER_CSS_HEIGHT * scale)) * (squash ? 0.86 : 1))
-    const opacity = Math.round((overlay.opacity ?? 1) * 8) / 8
-    const art = await sprite(`pointer:${pointerHeight}:${opacity}`, () => rasterize(pointerSvg(pointerHeight), opacity))
-    const unit = pointerHeight / POINTER_VIEWBOX.height
-    const placed = place(art, Math.round(tip.x - POINTER_TIP.x * unit), Math.round(tip.y - POINTER_TIP.y * unit), width, height)
+  if (overlay.pose && overlay.pose.opacity > 0) {
+    const shown = roundPose(overlay.pose)
+    const tip = project(shown)
+    const box = pointerBox(arrowHeight)
+    const art = await sprite(`pointer:${arrowHeight}:${poseKey(shown)}`, () =>
+      rasterize(Buffer.from(pointerSvg({ height: arrowHeight, accent: POINTER_ACCENT, pose: shown }))))
+    const placed = place(art, Math.round(tip.x - box.tipX), Math.round(tip.y - box.tipY), width, height)
     if (placed) pointerGroup.push(placed)
   }
   if (pointerGroup.length) groups.push(pointerGroup)
