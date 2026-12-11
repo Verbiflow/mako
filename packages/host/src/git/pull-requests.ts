@@ -271,7 +271,7 @@ export async function mergePullRequest(cwd: string, method?: MergeMethod, person
   let merged = false
   let queued: { position?: number } | undefined
   try {
-    if (turn.queue) queued = await queuePull(cwd, pull.number, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
+    if (turn.queue) queued = await queuePull(cwd, pull.number, { repository: repository ?? "", base: pull.base }, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
     else await mergePull(cwd, pull.number, chosen, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
     merged = !turn.queue
   } finally {
