@@ -162,7 +162,8 @@ exec ${quote(helper)} "$@"
   let pausedPid: number | undefined
   const shortStall = await ControlRecording.create(
     target,
-    { directory: root, fps: 60, cursor: true },
+    // Pixels are read at page coordinates, so the frame stays fixed (zoom is on by default).
+    { directory: root, fps: 60, cursor: true, zoom: false },
     async () => {}
   )
   try {

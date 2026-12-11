@@ -2,6 +2,7 @@ import { NativeControlPreview } from "./native-control-preview"
 import { ControlPreviewImage } from "./control-preview-image"
 import { RemoteControlPreview } from "./remote-control-preview"
 import { DeskControlPreview } from "./desk-control-preview"
+import { ControlPreviewPointer } from "./control-preview-pointer"
 import { useEffect, useState } from "react"
 import {
   controlPreviewRateDescription,
@@ -148,6 +149,8 @@ export function ControlPreviewPanel() {
                 onRate={setRate}
               />
             ) : null}
+            {/* Every kind: a tab's pointer comes from its input, an app window's from the driver's clicks. */}
+            {activity ? <ControlPreviewPointer id={conversationId} live={!preview?.paused} /> : null}
             <span
               aria-hidden
               className="glass-control absolute right-2 bottom-2 flex h-6 items-center gap-1 rounded-full px-2 text-label text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"

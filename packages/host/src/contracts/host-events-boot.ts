@@ -19,6 +19,7 @@ import type { CloudSignInsState } from "./cloud-sign-ins.js"
 import type { CloudStartStep, ThreadContinueStep, ThreadMoveStep, ThreadReturnStep } from "./cloud-threads.js"
 import type {
   ControlActivity,
+  ControlPointer,
   BrowserControlStatus,
 } from "@mako/control-runtime/contracts"
 import type { NativeRequest } from "./native-requests.js"
@@ -300,6 +301,8 @@ export type HostEventBody =
   | { type: "native-requests"; requests: NativeRequest[] }
   | { type: "browser-control"; browsers: BrowserControlStatus[] }
   | { type: "control-activity"; activity: ControlActivity }
+  /** The agent's next pointer move on a watched tab. */
+  | { type: "control-pointer"; pointer: ControlPointer }
   /** The user clicked a desktop notification; open its subject. Window-wide. */
   | { type: "notification-activated"; id: string; subject: string }
   /** The Appshot shortcut was pressed, sent by the desktop client to the window the person last used. Never from a host. */

@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.337"
+    "version": "2.1.341"
   },
   "about": "Run `wc -l notes.md` in the shell, then edit notes.md so the release ships on Monday. A shell command with output, a file edit with its diff, then the answer.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/100c2cc7-c764-4550-b0d6-b0294a641986.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/54bfc43f-ec56-4122-8193-a5909c220a94.jsonl",
       "known": []
     }
   ]
