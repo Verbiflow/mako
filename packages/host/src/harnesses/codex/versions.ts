@@ -10,7 +10,7 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  */
 export const CODEX_VERSIONS: HarnessVersions = {
   oldest: "0.142.0",
-  tested: "0.177.0",
+  tested: "0.177.1",
   interchangeable: {
     from: "0.165.0",
     through: "0.174.0",
