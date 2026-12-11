@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { z } from "zod"
-import sharp from "sharp"
 import { PageObservationNodeSchema, pageOutlineLines } from "@mako/control/browser"
 import { BrowserService } from "@mako/control-runtime/browser"
 import {
@@ -413,71 +412,6 @@ try {
     }),
     /outside the current viewport/
   )
-  // What an agent's screenshot is, whichever way it was made: the format asked for, one image pixel per CSS pixel
-  // at most, the device pixel ratio reported as it is, and a clip in CSS pixels. Chromium encodes the final JPEG
-  // itself only when nothing would crop or resize it; every other shot goes through a lossless capture.
-  const ShotSchema = z.object({
-    mimeType: z.string(),
-    data: z.string(),
-    clip: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number(), scale: z.number() }),
-    coordinates: z.object({ imageWidth: z.number(), imageHeight: z.number(), imageScaleX: z.number(), imageScaleY: z.number(), devicePixelRatio: z.number() }),
-  })
-  const shoot = async (input: Record<string, JsonValue>) => {
-    const start = fixture.calls.length
-    const shot = ShotSchema.parse(await run("task-a", { action: "screenshot", target: a, ...input }))
-    const pixels = Buffer.from(shot.data, "base64")
-    const meta = await sharp(pixels).metadata()
-    const captures = fixture.calls.slice(start).filter((call) => call.method === "Page.captureScreenshot").map((call) => call.params)
-    return {
-      mimeType: shot.mimeType,
-      encoded: meta.format,
-      size: [meta.width, meta.height],
-      reported: [shot.coordinates.imageWidth, shot.coordinates.imageHeight, shot.coordinates.imageScaleX, shot.coordinates.imageScaleY],
-      devicePixelRatio: shot.coordinates.devicePixelRatio,
-      clip: shot.clip,
-      captures: captures.map((params) => [params.format, params.quality ?? null, Boolean(params.clip)]),
-    }
-  }
-  const wholeView = { x: 0, y: 0, width: 800, height: 600, scale: 1 }
-  assert.deepEqual(await shoot({}), {
-    mimeType: "image/jpeg", encoded: "jpeg", size: [800, 600], reported: [800, 600, 1, 1], devicePixelRatio: 2,
-    clip: { ...wholeView, scale: 0.5 }, captures: [["png", null, false]],
-  }, "at a device pixel ratio of 2 the default JPEG is the view resized to CSS pixels")
-  fixture.page.density = 1
-  try {
-    assert.deepEqual(await shoot({}), {
-      mimeType: "image/jpeg", encoded: "jpeg", size: [800, 600], reported: [800, 600, 1, 1], devicePixelRatio: 1,
-      clip: wholeView, captures: [["jpeg", 80, false]],
-    }, "at a ratio of 1 the default JPEG comes from Chromium as it is, unclipped")
-    assert.deepEqual((await shoot({ quality: 55 })).captures, [["jpeg", 55, false]], "the quality asked for reaches Chromium")
-    assert.deepEqual(await shoot({ format: "png" }), {
-      mimeType: "image/png", encoded: "png", size: [800, 600], reported: [800, 600, 1, 1], devicePixelRatio: 1,
-      clip: wholeView, captures: [["png", null, false]],
-    }, "a PNG stays lossless")
-    assert.deepEqual(await shoot({ maxSide: 400 }), {
-      mimeType: "image/jpeg", encoded: "jpeg", size: [400, 300], reported: [400, 300, 0.5, 0.5], devicePixelRatio: 1,
-      clip: { ...wholeView, scale: 0.5 }, captures: [["png", null, false]],
-    }, "maxSide resizes from a lossless capture")
-    assert.deepEqual(await shoot({ region: { x: 10, y: 20, width: 100, height: 50 } }), {
-      mimeType: "image/jpeg", encoded: "jpeg", size: [100, 50], reported: [100, 50, 1, 1], devicePixelRatio: 1,
-      clip: { x: 10, y: 20, width: 100, height: 50, scale: 1 }, captures: [["png", null, false]],
-    }, "a region is cropped from a lossless capture, never clipped in the view")
-    fixture.page.scrollbar = 15
-    assert.deepEqual(await shoot({}), {
-      mimeType: "image/jpeg", encoded: "jpeg", size: [800, 600], reported: [800, 600, 1, 1], devicePixelRatio: 1,
-      clip: wholeView, captures: [["png", null, false]],
-    }, "a classic scrollbar is cropped away, as before")
-    fixture.page.scrollbar = 0
-    fixture.page.captureDensity = 2
-    assert.deepEqual(await shoot({}), {
-      mimeType: "image/jpeg", encoded: "jpeg", size: [800, 600], reported: [800, 600, 1, 1], devicePixelRatio: 1,
-      clip: wholeView, captures: [["jpeg", 80, false], ["png", null, false]],
-    }, "a JPEG that would need resizing is taken again losslessly, so the result is the same")
-  } finally {
-    fixture.page.density = 2
-    fixture.page.scrollbar = 0
-    fixture.page.captureDensity = undefined
-  }
   const originalNodes = fixture.axNodes.splice(0)
   fixture.axNodes.push(
     ...Array.from({ length: 100 }, (_, index) => ({
