@@ -131,12 +131,18 @@ export interface ProseCase {
   refusedIn?: string
 }
 
+/** The guard's decision, and the message whose turn it was made in. */
+export interface ProseDecision {
+  verdict: GuardVerdict
+  turn?: string
+}
+
 /**
  * The guard's decision, and the turn it was made in (undefined outside a turn this host runs, which the tool's own gate
  * covers). A standing rule naming the change clears it; so does a later turn the person began after a refusal. An
  * automation's own turn clears nothing. Otherwise a name stored prose says, which the person's own words don't, waits.
  */
-export function proseVerdict(change: GuardedChange, at: ProseCase): { verdict: GuardVerdict; turn?: string } {
+export function proseVerdict(change: GuardedChange, at: ProseCase): ProseDecision {
   const origin = turnOrigin(at.requests, at.active, at.automation)
   if (!origin) return { verdict: { ok: true } }
   const names = namesOf(change)
