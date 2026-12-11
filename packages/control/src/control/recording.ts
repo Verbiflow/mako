@@ -10,8 +10,9 @@ export const RecordingOptionsSchema = z.lazy(() => z
     cursor: z.boolean().default(true),
     /** Shows what the agent typed and the keys it pressed in a small hint at the bottom; secret fields are masked. */
     keys: z.boolean().default(true),
-    /** Eases the picture in toward each click and back out once clicks stop. Browser tabs only. */
-    zoom: z.boolean().default(false),
+    /** Eases the picture in toward each click, follows the pointer smoothly while clicks keep coming and eases back
+     * out once they stop, so a small control in a large page reads. Browser tabs only; `false` keeps the whole page. */
+    zoom: z.boolean().default(true),
     maxDurationMs: z.number().int().min(1000).max(600_000).default(120_000),
     maxSide: z.number().int().min(320).max(2560).default(1920),
     fps: z.number().int().min(1).max(60).optional(),

@@ -388,7 +388,7 @@ export function openControl(
           !agentsDisplay() || ("browser" in shown && shown.browser !== MACHINE_BROWSER_ID) ? undefined : helperCapture(videoHelper, { kind: "display" }),
       }),
     },
-  })
+  }, (pointer) => emit({ type: "control-pointer", pointer }))
   const elementPicks = new ElementPicks(browser, previews, onMac() ? "mac" : "other")
   // A task's computer use goes through the embedded driver where Mako runs one: a Mac's, a Windows desktop's or a
   // Linux desktop's.

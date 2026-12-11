@@ -38,10 +38,18 @@ export type BrowserStall = {
 const StallAnswerSchema = z.lazy(() => z.object({ restarted: z.boolean(), lastEventMsAgo: z.number().nullable(), tabExists: z.boolean().nullable() }))
 const STALL_DIAGNOSIS = "Mako.stallDiagnosis"
 
+/**
+ * Sees a mouse event before it is sent: `type` is the protocol's (`mouseMoved`, `mousePressed`, ...), `buttons` the
+ * buttons held. A promise holds the event until it settles.
+ */
+export type InputGate = (event: { x: number; y: number; type: string; buttons: number }) => Promise<void> | void
+
 /** Exactly one upstream connection. Requests are never retried or retargeted. */
 const mousePointSchema = z.lazy(() => z.object({
   x: z.number().finite(),
   y: z.number().finite(),
+  type: z.string().default(""),
+  buttons: z.number().default(0),
 }))
 
 export class BrowserConnection {
@@ -79,6 +87,18 @@ export class BrowserConnection {
     this.inputListeners.add(listener)
     return () => {
       this.inputListeners.delete(listener)
+    }
+  }
+  private readonly inputGates = new Map<string, InputGate>()
+  /**
+   * Has every mouse event for one page session pass `gate` first: what the live view uses to send the pointer ahead
+   * of the input and hold the input until the pointer gets there. One gate a session; a later one replaces it. The
+   * gate's wait never fails the input; a cancel during it leaves the input undispatched.
+   */
+  gateInput(sessionId: string, gate: InputGate): () => void {
+    this.inputGates.set(sessionId, gate)
+    return () => {
+      if (this.inputGates.get(sessionId) === gate) this.inputGates.delete(sessionId)
     }
   }
   private readonly socket: WebSocket
@@ -229,6 +249,26 @@ export class BrowserConnection {
   }
 
   send(
+    method: string,
+    params: JsonObject,
+    signal: AbortSignal,
+    sessionId?: string
+  ): Promise<JsonObject> {
+    const gate = method === "Input.dispatchMouseEvent" && sessionId !== undefined ? this.inputGates.get(sessionId) : undefined
+    const point = gate ? mousePointSchema.safeParse(params) : undefined
+    if (gate && point?.success) {
+      let wait: Promise<void> | void
+      try {
+        wait = gate(point.data)
+      } catch {
+        wait = undefined
+      }
+      if (wait) return wait.catch(() => {}).then(() => this.dispatch(method, params, signal, sessionId))
+    }
+    return this.dispatch(method, params, signal, sessionId)
+  }
+
+  private dispatch(
     method: string,
     params: JsonObject,
     signal: AbortSignal,
