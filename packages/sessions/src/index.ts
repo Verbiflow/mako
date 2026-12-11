@@ -48,6 +48,7 @@ export {
   type ProviderTurnCause,
   type SubagentOutcome,
 } from "./provider-turn.js"
+export { isInternalTag, onlyForTheAgent, startsInternal, withoutInternalEnvelopes } from "./internal-envelopes.js"
 export { isOpenCodeInstruction, openCodeNoticeLabel, openCodeNoticeTurn, openCodeRetried, openCodeTurnFailed, type OpenCodeNotice } from "./providers/opencode-notice.js"
 export { OPENCODE_PLAN_AGENT, openCodePlan } from "./providers/opencode-plan.js"
 export { OpenCodeEditInput, openCodeFailedExit, openCodeFileName, openCodeToolDetails } from "./providers/opencode-tools.js"
