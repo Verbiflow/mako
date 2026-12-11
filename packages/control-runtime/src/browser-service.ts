@@ -3135,6 +3135,10 @@ export class BrowserService {
    * answers when the page changes rather than at the next poll. The deadline holds on both sides: the page ends its
    * arm, and the session ends it too, since a hidden or paused tab's timers may fire late or never. A navigation that
    * replaces the document mid-arm is armed again in the new one.
+   *
+   * An arm whose budget reaches the deadline is the last: once it ends unmet, by the page's timer or the session's, the
+   * wait is over. Read off the clock instead, a timer that fired a few milliseconds early by `Date.now()` (Node's do
+   * when a busy loop's cached clock is stale) left a sliver of the deadline and armed the page again for it.
    */
   private async waitForDom(
     binding: Binding,
@@ -3147,6 +3151,7 @@ export class BrowserService {
       const remaining = deadline - Date.now()
       if (remaining <= 0) return false
       const budget = Math.min(remaining, DOM_WAIT_REARM_MS)
+      const last = budget === remaining
       const armed = Date.now()
       const lapse = new AbortController()
       const timer = setTimeout(() => lapse.abort(), Math.min(remaining, budget + DOM_WAIT_GRACE_MS))
@@ -3168,10 +3173,14 @@ export class BrowserService {
         // look again at the poll's pace rather than at once, so such a page can never spin the session.
         if (Date.now() - armed < budget / 2)
           await new Promise((resolve) => setTimeout(resolve, Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now()))))
+        else if (last) return false
       } catch (cause) {
         if (signal.aborted) throw cause
         // The page did not answer within its budget: arm again with a fresh check, or end at the deadline.
-        if (lapse.signal.aborted) continue
+        if (lapse.signal.aborted) {
+          if (last) return false
+          continue
+        }
         if (!(cause instanceof Error && CONTEXT_GONE.test(cause.message))) throw cause
         // The document went away under the arm; the new one may not have its context yet, so look again shortly.
         await new Promise((resolve) => setTimeout(resolve, Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now()))))

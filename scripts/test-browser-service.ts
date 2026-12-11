@@ -1601,6 +1601,22 @@ try {
   assert.equal(missed.satisfied, false)
   assert.ok(performance.now() - missStarted < 1000, "the session ends a held arm at the wait's deadline")
   assert.equal(arms() - armsBeforeMiss, 1, "a wait shorter than the re-arm interval arms the page once")
+  // On a busy loop Node's timers can fire a few milliseconds early by `Date.now()`, its cached clock being stale (a
+  // CI gate counted 2 arms here). Here `Date.now()` runs 3% slow through the wait, so the deadline's timer fires with
+  // about 9 ms still on that clock. The arm that reached the deadline is still the last one.
+  const realNow = Date.now
+  const slowFrom = realNow()
+  const armsBeforeEarly = arms()
+  Date.now = () => slowFrom + (realNow() - slowFrom) * 0.97
+  try {
+    const missedEarly = waitResult.parse(
+      await run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 300 })
+    )
+    assert.equal(missedEarly.satisfied, false)
+  } finally {
+    Date.now = realNow
+  }
+  assert.equal(arms() - armsBeforeEarly, 1, "a timer that fires early still leaves the deadline's arm the last")
   const armsBeforeReveal = arms()
   const revealed = run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 5000 })
   for (const deadline = performance.now() + 2000; arms() === armsBeforeReveal;) {

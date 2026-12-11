@@ -7,6 +7,11 @@ import { setTimeout as delay } from "node:timers/promises"
 import { BrowserVideo, type BrowserVideoViewer } from "@mako/control-runtime/browser"
 import { VideoHelper, helperCapture, helperWindowSource, linuxDesktop, portalMonitor } from "@mako/control-runtime/desktop"
 import { decodeControlVideo, type ControlVideoPacket } from "@mako/control-runtime/contracts"
+import { writeFile } from "node:fs/promises"
+import { pathToFileURL } from "node:url"
+import { againBody, composedPictureBody, helperComposition, helperDraws, releaseBody, spriteBody } from "../packages/control-runtime/src/video-helper-composite.js"
+import { HelperSprites } from "../packages/control-runtime/src/recording-encoder-process.js"
+import { RECORDING_BACKGROUND, RecordingRenderer } from "../packages/control-runtime/src/recording-render.js"
 
 /**
  * The video helper's Node side (`video-helper.ts`) against a fake that speaks its protocol (the real helpers have
@@ -29,6 +34,11 @@ interface Logged {
   format?: number
   sequence?: number
   capturedAt?: number
+  id?: number
+  ground?: number[]
+  canvas?: number[]
+  sprites?: number[][]
+  jpeg?: number
 }
 /**
  * The lines the fake has finished writing. `appendFileSync` makes the file and then writes to it, so a read between the
@@ -66,6 +76,87 @@ assert.deepEqual(read().slice(1), [
 frames.close()
 await delay(200)
 assert.equal(ended, undefined, "closing isn't an ending")
+
+// What a helper composes is asked of it, never assumed: one too old to know `features` composes nothing, and one that
+// names another version of the composed picture is sent finished pictures too.
+const said = async (name: string, features: string | undefined) => {
+  const path = join(root, `${name}.mjs`)
+  await writeFile(path, `${features === undefined ? "delete process.env.FAKE_VIDEO_FEATURES" : `process.env.FAKE_VIDEO_FEATURES = ${JSON.stringify(features)}`}\nawait import(${JSON.stringify(pathToFileURL(fake).href)})\n`)
+  return path
+}
+assert.equal(await helperComposition(await said("old", undefined)), undefined, "a helper without `features` composes nothing")
+assert.equal(await helperComposition(await said("other", "{\"composite\":2}")), undefined, "nor one of another version")
+assert.equal(await helperComposition(await said("broken", "not json")), undefined, "nor one whose answer can't be read")
+const composing = await said("composing", "{\"composite\":1}")
+assert.deepEqual(await helperComposition(composing), { reduce: false }, "one that doesn't say `reduce` composes pictures at their size or larger")
+assert.deepEqual(await helperComposition(await said("reducing", "{\"composite\":1,\"reduce\":1}")), { reduce: true })
+
+// Which pictures a composing helper is given: JPEGs kept at their size or enlarged (zoom) everywhere, reduced ones only
+// where it reduces exactly, and never a PNG or a JPEG sharp would shrink on load (by three or more).
+{
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0])
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+  const video = { width: 1280, height: 800 }
+  for (const reduce of [false, true]) {
+    assert.equal(helperDraws({ reduce }, jpeg, video, video), true, "1:1")
+    assert.equal(helperDraws({ reduce }, jpeg, video, { width: 1920, height: 1200 }), true, "enlarged, as zoom draws it")
+    assert.equal(helperDraws({ reduce }, jpeg, { width: 1920, height: 1200 }, video), reduce, "reduced")
+    assert.equal(helperDraws({ reduce }, jpeg, { width: 3840, height: 2400 }, video), false, "shrunk on load")
+    assert.equal(helperDraws({ reduce }, png, video, video), false, "not a JPEG")
+  }
+}
+
+// Composed pictures: each sprite goes once, before the first picture that names it, and is named by id after; the
+// sprites come in drawing order (the ripple under the pointer); past the budget the least recently drawn are released,
+// never one the picture being sent needs.
+{
+  const start = read().length
+  const helper = new VideoHelper(composing, { kind: "frames" }, { fps: 60 }, { unit: () => {}, ended: () => {} })
+  const renderer = new RecordingRenderer()
+  const sprites = new HelperSprites(60_000)
+  const rest = { opacity: 1, blur: 0, scale: 1, lean: 0, stretch: 1, travel: 0, driftX: 0, driftY: 0 }
+  const frame = { width: 640, height: 360 }
+  const press = { at: 0, x: 200, y: 100, pressed: true }
+  const timeline = [
+    { at: 0, overlay: { pose: { ...rest, x: 200, y: 100 } } },
+    { at: 40, overlay: { pose: { ...rest, x: 200, y: 100 }, press } },
+    { at: 45, overlay: { pose: { ...rest, x: 200, y: 100 }, press } },
+    { at: 600, overlay: { pose: { ...rest, x: 200, y: 100 }, caption: "Atlas" } },
+    { at: 640, overlay: { pose: { ...rest, x: 220, y: 120, lean: 12, stretch: 1.1, travel: 30 }, zoom: { scale: 1.4, x: 220, y: 120 } } },
+  ]
+  const sent: { canvas: number[]; sprites: number[][] }[] = []
+  for (const [index, { at, overlay }] of timeline.entries()) {
+    const layout = await renderer.layout(frame, at, overlay, 640, 360)
+    const ids = sprites.place(layout, (id, sprite) => helper.instruct("S", spriteBody(id, sprite.width, sprite.height, Buffer.alloc(sprite.width * sprite.height * 4))), (id) => helper.instruct("X", releaseBody(id)))
+    sent.push({ canvas: [layout.canvas.width, layout.canvas.height, layout.canvas.left, layout.canvas.top], sprites: ids.map((item) => [item.id, item.left, item.top]) })
+    await new Promise<void>((resolve, reject) =>
+      helper.send(composedPictureBody(index + 1, at, { width: 640, height: 360, background: RECORDING_BACKGROUND, canvas: layout.canvas, sprites: ids, jpeg: index ? undefined : Buffer.from([0xff, 0xd8, 0xff, 0xd9]) }), (error) => (error ? reject(error) : resolve())))
+  }
+  await new Promise<void>((resolve, reject) => helper.send(againBody(9, 700), (error) => (error ? reject(error) : resolve())))
+  await until(() => read().filter((entry, index) => index >= start && entry.type === "F").length === timeline.length + 1, "every composed picture")
+  const log = read().slice(start).filter((entry) => !entry.args)
+  // Each id is sent once, before any picture names it.
+  const given = new Set<number>()
+  for (const entry of log) {
+    if (entry.type === "S") {
+      assert.ok(!given.has(entry.id!), `sprite ${entry.id} is sent once`)
+      given.add(entry.id!)
+    }
+    if (entry.type === "X") given.delete(entry.id!)
+    for (const [id] of entry.sprites ?? []) assert.ok(given.has(id!), `sprite ${id} was given before a picture named it`)
+  }
+  const pictures = log.filter((entry) => entry.type === "F")
+  assert.deepEqual(pictures.map((entry) => entry.format), [3, 3, 3, 3, 3, 4])
+  assert.deepEqual(pictures.slice(0, -1).map((entry) => ({ canvas: entry.canvas, sprites: entry.sprites })), sent)
+  assert.deepEqual(pictures.map((entry) => entry.jpeg), [4, 0, 0, 0, 0, undefined], "the page picture goes once; later pictures draw it again")
+  assert.deepEqual(pictures[0]!.ground, [0x17, 0x16, 0x14])
+  assert.equal(pictures[1]!.sprites!.length, 2, "a click draws its ripple and the pointer")
+  assert.deepEqual(pictures[1]!.sprites![1], pictures[0]!.sprites![0], "the pointer over its ripple, the same sprite at the same place")
+  assert.deepEqual(pictures[2]!.sprites!.map(([id]) => id), pictures[1]!.sprites!.map(([id]) => id), "a later ripple phase in the same sixteenth reuses its sprite")
+  assert.ok(log.some((entry) => entry.type === "X"), "past its budget the helper is told to let old sprites go")
+  assert.deepEqual(pictures[4]!.canvas!.slice(0, 2), [896, 504], "a zoom draws the page into a larger canvas")
+  helper.close()
+}
 
 // A capture: open at its first unit, a key frame when asked, the box on resize; a helper that can't capture refuses.
 const packets: ControlVideoPacket[] = []
@@ -126,4 +217,4 @@ if (process.platform === "linux") {
 const sway = session({ WAYLAND_DISPLAY: "wayland-1", SWAYSOCK: "/run/sway.sock" })!
 assert.deepEqual(portalMonitor(sway, { XDG_STATE_HOME: "/state" }), { kind: "portal", types: "monitor", restore: join("/state", "mako", "portal-monitor.token"), still: true })
 await rm(root, { recursive: true, force: true })
-console.log("Video helper protocol: arguments, framed pictures and commands, units back, opening on the first unit, key asks, the helper's own reason for ending, portal arguments and the Linux desktop's capture route passed")
+console.log("Video helper protocol: arguments, framed pictures and commands, units back, opening on the first unit, key asks, the helper's own reason for ending, portal arguments, the Linux desktop's capture route, and composed recording pictures negotiated with their sprites sent once passed")

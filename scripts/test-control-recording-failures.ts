@@ -268,13 +268,19 @@ exec ${quote(helper)} "$@"
     await delay(1500)
     pausedPid = Number(await readFile(pidFile, "utf8"))
     process.kill(pausedPid, "SIGSTOP")
+    const stoppedAt = performance.now()
     for (let i = 0; i < 30; i++) {
       await delay(18)
       await backlog.frame(dense, 640, 480)
     }
     assert.equal(backlog.receipt().status, "recording",
       "Exact repeated pixels share queued storage without dropping source observations")
-    for (let i = 0; i < 90 && backlog.receipt().status === "recording"; i++) {
+    // The helper stays stopped a set time past the two seconds of capture a recording retains, with changing pictures
+    // coming all along. On resume the oldest retained slot is (BACKLOG_STALL_MS - 2000) / 16.7 slots past where encoding
+    // stopped, about 96, and those are the skipped slots this checks for more than 60 of. A set number of pictures
+    // instead made the stall as long as they took to hand over, and on a fast runner that fell short of 60.
+    const BACKLOG_STALL_MS = 3600
+    for (let i = 0; performance.now() - stoppedAt < BACKLOG_STALL_MS && backlog.receipt().status === "recording"; i++) {
       await delay(18)
       await backlog.frame(i % 2 ? dense : different, 640, 480)
     }
@@ -349,10 +355,13 @@ exec ${quote(helper)} "$@"
     throttling = true
     throttled = (async () => {
       while (throttling) {
-        // Stopped 120 ms of every 125: the video helper encodes a 640×480 picture in a few milliseconds, so less
-        // pressure than this never fills the retained history this checks.
+        // Stopped 120 ms of every 125 on Linux, 240 of 245 on a Mac: the video helper encodes a 640×480 picture in a
+        // few milliseconds, so less pressure than this never fills the retained history this checks. A Mac helper,
+        // which composes from the JPEG and draws on three queues, reached 1.78 s of the 1.9 s lag this needs at 120 of
+        // 125 in 2 runs of 3. On Linux a 245 ms cycle is itself half the freeze limit below: two cycles between
+        // encoded pictures reach it, and either helper, composing or not, then failed one run in three.
         process.kill(encoderPid, "SIGSTOP")
-        await delay(120)
+        await delay(process.platform === "darwin" ? 240 : 120)
         process.kill(encoderPid, "SIGCONT")
         await delay(5)
       }

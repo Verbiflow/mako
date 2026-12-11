@@ -439,6 +439,18 @@ same daemon protocol, and the check refuses exactly that. A limit kept in a refi
 the hash sees (`boundedText`). `npx tsx scripts/protocol-fingerprint-history.ts <range>` runs the check over history:
 over the 300 commits before it landed it would have stopped 16 changes, 10 of them in the last 100.
 
+The video helper's stdin commands (`mako-video`, `native/video-composite/composite.h`) aren't one of the five. A
+helper ships inside the same build as the host that drives it (the Mac app's `Contents/MacOS`, the Linux image), but
+a host can still meet a helper from another build (`MAKO_VIDEO_HELPER`, a helper on PATH), so a command a helper may
+not know is negotiated, never assumed: the host asks `mako-video features` as each recording starts and sends composed
+recording pictures (`'S'`, `'X'`, `'F'` formats 3 and 4) only to a helper that answers `"composite"` at the host's
+`RECORDING_COMPOSITE_VERSION`. Any other helper, an older one that prints its usage, or one whose answer can't be read
+gets rendered pictures as before (`scripts/test-video-helper-protocol.ts`, `scripts/test-recording-composite.ts`). A
+change to a composed picture's layout raises both versions, `RECORDING_COMPOSITE_VERSION` in `video-helper-composite.ts` and
+`MV_COMPOSITE_VERSION` in `composite.h`. `"reduce"` (the helper resizes smaller exactly as sharp does) is a capability
+beside the version, not a change to the picture: a helper that doesn't say it gets only pictures kept at their size or
+enlarged, so adding it raised neither version.
+
 The public API's v1 promises the names in `packages/protocol/stable-public-api.json`: its calls, the fields of what
 it takes and answers, its events and their fields, and its words (scopes, statuses, webhooks, problem codes). A name
 v1 promised stays; a new one ships as `experimental_<name>` (a field, an event type or a word) until
