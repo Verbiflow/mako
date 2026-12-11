@@ -11,7 +11,7 @@ import type { LiveRequest, LiveSnapshot } from "@mako/host/contracts/live-conver
 import { LiveJournal, storedFirstRequest } from "@mako/host/conversations/live-journal"
 import { ThreadStore, TITLE_LEASE_MS } from "@mako/host/threads/store"
 import {
-  firstExchange, generatedTitle, promptCut, repeatsTitle, sameTitle, standInTitle, ThreadTitler, TITLE_ANSWER_CHARS, TITLE_INSTRUCTIONS, TITLE_MAX_CHARS, TITLE_PROMPT_CHARS, titlePrompt,
+  firstExchange, generatedTitle, promptCut, sameTitle, standInTitle, ThreadTitler, TITLE_ANSWER_CHARS, TITLE_INSTRUCTIONS, TITLE_MAX_CHARS, TITLE_PROMPT_CHARS, titlePrompt,
   type ThreadTitlerOptions, type TitledConversation, type TitleModel,
 } from "@mako/host/threads/thread-titler"
 
@@ -388,12 +388,6 @@ try {
     const picked = `[Conversation 1: ${SOURCE}]\n\nCan we pick this back up and finish the README screenshots?`
     assert.equal(sameTitle(" renderer  Port review", SOURCE), true, "the same words, whatever their case or spacing")
     assert.equal(sameTitle("", ""), false, "no title repeats nothing")
-    assert.equal(repeatsTitle(`${SOURCE} (fork #1)`, SOURCE), true, "a harness's fork number after the name only repeats it")
-    assert.equal(repeatsTitle(`${SOURCE} (copy)`, SOURCE), true)
-    assert.equal(repeatsTitle(SOURCE, SOURCE), true)
-    assert.equal(repeatsTitle("Renderer port review notes (fork #1)", SOURCE), false, "other words are a name of its own")
-    assert.equal(repeatsTitle("(fork #1)", SOURCE), false)
-    assert.equal(repeatsTitle(`${SOURCE} (fork #1)`, undefined), false, "a Thread that came from none repeats nothing")
     assert.equal(standInTitle(picked), "Can we pick this back up and finish the README sc…", "the person's own words, without the conversation it pointed at, cut to fit")
     assert.equal(standInTitle(`[Conversation 1: ${SOURCE}]`), undefined, "nothing of its own is no title")
     assert.equal(standInTitle("Fix the retry"), "Fix the retry")
@@ -422,12 +416,6 @@ try {
     sources.set(named.thread, SOURCE)
     await off.titler.look(named.conversation)
     assert.deepEqual(off.store.titleEntry(named.thread), { thread: named.thread, title: null }, "its own title is its row's name")
-    // A fork its harness numbered after the name it came from takes its own first words, as the duplicate does.
-    off.state.native = `${SOURCE} (fork #1)`
-    const numbered = off.thread({ prompt: picked })
-    sources.set(numbered.thread, SOURCE)
-    await off.titler.look(numbered.conversation)
-    assert.equal(off.store.titleEntry(numbered.thread)?.title, "Can we pick this back up and finish the README sc…", "\"(fork #1)\" says only where it came from, which its crumb says")
     // One the person renamed is theirs.
     off.state.native = SOURCE
     const renamed = off.thread({ prompt: picked })

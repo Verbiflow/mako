@@ -142,18 +142,6 @@ export function sameTitle(left: string | undefined, right: string | undefined): 
 }
 
 /**
- * Whether `title` only repeats `source`: the same words, or them with a note in brackets after, as a harness numbers a
- * fork or a copy of a session it named (`Renderer port review (fork #1)`). The Thread's crumb says where it came
- * from; a title that only says so names nothing of its own.
- */
-export function repeatsTitle(title: string | undefined, source: string | undefined): boolean {
-  if (sameTitle(title, source)) return true
-  const trimmed = (title ?? "").trim()
-  const open = trimmed.lastIndexOf("(")
-  return trimmed.endsWith(")") && open > 0 && sameTitle(trimmed.slice(0, open), source)
-}
-
-/**
  * A title from the person's own first message, for a Thread whose name only repeated the one it came from while no
  * model names Threads: the message without what Mako put around it or the conversations it pointed at (`[Conversation
  * 1: …]`) or the tags it carried (any angle bracket left over too: a title is never markup), its first line with words,
@@ -285,7 +273,7 @@ export class ThreadTitler {
     // every fork the person ever made.
     for (const { thread, conversation } of threads) {
       if (this.options.store.thread(thread)?.title !== undefined) continue
-      if (!repeatsTitle(this.options.nativeTitle?.(conversation), this.options.sourceTitle?.(thread))) continue
+      if (!sameTitle(this.options.nativeTitle?.(conversation), this.options.sourceTitle?.(thread))) continue
       last = this.queued(conversation, () => {
         if (this.options.held(conversation)) return this.name(conversation)
         // Its journal is read once: what a message sent since would change, the Thread's own state says.
@@ -309,8 +297,8 @@ export class ThreadTitler {
     // repeats the name of the Thread this one came from: a fork carries its source's title, and a harness asked to
     // pick up an earlier conversation names the new one after it.
     const titles = [this.options.nativeTitle?.(conversationId), conversation.session.title].filter((title): title is string => Boolean(title?.trim()))
-    const repeats = titles.some((title) => repeatsTitle(title, source))
-    if (titles.some((title) => !promptCut(title, exchange.said) && !repeatsTitle(title, source))) return undefined
+    const repeats = titles.some((title) => sameTitle(title, source))
+    if (titles.some((title) => !promptCut(title, exchange.said) && !sameTitle(title, source))) return undefined
     return { thread, exchange, cwd: conversation.session.cwd, source, repeats }
   }
 
@@ -320,7 +308,7 @@ export class ThreadTitler {
    */
   private stored(conversationId: string, first: StoredFirst | undefined): Wanted | undefined {
     const open = this.open(conversationId)
-    if (!open?.source || !repeatsTitle(this.options.nativeTitle?.(conversationId), open.source)) return undefined
+    if (!open?.source || !sameTitle(this.options.nativeTitle?.(conversationId), open.source)) return undefined
     if (!first || !["completed", "failed", "interrupted"].includes(first.request.status)) return undefined
     const { request } = first
     const prompt = (userTextFrom(request.displayText ?? request.text) ?? "").trim()
@@ -382,7 +370,7 @@ export class ThreadTitler {
       outcome = "completed"
       const answered = generatedTitle(reply)
       // A model that named it after where it came from named nothing new.
-      const title = answered && !repeatsTitle(answered, wanted.source) ? answered : undefined
+      const title = answered && !sameTitle(answered, wanted.source) ? answered : undefined
       written = title ? store.writeGeneratedTitle({ ...claim, title }) : undefined
       if (!title) hostWarn("thread-titles", "the model's reply was not a title; the row keeps its name", { thread: wanted.thread, model: model.id, characters: reply.length })
     } catch (error) {
@@ -413,7 +401,7 @@ export class ThreadTitler {
 
   private standInWith(wanted: Pick<Wanted, "exchange" | "source">, claim: { thread: ThreadId; holder: string }): ThreadTitleEntry | undefined {
     const title = standInTitle(wanted.exchange.prompt)
-    return title && !repeatsTitle(title, wanted.source) ? this.options.store.writeGeneratedTitle({ ...claim, title }) : undefined
+    return title && !sameTitle(title, wanted.source) ? this.options.store.writeGeneratedTitle({ ...claim, title }) : undefined
   }
 }
 
