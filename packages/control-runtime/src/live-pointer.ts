@@ -20,16 +20,22 @@ const STILL_PX = 2
 /**
  * The live view's pointer for one page: an input gate (`BrowserConnection.gateInput`) that tells the viewer where the
  * pointer goes before the input does, then holds the input until it gets there. A drag's steps, a press and a release
- * go through at once. Events keep their order: each one waits at least until the one before it was let through.
+ * go through at once. Events keep their order: they wait in one queue, and each is let through only after the one before
+ * it. Separate timers would not keep that order: a press right behind a move shares its time of arrival, and if the
+ * clock ticks between the two calls the press's timer is a millisecond shorter and fires first, so the page would see
+ * a press before the move it follows.
  */
 export class LivePointer {
   private last: { x: number; y: number } | undefined
   /** When the last event the gate saw is let through. */
   private freeAt = 0
+  /** The last held event's release, while one is held: every later event is let through after it. */
+  private held: Promise<void> | undefined
   constructor(
     private readonly view: () => { width: number; height: number } | undefined,
     private readonly emit: (sample: LivePointerSample) => void,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   ) {}
 
   /** The pointer is at `point` from `at` on: a drag the driver performs itself ends there. */
@@ -38,7 +44,10 @@ export class LivePointer {
     this.freeAt = Math.max(this.freeAt, at)
   }
 
-  /** Nobody waited for the moves so far, so the next one needn't queue behind them. */
+  /**
+   * Nobody waited for the moves so far, so the next one needn't wait for their glide. An event still held stays ahead
+   * of it in the queue.
+   */
   release() {
     this.freeAt = 0
   }
@@ -56,7 +65,17 @@ export class LivePointer {
     this.freeAt = at
     this.last = { x: event.x, y: event.y }
     this.emit({ at, x: event.x, y: event.y, pressed, glideMs: glide, width: view.width, height: view.height })
-    const wait = at - now
-    if (wait > 0) return new Promise((resolve) => setTimeout(resolve, wait))
+    const before = this.held
+    if (at <= now && !before) return
+    // Its own wait starts once the event ahead of it is let through, and counts down to its time of arrival from then.
+    const letThrough = (before ?? Promise.resolve()).then(() => {
+      const left = at - this.now()
+      return left > 0 ? this.sleep(left) : undefined
+    })
+    this.held = letThrough
+    void letThrough.then(() => {
+      if (this.held === letThrough) this.held = undefined
+    })
+    return letThrough
   }
 }
