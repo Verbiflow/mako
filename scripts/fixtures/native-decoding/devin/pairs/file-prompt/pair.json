@@ -1,13 +1,13 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.16"
+    "version": "3000.16.16"
   },
   "about": "What do the attached files say? Don't run commands. A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#whispering-shape",
+      "path": ".local/share/devin/cli/sessions.db#wealthy-ping",
       "known": [
         {
           "side": "-",
@@ -23,7 +23,7 @@
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/b69df5cb-8d47-47e3-acc9-0e3975651647.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/76e4f5e4-39df-4838-ac8c-d7d66f5fb6ee.db",
       "known": []
     }
   ],

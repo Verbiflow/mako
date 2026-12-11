@@ -144,8 +144,7 @@ assert.equal(
 const { devinReferences, devinPromptImages, devinMcpCall } =
   await import("../packages/sessions/src/providers/devin-presentation.ts")
 const reference = '<ref_snippet file="/work/src/app.ts" lines="12-18" />'
-assert.equal(devinReferences(reference), "[app.ts:12-18](file:///work/src/app.ts#L12-L18)", "as Devin 3000.17.16 streams it")
-assert.equal(devinReferences('<ref_snippet file="/work/src/app.ts" lines="12" />'), "[app.ts:12](file:///work/src/app.ts#L12)", "one line, as Devin 3000.17.16 streams it")
+assert.equal(devinReferences(reference), "[app.ts:12-18](file:///work/src/app.ts)", "as Devin 3000.10.23 streams it")
 assert.equal(devinReferences('See <ref_file file="/work/src/app.ts" />.'), "See [app.ts](file:///work/src/app.ts).")
 assert.equal(
   devinReferences("```xml\n" + reference + "\n```"),

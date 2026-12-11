@@ -1,13 +1,13 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.16"
+    "version": "3000.16.16"
   },
   "about": "Say hello. The model fails with a server error, the harness retries once and the turn fails.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#flash-trawler",
+      "path": ".local/share/devin/cli/sessions.db#medieval-macadamia",
       "known": [
         {
           "side": "-",
@@ -23,7 +23,7 @@
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/9c57f39b-c170-4847-b4fc-934d3c947f8b.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/37305cca-10d2-4991-b602-f86719380ab1.db",
       "known": [
         {
           "side": "-",

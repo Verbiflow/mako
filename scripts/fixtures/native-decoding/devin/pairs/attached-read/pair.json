@@ -1,13 +1,13 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.16"
+    "version": "3000.16.16"
   },
   "about": "Read the attached file with your file read tool, then say what it asks for. Don't run commands. A prompt that carries a text file, which the model reads with its own read tool from where Mako staged it, outside the project.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#nervous-sandal",
+      "path": ".local/share/devin/cli/sessions.db#zealous-ticket",
       "known": [
         {
           "side": "-",
@@ -23,7 +23,7 @@
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/916a235a-9d8a-4deb-9692-ff0d8ab19833.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/dcc2273e-0f5a-4697-a156-48d0c6c6b0f4.db",
       "known": [
         {
           "side": "-",

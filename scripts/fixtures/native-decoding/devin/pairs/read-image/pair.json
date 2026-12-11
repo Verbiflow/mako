@@ -1,13 +1,13 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.16"
+    "version": "3000.16.16"
   },
   "about": "Open swatch.png with your file read tool and tell me its colour. Don't run commands. A file read whose result is an image, then the answer.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#puzzle-clutch",
+      "path": ".local/share/devin/cli/sessions.db#earthy-morocco",
       "known": [
         {
           "side": "-",
@@ -23,7 +23,7 @@
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/4d61a8dc-84ef-4eb4-92e9-088453eb50f3.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/7c0c8a9d-f27b-4e35-ab93-dcf2e715115d.db",
       "known": [
         {
           "side": "-",

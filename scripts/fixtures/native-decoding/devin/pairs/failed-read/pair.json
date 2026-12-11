@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.16"
+    "version": "3000.16.16"
   },
   "about": "Read missing.md and tell me what it says. Don't look for it anywhere else. A read of a file that does not exist fails, and the answer says so.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#round-butternut",
+      "path": ".local/share/devin/cli/sessions.db#deserted-elderberry",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/fbd28a5c-f910-430f-a42e-d5029ccade1d.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/079e1442-ec84-4798-845a-9c605e0434df.db",
       "known": []
     }
   ],

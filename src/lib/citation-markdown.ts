@@ -94,7 +94,7 @@ export function remarkFileCitations() {
       parent.children.splice(index, 1, {type: "link", url: fileTargetHref(bare), data: {hProperties: {dataBareFile: true}}, children: [node]})
       return index + 1
     })
-    // Devin before 3000.17.16 renders `<ref_snippet>` as `[notes.md:2-4](file:///…/notes.md)`, its lines only in the label.
+    // Devin 3000.10.23 renders `<ref_snippet>` as `[notes.md:2-4](file:///…/notes.md)`, its lines only in the label.
     visit(tree, "link", (node) => {
       const label = node.children.length === 1 && node.children[0]?.type === "text" ? node.children[0].value : undefined
       const lines = label === undefined ? null : /^(.+):(\d+)(?:-(\d+))?$/.exec(label)
