@@ -2,6 +2,7 @@ import { NativeControlPreview } from "./native-control-preview"
 import { ControlPreviewImage } from "./control-preview-image"
 import { RemoteControlPreview } from "./remote-control-preview"
 import { DeskControlPreview } from "./desk-control-preview"
+import { ControlPreviewPointer } from "./control-preview-pointer"
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type RefObject } from "react"
 import { Maximize2Icon, Minimize2Icon, MonitorIcon, SquareIcon, XIcon } from "lucide-react"
 import {
@@ -343,8 +344,9 @@ function PreviewCard({
             />
           )
         )}
-        {/* live pointer overlay mounts here: a last child of this box, which is exactly the displayed picture
-            (every child is laid over the whole box), so a point in the picture's own pixels maps by this box's size. */}
+        {/* The agent's pointer, for every kind (a tab's from its input, an app window's from the driver's clicks): a last
+            child of this box, which is exactly the displayed picture, so it lands on the pixels it names. */}
+        {activity ? <ControlPreviewPointer id={id} live={!paused} /> : null}
       </div>
       {zoomed ? null : (
         <button

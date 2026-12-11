@@ -261,7 +261,8 @@ background with a private DevTools port and registers it as browser
 computer program, so keyboard, pointer and DOM reads that never touch
 focus reach the one kind of window the pid keyboard cannot.
 
-Recordings draw their own pointer, click ripples and key hints, and cut dead time:
+Recordings draw their own pointer, click ripples and key hints, and cut dead time; the live view of a watched tab
+draws the same pointer with the same motion, and input waits for it to arrive while someone watches:
 [how a recording looks](local-control-recording-look.md) gives the motion, the rules and why.
 
 The driver's agent cursor is quieted per session. It glides an overlay
@@ -522,9 +523,9 @@ in the transcript's top-right corner (`ControlPreviewOverlay`, the `transcript.o
   in place by FLIP from where it is drawn, so a second press mid-way turns it around (`--duration-panel` and
   `--duration-panel-out`); the scrim is a transition for the same reason. Esc and a press on the scrim shrink it.
   Under reduced motion nothing moves.
-- **What draws over the picture.** Anything that marks a point in the picture (the agent's pointer) mounts as the last
-  child of the media box, where the component marks the place: every child of that box is laid over the whole box, so
-  a point in the picture's pixels maps by the box's size.
+- **What draws over the picture.** The agent's pointer (`ControlPreviewPointer`) is the last child of the media box,
+  `div[data-control-preview-media]`: every child of that box is laid over the whole box, so a point in the picture's
+  pixels maps by the box's size, and it rides the enlarge and shrink with the picture.
 
 `src/dev/control-preview-check.tsx` (served as `scripts/control-preview-browser.html` by `npm run dev:fixtures`, and
 run in Electron by `scripts/test-control-preview-e2e.mjs`) holds its behaviour; `scripts/control-preview-gallery.html`
