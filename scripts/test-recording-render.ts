@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import sharp from "sharp"
-import { RecordingRenderer, type RecordingOverlay } from "../packages/control-runtime/src/recording-render.js"
+import { RecordingRenderer } from "../packages/control-runtime/src/recording-render.js"
 
 const renderer = new RecordingRenderer()
 
 // Compare clipped artwork with an independently cropped interior rendering.
-// This catches stride/edge errors in the raw sprite path without freezing codec
+// This catches stride/edge errors in the raw cursor path without freezing codec
 // or SVG rasterizer hashes across operating systems.
 for (const transparent of [false, true]) {
   const source = await sharp({
@@ -19,8 +19,17 @@ for (const transparent of [false, true]) {
     .png()
     .toBuffer()
   const point = { at: 0, x: 64, y: 64, pressed: true }
-  for (const at of [100, 300]) {
-    const full = await renderer.render(source, { width: 128, height: 128 }, at, { pointer: point, press: point }, 128, 128, transparent ? "transparent" : "rgba")
+  for (const at of [100, 500]) {
+    const full = await renderer.render(
+      source,
+      { width: 128, height: 128 },
+      at,
+      point,
+      point,
+      128,
+      128,
+      transparent ? "transparent" : "rgba"
+    )
     for (const [x, y] of [
       [0, 0],
       [1, 1],
@@ -30,27 +39,54 @@ for (const transparent of [false, true]) {
       [16, 16],
     ]) {
       const cursor = { ...point, x, y }
-      const edge = await renderer.render(source, { width: 32, height: 32 }, at, { pointer: cursor, press: cursor }, 32, 32, transparent ? "transparent" : "rgba")
-      const expected = await sharp(full, { raw: { width: 128, height: 128, channels: 4 } })
+      const edge = await renderer.render(
+        source,
+        { width: 32, height: 32 },
+        at,
+        cursor,
+        cursor,
+        32,
+        32,
+        transparent ? "transparent" : "rgba"
+      )
+      const expected = await sharp(full, {
+        raw: { width: 128, height: 128, channels: 4 },
+      })
         .extract({ left: 64 - x, top: 64 - y, width: 32, height: 32 })
         .raw()
         .toBuffer()
-      // The pointer's size follows the picture, so a 32px picture draws the same artwork as a 128px one only where
-      // both are at their smallest size.
-      assert.equal(edge.length, expected.length)
-      assert.deepEqual(edge, expected, JSON.stringify({ transparent, at, x, y }))
+      assert.deepEqual(
+        edge,
+        expected,
+        JSON.stringify({ transparent, at, x, y })
+      )
     }
   }
 }
-console.log("Recording pointer and ripple clipping and transparent native overlays pass")
+console.log(
+  "Recording cursor/ring clipping and transparent native overlays pass"
+)
 
-// The opaque fast path composes only each overlay group's rectangle. Compare it with libvips composing the whole
-// picture: byte for byte for the pointer and its ripple, within one level where the key hint is a second pass.
-const width = 320,
-  height = 180
-const pixels = Buffer.alloc(width * height * 3)
-for (let index = 0; index < pixels.length; index++) pixels[index] = (index * 31 + Math.floor(index / 97)) % 256
-const image = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer()
+// Independent full-frame libvips oracle for the opaque browser fast path.
+// Include nonuniform colors, overlapping press/cursor alpha and clipped edges;
+// checking only two optimized renders could conceal the same error in both.
+const browserWidth = 320,
+  browserHeight = 180
+const browserPixels = Buffer.alloc(browserWidth * browserHeight * 3)
+for (let index = 0; index < browserPixels.length; index++)
+  browserPixels[index] = (index * 31 + Math.floor(index / 97)) % 256
+const browserImage = await sharp(browserPixels, {
+  raw: { width: browserWidth, height: browserHeight, channels: 3 },
+})
+  .png()
+  .toBuffer()
+const artwork = [
+  '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="32"><circle cx="8" cy="8" r="6" fill="none" stroke="#efaa59" stroke-width="2"/></svg>',
+  '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="32" viewBox="0 0 28 32"><path d="M5 4v21l6-6 4 9 4-2-4-9h8L5 4Z" fill="#302c27" stroke="#fffaf3" stroke-width="1.7" stroke-linejoin="round"/></svg>',
+]
+const artworkPixels = await Promise.all(
+  artwork.map((svg) => sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer())
+)
 for (const [x, y] of [
   [0, 0],
   [160, 90],
@@ -58,56 +94,64 @@ for (const [x, y] of [
   [5, 4],
   [297, 150],
 ]) {
-  for (const at of [40, 300, 900]) {
+  for (const at of [100, 500]) {
     const point = { at: 0, x, y, pressed: true }
-    for (const overlay of [
-      { pointer: point, press: point },
-      { pointer: point, press: point, opacity: 0.5 },
-      { pointer: point, press: point, caption: "Atlas ⏎" },
-    ] satisfies RecordingOverlay[]) {
-      const full = await renderer.render(image, { width, height }, at, overlay, width, height)
-      const expected = await sharp(full, { raw: { width, height, channels: 4 } }).removeAlpha().raw().toBuffer()
-      const rgb = await renderer.render(image, { width, height }, at, overlay, width, height, "rgb")
-      assert.equal(rgb.length, expected.length)
-      let largest = 0
-      for (let index = 0; index < rgb.length; index++) largest = Math.max(largest, Math.abs(rgb[index]! - expected[index]!))
-      assert.ok(largest <= (overlay.caption ? 1 : 0), `Fast path differs by ${largest} at ${x},${y},${at} ${JSON.stringify(overlay)}`)
+    const overlays = []
+    for (const index of at < 400 ? [0, 1] : [1]) {
+      const left = x - (index === 0 ? 3 : 5),
+        top = y - 4
+      const offsetX = Math.max(0, -left),
+        offsetY = Math.max(0, -top)
+      const width = Math.min(28 - offsetX, browserWidth - Math.max(0, left))
+      const height = Math.min(32 - offsetY, browserHeight - Math.max(0, top))
+      const input = await sharp(artworkPixels[index], {
+        raw: { width: 28, height: 32, channels: 4 },
+      })
+        .extract({ left: offsetX, top: offsetY, width, height })
+        .png()
+        .toBuffer()
+      overlays.push({ input, left: Math.max(0, left), top: Math.max(0, top) })
     }
+    const expected = await sharp(browserImage)
+      .ensureAlpha()
+      .composite(overlays)
+      .raw()
+      .toBuffer()
+    const actual = await renderer.render(
+      browserImage,
+      { width: browserWidth, height: browserHeight },
+      at,
+      point,
+      point,
+      browserWidth,
+      browserHeight
+    )
+    const rgb = await renderer.render(
+      browserImage,
+      { width: browserWidth, height: browserHeight },
+      at,
+      point,
+      point,
+      browserWidth,
+      browserHeight,
+      "rgb"
+    )
+    const expectedRgb = await sharp(expected, {
+      raw: { width: browserWidth, height: browserHeight, channels: 4 },
+    })
+      .removeAlpha()
+      .raw()
+      .toBuffer()
+    assert.ok(
+      rgb.equals(expectedRgb),
+      `RGB pipe changes colors at ${x},${y},${at}`
+    )
+    assert.ok(
+      actual.equals(expected),
+      `Full-frame oracle differs at ${x},${y},${at}`
+    )
   }
 }
-console.log("Opaque overlay patches match the full-frame compositor")
-
-// What is drawn: the pointer changes pixels near its tip and not far away; a ripple only while it plays; a key hint
-// at the bottom; a zoom enlarges the picture around its focus.
-const plain = await sharp({ create: { width: 640, height: 360, channels: 3, background: "#f4f1ec" } }).png().toBuffer()
-const frame = { width: 640, height: 360 }
-const empty = await renderer.render(plain, frame, 0, {}, 640, 360, "rgb")
-const changedIn = (picture: Buffer, left: number, top: number, w: number, h: number) => {
-  let count = 0
-  for (let row = top; row < top + h; row++)
-    for (let column = left; column < left + w; column++) {
-      const index = (row * 640 + column) * 3
-      if ([0, 1, 2].some((channel) => Math.abs(picture[index + channel]! - empty[index + channel]!) > 8)) count++
-    }
-  return count
-}
-const tip = { at: 0, x: 300, y: 150, pressed: false }
-const withPointer = await renderer.render(plain, frame, 0, { pointer: tip }, 640, 360, "rgb")
-assert.ok(changedIn(withPointer, 300, 150, 20, 26) > 100, "The pointer is drawn below and right of its tip")
-assert.equal(changedIn(withPointer, 0, 0, 280, 140), 0, "and nowhere else")
-const press = { ...tip, pressed: true }
-const rippling = await renderer.render(plain, frame, 200, { pointer: tip, press }, 640, 360, "rgb")
-assert.ok(changedIn(rippling, 255, 140, 20, 20) > 20, "A click ripples around the tip")
-const settled = await renderer.render(plain, frame, 900, { pointer: tip, press }, 640, 360, "rgb")
-assert.equal(changedIn(settled, 255, 140, 20, 20), 0, "and the ripple ends")
-const hinted = await renderer.render(plain, frame, 0, { caption: "Atlas redesign" }, 640, 360, "rgb")
-assert.ok(changedIn(hinted, 200, 300, 240, 50) > 500, "A key hint sits at the bottom middle")
-const marked = await sharp({ create: { width: 640, height: 360, channels: 3, background: "#f4f1ec" } })
-  .composite([{ input: { create: { width: 20, height: 20, channels: 3, background: "#202020" } }, left: 310, top: 170 }])
-  .png()
-  .toBuffer()
-const zoomed = await renderer.render(marked, frame, 0, { zoom: { scale: 2, x: 320, y: 180 } }, 640, 360, "rgb")
-let dark = 0
-for (let index = 0; index < zoomed.length; index += 3) if (zoomed[index]! < 64) dark++
-assert.ok(dark > 1400 && dark < 1800, `A 2× zoom on the mark shows it four times as large: ${dark} pixels`)
-console.log("Pointer, ripple, key hint and zoom are drawn where they belong")
+console.log(
+  "Opaque cursor patches match the full-frame compositor byte-for-byte"
+)

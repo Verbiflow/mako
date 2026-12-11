@@ -6,23 +6,18 @@ export const RecordingOptionsSchema = z.lazy(() => z
   .object({
     directory: z.string().min(1).optional(),
     name: z.string().min(1).max(80).default("Recording"),
-    /** Draws the agent's pointer, gliding into each target, with a ripple on every click. */
     cursor: z.boolean().default(true),
-    /** Shows what the agent typed and the keys it pressed in a small hint at the bottom; secret fields are masked. */
-    keys: z.boolean().default(true),
-    /** Eases the picture in toward each click and back out once clicks stop. Browser tabs only. */
-    zoom: z.boolean().default(false),
     maxDurationMs: z.number().int().min(1000).max(600_000).default(120_000),
     maxSide: z.number().int().min(320).max(2560).default(1920),
     fps: z.number().int().min(1).max(60).optional(),
-    /** `trim` plays any still stretch for at most `RECORDING_IDLE_HOLD_MS`; a
-     * blinking caret or a spinner is no change. The timeline keeps wall-clock
-     * times and every cut. `keep` plays the recording in real time. */
+    /** `trim` plays any still stretch longer than a second for one second;
+     * the timeline keeps wall-clock times and every cut. `keep` plays the
+     * recording in real time. */
     idle: z.enum(["trim", "keep"]).default("trim"),
   })
   .strict())
-/** How long a still stretch plays once idle time is trimmed: long enough to read the result of an action. */
-export const RECORDING_IDLE_HOLD_MS = 700
+/** How long a still stretch plays once idle time is trimmed. */
+export const RECORDING_IDLE_HOLD_MS = 1000
 export type RecordingOptions = z.input<typeof RecordingOptionsSchema>
 export const RecordingReceiptSchema = z.lazy(() => z.object({
   id: z.string().min(1),
@@ -55,8 +50,6 @@ export const RecordingReceiptSchema = z.lazy(() => z.object({
     unchangedFrameSlots: z.number().int().nonnegative(),
   }).optional(),
   video: z.string().optional(),
-  /** A still of the recording's last picture (JPEG), for a player to show before it plays. */
-  poster: z.string().optional(),
   timeline: z.string().optional(),
   dimensions: z.object({ width: z.number().int().positive(), height: z.number().int().positive() }).optional(),
   error: z.string().optional(),

@@ -22,17 +22,7 @@ import { randomUUID } from "node:crypto"
 import { performance } from "node:perf_hooks"
 import { heavy } from "./heavy-packages.js"
 import { imageSize } from "image-size"
-import { RecordingRenderer, type RecordingOverlay } from "./recording-render.js"
-import {
-  MOTION_LOOKAHEAD_MS,
-  PRESS_MS,
-  PRESS_SQUASH_MS,
-  captionAt,
-  nextMotionAt,
-  pointerAt,
-  zoomAt,
-  type KeySample,
-} from "./recording-motion.js"
+import { RecordingRenderer } from "./recording-render.js"
 import {
   RECORDING_IDLE_HOLD_MS,
   RecordingOptionsSchema,
@@ -67,60 +57,6 @@ interface Pointer {
   y: number
   pressed: boolean
 }
-interface QueuedImage {
-  bytes: Buffer
-  frame: Frame
-  /** Whether this picture differs from the last one that counted as a change; a blinking caret doesn't. Worked out
-   * beside storing, so a slow thumbnail never holds the encoder up waiting for a frame. */
-  significant: Promise<boolean>
-}
-
-/** A change smaller than this in a 128-wide thumbnail is not activity: a caret's blink, a spinner's turn. */
-const SIGNIFICANT_LEVEL = 28
-const SIGNIFICANT_MEAN = 3
-const SIGNIFICANT_CELLS = 3
-const SIGNIFICANT_PEAK = 90
-
-/** Whether two thumbnails differ by more than a caret or spinner: several clearly changed cells, one stark one, or
- * a faint change over much of the picture. */
-function differs(thumbnail: Buffer, reference: Buffer) {
-  let cells = 0,
-    peak = 0,
-    total = 0
-  for (let index = 0; index < thumbnail.length; index++) {
-    const difference = Math.abs(thumbnail[index]! - reference[index]!)
-    total += difference
-    if (difference > SIGNIFICANT_LEVEL) cells++
-    if (difference > peak) peak = difference
-  }
-  return cells >= SIGNIFICANT_CELLS || peak > SIGNIFICANT_PEAK || total / thumbnail.length > SIGNIFICANT_MEAN
-}
-
-/** What changes the picture's overlay from one slot to the next; equal keys draw the same pixels. */
-function overlayKey(overlay: RecordingOverlay, at: number) {
-  const pointer = overlay.pointer ? `${Math.round(overlay.pointer.x * 4)},${Math.round(overlay.pointer.y * 4)},${Math.round((overlay.opacity ?? 1) * 8)}` : ""
-  const age = overlay.press ? at - overlay.press.at : -1
-  const press = overlay.press ? `${Math.floor((age / PRESS_MS) * 16)},${age < PRESS_SQUASH_MS}` : ""
-  const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 200)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
-  return `${pointer}|${press}|${overlay.caption ?? ""}|${zoom}`
-}
-
-/** The last click and key hint a recording drew. */
-interface ShownOverlay {
-  pressAt?: number
-  caption: string
-}
-
-/**
- * What counts as activity for idle trimming: the pointer moving, a new click, a new or longer key hint, a zoom. A
- * ripple fading or a hint going away is the tail of an action, not a new one: `shown` is the last click and hint
- * drawn, so their going away changes nothing here.
- */
-function activityKey(overlay: RecordingOverlay, shown: ShownOverlay) {
-  const pointer = overlay.pointer ? `${Math.round(overlay.pointer.x * 4)},${Math.round(overlay.pointer.y * 4)},${Math.round((overlay.opacity ?? 1) * 8)}` : ""
-  const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 200)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
-  return `${pointer}|${overlay.press?.at ?? shown.pressAt ?? ""}|${overlay.caption ?? shown.caption}|${zoom}`
-}
 interface IncomingFrame {
   data: Buffer
   width: number
@@ -150,14 +86,6 @@ export class ControlRecording {
   private error: string | undefined
   private readonly frames: Frame[] = []
   private readonly pointers: Pointer[] = []
-  private readonly keys: KeySample[] = []
-  /** The thumbnail of the last picture that counted as a change, for idle trimming. */
-  private reference: Buffer | undefined
-  /** The one before it: a picture that only returns to it is a blink, not a change. */
-  private formerReference: Buffer | undefined
-  private significance: Promise<void> = Promise.resolve()
-  /** The last picture encoded, for the poster. */
-  private lastPicture: QueuedImage | undefined
   private readonly renderer = new RecordingRenderer()
   private encoder?: RecordingEncoder
   private videoEncoding?: ReturnType<typeof recordingVideoEncoding>
@@ -168,7 +96,7 @@ export class ControlRecording {
     resolve: () => void
     reject: (error: Error) => void
   }
-  private readonly videoQueue: QueuedImage[] = []
+  private readonly videoQueue: { bytes: Buffer; frame: Frame }[] = []
   private queuedVideoBytes = 0
   private videoWake?: () => void
   private outputFrames = 0
@@ -178,8 +106,6 @@ export class ControlRecording {
   private encodedDurationMs?: number
   private encodedFrames?: number
   private journalPointers = 0
-  private journalKeys = 0
-  private poster: string | undefined
   /** Why a native video kept its idle time, when trimming was asked for. */
   private idleKept: string | undefined
   /** Still stretches cut from the video, by the wall-clock time each cut starts. */
@@ -310,7 +236,6 @@ export class ControlRecording {
       unchangedFrameSlots: this.unchangedFrameSlots,
     }
     if (this.video) receipt.video = this.video
-    if (this.poster) receipt.poster = this.poster
     if (this.timeline) receipt.timeline = this.timeline
     if (this.dimensions) receipt.dimensions = this.dimensions
     if (this.encodedDurationMs !== undefined)
@@ -434,15 +359,6 @@ export class ControlRecording {
       x: point.x,
       y: point.y,
       pressed: point.pressed,
-    })
-  }
-  /** A key the agent pressed or text it inserted, for the recording's key hints. Secret text arrives masked. */
-  key(event: { text?: string; key?: string; dispatchedAt?: number }) {
-    if (this.state !== "recording" || !this.options.keys) return
-    if ((event.text === undefined && !event.key) || this.keys.length >= 20_000) return
-    this.keys.push({
-      at: Math.max(0, (event.dispatchedAt ?? performance.now()) - this.start),
-      ...(event.text !== undefined ? { text: event.text.slice(0, 200) } : { key: event.key!.slice(0, 24) }),
     })
   }
   frame(
@@ -584,12 +500,12 @@ export class ControlRecording {
         )
       }
       const index = this.frames.length
+      const queued = { bytes, frame }
       const tail = this.videoQueue.at(-1)
       // Exact repeated pixels add no transition. Keep the first timestamp and
       // still journal every source observation and pointer event. Never merge
       // across a different intervening image or geometry.
-      const repeated = tail !== undefined && sameVideoImage(tail, { bytes, frame })
-      const queued: QueuedImage = { bytes, frame, significant: repeated ? Promise.resolve(false) : this.significant(bytes, frame) }
+      const repeated = tail !== undefined && sameVideoImage(tail, queued)
       // Keep source history within a strict budget. When the encoder cannot
       // keep up, retain the newest samples and report evictions. Timestamps hold
       // the last encoded image across the gap; neither speed nor sharpness changes.
@@ -601,18 +517,15 @@ export class ControlRecording {
         this.dropped++
       }
       const pointerEnd = this.pointers.length
-      const keyEnd = this.keys.length
       const journalStart = performance.now()
       await this.journal!.writeFile(
         JSON.stringify({
           frame: { ...frame, index },
           pointer: this.pointers.slice(this.journalPointers, pointerEnd),
-          ...(keyEnd > this.journalKeys && { keys: this.keys.slice(this.journalKeys, keyEnd) }),
         }) + "\n"
       )
       this.encodingTiming.journalWriteMs += performance.now() - journalStart
       this.journalPointers = pointerEnd
-      this.journalKeys = keyEnd
       this.frames.push(frame)
       if (!repeated) {
         this.videoQueue.push(queued)
@@ -674,7 +587,6 @@ export class ControlRecording {
         const result = await this.encoder.finish()
         this.video = result.path
         this.encodedDurationMs = result.durationMs
-        if (this.video) await this.writePoster()
         this.encodedFrames = result.retainedFrames ?? this.outputFrames
         if (result.error) this.error ??= result.error
       } else if (!this.video) await this.encodeNativeOverlay()
@@ -704,7 +616,6 @@ export class ControlRecording {
             videoEncoding: this.videoEncoding,
             encodedDurationMs: this.encodedDurationMs,
             pointer: this.pointers,
-            keys: this.keys,
             droppedFrames: this.dropped,
             sampledFrames: this.sampled,
             fps: this.options.fps,
@@ -753,96 +664,16 @@ export class ControlRecording {
     await this.finishing
     return this.receipt()
   }
-  /** The pointer, click, key hint and zoom drawn over `frame` at `at`. */
-  private overlayAt(at: number, frame: Frame, pointers: readonly Pointer[] = this.pointers, zoom = this.options.zoom): RecordingOverlay {
-    const width = frame.viewportWidth ?? frame.width,
-      height = frame.viewportHeight ?? frame.height
-    const motion = pointerAt(pointers, at, { x: width / 2, y: height / 2 }, Math.hypot(width, height))
-    const overlay: RecordingOverlay = {}
-    if (motion.pointer) {
-      overlay.pointer = motion.pointer
-      if (motion.opacity < 1) overlay.opacity = motion.opacity
-    }
-    if (motion.press) overlay.press = motion.press
-    const caption = this.options.keys ? captionAt(this.keys, at) : undefined
-    if (caption) overlay.caption = caption
-    const zoomed = zoom ? zoomAt(pointers, at, motion) : undefined
-    if (zoomed) overlay.zoom = zoomed
-    return overlay
-  }
-  /** When the overlay next starts to move, from `after` on. */
-  private nextMotion(after: number, frame: Frame) {
-    const width = frame.viewportWidth ?? frame.width,
-      height = frame.viewportHeight ?? frame.height
-    return nextMotionAt(this.pointers, this.options.keys ? this.keys : [], after, { x: width / 2, y: height / 2 }, Math.hypot(width, height), this.options.zoom)
-  }
-  /**
-   * Whether a picture is a change worth showing in a trimmed recording. A blinking caret or a turning spinner alters a
-   * few pixels and would otherwise keep every still stretch from being cut. Compared with the last significant
-   * picture, so a slow fade still counts once it adds up.
-   */
-  private significant(bytes: Buffer, frame: Frame): Promise<boolean> {
-    if (this.options.idle !== "trim") return Promise.resolve(true)
-    // Thumbnails are made in parallel and compared in arrival order.
-    const thumbnail = heavy.sharp.load("recording frame").then((sharp) => sharp(bytes)
-      .resize(128, Math.max(2, Math.round((128 * frame.height) / frame.width)), { fit: "fill" })
-      .removeAlpha()
-      .raw()
-      .toBuffer())
-    const compared = this.significance.then(async () => this.compare(await thumbnail))
-    // A thumbnail that fails counts as a change: trimming less is the safe side.
-    this.significance = compared.then(() => {}, () => {})
-    return compared.catch(() => true)
-  }
-  private compare(thumbnail: Buffer) {
-    const reference = this.reference
-    if (!reference || reference.length !== thumbnail.length) {
-      this.formerReference = undefined
-      this.reference = thumbnail
-      return true
-    }
-    const significant = differs(thumbnail, reference) &&
-      (this.formerReference?.length !== thumbnail.length || differs(thumbnail, this.formerReference))
-    if (significant) {
-      this.formerReference = reference
-      this.reference = thumbnail
-    }
-    return significant
-  }
-  /** A still of the last picture with its overlay, beside the video. A poster is a convenience: failing to make one fails nothing. */
-  private async writePoster() {
-    const last = this.lastPicture
-    if (!last || !this.dimensions) return
-    try {
-      const at = this.endedAt ?? last.frame.at
-      const overlay = this.overlayAt(at, last.frame)
-      delete overlay.press
-      const pixels = await this.renderer.render(last.bytes, last.frame, at, overlay, this.dimensions.width, this.dimensions.height, "rgb")
-      const sharp = await heavy.sharp.load("recording frame")
-      const poster = join(this.directory, "poster.jpg")
-      await sharp(pixels, { raw: { width: this.dimensions.width, height: this.dimensions.height, channels: 3 } })
-        .jpeg({ quality: 88, mozjpeg: true })
-        .toFile(poster)
-      this.poster = poster
-    } catch {
-      // The video stands without it.
-    }
-  }
   /** Presentation time follows capture time, independently of encoding rate.
-   * Source gaps hold the last image; catching up never speeds up the video.
-   * Encoding trails capture by the motion lookahead, so a glide can be drawn
-   * before the input it leads into. */
+   * Source gaps hold the last image; catching up never speeds up the video. */
   private async encodeLive() {
     const encoder = this.encoder!
     const interval = 1000 / this.options.fps
-    const lookahead = this.options.cursor || this.options.keys ? MOTION_LOOKAHEAD_MS : 0
-    let current: QueuedImage | undefined
-    const shown: ShownOverlay = { caption: "" }
+    let current: (typeof this.videoQueue)[number] | undefined
     let previousState = "",
-      previousActivity = "",
-      imageRevision = 0,
-      significantRevision = 0,
-      previousSignificantRevision = 0
+      imageRevision = 0
+    let pointerIndex = -1,
+      pressIndex = -1
     const wait = (ms: number) =>
       new Promise<void>((resolve) => {
         const wake = () => {
@@ -870,9 +701,7 @@ export class ControlRecording {
           Math.ceil((this.endedAt ?? 0) / interval)
         )
         if (this.sourceEnded && lastSubmittedAt >= (finalCount - 1) * interval) break
-        // The newest slot is the lookahead behind the clock, and stays there once the source ends: the slots after it
-        // are walked one by one, so motion drawn ahead of the last input is kept.
-        const elapsed = Math.max(0, Math.min(this.endedAt ?? Infinity, performance.now() - this.start) - lookahead)
+        const elapsed = this.endedAt ?? performance.now() - this.start
         const due = Math.max(0, Math.floor(elapsed / interval))
         // Start at zero even when initial capture/encoder startup is slow. Later
         // backpressure skips old opportunities rather than building a catch-up
@@ -884,14 +713,16 @@ export class ControlRecording {
         // Sustained pressure trails capture by at most two seconds and skips the
         // oldest history evenly. Jumping to the present would freeze the video
         // for the whole backlog.
+        const pressExpiry = this.pointers[pressIndex]?.at !== undefined
+          ? this.pointers[pressIndex]!.at + 400 : Infinity
         const nextChangeAt = Math.min(
           this.videoQueue[0]?.frame.at ?? Infinity,
-          current ? this.nextMotion(nextOrdinal * interval, current.frame) : Infinity
+          this.pointers[pointerIndex + 1]?.at ?? Infinity,
+          pressExpiry > lastSubmittedAt ? pressExpiry : Infinity
         )
         if (current && Number.isFinite(nextChangeAt)) {
           const changeOrdinal = Math.max(nextOrdinal, Math.ceil(nextChangeAt / interval))
-          // The retained history is two seconds of capture, the lookahead included.
-          const oldestOrdinal = Math.ceil((elapsed + lookahead - 2000) / interval)
+          const oldestOrdinal = Math.ceil((elapsed - 2000) / interval)
           ordinal = Math.min(ordinal, Math.max(changeOrdinal, oldestOrdinal))
         }
         const at = ordinal * interval
@@ -903,7 +734,7 @@ export class ControlRecording {
           await wait(interval)
           continue
         }
-        const remaining = this.start + at + (submittedFrames > 0 ? lookahead : 0) - performance.now()
+        const remaining = this.start + at - performance.now()
         if (!this.sourceEnded && remaining > 0) {
           await wait(remaining)
           continue
@@ -917,10 +748,9 @@ export class ControlRecording {
         // Stop can revisit the last coalesced slot to close the exact duration.
         if (ordinal < nextOrdinal) this.unchangedFrameSlots--
         nextOrdinal = ordinal + 1
-        // Behind capture, as the progress samples measure it: the lookahead is part of it.
         this.encodingTiming.maxScheduleLagMs = Math.max(
           this.encodingTiming.maxScheduleLagMs,
-          performance.now() - this.start - at
+          -remaining
         )
         let next: typeof current
         while (
@@ -932,7 +762,6 @@ export class ControlRecording {
           if (next) this.sampled++
           next = this.videoQueue.shift()!
           this.queuedVideoBytes -= next.bytes.length
-          if (await next.significant) significantRevision++
           // The first output may precede the first source timestamp by a fraction
           // of one frame. Do not pull later future samples into that first output.
           if (!current) break
@@ -946,18 +775,20 @@ export class ControlRecording {
           current = next
         }
         if (!current) throw new Error("No video frame was available")
-        const overlay = this.overlayAt(at, current.frame)
-        const overlayState = overlayKey(overlay, at)
-        const activity = activityKey(overlay, shown)
-        const state = `${imageRevision}:${overlayState}`
+        while (
+          pointerIndex + 1 < this.pointers.length &&
+          this.pointers[pointerIndex + 1]!.at <= at
+        ) {
+          pointerIndex++
+          if (this.pointers[pointerIndex]!.pressed) pressIndex = pointerIndex
+        }
+        const press = this.pointers[pressIndex]
+        const state = `${imageRevision}:${pointerIndex}:${!!press && at - press.at < 400}`
+        const changed = state !== previousState
         const finalFrame = this.sourceEnded && ordinal === finalCount - 1
         const still = at - lastChangeAt
-        // Pointer, click, key and zoom motion is always activity; a picture is activity only when it changed enough.
-        // A small change inside a still stretch that is being trimmed is not drawn, so the stretch can be cut.
-        const significant = activity !== previousActivity || significantRevision !== previousSignificantRevision
-        const changed = state !== previousState && !(trim && !significant && still >= RECORDING_IDLE_HOLD_MS)
         // A one-second heartbeat publishes playable fragments during still
-        // scenes. Motion and the final sample are never coalesced.
+        // scenes. Cursor transitions and the final sample are never coalesced.
         // Trimming seals the hold instead. A fragment reaches disk once a
         // keyframe follows it and leaves the encoder once a frame follows that,
         // so the hold ends with two copies on consecutive slots, the first
@@ -974,19 +805,23 @@ export class ControlRecording {
         }
         const frameAt = sealing ? lastChangeAt + hold : at
         sealCopies = changed ? 0 : sealCopies + (sealing ? 1 : 0)
-        if (changed && significant) lastChangeAt = at
+        if (changed) lastChangeAt = at
         const outputIndex = submittedFrames
         const reportProgress = at >= nextProgressAt
         if (reportProgress) nextProgressAt = at + 1000
         const workerStart = performance.now()
         const recordedFrame = current.frame
-        this.lastPicture = current
         const write = encoder
           .write(
             frameAt,
             frameAt - trimmed,
             changed
-              ? { bytes: current.bytes, frame: current.frame, ...overlay }
+              ? {
+                  bytes: current.bytes,
+                  frame: current.frame,
+                  pointer: this.pointers[pointerIndex],
+                  press,
+                }
               : undefined
           )
           .then(async (timing) => {
@@ -1041,13 +876,7 @@ export class ControlRecording {
         pending.push(write)
         submittedFrames++
         lastSubmittedAt = at
-        if (changed) {
-          previousState = state
-          previousActivity = activity
-          if (overlay.caption) shown.caption = overlay.caption
-          if (overlay.press) shown.pressAt = overlay.press.at
-          previousSignificantRevision = significantRevision
-        }
+        previousState = state
       }
       await Promise.all(pending)
     } catch (error) {
@@ -1253,25 +1082,34 @@ export class ControlRecording {
       Math.ceil((((this.endedAt ?? 0) - trimmed) * this.options.fps) / 1000)
     )
     const pointers = this.pointers.map((point) => ({ ...point, at: this.videoTime(point.at) }))
+    let pointerIndex = -1,
+      pressIndex = -1
     let previousState = ""
     let rendered: Buffer | undefined
-    const background = await readFile(join(this.directory, frame.file))
     for (let index = 0; index < count; index++) {
       // Use the recording clock directly: exactly one duration per output frame.
       const at = (index * 1000) / this.options.fps
-      // The whole journal is known here, so every glide is drawn ahead of the click it leads into. Zoom needs the
-      // picture itself, which the helper draws under this sheet.
-      const overlay = this.overlayAt(at, frame, pointers, false)
-      const state = overlayKey(overlay, at)
+      while (
+        pointerIndex + 1 < pointers.length &&
+        pointers[pointerIndex + 1]!.at <= at
+      ) {
+        pointerIndex++
+        if (pointers[pointerIndex]!.pressed) pressIndex = pointerIndex
+      }
+      const press = pointers[pressIndex]
+      const pressed = !!press && at - press.at < 400
+      const state = `${pointerIndex}:${pressed}`
       if (rendered && state === previousState) {
         yield rendered
         continue
       }
+      const pointer = pointers[pointerIndex]
       rendered = await this.renderer.render(
-        background,
+        await readFile(join(this.directory, frame.file)),
         frame,
         at,
-        overlay,
+        pointer,
+        press,
         width,
         height,
         "transparent"

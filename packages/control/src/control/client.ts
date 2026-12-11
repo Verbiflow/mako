@@ -641,19 +641,16 @@ export class ControlHandle {
     )
   }
   async record(options: RecordingOptions = {}) {
-    controlInput(
-      RecordingOptionsSchema.safeParse(options),
-      "recording options",
-      "Use {directory?,name?,cursor?,keys?,zoom?,idle?:'trim'|'keep',fps?,maxSide?,maxDurationMs?}. Read handle.capabilities() for this target’s frame-rate limit."
-    )
     const receipt = recordingReceipt(
       RecordingReceiptSchema.parse(
         await this.call("recording", {
           operation: "start",
           target: this.target,
-          // Checked above, sent as given: the host fills the defaults, so a host from before an option was added
-          // still takes a request that doesn't name it.
-          options,
+          options: controlInput(
+            RecordingOptionsSchema.safeParse(options),
+            "recording options",
+            "Use {directory?,name?,cursor?,idle?:'trim'|'keep',fps?,maxSide?,maxDurationMs?}. Read handle.capabilities() for this target’s frame-rate limit."
+          ),
         })
       ),
       this.target
