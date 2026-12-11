@@ -34,6 +34,24 @@ before it existed: **copy belongs to the whole answer**, not to each fragment
 of a long reply, and the turn navigator needs something meaningful to jump
 between. The prompt gets its own surface so it is unmistakably the user's.
 
+Words written for the agent never reach the person as markup. Harnesses and
+Mako wrap what they tell a model in tags (`<system-reminder>`, OpenCode's
+`<fork-notice>`, Mako's `<mako-…>`) and head Mako's messages to agents with
+`[mako · …]` lines. One rule names them all, in
+`packages/sessions/src/internal-envelopes.ts`:
+- `withoutInternalEnvelopes` takes leading envelopes off the person's words
+  (`userTextFrom`);
+- `onlyForTheAgent` tells a harness's own message that is nothing else apart,
+  by name or by a compound tag's shape, so a tag a harness adds later is covered
+  before anyone lists it (`isOpenCodeInstruction`: the notice OpenCode 2.4 starts
+  every fork with drew a raw `<fork-notice>` line);
+- `cleanEntry` strips any left at the start of a notice, at the boundary every
+  saved transcript passes.
+
+The desk, the web client, the phone and a shared page all draw the entries
+the host builds there, so none of them parses a harness's raw records.
+`scripts/test-internal-envelopes.ts` covers it.
+
 An answer's file names are links. `inlineFileTarget` (`src/lib/file-citations.ts`)
 turns inline code into one when the whole span reads as a path with a known
 extension, alongside the providers' own citation forms. Most of those names
