@@ -36,7 +36,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-ses_d9ddf1333ffeeCGMjptyrUoWHw:call_1",
+   "ask": "approval-ses_da6a37a67ffekr27VPCZr3urdf:call_1",
    "kind": "approval",
    "title": "shell",
    "options": [
@@ -64,7 +64,7 @@
    "waiting": {
     "on": "answer",
     "detail": "shell",
-    "ask": "approval-ses_d9ddf1333ffeeCGMjptyrUoWHw:call_1"
+    "ask": "approval-ses_da6a37a67ffekr27VPCZr3urdf:call_1"
    }
   },
   {
@@ -84,7 +84,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "ses_d9ddf1333ffeeCGMjptyrUoWHw:call_1",
+   "tool": "ses_da6a37a67ffekr27VPCZr3urdf:call_1",
    "name": "shell",
    "kind": "shell",
    "title": "shell",
@@ -97,7 +97,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-ses_d9ddf1333ffeeCGMjptyrUoWHw:call_1",
+   "ask": "approval-ses_da6a37a67ffekr27VPCZr3urdf:call_1",
    "outcome": "answered"
   },
   {
@@ -116,7 +116,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "ses_d9ddf1333ffeeCGMjptyrUoWHw:call_1",
+   "tool": "ses_da6a37a67ffekr27VPCZr3urdf:call_1",
    "name": "shell",
    "kind": "shell",
    "title": "wc -l notes.md",
@@ -130,7 +130,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "ses_d9ddf1333ffeeCGMjptyrUoWHw:call_2",
+   "tool": "ses_da6a37a67ffekr27VPCZr3urdf:call_2",
    "name": "read",
    "kind": "read",
    "title": "read",
@@ -143,7 +143,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "ses_d9ddf1333ffeeCGMjptyrUoWHw:call_2",
+   "tool": "ses_da6a37a67ffekr27VPCZr3urdf:call_2",
    "name": "read",
    "kind": "read",
    "title": "/tmp/mako-pair/project/notes.md",
@@ -157,7 +157,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-ses_d9ddf1333ffeeCGMjptyrUoWHw:call_3",
+   "ask": "approval-ses_da6a37a67ffekr27VPCZr3urdf:call_3",
    "kind": "approval",
    "title": "edit",
    "options": [
@@ -185,7 +185,7 @@
    "waiting": {
     "on": "answer",
     "detail": "edit",
-    "ask": "approval-ses_d9ddf1333ffeeCGMjptyrUoWHw:call_3"
+    "ask": "approval-ses_da6a37a67ffekr27VPCZr3urdf:call_3"
    }
   },
   {
@@ -195,7 +195,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "ses_d9ddf1333ffeeCGMjptyrUoWHw:call_3",
+   "tool": "ses_da6a37a67ffekr27VPCZr3urdf:call_3",
    "name": "edit",
    "kind": "edit",
    "title": "edit",
@@ -208,7 +208,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-ses_d9ddf1333ffeeCGMjptyrUoWHw:call_3",
+   "ask": "approval-ses_da6a37a67ffekr27VPCZr3urdf:call_3",
    "outcome": "answered"
   },
   {
@@ -227,7 +227,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "ses_d9ddf1333ffeeCGMjptyrUoWHw:call_3",
+   "tool": "ses_da6a37a67ffekr27VPCZr3urdf:call_3",
    "name": "edit",
    "kind": "edit",
    "title": "/tmp/mako-pair/project/notes.md",
