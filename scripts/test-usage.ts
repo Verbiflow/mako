@@ -338,7 +338,19 @@ async function cursorUsage(homeRoot: string): Promise<void> {
   } finally {
     isolated.close()
   }
-  console.log("Cursor usage: each run's usage from the SDK's index, in Mako's state root and another program's store, cache apart from input, a run counted once and read again only when it changes")
+  // SDK 1.5.7 names a program's default store by the SHA-256 of its workspace, where older builds used the MD5.
+  const sha256 = join(homeRoot, ".cursor", "projects", "work-cursor-newer", "sdk-agent-store", "0123456789abcdef".repeat(4))
+  await write(sha256, "/work/cursor-newer", "cursor-agent-3", [
+    { runId: "run-newer-sdk", status: "finished", when: "2026-08-21T11:00:00.000Z", usage: usage(40, 10, 0, 4) },
+  ])
+  const newer = new UsageLedger(join(homeRoot, "newer-ledger.sqlite"))
+  try {
+    const both = month(await usageSummary(usageHarnesses(providerHost), join(homeRoot, "isolated-data"), homeRoot, undefined, { now: AUGUST_25, ledger: newer })).sources.find((source) => source.source === "Cursor")
+    assert.equal(both?.messages, 2, "a store named by the workspace's SHA-256 is read as one named by its MD5")
+  } finally {
+    newer.close()
+  }
+  console.log("Cursor usage: each run's usage from the SDK's index, in Mako's state root and another program's store (MD5- or SHA-256-named), cache apart from input, a run counted once and read again only when it changes")
 }
 
 /**
