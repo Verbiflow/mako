@@ -334,10 +334,20 @@ try {
   }
   assert.equal(casting.read("cast", true, "card", "local", { width: 288, height: 162 }, true)?.frames?.stream, "stream-cast")
   assert.deepEqual(castBox?.(), { width: 288, height: 162 }, "The cast starts at its viewers' box")
+  // This side's own screencast of the tab, as last started.
+  const ownScreencast = () => {
+    const params = fixture.calls.filter((c) => c.method === "Page.startScreencast").at(-1)?.params
+    return params && [params.maxWidth, params.maxHeight]
+  }
+  assert.deepEqual(ownScreencast(), [288, 162], "This side's own screencast never takes more than the viewers' box")
   casting.read("cast", true, "card", "local", { width: 576, height: 324 }, true)
   for (let i = 0; i < 40 && !resized.length; i++) await delay(10)
   assert.deepEqual(resized, [{ width: 576, height: 324 }], "and follows them")
+  for (let i = 0; i < 40 && ownScreencast()?.[0] !== 320; i++) await delay(10)
+  assert.deepEqual(ownScreencast(), [320, 320], "while this side's own screencast, which no window paints, stays a thumbnail")
   loseCast()
+  for (let i = 0; i < 40 && ownScreencast()?.[0] !== 576; i++) await delay(10)
+  assert.deepEqual(ownScreencast(), [576, 324], "A lost cast brings this side's screencast back to the viewers' box")
   assert.deepEqual(castsClosed, ["stream-cast"], "A lost cast ends its stream")
   const after = casting.read("cast", true, "card", "local", { width: 576, height: 324 }, true)
   assert.equal(after?.frames, undefined, "and reads stop naming it")

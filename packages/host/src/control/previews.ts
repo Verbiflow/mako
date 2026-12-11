@@ -69,14 +69,23 @@ interface PreviewEntry {
   fresh: Set<() => void>
   /** Watchers that paint the desk page (`page`) from their desktop's own capture, by the page each paints. */
   painting: Map<string, string>
-  /** The frame server's stream the tab's transport sends its frames to, which windows read instead of the host. */
-  tap?: { stream: string; outKey: string; owner: string; target: BrowserTarget }
+  /**
+   * The frame server's stream the tab's frames go to, which windows read instead of the host. `cast`: the frame server
+   * screencasts the tab itself, apart from this side's screencast (a browser reached over its debugging port); without
+   * it the transport forwards this side's own frames (the extension's native host).
+   */
+  tap?: { stream: string; outKey: string; owner: string; target: BrowserTarget; cast: boolean }
 }
 type PreviewFrame = NonNullable<ControlPreview["frame"]>
 export interface PreviewBox {
   width: number
   height: number
 }
+/**
+ * The most this side's own frames of a tab the frame server casts take: no window paints them while it follows the
+ * cast, so the browser encodes one stream at the viewers' size and a thumbnail, rather than two at the viewers' size.
+ */
+const CAST_THUMBNAIL: PreviewBox = { width: 320, height: 320 }
 
 type Thumbnail = (image: ControlImage) => Promise<ControlImage | null>
 
@@ -609,6 +618,16 @@ export class ControlPreviews {
     return width && height ? { width: Math.ceil(width), height: Math.ceil(height) } : undefined
   }
 
+  /**
+   * What this side's own screencast of the tab is asked for: its viewers' box, or a thumbnail while the frame server
+   * casts the tab to them. A boxless read (a full-size frame) still takes full size.
+   */
+  private ownSize(entry: PreviewEntry): PreviewBox | undefined {
+    const demand = this.demand(entry)
+    if (!demand || !entry.tap?.cast) return demand
+    return { width: Math.min(demand.width, CAST_THUMBNAIL.width), height: Math.min(demand.height, CAST_THUMBNAIL.height) }
+  }
+
   /** The stream learns its viewers draw another size; the tab's capture decides whether that needs other frames. */
   private resize(entry: PreviewEntry) {
     const demand = this.demand(entry)
@@ -616,17 +635,11 @@ export class ControlPreviews {
     if (key === entry.demand) return
     entry.demand = key
     clearTimeout(entry.resizeTimer)
-    const { owner, target } = entry
-    if (!(entry.stopStream || entry.starting) || !target) return
+    if (!(entry.stopStream || entry.starting) || !entry.target) return
     entry.resizeTimer = setTimeout(() => {
       // The frame server's own screencast of the tab follows its viewers too.
       if (entry.tap) this.frames?.resize?.(entry.tap.stream, this.demand(entry))
-      void Promise.resolve(entry.starting)
-        .then(() => {
-          if (entry.stopStream && entry.target === target)
-            return this.browser.previewResized(owner ?? entry.preview.activity.conversationId, target)
-        })
-        .catch(() => {})
+      this.refit(entry)
     }, 150)
     entry.resizeTimer.unref()
   }
@@ -651,6 +664,20 @@ export class ControlPreviews {
     this.frames?.close(tap.stream)
     void this.browser.previewUntap?.(tap.owner, tap.target, tap.stream).catch(() => {})
     this.wake(entry)
+    // Windows read this side's frames again: at their own size.
+    if (tap.cast) this.refit(entry)
+  }
+
+  /** This side's screencast takes `ownSize` again, once it runs. */
+  private refit(entry: PreviewEntry) {
+    const { owner, target } = entry
+    if (!target) return
+    void Promise.resolve(entry.starting)
+      .then(() => {
+        if (entry.stopStream && entry.target === target)
+          return this.browser.previewResized(owner ?? entry.preview.activity.conversationId, target)
+      })
+      .catch(() => {})
   }
 
   /**
@@ -784,7 +811,7 @@ export class ControlPreviews {
         () => {
           if (entry.generation === generation) this.stop(entry)
         },
-        () => this.demand(entry)
+        () => this.ownSize(entry)
       )
       .then(async (stop) => {
         if (entry.generation !== generation || !entry.watchers.size)
@@ -821,9 +848,13 @@ export class ControlPreviews {
     const casting = frames.cast
     // A tab the frame server screencasts itself (a browser reached over its debugging port): sized to the viewers, and
     // if it's lost (the browser connection or the tab gone), the windows go back to this thread's reads.
-    const cast = casting && ((source: CastSource) => casting.call(frames, opened.stream, source, () => this.demand(entry), () => {
-      if (entry.tap?.stream === opened.stream) this.untap(entry)
-    }))
+    let casts = false
+    const cast = casting && ((source: CastSource) => {
+      casts = true
+      return casting.call(frames, opened.stream, source, () => this.demand(entry), () => {
+        if (entry.tap?.stream === opened.stream) this.untap(entry)
+      })
+    })
     let tapped = false
     if (current())
       tapped = await tapping.call(this.browser, owner, target, () => {
@@ -835,9 +866,10 @@ export class ControlPreviews {
       if (tapped) void this.browser.previewUntap?.(owner, target, opened.stream).catch(() => {})
       return
     }
-    entry.tap = { stream: opened.stream, outKey: opened.outKey, owner, target }
+    entry.tap = { stream: opened.stream, outKey: opened.outKey, owner, target, cast: casts }
     // A window waiting for its next frame hears where frames come from now.
     this.wake(entry)
+    if (casts) this.refit(entry)
   }
 
   /** The agent closed a tab: a preview showing it ends. */
