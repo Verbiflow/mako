@@ -50,7 +50,6 @@ import type {
 } from "../browser/protocol.js"
 import type { JsonObject, JsonValue } from "../json.js"
 import { SAY_CHARS, StepSaySchema } from "../program/steps.js"
-import type { BatchReport, BatchStep } from "./batch.js"
 
 export type ControlCall = (
   action: string,
@@ -86,7 +85,7 @@ export const ControlObservationSchema = z.object({
   matched: z.number().int().optional(),
 })
 export type ControlObservationData = z.infer<typeof ControlObservationSchema>
-export const selectorSchema = ControlSelectorSchema.extend({
+const selectorSchema = ControlSelectorSchema.extend({
   // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- Zod schema composition API.
   within: ControlReadScopeSchema.shape.within.optional(),
 })
@@ -98,8 +97,8 @@ export type ElementSelector = z.infer<typeof selectorSchema>
 
 // Program values may come from another realm: Zod's checks hold across
 // realms, and a RegExp is detected by its tag.
-export const ProgramObjectSchema = z.lazy(() => z.looseObject({}))
-export const ProgramListSchema = z.lazy(() => z.array(z.unknown()))
+const ProgramObjectSchema = z.lazy(() => z.looseObject({}))
+const ProgramListSchema = z.lazy(() => z.array(z.unknown()))
 const RegExpNameSchema = z
   .custom<RegExp>((value) => Object.prototype.toString.call(value) === "[object RegExp]")
   .transform((pattern) => {
@@ -122,7 +121,7 @@ export function regexNames<T>(value: T): T {
   return converted as T
 }
 /** Text a name pattern can search by, or undefined for a regular expression. */
-export function nameText(name: NameMatch): string | undefined {
+function nameText(name: NameMatch): string | undefined {
   if (isExactName(name)) return name
   if ("prefix" in name) return name.prefix
   if ("contains" in name) return name.contains
@@ -157,7 +156,7 @@ export function controlSelector(value: JsonValue | ElementSelector): ElementSele
   )
 }
 /** Without a name, a role alone says one exists (or, with `absent`, none does); a value or states need exactly one. */
-export const expectationSchema = selectorSchema
+const expectationSchema = selectorSchema
   .extend({
     name: NameMatchSchema.optional(),
     value: z.string().optional(),
@@ -179,7 +178,7 @@ export const expectationSchema = selectorSchema
   )
 export type ElementExpectation = z.input<typeof expectationSchema>
 /** What a tab can wait for without naming an element. */
-export const pageConditionSchema = z.lazy(() => z
+const pageConditionSchema = z.lazy(() => z
   .object({
     text: z.string().optional(),
     selector: z.string().optional(),
@@ -569,7 +568,7 @@ export type ObserveOptions = ControlReadScope & {
   max?: number
 }
 export type NativeObserveOptions = ObserveOptions & { maxDepth?: number }
-export const pointSchema = z.lazy(() => z
+const pointSchema = z.lazy(() => z
   .object({
     x: z.number().finite(),
     y: z.number().finite(),
@@ -577,7 +576,7 @@ export const pointSchema = z.lazy(() => z
   })
   .strict())
 const clickOptionsSchema = pointerOperationSchema.omit({ kind: true, at: true })
-export const SaySchema = StepSaySchema.optional()
+const SaySchema = StepSaySchema.optional()
 /**
  * What an action says it does, in a few words the person reads: over their live view of the tab or app while it runs,
  * and as that action's line in the transcript ("Open the billing page"). Never required.
@@ -741,11 +740,6 @@ export class ControlHandle {
   }
   selectOption(ref: string, option: { value: string } | { label: string }, said: Said = {}) {
     return this.perform({ kind: "select-option", ref, ...option }, said)
-  }
-  /** Several inputs in one call, each checked against the change it expects: `batch.ts`, loaded at first use. */
-  async steps(steps: BatchStep[], options: { allowDestructive?: boolean } = {}): Promise<BatchReport> {
-    const { runBatch } = await import("./batch.js")
-    return runBatch(this, steps, options)
   }
   events(options: { after?: number; limit?: number } = {}) {
     return this.call("events", { target: this.target, ...options })
@@ -913,10 +907,6 @@ export class ControlLocator {
   }
   async selectOption(option: { value: string } | { label: string }, said: Said = {}) {
     return this.handle.selectOption(await this.resolve(), option, said)
-  }
-  async scroll(delta: { deltaX?: number; deltaY?: number } & Said = {}) {
-    const ref = await this.resolve()
-    return this.handle.scroll({ ...delta, at: { ref } })
   }
   async screenshot(
     options: {

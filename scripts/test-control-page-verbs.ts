@@ -335,31 +335,8 @@ const covered = await covers.locator({role:"button",name:"Covered"}).click().cat
   assert.deepEqual(clicked, [1, 1, null], "a badge over the centre and an overlay that fades away no longer stop a click; a cover does")
   assert.equal(refused[0], "target-covered")
   assert.match(refused[1], /covered at every visible point by <div\.shade\.dim>\. Nothing was clicked/, "the refusal names what covers it")
-
-  // Several inputs in one call: each is sent once and checked against the change it expects before the next.
-  const form = `<title>Form</title><label>Name <input id=name></label>
-<button onclick="document.getElementById('out').textContent='Saved '+document.getElementById('name').value">Save</button>
-<button onclick="window.nexted=(window.nexted??0)+1">Next</button><button onclick="window.after=1">After</button>
-<button onclick="window.deleted=1">Delete account</button><p id=out></p>`
-  const stepped = await js(`const form = await control.openTab({browser:"live", url:${JSON.stringify(`data:text/html,${encodeURIComponent(form)}`)}});
-await form.steps([
-  {do:"setValue", at:{role:"textbox",name:"Name"}, text:"Ada", expect:{role:"textbox",name:"Name",value:"Ada"}},
-  {do:"click", at:{role:"button",name:"Save"}, expect:{text:"Saved Ada"}},
-])`)
-  assert.equal(stepped.error, false, stepped.text)
-  assert.match(stepped.text, /^1\. setValue textbox "Name" · matched e\d+ textbox "Name"[^\n]*\n2\. click button "Save" · satisfied \{"text":"Saved Ada"\} after \d+ ms$/)
-  const unmet = await js(`await form.steps([
-  {do:"click", at:{role:"button",name:"Next"}, expect:{text:"Step two"}, timeoutMs:300},
-  {do:"click", at:{role:"button",name:"After"}},
-])`)
-  assert.equal(unmet.error, true)
-  assert.match(unmet.text, /^Error step-unmet \(rejected\): Step 1 of 2 \(click button "Next"\) was sent, but the change it expected, \{"text":"Step two"\}, didn't appear within 300 ms\. The target shows instead:\npage "Form"/)
-  assert.match(unmet.text, /\nStep 1 was sent; step 2 wasn't\.\nBefore failing, this cell ran: click e\d+\. Observe before acting again; do not rerun the cell\.$/)
-  const destructive = await js(`await form.steps([{do:"click", at:{role:"button",name:"Delete account"}}])`)
-  assert.match(destructive.text, /^Error destructive-step \(nothing dispatched\): Step 1 \(click button "Delete account"\) can delete/)
-  assert.deepEqual((await js(`await form.evaluate("[window.nexted ?? null, window.after ?? null, window.deleted ?? null]")`)).value(), [1, null, null], "Next once, nothing after it, nothing deleted")
   console.log(
-    "Page verbs: waitFor, name patterns, evaluate, inspect, hover, HTML5 and pointer drag, scrollIntoView, click points past badges and fading overlays, refs across screenshots, view tokens, batched steps with expected changes, compact tabs and artifacts passed against real Chromium"
+    "Page verbs: waitFor, name patterns, evaluate, inspect, hover, HTML5 and pointer drag, scrollIntoView, click points past badges and fading overlays, refs across screenshots, view tokens, compact tabs and artifacts passed against real Chromium"
   )
 } finally {
   await client.close()

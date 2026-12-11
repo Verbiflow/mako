@@ -33,10 +33,8 @@ import { idleTimers } from "./lib/idle-timers.mjs"
  * 15.3 MB on 2026-12-06, on a Mac and on Linux alike, once harnesses load their session code at its first use (15.7
  * before); a Mac's Helper loads browser and computer use besides, for its window. 16.02 MB from 2026-12-11: the
  * journal reads a message waiting for the keychain, and how older builds read that wait, as it opens (`retry-cause.ts`).
- * 16.022 MB from 2026-12-11: the control SDK's client, which every start loads, holds `handle.steps()` and a locator's
- * `scroll()`; the steps' runner itself loads at its first use (`packages/control/src/control/batch.ts`).
  */
-const MODULE_BYTES = 16_022_000
+const MODULE_BYTES = 16_020_000
 const START_MS = 1_500
 /**
  * 9 to 11 timers in 30 s on main on 2026-12-10, by source: 0.30 to 0.37 a second. The failures that day were the watch's
