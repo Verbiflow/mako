@@ -54,11 +54,13 @@ if (process.versions.electron) {
   console.log(`UI evidence: ${root}`)
 }
 
+/** The device pixels to a CSS pixel the pages are drawn at, as on a Mac's screen. */
+const SCALE = 2
 const PICTURE = "[data-expanded-file-preview] [data-zoom-surface] img"
 const SURFACE = "[data-expanded-file-preview] [data-zoom-surface]"
 
 async function check() {
-  const { app, BrowserWindow } = await import("electron")
+  const { app, BrowserWindow, screen } = await import("electron")
   const root = process.env.MAKO_UI_TEST_ROOT
   const base = process.env.MAKO_UI_TEST_URL.replace(/\/$/, "")
   app.setPath("userData", join(root, "profile"))
@@ -88,7 +90,7 @@ async function check() {
   }
   const load = async (path, width, height, mobile = false) => {
     await window.loadURL("about:blank")
-    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile })
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: SCALE, mobile })
     await send("Emulation.setTouchEmulationEnabled", mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
     await navigate(window, `${base}${path}`)
   }
@@ -143,11 +145,16 @@ async function check() {
     const y = rect.height <= box.height + tolerance || (rect.y <= box.y + tolerance && rect.y + rect.height >= box.y + box.height - tolerance)
     return x && y
   }
+  /**
+   * Chromium scales a wheel sent here by the screen's own scale over the one emulated, so a CI Mac's 1× screen halves
+   * it. Sent at `WHEEL` times its size, a wheel reaches the page at the size given.
+   */
+  const WHEEL = SCALE / screen.getDisplayMatching(window.getBounds()).scaleFactor
   /** Wheels at `point`; `stamps`, in ms since the epoch, say when each was made, as a trackpad's hardware stamps it. */
   const wheel = async (point, deltaY, { ctrl = false, deltaX = 0, times = 1, stamps } = {}) => {
     for (let at = 0; at < times; at++) {
       const timestamp = stamps ? stamps[at] / 1000 : undefined
-      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: point.x, y: point.y, deltaX, deltaY, modifiers: ctrl ? 2 : 0, timestamp })
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: point.x, y: point.y, deltaX: deltaX * WHEEL, deltaY: deltaY * WHEEL, modifiers: ctrl ? 2 : 0, timestamp })
     }
   }
   const key = async (key, code, keyCode, modifiers = 0) => {
@@ -159,8 +166,8 @@ async function check() {
   /**
    * A pinch out on a thumbnail at `point`, which opens the lightbox. A trackpad's (`trackpad`) is eight small ⌃-wheels
    * stamped 8 ms apart, as Chromium hands over a real pinch, which open only once they add up; a mouse's is one ⌃-wheel
-   * notch. Either opens however late a busy runner hands the page its wheels, since the page tells pinches apart by the
-   * wheels' own stamps. The wheels the page saw, how late it handled each after it was made, and what they landed on
+   * notch. Either opens however late a busy runner hands the page its wheels (a CI Mac handled these up to a second
+   * after their stamps), since the page tells pinches apart by the wheels' own stamps. The wheels the page saw, how late it handled each after it was made, and what they landed on
    * go to the log, and into the error if it doesn't open.
    */
   const pinchOpen = async (point, { trackpad = false } = {}) => {
@@ -175,6 +182,8 @@ async function check() {
     } catch (error) {
       throw new Error(`${error.message}; the page saw these wheels: ${await seen()}`, { cause: error })
     }
+    const sizes = await evaluate("window.__zoomWheels.map((wheel) => wheel.deltaY)")
+    assert.ok(sizes.length > 0 && sizes.every((size) => Math.abs(size - (trackpad ? -4 : -40)) < 0.5), `each wheel reached the page at the size sent: ${await seen()}`)
     console.log(`A ${trackpad ? "trackpad" : "mouse"} pinch opened the lightbox; the page saw these wheels: ${await seen()}`)
   }
   const LONE = "[data-inline-media=image] button"
@@ -243,13 +252,13 @@ async function check() {
     await press(page, "[data-expanded-file-preview] button", { text: "Fit" })
     await resting("fit")
     await press(page, "[data-expanded-file-preview] button", { text: "Actual size" })
-    // One picture pixel to one device pixel: its natural width over the device's 2 pixels a CSS pixel. A picture that
+    // One picture pixel to one device pixel: its natural width over the `SCALE` device pixels a CSS pixel. A picture that
     // fitted already shows at that size, and Actual size leaves it fitted.
     const natural = await evaluate(`document.querySelector(${JSON.stringify(PICTURE)}).naturalWidth`)
-    const larger = natural / 2 > state.fitted.width + 1
+    const larger = natural / SCALE > state.fitted.width + 1
     await resting(larger ? "actual" : "fit")
     state = await picture()
-    assert.ok(Math.abs(state.rect.width - Math.max(natural / 2, state.fitted.width)) < 2, `Actual size draws its pixels one to one: ${state.rect.width} for ${natural}`)
+    assert.ok(Math.abs(state.rect.width - Math.max(natural / SCALE, state.fitted.width)) < 2, `Actual size draws its pixels one to one: ${state.rect.width} for ${natural}`)
     assert.equal(await evaluate("[...document.querySelectorAll('[data-expanded-file-preview] button')].find((button) => button.textContent === 'Actual size')?.getAttribute('aria-pressed')"), "true", "Actual size reads pressed")
     await press(page, "[data-expanded-file-preview] button", { text: "Fit" })
     await resting("fit")
