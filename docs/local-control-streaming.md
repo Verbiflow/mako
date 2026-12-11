@@ -1128,3 +1128,70 @@ The baseline's encode-only bench (`bench-video-helper-encode.mjs`) counts its ow
 group, because its JSON argument contains the helper's path. Its process sampler also calls `ps -A` synchronously
 every 500 ms, which holds Node's event loop and skips slots on its own. Without the sampler, 1080p60 JPEG input
 skipped 34 of 602 slots with the old helper and none with this one, and raw 1080p60 input skipped 6 and 5.
+
+## December 11: recordings composed in the video helper
+
+A browser recording's worker decoded every screencast JPEG with sharp, resized it into the video (and again into the
+zoomed window while zoom ran), drew the pointer, ripple and key hint over it, and piped 6 MB of RGB a frame at 1080p
+to the helper. On a Mac that was 0.63–0.65 of a core on the host at 1080p60. Now the host sends the JPEG as it came
+and the helper composes the picture before it encodes.
+
+**What moved.** The host still decides everything about the look. `layoutRecordingFrame` (`recording-render.ts`)
+works out the canvas (the page fit into the video, larger while zoomed), the window kept from it, and each sprite and
+where it goes, from the same motion and the same rasterized art as before. The worker registers each sprite with the
+helper once (`'S'`: an id and premultiplied pixels; `'X'` when it's evicted from a 48 MB budget), and per picture
+sends a format 3 `'F'`: the size, the ground colour, the canvas and window, the sprite ids and places in drawing
+order, and the JPEG, or no JPEG when the page is the one it last sent. A picture that only holds the last one is a
+13-byte format 4. The helper (`native/video-composite/composite.c`, shared by the Mac and Linux helpers) decodes the
+JPEG, scales it into the canvas, fills the bars, and blends the sprites in order. It never draws, eases or moves a
+pointer. `native/video-composite/composite.h` documents the commands.
+
+**Same pixels.** Each step copies what sharp did, so that the two paths stay interchangeable:
+
+- Decode. On a Mac, VideoToolbox decodes a baseline 4:2:0 JPEG to full-range planes, and the helper upsamples and
+  converts them with libjpeg's fancy upsampling and its fixed-point colour conversion. Any other JPEG goes through
+  ImageIO. On Linux, libjpeg-turbo decodes with its accurate DCT (not the fast DCT live video uses), which is sharp's
+  decoder.
+- Scale. `native/video-composite/scale.c` ports libvips 8.18's resize as sharp 0.35 runs it, byte for byte: Lanczos3
+  reduce in libvips's row strips, bicubic enlarge, its rounding and fused multiply-adds
+  (`npm run test:video-composite-scale`, 472 cases, 0 bytes differ on a Mac and in a Linux container). sharp decodes
+  a JPEG it shrinks three times or more at a fraction of its size, which the helper doesn't, so such a picture is still
+  rendered on the host.
+- Blend. Premultiplied sprites over the picture, rounded.
+
+The zoomed window used to pass through a quality 80 JPEG between its two sharp steps, because its `toBuffer()` had
+no format. That round trip cost 36.6–39.4 dB against the same resize kept raw, up to 68 levels around text. It's an
+accident, not a look, so the host path now keeps raw pixels too (zoomed frames are a little sharper).
+
+`scripts/prove-recording-composite.ts` renders the same frames both ways. It uses real screencast JPEGs from a
+scratch Chromium at a device pixel ratio of 1 (1920×1080) and 2 (1280×800, whose JPEGs Chrome sends at 1728×1080 or
+2560×1600), and drives one timeline of glides, a click, typed keys and zoom through `pointerAt`, `captionAt` and
+`zoomAt`. On a Mac, 120 frames per scenario, every case (pointer, ripple, key hint, zoom, each at both ratios) has a
+largest channel difference of 3 or 4, a mean of 0.005–0.015 and a PSNR of 66–71 dB. The page alone, without sprites,
+differs by the same amount, so it's the JPEG decoders' inverse DCT, which rounds a level or two apart between
+VideoToolbox and libjpeg. The blend adds at most a level where libvips truncates in floating point and the helper
+rounds.
+
+**Negotiated.** The host asks `mako-video features` once per helper and composes only with one that answers
+`"composite":1`. The Windows helper, an older helper and one whose answer can't be read get rendered pictures as
+before (`scripts/test-video-helper-protocol.ts`, `scripts/test-recording-composite.ts`).
+
+**Measured** on an Apple silicon Mac (other work running, load average 6–10), `bench-control-media.mjs --only=recording`,
+25 s of the moving fixture through the product's recording, two runs each:
+
+| Case | Distinct fps before | after | Host cores before | after | Helper cores before | after | Helper peak RSS MB before | after | Finalize ms before | after |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1920×1080 at 60 | 57.8, 57.8 | 57.8, 57.8 | 0.65, 0.63 | 0.17, 0.16 | 0.15, 0.16 | 0.26, 0.26 | 56, 63 | 70, 69 | 603, 627 | 648, 603 |
+| 1280×800 at 60 | 57.8, 57.9 | 57.6, 57.7 | 0.49, 0.46 | 0.16, 0.17 | 0.10, 0.10 | 0.15, 0.15 | 45, 45 | 55, 55 | 605, 403 | 404, 606 |
+| 1920×1080 at 30 | 29.5, 29.1 | 29.2, 27.4 | 0.39, 0.37 | 0.14, 0.13 | 0.08, 0.08 | 0.13, 0.12 | 62, 56 | 64, 64 | 404, 620 | 405, 607 |
+| 1280×800 at 30 | 28.5, 29.6 | 29.6, 29.6 | 0.30, 0.30 | 0.15, 0.13 | 0.05, 0.05 | 0.09, 0.08 | 47, 44 | 49, 50 | 403, 402 | 402, 402 |
+
+Every frame the page sent reached the video before and after: the scratch Chrome's screencast delivers 57.7–58.0
+frames a second at 60 here, and the recordings encoded all of them. 60 distinct frames a second is therefore out of
+this bench's reach on either path. What changed is the host's cost, the worker's drawing time (7.4–7.6 s of render
+per 25 s 1080p60 recording before, 14–16 ms of layout after) and the headroom that leaves under load. On the desk
+(`audit-control-preview.mjs --shared-host --seconds=20 --recording`, three runs each), the recording encoded
+47.3–57.3 frames a second before and 57.6–57.9 after, and the host and its encoder together took 1.59–1.69 cores
+before and 0.77 after. All six runs fail the audit's own marker check the same way (174–179 unreadable frames, the
+longest about 2.9 s), on main as on this branch: the audit's recording runs with zoom on, the default since
+#2256, and a zoomed frame moves the markers the check reads.

@@ -349,10 +349,12 @@ exec ${quote(helper)} "$@"
     throttling = true
     throttled = (async () => {
       while (throttling) {
-        // Stopped 120 ms of every 125: the video helper encodes a 640×480 picture in a few milliseconds, so less
-        // pressure than this never fills the retained history this checks.
+        // Stopped 240 ms of every 245: the video helper encodes a 640×480 picture in a few milliseconds, so less
+        // pressure than this never fills the retained history this checks. A helper that composes takes the JPEG
+        // instead of 0.9 MB of pixels, so its pipe holds more pictures: stopped 120 ms of 125, the lag reached
+        // 1.78 s of the 1.9 s this needs in 2 runs of 3.
         process.kill(encoderPid, "SIGSTOP")
-        await delay(120)
+        await delay(240)
         process.kill(encoderPid, "SIGCONT")
         await delay(5)
       }

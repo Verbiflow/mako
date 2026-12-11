@@ -62,11 +62,13 @@ function releasePixels() {
   pixels = undefined
 }
 /**
- * Whether the helper draws this picture as sharp would. sharp decodes a JPEG it shrinks by three or more at a fraction
- * of its size (shrink-on-load), which the helper doesn't; such a picture is rendered here.
+ * Whether the helper draws this picture as sharp would. It decodes only JPEG, which every screencast frame is; another
+ * source picture (a PNG) is rendered here. sharp decodes a JPEG it shrinks by three or more at a fraction of its size
+ * (shrink-on-load), which the helper doesn't, so such a picture is rendered here too.
  */
-function helperDraws(frame: { width: number; height: number }, layout: RecordingLayout) {
-  return Math.max(frame.width / layout.canvas.width, frame.height / layout.canvas.height) < 3
+function helperDraws(source: Buffer, frame: { width: number; height: number }, layout: RecordingLayout) {
+  const jpeg = source.length > 3 && source[0] === 0xff && source[1] === 0xd8 && source[2] === 0xff
+  return jpeg && Math.max(frame.width / layout.canvas.width, frame.height / layout.canvas.height) < 3
 }
 port.on("message", (input) => {
   const parsed = command.safeParse(input)
@@ -107,7 +109,7 @@ port.on("message", (input) => {
           const { bytes, frame, ...overlay } = value.image
           const source = Buffer.from(bytes)
           const layout = composes ? await renderer.layout(frame, value.at, overlay, width, height) : undefined
-          if (layout && helperDraws(frame, layout)) {
+          if (layout && helperDraws(source, frame, layout)) {
             // The same page picture as last time (the pointer moved over a still page) isn't sent again.
             composed = { layout, jpeg: lastJpeg?.equals(source) ? undefined : source }
             lastJpeg = source
