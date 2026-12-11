@@ -77,7 +77,7 @@ export const ProposalBlock = memo(function ProposalBlock({
       {proposal.why ? <p data-proposal-why className="text-ui text-foreground">“{proposal.why}”</p> : null}
       {/* While it waits, all of it: approving approves exactly what was shown. Once decided, a long new definition's
           settings fold under its prompt and triggers, a press away. */}
-      <DefinitionChange change={proposal.change} {...(proposal.before !== undefined && { before: proposal.before })} {...(proposal.after !== undefined && { after: proposal.after })} settled={!pending} className="-mx-2 mt-1" />
+      <DefinitionChange change={proposal.change} startOff={proposal.startOff === true} {...(proposal.before !== undefined && { before: proposal.before })} {...(proposal.after !== undefined && { after: proposal.after })} settled={!pending} className="-mx-2 mt-1" />
       {pending ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" data-proposal-answer="approve" disabled={sending !== null} onClick={() => void decide(true)} className={cn(BUTTON, PRIMARY)}>
@@ -102,7 +102,7 @@ export const ProposalBlock = memo(function ProposalBlock({
         </div>
       ) : null}
       {pending ? (
-        <p data-proposal-note className="-mt-1 text-label text-faint">{proposal.change === "delete" ? "Removed from .mako/automations.json" : proposal.change === "enable" ? localWords("It then runs on its own on this Mac") : proposal.change === "create" ? "Saved to .mako/automations.json, off until you turn it on" : "Saved to .mako/automations.json"}</p>
+        <p data-proposal-note className="-mt-1 text-label text-faint">{proposal.change === "delete" ? "Removed from .mako/automations.json" : proposal.change === "enable" ? localWords("It then runs on its own on this Mac") : "Saved to .mako/automations.json"}</p>
       ) : (
         <p data-proposal-ended className={cn("text-label", proposal.status === "approved" ? "text-positive" : proposal.status === "stale" ? "text-caution" : "text-muted-foreground")}>
           {PROPOSAL_STATUS_WORDS[proposal.status]}

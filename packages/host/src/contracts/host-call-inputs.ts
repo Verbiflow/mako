@@ -2181,6 +2181,7 @@ const inputs = {
           ])
           .optional(),
         why: z.string().optional(),
+        startOff: z.boolean().optional(),
         proposal: z.string().optional(),
         limit: z.number().optional(),
         clientKey: z.string(),
@@ -4102,6 +4103,7 @@ const inputs = {
         quote: z.string().optional(),
         replaces: z.string().optional(),
         rule: z.boolean().optional(),
+        folder: z.string().optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),
@@ -5231,6 +5233,7 @@ const inputs = {
   "mako:thread-titles-import": () =>
     z.tuple([z.array(z.object({ thread: z.string(), title: z.string() }))]),
   "mako:thread-unfollow": () => z.tuple([]),
+  "mako:thread-watched": () => z.tuple([z.string(), z.boolean()]),
   "mako:threads": () =>
     z.tuple([
       z
@@ -6114,6 +6117,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:thread-titles", "threads"],
   ["mako:thread-titles-import", "threads"],
   ["mako:thread-unfollow", "threads"],
+  ["mako:thread-watched", "conversations"],
   ["mako:threads", "threads"],
   ["mako:threads-act", "conversations"],
   ["mako:threads-move", "conversations"],

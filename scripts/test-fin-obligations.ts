@@ -54,7 +54,8 @@ try {
   assert.equal(answer.ask, reports[1]!.id, "the answer receipt names only B")
   assert.equal(kept(await world.agents.answer(apex.caller, { to: "b", ask: reports[1]!.id, answer: "Review", clientKey: "answer-b" })).deduped, true)
   assert.equal((await read(1)).pending, undefined)
-  await world.agents.send(apex.caller, { to: "a", text: "Informational context only.", reply: "none", clientKey: "unrelated-message" })
+  // A message to a Fin with nothing open closes nothing of its siblings'.
+  await world.agents.send(apex.caller, { to: "b", text: "Informational context only.", reply: "none", clientKey: "unrelated-message" })
   await world.settle(100)
   world.live.transfer(apex.conversation, { id: randomUUID(), provider: "claude", text: "Continue coordination after handoff.", attachments: [] })
   await world.settle(100)
@@ -96,7 +97,22 @@ try {
   assert.ok("children" in list && list.children.find((child) => child.name === "a")?.pendingQuestions === 10)
   await world.restart()
   assert.equal((await read(0)).pending?.more, 2)
-  console.log("fin obligations: burst A/B/C, exact resolution, quiet narration, harness/restart, supersession, access and bounded ID paging pass")
+  // Its Apex messaging C instead of answering: C goes on from that message, so the question of C's it heard closes (set
+  // aside, never answered), and A's, which nothing went past, stay open. A restart keeps it so.
+  const child = (index: number) => fins[index]!.child!
+  const asking = world.store.openReportAsks(child(2)).map((report) => report.id)
+  assert.deepEqual(asking, [reports[2]!.id])
+  const sent = kept(await world.agents.send(apex.caller, { to: "c", text: "Go on with the release instead.", clientKey: "act-not-answer" }))
+  assert.deepEqual(sent.closes, asking, "the receipt names the question the message closes")
+  await world.settle(200)
+  assert.ok(world.prompts.some((turn) => turn.conversation === fin(2) && turn.text.includes("closes your open question")), "C is told which question closed")
+  assert.equal((await read(2)).pending, undefined, "C's question no longer waits")
+  assert.equal(world.store.answerOf(asking[0]!), undefined, "set aside, not answered")
+  assert.equal(world.store.asideOf(asking[0]!)?.why, "message")
+  assert.equal((await read(0)).pending?.more, 2, "A's questions aren't touched by C's message")
+  await world.restart()
+  assert.equal((await read(2)).pending, undefined)
+  console.log("fin obligations: burst A/B/C, exact resolution, quiet narration, harness/restart, supersession, access, bounded ID paging, and a message closing what it went past pass")
 } finally {
   await world.close()
   rmSync(root, { recursive: true, force: true })
@@ -222,11 +238,14 @@ try {
     assert.equal(kept(await cohort.agents.report(cohort.caller(workers[0]!.conversation!), input(0))).deduped, true)
     assert.equal(kept(await cohort.agents.report(cohort.caller(workers[0]!.conversation!), { ...input(0), artifacts: [{ kind: "commit", ref: "f".repeat(40) }] })).deduped, true)
     assert.equal(cohort.store.reportsOf(workers[0]!.child!).find((report) => report.id === reports[0]!.id)?.artifacts?.[0]?.ref, targets.get(reports[0]!.id), "replaying the same report ID cannot replace its original target")
-    kept(await cohort.agents.send(apex.caller, { to: workers[0]!.name, text: "Informational context.", reply: "none", clientKey: "information-only" }))
+    // A message to one worker instead of an answer closes every question of that worker's, and no other worker's.
+    const own = cohort.store.openReportAsks(workers[0]!.child!).map((report) => report.id).sort()
+    const informed = kept(await cohort.agents.send(apex.caller, { to: workers[0]!.name, text: "Informational context.", reply: "none", clientKey: "information-only" }))
+    assert.deepEqual([...(informed.closes ?? [])].sort(), own)
     for (const worker of workers) kept(await cohort.agents.read(apex.caller, { child: worker.name }))
     await cohort.settle(100)
     assert.equal(cohort.prompts.filter((turn) => turn.conversation === apex.conversation).length, before, "duplicate reports/resolutions and reads do not form a wake loop")
-    assert.deepEqual(workers.flatMap((worker) => cohort.store.openReportAsks(worker.child!)).map((report) => report.id).sort(), expected)
-    console.log("fin obligations: ten delivered/read reports, two exact resolutions, eight original IDs after quiet narration/handoff/restart; duplicate receipts stay quiet")
+    assert.deepEqual(workers.flatMap((worker) => cohort.store.openReportAsks(worker.child!)).map((report) => report.id).sort(), expected.filter((id) => !own.includes(id)))
+    console.log("fin obligations: ten delivered/read reports, two exact resolutions, eight original IDs after quiet narration/handoff/restart; duplicate receipts stay quiet; a message closes only its own Fin's questions")
   } finally { await cohort.close(); rmSync(dir, { recursive: true, force: true }) }
 }

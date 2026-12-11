@@ -166,7 +166,8 @@ What confuses agents in Mako's own tools is counted from real Threads
 (`base/tool-refusals.ts`). Each `mako` tool call that's refused or fails is one
 line of `tool-refusals.jsonl` beside the host log: the tool, its code (a
 refusal's own, `invalid-input` for arguments the schema refused, `usage` for the
-`mako` command's own arguments, else `failed`), the harness, and how many calls
+`mako` command's own arguments, else `failed`), the harness, the conversation's id (so
+Agent friction can leave out an automation's own runs), and how many calls
 of that tool in a row had failed before it in the conversation (`repeat`, a
 streak ending after ten quiet minutes); a call that goes after a streak is one
 more line, `recovered`. No argument's value and no refusal's words are kept: they
