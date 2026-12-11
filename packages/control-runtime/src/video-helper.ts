@@ -201,18 +201,8 @@ export class VideoHelper {
       header.writeUInt16BE(size?.width ?? 0, 13)
       header.writeUInt16BE(size?.height ?? 0, 15)
     }
-    this.send(Buffer.concat([header, bytes]), taken)
-  }
-
-  /** A sprite command ('S', 'X'), its body built in `video-helper-composite.ts`. */
-  instruct(type: "S" | "X", body: Uint8Array): void {
-    this.#command(type, body)
-  }
-
-  /** A picture command, counted until the helper's input has it: `picture`'s, or one `video-helper-composite.ts` built. */
-  send(body: Uint8Array, taken?: (error?: Error) => void): void {
     this.#writing++
-    const sent = this.#command("F", body, (error) => {
+    const sent = this.#command("F", Buffer.concat([header, bytes]), (error) => {
       this.#writing--
       taken?.(error ?? undefined)
     })
@@ -243,7 +233,7 @@ export class VideoHelper {
   }
 
   /** False when the command wasn't sent: the helper has ended or is closing. */
-  #command(type: "K" | "B" | "R" | "F" | "V" | "S" | "X", body: Uint8Array, written?: (error?: Error | null) => void): boolean {
+  #command(type: "K" | "B" | "R" | "F" | "V", body: Uint8Array, written?: (error?: Error | null) => void): boolean {
     if (this.#ended || this.#closing || !this.#child.stdin.writable) return false
     const header = Buffer.alloc(5)
     header.write(type, 0, "latin1")

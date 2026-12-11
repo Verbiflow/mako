@@ -42,8 +42,8 @@ FROM node AS video
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev pkg-config \
       libx11-dev libxext-dev libxdamage-dev libxfixes-dev libxcomposite-dev libopenh264-dev libyuv-dev libturbojpeg0-dev \
     && rm -rf /var/lib/apt/lists/*
-COPY video/ /build/
-RUN gcc -O2 -Wall -Werror -o /build/mako-video /build/mako-video.c /build/composite.c /build/scale.c -I/build \
+COPY video/mako-video.c /build/
+RUN gcc -O2 -Wall -Werror -o /build/mako-video /build/mako-video.c \
       $(pkg-config --cflags --libs x11 xext xdamage xfixes xcomposite openh264 libturbojpeg) -lyuv -lm
 
 # Mako's computer-use driver for Linux: Cua's driver at the commit vendor/cua-driver pins, with Mako's reviewed patch,

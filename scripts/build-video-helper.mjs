@@ -3,8 +3,6 @@
 //
 //   macOS  native/video-macos/main.swift: ScreenCaptureKit and VideoToolbox. Shipped in the app's Contents/MacOS;
 //          a checkout's hosts share this build, which `build:electron` makes.
-//   Both   native/video-composite/*.c: a recording's pictures composed in the helper (composite.h), compiled into the
-//          macOS and Linux helpers alike.
 //   Linux  native/video-linux/mako-video.c against the system's X11, OpenH264, libyuv and libjpeg-turbo (Debian:
 //          libx11-dev libxext-dev libxdamage-dev libxfixes-dev libxcomposite-dev libopenh264-dev libyuv-dev
 //          libturbojpeg0-dev). The machine image compiles it the same way (runtime/host/Dockerfile). Where GIO,
@@ -18,7 +16,7 @@
 // Output: build/mako-video (build/mako-video.exe on Windows), or --output <path>. Skipped where the compiler or a
 // library is missing, unless --require; the source being older than the output skips it too (--if-fresh).
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -34,8 +32,6 @@ const source = join(root, {
   darwin: "native/video-macos/main.swift",
   win32: "native/video-windows/mako-video.cpp",
 }[process.platform] ?? "native/video-linux/mako-video.c")
-const compositeFolder = join(root, "native/video-composite")
-const composite = windows ? [] : readdirSync(compositeFolder).filter((name) => name.endsWith(".c")).map((name) => join(compositeFolder, name))
 
 function skip(reason) {
   if (require) throw new Error(`mako-video can't be built here: ${reason}`)
@@ -53,30 +49,17 @@ function msvc() {
 }
 if (args.includes("--if-fresh")) {
   const built = statSync(output, { throwIfNoEntry: false })
-  const sources = [source, ...composite, ...(windows ? [] : [join(compositeFolder, "composite.h"), join(compositeFolder, "scale.h")])]
-  if (built && sources.every((file) => built.mtimeMs >= statSync(file).mtimeMs)) {
+  if (built && built.mtimeMs >= statSync(source).mtimeMs) {
     console.log(`[video-helper] ${output} is current`)
     process.exit(0)
   }
 }
 mkdirSync(dirname(output), { recursive: true })
 try {
-  if (process.platform === "darwin") {
-    // ScreenCaptureKit's window filter and point scale need macOS 14. The composite code is C, compiled first and
-    // seen from Swift through its header.
-    const objects = mkdtempSync(join(tmpdir(), "mako-video-obj-"))
-    try {
-      const compiled = composite.map((file, index) => {
-        const object = join(objects, `${index}.o`)
-        execFileSync("xcrun", ["clang", "-O2", "-Wall", "-Werror", "-target", "arm64-apple-macosx14.0", "-c", file, "-o", object], { stdio: "inherit" })
-        return object
-      })
-      execFileSync("xcrun", ["swiftc", "-O", "-swift-version", "5", source, ...compiled, "-import-objc-header", join(compositeFolder, "composite.h"),
-        "-target", "arm64-apple-macosx14.0", "-o", output], { stdio: "inherit" })
-    } finally {
-      rmSync(objects, { recursive: true, force: true })
-    }
-  } else if (windows) {
+  if (process.platform === "darwin")
+    // ScreenCaptureKit's window filter and point scale need macOS 14.
+    execFileSync("xcrun", ["swiftc", "-O", "-swift-version", "5", source, "-target", "arm64-apple-macosx14.0", "-o", output], { stdio: "inherit" })
+  else if (windows) {
     const { vcvars, arch } = msvc()
     const objects = mkdtempSync(join(tmpdir(), "mako-video-obj-"))
     const compile = ["cl", "/nologo", "/O2", "/MT", "/std:c++20", "/EHsc", "/permissive-", "/W3", "/DUNICODE", "/D_UNICODE", `/Fo${objects}\\`, source, `/Fe${output}`, "/link", "/SUBSYSTEM:CONSOLE"]
@@ -98,7 +81,7 @@ try {
       if (portal) throw error
       console.warn(`[video-helper] no ${portalNames.join(", ")}: built without ScreenCast portal capture`)
     }
-    execFileSync("cc", ["-O2", "-Wall", "-Werror", "-o", output, source, ...composite, `-I${compositeFolder}`, ...flags, ...portalFlags, "-lyuv", "-lm"], { stdio: "inherit" })
+    execFileSync("cc", ["-O2", "-Wall", "-Werror", "-o", output, source, ...flags, ...portalFlags, "-lyuv", "-lm"], { stdio: "inherit" })
   }
 } catch (error) {
   skip(error instanceof Error ? error.message.split("\n")[0] : String(error))

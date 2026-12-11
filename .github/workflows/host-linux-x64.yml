@@ -10,7 +10,6 @@ on:
       - .github/actions/install-dependencies/**
       - .github/workflows/host-linux-x64.yml
       - native/video-linux/**
-      - native/video-composite/**
       - packages/**
       - runtime/host/**
       - scripts/lib/harness-builds.mjs
@@ -46,7 +45,6 @@ on:
       - scripts/driver-third-party-notices.mjs
       - scripts/linux-host/**
       - native/video-linux/**
-      - native/video-composite/**
       - scripts/test-host-linux.mjs
       - scripts/test-linux-locks.mjs
 

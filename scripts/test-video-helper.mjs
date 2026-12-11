@@ -7,10 +7,6 @@
 //   3. A smaller box gives a key frame at that size.
 //   4. A window covered by another: its own pixels, never the cover's; its end ends the video.
 //   5. Pictures in (a JPEG, raw RGB): one unit each.
-//   6. A recording's composed pictures (native/video-composite/composite.h): `features` names the version; `draw` mode
-//      writes a JPEG's page, decoded as sharp decodes it, with a sprite blended at its place; sprites, pictures and
-//      "again" are taken in order; a picture naming a sprite let go ends the helper, saying why. Encoded, the again
-//      is a unit at its own time and no key frame.
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { readFileSync, readdirSync, writeFileSync } from "node:fs"
@@ -19,8 +15,6 @@ import { fileURLToPath } from "node:url"
 import { BrowserVideo } from "../packages/control-runtime/dist/browser.js"
 import { VideoHelper, helperCapture } from "../packages/control-runtime/dist/desktop.js"
 import { decodeControlVideo } from "../packages/control-runtime/dist/contracts/control-video.js"
-import { againBody, composedPictureBody, helperCommandHeader, releaseBody, spriteBody } from "../packages/control-runtime/dist/video-helper-composite.js"
-import sharp from "sharp"
 
 const repo = resolve(fileURLToPath(import.meta.url), "../..")
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -32,9 +26,7 @@ async function until(read, check, what, ms = 10_000) {
   }
 }
 const helper = "/tmp/mako-video"
-const composite = join(repo, "native/video-composite")
-const libraries = execFileSync("pkg-config", ["--cflags", "--libs", "x11", "xext", "xdamage", "xfixes", "xcomposite", "openh264", "libturbojpeg"]).toString().trim().split(/\s+/)
-execFileSync("gcc", ["-O2", "-Wall", "-Werror", "-o", helper, join(repo, "native/video-linux/mako-video.c"), join(composite, "composite.c"), join(composite, "scale.c"), `-I${composite}`, ...libraries, "-lyuv", "-lm"])
+execFileSync("sh", ["-c", `gcc -O2 -Wall -Werror -o ${helper} ${join(repo, "native/video-linux/mako-video.c")} $(pkg-config --cflags --libs x11 xext xdamage xfixes xcomposite openh264 libturbojpeg) -lyuv -lm`])
 execFileSync("gcc", ["-O2", "-o", "/tmp/xanim", join(repo, "scripts/fixtures/xanim.c"), "-lX11"])
 process.env.DISPLAY = ":98"
 const children = [spawn("Xvfb", [":98", "-screen", "0", "1280x800x24", "-nolisten", "tcp"], { stdio: "ignore" })]
@@ -158,94 +150,6 @@ try {
   assert.deepEqual([units[1].kind, units[1].width, units[1].height], ["key", 100, 50], "a new size starts with a key frame")
   frames.close()
   assert.equal(ended, undefined)
-
-  // 6.
-  const features = JSON.parse(execFileSync(helper, ["features"], { encoding: "utf8" }).trim())
-  assert.equal(features.composite, 1, "features names the composite version")
-  // scale.c reduces exactly as sharp does on arm64 only (scripts/test-video-composite-scale.mjs); elsewhere the host does.
-  assert.equal(features.reduce, process.arch === "arm64" ? 1 : 0, "features says reduce only where it is exact")
-  const [pageWidth, pageHeight] = [64, 48]
-  const page = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${pageWidth}" height="${pageHeight}">
-    <defs><linearGradient id="g"><stop offset="0" stop-color="#1e6bd6"/><stop offset="1" stop-color="#f0c419"/></linearGradient></defs>
-    <rect width="100%" height="100%" fill="url(#g)"/><circle cx="40" cy="20" r="12" fill="#c0392b"/><rect x="6" y="30" width="20" height="9" fill="#2c3e50"/>
-  </svg>`)).jpeg({ quality: 80 }).toBuffer()
-  // sharp's decode is the page's reference: the helper decodes with the same library's accurate DCT.
-  const reference = await sharp(page).removeAlpha().raw().toBuffer()
-  // A 5×3 sprite of premultiplied R,G,B,A: opaque, half covered and clear pixels.
-  const [spriteWidth, spriteHeight] = [5, 3]
-  const sprite = Buffer.alloc(spriteWidth * spriteHeight * 4)
-  for (let index = 0; index < spriteWidth * spriteHeight; index++) {
-    const alpha = [255, 128, 0, 200, 64][index % 5]
-    sprite.set([Math.round(250 * alpha / 255), Math.round(20 * alpha / 255), Math.round(90 * alpha / 255), alpha], index * 4)
-  }
-  /** The page with the sprite over it at each place, clipped: premultiplied over opaque, rounded to the nearest level. */
-  const expected = (...places) => {
-    const picture = Buffer.from(reference)
-    for (const [left, top] of places) {
-      for (let y = 0; y < spriteHeight; y++)
-        for (let x = 0; x < spriteWidth; x++) {
-          const [px, py] = [left + x, top + y]
-          if (px < 0 || py < 0 || px >= pageWidth || py >= pageHeight) continue
-          const source = (y * spriteWidth + x) * 4, keep = 255 - sprite[source + 3]
-          for (let c = 0; c < 3; c++) {
-            const at = (py * pageWidth + px) * 3 + c
-            picture[at] = sprite[source + c] + Math.floor((picture[at] * keep + 127) / 255)
-          }
-        }
-    }
-    return picture
-  }
-  const drawer = spawn(helper, ["draw"], { stdio: ["pipe", "pipe", "pipe"] })
-  let drawnBytes = Buffer.alloc(0)
-  let said = ""
-  drawer.stderr.on("data", (chunk) => (said += chunk))
-  drawer.stdout.on("data", (chunk) => (drawnBytes = Buffer.concat([drawnBytes, chunk])))
-  const exited = new Promise((done) => drawer.once("close", done))
-  const send = (type, body) => drawer.stdin.write(Buffer.concat([helperCommandHeader(type, body.length), body]))
-  const pictures = () => {
-    const list = []
-    for (let at = 0; at + 4 <= drawnBytes.length && at + 4 + drawnBytes.readUInt32BE(at) <= drawnBytes.length; at += 4 + drawnBytes.readUInt32BE(at)) {
-      const length = drawnBytes.readUInt32BE(at)
-      list.push({ width: drawnBytes.readUInt16BE(at + 4), height: drawnBytes.readUInt16BE(at + 6), sequence: drawnBytes.readUInt32BE(at + 8), rgb: drawnBytes.subarray(at + 12, at + 4 + length) })
-    }
-    return list
-  }
-  const layout = (sprites, jpeg) => ({ width: pageWidth, height: pageHeight, background: { r: 9, g: 9, b: 11 }, canvas: { width: pageWidth, height: pageHeight, left: 0, top: 0 }, sprites, jpeg })
-  send("S", spriteBody(7, spriteWidth, spriteHeight, sprite))
-  send("F", composedPictureBody(1, 100, layout([{ id: 7, left: 21, top: 13 }, { id: 7, left: -2, top: pageHeight - 2 }], page)))
-  send("X", releaseBody(7))
-  // The last page again, with no JPEG and no sprite: the sprite let go is gone, the page kept.
-  send("F", composedPictureBody(2, 133, layout([])))
-  send("F", againBody(3, 166))
-  const drawn = await until(pictures, (list) => list.length === 3, "three drawn pictures")
-  assert.deepEqual(drawn.map((picture) => [picture.width, picture.height, picture.sequence]), [[64, 48, 1], [64, 48, 2], [64, 48, 3]])
-  const differences = (a, b) => a.reduce((count, value, index) => count + (value !== b[index] ? 1 : 0), 0)
-  const placed = expected([21, 13], [-2, pageHeight - 2])
-  assert.ok(differences(placed, reference) > 20, "the expected picture shows both sprites")
-  assert.equal(differences(drawn[0].rgb, placed), 0, "the sprite blended at its places, one clipped, over the page as sharp decodes it")
-  assert.equal(differences(drawn[1].rgb, reference), 0, "a picture without a JPEG composes the last page, and a released sprite is gone")
-  assert.ok(drawn[2].rgb.equals(drawn[1].rgb), "again is the last picture at its new sequence")
-  // A picture that names a sprite it wasn't given (released) ends the helper, and says why.
-  send("F", composedPictureBody(4, 200, layout([{ id: 7, left: 0, top: 0 }])))
-  await exited
-  assert.match(said, /^ended: A composed picture named a sprite/m)
-  assert.equal(pictures().length, 3)
-
-  const encodedUnits = []
-  let encodedEnded
-  const encoding = new VideoHelper(helper, { kind: "frames" }, { fps: 30 }, { unit: (packet) => encodedUnits.push(packet), ended: (reason) => (encodedEnded = reason) })
-  encoding.instruct("S", spriteBody(9, spriteWidth, spriteHeight, sprite))
-  encoding.send(composedPictureBody(11, 500, layout([{ id: 9, left: 30, top: 30 }], page)), () => {})
-  encoding.send(againBody(12, 533), () => {})
-  encoding.instruct("X", releaseBody(9))
-  await until(() => encodedUnits, (sent) => sent.length === 2, "a unit for the composed picture and one for its again")
-  assert.deepEqual(encodedUnits.map((unit) => [unit.kind, unit.sequence, unit.capturedAt, unit.width, unit.height]), [["key", 11, 500, 64, 48], ["delta", 12, 533, 64, 48]])
-  encoding.key()
-  await until(() => encodedUnits, (sent) => sent.length === 3, "a key frame of the kept picture")
-  assert.deepEqual([encodedUnits[2].kind, encodedUnits[2].sequence], ["key", 12])
-  encoding.close()
-  assert.equal(encodedEnded, undefined)
-  console.log("  composite: features 1; draw composes a sprite over a JPEG exactly; S, X, F3 and F4 in order; again encodes as a delta")
   console.log("video helper passed")
 } finally {
   for (const child of children.reverse()) child.kill("SIGKILL")

@@ -3,76 +3,9 @@ import { join } from "node:path"
 import { Mp4Writer, readMp4 } from "./mp4.js"
 import { onMac, onWindows } from "./platform.js"
 import { VideoHelper, videoHelperExecutable } from "./video-helper.js"
-import { againBody, composedPictureBody, releaseBody, spriteBody, type ComposedPicture } from "./video-helper-composite.js"
-import { RECORDING_BACKGROUND, type RecordingLayout, type Sprite } from "./recording-render.js"
 
 /** The quality recordings ask the helper for: VideoToolbox's 0.85, or OpenH264's quantizer 21. */
 const RECORDING_QUALITY = 85
-
-/** Sprite pixels a composing helper keeps at most; past it the least recently drawn are released. */
-/**
- * Pictures given to the helper and not yet answered with a unit, at most, this one included. The Mac helper works on
- * up to three at once (reading, drawing, encoding) and a real-time session may hold one until the next comes.
- */
-const UNANSWERED = 4
-const SPRITE_BUDGET = 48 * 1024 * 1024
-
-/** A sprite's straight-alpha RGBA as premultiplied RGBA, rounded to the nearest level, as the helper blends it. */
-export function premultiply(sprite: Sprite): Buffer {
-  const out = Buffer.allocUnsafe(sprite.width * sprite.height * 4)
-  const pixels = sprite.pixels
-  for (let index = 0; index < out.length; index += 4) {
-    const alpha = pixels[index + 3]!
-    out[index] = Math.round((pixels[index]! * alpha) / 255)
-    out[index + 1] = Math.round((pixels[index + 1]! * alpha) / 255)
-    out[index + 2] = Math.round((pixels[index + 2]! * alpha) / 255)
-    out[index + 3] = alpha
-  }
-  return out
-}
-
-/**
- * The sprites a composing helper holds, by the key the renderer rasterized them under: each is sent the first time a
- * picture needs it and then named by id. Held pixels stay within a budget; the least recently drawn go first, never
- * one the picture being sent needs.
- */
-export class HelperSprites {
-  /** In order of last use, oldest first. */
-  private readonly held = new Map<string, { id: number; bytes: number }>()
-  private nextId = 1
-  private bytes = 0
-  /** Every sprite sent, for tests and the recording's timing. */
-  sent = 0
-
-  constructor(private readonly budget = SPRITE_BUDGET) {}
-
-  /** The ids for a picture's sprites, sending the new ones and releasing old ones past the budget, in this order. */
-  place(layout: RecordingLayout, send: (id: number, sprite: Sprite) => void, release: (id: number) => void) {
-    const placed = layout.groups.flat()
-    const needed = new Set(placed.map((item) => item.key))
-    const ids: ComposedPicture["sprites"] = []
-    for (const item of placed) {
-      let entry = this.held.get(item.key)
-      if (entry) this.held.delete(item.key)
-      else {
-        entry = { id: this.nextId++, bytes: item.sprite.pixels.length }
-        send(entry.id, item.sprite)
-        this.sent++
-        this.bytes += entry.bytes
-      }
-      this.held.set(item.key, entry)
-      ids.push({ id: entry.id, left: item.left, top: item.top })
-    }
-    for (const [key, entry] of this.held) {
-      if (this.bytes <= this.budget) break
-      if (needed.has(key)) continue
-      this.held.delete(key)
-      this.bytes -= entry.bytes
-      release(entry.id)
-    }
-    return ids
-  }
-}
 
 /** The helper that encodes recordings here, or why there is none. */
 export function recordingEncoder(): string {
@@ -103,17 +36,11 @@ export class RecordingEncoderProcess {
   private sequence = 0
   /** The time each picture was given, by its sequence, until its unit comes. */
   private readonly times = new Map<number, number>()
-  /** The newest picture the helper answered with a unit; units come in order. */
-  private answered = 0
-  /** A picture waiting for the helper to answer enough of those before it. */
-  private wake?: () => void
   /** Writes into the file, in order. */
   private writing: Promise<void> = Promise.resolve()
   private finishing?: Promise<{ path: string; durationMs: number; retainedFrames?: number; error?: string }>
   private readonly partial: string
   private readonly output: string
-
-  private readonly sprites = new HelperSprites()
 
   constructor(directory: string, width: number, height: number, fps: number, failed: (reason: string) => void) {
     this.width = width
@@ -129,58 +56,16 @@ export class RecordingEncoderProcess {
     this.helper = new VideoHelper(recordingEncoder(), { kind: "frames" }, { fps, keyint: fps, quality: RECORDING_QUALITY }, {
       unit: (packet) => {
         const at = this.times.get(packet.sequence)
+        this.times.delete(packet.sequence)
         if (at === undefined) return fail("The video helper returned a picture it was never given")
-        // Units come in order, so one before this that never came (an encoder may drop a picture) never will.
-        for (const sequence of this.times.keys()) if (sequence <= packet.sequence) this.times.delete(sequence)
-        this.answered = Math.max(this.answered, packet.sequence)
-        this.release()
         this.writing = this.writing.then(() => this.writer.add(packet, at)).catch((error: Error) => fail(`Writing the recording failed: ${error.message}`))
       },
-      ended: (reason) => {
-        fail(`Video encoder ended unexpectedly: ${reason}`)
-        this.release()
-      },
+      ended: (reason) => fail(`Video encoder ended unexpectedly: ${reason}`),
     })
   }
 
-  private release() {
-    const wake = this.wake
-    this.wake = undefined
-    wake?.()
-  }
-
   /** An RGB picture presented `atMs` into the video. */
-  write(frame: Buffer, atMs: number) {
-    return this.submit(atMs, (sequence, taken) =>
-      this.helper.picture("rgb", sequence, atMs, frame, { width: this.width, height: this.height }, taken))
-  }
-
-  /**
-   * A picture the helper composes (`helperDraws`): the screencast's JPEG (none when the page is the one it was last sent) laid out
-   * as `layout` says, presented `atMs` into the video. Sprites it hasn't been given go first.
-   */
-  compose(layout: RecordingLayout, jpeg: Uint8Array | undefined, atMs: number) {
-    if (this.failure) return Promise.reject(new Error(this.failure))
-    const sprites = this.sprites.place(
-      layout,
-      (id, sprite) => this.helper.instruct("S", spriteBody(id, sprite.width, sprite.height, premultiply(sprite))),
-      (id) => this.helper.instruct("X", releaseBody(id))
-    )
-    const picture: ComposedPicture = { width: this.width, height: this.height, background: RECORDING_BACKGROUND, canvas: layout.canvas, sprites, jpeg }
-    return this.submit(atMs, (sequence, taken) => this.helper.send(composedPictureBody(sequence, atMs, picture), taken))
-  }
-
-  /** The last picture again, presented `atMs` into the video. */
-  again(atMs: number) {
-    return this.submit(atMs, (sequence, taken) => this.helper.send(againBody(sequence, atMs), taken))
-  }
-
-  /** Sprites sent to the helper so far. */
-  get spritesSent() {
-    return this.sprites.sent
-  }
-
-  private async submit(atMs: number, send: (sequence: number, taken: (error?: Error) => void) => void) {
+  async write(frame: Buffer, atMs: number) {
     if (this.failure) throw new Error(this.failure)
     if (this.closing) throw new Error("Video encoder is closed")
     const sequence = ++this.sequence
@@ -190,32 +75,17 @@ export class RecordingEncoderProcess {
         this.abort("Video encoder stopped consuming frames")
         reject(new Error(this.failure))
       }, 5000)
-      const go = () => {
-        if (this.failure) {
-          clearTimeout(timeout)
-          return reject(new Error(this.failure))
-        }
-        // The pipe's taking a picture isn't the helper's: on Linux it's a socket whose kernel buffer holds some 200 KB,
-        // which is dozens of small composed pictures ahead of a helper that can't keep up, shown late and then all at
-        // once. A picture goes when the helper has answered all but a few of those before it.
-        if (sequence - this.answered > UNANSWERED) {
-          this.wake = go
-          return
-        }
-        send(sequence, (error) => {
-          clearTimeout(timeout)
-          if (error || this.failure) reject(new Error(this.failure ?? `Video encoder input failed: ${error?.message}`))
-          else resolve()
-        })
-      }
-      go()
+      this.helper.picture("rgb", sequence, atMs, frame, { width: this.width, height: this.height }, (error) => {
+        clearTimeout(timeout)
+        if (error || this.failure) reject(new Error(this.failure ?? `Video encoder input failed: ${error?.message}`))
+        else resolve()
+      })
     })
   }
 
   abort(reason: string) {
     this.failure ??= reason
     this.helper.close()
-    this.release()
   }
 
   finish() {

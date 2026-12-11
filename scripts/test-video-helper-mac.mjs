@@ -31,7 +31,7 @@ async function until(read, check, what, ms = 10_000) {
   }
 }
 const helper = join(scratch, "mako-video")
-execFileSync(process.execPath, [join(repo, "scripts/build-video-helper.mjs"), "--require", "--output", helper], { stdio: ["ignore", "ignore", "inherit"] })
+execFileSync("xcrun", ["swiftc", "-O", "-target", "arm64-apple-macos14", "-o", helper, join(repo, "native/video-macos/main.swift")], { stdio: ["ignore", "ignore", "inherit"] })
 const fixture = join(scratch, "mac-anim")
 execFileSync("xcrun", ["swiftc", "-O", "-o", fixture, join(repo, "scripts/fixtures/mac-anim.swift")], { stdio: ["ignore", "ignore", "inherit"] })
 const children = []

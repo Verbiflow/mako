@@ -644,8 +644,6 @@ async function audit() {
               maxDurationMs: durationMs + 30_000,
               // The marker check reads pixels at fixed places in the saved video; zoom, on by default, crops them away.
               zoom: false,
-              // The agent's pointer, on by default, glides across those pixels too (on any render path) and misreads a frame.
-              cursor: false,
             },
           })
         : undefined

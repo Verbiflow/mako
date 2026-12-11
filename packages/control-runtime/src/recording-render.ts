@@ -122,7 +122,7 @@ async function posed(base: Sprite, pose: PointerPose, box: ReturnType<typeof poi
 
 const escapeMarkup = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
-export interface Sprite {
+interface Sprite {
   pixels: Buffer
   width: number
   height: number
@@ -179,11 +179,6 @@ export class RecordingRenderer {
     return renderRecordingImage((key, make) => this.sprite(key, make), bytes, frame, at, overlay, width, height, output)
   }
 
-  /** Where the picture and each sprite go, with the sprites rasterized from this renderer's cache. */
-  layout(frame: RecordingRender["frame"], at: number, overlay: RecordingOverlay, width: number, height: number): Promise<RecordingLayout> {
-    return layoutRecordingFrame((key, make) => this.sprite(key, make), frame, at, overlay, width, height)
-  }
-
   private sprite(key: string, make: () => Promise<Sprite>): Promise<Sprite> {
     const cached = this.sprites.get(key)
     if (cached) return cached
@@ -228,107 +223,6 @@ function place(sprite: Sprite, left: number, top: number, width: number, height:
   }
 }
 
-/** A sprite at its place on the picture, unclipped: its cache key, its pixels and its top-left corner. */
-export interface PlacedSprite {
-  key: string
-  sprite: Sprite
-  left: number
-  top: number
-}
-
-/**
- * Where everything on one picture goes. The page's picture is resized into `canvas` as sharp's `contain` does, centred
- * on the dark ground, and the window at `canvas.left`/`canvas.top` is kept: without a zoom that's the whole canvas,
- * which is the picture. The sprites follow in drawing order, by group: a group's sprites overlap and are composed
- * together, and groups one after another.
- */
-export interface RecordingLayout {
-  canvas: { width: number; height: number; left: number; top: number }
-  zoomed: boolean
-  groups: PlacedSprite[][]
-}
-
-/** The ground around a picture whose shape isn't the video's. */
-export const RECORDING_BACKGROUND = { r: 0x17, g: 0x16, b: 0x14 }
-
-/**
- * Where the page's picture and each sprite go over one picture of `width`×`height`, and the sprites themselves,
- * rasterized through `sprite`'s cache. Both renderers start here: sharp below, and the video helper, which is given
- * these sprites and places and draws nothing of its own.
- */
-export async function layoutRecordingFrame(
-  sprite: (key: string, make: () => Promise<Sprite>) => Promise<Sprite>,
-  frame: RecordingRender["frame"],
-  at: number,
-  overlay: RecordingOverlay,
-  width: number,
-  height: number,
-  transparent = false
-): Promise<RecordingLayout> {
-  const viewportWidth = frame.viewportWidth ?? frame.width
-  const viewportHeight = frame.viewportHeight ?? frame.height
-  const fit = Math.min(width / viewportWidth, height / viewportHeight)
-  // Page coordinates to picture coordinates, before any zoom.
-  const toPicture = (point: { x: number; y: number }) => ({
-    x: point.x * (frame.pageScaleFactor ?? 1) * fit + (width - viewportWidth * fit) / 2,
-    y: (point.y * (frame.pageScaleFactor ?? 1) + (frame.offsetTop ?? 0)) * fit + (height - viewportHeight * fit) / 2,
-  })
-  let canvas = { width, height, left: 0, top: 0 }
-  let project = toPicture
-  let zoom = 1
-  if (overlay.zoom && overlay.zoom.scale > 1.001 && !transparent) {
-    // Zoom by drawing the picture larger and keeping the window around the focus, held inside the picture.
-    zoom = overlay.zoom.scale
-    const zoomedWidth = Math.round(width * zoom),
-      zoomedHeight = Math.round(height * zoom)
-    const focus = toPicture(overlay.zoom)
-    const left = Math.round(Math.min(Math.max(focus.x * zoom - width / 2, 0), zoomedWidth - width))
-    const top = Math.round(Math.min(Math.max(focus.y * zoom - height / 2, 0), zoomedHeight - height))
-    canvas = { width: zoomedWidth, height: zoomedHeight, left, top }
-    project = (point) => {
-      const base = toPicture(point)
-      return { x: base.x * zoom - left, y: base.y * zoom - top }
-    }
-  }
-  const groups: PlacedSprite[][] = []
-  const pointerGroup: PlacedSprite[] = []
-  const scale = fit * (frame.pageScaleFactor ?? 1) * zoom
-  // Native pictures carry no page scale; the pointer still keeps at least a small share of the picture.
-  const arrowHeight = pointerHeight(height, scale)
-  if (overlay.press) {
-    const age = at - overlay.press.at
-    if (age >= 0 && age < PRESS_MS) {
-      const size = rippleSize(arrowHeight)
-      const phase = Math.min(RIPPLE_PHASES - 1, Math.floor((age / PRESS_MS) * RIPPLE_PHASES))
-      const key = `ripple:${size}:${phase}`
-      const ripple = await sprite(key, () =>
-        rasterize(Buffer.from(rippleSvg(size, rippleAt(((phase + 0.5) / RIPPLE_PHASES) * PRESS_MS), POINTER_ACCENT))))
-      const center = project(overlay.press)
-      pointerGroup.push({ key, sprite: ripple, left: Math.round(center.x - size / 2), top: Math.round(center.y - size / 2) })
-    }
-  }
-  if (overlay.pose && overlay.pose.opacity > 0) {
-    const shown = roundPose(overlay.pose)
-    const tip = project(shown)
-    const box = pointerBox(arrowHeight)
-    // The glowing artwork is rasterized once a size; each pose moves its pixels by the matrix the live view's CSS uses.
-    const stillKey = `pointer:${arrowHeight}`
-    const still = () => sprite(stillKey, () => rasterize(Buffer.from(pointerSvg({ height: arrowHeight, accent: POINTER_ACCENT }))))
-    const resting = poseKey(shown) === poseKey(REST)
-    const key = resting ? stillKey : `pointer:${arrowHeight}:${poseKey(shown)}`
-    const art = resting ? await still() : await sprite(key, async () => posed(await still(), shown, box))
-    pointerGroup.push({ key, sprite: art, left: Math.round(tip.x - box.tipX), top: Math.round(tip.y - box.tipY) })
-  }
-  if (pointerGroup.length) groups.push(pointerGroup)
-  if (overlay.caption) {
-    const fontSize = Math.round(Math.max(13, Math.min(30, height * 0.026)))
-    const key = `caption:${fontSize}:${overlay.caption}`
-    const caption = await sprite(key, () => captionSprite(overlay.caption!, fontSize))
-    groups.push([{ key, sprite: caption, left: Math.round((width - caption.width) / 2), top: Math.round(height - caption.height - height * 0.05) }])
-  }
-  return { canvas, zoomed: zoom > 1, groups }
-}
-
 /** Shared pixel composition for continuous browser encoding and native overlays. */
 async function renderRecordingImage(
   sprite: (key: string, make: () => Promise<Sprite>) => Promise<Sprite>,
@@ -342,23 +236,73 @@ async function renderRecordingImage(
 ) {
   const transparent = output === "transparent"
   const sharp = await heavy.sharp.load("recording frame")
+  const viewportWidth = frame.viewportWidth ?? frame.width
+  const viewportHeight = frame.viewportHeight ?? frame.height
+  const fit = Math.min(width / viewportWidth, height / viewportHeight)
   const background = transparent ? { r: 0, g: 0, b: 0, alpha: 0 } : "#171614"
-  const layout = await layoutRecordingFrame(sprite, frame, at, overlay, width, height, transparent)
+  // Page coordinates to picture coordinates, before any zoom.
+  const toPicture = (point: { x: number; y: number }) => ({
+    x: point.x * (frame.pageScaleFactor ?? 1) * fit + (width - viewportWidth * fit) / 2,
+    y: (point.y * (frame.pageScaleFactor ?? 1) + (frame.offsetTop ?? 0)) * fit + (height - viewportHeight * fit) / 2,
+  })
   let image = sharp(bytes).resize(width, height, { fit: "contain", background })
-  if (layout.zoomed) {
-    const { canvas } = layout
-    // Raw pixels between the two steps: an encoded buffer here would be a JPEG round trip that blurs every zoomed
-    // frame, and the video helper, which composes the same picture natively, keeps raw pixels too.
+  let project = toPicture
+  let zoom = 1
+  if (overlay.zoom && overlay.zoom.scale > 1.001 && !transparent) {
+    // Zoom by drawing the picture larger and keeping the window around the focus, held inside the picture.
+    zoom = overlay.zoom.scale
+    const zoomedWidth = Math.round(width * zoom),
+      zoomedHeight = Math.round(height * zoom)
+    const focus = toPicture(overlay.zoom)
+    const left = Math.round(Math.min(Math.max(focus.x * zoom - width / 2, 0), zoomedWidth - width))
+    const top = Math.round(Math.min(Math.max(focus.y * zoom - height / 2, 0), zoomedHeight - height))
     const zoomed = await sharp(bytes)
-      .resize(canvas.width, canvas.height, { fit: "contain", background })
-      .extract({ left: canvas.left, top: canvas.top, width, height })
-      .raw()
-      .toBuffer({ resolveWithObject: true })
-    image = sharp(zoomed.data, { raw: { width: zoomed.info.width, height: zoomed.info.height, channels: zoomed.info.channels } })
+      .resize(zoomedWidth, zoomedHeight, { fit: "contain", background })
+      .extract({ left, top, width, height })
+      .toBuffer()
+    image = sharp(zoomed)
+    project = (point) => {
+      const base = toPicture(point)
+      return { x: base.x * zoom - left, y: base.y * zoom - top }
+    }
   }
-  const groups = layout.groups
-    .map((group) => group.flatMap((item) => place(item.sprite, item.left, item.top, width, height) ?? []))
-    .filter((group) => group.length)
+  // Groups are composed one after another; each group's sprites overlap and are composed together.
+  const groups: Overlay[][] = []
+  const pointerGroup: Overlay[] = []
+  const scale = fit * (frame.pageScaleFactor ?? 1) * zoom
+  // Native pictures carry no page scale; the pointer still keeps at least a small share of the picture.
+  const arrowHeight = pointerHeight(height, scale)
+  if (overlay.press) {
+    const age = at - overlay.press.at
+    if (age >= 0 && age < PRESS_MS) {
+      const size = rippleSize(arrowHeight)
+      const phase = Math.min(RIPPLE_PHASES - 1, Math.floor((age / PRESS_MS) * RIPPLE_PHASES))
+      const ripple = await sprite(`ripple:${size}:${phase}`, () =>
+        rasterize(Buffer.from(rippleSvg(size, rippleAt(((phase + 0.5) / RIPPLE_PHASES) * PRESS_MS), POINTER_ACCENT))))
+      const center = project(overlay.press)
+      const placed = place(ripple, Math.round(center.x - size / 2), Math.round(center.y - size / 2), width, height)
+      if (placed) pointerGroup.push(placed)
+    }
+  }
+  if (overlay.pose && overlay.pose.opacity > 0) {
+    const shown = roundPose(overlay.pose)
+    const tip = project(shown)
+    const box = pointerBox(arrowHeight)
+    // The glowing artwork is rasterized once a size; each pose moves its pixels by the matrix the live view's CSS uses.
+    const still = () => sprite(`pointer:${arrowHeight}`, () => rasterize(Buffer.from(pointerSvg({ height: arrowHeight, accent: POINTER_ACCENT }))))
+    const art = poseKey(shown) === poseKey(REST)
+      ? await still()
+      : await sprite(`pointer:${arrowHeight}:${poseKey(shown)}`, async () => posed(await still(), shown, box))
+    const placed = place(art, Math.round(tip.x - box.tipX), Math.round(tip.y - box.tipY), width, height)
+    if (placed) pointerGroup.push(placed)
+  }
+  if (pointerGroup.length) groups.push(pointerGroup)
+  if (overlay.caption) {
+    const fontSize = Math.round(Math.max(13, Math.min(30, height * 0.026)))
+    const caption = await sprite(`caption:${fontSize}:${overlay.caption}`, () => captionSprite(overlay.caption!, fontSize))
+    const placed = place(caption, Math.round((width - caption.width) / 2), Math.round(height - caption.height - height * 0.05), width, height)
+    if (placed) groups.push([placed])
+  }
   // Native overlay sheets retain libvips' full alpha normalization, including
   // hidden RGB values outside the artwork. Their post-stop path is not the
   // continuous opaque browser-frame hot path.

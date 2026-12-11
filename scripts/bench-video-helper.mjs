@@ -25,9 +25,7 @@ const cpu = (pid) => {
   }
 }
 const helper = "/tmp/mako-video"
-const composite = join(repo, "native/video-composite")
-const libraries = execFileSync("pkg-config", ["--cflags", "--libs", "x11", "xext", "xdamage", "xfixes", "xcomposite", "openh264", "libturbojpeg"]).toString().trim().split(/\s+/)
-execFileSync("gcc", ["-O2", "-o", helper, join(repo, "native/video-linux/mako-video.c"), join(composite, "composite.c"), join(composite, "scale.c"), `-I${composite}`, ...libraries, "-lyuv", "-lm"])
+execFileSync("sh", ["-c", `gcc -O2 -o ${helper} ${join(repo, "native/video-linux/mako-video.c")} $(pkg-config --cflags --libs x11 xext xdamage xfixes xcomposite openh264 libturbojpeg) -lyuv -lm`])
 execFileSync("gcc", ["-O2", "-o", "/tmp/xanim", join(repo, "scripts/fixtures/xanim.c"), "-lX11"])
 
 const env = { ...process.env, DISPLAY: ":99" }

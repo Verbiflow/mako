@@ -59,8 +59,6 @@ for (const file of ["host-process.mjs", "install-harnesses.mjs", "prove.mjs"]) a
 for (const file of ["measure-host.mjs", "lib/scratch-git.mjs", "fixtures/acp-stream-agent.mjs", "fixtures/host-measure-preload.cjs"])
   await copy(join("scripts", file), join("proof/measure/scripts", file))
 await copy("native/video-linux/mako-video.c", "video/mako-video.c")
-// The recording compositor and resize both video helpers build in (native/video-composite).
-for (const name of ["composite.c", "composite.h", "scale.c", "scale.h"]) await copy(join("native/video-composite", name), join("video", name))
 // The computer-use driver's pinned source and Mako's reviewed patch, which the image builds, and what writes its
 // crates' notices, laid out as in the checkout so the script finds the licence texts beside it.
 for (const file of ["vendor/cua-driver/release.json", "vendor/cua-driver/release.patch", "scripts/driver-third-party-notices.mjs"]) await copy(file, join("driver", file))
