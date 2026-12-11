@@ -1216,3 +1216,4 @@ In a 2-CPU, 4 GB arm64 Linux container (Debian, Chromium, Xvfb; not a cloud mach
 
 The host and helper together went from 1.01 to 0.79 cores at 1080p60 there, and the host's peak memory fell by 50–95
 MB. `scripts/test-recording-composite.ts` passed 20 runs of 20 on the Mac and in the container.
+[The audit](public-audits/2026-12-11/recording-composite.md) keeps the tables and sample pictures.
