@@ -49,8 +49,12 @@ async function until(check: () => boolean, what: string, ms = 10_000) {
   assert.equal(read.kind === "failed" && read.unavailable, true, "a read that ran out of time is unavailable, not refused")
   const exit = (code: number) => securityReadFailure(SecurityFailureSchema.parse(Object.assign(new Error("Command failed"), { code, killed: false })))
   assert.deepEqual(exit(44), { kind: "missing" })
-  assert.equal(exit(36).kind === "failed" && exit(36).unavailable, true, "errSecInteractionNotAllowed: locked, no dialog allowed")
-  for (const refused of [51, 128, 1]) assert.equal(exit(refused).kind === "failed" && exit(refused).unavailable, undefined, `exit ${refused} is a refusal`)
+  const locked = exit(36)
+  assert.equal(locked.kind === "failed" && locked.unavailable, true, "errSecInteractionNotAllowed: locked, no dialog allowed")
+  for (const code of [51, 128, 1]) {
+    const refused = exit(code)
+    assert.equal(refused.kind === "failed" && refused.unavailable, undefined, `exit ${code} is a refusal`)
+  }
 }
 
 // The failure kinds and what they wait for.
