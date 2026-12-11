@@ -23,6 +23,6 @@ export const CURSOR_VERSIONS: HarnessVersions = {
   feed: { npm: "@cursor/sdk" },
   checked: {
     on: "2026-12-10",
-    how: "@cursor/sdk 1.5.6 in Mako's lockfile: native-tools/cursor-1.5.6.json (no tool changed from 1.5.3 to 1.5.6), cursor-concepts.json, and its five patches found by shape in the ESM/CJS bundles with test:cursor-child passing (1.5.0's blob store reads through to SQLite itself, so the read-through patch is gone; 1.5.4 opens each store through a shared opener that leaves a 5 s lock wait, so the agent store's minute is set after it, proven by holding its lock 8 s from another process: the write waited and landed, where 1.5.4 unpatched failed at 5.2 s; 1.5.5's and 1.5.6's bundles take all five by shape), and its 21 live/store pairs recorded on Cursor's own model with 1.5.6",
+    how: "@cursor/sdk 1.5.7 in Mako's lockfile: native-tools/cursor-1.5.7.json (no tool changed from 1.5.3 to 1.5.7), cursor-concepts.json, and its five patches found by shape in the ESM/CJS bundles with test:cursor-child passing (1.5.0's blob store reads through to SQLite itself, so the read-through patch is gone; 1.5.4 opens each store through a shared opener that leaves a 5 s lock wait, so the agent store's minute is set after it, proven by holding its lock 8 s from another process: the write waited and landed, where 1.5.4 unpatched failed at 5.2 s; 1.5.5's, 1.5.6's and 1.5.7's bundles take all five by shape), and its 21 live/store pairs recorded on Cursor's own model with 1.5.7",
   },
 }
