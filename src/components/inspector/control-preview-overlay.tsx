@@ -277,6 +277,7 @@ function PreviewCard({
   const media = "block size-full object-contain"
   // The media box is exactly the picture: its width is the picture's at the most the corner or the pane allows, and
   // its height follows by the picture's own ratio, so the picture fills it with no band on any side.
+  // SAFETY: custom properties pass through React's style as named; CSSProperties lists only the standard ones.
   const mediaStyle = {
     "--preview-ratio": ratio,
     aspectRatio: `${ratio}`,

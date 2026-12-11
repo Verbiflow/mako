@@ -64,15 +64,15 @@ async function encode(canvas: HTMLCanvasElement): Promise<NonNullable<ControlPre
   return { mimeType: "image/jpeg", bytes: new Uint8Array(await blob.arrayBuffer()) }
 }
 
-type State = "live" | "computer" | "paused" | "stale" | "zoomed"
-const states: State[] = query.get("only") ? [query.get("only") as State] : ["live", "computer", "paused", "stale", "zoomed"]
+const only = query.get("only")
+const states = ["live", "computer", "paused", "stale", "zoomed"].filter((state) => !only || state === only)
 const image = await encode(page(0))
 const live = query.has("live")
 let tick = 0
 const reads = new Map<string, number>()
 const bridge = getMako()
 bridge.controlPreview = async (id) => {
-  const state = id as State
+  const state = id
   const count = (reads.get(id) ?? 0) + 1
   reads.set(id, count)
   if (state === "stale" && count > 1) throw new Error("The fixture's host is slow")
