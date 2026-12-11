@@ -78,8 +78,7 @@ export async function benchHeadlessHost({ runtime = "node", program, runs = 5, s
   process.on("exit", end)
 
   const call = (path) => new Promise((done, fail) => {
-    // No keep-alive: a socket left open would time out on the host's side inside the idle window, a timer of the bench's.
-    const req = request({ socketPath: socket, path, agent: false }, (response) => {
+    const req = request({ socketPath: socket, path }, (response) => {
       const chunks = []
       response.on("data", (chunk) => chunks.push(chunk))
       response.on("end", () => done({ status: response.statusCode, body: Buffer.concat(chunks).toString() }))
@@ -152,27 +151,19 @@ export async function benchHeadlessHost({ runtime = "node", program, runs = 5, s
       throw new Error(`The recorder didn't write ${name}`)
     }
     const atHealth = await snapshot("health")
-    // The settle counts from when the domains a start loads are loaded, not from /health: on a slow runner the core's
-    // Thread store once took 9 s to open, the jobs it schedules as it loads ran inside the idle window, and the loop's
-    // watch, checking every 20 ms while they ran, read as 178 idle timers (run 48642165331).
-    const coreReadyMs = await afterListenLoaded(() => call("/health").then(({ body }) => JSON.parse(body)))
     await delay(settleS * 1000)
-    // The host's own count of each job's runs and of the watch's checks, either side of the window: which job ran in it,
-    // and how long the host worked.
-    const jobsBefore = await call("/health").then(({ body }) => JSON.parse(body))
     const settled = await snapshot("settled")
     const before = { cpu: await cpuSeconds(pid), switches: await contextSwitches(pid), threads: await threadTimes(pid) }
     const wakeups = platform() === "darwin" ? idleWakeups(pid, idleS) : undefined
     await delay(idleS * 1000)
     const idle = await snapshot("idle")
     const after = { cpu: await cpuSeconds(pid), switches: await contextSwitches(pid), threads: await threadTimes(pid) }
-    const jobsAfter = await call("/health").then(({ body }) => JSON.parse(body))
     const result = {
       runtime,
       entry: entry.replace(repo + "/", ""),
       node: process.version,
       platform: `${platform()}-${process.arch}`,
-      start: { coldMs: starts[0], warmMs: warm, warmMedianMs: warm[Math.floor(warm.length / 2)], recordedMs: healthMs, coreReadyMs },
+      start: { coldMs: starts[0], warmMs: warm, warmMedianMs: warm[Math.floor(warm.length / 2)], recordedMs: healthMs },
       modules: { health: moduleSummary(atHealth.modules, repo), settled: moduleSummary(settled.modules, repo) },
       loaded: settled.modules.filter((module) => !module.url.startsWith("node:")).map(({ url, bytes, at }) => ({ path: url.replace(/^file:\/\//, "").replace(repo + "/", ""), bytes, at })),
       domains: (info.domains ?? []).map(({ name, load, state }) => ({ name, load, state })),
@@ -185,8 +176,6 @@ export async function benchHeadlessHost({ runtime = "node", program, runs = 5, s
         timers: idle.sites,
         watchEvents: idle.watchEvents ?? {},
         work: idle.work,
-        jobs: jobRuns(jobsBefore.jobs, jobsAfter.jobs),
-        watch: watchChecks(jobsBefore.eventLoop, jobsAfter.eventLoop),
         osWakeupsPerSecond: wakeups ? await wakeups : undefined,
         contextSwitchesPerSecond: before.switches === undefined ? undefined : Math.round(((after.switches - before.switches) / (idle.windowMs / 1000)) * 10) / 10,
       },
@@ -379,36 +368,6 @@ async function threadTimes(pid) {
   return times
 }
 
-/**
- * Waits until every domain the host loads after it listens has loaded (or failed), reading `/health` with `health`;
- * answers how long that took. A host that never says is measured as it is after `timeoutMs`.
- */
-export async function afterListenLoaded(health, { timeoutMs = 120_000, everyMs = 100 } = {}) {
-  const began = performance.now()
-  for (;;) {
-    const info = await health().catch(() => undefined)
-    const pending = (info?.domains ?? []).filter((domain) => domain.load === "after-listen" && (domain.state === "unloaded" || domain.state === "loading"))
-    if ((info && !pending.length) || performance.now() - began >= timeoutMs) return Math.round(performance.now() - began)
-    await delay(everyMs)
-  }
-}
-
-/** Each job that ran between two of `/health`'s `jobs`, by name, with how many times. */
-export function jobRuns(before = [], after = []) {
-  const earlier = new Map(before.map((job) => [job.name, job.runs]))
-  return Object.fromEntries(after.map((job) => [job.name, job.runs - (earlier.get(job.name) ?? 0)]).filter(([, runs]) => runs > 0).sort((a, b) => b[1] - a[1]))
-}
-
-/**
- * The loop's watch between two of `/health`'s `eventLoop`: how many times it checked the loop, and so how long named
- * work was open, at a check every `resolutionMs`.
- */
-export function watchChecks(before, after) {
-  if (!before || !after) return undefined
-  const checks = after.delayMs.checks - before.delayMs.checks
-  return { checks, resolutionMs: after.resolutionMs, workingS: Math.round((checks * after.resolutionMs) / 100) / 10 }
-}
-
 /** The threads that ran while idle, busiest first, with the share of a core each took. */
 function busyThreads(before, after, windowMs) {
   return [...after].map(([thread, seconds]) => [thread, Math.round(((seconds - (before.get(thread) ?? 0)) / (windowMs / 1000)) * 1000) / 10])
@@ -474,7 +433,7 @@ export function describe(result) {
   const kb = (bytes) => `${Math.round(bytes / 1024).toLocaleString("en-US")} KB`
   const lines = [
     `${result.runtime} ${result.platform}, Node ${result.node}: ${result.entry}`,
-    `start to /health: warm median ${result.start.warmMedianMs} ms (cold ${result.start.coldMs}, warm ${result.start.warmMs.join("/")}); its domains loaded ${result.start.coreReadyMs} ms after /health, and the settle counted from then`,
+    `start to /health: warm median ${result.start.warmMedianMs} ms (cold ${result.start.coldMs}, warm ${result.start.warmMs.join("/")})`,
     `modules at /health: ${result.modules.health.modules} (${kb(result.modules.health.bytes)}); settled: ${result.modules.settled.modules} (${kb(result.modules.settled.bytes)}), last at ${result.modules.settled.lastAtMs} ms`,
     ...Object.entries(result.modules.settled.owners).slice(0, 25).map(([owner, each]) => `  ${owner}: ${each.modules} modules, ${kb(each.bytes)}`),
     "host domains, settled:",
@@ -484,8 +443,6 @@ export function describe(result) {
       (result.idle.contextSwitchesPerSecond === undefined ? "" : `, ${result.idle.contextSwitchesPerSecond} context switches/s`),
     `  threads: ${result.idle.threads.join(", ") || "none ran"}`,
     `  by kind: ${Object.entries(result.idle.callbacks).map(([kind, count]) => `${kind} ${count}`).join(", ")}`,
-    `  jobs run: ${Object.entries(result.idle.jobs).map(([name, runs]) => `${runs}× ${name}`).join(", ") || "none"}` +
-      (result.idle.watch ? `; the loop's watch checked ${result.idle.watch.checks} times, every ${result.idle.watch.resolutionMs} ms while named work was open: ${result.idle.watch.workingS} s working` : ""),
     `  named work begun: ${Object.entries(result.idle.work.opened).map(([label, count]) => `${count}× ${label}`).join(", ") || "none"}; open at its end: ${result.idle.work.open.join(", ") || "none"}`,
     `  file events heard, every thread: ${result.idle.fileEventsPerMinute} a minute${Object.entries(result.idle.fileEvents).slice(0, 6).map(([heard, count]) => `; ${count}× ${heard}`).join("")}`,
     "  timers that fired:",

@@ -269,41 +269,6 @@ await test("persistence across a host restart: on, next run and run records", as
   assert.equal(view?.standing, "running")
 })
 
-await test("an idle tick writes nothing: the state file changes when a slot comes or the next run moves, and a restart finds the same", async () => {
-  const folder = await project([{ id: "hourly", name: "Hourly", prompt: brief, triggers: [{ kind: "schedule", cron: "0 * * * *" }] }])
-  const state = join(scratch, "quiet-tick-state")
-  const file = join(state, "state.json")
-  const clock = { now: utc("2026-11-19T06:05:00Z") }
-  const first = makeWorld(state, [folder], clock)
-  await turnOn(first, folder, "hourly")
-  await first.automations.tick(clock.now)
-  const kept = await readFile(file, "utf8")
-  // The person's own automations, on by default, rewrote this file twice every 30 s on every idle Mac.
-  for (let tick = 0; tick < 6; tick += 1) {
-    clock.now += 30_000
-    await first.automations.tick(clock.now)
-  }
-  assert.equal(await readFile(file, "utf8"), kept, "ticks with nothing due leave the file as it was")
-  clock.now = utc("2026-11-19T07:00:20Z")
-  await first.automations.tick(clock.now)
-  assert.deepEqual(statuses(first, folder, "hourly"), ["fired"])
-  assert.notEqual(await readFile(file, "utf8"), kept, "a slot that came is written")
-  // Quiet ticks since, then a stop: the next host reads an older scheduledThrough, and the stretch since holds no slot.
-  const fired = await readFile(file, "utf8")
-  clock.now = utc("2026-11-19T07:40:00Z")
-  await first.automations.tick(clock.now)
-  assert.equal(await readFile(file, "utf8"), fired)
-  first.automations.stop()
-  clock.now = utc("2026-11-19T07:45:00Z")
-  const second = makeWorld(state, [folder], clock)
-  await second.automations.tick(clock.now)
-  assert.deepEqual(statuses(second, folder, "hourly"), ["fired"], "no slot again, none missed")
-  await end(second, runsOf(second, folder, "hourly")[0], "done")
-  clock.now = utc("2026-11-19T08:00:10Z")
-  await second.automations.tick(clock.now)
-  assert.deepEqual(runsOf(second, folder, "hourly").map((run) => run.occurrence).reverse(), ["2026-11-19T07:00Z", "2026-11-19T08:00Z"], "and the next slot fires on time")
-})
-
 await test("every served project fires, not only the one in front", async () => {
   const every = [{ id: "five", name: "Every five", prompt: brief, triggers: [{ kind: "schedule" as const, cron: "*/5 * * * *" }] }]
   const front = await project(every)

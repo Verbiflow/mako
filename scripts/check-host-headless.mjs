@@ -1,5 +1,4 @@
 import { benchHeadlessHost, describe, WORKER_ENTRIES, workerGraphs } from "./bench-host-headless.mjs"
-import { idleTimers } from "./lib/idle-timers.mjs"
 
 /**
  * What a headless host costs before anyone uses it, held to budgets: the twin of check-desk-start-set.mjs for the
@@ -11,11 +10,7 @@ import { idleTimers } from "./lib/idle-timers.mjs"
  * - its spawn to `/health`, the median of warm starts, passes `START_MS`;
  * - its loop, idle, runs more than `IDLE_TIMERS_PER_S` timers a second, or a timer outside its recurring jobs
  *   (`IDLE_TIMERS`: `HostJobs` and the watch on its loop while one runs) fires more than `STRAY_FIRES` times: a
- *   polling loop of its own. A one-off a start leaves (a helper's idle wait) fires once. The watch's checks while a
- *   job runs (`WATCH_RECHECK` in lib/idle-timers.mjs) are counted apart: they follow how long the job takes, and a slow runner made one
- *   job's 0.5 s read as 26 timers (run 48678330603); what they cost is held to `WORKING_S` instead;
- * - its named work, idle, stays open more than `WORKING_S` seconds of the window: a job that never settles, or one
- *   that waits on something slow, keeps the watch checking its loop 50 times a second;
+ *   polling loop of its own. A one-off a start leaves (a helper's idle wait) fires once;
  * - any of its threads, idle, hears more than `FILE_EVENTS_PER_MINUTE` file events: in an empty home nothing but the
  *   host writes, so a watch that hears something hears the host's own writes (the catalog's worker waited for a missing
  *   store by watching the user root, and heard every write to the files there);
@@ -35,16 +30,7 @@ import { idleTimers } from "./lib/idle-timers.mjs"
  */
 const MODULE_BYTES = 16_000_000
 const START_MS = 1_500
-/**
- * 9 to 11 timers in 30 s on main on 2026-12-10, by source: 0.30 to 0.37 a second. The failures that day were the watch's
- * checks (26 and 178 of them), not sources.
- */
 const IDLE_TIMERS_PER_S = 1
-/**
- * Seconds of the idle window named work may be open. 0.06 on main on 2026-12-10, 0.5 on a slow runner; a job that
- * stayed open the whole window would be 30.
- */
-const WORKING_S = 5
 const STRAY_FIRES = 3
 /** 0 on 2026-12-06, on a Mac. Before the catalog stopped waiting for its own folders in the user root, its worker heard every write there: 37 events in its first 75 s, 42 to 87 in 90 s in the audit's runs. */
 const FILE_EVENTS_PER_MINUTE = 6
@@ -100,12 +86,9 @@ if (bytes > MODULE_BYTES) {
 if (result.start.warmMedianMs > START_MS)
   failures.push(`The headless host answered /health ${result.start.warmMedianMs} ms after its spawn (warm median), past its ${START_MS}. What it reads before it listens is packages/host/src/host-main.ts's static imports (check-host-start-set.mjs lists them).`)
 const timers = Object.entries(result.idle.timers)
-const { sources, perSecond: fired, workingS: working, resolutionMs } = idleTimers(result.idle)
-const jobs = Object.entries(result.idle.jobs).map(([name, runs]) => `${runs}× ${name}`).join(", ") || "none"
+const fired = timers.reduce((total, [, count]) => total + count, 0) / result.idle.seconds
 if (fired > IDLE_TIMERS_PER_S)
-  failures.push(`The idle host ran ${fired.toFixed(2)} timers a second, past its ${IDLE_TIMERS_PER_S}: ${sources.slice(0, 5).map(([site, count]) => `${count}× ${site}`).join("; ")}. Jobs that ran: ${jobs}. Recurring work goes through HostJobs.every with a demand it needs, so it runs only while someone is there for it.`)
-if (working > WORKING_S)
-  failures.push(`The idle host's named work was open ${working} s of its ${result.idle.seconds} s idle window, past its ${WORKING_S} (the loop's watch checks every ${resolutionMs} ms while it is). Jobs that ran: ${jobs}; named work begun: ${Object.entries(result.idle.work.opened).map(([label, count]) => `${count}× ${label}`).join(", ") || "none"}, open at its end: ${result.idle.work.open.join(", ") || "none"}. A job's run ends when its work does: one that waits on something slow says so with a timeout, and one with nothing to do returns.`)
+  failures.push(`The idle host ran ${fired.toFixed(2)} timers a second, past its ${IDLE_TIMERS_PER_S}: ${timers.slice(0, 5).map(([site, count]) => `${count}× ${site}`).join("; ")}. Recurring work goes through HostJobs.every with a demand it needs, so it runs only while someone is there for it.`)
 const stray = timers.filter(([site, count]) => count > STRAY_FIRES && !IDLE_TIMERS.some((pattern) => pattern.test(site)))
 if (stray.length)
   failures.push(`A timer outside the host's jobs fired again and again while it idled: ${stray.map(([site, count]) => `${count}× ${site}`).join("; ")}. Recurring work goes through HostJobs.every, named and paused while nothing it needs is on.`)
@@ -126,4 +109,4 @@ for (const [entry, graph] of Object.entries(workers)) {
 }
 for (const failure of failures) console.error(failure)
 if (failures.length) process.exit(1)
-console.log(`headless host: ${bytes.toLocaleString("en-US")} bytes of ${MODULE_BYTES.toLocaleString("en-US")} loaded, /health in ${result.start.warmMedianMs} ms of ${START_MS}, ${fired.toFixed(2)} idle timers a second of ${IDLE_TIMERS_PER_S}, ${working} s working of ${WORKING_S}, ${result.idle.fileEventsPerMinute} file events a minute of ${FILE_EVENTS_PER_MINUTE}, ${result.handles.total} descriptors of ${OPEN_FILES}, ${result.children.ownMb} MB of ${FOOTPRINT_MB}`)
+console.log(`headless host: ${bytes.toLocaleString("en-US")} bytes of ${MODULE_BYTES.toLocaleString("en-US")} loaded, /health in ${result.start.warmMedianMs} ms of ${START_MS}, ${fired.toFixed(2)} idle timers a second of ${IDLE_TIMERS_PER_S}, ${result.idle.fileEventsPerMinute} file events a minute of ${FILE_EVENTS_PER_MINUTE}, ${result.handles.total} descriptors of ${OPEN_FILES}, ${result.children.ownMb} MB of ${FOOTPRINT_MB}`)

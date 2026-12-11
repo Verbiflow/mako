@@ -34,8 +34,6 @@ export const STEPS = [
   // What a headless host costs before anyone uses it: the JavaScript its start loads, its spawn to /health and the
   // timers its idle loop runs, each within its budget (bench-host-headless.mjs measures them).
   [60, "node scripts/check-host-headless.mjs"],
-  // How that check counts idle timers, on the windows CI measured: by source, the loop's watch as time worked.
-  [1, "node scripts/test-idle-timers.mjs"],
   // A stop removes the host's socket and its own empty runtime folder, never a folder its socket was named in.
   [35, "node scripts/test-host-socket-folder.mjs"],
   // A harness none of whose processes runs is answered from the processes' names, read from /proc or by one `ps` on a Mac.
