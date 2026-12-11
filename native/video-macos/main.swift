@@ -16,6 +16,7 @@
 // Its input and output are the Linux helper's: units out as length-prefixed ControlVideoPackets, commands in as a
 // type byte and a big-endian length ('K' key frame, 'B' box, 'R' bitrate, 'F' picture). The end of its input ends
 // it; a source that went away ends it with "ended: <why>" on stderr, and the last line on stderr is a JSON summary.
+import Accelerate
 import AVFoundation
 import CoreGraphics
 import CoreMedia
@@ -100,14 +101,16 @@ if !arguments.isEmpty || options.fps < 1 || options.fps > 120 { usage() }
 
 // MARK: Output
 
-let output = DispatchQueue(label: "mako-video.output")
-var stats = (frames: 0, keys: 0, bytes: 0, started: Date(), encodeMs: [Double]())
+let output = DispatchQueue(label: "mako-video.output", autoreleaseFrequency: .workItem)
+let started = Date()
+/** Counted on the output queue alone, which every unit passes through. */
+var stats = (frames: 0, keys: 0, bytes: 0, encodeMs: [Double]())
 
 func be16(_ value: Int) -> [UInt8] { [UInt8(value >> 8 & 0xff), UInt8(value & 0xff)] }
 func be32(_ value: Int) -> [UInt8] { [UInt8(value >> 24 & 0xff), UInt8(value >> 16 & 0xff), UInt8(value >> 8 & 0xff), UInt8(value & 0xff)] }
 
-/** One ControlVideoPacket, with its length before it. */
-func emit(key: Bool, width: Int, height: Int, description: Data, sequence: UInt32, capturedAt: Double, data: Data) {
+/** One ControlVideoPacket, with its length before it. `encodeMs`: from the picture's submission to this unit. */
+func emit(key: Bool, width: Int, height: Int, description: Data, sequence: UInt32, capturedAt: Double, data: Data, encodeMs: Double) {
   var header = [UInt8]()
   header += be32(24 + description.count + data.count)
   header += [1, key ? 1 : 0]
@@ -119,6 +122,9 @@ func emit(key: Bool, width: Int, height: Int, description: Data, sequence: UInt3
   packet.append(description)
   packet.append(data)
   output.async {
+    stats.frames += 1
+    if key { stats.keys += 1 }
+    if stats.encodeMs.count < 65536 { stats.encodeMs.append(encodeMs) }
     stats.bytes += packet.count
     FileHandle.standardOutput.write(packet)
   }
@@ -126,7 +132,7 @@ func emit(key: Bool, width: Int, height: Int, description: Data, sequence: UInt3
 
 func finish(_ ended: String?) -> Never {
   output.sync {}
-  let seconds = Date().timeIntervalSince(stats.started)
+  let seconds = Date().timeIntervalSince(started)
   let sorted = stats.encodeMs.sorted()
   let p50 = sorted.isEmpty ? 0 : sorted[sorted.count / 2], p95 = sorted.isEmpty ? 0 : sorted[sorted.count * 95 / 100]
   if let ended { FileHandle.standardError.write("ended: \(ended)\n".data(using: .utf8)!) }
@@ -143,27 +149,124 @@ func defaultBitrate(_ width: Int, _ height: Int) -> Int {
   Int(min(8e6, max(4e5, Double(width * height * options.fps) * 0.08)))
 }
 
+/**
+ * Live video takes the low-latency rate control, which keeps a bitrate; a recording's constant quality is the
+ * ordinary hardware encoder's (with low-latency rate control and no bitrate it dropped every frame after the first).
+ * Neither falls back to software: the low-latency encoder is hardware only, and a recording asks for hardware.
+ */
+let lowLatency = options.quality == 0
+
+/** A session, unconfigured: safe on any thread, since it reads no option that a command changes. */
+func createSession(_ width: Int, _ height: Int, lowLatency: Bool) -> VTCompressionSession? {
+  let specification = (lowLatency
+    ? [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true]
+    : [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true]) as CFDictionary
+  var made: VTCompressionSession?
+  guard VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
+                                   encoderSpecification: specification, imageBufferAttributes: nil, compressedDataAllocator: nil,
+                                   outputCallback: nil, refcon: nil, compressionSessionOut: &made) == noErr else { return nil }
+  return made
+}
+
+/**
+ * Sessions made ahead of a live video's first picture, off the work queue. VideoToolbox takes 0.3–1 s to make a
+ * process's first low-latency session and about 90 ms for its first ordinary hardware one; any session after that
+ * takes a millisecond, at any size. Both are made at once: the ordinary one (at the same bitrate) encodes the pictures
+ * that come before the low-latency one is ready, and the first picture after that switches to it with a key frame,
+ * whose avcC the viewer reconfigures to as it does at any key frame.
+ */
+final class Prewarm {
+  let width: Int, height: Int
+  private let condition = NSCondition()
+  private var made = [Bool: VTCompressionSession]()
+  private var pending = Set<Bool>()
+  private var dropped = false
+
+  init(_ width: Int, _ height: Int) {
+    self.width = width
+    self.height = height
+    pending = [true, false]
+    for kind in [true, false] {
+      DispatchQueue.global(qos: .userInitiated).async { [self] in
+        let session = createSession(width, height, lowLatency: kind)
+        condition.lock()
+        pending.remove(kind)
+        if let session {
+          if dropped { VTCompressionSessionInvalidate(session) } else { made[kind] = session }
+        }
+        condition.broadcast()
+        condition.unlock()
+      }
+    }
+  }
+
+  /** The made session of a kind, given up to the caller; nil while it's being made or when it couldn't be. */
+  func take(lowLatency: Bool) -> VTCompressionSession? {
+    condition.lock()
+    defer { condition.unlock() }
+    return made.removeValue(forKey: lowLatency)
+  }
+
+  func making(lowLatency: Bool) -> Bool {
+    condition.lock()
+    defer { condition.unlock() }
+    return pending.contains(lowLatency)
+  }
+
+  /** Until either session is made, or both failed. */
+  func waitForOne() {
+    condition.lock()
+    while made.isEmpty && !pending.isEmpty { condition.wait() }
+    condition.unlock()
+  }
+
+  /** Sessions not taken are let go, now or as they're made. */
+  func drop() {
+    condition.lock()
+    dropped = true
+    for session in made.values { VTCompressionSessionInvalidate(session) }
+    made.removeAll()
+    condition.unlock()
+  }
+}
+
+/** Runs its body once, however many paths reach it. */
+final class Once {
+  private let lock = NSLock()
+  private var body: (() -> Void)?
+  init(_ body: @escaping () -> Void) { self.body = body }
+  func fire() {
+    lock.lock()
+    let run = body
+    body = nil
+    lock.unlock()
+    run?()
+  }
+}
+
+/** One H.264 stream, on the work queue: its session is replaced at a new size, each time with a key frame. */
 final class Encoder {
   private var session: VTCompressionSession?
+  /** The session is the ordinary hardware encoder, standing in while the low-latency one is made (`Prewarm`). */
+  private var bridging = false
+  private var prewarm: Prewarm?
   private(set) var width = 0, height = 0
   private var description = Data()
   var forceKey = true
   /** The last picture encoded, kept so a key frame asked for while nothing changes shows it. */
   private var last: (buffer: CVPixelBuffer, sequence: UInt32, capturedAt: Double)?
 
-  private func open(_ width: Int, _ height: Int) -> Bool {
-    close()
-    var made: VTCompressionSession?
-    // Live video takes the low-latency rate control, which keeps a bitrate; a recording's constant quality is the
-    // ordinary encoder's (with low-latency rate control and no bitrate it dropped every frame after the first).
-    let specification = (options.quality > 0
-      ? [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true]
-      : [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true]) as CFDictionary
-    guard VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
-                                     encoderSpecification: specification, imageBufferAttributes: nil, compressedDataAllocator: nil,
-                                     outputCallback: nil, refcon: nil, compressionSessionOut: &made) == noErr, let session = made else { return false }
+  /** Live video's sessions start being made for the size its pictures are expected at. */
+  func prewarm(_ width: Int, _ height: Int) {
+    guard lowLatency, session == nil, prewarm == nil, width >= 2, height >= 2 else { return }
+    prewarm = Prewarm(width & ~1, height & ~1)
+  }
+
+  private func configure(_ session: VTCompressionSession, _ width: Int, _ height: Int) {
     let set = { (key: CFString, value: CFTypeRef) in VTSessionSetProperty(session, key: key, value: value) }
-    _ = set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
+    // Live video is encoded in real time. A recording is a file: not held to real time, the media engine encodes each
+    // frame as fast as it can, 6.3 ms a 1920×1080 frame against 11.8 ms in real time, 3.7 against 7.1 at 1280×800.
+    _ = set(kVTCompressionPropertyKey_RealTime, options.quality > 0 ? kCFBooleanFalse : kCFBooleanTrue)
     _ = set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
     _ = set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
     _ = set(kVTCompressionPropertyKey_ExpectedFrameRate, options.fps as CFNumber)
@@ -181,11 +284,62 @@ final class Encoder {
       // queues behind the viewer.
       _ = set(kVTCompressionPropertyKey_DataRateLimits, [bitrate / 8, 1] as CFArray)
     }
+  }
+
+  private func adopt(_ session: VTCompressionSession, _ width: Int, _ height: Int, bridging: Bool) {
+    close()
+    configure(session, width, height)
     VTCompressionSessionPrepareToEncodeFrames(session)
     self.session = session
+    self.bridging = bridging
     self.width = width
     self.height = height
     forceKey = true
+  }
+
+  /** A session for pictures of this size: the one there is, one made ahead, or a new one. False when none can be. */
+  private func ready(_ width: Int, _ height: Int) -> Bool {
+    if session != nil, width == self.width, height == self.height {
+      guard bridging, let prewarm else { return true }
+      if let made = prewarm.take(lowLatency: true) {
+        self.prewarm = nil
+        prewarm.drop()
+        adopt(made, width, height, bridging: false)
+        return true
+      }
+      if prewarm.making(lowLatency: true) { return true }
+      // The low-latency session couldn't be made: made here instead, as it would have been without one ahead.
+      self.prewarm = nil
+      prewarm.drop()
+      return open(width, height)
+    }
+    if let prewarm {
+      self.prewarm = nil
+      if prewarm.width == width, prewarm.height == height {
+        prewarm.waitForOne()
+        if let made = prewarm.take(lowLatency: true) {
+          prewarm.drop()
+          adopt(made, width, height, bridging: false)
+          return true
+        }
+        if let made = prewarm.take(lowLatency: false) {
+          if prewarm.making(lowLatency: true) {
+            adopt(made, width, height, bridging: true)
+            self.prewarm = prewarm
+            return true
+          }
+          VTCompressionSessionInvalidate(made)
+        }
+      }
+      prewarm.drop()
+    }
+    return open(width, height)
+  }
+
+  private func open(_ width: Int, _ height: Int) -> Bool {
+    close()
+    guard let made = createSession(width, height, lowLatency: lowLatency) else { return false }
+    adopt(made, width, height, bridging: false)
     return true
   }
 
@@ -198,6 +352,13 @@ final class Encoder {
     session = nil
   }
 
+  /** The end: the stream's last units written, and sessions still being made let go. */
+  func end() {
+    close()
+    prewarm?.drop()
+    prewarm = nil
+  }
+
   func setBitrate(_ bitrate: Int) {
     options.bitrate = bitrate
     guard let session, options.quality == 0 else { return }
@@ -205,21 +366,24 @@ final class Encoder {
     VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [bitrate / 8, 1] as CFArray)
   }
 
-  func encode(_ buffer: CVPixelBuffer, sequence: UInt32, capturedAt: Double) {
+  /**
+   * Submits the picture and returns: VideoToolbox encodes it on the media engine while the next is read and drawn,
+   * and its unit is written from its callback. `done` fires once the picture's buffer is VideoToolbox's no longer.
+   */
+  func encode(_ buffer: CVPixelBuffer, sequence: UInt32, capturedAt: Double, done: Once? = nil) {
     let width = CVPixelBufferGetWidth(buffer) & ~1, height = CVPixelBufferGetHeight(buffer) & ~1
-    if session == nil || width != self.width || height != self.height {
-      guard open(width, height) else { finish("VideoToolbox couldn't encode a \(width)×\(height) picture") }
-    }
-    guard let session else { return }
+    guard ready(width, height) else { finish("VideoToolbox couldn't encode a \(width)×\(height) picture") }
+    guard let session else { done?.fire(); return }
     last = (buffer, sequence, capturedAt)
     let key = forceKey
     forceKey = false
     let properties = key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
-    let started = Date()
-    let time = CMTime(value: Int64(Date().timeIntervalSince(stats.started) * 1_000_000), timescale: 1_000_000)
+    let submitted = Date()
+    let time = CMTime(value: Int64(submitted.timeIntervalSince(started) * 1_000_000), timescale: 1_000_000)
     let (encodedWidth, encodedHeight) = (self.width, self.height)
-    VTCompressionSessionEncodeFrame(session, imageBuffer: buffer, presentationTimeStamp: time, duration: .invalid,
-                                    frameProperties: properties, infoFlagsOut: nil) { [weak self] status, _, sample in
+    let status = VTCompressionSessionEncodeFrame(session, imageBuffer: buffer, presentationTimeStamp: time, duration: .invalid,
+                                                 frameProperties: properties, infoFlagsOut: nil) { [weak self] status, _, sample in
+      defer { done?.fire() }
       guard let self, status == noErr, let sample, let block = CMSampleBufferGetDataBuffer(sample) else { return }
       let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
       let sync = !(attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
@@ -230,11 +394,10 @@ final class Encoder {
       }
       var data = Data(count: CMBlockBufferGetDataLength(block))
       data.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!) }
-      stats.frames += 1
-      if sync { stats.keys += 1 }
-      if stats.encodeMs.count < 65536 { stats.encodeMs.append(Date().timeIntervalSince(started) * 1000) }
-      emit(key: sync, width: encodedWidth, height: encodedHeight, description: sync ? self.description : Data(), sequence: sequence, capturedAt: capturedAt, data: data)
+      emit(key: sync, width: encodedWidth, height: encodedHeight, description: sync ? self.description : Data(), sequence: sequence,
+           capturedAt: capturedAt, data: data, encodeMs: Date().timeIntervalSince(submitted) * 1000)
     }
+    if status != noErr { done?.fire() }
   }
 
   /** The kept picture again, as a key frame. */
@@ -244,7 +407,19 @@ final class Encoder {
   }
 }
 
-let work = DispatchQueue(label: "mako-video.work")
+/**
+ * Three stages, each on its own thread, so a picture is read while the one before it is drawn and the one before that
+ * encoded: the input (`Commands`), `decode` (a picture into a pixel buffer) and `work` (the encoder, and capture's
+ * frames). Each queue drains its autorelease pool after every item, so nothing a picture made outlives it.
+ */
+let decode = DispatchQueue(label: "mako-video.decode", qos: .userInitiated, autoreleaseFrequency: .workItem)
+let work = DispatchQueue(label: "mako-video.work", qos: .userInitiated, autoreleaseFrequency: .workItem)
+/**
+ * Pictures read and not yet encoded. Past this many the input isn't read, so a picture written to a helper that is
+ * behind stays in the pipe and its writer, which sends one only when the last was taken, skips the slot (as the
+ * Linux helper's does) rather than queueing pictures here.
+ */
+let inflight = DispatchSemaphore(value: 3)
 let encoder = Encoder()
 
 /** `width`×`height` scaled to fit the box, even. */
@@ -258,25 +433,72 @@ let encoder = Encoder()
 
 // MARK: Pictures on the input
 
-/** A picture drawn into a BGRA pixel buffer at the box's size; VideoToolbox converts it to YUV on the media engine. */
-@Sendable func pixelBuffer(_ image: CGImage) -> CVPixelBuffer? {
+/**
+ * BGRA pixel buffers of one size, reused once VideoToolbox lets each go, rather than a new IOSurface for every picture.
+ * VideoToolbox converts them to YUV on the media engine. Used on the decode queue alone.
+ */
+final class Buffers {
+  private var pool: CVPixelBufferPool?
+  private var size = (width: 0, height: 0)
+
+  func make(_ width: Int, _ height: Int) -> CVPixelBuffer? {
+    if pool == nil || size != (width, height) {
+      pool = nil
+      let attributes = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
+                        kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+      guard CVPixelBufferPoolCreate(nil, nil, attributes, &pool) == kCVReturnSuccess else { return nil }
+      size = (width, height)
+    }
+    var buffer: CVPixelBuffer?
+    guard let pool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess else { return nil }
+    return buffer
+  }
+}
+
+let buffers = Buffers()
+
+/** A picture drawn into a pixel buffer at the box's size, on a black ground where it's transparent. */
+func pixelBuffer(_ image: CGImage) -> CVPixelBuffer? {
   let (width, height) = fit(image.width, image.height)
-  var buffer: CVPixelBuffer?
-  let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
-  guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, attributes, &buffer) == kCVReturnSuccess, let buffer else { return nil }
+  guard let buffer = buffers.make(width, height) else { return nil }
   CVPixelBufferLockBaseAddress(buffer, [])
   defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
   guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
                                 bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
                                 bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+  let rect = CGRect(x: 0, y: 0, width: width, height: height)
+  switch image.alphaInfo {
+  case .none, .noneSkipFirst, .noneSkipLast: break
+  // A pooled buffer holds an earlier picture: what shows through is black, as in a new one.
+  default: context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1); context.fill(rect)
+  }
   context.interpolationQuality = .high
-  context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+  context.draw(image, in: rect)
   return buffer
 }
 
-func picture(_ body: Data) {
+/**
+ * Raw RGB at the size it's encoded at (a recording's frames), rearranged into BGRA by vImage: the same bytes
+ * CoreGraphics draws from it, without a draw.
+ */
+func pixelBuffer(rgb body: Data, at offset: Int, _ width: Int, _ height: Int) -> CVPixelBuffer? {
+  guard let buffer = buffers.make(width, height) else { return nil }
+  CVPixelBufferLockBaseAddress(buffer, [])
+  defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+  let converted = body.withUnsafeBytes { raw -> Bool in
+    var source = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: raw.baseAddress! + offset), height: vImagePixelCount(height),
+                               width: vImagePixelCount(width), rowBytes: width * 3)
+    var destination = vImage_Buffer(data: CVPixelBufferGetBaseAddress(buffer), height: vImagePixelCount(height), width: vImagePixelCount(width),
+                                    rowBytes: CVPixelBufferGetBytesPerRow(buffer))
+    return vImageConvert_RGB888toBGRA8888(&source, nil, 255, &destination, false, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+  }
+  return converted ? buffer : nil
+}
+
+/** A picture command's body as a pixel buffer to encode, on the decode queue; nil for one that doesn't decode. */
+func picture(_ body: Data) -> (buffer: CVPixelBuffer, sequence: UInt32, capturedAt: Double)? {
   guard body.count >= 13 else { finish("A picture's header was cut short") }
-  let bytes = [UInt8](body)
+  let bytes = [UInt8](body.prefix(17))
   let format = bytes[0]
   let sequence = UInt32(bytes[1]) << 24 | UInt32(bytes[2]) << 16 | UInt32(bytes[3]) << 8 | UInt32(bytes[4])
   var bits: UInt64 = 0
@@ -290,9 +512,12 @@ func picture(_ body: Data) {
   } else if format == 1 || format == 2, bytes.count >= 17 {
     let width = Int(bytes[13]) << 8 | Int(bytes[14]), height = Int(bytes[15]) << 8 | Int(bytes[16])
     let channels = format == 1 ? 3 : 4
-    let pixels = body.subdata(in: 17..<body.count)
-    guard width > 0, height > 0, pixels.count == width * height * channels else { finish("A raw picture's size didn't match its bytes") }
-    if let provider = CGDataProvider(data: pixels as CFData) {
+    guard width > 0, height > 0, body.count - 17 == width * height * channels else { finish("A raw picture's size didn't match its bytes") }
+    if format == 1, overlay == nil, fit(width, height) == (width, height) {
+      guard let buffer = pixelBuffer(rgb: body, at: 17, width, height) else { return nil }
+      return (buffer, sequence, capturedAt)
+    }
+    if let provider = CGDataProvider(data: body.subdata(in: 17..<body.count) as CFData) {
       image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8 * channels, bytesPerRow: width * channels,
                       space: CGColorSpaceCreateDeviceRGB(),
                       bitmapInfo: CGBitmapInfo(rawValue: format == 1 ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.last.rawValue),
@@ -301,14 +526,9 @@ func picture(_ body: Data) {
   } else {
     finish("Unknown picture format \(format)")
   }
-  guard let image else { return }
-  if let overlay {
-    guard let buffer = overlay.compose(image, at: capturedAt / 1000) else { return }
-    encoder.encode(buffer, sequence: sequence, capturedAt: capturedAt)
-    return
-  }
-  guard let buffer = pixelBuffer(image) else { return }
-  encoder.encode(buffer, sequence: sequence, capturedAt: capturedAt)
+  guard let image else { return nil }
+  let buffer = overlay != nil ? overlay!.compose(image, at: capturedAt / 1000) : pixelBuffer(image)
+  return buffer.map { ($0, sequence, capturedAt) }
 }
 
 // MARK: A video under pictures
@@ -369,9 +589,7 @@ final class Overlay {
     }
 
     let width = picture.width & ~1, height = picture.height & ~1
-    var buffer: CVPixelBuffer?
-    let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
-    guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, attributes, &buffer) == kCVReturnSuccess, let buffer else { return nil }
+    guard let buffer = buffers.make(width, height) else { return nil }
     CVPixelBufferLockBaseAddress(buffer, [])
     defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
     // Drawn in the video's own color space, so its pixels come out as they went in rather than converted for a screen.
@@ -420,6 +638,9 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
       let scale = Double(filter.pointPixelScale)
       size = (Int(filter.contentRect.width * scale), Int(filter.contentRect.height * scale))
       configure()
+      // The encoder's sessions start being made while the capture starts, at the size its frames will come at.
+      let (width, height) = (configuration.width, configuration.height)
+      work.async { encoder.prewarm(width, height) }
       let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
       try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: work)
       try await stream.startCapture()
@@ -490,38 +711,77 @@ default:
 
 // MARK: Commands
 
-/** Reads commands until the input ends. */
+/** Exactly `count` bytes of the input, or nil at its end. */
+func readInput(_ count: Int) -> Data? {
+  if count == 0 { return Data() }
+  let bytes = UnsafeMutableRawPointer.allocate(byteCount: count, alignment: 16)
+  var got = 0
+  while got < count {
+    let read = Darwin.read(STDIN_FILENO, bytes + got, count - got)
+    if read > 0 {
+      got += read
+    } else if read < 0 && errno == EINTR {
+      continue
+    } else {
+      bytes.deallocate()
+      return nil
+    }
+  }
+  return Data(bytesNoCopy: bytes, count: count, deallocator: .custom { pointer, _ in pointer.deallocate() })
+}
+
+/** The input ended: what was read is encoded and written, then the summary. */
+func ended() -> Never {
+  decode.sync {}
+  work.sync { encoder.end() }
+  finish(nil)
+}
+
+/**
+ * One command, in order behind every picture before it: each passes through the decode queue and then the work queue,
+ * as a picture does, and the input goes on being read meanwhile.
+ */
+func command(_ type: UInt8, _ body: Data) {
+  let bytes = [UInt8](body.prefix(4))
+  switch type {
+  case UInt8(ascii: "F"):
+    inflight.wait()
+    decode.async {
+      let done = Once { inflight.signal() }
+      guard let made = picture(body) else { return done.fire() }
+      work.async { encoder.encode(made.buffer, sequence: made.sequence, capturedAt: made.capturedAt, done: done) }
+    }
+  case UInt8(ascii: "K"):
+    decode.async { work.async { encoder.again() } }
+  case UInt8(ascii: "B") where body.count == 4:
+    let width = Int(bytes[0]) << 8 | Int(bytes[1]), height = Int(bytes[2]) << 8 | Int(bytes[3])
+    decode.async {
+      options.box = width > 0 && height > 0 ? (width, height) : nil
+      work.async { capture.resize() }
+    }
+  case UInt8(ascii: "R") where body.count == 4:
+    let bitrate = Int(bytes[0]) << 24 | Int(bytes[1]) << 16 | Int(bytes[2]) << 8 | Int(bytes[3])
+    decode.async { work.async { encoder.setBitrate(bitrate) } }
+  default:
+    finish("Unknown command")
+  }
+}
+
+// Live video's pictures come at the viewers' box: its sessions start being made before the first.
+if case .frames = options.source, lowLatency, let box = options.box {
+  let (width, height) = fit(box.width, box.height)
+  work.async { encoder.prewarm(width, height) }
+}
+
+/** Reads commands until the input ends, each read into its own buffer, released once its picture is encoded. */
 Thread.detachNewThread {
-  var buffer = Data()
-  let input = FileHandle.standardInput
   while true {
-    let chunk = input.availableData
-    if chunk.isEmpty { work.sync { encoder.close() }; finish(nil) }
-    buffer.append(chunk)
-    while buffer.count >= 5 {
-      let head = [UInt8](buffer.prefix(5))
+    autoreleasepool {
+      guard let head = readInput(5) else { ended() }
       let length = Int(head[1]) << 24 | Int(head[2]) << 16 | Int(head[3]) << 8 | Int(head[4])
       guard length <= 64 << 20 else { finish("A command was too long") }
-      guard buffer.count >= 5 + length else { break }
-      let body = buffer.subdata(in: buffer.startIndex + 5 ..< buffer.startIndex + 5 + length)
-      buffer = buffer.subdata(in: buffer.startIndex + 5 + length ..< buffer.endIndex)
-      work.sync {
-        switch head[0] {
-        case UInt8(ascii: "K"): encoder.again()
-        case UInt8(ascii: "B") where length == 4:
-          let bytes = [UInt8](body)
-          let width = Int(bytes[0]) << 8 | Int(bytes[1]), height = Int(bytes[2]) << 8 | Int(bytes[3])
-          options.box = width > 0 && height > 0 ? (width, height) : nil
-          capture.resize()
-        case UInt8(ascii: "R") where length == 4:
-          let bytes = [UInt8](body)
-          encoder.setBitrate(Int(bytes[0]) << 24 | Int(bytes[1]) << 16 | Int(bytes[2]) << 8 | Int(bytes[3]))
-        case UInt8(ascii: "F"):
-          picture(body)
-        default:
-          finish("Unknown command")
-        }
-      }
+      guard let body = readInput(length) else { ended() }
+      command(head[0], body)
     }
   }
 }
