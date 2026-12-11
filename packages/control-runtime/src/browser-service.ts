@@ -228,6 +228,14 @@ function scriptLiteral(value: string | null): string {
 const CONTEXT_GONE = /context was destroyed|Cannot find (default )?(execution )?context|Inspected target navigated or closed/i
 
 /**
+ * A page script that checks a wait's selector and text once, at once: it needs no page timer, so a tab whose timers
+ * don't run still answers it. It answers met or not with the page's time, or the selector's syntax error.
+ */
+function domLookScript(selector: string | null, text: string | null, hidden: boolean): string {
+  return `(()=>{const began=performance.now();const wantSelector=${scriptLiteral(selector)};const wantText=${scriptLiteral(text)};const hidden=${hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return {met:s&&t,ms:performance.now()-began}})()`
+}
+
+/**
  * A page script for `wait` on a selector or text: checks once, then again on every DOM mutation, and resolves when
  * the condition holds or after `budgetMs`. A check that took the page `ms` is not run again within `2 * ms`, so the
  * text of a large page never takes more than a third of its time. Arming replaces any earlier arm, which a tab whose
@@ -3036,7 +3044,7 @@ export class BrowserService {
           const satisfied = await this.waitForDom(binding, conditions, deadline, signal)
           return { satisfied, elapsedMs: Date.now() - started }
         }
-        const check = `(()=>{const began=performance.now();const wantSelector=${scriptLiteral(conditions.selector ?? null)};const wantText=${scriptLiteral(conditions.text ?? null)};const hidden=${conditions.hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return {met:s&&t,ms:performance.now()-began}})()`
+        const check = domLookScript(conditions.selector ?? null, conditions.text ?? null, conditions.hidden)
         let pause = WAIT_POLL_MS
         const settled = async () => {
           if (domCondition) {
@@ -3139,6 +3147,11 @@ export class BrowserService {
    * An arm whose budget reaches the deadline is the last: once it ends unmet, by the page's timer or the session's, the
    * wait is over. Read off the clock instead, a timer that fired a few milliseconds early by `Date.now()` (Node's do
    * when a busy loop's cached clock is stale) left a sliver of the deadline and armed the page again for it.
+   *
+   * Every arm, the last too, gets `DOM_WAIT_GRACE_MS` past its budget before the session ends it, so a page answering
+   * on its own timer is heard rather than raced. The session's end waits for the loop's input (`setImmediate`): when
+   * the loop was held past it, an answer that had already come is read first rather than discarded. A wait whose page
+   * answered no arm has checked nothing, so it doesn't say the condition wasn't met: it looks once more (`lastLook`).
    */
   private async waitForDom(
     binding: Binding,
@@ -3146,15 +3159,18 @@ export class BrowserService {
     deadline: number,
     signal: AbortSignal
   ): Promise<boolean> {
+    let answered = false
+    const over = () => (answered ? false : this.lastLook(binding, conditions, signal))
     for (;;) {
       signal.throwIfAborted()
       const remaining = deadline - Date.now()
-      if (remaining <= 0) return false
+      if (remaining <= 0) return await over()
       const budget = Math.min(remaining, DOM_WAIT_REARM_MS)
       const last = budget === remaining
       const armed = Date.now()
       const lapse = new AbortController()
-      const timer = setTimeout(() => lapse.abort(), Math.min(remaining, budget + DOM_WAIT_GRACE_MS))
+      let lapsing: NodeJS.Immediate | undefined
+      const timer = setTimeout(() => { lapsing = setImmediate(() => lapse.abort()) }, budget + DOM_WAIT_GRACE_MS)
       try {
         const answer = await binding.connection.send(
           "Runtime.evaluate",
@@ -3169,6 +3185,7 @@ export class BrowserService {
         const dom = waitResult.parse(answer).result.value
         if ("invalid" in dom) fault("invalid-request", `selector ${JSON.stringify(conditions.selector)} is not valid CSS: ${dom.invalid}`)
         if (dom.met) return true
+        answered = true
         // An arm ends well before its budget only when something else ended it, such as another arm on this page:
         // look again at the poll's pace rather than at once, so such a page can never spin the session.
         if (Date.now() - armed < budget / 2)
@@ -3178,7 +3195,7 @@ export class BrowserService {
         if (signal.aborted) throw cause
         // The page did not answer within its budget: arm again with a fresh check, or end at the deadline.
         if (lapse.signal.aborted) {
-          if (last) return false
+          if (last) return await over()
           continue
         }
         if (!(cause instanceof Error && CONTEXT_GONE.test(cause.message))) throw cause
@@ -3186,7 +3203,47 @@ export class BrowserService {
         await new Promise((resolve) => setTimeout(resolve, Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now()))))
       } finally {
         clearTimeout(timer)
+        clearImmediate(lapsing)
       }
+    }
+  }
+
+  /**
+   * The answer of a page wait whose page answered none of its arms: one look (`domLookScript`), which needs no page
+   * timer, so a tab whose timers don't run says the condition isn't met and a selector that isn't CSS is refused. A
+   * page that doesn't answer the look within `DOM_WAIT_GRACE_MS` either is reported as not answering: nothing on it
+   * was checked, so "not met" would be untrue.
+   */
+  private async lastLook(
+    binding: Binding,
+    conditions: { selector?: string; text?: string; hidden: boolean },
+    signal: AbortSignal
+  ): Promise<boolean> {
+    const lapse = new AbortController()
+    let lapsing: NodeJS.Immediate | undefined
+    const timer = setTimeout(() => { lapsing = setImmediate(() => lapse.abort()) }, DOM_WAIT_GRACE_MS)
+    try {
+      const answer = await binding.connection.send(
+        "Runtime.evaluate",
+        { expression: domLookScript(conditions.selector ?? null, conditions.text ?? null, conditions.hidden), returnByValue: true },
+        AbortSignal.any([signal, lapse.signal]),
+        binding.sessionId
+      )
+      const dom = waitResult.parse(answer).result.value
+      if ("invalid" in dom) fault("invalid-request", `selector ${JSON.stringify(conditions.selector)} is not valid CSS: ${dom.invalid}`)
+      return dom.met
+    } catch (cause) {
+      if (signal.aborted) throw cause
+      if (!lapse.signal.aborted && !(cause instanceof Error && CONTEXT_GONE.test(cause.message))) throw cause
+      const wanted = JSON.stringify({ selector: conditions.selector, text: conditions.text })
+      throw new BrowserFault({
+        code: "timed-out",
+        message: `The page didn't answer by the wait's deadline, so ${wanted} was never checked: it may be busy, stalled or navigating. Observe or screenshot it, then wait again.`,
+        outcome: "not-dispatched",
+      })
+    } finally {
+      clearTimeout(timer)
+      clearImmediate(lapsing)
     }
   }
 
