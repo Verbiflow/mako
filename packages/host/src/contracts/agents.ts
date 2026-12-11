@@ -5,7 +5,7 @@ import { z } from "zod"
 import { NativeAgentOriginSchema } from "@mako/sessions/native-agent-origin"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { ACCESS_TIER_NAMES, accessModeId, type AccessTier } from "./access.js"
-import { ASK_OPTIONS, AskOptionSchema, CHILDREN_BINDING, WAITING_ON_LIMIT, WaitingOnSchema, type ChildStateReading, type FinAnswered, type FinAsk, type FinDecision, type NativeAgent, type WaitingOn } from "./native-agents.js"
+import { ASK_OPTIONS, AskOptionSchema, CHILDREN_BINDING, FinAskSchema, WAITING_ON_LIMIT, WaitingOnSchema, type ChildStateReading, SET_ASIDE_LIMIT, type FinAnswered, type FinAsk, type FinDecision, type NativeAgent, type SetAsideAsk, type WaitingOn } from "./native-agents.js"
 import type { LiveSessionMode, PromptAttachment } from "./providers-acp.js"
 import { ActorSchema, SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId } from "./thread-identity.js"
 import { FIN_RULE_ROLES, FinRuleSchema, FinTuningSourceSchema, ROLE_RULES_CHARS, type FinRule, type FinTuningWords } from "./fin-tuning.js"
@@ -884,6 +884,54 @@ export interface ChildJournal {
     /** It came as a message, not through a door that answers: from an Apex, that's its next job more than an answer. */
     routine?: true
   }
+  /** Its latest report's question was set aside unanswered (`AskAside`): the Fin went on, so nothing waits on it. */
+  aside?: AskAside
+  /** The person's questions it went on from unanswered, newest last: its entry's quiet lines (`SetAsideAsk`). */
+  asides?: readonly SetAsideAsk[]
+}
+
+/**
+ * Why a Fin's question stopped waiting without an answer. `message`: its Apex or the person sent it something else,
+ * which its harness took. `reported`: it reported a newer result or question from a later turn. `stopped`,
+ * `archived`, `moved`: its work there ended or went elsewhere. `repaired`: a host found it already passed at its start.
+ */
+export const ASIDE_REASONS = ["message", "reported", "stopped", "archived", "moved", "repaired"] as const
+export type AsideReason = (typeof ASIDE_REASONS)[number]
+
+/**
+ * A question in a Fin's report that stopped waiting without an answer: it leaves Needs you, the counts, the Inbox and
+ * notifications, and stays in its Fin's history, where an answer still goes to the Fin as a message. Kept by the ask's
+ * report ID beside the answers (`ThreadStore.setAsksAside`). One answered first is never set aside; one answered later from its history keeps both.
+ */
+export const AskAsideSchema = z.lazy(() => z.object({
+  ask: z.string().min(1).max(600),
+  child: ThreadIdSchema,
+  why: z.enum(ASIDE_REASONS),
+  /** Whose message took its place, for `message`. */
+  by: z.enum(["lead", "person"]).optional(),
+  /** The request or report that went on past it. */
+  after: z.string().max(600).optional(),
+  /** Its question and answers as the report asked them, so its history line reads without the report. */
+  question: z.string().max(4_000),
+  asked: FinAskSchema,
+  /** It was the person's to answer: its history keeps it as a line they can still answer. */
+  person: z.literal(true).optional(),
+  at: z.number(),
+}))
+export type AskAside = z.infer<typeof AskAsideSchema>
+
+/** How a set-aside question reads in its Fin's history: "went on without an answer", "stopped before an answer". */
+export function asideWords(why: AsideReason): string {
+  switch (why) {
+    case "stopped":
+      return "stopped before an answer"
+    case "archived":
+      return "archived before an answer"
+    case "moved":
+      return "moved before an answer"
+    default:
+      return "went on without an answer"
+  }
 }
 
 /**
@@ -955,9 +1003,11 @@ export function childState(edge: ThreadParent, thread: ChildThread, journal: Chi
   const phase = latest?.status === "progress" && !thread.awaiting ? reportPhase(latest) : undefined
   // By identity, never by time: an answer settles the ask it names, and a newer ask is open whatever the clocks say.
   const answered = journal.answered && latest && journal.answered.ask === reportAsk(latest).id ? { by: journal.answered.by, answer: journal.answered.answer } : undefined
+  // Set aside unanswered (`AskAside`): the Fin went on past it, so it neither blocks it nor leaves a decision open.
+  const aside = journal.aside !== undefined && latest !== undefined && journal.aside.ask === latest.id
   if (thread.working && !stopped) return { kind: "working", ...(thread.step && { step: thread.step }), ...(phase && { phase }), ...(answered && answerShown(journal, thread) && { answered }), ...(thread.quiet && { quiet: thread.quiet }) }
   // A question it waits on blocks it until the answer has reached it: that answer is what it goes on with.
-  if (latest && (latest.status === "blocked" || latest.status === "needs-input") && !(answered && journal.answered?.delivered) && !stopped)
+  if (latest && (latest.status === "blocked" || latest.status === "needs-input") && !(answered && journal.answered?.delivered) && !aside && !stopped)
     return {
       kind: "blocked",
       question: latest.question ?? reportPhase(latest) ?? "It asks for a decision.",
@@ -968,7 +1018,7 @@ export function childState(edge: ThreadParent, thread: ChildThread, journal: Chi
   const ended = thread.ended
   if (ended?.outcome === "stopped") return { kind: "ended", outcome: "stopped", ...(ended.reason && { reason: ended.reason }) }
   if (latest?.status === "done") {
-    const open = latest.question !== undefined && latest.question.trim() !== "" && !answered && !stopped
+    const open = latest.question !== undefined && latest.question.trim() !== "" && !answered && !aside && !stopped
     return {
       kind: "ended",
       outcome: "done",
@@ -1062,7 +1112,7 @@ export function childEntry(edge: ThreadParent, thread: ChildThread, journal: Chi
     provider: thread.harness ?? edge.asked.harness ?? edge.run?.harness ?? "unknown",
     observedAt: thread.updatedAt ?? edge.createdAt,
     startedAt: thread.startedAt ?? edge.createdAt,
-    child: { thread: edge.child, name: edge.name, origin: edge.origin, ...(edge.placed && edge.asked.place && { place: edge.asked.place }), ...(thread.session && { session: thread.session }), ...(thread.nativeId && { nativeId: thread.nativeId }), ...(thread.path && { path: thread.path }), ...(thread.conversation && { conversation: thread.conversation }), state: carried(state), ...(edge.tuned?.rerouted?.line && { moved: edge.tuned.rerouted.line }), ...(thread.sharing && { sharing: thread.sharing }), ...(edge.asked.proceed && { proceed: edge.asked.proceed }), ...(edge.asked.placedBecause && { placedBecause: edge.asked.placedBecause }) },
+    child: { thread: edge.child, name: edge.name, origin: edge.origin, ...(edge.placed && edge.asked.place && { place: edge.asked.place }), ...(thread.session && { session: thread.session }), ...(thread.nativeId && { nativeId: thread.nativeId }), ...(thread.path && { path: thread.path }), ...(thread.conversation && { conversation: thread.conversation }), state: carried(state), ...(edge.tuned?.rerouted?.line && { moved: edge.tuned.rerouted.line }), ...(thread.sharing && { sharing: thread.sharing }), ...(edge.asked.proceed && { proceed: edge.asked.proceed }), ...(edge.asked.placedBecause && { placedBecause: edge.asked.placedBecause }), ...(journal.asides?.length && { asides: journal.asides.slice(-SET_ASIDE_LIMIT) }) },
   }
   entry.detail = edge.asked.brief.objective.slice(0, 8192)
   const model = thread.model ?? edge.asked.model

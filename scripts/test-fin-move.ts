@@ -853,7 +853,7 @@ async function reviewed(): Promise<void> {
   }
 }
 
-/** Text is never a grant; a person's delivered input answers, while retained questions require exact agent answers. */
+/** Text is never a grant; a person's delivered input answers, and an agent's message closes a question it heard (`AskAside`). */
 async function grantsAndQuestions(): Promise<void> {
   {
     // What a Thread holds is what was stored, read apart from anything that escapes an agent's words on their way in.
@@ -1003,18 +1003,22 @@ async function grantsAndQuestions(): Promise<void> {
     await f.world.close()
   }
   {
-    // An unlinked agent steer is delivered but doesn't resolve a retained question; its exact answer still goes.
+    // An Apex's steer after it heard the question closes it (`AskAside`), and the Fin is told so: it goes on from the
+    // steer, or asks again. An exact answer to the question still goes, as a message.
     const f = await fixture("claude", { hold: true, apex: "codex" })
     await until("its turn", () => f.world.live.session(f.fin().conversation)?.status === "running")
     const { conversation } = f.fin()
     await f.world.agents.report(f.world.caller(conversation), { status: "needs-input", summary: "Choose", question: "Which one?", options: [{ label: "steered-late" }], clientKey: "ask" })
+    const asked = f.world.store.openReportAsks(f.fin().child)[0]!.id
     await until("the question to reach its Apex", () => f.world.prompts.some((prompt) => prompt.conversation === f.apex.conversation && prompt.text.includes("Which one?")))
-    assert.ok(!("refused" in await f.world.agents.send(f.apex.caller, { to: "labels", text: "steered-words", deliver: "steer", clientKey: "steer" })))
+    const steered = await f.world.agents.send(f.apex.caller, { to: "labels", text: "steered-words", deliver: "steer", clientKey: "steer" })
+    assert.ok(!("refused" in steered) && "closes" in steered && steered.closes?.[0] === asked, JSON.stringify(steered))
     await until("the steer", () => f.world.steers.some((steer) => steer.text.includes("steered-words")))
-    const pending = f.world.store.openReportAsks(f.fin().child)
-    assert.equal(pending.length, 1, "delivery of the unlinked steer cannot settle the retained question")
-    const late = await f.world.agents.answer(f.apex.caller, { to: "labels", ask: pending[0]!.id, answer: "steered-late", clientKey: "late" })
-    assert.ok(!("refused" in late) && late.ask === pending[0]!.id, JSON.stringify(late))
+    assert.ok(f.world.steers.some((steer) => steer.text.includes("steered-words") && steer.text.includes('closes your open question "Which one?"')), "the Fin is told the steer closes its question")
+    await until("the steer to set the question aside", () => f.world.store.openReportAsks(f.fin().child).length === 0)
+    assert.equal(f.world.store.asideOf(asked)?.why, "message")
+    const late = await f.world.agents.answer(f.apex.caller, { to: "labels", ask: asked, answer: "steered-late", clientKey: "late" })
+    assert.ok(!("refused" in late) && late.ask === asked, JSON.stringify(late))
     f.world.release(conversation)
     await f.world.settle(40, 20_000, "ignore")
     await f.world.close()

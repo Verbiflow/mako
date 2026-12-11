@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
+import { needsYouWaiting, type Waiting } from "@mako/protocol/attention"
 import { RunOutSchema } from "./fin-tuning.js"
 import { MODEL_ORDER_MAX } from "./model-order.js"
 import { ProposalChangeSchema, ProposalKindSchema, type ProposalKind } from "./config-proposals.js"
@@ -119,9 +120,9 @@ export const AgentAskWantSchema = z.lazy(() => z.union([LegacyProposalSchema, z.
   /**
    * An agent's config proposal (`contracts/config-proposals.ts`): what it changes (`of`, `target`), the person's alone to
    * answer, never an Apex's, and it doesn't hold the agent. `name` is the target's, as the card says it; `cwd` the
-   * project it applies in.
+   * project it applies in; `startOff` an automation's create that stays off once approved.
    */
-  z.object({ kind: z.literal("proposal"), proposal: z.string(), of: ProposalKindSchema, change: ProposalChangeSchema, target: z.string(), name: z.string().max(120).optional(), cwd: z.string().min(1).optional() }),
+  z.object({ kind: z.literal("proposal"), proposal: z.string(), of: ProposalKindSchema, change: ProposalChangeSchema, target: z.string(), name: z.string().max(120).optional(), cwd: z.string().min(1).optional(), startOff: z.literal(true).optional() }),
   VariablesWantSchema,
 ])]))
 export type AgentAskWant = z.infer<typeof AgentAskWantSchema>
@@ -141,6 +142,15 @@ export const AGENT_ASK_ALLOW = "allow"
 /** Why an allow for an agent's automation proposal is refused wherever it's sent through its ask. */
 export const PROPOSAL_ELSEWHERE = "A proposal is approved where its change is shown: its card in Automations or the Inbox. Its ask only declines."
 export const AGENT_ASK_KEEP = "keep"
+
+/**
+ * What a conversation's first open ask waits on the person for, as its row and its listing line say it: the listing
+ * carries it so a window that hasn't read the conversation in still lists the ask in its Inbox and marks its row.
+ */
+export function askedWaiting(asks: readonly AgentAsk[] | undefined): Waiting | undefined {
+  const ask = asks?.[0]
+  return ask && needsYouWaiting(agentAskLine(ask.want))
+}
 
 /** What a row says while the ask waits, in a line. */
 export function agentAskLine(want: AgentAskWant): string {

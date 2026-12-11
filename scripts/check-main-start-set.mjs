@@ -39,9 +39,11 @@ for (const file of kept)
  * in a header and kept with its call (`SESSION_PROOF_HEADER`, `hostSocketCall`). 901,000: `mako:place-version` and
  * `mako:device-follow`, the other devices brought along to this build by themselves (`DeviceFollow`). 902,000:
  * `mako:set-update-automatic`, Settings' switch for building and installing by itself, and the bundle saying how it was
- * built (`makoBuild.from`, `makoBuild.automatic`).
+ * built (`makoBuild.from`, `makoBuild.automatic`). 907,000: Quit leaving Mako in the macOS menu bar, which main does
+ * itself (closing to it, the Dock icon, following the host out); the menu bar's own module, its icons and its lifecycle
+ * reads load with import() past the first window.
  */
-const BUDGET = { files: 124, bytes: 902_000 }
+const BUDGET = { files: 124, bytes: 907_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

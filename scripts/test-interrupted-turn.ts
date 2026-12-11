@@ -7,6 +7,7 @@ import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import {
   checkoutAccount,
   closeCutOffCalls,
+  movedByOwnTurn,
   pendingInterruption,
   recordCutOffCalls,
   TurnSteps,
@@ -155,7 +156,20 @@ try {
       "In the checkout since the first of those calls started:\n- mako: HEAD moved aaaaaaaa → bbbbbbbb (commit: Ship it). New commit: bbbbbbbb Ship it. origin/mako/fin moved aaaaaaaa → bbbbbbbb (update by push). Files changed: mako/AGENTS.md.",
     )
   }
-  console.log("interrupted turn: steps, closed rows, saved results, the one-time account and the checkout since its first call ok")
+  // A session record that moved past its checkpoint: Mako's own turn, or someone continuing it outside Mako.
+  {
+    const blocks = turn("q1", [{ kind: "text", text: "partial" }])
+    const ended = (status: LiveRequest["status"], reason?: "host-quit" | "host-crashed" | "stopped"): LiveRequest =>
+      ({ id: "q1", attachments: [], text: "go", status, ...reason && { interruption: { reason, at: 1_000 } } })
+    assert.equal(movedByOwnTurn({ blocks, requests: [ended("completed")] }, 0), true, "a prompt Mako sent past the checkpoint is its own")
+    assert.equal(movedByOwnTurn({ blocks, requests: [ended("interrupted", "host-quit")] }, blocks.length), true, "a turn Mako's quit cut short moves its record as its process goes, whatever the checkpoint covers")
+    assert.equal(movedByOwnTurn({ blocks, requests: [ended("uncertain", "host-crashed")] }, blocks.length), true, "so does one its crash cut short")
+    assert.equal(movedByOwnTurn({ blocks, requests: [ended("interrupted", "host-quit"), { id: "q2", attachments: [], text: "next", status: "queued" }] }, blocks.length), true, "a message waiting behind it changes nothing")
+    assert.equal(movedByOwnTurn({ blocks, requests: [ended("completed")] }, blocks.length), false, "a record moved after a turn that ended here was continued outside Mako")
+    assert.equal(movedByOwnTurn({ blocks, requests: [ended("interrupted", "stopped")] }, blocks.length), false, "and after the person's Stop too")
+    assert.equal(movedByOwnTurn({ blocks, requests: [ended("interrupted", "host-quit"), { ...ended("completed"), id: "q3" }] }, blocks.length), false, "a quit's turn before a newer one that ended here says nothing of the move")
+  }
+  console.log("interrupted turn: steps, closed rows, saved results, the one-time account, the checkout since its first call, and whose turn moved a record ok")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

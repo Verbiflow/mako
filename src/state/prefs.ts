@@ -88,6 +88,11 @@ export interface Prefs {
    * "stop": a remembered choice must not end work the person can't see.
    */
   quitWithAgents: "ask" | "keep" | "hand-off"
+  /**
+   * What Quit does on a Mac: close the windows and keep Mako in the menu bar, its host and agents at work, or quit it
+   * completely, the host too, agents' turns paused for the next start to continue (docs/updates-and-exit.md).
+   */
+  whenQuit: "menu-bar" | "quit"
   collapsedGroups: string[]
   collapsedDirs: string[]
   /** Folders open in the project tree. Keys are folded paths, not path prefixes. */
@@ -233,6 +238,7 @@ const defaults: Prefs = {
   providerModes: {},
   steerOnEnter: true,
   quitWithAgents: "ask",
+  whenQuit: "menu-bar",
   collapsedGroups: [],
   collapsedDirs: [],
   openDirs: [],
@@ -546,6 +552,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     providerModes: readStringRecord(value.providerModes),
     steerOnEnter: readBoolean(value.steerOnEnter, defaults.steerOnEnter),
     quitWithAgents: readChoice(value.quitWithAgents, ["ask", "keep", "hand-off"], defaults.quitWithAgents),
+    whenQuit: readChoice(value.whenQuit, ["menu-bar", "quit"], defaults.whenQuit),
     providerSettings: readProviderSettings(value.providerSettings),
     settingsOverrides: readSettingsOverrides(value.settingsOverrides),
     modelSettings: Object.fromEntries(Object.entries(readSettingsOverrides(value.modelSettings)).slice(-256)),
@@ -617,7 +624,7 @@ globalThis.window?.addEventListener?.("storage", (event) => {
     const next = parsePrefs(value)
     if (!next) return
     receiving = true
-    prefsStore.set({ providerModes: next.providerModes, providerSettings: next.providerSettings, settingsOverrides: next.settingsOverrides, modelSettings: next.modelSettings, dismissedRecoveryRequests: next.dismissedRecoveryRequests, quitWithAgents: next.quitWithAgents })
+    prefsStore.set({ providerModes: next.providerModes, providerSettings: next.providerSettings, settingsOverrides: next.settingsOverrides, modelSettings: next.modelSettings, dismissedRecoveryRequests: next.dismissedRecoveryRequests, quitWithAgents: next.quitWithAgents, whenQuit: next.whenQuit })
   } catch {
     return
   } finally {

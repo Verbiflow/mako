@@ -19,6 +19,13 @@ const DECISION_CHARS = 600
 
 export type { Notice } from "../contracts/agents.js"
 
+/**
+ * Why an Apex needs a result that asks it nothing now, rather than with its other Fins' results: a wait it armed ends
+ * with it (`wait` on the Fin, or the last of an all-wait), it answers a message the Apex sent that Fin, or the person
+ * is watching the Apex's Thread (`ThreadViewers`). Each is a structured fact, never the words of a reply.
+ */
+export type ResultNeed = "its wait ends" | "it answers the Apex" | "the person is looking"
+
 /** What an Apex's conversation can take now; `paused`: it's a Fin its Apex stopped, which hears its own Fins once resumed. */
 export type ParentReady = "steer" | "queue" | "idle" | "paused" | "gone"
 
@@ -45,8 +52,11 @@ export interface AgentWakesDeps {
   working?(conversation: string, but?: string): boolean
   /** Whether the turn the Apex runs is its Fins' news alone, a digest's own: a result is held through it as while it's idle. */
   onNews?(conversation: string): boolean
-  /** Whether a wait its Apex armed names this notice's Fin (a turn wait): its result is what that wait is for. */
-  waitedFor?(notice: Notice): boolean
+  /**
+   * Why the Apex needs this result now, if it does (`ResultNeed`): a result that asks nothing is then never held for
+   * the Fins still at work, and frees what was held for them. Asked only of a result that would otherwise be held.
+   */
+  needs?(conversation: string, notice: Notice): ResultNeed | undefined
   /** The digests waiting unsent in the Apex's queue, oldest first: the newest is the one a new notice joins. */
   unsent(conversation: string): OpenDigest[]
   /** Whether a digest in the Apex's queue, sent or not, carries this notice: its receipt, read again after a crash. */
@@ -145,6 +155,8 @@ export class AgentWakes {
   private readonly focusing = new Set<string>()
   /** Notices of reports a previous host left unheard, until this host first queues them (`leftOver`). */
   private readonly leftOvers = new Set<string>()
+  /** Notices whose need was logged (`need`), so each is said once however often it's asked; bounded. */
+  private readonly needLogged = new Set<string>()
   private stopped = false
 
   constructor(deps: AgentWakesDeps) {
@@ -210,11 +222,31 @@ export class AgentWakes {
 
   /**
    * Whether a result waits for the others, to go with theirs as one digest: it asks nothing (`asksNothing`), a Fin of
-   * its Apex other than its own is still working, starting or queued, and no wait its Apex armed names it. Its own Fin
-   * reads as working until the turn it reported from ends, so it isn't asked about.
+   * its Apex other than its own is still working, starting or queued, and its Apex doesn't need it now (`needs`). Its
+   * own Fin reads as working until the turn it reported from ends, so it isn't asked about.
    */
   private waitsForOthers(conversation: string, notice: Notice): boolean {
-    return asksNothing(notice) && this.deps.working?.(conversation, notice.report.child) === true && !this.deps.waitedFor?.(notice)
+    return asksNothing(notice) && this.deps.working?.(conversation, notice.report.child) === true && this.need(conversation, notice) === undefined
+  }
+
+  /** Why the Apex needs a result now (`ResultNeed`), asked once a notice: logged where it frees or skips the hold. */
+  private need(conversation: string, notice: Notice): ResultNeed | undefined {
+    const need = this.deps.needs?.(conversation, notice)
+    if (need && !this.needLogged.has(notice.id)) {
+      this.needLogged.add(notice.id)
+      if (this.needLogged.size > 512) this.needLogged.delete(this.needLogged.values().next().value!)
+      hostLog("agents", "result needed now", { conversation, notice: notice.id, why: need })
+    }
+    return need
+  }
+
+  /**
+   * Someone began watching the Apex's Thread (`ThreadViewers`): what was held for its Fins still at work goes now, as
+   * one digest, and what comes while they watch goes within the burst's window.
+   */
+  watched(conversation: string): void {
+    if (this.stopped) return
+    this.release(conversation, "the person is looking")
   }
 
   /**
@@ -366,7 +398,9 @@ export class AgentWakes {
     const leftOver = notices.filter((notice) => this.leftOvers.delete(notice.id)).length > 0
     // A result a `wait` start still waits on is that call's to answer, a moment from now, which takes it back from the
     // digest (`withdraw`): held `RESULT_COALESCE_MS` so it doesn't also wake a Session of the Apex that is idle.
-    const awaited = notices.some((notice) => notice.settledOnly && this.deps.awaited?.(notice))
+    // A result a turn wait ends with is that wait's note's to carry, queued in the same step as the report: held
+    // `RESULT_COALESCE_MS` too, so the note takes it along as one turn rather than the two going one after the other.
+    const awaited = notices.some((notice) => (notice.settledOnly && this.deps.awaited?.(notice)) || (asksNothing(notice) && this.need(conversation, notice) === "its wait ends"))
     // An Apex on its way to another harness, its own run out, hears it there: sent at once, it meets the limit it is
     // leaving, and that knock stops the move.
     const moving = ready === "idle" && this.deps.moving?.(conversation) === true
@@ -546,7 +580,7 @@ export function digest(notices: readonly Notice[], counts: string): string {
         lines.push(`    options: ${report.options.map((option, index) => `${option.label}${index === report.recommended ? " (recommended)" : ""}`).join(" · ")}`)
     }
     lines.push("  agents_answer answers each, or leaves it to the person with person: true.")
-    lines.push("  Answer with agents_answer even if you already acted on it: left unanswered, it goes to the person.")
+    lines.push("  A message with agents_send closes it instead, and the Fin is told; left alone, it goes to the person.")
   }
   if (persons.length) {
     lines.push(`${persons.length} ${persons.length === 1 ? "waits" : "wait"} on the person:`)

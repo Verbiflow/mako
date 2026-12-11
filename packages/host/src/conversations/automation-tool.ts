@@ -21,7 +21,7 @@ export interface AutomationToolApi {
   setEnabled(project: string, id: string, enabled: boolean): Promise<AutomationProjectReading>
   save(project: string, definition: JsonValue, replaces?: string): Promise<AutomationProjectReading>
   remove(project: string, id: string): Promise<AutomationProjectReading>
-  propose(by: { conversation: string; title?: string; harness?: string }, input: { project: string; change: ProposalChange; id?: string; definition?: JsonValue; why?: string; clientKey: string }): Promise<AutomationProposal | { refused: "no-automation" | "invalid"; why: string }>
+  propose(by: { conversation: string; title?: string; harness?: string }, input: { project: string; change: ProposalChange; id?: string; definition?: JsonValue; why?: string; startOff?: boolean; clientKey: string }): Promise<AutomationProposal | { refused: "no-automation" | "invalid"; why: string }>
   proposal(id: string): AutomationProposal | undefined
   legacyLaunched(operation: string): Promise<boolean>
   /** A run's agent's result, kept on the run at work in its Thread. */
@@ -154,7 +154,7 @@ export class AutomationTool {
     const definition = apex && input.definition !== undefined && given.to === undefined ? json({ ...given, to: `apex:${apex.handle}` }) : input.definition
     const made = await automations.propose(
       { conversation: own, ...(this.#deps.titleOf?.(own) && { title: this.#deps.titleOf(own)!.slice(0, 200) }), ...(this.#deps.harnessOf?.(own) && { harness: this.#deps.harnessOf(own)! }) },
-      { project, change, ...(input.id && { id: input.id }), ...(definition !== undefined && { definition }), ...(input.why && { why: input.why }), clientKey: input.clientKey }
+      { project, change, ...(input.id && { id: input.id }), ...(definition !== undefined && { definition }), ...(input.why && { why: input.why }), ...(input.startOff === true && { startOff: true }), clientKey: input.clientKey }
     )
     if ("refused" in made) return made
     if (made.status !== "pending") return { outcome: "proposal", proposal: proposalJson(made) }

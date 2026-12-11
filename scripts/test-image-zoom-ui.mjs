@@ -1,0 +1,357 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
+import { literal } from "./lib/page-code.mjs"
+import { testScratch } from "./lib/test-scratch.mjs"
+import { atSize, bringIntoView, capturedPage, frames, navigate, press, withMotion } from "./lib/test-window.mjs"
+
+/**
+ * Zooming a picture in the lightbox (`ZoomImage`, `src/components/viewer/zoom-surface.tsx`), with trusted input, on a
+ * turn's screenshots as the transcript draws them (`scripts/media-shelf-browser.html`):
+ *
+ * - On the desk: a trackpad pinch out on a screenshot in the transcript (ctrl-wheels, as Chromium sends a pinch) opens
+ *   the lightbox, and the window's own zoom never moves. There a pinch zooms at the cursor, the picture point under it
+ *   staying under it; a two-finger scroll pans, never past an edge; a double-click goes back to fitted and in again at
+ *   the point; ⌘+ and ⌘0 zoom and fit; Actual size and Fit press; an arrow on a fitted picture still steps to the next;
+ *   a picture opened again starts fitted.
+ * - On a phone (an iPhone's size, fingers): two fingers spread on the picture zoom it about their middle and the page
+ *   stays at its own scale; a double tap goes back to fitted and in again.
+ *
+ * Screenshots go to the printed directory, kept when it's MAKO_ZOOM_SHOTS. `--url <base>` uses a running Vite server.
+ */
+
+if (process.versions.electron) {
+  void check().catch(async (error) => {
+    console.error(error)
+    const { app } = await import("electron")
+    app.exit(1)
+  })
+} else {
+  const given = process.argv.indexOf("--url")
+  const root = testScratch("mako-image-zoom-ui-", { given: process.env.MAKO_ZOOM_SHOTS })
+  let server
+  let base = given > 0 ? process.argv[given + 1] : undefined
+  if (!base) {
+    const { uiVite } = await import("./lib/ui-vite.mjs")
+    server = await uiVite({ cacheDir: join(root, "cache"), server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] } } })
+    await server.listen()
+    base = server.resolvedUrls.local[0]
+  }
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-image-zoom-ui", main: fileURLToPath(import.meta.url) }))
+  const env = { ...process.env, MAKO_UI_TEST_ROOT: root, MAKO_UI_TEST_URL: base }
+  delete env.ELECTRON_RUN_AS_NODE
+  try {
+    const child = spawn(resolve("node_modules/.bin/electron"), [root], { stdio: "inherit", env })
+    process.exitCode = await new Promise((done, fail) => {
+      child.once("error", fail)
+      child.once("exit", (code, signal) => done(electronExit("The image zoom UI check", code, signal)))
+    })
+  } finally {
+    await server?.close()
+  }
+  console.log(`UI evidence: ${root}`)
+}
+
+/** The device pixels to a CSS pixel the pages are drawn at, as on a Mac's screen. */
+const SCALE = 2
+const PICTURE = "[data-expanded-file-preview] [data-zoom-surface] img"
+const SURFACE = "[data-expanded-file-preview] [data-zoom-surface]"
+
+async function check() {
+  const { app, BrowserWindow, screen } = await import("electron")
+  const root = process.env.MAKO_UI_TEST_ROOT
+  const base = process.env.MAKO_UI_TEST_URL.replace(/\/$/, "")
+  app.setPath("userData", join(root, "profile"))
+  withMotion(app)
+  await app.whenReady()
+  // Sized again once made: a CI Mac's 1024 × 768 screen cuts a window asked for larger (`atSize`).
+  const window = atSize(new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { backgroundThrottling: false } }), 1280, 860)
+  const page = window.webContents
+  const guard = guardElectronCheck({ app, page, name: "The image zoom UI check", ms: 180_000 })
+  page.debugger.attach("1.3")
+  const send = (method, params) => page.debugger.sendCommand(method, params)
+  const evaluate = (code) => page.executeJavaScript(code)
+  const capture = async (name) => {
+    await evaluate("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))")
+    await writeFile(join(root, name), (await capturedPage(page)).toPNG())
+  }
+  const until = async (code, label = code) => {
+    guard.at(label)
+    const deadline = Date.now() + 20_000
+    while (!(await evaluate(code).catch(() => false))) {
+      if (Date.now() > deadline) {
+        await capture("failure.png")
+        throw new Error(`Timed out waiting for ${label}`)
+      }
+      await frames(page, 2)
+    }
+  }
+  const load = async (path, width, height, mobile = false) => {
+    await window.loadURL("about:blank")
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: SCALE, mobile })
+    await send("Emulation.setTouchEmulationEnabled", mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
+    await navigate(window, `${base}${path}`)
+  }
+  /**
+   * The middle of a match of `selector` that's on screen, where a press or a wheel lands on it: one already in view
+   * if there is (the transcript opens at its end), else the first, brought into view as a reader would.
+   */
+  const middleOf = async (selector) => {
+    const onScreen = (pick) => `(() => {
+      const nodes = [...document.querySelectorAll(${literal(selector)})]
+      const node = ${pick}
+      if (!node) return null
+      const r = node.getBoundingClientRect()
+      const point = { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+      const hit = document.elementFromPoint(point.x, point.y)
+      return hit && node.contains(hit) ? point : null
+    })()`
+    const seen = await evaluate(onScreen("nodes.find((node) => { const r = node.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight })"))
+    if (seen) return seen
+    await bringIntoView(page, `document.querySelector(${literal(selector)})`)
+    // The wheel that scrolled it there would carry on to the scroller, not the picture, until its gesture ends.
+    await frames(page, 30)
+    const point = await evaluate(onScreen("nodes[0]"))
+    assert.ok(point, `${selector} is on screen and nothing covers its middle`)
+    return point
+  }
+  /** The lightbox's picture: its drawn box, its box, its state, and whether it's at rest. */
+  const picture = () => evaluate(`(() => {
+    const image = document.querySelector(${literal(PICTURE)})
+    const surface = document.querySelector(${literal(SURFACE)})
+    if (!image || !surface || !image.complete || !image.naturalWidth) return null
+    const r = image.getBoundingClientRect()
+    const s = surface.getBoundingClientRect()
+    return {
+      rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+      box: { x: s.x + surface.clientLeft, y: s.y + surface.clientTop, width: surface.clientWidth, height: surface.clientHeight },
+      fitted: { width: image.offsetWidth, height: image.offsetHeight },
+      fit: image.dataset.imageFit,
+      resting: !image.style.willChange,
+      pageScale: visualViewport.scale,
+    }
+  })()`)
+  const resting = (fit) => until(`(() => { const image = document.querySelector(${literal(PICTURE)}); return image && !image.style.willChange && image.dataset.imageFit === ${literal(fit)} })()`, `the picture at rest, ${fit}`)
+  const scaleOf = (state) => state.rect.width / state.fitted.width
+  /** Where `point` falls on the picture, as a share of its drawn width and height. */
+  const share = (state, point) => ({ x: (point.x - state.rect.x) / state.rect.width, y: (point.y - state.rect.y) / state.rect.height })
+  /** No edge of an overflowing picture inside its box. */
+  const covers = (state) => {
+    const { rect, box } = state
+    const tolerance = 1
+    const x = rect.width <= box.width + tolerance || (rect.x <= box.x + tolerance && rect.x + rect.width >= box.x + box.width - tolerance)
+    const y = rect.height <= box.height + tolerance || (rect.y <= box.y + tolerance && rect.y + rect.height >= box.y + box.height - tolerance)
+    return x && y
+  }
+  /**
+   * Chromium scales a wheel sent here by the screen's own scale over the one emulated, so a CI Mac's 1× screen halves
+   * it. Sent at `WHEEL` times its size, a wheel reaches the page at the size given.
+   */
+  const WHEEL = SCALE / screen.getDisplayMatching(window.getBounds()).scaleFactor
+  /** Wheels at `point`; `stamps`, in ms since the epoch, say when each was made, as a trackpad's hardware stamps it. */
+  const wheel = async (point, deltaY, { ctrl = false, deltaX = 0, times = 1, stamps } = {}) => {
+    for (let at = 0; at < times; at++) {
+      const timestamp = stamps ? stamps[at] / 1000 : undefined
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: point.x, y: point.y, deltaX: deltaX * WHEEL, deltaY: deltaY * WHEEL, modifiers: ctrl ? 2 : 0, timestamp })
+    }
+  }
+  const key = async (key, code, keyCode, modifiers = 0) => {
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers })
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers })
+  }
+  const META = process.platform === "darwin" ? 4 : 2
+  const opened = () => until(`Boolean(document.querySelector(${literal(PICTURE)})?.naturalWidth)`, "the lightbox's picture")
+  /**
+   * A pinch out on a thumbnail at `point`, which opens the lightbox. A trackpad's (`trackpad`) is eight small ⌃-wheels
+   * stamped 8 ms apart, as Chromium hands over a real pinch, which open only once they add up; a mouse's is one ⌃-wheel
+   * notch. Either opens however late a busy runner hands the page its wheels (a CI Mac handled these up to a second
+   * after their stamps), since the page tells pinches apart by the wheels' own stamps. The wheels the page saw, how late it handled each after it was made, and what they landed on
+   * go to the log, and into the error if it doesn't open.
+   */
+  const pinchOpen = async (point, { trackpad = false } = {}) => {
+    await evaluate(`window.__zoomWheels = [], addEventListener("wheel", (event) => window.__zoomWheels.push({ stamp: Math.round(event.timeStamp), late: Math.round(performance.now() - event.timeStamp), ctrl: event.ctrlKey, deltaY: event.deltaY, mode: event.deltaMode, on: event.target.closest?.("button")?.getAttribute("aria-label") ?? event.target.tagName, prevented: event.defaultPrevented }), true), true`)
+    if (trackpad) {
+      const start = Date.now()
+      await wheel(point, -4, { ctrl: true, times: 8, stamps: Array.from({ length: 8 }, (_, at) => start + at * 8) })
+    } else await wheel(point, -40, { ctrl: true })
+    const seen = async () => JSON.stringify(await evaluate("window.__zoomWheels"))
+    try {
+      await opened()
+    } catch (error) {
+      throw new Error(`${error.message}; the page saw these wheels: ${await seen()}`, { cause: error })
+    }
+    const sizes = await evaluate("window.__zoomWheels.map((wheel) => wheel.deltaY)")
+    assert.ok(sizes.length > 0 && sizes.every((size) => Math.abs(size - (trackpad ? -4 : -40)) < 0.5), `each wheel reached the page at the size sent: ${await seen()}`)
+    console.log(`A ${trackpad ? "trackpad" : "mouse"} pinch opened the lightbox; the page saw these wheels: ${await seen()}`)
+  }
+  const LONE = "[data-inline-media=image] button"
+
+  try {
+    // On the desk.
+    await load("/scripts/media-shelf-browser.html?scene=conversation", 1280, 860)
+    await until(`Boolean(document.querySelector(${literal(LONE)}))`, "a screenshot in the transcript")
+    const inline = await middleOf(LONE)
+    // A picture drawn lazily loads once it's near the screen.
+    await until(`Boolean(document.elementFromPoint(${inline.x}, ${inline.y})?.closest(${literal(LONE)})?.querySelector("img")?.naturalWidth)`, "the screenshot loaded")
+    // A trackpad's pinch out on it opens the lightbox; the window never zooms.
+    await pinchOpen(inline, { trackpad: true })
+    assert.equal(page.getZoomFactor(), 1, "the window's zoom never moved")
+    await resting("fit")
+    let state = await picture()
+    assert.equal(state.pageScale, 1, "nor the page's")
+    assert.ok(Math.abs(scaleOf(state) - 1) < 0.01, "the lightbox opens fitted")
+    await capture("desk-1-fitted.png")
+
+    // A pinch at a point zooms there: the picture point under the cursor stays under it.
+    const cursor = { x: state.rect.x + state.rect.width * 0.7, y: state.rect.y + state.rect.height * 0.35 }
+    const under = share(state, cursor)
+    await wheel(cursor, -6, { ctrl: true, times: 18 })
+    await resting("zoomed")
+    state = await picture()
+    assert.ok(scaleOf(state) > 2, `a pinch out zooms well in: ${scaleOf(state)}`)
+    const after = share(state, cursor)
+    assert.ok(Math.abs(after.x - under.x) < 0.01 && Math.abs(after.y - under.y) < 0.01, `the point under the cursor stayed: ${JSON.stringify({ under, after })}`)
+    assert.equal(page.getZoomFactor(), 1, "the window's zoom never moved")
+    assert.equal(state.pageScale, 1)
+    assert.ok(covers(state), "no gap opened at an edge")
+    await capture("desk-2-pinched.png")
+
+    // A two-finger scroll pans it, and stops at the edge.
+    const before = state.rect
+    await wheel(cursor, 0, { deltaX: 120 })
+    await frames(page, 2)
+    state = await picture()
+    assert.ok(state.rect.x < before.x - 60, `a scroll right moved the picture left: ${before.x} → ${state.rect.x}`)
+    await wheel(cursor, 400, { deltaX: 400, times: 30 })
+    await frames(page, 2)
+    state = await picture()
+    assert.ok(covers(state), "however far it's scrolled, its edge stops at the box's")
+    assert.ok(Math.abs(state.rect.x + state.rect.width - (state.box.x + state.box.width)) < 1.5, "at the right edge")
+    await capture("desk-3-panned.png")
+
+    // A double-click goes back to fitted, and another goes in at its point.
+    await press(page, SURFACE, { clickCount: 2 })
+    await resting("fit")
+    state = await picture()
+    assert.ok(Math.abs(scaleOf(state) - 1) < 0.01)
+    await press(page, SURFACE, { clickCount: 2 })
+    await resting("zoomed")
+
+    // ⌘0 fits, ⌘+ zooms in, and the window's own zoom keys never reach the window.
+    await key("0", "Digit0", 48, META)
+    await resting("fit")
+    await key("=", "Equal", 187, META)
+    await resting("zoomed")
+    state = await picture()
+    assert.ok(Math.abs(scaleOf(state) - Math.SQRT2) < 0.02, `one ⌘+ is one step: ${scaleOf(state)}`)
+    assert.equal(page.getZoomFactor(), 1)
+
+    // Fit and Actual size press.
+    await press(page, "[data-expanded-file-preview] button", { text: "Fit" })
+    await resting("fit")
+    await press(page, "[data-expanded-file-preview] button", { text: "Actual size" })
+    // One picture pixel to one device pixel: its natural width over the `SCALE` device pixels a CSS pixel. A picture that
+    // fitted already shows at that size, and Actual size leaves it fitted.
+    const natural = await evaluate(`document.querySelector(${literal(PICTURE)}).naturalWidth`)
+    const larger = natural / SCALE > state.fitted.width + 1
+    await resting(larger ? "actual" : "fit")
+    state = await picture()
+    assert.ok(Math.abs(state.rect.width - Math.max(natural / SCALE, state.fitted.width)) < 2, `Actual size draws its pixels one to one: ${state.rect.width} for ${natural}`)
+    assert.equal(await evaluate("[...document.querySelectorAll('[data-expanded-file-preview] button')].find((button) => button.textContent === 'Actual size')?.getAttribute('aria-pressed')"), "true", "Actual size reads pressed")
+    await press(page, "[data-expanded-file-preview] button", { text: "Fit" })
+    await resting("fit")
+
+    // Closed zoomed, a picture opens again fitted.
+    await wheel(cursor, -6, { ctrl: true, times: 10 })
+    await resting("zoomed")
+    await key("Escape", "Escape", 27)
+    await until("!document.querySelector('[data-expanded-file-preview]')", "the lightbox closed")
+    await press(page, LONE)
+    await opened()
+    await resting("fit")
+
+    // Two pictures `show` showed together: an arrow on a zoomed one pans it, on a fitted one steps to the next, which
+    // starts fitted. A mouse's ⌃-wheel on a grid's tile opens it too.
+    await load("/scripts/media-shelf-browser.html?scene=show", 1280, 860)
+    const TILE = "[data-media-tile] button"
+    await until(`Boolean(document.querySelector(${literal(TILE)}))`, "the shown pictures' tiles")
+    const tile = await middleOf(TILE)
+    await until(`Boolean(document.elementFromPoint(${tile.x}, ${tile.y})?.closest(${literal(TILE)})?.querySelector("img")?.naturalWidth)`, "the tile loaded")
+    await pinchOpen(tile)
+    await resting("fit")
+    assert.equal(page.getZoomFactor(), 1)
+    const name = () => evaluate("document.querySelector('[data-expanded-file-preview]')?.getAttribute('data-expanded-file-preview')")
+    const first = await name()
+    state = await picture()
+    const centre = { x: state.box.x + state.box.width / 2, y: state.box.y + state.box.height / 2 }
+    await wheel(centre, -6, { ctrl: true, times: 18 })
+    await resting("zoomed")
+    await key("ArrowRight", "ArrowRight", 39)
+    await key("ArrowLeft", "ArrowLeft", 37)
+    await resting("zoomed")
+    assert.equal(await name(), first, "an arrow on a zoomed picture pans it rather than leaving it")
+    await key("0", "Digit0", 48, META)
+    await resting("fit")
+    // Toward whichever neighbour it has.
+    const last = await evaluate("Boolean(document.querySelector('[data-expanded-file-preview] button[aria-label=\"Next attachment\"]')?.disabled)")
+    await (last ? key("ArrowLeft", "ArrowLeft", 37) : key("ArrowRight", "ArrowRight", 39))
+    await until(`document.querySelector('[data-expanded-file-preview]')?.getAttribute('data-expanded-file-preview') !== ${literal(first)}`, "the neighbouring picture")
+    await opened()
+    await resting("fit")
+
+    // On a phone.
+    await load("/scripts/media-shelf-browser.html?scene=conversation", 390, 844, true)
+    await until(`Boolean(document.querySelector(${literal(LONE)}))`, "a screenshot in the phone's transcript")
+    await middleOf(LONE)
+    await press(page, LONE, { touch: true })
+    await opened()
+    await resting("fit")
+    state = await picture()
+    await capture("phone-1-fitted.png")
+    const middle = { x: state.rect.x + state.rect.width / 2, y: state.rect.y + state.rect.height / 2 }
+    const finger = (type, points) => send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+    // Two fingers spread from 30 px either side of the middle to 120 px.
+    await finger("touchStart", [[middle.x - 30, middle.y], [middle.x + 30, middle.y]])
+    for (let step = 1; step <= 10; step++) {
+      const spread = 30 + step * 9
+      await finger("touchMove", [[middle.x - spread, middle.y], [middle.x + spread, middle.y]])
+    }
+    // Chromium hands moves to the page with its next frame.
+    await frames(page, 2)
+    state = await picture()
+    assert.ok(Math.abs(scaleOf(state) - 4) < 0.05, `fingers four times as far apart, four times the size: ${scaleOf(state)}`)
+    await capture("phone-2-pinching.png")
+    await finger("touchEnd", [])
+    await resting("zoomed")
+    state = await picture()
+    assert.equal(state.pageScale, 1, "the page never zoomed")
+    assert.ok(covers(state), "no gap opened at an edge")
+    await capture("phone-3-pinched.png")
+
+    // A double tap goes back to fitted, and in again.
+    const tap = async () => {
+      await finger("touchStart", [[middle.x, middle.y]])
+      await finger("touchEnd", [])
+    }
+    await tap()
+    await tap()
+    await resting("fit")
+    await tap()
+    await tap()
+    // A double tap goes in to actual size, which on a phone is well past fitted.
+    await resting("actual")
+    state = await picture()
+    assert.ok(scaleOf(state) > 1.5, `a double tap zooms in: ${scaleOf(state)}`)
+    assert.equal(state.pageScale, 1)
+    await capture("phone-4-double-tapped.png")
+    console.log("image-zoom-ui: ok")
+    guard.done()
+    app.exit(0)
+  } catch (error) {
+    await capture("failure.png").catch(() => undefined)
+    throw error
+  }
+}
