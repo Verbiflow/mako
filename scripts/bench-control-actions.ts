@@ -36,6 +36,7 @@ import { createControlRuntime } from "@mako/control-runtime"
 import { createControlMcpServer } from "@mako/control-runtime/mcp"
 import { invokeControlSession, readControlSession, serveControlSession } from "@mako/control-runtime/session"
 // The same module instance the runtime loads, so the patch below sees every call it makes.
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 import { BrowserConnection } from "../packages/control-runtime/dist/browser-connection.js"
 
 const { values: flags } = parseArgs({
@@ -150,7 +151,6 @@ const scenePage = `<!doctype html><title>Bench scene</title><style>html,body{mar
 <button id="poke" style="position:fixed;left:8px;top:8px;z-index:1">Poke</button>
 <script type="module">
 import * as THREE from "/three/three.module.js";
-import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight); document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100); camera.position.z = 30;
