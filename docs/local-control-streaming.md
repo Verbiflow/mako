@@ -1100,9 +1100,11 @@ instead of a new one each. A 60 s 1920×1080 60 fps recording now peaks at 62 MB
 waited in the pipe until all of that was done. Now each stage runs on its own queue: the input, `decode` (a JPEG
 drawn, or raw RGB rearranged into BGRA by vImage, which gives the same bytes as the CoreGraphics draw at a tenth of
 the cost) and `work` (the encoder, which submits and returns while the media engine encodes). Commands pass through
-the same two queues, so they stay in order behind the pictures before them. At most three pictures are between the
-input and VideoToolbox's output. Past that the input isn't read, and the writer skips its slot as it does with a busy
-Linux helper.
+the same two queues, so they stay in order behind the pictures before them. At most three pictures are read and not
+yet handed to VideoToolbox. Past that the input isn't read, and the writer skips its slot as it does with a busy
+Linux helper. The count ends at the hand-over, not at the encoded unit: a real-time session may hold a frame until
+more arrive, and counting held frames stopped the input that would bring them (a recording then ended with "Video
+encoder stopped consuming frames" in 5 of 20 runs).
 
 Sessions stay real time, recordings' too. Without real time the media engine encoded a 1920×1080 recording frame in
 6.3 ms against 11.8, and a 1280×800 one in 3.7 against 7.1, which looked like a free halving. On the desk, under
