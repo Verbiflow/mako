@@ -166,7 +166,10 @@ function report(each: FinReportCard, open = false): TurnEntry {
 {
   const callsOf = (updates: LiveUpdate[]) => exchangeOf([go, ...updates]).response.flatMap((message) => pairTools(message.blocks))
   const answer = (held: Parameters<typeof driveRefusal>[0]) => programErrorText(driveRefusal(held))
-  const computer = (id: string, output: string, when: number): LiveUpdate => ({ ...tool(id, "mcp__mako-computer__js", { code: "await win.click({x:1,y:1,view})" }, "failed", when), output })
+  const computer = (id: string, output: string, when: number): LiveUpdate => {
+    const call = tool(id, "mcp__mako-computer__js", { code: "await win.click({x:1,y:1,view})" }, "failed", when)
+    return call.kind === "tool" ? { ...call, output } : call
+  }
   const paused = callsOf([tool("r", "Read", { file_path: "/p/a.ts" }), computer("c1", answer({ state: "paused", input: "scroll" }), 20)])
   assert.match(paused.at(-1)!.result ?? "", /^Error person-paused \(nothing dispatched\)/, "the answer opens with the hold, as the transcript reads it")
   assert.equal(personHold(paused.at(-1)!), "paused")
