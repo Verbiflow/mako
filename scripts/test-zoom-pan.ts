@@ -27,8 +27,7 @@ import {
 /**
  * Zooming a picture as Preview does (`src/lib/zoom-pan.ts`), with no window: the math of where a zoomed picture sits,
  * and every gesture `ZoomPan` reads (a trackpad pinch as ctrl-wheels, two-finger scroll, a mouse drag, a double-click,
- * the keys, a phone's two-finger pinch, a drag's flick, a double tap and a swipe down that closes a phone's viewer)
- * driven on a fake clock. What it looks like
+ * the keys, a phone's two-finger pinch, a drag's flick and a double tap) driven on a fake clock. What it looks like
  * on the page, on the desk and on a phone, is `test-image-zoom-ui.mjs`'s.
  */
 
@@ -114,7 +113,7 @@ const small: ZoomMeasure = { viewport: box, content: fitted, centre, actual: 1 }
 }
 
 /** A page with a fake clock: frames run when `run` is called, timers when the clock passes them. */
-function fakePage(measure: ZoomMeasure | null = large, reduced = false, pull?: ZoomHost["pull"]) {
+function fakePage(measure: ZoomMeasure | null = large, reduced = false) {
   let time = 0
   let frames: (() => void)[] = []
   let timers: { at: number; callback: () => void; live: boolean }[] = []
@@ -138,7 +137,6 @@ function fakePage(measure: ZoomMeasure | null = large, reduced = false, pull?: Z
       return () => { timer.live = false }
     },
     reducedMotion: () => reduced,
-    pull,
   }
   const zoom = new ZoomPan(host)
   const advance = (ms: number) => {
@@ -365,103 +363,6 @@ function wheel(deltaY: number, clientX: number, clientY: number, ctrlKey: boolea
   assert.ok(zoom.view.x < lifted - 20, `it coasts on after the finger lifts: ${zoom.view.x}`)
   page.settle()
   assert.deepEqual(zoom.view, clampView(zoom.view, large), "and stops at the edge at the latest")
-}
-
-// A phone's viewer closes by a swipe down, as Photos' does: a fitted picture follows the finger down, shrinking, and let
-// go far enough or fast enough it closes the viewer; a short, slow pull springs back.
-{
-  const pulls = () => {
-    const said = { progress: new Array<number>(), dismissed: 0 }
-    const page = fakePage(large, false, { moved: (progress) => said.progress.push(progress), dismiss: () => { said.dismissed += 1 } })
-    const drag = (to: { x: number; y: number }[], ms = 16) => {
-      page.zoom.pointerDown(page.pointer(1, "touch", 500, 350))
-      for (const point of to) {
-        page.advance(ms)
-        page.zoom.pointerMove(page.pointer(1, "touch", point.x, point.y))
-      }
-      page.zoom.pointerUp(page.pointer(1, "touch", to.at(-1)!.x, to.at(-1)!.y))
-    }
-    return { page, said, drag }
-  }
-  {
-    const { page, said } = pulls()
-    page.zoom.pointerDown(page.pointer(1, "touch", 500, 350))
-    for (let step = 1; step <= 10; step++) {
-      page.advance(40)
-      page.zoom.pointerMove(page.pointer(1, "touch", 500 + step, 350 + step * 20))
-    }
-    near(page.zoom.view.y, 200, "the picture follows the finger down", 0.5)
-    near(page.zoom.view.x, 10, "and across", 0.5)
-    assert.ok(page.zoom.view.scale < 1, `shrinking as it goes: ${page.zoom.view.scale}`)
-    near(said.progress.at(-1)!, 200 / 350, "the viewer is told how far, to fade with it")
-    page.advance(100)
-    page.zoom.pointerUp(page.pointer(1, "touch", 510, 550))
-    assert.equal(said.dismissed, 1, "let go 200 px down, it closes")
-  }
-  {
-    const { page, said, drag } = pulls()
-    drag([{ x: 500, y: 380 }, { x: 500, y: 410 }], 80)
-    assert.equal(said.dismissed, 0, "a short, slow pull doesn't close it")
-    assert.equal(said.progress.at(-1), 0, "the viewer comes back")
-    page.settle()
-    assert.deepEqual(page.zoom.view, FIT, "and the picture springs back")
-  }
-  {
-    const { said, drag } = pulls()
-    drag([{ x: 500, y: 370 }, { x: 500, y: 390 }, { x: 500, y: 410 }])
-    assert.equal(said.dismissed, 1, "a flick down closes it, however short")
-  }
-  {
-    const { page, said, drag } = pulls()
-    drag([{ x: 560, y: 360 }, { x: 640, y: 370 }])
-    assert.deepEqual(page.zoom.view, FIT, "a finger moved across doesn't pull")
-    drag([{ x: 500, y: 300 }, { x: 500, y: 200 }])
-    page.settle()
-    assert.deepEqual(page.zoom.view, FIT, "nor one moved up")
-    assert.equal(said.dismissed, 0)
-  }
-  {
-    const { page, said, drag } = pulls()
-    page.zoom.doubleClick(500, 350)
-    page.settle()
-    drag([{ x: 500, y: 450 }, { x: 500, y: 600 }])
-    assert.equal(said.dismissed, 0, "a zoomed picture pans down, it isn't pulled away")
-    assert.equal(said.progress.length, 0)
-  }
-  {
-    const { page, said } = pulls()
-    page.zoom.pointerDown(page.pointer(1, "touch", 500, 350))
-    page.advance(16)
-    page.zoom.pointerMove(page.pointer(1, "touch", 500, 450))
-    page.zoom.pointerDown(page.pointer(2, "touch", 600, 450))
-    assert.equal(said.progress.at(-1), 0, "a second finger turns a pull into a pinch")
-    page.zoom.pointerMove(page.pointer(2, "touch", 700, 450))
-    page.zoom.pointerUp(page.pointer(2, "touch", 700, 450))
-    page.zoom.pointerUp(page.pointer(1, "touch", 500, 450))
-    page.settle()
-    assert.equal(said.dismissed, 0)
-  }
-  {
-    // Without a viewer that closes by a swipe (the desk's lightbox, the Files view), a finger never moves a fitted picture.
-    const page = fakePage()
-    page.zoom.pointerDown(page.pointer(1, "touch", 500, 350))
-    page.advance(16)
-    page.zoom.pointerMove(page.pointer(1, "touch", 500, 600))
-    assert.deepEqual(page.zoom.view, FIT)
-    page.zoom.pointerUp(page.pointer(1, "touch", 500, 600))
-  }
-}
-
-// On an iPhone two fingers send pointers and Safari's gesture both: the pointers zoom the picture, and the gesture is
-// still held, so the page never zooms under it.
-{
-  const page = fakePage()
-  page.zoom.pointerDown(page.pointer(1, "touch", 400, 400))
-  page.zoom.pointerDown(page.pointer(2, "touch", 600, 400))
-  assert.equal(page.zoom.safariGesture("start", 1, 500, 400), true)
-  assert.equal(page.zoom.safariGesture("change", 3, 500, 400), true)
-  page.zoom.pointerMove(page.pointer(2, "touch", 700, 400))
-  near(page.zoom.view.scale, 1.5, "the pointers alone zoom it")
 }
 
 // A double tap toggles at the tap; two taps too slow or too far apart don't.

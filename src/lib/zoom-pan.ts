@@ -244,22 +244,11 @@ export interface ZoomHost {
   cancelFrame(handle: number): void
   timer(callback: () => void, ms: number): () => void
   reducedMotion(): boolean
-  /**
-   * A viewer that closes by a swipe down, as Photos does on a phone: told how far a finger has pulled the fitted
-   * picture down, from 0 to 1, so the viewer can fade with it, and `dismiss` once it's let go far or fast enough.
-   * Without it, a finger on a fitted picture never moves it.
-   */
-  pull?: { moved(progress: number): void; dismiss(): void }
 }
 
 const DOUBLE_TAP_MS = 300
 const DOUBLE_TAP_SLOP = 30
 const TAP_SLOP = 10
-/** A pull let go this far down, in pixels, or this fast, in pixels a millisecond, dismisses the viewer. */
-export const PULL_DISMISS_DISTANCE = 110
-export const PULL_DISMISS_VELOCITY = 0.5
-/** How much a picture pulled down by the viewport's whole height shrinks, as Photos' does as it's swiped away. */
-const PULL_SHRINK = 0.3
 /** How long after the last ctrl-wheel a pinch counts as over: the trackpad sends no end. */
 const PINCH_IDLE_MS = 140
 
@@ -273,7 +262,6 @@ type Gesture =
   | { kind: "idle" }
   | { kind: "drag"; id: number; from: ZoomPoint; start: ZoomView; samples: Sample[]; rubber: boolean }
   | { kind: "pinch"; ids: [number, number]; distance: number; middle: ZoomPoint; start: ZoomView }
-  | { kind: "pull"; id: number; from: ZoomPoint; samples: Sample[] }
 
 type Animation =
   | { kind: "linked"; scale: Spring; from: ZoomView; to: ZoomView }
@@ -491,8 +479,7 @@ export class ZoomPan {
 
   /** Safari's own pinch (`gesturestart`/`gesturechange`), with no wheel: `scale` since it began. */
   safariGesture(phase: "start" | "change" | "end", scale: number, clientX: number, clientY: number): boolean {
-    // Fingers on an iPhone send both: their pointers zoom the picture, and the gesture is held so the page never does.
-    if (this.pointers.size) return true
+    if (this.pointers.size) return false
     const measure = this.host.measure()
     if (!measure) return false
     if (phase === "start") {
@@ -552,25 +539,6 @@ export class ZoomPan {
       this.draw(rubberView(view, measure), true)
       return
     }
-    if (gesture.kind === "pull" && gesture.id === input.id) {
-      gesture.samples.push({ x: input.clientX, y: input.clientY, time: input.time })
-      while (gesture.samples.length > 2 && input.time - (gesture.samples[0]?.time ?? input.time) > 100) gesture.samples.shift()
-      this.drawPull(gesture.from, input.clientX, input.clientY, measure)
-      return
-    }
-    const press = this.press
-    if (gesture.kind === "idle" && this.host.pull && press?.id === input.id && this.pointers.size === 1 && input.kind !== "mouse" && !isZoomed(this.restingTarget())) {
-      const dx = input.clientX - press.x
-      const dy = input.clientY - press.y
-      // Mostly down and past a tap's slop: the fitted picture follows the finger, to be swiped away.
-      if (dy > TAP_SLOP && dy > Math.abs(dx)) {
-        this.stopAnimation()
-        this.lastTap = null
-        this.gesture = { kind: "pull", id: input.id, from: { x: press.x, y: press.y }, samples: [{ x: input.clientX, y: input.clientY, time: input.time }] }
-        this.drawPull(this.gesture.from, input.clientX, input.clientY, measure)
-      }
-      return
-    }
     if (gesture.kind === "drag" && gesture.id === input.id) {
       gesture.samples.push({ x: input.clientX, y: input.clientY, time: input.time })
       while (gesture.samples.length > 2 && input.time - (gesture.samples[0]?.time ?? input.time) > 100) gesture.samples.shift()
@@ -600,22 +568,12 @@ export class ZoomPan {
       this.gesture = { kind: "idle" }
       if (measure) this.letGo(measure, gesture.rubber ? this.velocity(gesture.samples, input.time) : { x: 0, y: 0 })
     }
-    if (gesture.kind === "pull" && gesture.id === input.id) {
-      this.gesture = { kind: "idle" }
-      const velocity = this.velocity(gesture.samples, input.time)
-      const pulled = input.clientY - gesture.from.y
-      // Let go far enough down, or flicked down: the viewer closes with the picture where the finger left it.
-      if (pulled > PULL_DISMISS_DISTANCE || (velocity.y > PULL_DISMISS_VELOCITY && pulled > TAP_SLOP)) return this.host.pull?.dismiss()
-      this.host.pull?.moved(0)
-      return this.animateTo(FIT)
-    }
     if (press && input.kind !== "mouse" && measure) this.tap(press, input, measure)
   }
 
   pointerCancel(input: ZoomPointer): void {
     if (!this.pointers.delete(input.id)) return
     if (this.press?.id === input.id) this.press = null
-    if (this.gesture.kind === "pull") this.host.pull?.moved(0)
     if (this.pointers.size === 0 && this.gesture.kind !== "idle") {
       this.gesture = { kind: "idle" }
       const measure = this.host.measure()
@@ -668,16 +626,7 @@ export class ZoomPan {
     this.stopAnimation()
     this.press = null
     this.lastTap = null
-    if (this.gesture.kind === "pull") this.host.pull?.moved(0)
     this.gesture = { kind: "pinch", ids: [idA, idB], distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), middle: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, start: this.current }
-  }
-
-  /** A fitted picture pulled by a finger from `from`: it follows the finger, shrinking the further down it goes. */
-  private drawPull(from: ZoomPoint, x: number, y: number, measure: ZoomMeasure): void {
-    const down = Math.max(0, y - from.y)
-    const progress = Math.min(1, down / measure.viewport.height)
-    this.draw({ scale: 1 - PULL_SHRINK * progress, x: x - from.x, y: y - from.y }, true)
-    this.host.pull?.moved(Math.min(1, down / (measure.viewport.height / 2)))
   }
 
   /** The finger's velocity over its last 100 ms, in pixels a millisecond; still if it paused before lifting. */

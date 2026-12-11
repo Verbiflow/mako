@@ -1,8 +1,7 @@
-import { use, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type PointerEvent, type Ref, type SyntheticEvent } from "react"
+import { useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type PointerEvent, type Ref, type SyntheticEvent } from "react"
 import { reducedMotion } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 import type { SafariGestureEvent } from "./use-pinch-to-open"
-import { ZoomPullContext } from "./zoom-pull"
 import { isZoomed, ZoomPan, type ZoomMeasure, type ZoomPointer, type ZoomView } from "@/lib/zoom-pan"
 
 /** Where a zoomable picture rests, for the controls beside it. */
@@ -66,12 +65,9 @@ function ZoomImageBody({ src, alt, natural, flow = false, className, imageClassN
   const zoomedNow = useRef(false)
   const told = useRef(onZoom)
   const naturalNow = useRef(natural)
-  const pull = use(ZoomPullContext)
-  const pullNow = useRef(pull)
   useEffect(() => {
     told.current = onZoom
     naturalNow.current = natural
-    pullNow.current = pull
   })
 
   useEffect(() => {
@@ -122,9 +118,6 @@ function ZoomImageBody({ src, alt, natural, flow = false, className, imageClassN
         return () => clearTimeout(handle)
       },
       reducedMotion,
-      get pull() {
-        return pullNow.current ?? undefined
-      },
     })
     controller.current = zoom
 
