@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.16.16"
+    "version": "3000.17.16"
   },
   "about": "Ask me with your question tool, once, whether the release should ship on Friday or Monday, then tell me what I picked. Don't run commands. A question with two options, answered with the first, then the answer.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#wakeful-wood",
+      "path": ".local/share/devin/cli/sessions.db#similar-purpose",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/a48ea5ef-c755-4eba-8400-235aabf3804c.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/dfd9d856-a4b5-4101-9e94-564ef73115a6.db",
       "known": []
     }
   ],

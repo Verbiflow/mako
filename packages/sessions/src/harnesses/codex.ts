@@ -10,14 +10,16 @@ import { cutOffTurn, DIRECT_MESSAGES, RETRY_MARKERS, SETUP_NOTICES, STOP_MARKER 
  * the model would have called them (`exec_command` for a command,
  * `apply_patch` for a file change, `mcp__s__t` for an MCP call).
  */
+/** 0.176.0 loads these on demand: a model finds them through exec or tool_search, and calls them by these names. */
+const DEFERRED = "0.176.0 defers it to a namespace (message_user, goals) a model finds through exec or tool_search; older builds list it, and a call keeps its name."
 const MAKO_COMPUTER = "Mako's own computer tool, which Codex records by its bare name; no Codex build defines it."
 
 export const CODEX_VOCABULARY = defineVocabulary({
   harness: "codex",
   checked: {
-    version: "0.174.0",
-    on: "2026-12-04",
-    against: "the sealed model requests of 0.174.0's app-server: 26 tools across 33 model, plan and Apex configurations (scripts/fixtures/native-tools/codex-0.174.0.json); 0.174.0 drops the web tool's special cases (OpenAI products and primary sources) from exec's and web__run's descriptions, with the same parameters; 0.173.0 rewords exec and spawn_agent for every model with the same parameters; 0.170.0 lists gpt-6.2-sol and gpt-6.2-astra, which alone add send_message_to_user_async and reword exec, and rewords spawn_agent for every model with the same parameters; generated app-server input types and scripted live/store decoder pairs",
+    version: "0.177.0",
+    on: "2026-12-11",
+    against: "the sealed model requests of 0.177.0's app-server: 23 tools across 33 model, plan and Apex configurations (scripts/fixtures/native-tools/codex-0.177.0.json), the same tools, parameters and descriptions as 0.176.0; 0.176.0 defers request_user_input (the message_user namespace) and the goal tools (the goals namespace), which a model finds through exec or tool_search, adds list_agent_models wherever it can spawn, gives gpt-5.5 as a lead tool_search, drops web__run's finance, sports, time and weather parameters, and rewords exec and spawn_agent; 0.174.0 drops the web tool's special cases (OpenAI products and primary sources) from exec's and web__run's descriptions, with the same parameters; 0.173.0 rewords exec and spawn_agent for every model with the same parameters; 0.170.0 lists gpt-6.2-sol and gpt-6.2-astra, which alone add send_message_to_user_async and reword exec, and rewords spawn_agent for every model with the same parameters; generated app-server input types and scripted live/store decoder pairs",
   },
   mcp: ["s.t", "s: t"],
   tools: {
@@ -34,7 +36,7 @@ export const CODEX_VOCABULARY = defineVocabulary({
     append_to_file: { kind: "write", label: "Append", unlisted: "0.166.0 defines it for no listed model; older rollouts record it." },
     web_search: { kind: "web-search" },
     update_plan: { kind: "todo", unlisted: "0.166.0 defines it for no listed model; older rollouts record it." },
-    request_user_input: { kind: "question" },
+    request_user_input: { kind: "question", unlisted: DEFERRED },
     request_user_input_async: { kind: "question" },
     // A note to the person while the turn goes on; Codex answers it `{"accepted":true}`, live and in the rollout alike.
     send_message_to_user_async: { kind: "other", label: "Message to you" },
@@ -47,6 +49,8 @@ export const CODEX_VOCABULARY = defineVocabulary({
     resume_agent: { kind: "agent-message", label: "Resume agent", unlisted: "0.166.0 defines it for no listed model; older rollouts record it." },
     wait_agent: { kind: "agent-wait" },
     list_agents: { kind: "agents" },
+    // The models a spawn can pick; offered wherever spawning is.
+    list_agent_models: { kind: "other", label: "Agent models" },
     ToolSearch: { kind: "tool-search", aliases: ["tool_search"] },
     list_mcp_resources: { kind: "tool-search", label: "MCP resources" },
     list_mcp_resource_templates: { kind: "tool-search", label: "MCP resource templates" },
@@ -61,17 +65,17 @@ export const CODEX_VOCABULARY = defineVocabulary({
     list_items: { kind: "list", label: "History", unlisted: "0.166.0 defines it for no listed model; older rollouts record it." },
     read_item: { kind: "read", label: "History item", unlisted: "0.166.0 defines it for no listed model; older rollouts record it." },
     search_contents: { kind: "search", label: "Search history", unlisted: "0.166.0 defines it for no listed model; older rollouts record it." },
-    get_goal: { kind: "other", label: "Goal" },
-    create_goal: { kind: "other", label: "New goal" },
-    update_goal: { kind: "other", label: "Update goal" },
+    get_goal: { kind: "other", label: "Goal", unlisted: DEFERRED },
+    create_goal: { kind: "other", label: "New goal", unlisted: DEFERRED },
+    update_goal: { kind: "other", label: "Update goal", unlisted: DEFERRED },
     clock__curr_time: { kind: "other", label: "Clock" },
     web__run: { kind: "web-search", label: "Web" },
   },
   concepts: {
     checked: {
-      version: "0.174.0",
-      on: "2026-12-04",
-      against: "0.174.0's generated app-server types (it adds an image generation's imageMetadata and a moderation's promptWellbeingResults, neither read by Mako) and harness:self-report: all 14 declared instruction and hook names found, all four skill locations listed; semantics retained from the prior native and developers.openai.com/codex checks at 0.159.3",
+      version: "0.177.0",
+      on: "2026-12-11",
+      against: "0.177.0's generated app-server types (the same as 0.176.0's; 0.176.0 adds thread/fork's useSearchMcp and an image generation input's path as the source computer wrote it, neither read by Mako) and harness:self-report: all 14 declared instruction and hook names found, all four skill locations listed; semantics retained from the prior native and developers.openai.com/codex checks at 0.159.3",
     },
     instructions: {
       files: ["AGENTS.override.md", "AGENTS.md"],

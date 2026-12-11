@@ -3056,8 +3056,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const last = later.at(-1) ?? own
     const reply = live.turnReply(conversation, last.id)?.text.trim() ?? ""
     switch (last.status) {
-      case "completed":
+      case "completed": {
+        // A turn that ended on its Fins or a wait paused the run: the turn they wake carries it on, and ends it.
+        const on = late.conversations?.agents?.waitingOn(conversation)
+        if (on) return { state: "waiting", on }
         return { state: "ended", status: /\?\s*$/.test(reply) ? "needs-input" : "done", summary: reply || "Its Thread finished without a reply." }
+      }
       case "failed":
       case "canceled":
       case "interrupted":

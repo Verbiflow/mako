@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.6"
+    "version": "2.5.1"
   },
   "about": "Say hello. / Say hello again. / /rewind / Without running anything, say done. Two turns failing with a server error, each leaving a marker both sides cite, a rewind to before the second, then a turn that replaces it: the first marker stays, citing the same record, and the second goes.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_da6a19a90ffe6GNC7aqsLXyN4v",
+      "path": ".local/share/opencode/opencode.db#v2:ses_d9ddd6c68ffelEeKSJSYa8dESL",
       "known": []
     }
   ]

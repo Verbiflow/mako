@@ -1,0 +1,22 @@
+{
+  "harness": "devin",
+  "native": {
+    "version": "3000.17.16"
+  },
+  "about": "Use your todo list to plan the release in two items: QA sign-off, in progress, then shipping the release, pending. Then send it again with no items. Don't run commands or change files. A todo list, then an empty one the harness may refuse: what the list shows after it.",
+  "stores": [
+    {
+      "reader": "devin",
+      "path": ".local/share/devin/cli/sessions.db#hissing-machine",
+      "known": []
+    },
+    {
+      "reader": "devin-ide",
+      "path": "Library/Application Support/Devin/User/acp-messages/d6a5e6a2-a0d9-4313-9d06-cc41444adb3f.db",
+      "known": []
+    }
+  ],
+  "replay": {
+    "known": []
+  }
+}

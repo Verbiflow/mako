@@ -184,8 +184,9 @@ function FileMediaPreview({
   const fitted = (height: string) => ({ maxWidth: natural ? `min(100%, ${natural.width}px)` : "100%", maxHeight: natural ? `min(${height}, ${natural.height}px)` : height })
   if (format === "image" && expanded)
     return (
-      <div className="flex h-full min-h-0 flex-col bg-shell/40">
-        <div className="flex shrink-0 items-center gap-1 px-4 py-2 text-label">
+      <div className="flex h-full min-h-0 flex-col bg-shell/40 in-data-phone-viewer:bg-transparent">
+        {/* A phone has no Fit and Actual size: a pinch and a double tap do both, as in Photos. */}
+        <div className="flex shrink-0 items-center gap-1 px-4 py-2 text-label in-data-phone-viewer:hidden">
           {([["Fit", !zoom.zoomed], ["Actual size", zoom.actual]] as const).map(([label, pressed]) => (
             <button key={label} type="button" aria-pressed={pressed} onClick={() => (label === "Fit" ? controls.current?.fit() : controls.current?.actualSize())} className={`pressable px-2 py-1 ${pressed ? "bg-fill-selected text-foreground" : "text-muted-foreground hover:bg-fill-hover"}`}>
               {label}
