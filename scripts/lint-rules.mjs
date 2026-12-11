@@ -37,6 +37,7 @@ const CHECKS = [
   "node scripts/check-host-start-set.mjs",
   "node scripts/check-main-start-set.mjs",
   "node scripts/check-atomic-writes.mjs",
+  "node scripts/check-chromium-launch-flags.mjs --test",
   "node scripts/check-repo-rules.mjs --test",
   "node scripts/ci-changes.mjs --check-ui-scope",
 ]
