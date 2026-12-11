@@ -2,6 +2,7 @@ import { stoppingSignal } from "../base/host-stopping.js"
 import { onWindows } from "../base/platform.js"
 import { windowsTaskkill } from "../base/system-tools.js"
 import { execFile, spawn } from "node:child_process"
+import { getPriority } from "node:os"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { preferKilledForMemory } from "../base/memory-kills.js"
@@ -25,9 +26,10 @@ export interface GroupRunOptions {
   /** `GROUP_STOP_GRACE_MS` unless a test shortens it. */
   graceMs?: number
   /**
-   * A niceness for the step (0 to 19, higher yields more): it starts under `nice`, so its first process has it before
-   * it runs and everything it starts inherits it (set after the spawn, a process it forked at once kept the host's).
-   * A build Mako makes by itself yields to the person's work this way. Windows has no niceness: it's ignored there.
+   * The niceness the step runs at (0 to 19, higher yields more), whatever the host's own (`niceIncrement`): it starts
+   * under `nice`, so its first process has it before it runs and everything it starts inherits it (set after the
+   * spawn, a process it forked at once kept the host's). A build Mako makes by itself yields to the person's work this
+   * way. Windows has no niceness: it's ignored there.
    */
   niceness?: number
 }
@@ -78,6 +80,16 @@ function signalTree(pid: number, name: NodeJS.Signals | 0, failed: (error: Error
 }
 
 /**
+ * How much nicer than the host (`current`) a step starts so that it runs at `niceness`. `nice -n` adds to the niceness
+ * it inherits, so a host started at -10 (as CI's macOS runner starts its jobs) ran a step meant for 7 at -3, ahead of
+ * the person's own apps at 0, which is the opposite of yielding to them. A host already that nice or nicer runs the
+ * step at its own niceness: only root may lower one.
+ */
+export function niceIncrement(niceness: number, current: number): number {
+  return Math.max(0, niceness - current)
+}
+
+/**
  * Runs a build step (npm install, npm run build, packaging) in a process
  * group of its own, and stops the whole group when `signal` aborts or
  * `timeoutMs` passes: SIGTERM, then SIGKILL after `graceMs`.
@@ -93,8 +105,8 @@ export async function runProcessGroup(command: string, args: string[], options: 
   options = { ...options, signal: stoppingSignal(options.signal) }
   options.signal?.throwIfAborted()
   const grace = options.graceMs ?? GROUP_STOP_GRACE_MS
-  const niced = options.niceness && !onWindows()
-  const child = spawn(niced ? "/usr/bin/nice" : command, niced ? ["-n", String(options.niceness), command, ...args] : args, {
+  const increment = options.niceness && !onWindows() ? niceIncrement(options.niceness, getPriority()) : 0
+  const child = spawn(increment ? "/usr/bin/nice" : command, increment ? ["-n", String(increment), command, ...args] : args, {
     cwd: options.cwd,
     env: options.env,
     stdio: options.stdio === "inherit" ? "inherit" : ["ignore", "pipe", "pipe"],
