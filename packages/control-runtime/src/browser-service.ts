@@ -194,6 +194,41 @@ const dragIntercepted = z.lazy(() => z.object({ data: z.json() }))
 /** Waits poll from here: a hidden tab runs its own timers about once a
  * second, which would make every page-side poll a second late. */
 const WAIT_POLL_MS = 50
+/**
+ * A page-side DOM wait answers after at most this long and is armed again with a fresh check: the safety net for a
+ * condition met without a mutation (a stylesheet that shows hidden text), and for a tab whose timers run late or not
+ * at all. Its own timer may not fire there, so the session also ends each arm, `DOM_WAIT_GRACE_MS` later.
+ */
+const DOM_WAIT_REARM_MS = 1000
+const DOM_WAIT_GRACE_MS = 100
+/**
+ * Before a wheel: note each scroll and scroll end on the page from now on, in any scroller (capture sees the events
+ * that don't bubble). Arming again drops an earlier arm.
+ */
+const SCROLL_ARM = "(()=>{const key=Symbol.for('mako.scroll');window[key]?.cancel();const state={scrolled:false,ended:false,wake:null};const onScroll=()=>{state.scrolled=true;state.ended=false};const onEnd=()=>{state.ended=true;state.wake?.()};const options={capture:true,passive:true};addEventListener('scroll',onScroll,options);addEventListener('scrollend',onEnd,options);state.cancel=()=>{removeEventListener('scroll',onScroll,options);removeEventListener('scrollend',onEnd,options);if(window[key]===state)delete window[key]};window[key]=state})()"
+/** How long a wheel's scroll may take to settle before its position is read anyway. */
+const SCROLL_SETTLE_MS = 250
+/**
+ * After a wheel: the page's scroll position once the scroll it started has ended (`scrollend`), at once when nothing
+ * under the pointer can move that way (already at its edge), and after `SCROLL_SETTLE_MS` at most, as when the page
+ * handles the wheel itself. A frame, a shadow root or a right-to-left box counts as able to move, so it is waited for.
+ * Without the arm, or in a browser without `scrollend`, it watches the position every 16 ms as before.
+ */
+function scrollSettleScript(point: { x: number; y: number }, deltaX: number, deltaY: number): string {
+  return `new Promise((resolve)=>{const read=()=>({x:window.scrollX,y:window.scrollY});const key=Symbol.for('mako.scroll');const state=window[key];const X=${point.x},Y=${point.y},DX=${deltaX},DY=${deltaY},CAP=${SCROLL_SETTLE_MS};if(!state||!('onscrollend' in window)){state?.cancel();let last=read(),changed=false;const start=performance.now();const tick=()=>{const now=read();if(now.x!==last.x||now.y!==last.y){changed=true;last=now;return setTimeout(tick,16)}if(changed||performance.now()-start>CAP)return resolve(now);setTimeout(tick,16)};return setTimeout(tick,16)}const can=(n)=>{if(DX!==0&&getComputedStyle(n).direction==='rtl')return true;return (DY>0&&n.scrollTop+n.clientHeight<n.scrollHeight-1)||(DY<0&&n.scrollTop>0)||(DX>0&&n.scrollLeft+n.clientWidth<n.scrollWidth-1)||(DX<0&&n.scrollLeft>0)};const movable=()=>{const root=document.scrollingElement||document.documentElement;for(let el=document.elementFromPoint(X,Y);el&&el!==root;el=el.parentElement){if(el.shadowRoot||/^(IFRAME|FRAME|EMBED|OBJECT)$/.test(el.tagName))return true;const style=getComputedStyle(el);if(/auto|scroll|overlay/.test(style.overflowX+' '+style.overflowY)&&can(el))return true}return !!root&&can(root)};let timer=0;const done=()=>{clearTimeout(timer);state.cancel();resolve(read())};if(state.ended||(!state.scrolled&&!movable()))return done();state.wake=done;timer=setTimeout(done,CAP)})`
+}
+/** A protocol error that says the page's document went away under a script: a navigation, not a failure. */
+const CONTEXT_GONE = /context was destroyed|Cannot find (default )?(execution )?context|Inspected target navigated or closed/i
+
+/**
+ * A page script for `wait` on a selector or text: checks once, then again on every DOM mutation, and resolves when
+ * the condition holds or after `budgetMs`. A check that took the page `ms` is not run again within `2 * ms`, so the
+ * text of a large page never takes more than a third of its time. Arming replaces any earlier arm, which a tab whose
+ * timers don't run cannot end itself.
+ */
+function domWaitScript(selector: string | null, text: string | null, hidden: boolean, budgetMs: number): string {
+  return `new Promise((resolve)=>{const key=Symbol.for('mako.wait');window[key]?.();const wantSelector=${JSON.stringify(selector)},wantText=${JSON.stringify(text)},hidden=${hidden};const check=()=>(wantSelector===null||!!document.querySelector(wantSelector)!==hidden)&&(wantText===null||(!!document.body&&document.body.innerText.includes(wantText))!==hidden);let cost=0,last=0,pending=0,done=false,observer,timer;const stop=()=>finish({met:false,ms:cost});const finish=(value)=>{if(done)return;done=true;observer?.disconnect();clearTimeout(timer);clearTimeout(pending);if(window[key]===stop)delete window[key];resolve(value)};const run=()=>{pending=0;const began=performance.now();let met;try{met=check()}catch(e){return finish(String(e.message))}last=performance.now();cost=last-began;if(met)finish({met:true,ms:cost})};window[key]=stop;run();if(done)return;observer=new MutationObserver(()=>{if(done||pending)return;const wait=last+2*cost-performance.now();if(wait<=0)run();else pending=setTimeout(run,wait)});observer.observe(document,{subtree:true,childList:true,characterData:true,attributes:true});timer=setTimeout(stop,${budgetMs})})`
+}
 interface DialogState {
   type: string
   message: string
@@ -2685,9 +2720,12 @@ export class BrowserService {
         return z.object({ result: z.object({ value: z.json() }) }).parse(result).result.value
       }
       case "scroll": {
-        const point = command.at
-          ? await this.resolvePoint(binding, command.at, signal)
-          : await this.viewportCentre(binding, signal)
+        // The page listens for the scroll before the wheel is sent, so a scroll that ends before its reply is not
+        // missed. A failed arm only means the settle below falls back to watching the position.
+        const [point] = await Promise.all([
+          command.at ? this.resolvePoint(binding, command.at, signal) : this.viewportCentre(binding, signal),
+          send("Runtime.evaluate", { expression: SCROLL_ARM }).catch(() => undefined),
+        ])
         await send("Input.dispatchMouseEvent", {
           type: "mouseWheel",
           ...point,
@@ -2695,12 +2733,9 @@ export class BrowserService {
           deltaY: command.deltaY,
           pointerType: "mouse",
         })
-        // Wheel scrolling is applied by the compositor and may animate; read
-        // the position once it has moved and settled, or after 250 ms.
         const position = scrollResult.safeParse(
           await send("Runtime.evaluate", {
-            expression:
-              "(async()=>{const read=()=>({x:window.scrollX,y:window.scrollY});const sleep=ms=>new Promise(r=>setTimeout(r,ms));let last=read();let changed=false;const start=performance.now();for(;;){await sleep(16);const now=read();if(now.x!==last.x||now.y!==last.y){changed=true;last=now;continue}if(changed||performance.now()-start>250)return now}})()",
+            expression: scrollSettleScript(point, command.deltaX, command.deltaY),
             awaitPromise: true,
             returnByValue: true,
           })
@@ -2976,6 +3011,12 @@ export class BrowserService {
         const conditions = command.for
         const domCondition =
           conditions.selector !== undefined || conditions.text !== undefined
+        // A selector or text alone is watched on the page and answers on the mutation that meets it. The tab's URL,
+        // title and network are read from here, so a wait that names one of them polls.
+        if (domCondition && conditions.url === undefined && conditions.title === undefined && !conditions.networkIdle) {
+          const satisfied = await this.waitForDom(binding, conditions, deadline, signal)
+          return { satisfied, elapsedMs: Date.now() - started }
+        }
         const check = `(()=>{const began=performance.now();const wantSelector=${JSON.stringify(conditions.selector ?? null)};const wantText=${JSON.stringify(conditions.text ?? null)};const hidden=${conditions.hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return {met:s&&t,ms:performance.now()-began}})()`
         let pause = WAIT_POLL_MS
         const settled = async () => {
@@ -2984,7 +3025,7 @@ export class BrowserService {
               (result) => waitResult.parse(result).result.value,
               (cause: unknown) => {
                 // A navigation replaces the document mid-check; the next poll reads the new one.
-                if (cause instanceof Error && /context was destroyed|Cannot find context/i.test(cause.message)) return { met: false, ms: 0 }
+                if (cause instanceof Error && CONTEXT_GONE.test(cause.message)) return { met: false, ms: 0 }
                 throw cause
               }
             )
@@ -3070,6 +3111,57 @@ export class BrowserService {
     }
   }
 
+  /**
+   * Waits for a selector or text on the page itself: each arm checks once and then on every DOM mutation, so the wait
+   * answers when the page changes rather than at the next poll. The deadline holds on both sides: the page ends its
+   * arm, and the session ends it too, since a hidden or paused tab's timers may fire late or never. A navigation that
+   * replaces the document mid-arm is armed again in the new one.
+   */
+  private async waitForDom(
+    binding: Binding,
+    conditions: { selector?: string; text?: string; hidden: boolean },
+    deadline: number,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    for (;;) {
+      signal.throwIfAborted()
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return false
+      const budget = Math.min(remaining, DOM_WAIT_REARM_MS)
+      const armed = Date.now()
+      const lapse = new AbortController()
+      const timer = setTimeout(() => lapse.abort(), Math.min(remaining, budget + DOM_WAIT_GRACE_MS))
+      try {
+        const answer = await binding.connection.send(
+          "Runtime.evaluate",
+          {
+            expression: domWaitScript(conditions.selector ?? null, conditions.text ?? null, conditions.hidden, budget),
+            awaitPromise: true,
+            returnByValue: true,
+          },
+          AbortSignal.any([signal, lapse.signal]),
+          binding.sessionId
+        )
+        const dom = waitResult.parse(answer).result.value
+        if ("invalid" in dom) fault("invalid-request", `selector ${JSON.stringify(conditions.selector)} is not valid CSS: ${dom.invalid}`)
+        if (dom.met) return true
+        // An arm ends well before its budget only when something else ended it, such as another arm on this page:
+        // look again at the poll's pace rather than at once, so such a page can never spin the session.
+        if (Date.now() - armed < budget / 2)
+          await new Promise((resolve) => setTimeout(resolve, Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now()))))
+      } catch (cause) {
+        if (signal.aborted) throw cause
+        // The page did not answer within its budget: arm again with a fresh check, or end at the deadline.
+        if (lapse.signal.aborted) continue
+        if (!(cause instanceof Error && CONTEXT_GONE.test(cause.message))) throw cause
+        // The document went away under the arm; the new one may not have its context yet, so look again shortly.
+        await new Promise((resolve) => setTimeout(resolve, Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now()))))
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+  }
+
   /** A modal can suspend a renderer's input acknowledgement until answered.
    * Stop waiting on the event, but never treat that event as input success. */
   private async input(
@@ -3114,6 +3206,15 @@ export class BrowserService {
     }
   }
 
+  /**
+   * Move, press and release go out together, as Playwright and Puppeteer send a click: Chromium answers a move only
+   * at its next animation frame (16 ms headless), so waiting for each reply cost a frame a click. Each event still
+   * leaves only after the one before it has (the connection reports each as it goes): an input gate, such as the
+   * live view's pointer, may hold an event, and a press must never overtake its move nor a release its press.
+   *
+   * A press that left is followed by exactly one release, with its own budget, even when the caller cancels or the
+   * press's outcome is unknown; a release is never replayed. A press that never left gets no release.
+   */
   private async clickAt(
     binding: Binding,
     at: { ref: string } | { x: number; y: number },
@@ -3122,8 +3223,6 @@ export class BrowserService {
     modifiers: number,
     signal: AbortSignal
   ): Promise<JsonValue> {
-    const send = (method: string, params: JsonObject = {}) =>
-      this.input(binding, method, params, signal)
     const point = await this.resolvePoint(binding, at, signal)
     const pressed = {
       ...point,
@@ -3132,42 +3231,55 @@ export class BrowserService {
       modifiers,
       pointerType: "mouse",
     }
-    await send("Input.dispatchMouseEvent", {
-      type: "mouseMoved",
-      ...point,
-      button: "none",
-      modifiers,
-      pointerType: "mouse",
+    let left = 0
+    let onLeft: (() => void) | undefined
+    const stopCounting = binding.connection.onInput((event) => {
+      if (event.sessionId !== binding.sessionId) return
+      left += 1
+      onLeft?.()
     })
-    const release = (timeoutMs: number) =>
-      this.input(
-        binding,
-        "Input.dispatchMouseEvent",
-        { type: "mouseReleased", ...pressed, buttons: 0 },
-        AbortSignal.timeout(timeoutMs)
-      )
-    try {
-      await send("Input.dispatchMouseEvent", {
-        type: "mousePressed",
-        ...pressed,
-        buttons: BUTTON_BITS[button],
+    const sent: Array<Promise<JsonObject>> = []
+    /** Sends one event and resolves once it has left for the browser (true) or failed without leaving (false). */
+    const dispatch = (params: JsonObject, eventSignal: AbortSignal) => {
+      const reply = this.input(binding, "Input.dispatchMouseEvent", params, eventSignal)
+      sent.push(reply)
+      const position = sent.length
+      return new Promise<boolean>((resolve) => {
+        onLeft = () => {
+          if (left >= position) resolve(true)
+        }
+        onLeft()
+        reply.then(
+          () => resolve(true),
+          (error) => resolve(!(error instanceof BrowserFault && error.detail.outcome === "not-dispatched"))
+        )
       })
-    } catch (error) {
-      if (error instanceof BrowserFault && error.detail.outcome === "unknown")
-        await release(2000).catch(() => {})
-      throw error
     }
-    // Release once with its own budget, even when the caller cancelled after
-    // press. A missing acknowledgement is never permission to replay release.
-    const released = await release(5000)
-    if (signal.aborted)
+    let replies: Array<PromiseSettledResult<JsonObject>>
+    try {
+      if (await dispatch({ type: "mouseMoved", ...point, button: "none", modifiers, pointerType: "mouse" }, signal)) {
+        if (await dispatch({ type: "mousePressed", ...pressed, buttons: BUTTON_BITS[button] }, signal))
+          await dispatch({ type: "mouseReleased", ...pressed, buttons: 0 }, AbortSignal.timeout(5000))
+      }
+      replies = await Promise.allSettled(sent)
+    } finally {
+      stopCounting()
+    }
+    const failures = replies.flatMap((reply) => (reply.status === "rejected" ? [reply.reason] : []))
+    // A dialog that interrupted any reply says what to do next; it outranks the rest.
+    const dialog = failures.find((error) => error instanceof BrowserFault && error.detail.code === "dialog-open")
+    if (dialog) throw dialog
+    const release = replies[2]
+    if (release?.status === "fulfilled" && signal.aborted)
       throw new BrowserFault({
         code: "cancelled",
         message:
           "Click was dispatched and its button released before cancellation. Observe before deciding whether to click again.",
         outcome: "unknown",
       })
-    return released
+    // An event that never left rejected, so a click without failures has a fulfilled release.
+    if (failures.length === 0 && release?.status === "fulfilled") return release.value
+    throw failures[0]
   }
 
   /** Press, move in steps and release. A native HTML5 drag is intercepted
