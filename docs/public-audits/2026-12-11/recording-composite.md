@@ -20,7 +20,8 @@ before encoding. One timeline of glides, a click, typed keys and the zoom after 
 | Ratio 2, device pixels | 2560×1600 → 1280×800 | 3, 0.0120, 67.2 dB | 2, 0.0025, 74.1 dB | 0 |
 | Ratio 2, device pixels, zoom | 2560×1600 → 1280×800 | 4, 0.0111, 67.4 dB | 2, 0.0036, 72.6 dB | 0 |
 
-Mac: 120 frames per scenario. Linux: 150, in a 2-CPU arm64 container, not a cloud machine. Pointer, ripple, key hint
+Mac: 120 frames per scenario. Linux: 150, in a 2-CPU arm64 container, not a cloud machine. On x86-64 a helper doesn't
+declare `reduce`, so the ratio 2 scenarios (pictures made smaller) are rendered by the host there, as before. Pointer, ripple, key hint
 and zoom frames, split out by case, fall in the same ranges (Mac max 3–4, Linux max 1–2).
 
 Why they differ at all:
@@ -97,5 +98,22 @@ The desk (`audit-control-preview.mjs --shared-host --seconds=20 --recording`, Ma
 
 Every run, before and after alike, fails the audit's own marker check. Its recording runs with zoom on, the default
 since #2256, and while a click's zoom plays (about 2.6 s) the markers the check reads aren't where it reads them.
+
+With zoom off (#2314) each run still read one invalid frame: the agent's pointer glides across the marker row. The
+host's own render path does the same (the same helper made to answer `features` with nothing, so the host renders
+every picture). With the pointer off too, the check passes:
+
+| Run | Preview fps | Recording encoded fps | Recorded distinct fps | Unreadable marker frames | Longest hold ms | Host and encoder cores | Encoder cores | Encoder peak RSS MB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Zoom off, composed 1 | 59.5 | 49.7 | 51.8 | 1 | 167 | 0.71 | 0.24 | 77 |
+| Zoom off, composed 2 | 59.6 | 56.7 | 59.5 | 1 | 33 | 0.73 | 0.28 | 69 |
+| Zoom off, composed 3 | 59.6 | 58.0 | 59.75 | 1 | 33 | 0.74 | 0.28 | 77 |
+| Zoom off, host render | 59.6 | 50.6 | 51.6 | 1 | 317 | 1.06 | 0.16 | 51 |
+| Zoom and pointer off, composed 1 | 59.4 | 51.3 | 52.8 | 0 | 233 | 0.69 | 0.25 | 62 |
+| Zoom and pointer off, composed 2 | 59.4 | 46.7 | 48.2 | 0 | 33 | 0.66 | 0.22 | 61 |
+| Zoom and pointer off, composed 3 | 59.5 | 43.1 | 45.45 | 0 | 33 | 0.64 | 0.21 | 61 |
+
+No run skipped or dropped a frame. With the pointer off more pictures repeat the one before (214–390 held slots
+against 96–225), and a held picture isn't encoded again, so encoded fps follows the page, not the encoder.
 
 `scripts/test-recording-composite.ts` passed 20 runs of 20 on the Mac and 20 of 20 in the container.
