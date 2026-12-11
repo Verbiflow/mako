@@ -68,6 +68,9 @@ const persistedInfoSchema = z.object({
   binary: z.string().optional(),
   installed: z.string().optional(),
   latest: z.string().optional(),
+  newerRelease: z.string().optional(),
+  releaseOf: z.string().optional(),
+  releaseCheckedAt: z.number().optional(),
   channel: HarnessUpdateChannelSchema.optional(),
   managedBy: z.string().optional(),
   update: HarnessUpdateCommandSchema.optional(),
@@ -706,6 +709,13 @@ export class RuntimeUpdates {
     }
     const versions = runtimeVersions(next.installed, policy.versions, policy.belowOldest)
     if (versions) next.versions = versions
+    // The vendor's newest release, read on its own clock: carried while this Mako still runs an older build.
+    const runs = runsVersion(policy.versions, next)
+    if (previous?.releaseCheckedAt !== undefined) next.releaseCheckedAt = previous.releaseCheckedAt
+    if (previous?.newerRelease && runs && compareVersions(previous.newerRelease, runs) > 0) {
+      next.newerRelease = previous.newerRelease
+      if (previous.releaseOf) next.releaseOf = previous.releaseOf
+    }
     this.pinUpdate(next, policy, this.npmRoots.get(provider))
     if (source.theirs) {
       // The person's own install: read for its version, never updated by Mako; shown only where it isn't Mako's copy.
@@ -748,7 +758,43 @@ export class RuntimeUpdates {
       await this.readLatest(provider, policy)
       await this.persist()
     }
+    if (!options.installedOnly && !source.theirs && runs && this.releaseDue(next, options.latest === true)) {
+      await this.readRelease(provider, policy)
+      await this.persist()
+    }
     return this.updates[provider] ?? next
+  }
+
+  private releaseDue(info: HarnessUpdateInfo, force: boolean): boolean {
+    if (force || info.releaseCheckedAt === undefined) return true
+    return (this.options.now?.() ?? Date.now()) - info.releaseCheckedAt > this.options.latestTtlMs
+  }
+
+  /**
+   * The vendor's newest release, from the feed the harness bump reads, beside the build this Mako runs: named
+   * (`newerRelease`) only while it is newer, so no reading says this Mako's build is the newest while the vendor has
+   * shipped another. A feed that can't be read names nothing and is asked again with the next reading.
+   */
+  private async readRelease(provider: string, source: RuntimeUpdateSource): Promise<void> {
+    const held = this.updates[provider]
+    const runs = held && runsVersion(source.versions, held)
+    if (!runs || !source.versions) return
+    const at = this.options.now?.() ?? Date.now()
+    const newest = await (this.options.served ?? feedNewest)(source.versions.feed).catch((error: Error) => {
+      hostLog("runtime", "the vendor's feed couldn't be read", { provider, error: error.message })
+      return undefined
+    })
+    const now = this.updates[provider]
+    if (!now) return
+    const next: HarnessUpdateInfo = { ...now, releaseCheckedAt: newest === undefined ? now.releaseCheckedAt : at }
+    if (newest && compareVersions(newest, runs) > 0) {
+      next.newerRelease = newest
+      if (source.versions.bundled) next.releaseOf = source.versions.bundled.package
+    } else if (newest) {
+      delete next.newerRelease
+      delete next.releaseOf
+    }
+    this.publish(provider, next)
   }
 
   private pinUpdate(info: HarnessUpdateInfo, source: RuntimeUpdateSource, npmRoot: NpmRoot | undefined) {
@@ -1525,6 +1571,16 @@ async function npmRegistryLatest(
     { limit: REGISTRY_BODY_LIMIT, what: "npm registry" }
   )
   return answer.version
+}
+
+/**
+ * The build this Mako runs of a harness, which its feed is compared with: `tested`, or for a runtime Mako bundles, the
+ * bundled package's version, and that only on the row of the build Mako ships (a CLI beside it, such as Cursor's own
+ * `cursor-agent`, keeps its vendor's updater and its own numbering).
+ */
+function runsVersion(versions: HarnessVersions | undefined, row: HarnessUpdateInfo): string | undefined {
+  if (!versions?.bundled) return versions?.tested
+  return row.channel === "managed" && row.managedBy === "Mako" ? versions.bundled.version : undefined
 }
 
 /** The newest version a harness's feed serves: npm's `latest`, or a vendor manifest's `version`. */

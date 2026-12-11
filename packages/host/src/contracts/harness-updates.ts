@@ -64,8 +64,23 @@ export const HarnessUpdateInfoSchema = z.lazy(() => z.object({
   /** The binary the provider would launch, resolved the way the driver does. */
   binary: z.string().optional(),
   installed: z.string().optional(),
-  /** The newest public version, when the runtime publishes one Mako can read. */
+  /**
+   * The newest version this installation's Update goes to, when the runtime publishes one Mako can read. Where installs
+   * are pinned to `tested` (Mako's own copy, an npm install), that is `tested`, not the vendor's newest: see
+   * `newerRelease`.
+   */
   latest: z.string().optional(),
+  /**
+   * The vendor's newest release, read from the harness's feed (`HarnessVersions.feed`, the one the harness bump reads),
+   * when it is newer than the build this Mako runs and tests (`tested`, or the bundled package's version). Mako's bump
+   * is checking it, and the Mako build that moves `tested` brings it; until then nothing here is "latest". Absent once
+   * this Mako runs it, or when the feed couldn't be read.
+   */
+  newerRelease: z.string().optional(),
+  /** The package `newerRelease` numbers, where it isn't the harness's own CLI: the SDK a bundled build ships in. */
+  releaseOf: z.string().optional(),
+  /** When the vendor's feed was last read for `newerRelease`, whatever it said. */
+  releaseCheckedAt: z.number().optional(),
   channel: HarnessUpdateChannelSchema.optional(),
   /** Who owns the update when Mako cannot run it — "ChatGPT.app", "Zed". */
   managedBy: z.string().optional(),

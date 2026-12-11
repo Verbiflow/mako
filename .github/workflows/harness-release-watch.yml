@@ -1,0 +1,60 @@
+name: Harness release watch
+
+# Starts the harness bump (harness-versions.yml) when a vendor has released a build no bump has taken up yet
+# (`scripts/harness-release-watch.mjs`), so a release reaches Mako within about an hour.
+#
+# GitHub's schedule alone can't carry that: on 2026-12-11 the bump's daily run came 16 hours late, and the lander's
+# half-hourly schedule fired three times in two days, so Codex 0.177.1 (and the model its catalog lists only to it)
+# waited a day. A push to main lands many times a day and isn't scheduled, so every push asks; the hourly schedule
+# covers a quiet day when it fires. Each run only reads the vendors' feeds and GitHub: it starts the bump only for a
+# release with no pull request yet and no bump run queued or going, and the bump itself still spends no usage (its
+# drift tools and session flows run against the scripted model).
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Say what it would start, starting nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# The newest push or tick answers for every one before it.
+concurrency:
+  group: harness-release-watch
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: ./.github/actions/install-dependencies
+        with:
+          electron: "false"
+      # The bump script reads Mako's own packages from their built output, as harness-versions.yml's `find` does.
+      - run: npm run build:control-runtime
+      - name: Read every vendor's newest release
+        run: npx tsx scripts/bump-harness-versions.ts --json > "$RUNNER_TEMP/readings.json"
+      - name: Start the bump for a release nobody has taken up
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: node scripts/harness-release-watch.mjs "$RUNNER_TEMP/readings.json" $DRY_RUN

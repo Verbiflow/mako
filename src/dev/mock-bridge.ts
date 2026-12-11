@@ -874,15 +874,21 @@ export function installMockBridge() {
   if (scene === "apex") titles.set(APEX_THREAD, { thread: APEX_THREAD, title: APEX_TITLE, source: "user" })
   /** The rail scene's runs are reported once, as the host would after the catalog. */
   let railRunsSent = false
-  /** One harness at each version standing: Codex below its oldest, OpenCode between oldest and tested, Devin at tested and Grok newer than tested. */
+  /**
+   * One harness at each version standing: Codex below its oldest, OpenCode between oldest and tested, Devin at tested
+   * and Grok newer than tested; and Antigravity as Mako's own copy at tested while its vendor has shipped a newer build.
+   */
   const mockRuntimeReadings = (): HarnessUpdates => ({
     antigravity: {
       provider: "antigravity",
-      binary: "/Users/you/.local/bin/agy",
+      binary: "/Users/you/.mako/harness-builds/antigravity/1.5.15/antigravity",
       installed: "1.5.15",
       latest: "1.5.15",
-      channel: "self",
+      newerRelease: "1.5.16",
+      channel: "managed",
+      managedBy: "Mako",
       checkedAt: Date.now() - 90_000,
+      releaseCheckedAt: Date.now() - 90_000,
       versions: { oldest: "1.5.15", tested: "1.5.15", standing: "tested" },
     },
     codex: {

@@ -302,6 +302,8 @@ export const STEPS = [
   [8, "npm run -s test:git-remote"],
   // What the harness bump's lander lands, labels red and leaves waiting (`harness-bump-land.yml`).
   [1, "npm run -s test:harness-bump-land"],
+  // When the release watch starts the bump (`harness-release-watch.yml`).
+  [1, "npm run -s test:harness-release-watch"],
   [1, "npm run -s test:host-load-memory"],
   [7, "npm run -s test:host-shutdown"],
   [28, "npm run -s test:host-signals"],
