@@ -82,11 +82,8 @@ try {
   {
     const release = Promise.withResolvers<void>()
     const bindings: string[] = []
-    // The gate says when the call reached it: a loaded runner can take longer than any fixed window to carry the post.
-    const reached = Promise.withResolvers<void>()
     const tools = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [() => {}], async (_conversation, _event, _body, binding) => {
       bindings.push(binding)
-      reached.resolve()
       await release.promise
       return {}
     })
@@ -97,9 +94,8 @@ try {
         method: "POST", headers: { authorization: `Bearer ${grant.token}`, "content-type": "application/json" },
         body: JSON.stringify({ tool_name: "apply_patch", tool_input: {} }),
       })
-      await reached.promise
-      assert.deepEqual(bindings, ["binding-1"], "the gate hears the grant's binding")
       assert.equal(await settlesWithin(posted, 200), false, "the hook's call waits while the gate holds it")
+      assert.deepEqual(bindings, ["binding-1"], "the gate hears the grant's binding")
       release.resolve()
       const answer = await posted
       assert.equal(answer.status, 200)
