@@ -1570,6 +1570,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.resumeApexMessages(store)
     // A turn's wait the last host fired and didn't deliver goes once; one met or due while it was down fires now.
     this.turnWaits.start()
+    // A check-in whose Shiver finished while no host ran has nothing left to check on (`checkInsPast`).
+    for (const thread of new Set(store.armedTurnWaits().filter((wait) => wait.armedBy === "mako").map((wait) => wait.thread))) this.checkInsPast(thread)
     this.rewatchChecks()
     this.pulls.refresh()
     for (const apex of new Set(edges.all.map((edge) => edge.parent))) {
@@ -2251,6 +2253,24 @@ export class Agents implements AgentOperations, ConversationChildren {
     const thread = this.store()?.journalPlacement(conversation)?.thread
     if (!thread) return
     this.turnWaits.arm({ conversation, thread, clientKey, description: SHIVER_WAIT, seconds: shiverWaitSeconds(step), armedBy: "mako", crewStep: step })
+  }
+
+  /**
+   * Mako's check-in waits on a Shiver at work. Once none of the Thread's Fins is at work, queued or waiting on the
+   * person, it has nothing left to check on: it fires now, as met, and passes quietly (`deliverWait`), so "Waiting for
+   * the Shiver" leaves the transcript with the work it waited for rather than an hour or more later. Each Fin's result
+   * woke its Apex already; a Fin set going again arms a new one at its Apex's next turn's end.
+   */
+  private checkInsPast(thread: string): void {
+    const store = this.store()
+    if (!store) return
+    for (const conversation of this.conversationsOfThread(thread)) {
+      const armed = store.armedTurnWaitOf(conversation)
+      if (armed?.armedBy !== "mako" || this.shiverAtWork(conversation).length) continue
+      if (this.roster(conversation).some((agent) => agent.child && childGroup(childStateOf(agent)) === "needs")) continue
+      hostLog("waits", "Shiver check-in past: no Fin at work", { wait: armed.id, conversation })
+      this.turnWaits.fireNow(armed.id)
+    }
   }
 
   /** Whether any of the conversation's Fins reported since `at`: what resets the check-in's backoff. */
@@ -8190,7 +8210,11 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** A Fin's reading, with the quiet stretch `QuietWatch` holds now, while it holds, and the file it shares with another (`FinCollisions`). */
   private childReading(edge: ThreadParent): ChildThread {
-    const reading = this.liveReading(edge)
+    const read = this.liveReading(edge)
+    // Its Thread's own name (the title it was started under, or the person's) whatever runs it, and whether or not its
+    // conversation is loaded yet: a host's start reads its Fins before it opens their conversations.
+    const named = this.store()?.thread(edge.child)?.title
+    const reading = named && named !== read.title ? { ...read, title: named } : read
     const since = reading.working ? this.quiet.quietSince(edge.child) : undefined
     const told = since === undefined ? undefined : this.quietSteps.get(edge.child)
     const sharing = this.sharingOf(edge)
@@ -8460,6 +8484,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (kindChanged) for (const conversation of this.conversationsOfThread(edge.parent)) if (this.deps.live.held(conversation)) this.wakes.refresh(conversation)
     this.askApex(edge)
     this.watchDecision(edge)
+    // Done with the person's decision, then set aside or answered, is "ended" throughout: its group says it's done.
+    if (kindChanged || !before || childGroup(childStateOf(before)) !== childGroup(childStateOf(entry))) this.checkInsPast(edge.parent)
     if (kindChanged) {
       this.checkHolds(edge.child)
       // A Fin waiting on its own Fins reads from them: its entry follows, and its result may be in.
