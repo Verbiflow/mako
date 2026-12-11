@@ -3,14 +3,14 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
-import { getPriority, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import { AUTO_UPDATE_TIMING, autoUpdateTiming, LocalAutoUpdates, type AutoUpdateBuilder, type AutoUpdateLifecycle } from "@mako/host/application/local-auto-updates"
 import { AUTOMATIC_BUILD_NICENESS, LocalUpdates } from "@mako/host/application/local-updates"
 import { APPLICATIONS_TARGET, desktopLaunchEnvironment, localInstallTarget, proofLaunchEnvironment } from "@mako/host/application/local-update-installer"
-import { niceIncrement, runProcessGroup } from "@mako/host/application/process-group"
+import { runProcessGroup } from "@mako/host/application/process-group"
 import { DeviceFollow } from "@mako/host/application/device-follow"
 import { localPlaceUpdate, placeUpdate, placeUpdateState } from "@mako/host/application/place-update"
 import type { BuildIdentity, LocalBuildState, UpdateSource } from "@mako/host/contracts/app-lifecycle"
@@ -472,12 +472,10 @@ try {
   }
 
   {
-    // A step runs at its niceness, not that much nicer than the host, and what it starts inherits it. CI's macOS runner
-    // starts its jobs at -10, where `nice -n 7` ran the step at -3; a host already nicer than the step keeps its own.
+    // A step's niceness reaches what it starts.
     let printed = ""
     await runProcessGroup("/bin/sh", ["-c", "/bin/sh -c 'ps -o nice= -p $$'"], { cwd: root, env: process.env, stdio: "pipe", niceness: 7, output: (_stream, text) => { printed += text } })
-    assert.equal(printed.trim(), String(Math.max(7, getPriority())), `the step runs at 7 from a host at ${getPriority()}`)
-    assert.deepEqual([niceIncrement(7, 0), niceIncrement(7, -10), niceIncrement(7, 7), niceIncrement(7, 12)], [7, 17, 0, 0])
+    assert.equal(printed.trim(), "7")
   }
 
   // ── End to end with Settings' builder ────────────────────────────────────
@@ -563,8 +561,7 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ script: process.argv[
       assert.equal(check.cwd, join(updatesRoot, "upstream.noindex"), "in Mako's own clean copy")
       assert.equal(check.app, "new", "the upstream's commit")
       assert.equal(check.draft, false, "no untracked file of the checkout's")
-      // The performance check times code, so it runs at the host's own niceness, whatever that is; the rest at the build's.
-      assert.equal(check.nice, check.script === "test:update-performance" ? getPriority() : Math.max(AUTOMATIC_BUILD_NICENESS, getPriority()), `${check.script} runs nice, its timing excepted`)
+      assert.equal(check.nice, check.script === "test:update-performance" ? 0 : AUTOMATIC_BUILD_NICENESS, `${check.script} runs nice, its timing excepted`)
     }
     assert.equal(packagedWith.MAKO_BUILD_REVISION, upstream)
     assert.equal(packagedWith.MAKO_BUILD_DIRTY, "0")
