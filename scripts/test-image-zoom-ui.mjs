@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { electronExit, guardElectronCheck } from "./lib/electron-check.mjs"
+import { literal } from "./lib/page-code.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 import { atSize, bringIntoView, capturedPage, frames, navigate, press, withMotion } from "./lib/test-window.mjs"
 
@@ -100,7 +101,7 @@ async function check() {
    */
   const middleOf = async (selector) => {
     const onScreen = (pick) => `(() => {
-      const nodes = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      const nodes = [...document.querySelectorAll(${literal(selector)})]
       const node = ${pick}
       if (!node) return null
       const r = node.getBoundingClientRect()
@@ -110,7 +111,7 @@ async function check() {
     })()`
     const seen = await evaluate(onScreen("nodes.find((node) => { const r = node.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight })"))
     if (seen) return seen
-    await bringIntoView(page, `document.querySelector(${JSON.stringify(selector)})`)
+    await bringIntoView(page, `document.querySelector(${literal(selector)})`)
     // The wheel that scrolled it there would carry on to the scroller, not the picture, until its gesture ends.
     await frames(page, 30)
     const point = await evaluate(onScreen("nodes[0]"))
@@ -119,8 +120,8 @@ async function check() {
   }
   /** The lightbox's picture: its drawn box, its box, its state, and whether it's at rest. */
   const picture = () => evaluate(`(() => {
-    const image = document.querySelector(${JSON.stringify(PICTURE)})
-    const surface = document.querySelector(${JSON.stringify(SURFACE)})
+    const image = document.querySelector(${literal(PICTURE)})
+    const surface = document.querySelector(${literal(SURFACE)})
     if (!image || !surface || !image.complete || !image.naturalWidth) return null
     const r = image.getBoundingClientRect()
     const s = surface.getBoundingClientRect()
@@ -133,7 +134,7 @@ async function check() {
       pageScale: visualViewport.scale,
     }
   })()`)
-  const resting = (fit) => until(`(() => { const image = document.querySelector(${JSON.stringify(PICTURE)}); return image && !image.style.willChange && image.dataset.imageFit === ${JSON.stringify(fit)} })()`, `the picture at rest, ${fit}`)
+  const resting = (fit) => until(`(() => { const image = document.querySelector(${literal(PICTURE)}); return image && !image.style.willChange && image.dataset.imageFit === ${literal(fit)} })()`, `the picture at rest, ${fit}`)
   const scaleOf = (state) => state.rect.width / state.fitted.width
   /** Where `point` falls on the picture, as a share of its drawn width and height. */
   const share = (state, point) => ({ x: (point.x - state.rect.x) / state.rect.width, y: (point.y - state.rect.y) / state.rect.height })
@@ -162,7 +163,7 @@ async function check() {
     await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers })
   }
   const META = process.platform === "darwin" ? 4 : 2
-  const opened = () => until(`Boolean(document.querySelector(${JSON.stringify(PICTURE)})?.naturalWidth)`, "the lightbox's picture")
+  const opened = () => until(`Boolean(document.querySelector(${literal(PICTURE)})?.naturalWidth)`, "the lightbox's picture")
   /**
    * A pinch out on a thumbnail at `point`, which opens the lightbox. A trackpad's (`trackpad`) is eight small ⌃-wheels
    * stamped 8 ms apart, as Chromium hands over a real pinch, which open only once they add up; a mouse's is one ⌃-wheel
@@ -191,10 +192,10 @@ async function check() {
   try {
     // On the desk.
     await load("/scripts/media-shelf-browser.html?scene=conversation", 1280, 860)
-    await until(`Boolean(document.querySelector(${JSON.stringify(LONE)}))`, "a screenshot in the transcript")
+    await until(`Boolean(document.querySelector(${literal(LONE)}))`, "a screenshot in the transcript")
     const inline = await middleOf(LONE)
     // A picture drawn lazily loads once it's near the screen.
-    await until(`Boolean(document.elementFromPoint(${inline.x}, ${inline.y})?.closest(${JSON.stringify(LONE)})?.querySelector("img")?.naturalWidth)`, "the screenshot loaded")
+    await until(`Boolean(document.elementFromPoint(${inline.x}, ${inline.y})?.closest(${literal(LONE)})?.querySelector("img")?.naturalWidth)`, "the screenshot loaded")
     // A trackpad's pinch out on it opens the lightbox; the window never zooms.
     await pinchOpen(inline, { trackpad: true })
     assert.equal(page.getZoomFactor(), 1, "the window's zoom never moved")
@@ -254,7 +255,7 @@ async function check() {
     await press(page, "[data-expanded-file-preview] button", { text: "Actual size" })
     // One picture pixel to one device pixel: its natural width over the `SCALE` device pixels a CSS pixel. A picture that
     // fitted already shows at that size, and Actual size leaves it fitted.
-    const natural = await evaluate(`document.querySelector(${JSON.stringify(PICTURE)}).naturalWidth`)
+    const natural = await evaluate(`document.querySelector(${literal(PICTURE)}).naturalWidth`)
     const larger = natural / SCALE > state.fitted.width + 1
     await resting(larger ? "actual" : "fit")
     state = await picture()
@@ -276,9 +277,9 @@ async function check() {
     // starts fitted. A mouse's ⌃-wheel on a grid's tile opens it too.
     await load("/scripts/media-shelf-browser.html?scene=show", 1280, 860)
     const TILE = "[data-media-tile] button"
-    await until(`Boolean(document.querySelector(${JSON.stringify(TILE)}))`, "the shown pictures' tiles")
+    await until(`Boolean(document.querySelector(${literal(TILE)}))`, "the shown pictures' tiles")
     const tile = await middleOf(TILE)
-    await until(`Boolean(document.elementFromPoint(${tile.x}, ${tile.y})?.closest(${JSON.stringify(TILE)})?.querySelector("img")?.naturalWidth)`, "the tile loaded")
+    await until(`Boolean(document.elementFromPoint(${tile.x}, ${tile.y})?.closest(${literal(TILE)})?.querySelector("img")?.naturalWidth)`, "the tile loaded")
     await pinchOpen(tile)
     await resting("fit")
     assert.equal(page.getZoomFactor(), 1)
@@ -297,13 +298,13 @@ async function check() {
     // Toward whichever neighbour it has.
     const last = await evaluate("Boolean(document.querySelector('[data-expanded-file-preview] button[aria-label=\"Next attachment\"]')?.disabled)")
     await (last ? key("ArrowLeft", "ArrowLeft", 37) : key("ArrowRight", "ArrowRight", 39))
-    await until(`document.querySelector('[data-expanded-file-preview]')?.getAttribute('data-expanded-file-preview') !== ${JSON.stringify(first)}`, "the neighbouring picture")
+    await until(`document.querySelector('[data-expanded-file-preview]')?.getAttribute('data-expanded-file-preview') !== ${literal(first)}`, "the neighbouring picture")
     await opened()
     await resting("fit")
 
     // On a phone.
     await load("/scripts/media-shelf-browser.html?scene=conversation", 390, 844, true)
-    await until(`Boolean(document.querySelector(${JSON.stringify(LONE)}))`, "a screenshot in the phone's transcript")
+    await until(`Boolean(document.querySelector(${literal(LONE)}))`, "a screenshot in the phone's transcript")
     await middleOf(LONE)
     await press(page, LONE, { touch: true })
     await opened()
