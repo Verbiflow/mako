@@ -55,6 +55,12 @@ to arrive than it does here, and two processes' doings come in either order. The
 - **Two processes' events aren't ordered: wait for the end state.** The watcher can hear its new child is ready while
   the old one, sent SIGTERM, is still exiting, so `test-watch-backend` reading the children once could see the old one
   still there. It now waits until only the new child runs.
+- **Read a moment where it happens, not after other waits.** What a timed-out drain left must be read as the drain
+  rejects. `test-native-shutdown` read it only after waiting for every child's `stopping` file, while the process
+  runner's own stop sends SIGKILL 100 ms after SIGTERM, so on a starved gate the children were dead and their claims
+  rightly released by then. It now reads the counts in the drain's rejection, with a drain timeout shorter than any
+  step of the runner's stop. It also checks the property itself at every release: no claim is released while its
+  child still runs.
 - **Never raise a timeout or retry to make a check pass.** Run a changed check 30 times in a row with a busy loop per
   core before calling it fixed.
 
