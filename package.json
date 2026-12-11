@@ -473,6 +473,7 @@
     "bench:live-marks": "node scripts/bench-live-marks.mjs",
     "bench:fin-pips": "node scripts/bench-fin-pips.mjs",
     "test:packaged-animations": "node scripts/test-packaged-animations.mjs",
+    "test:model-trace": "tsx scripts/test-model-trace.ts",
     "test:native-routing": "tsx scripts/test-native-routing.ts && tsx scripts/test-mako-layer.ts",
     "test:steer-harness-turn": "tsx --tsconfig tsconfig.scripts.json scripts/test-steer-harness-turn.ts",
     "test:native-calls": "tsx scripts/test-native-calls.ts && tsx scripts/test-cursor-shell-folder.ts",
