@@ -54,6 +54,7 @@ Acting
 - A locator reads fresh and needs exactly one match: await tab.locator({role:'button',name:'Save'}).click().
 - A string name is exact. name:{prefix:'Draft'}, name:{contains:'draft'} or name:/^Draft/ match names that carry live text such as counts, times or shortcuts.
 - Scope duplicates with within:[{role:'dialog',name:'Settings'}]. Leave the name out for a container that is the only one of its role, such as within:[{role:'main'}].
+- Several inputs in one call: await handle.steps([{do:'click',at:{role:'button',name:'New'},expect:{role:'dialog'}}, {do:'setValue',at:{role:'textbox',name:'Title'},text:'Q3'}, {do:'pressKey',key:'Tab'}]). Each step is sent once, found fresh by role and name; with expect it waits for that change (timeoutMs, default 5000) before the next. The first change that doesn't appear stops the rest with step-unmet, naming the step and what the target showed; an unknown outcome stops them too and nothing is sent again. A step that deletes, sends, buys or closes needs {allowDestructive:true} as the second argument, only when the person asked for it.
 
 Verifying: never sleep.
 - A failed action throws. A receipt, printed when it is a cell's value or logged, is one line, dispatched setValue e4 · route · delivery. It means the input was sent; no action checks its own effect, so check it yourself.
