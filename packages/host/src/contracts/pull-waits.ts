@@ -29,10 +29,11 @@ export interface PullReading {
   required?: string[]
   reviews: { login: string; state: "approved" | "changes" | "commented"; at?: number }[]
   /**
-   * An open pull request whose base lands through GitHub's merge queue: whether it's queued now, and when the queue last
-   * took it out and why (a merge group's checks failed, a conflict, a push). Absent for any other base, or unread.
+   * An open pull request whose base lands through GitHub's merge queue: whether it's queued now, when the queue last
+   * took it out and why (a merge group's checks failed, a conflict, a push), and, with auto-merge on and every check
+   * finished, what GitHub blocks it from joining for (`mergeBlockers`). Absent for any other base, or unread.
    */
-  mergeQueue?: { queued: boolean; removed?: { at: number; reason?: string } }
+  mergeQueue?: { queued: boolean; removed?: { at: number; reason?: string }; blocked?: string[] }
 }
 
 /**
@@ -66,6 +67,7 @@ export type PullOutcome =
   | { kind: "merged" }
   | { kind: "closed" }
   | { kind: "dequeued"; at: number; reason?: string }
+  | { kind: "blocked"; reasons: string[] }
 
 /**
  * The outcome a wait since `since` (its report's time) sees in `reading`, matched to `until`: merged or closed ends
@@ -82,6 +84,9 @@ export function pullOutcome(reading: PullReading, until: PullWaitUntil | undefin
   const removed = reading.mergeQueue && !reading.mergeQueue.queued ? reading.mergeQueue.removed : undefined
   if (removed && until !== "checks" && until !== "review" && removed.at >= since - DEQUEUED_GRACE_MS)
     return { kind: "dequeued", at: removed.at, ...(removed.reason && { reason: removed.reason }) }
+  // Auto-merge on but GitHub blocking it (a code scanning alert, a review, a conflict): it will never join on its own.
+  const blocked = reading.mergeQueue && !reading.mergeQueue.queued ? reading.mergeQueue.blocked : undefined
+  if (blocked?.length && until !== "checks" && until !== "review") return { kind: "blocked", reasons: blocked }
   if (until === "merge") return undefined
   if (until !== "checks") {
     const review = reading.reviews
@@ -155,6 +160,8 @@ function outcomeWords(outcome: PullOutcome): string {
       return "merged"
     case "closed":
       return "closed without merging"
+    case "blocked":
+      return `held out of the merge queue: ${outcome.reasons.join("; ").replace(/\s+/g, " ").trim().slice(0, 400)}`
     case "dequeued":
       return `left the merge queue without merging${outcome.reason ? `: ${outcome.reason.replace(/\s+/g, " ").trim().slice(0, 120)}` : ""}`
   }
@@ -166,7 +173,7 @@ export function pullWakeNote(pull: string, url: string | undefined, outcome: Pul
 }
 const PULL_WAKE_HEAD = "Mako: PR "
 // Saved transcripts keep every wording a build ever wrote, so a wording only gains alternatives here, never loses one.
-const OUTCOME_WORDS = String.raw`checks settled: (?:all \d+ passed|\d+ passed(?:, \d+ skipped)?|(?:all )?\d+ skipped \(none ran\)|\d+ failed \([^\n)]*\))(?:, \d+ cancelled \([^\n)]*\))?|checks: none after \d+m|required checks missing after \d+m: [^\n]+?|checks incomplete after \d+m: [^\n]+?|GitHub reads failed for \d+m; the PR's checks and state are unknown|check failed: [^\n]+?|review: \S+ (?:approved|requested changes|commented)|merged|closed without merging|left the merge queue without merging(?:: [^\n]+?)?`
+const OUTCOME_WORDS = String.raw`checks settled: (?:all \d+ passed|\d+ passed(?:, \d+ skipped)?|(?:all )?\d+ skipped \(none ran\)|\d+ failed \([^\n)]*\))(?:, \d+ cancelled \([^\n)]*\))?|checks: none after \d+m|required checks missing after \d+m: [^\n]+?|checks incomplete after \d+m: [^\n]+?|GitHub reads failed for \d+m; the PR's checks and state are unknown|check failed: [^\n]+?|review: \S+ (?:approved|requested changes|commented)|merged|closed without merging|left the merge queue without merging(?:: [^\n]+?)?|held out of the merge queue: [^\n]+?`
 const PULL_WAKE = new RegExp(String.raw`^Mako: PR ([\w.-]+\/[\w.-]+#\d+|#\d+) (${OUTCOME_WORDS})(; observed head [a-f0-9]{40,64})?\.(?: (https?:\/\/\S+))?$`)
 
 /** A wake's note read back from its words, as a saved transcript keeps it: what its event line says, and the link. */

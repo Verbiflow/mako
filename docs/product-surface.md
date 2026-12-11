@@ -561,7 +561,10 @@ only where a dialog is mounted (`usePromoteOffered`, `useCommandOffered`), so th
 an Apexes folder stays there as a Thread's row (no tile, no drag). Person-facing words name what a Fin reports to as
 "the Thread that started it" (or its title), never as an Apex; a Fin's line beside its name is `finLine` on every
 pane (the Shiver card, the Overview, the rail, the phone, the digest), "Asks the Thread that started it: …" for an ask
-of its lead (`ASKS_STARTED_IT`). An Apex is a captain (Capy's pattern): its avatar is
+of its lead (`ASKS_STARTED_IT`). A question the Fin went on from without an answer (`docs/access-and-steering.md`, "When
+a question stops waiting") is never a card: it leaves Needs you, the counts and the Inbox by itself, so the person never
+dismisses a stale one, and stays under the Fin's row in the Shiver card as one quiet line ("Asked: … · went on without
+an answer", `AsideAsks`) that opens onto its answers; one given there reaches the Fin as a message. An Apex is a captain (Capy's pattern): its avatar is
 round, in its project's hue (the hue that project's own icon
 wears; a chat's Apex is neutral) with the Apex's mark on it, turning into the fold's chevron under the pointer; its
 Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default) none hang;
