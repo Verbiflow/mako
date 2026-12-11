@@ -30,8 +30,14 @@ export function rosterWindow() {
   const child = fork(import.meta.filename, ["--window"], { execArgv: ["--import", "tsx"], stdio: ["ignore", "ignore", "pipe", "ipc"], env: { ...process.env, TSX_TSCONFIG_PATH: "tsconfig.app.json" } })
   let errors = ""
   child.stderr?.on("data", (text: Buffer) => { errors = (errors + text.toString()).slice(-8000) })
+  // A command sent before the window listens is lost: the first waits for the window to say it listens.
+  const listening = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`roster window never listened: ${errors}`)), 30_000)
+    child.once("message", () => { clearTimeout(timer); resolve() })
+  })
   return {
-    ask(command: WindowCommand): Promise<WindowState> {
+    async ask(command: WindowCommand): Promise<WindowState> {
+      await listening
       return new Promise((resolve, reject) => {
         const end = (code: number | null) => reject(new Error(`roster window exited ${code}: ${errors}`))
         const timer = setTimeout(() => reject(new Error(`roster window did not answer ${command.kind}: ${errors}`)), 10_000)
@@ -117,6 +123,7 @@ async function runWindow(): Promise<void> {
       process.exit(1)
     }
   })
+  process.send?.("listening")
 }
 
 if (process.argv.includes("--window")) await runWindow()

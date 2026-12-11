@@ -521,11 +521,13 @@ as before, so none waits behind a long turn; heard just before that, it has
 its minute. Both times are read from what's kept (the report, the Apex's
 queue, the store), so a restart keeps them. The digest's decision block and
 `agents_answer`'s description say the rule where the Apex reads it: answered
-with `agents_answer` even when already acted on, the person's otherwise
-(`ORCHESTRATION_INSTRUCTIONS` has no room for it under the 4,096 characters
-Claude Code shows of a server's instructions, `test:mako-instructions`). A
-plain `agents_send` to a Fin with one open decision answers nothing
-(`test-fin-decision-window.ts`, in `test:orch-answer`). The person's counts under needs you (`childGroup`) and
+with `agents_answer`, closed by a message with `agents_send`, the person's if
+left alone (`ORCHESTRATION_INSTRUCTIONS` has no room for it under the 4,096
+characters Claude Code shows of a server's instructions,
+`test:mako-instructions`). A plain `agents_send` to a Fin sets its open
+questions aside once its harness takes it, never answers them
+(`docs/access-and-steering.md`, "When a question stops waiting";
+`test-fin-decision-window.ts`, in `test:orch-answer`). The person's counts under needs you (`childGroup`) and
 reads "Done · needs you: <question>" (`askWords`) wherever asks are answered
 (`openAsk`, `personAsks`); the Apex's counts as done. An answer claims the
 question before it's delivered, so of two at once (its Apex's and the
@@ -550,9 +552,10 @@ line saying on what when nothing there can answer it; an approval its own
 conversation holds keeps that conversation's one card. `scripts/test-fin-asks-view.tsx`
 holds it.
 New explicit report questions carry `retainsQuestion`: later narration,
-notice delivery, and reads do not resolve them. `ThreadStore.openReportAsks`
-derives pending questions from report IDs, exact answer claims and explicit
-`supersedes` IDs. Legacy rows keep their prior latest-report semantics; never
+notice delivery, and reads do not resolve them; an answer, or the Fin going on
+past them, does (`AskAside`). `ThreadStore.openReportAsks`
+derives pending questions from report IDs, exact answer claims, set-aside
+questions and explicit `supersedes` IDs. Legacy rows keep their prior latest-report semantics; never
 invent outstanding work from every old unclaimed question. `agents_read`
 returns eight pending IDs per page (`afterAsk`), `agents_list` gives counts,
 and every Apex dispatch, including autonomous continuations, gets a bounded
