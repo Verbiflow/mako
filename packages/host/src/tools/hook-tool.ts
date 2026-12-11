@@ -1,10 +1,10 @@
-import { ConfigProposals, PROPOSED_NEXT, type CardKind, type ConfigProposalsDeps, type ProposalCards, type ProposalStore, type RemovalHold } from "../base/config-proposals.js"
+import { compareFormValues, ConfigProposals, PROPOSED_NEXT, type CardKind, type FormValues, type ConfigProposalsDeps, type ProposalCards, type ProposalStore, type RemovalHold } from "../base/config-proposals.js"
 import type { MethodTable } from "../base/methods.js"
 import type { AgentCaller } from "../contracts/agents.js"
 import type { HookProposal } from "../contracts/config-kinds.js"
 import type { ConfigProposalView, ProposalChange } from "../contracts/config-proposals.js"
 import type { HookActInput, HookActResult, HookListed } from "../contracts/hook-tool.js"
-import type { AuthoringChange, AuthoringScope, AuthoringTarget, AuthoringView } from "../contracts/native-authoring.js"
+import type { AuthoringChange, AuthoringScope, AuthoringTarget, AuthoringView, HookFields } from "../contracts/native-authoring.js"
 import type { NativeAuthoring } from "./native-authoring.js"
 import { CREDENTIAL_TEXT } from "./skill-folder.js"
 
@@ -39,6 +39,27 @@ const DONE_NEXT = "It's in the harness's file: the harness runs it from its next
 /** Whose a hook's file is: the project's, the person's, or one Mako doesn't change (managed by an organization). */
 function scopeOf(scope: AuthoringScope): HookListed["scope"] {
   return scope === "project" ? "project" : scope === "user" || scope === "local" ? "you" : "managed"
+}
+
+/** The hook an edit or a removal changes, as its proposal keeps it; a command that holds a secret keeps only that it does. */
+function hookWas(hook: HookFields): NonNullable<HookProposal["was"]> {
+  const run = CREDENTIAL_TEXT.test(hook.run) ? "(a command holding a secret, not shown)" : hook.run.slice(0, 4000)
+  return { event: hook.event, type: hook.type, run, ...(hook.matcher && { matcher: hook.matcher.slice(0, 400) }), ...(hook.timeout !== undefined && hook.timeout <= 3600 && { timeout: hook.timeout }) }
+}
+
+type HookShown = Pick<HookFields, "event" | "matcher" | "type" | "run" | "timeout">
+
+/** A hook's settings as its card's form labels them. */
+function hookFields(hook: HookShown | undefined): FormValues {
+  const fields: FormValues = new Map()
+  if (!hook) return fields
+  fields.set("Event", { value: hook.event })
+  fields.set("Matches", { value: hook.matcher || "Everything" })
+  if (hook.type === "command") fields.set("Runs", { value: hook.run, code: true })
+  else if (hook.type === "http") fields.set("Calls", { value: hook.run, code: true })
+  else fields.set(hook.type === "prompt" ? "Asks" : "Runs", { value: hook.run })
+  if (hook.timeout !== undefined) fields.set("Gives up after", { value: `${hook.timeout} ${hook.timeout === 1 ? "second" : "seconds"}` })
+  return fields
 }
 
 function verbOf(change: ProposalChange): string {
@@ -129,16 +150,17 @@ export class HookTool {
     // SAFETY: a hook's change is one of the three the schema reads (`HookChangeSchema`), its draft a hook's.
     const hook = change as HookProposal["hook"]
     const proposal = await this.proposals.offer(conversation, input.clientKey, { ...(title && { title }), harness, ...(input.why && { why: input.why }) },
-      () => ({ change: proposed, scope, harness, cwd, hook, event, path: plan.path, lines: plan.lines.slice(0, 2000), ...(plan.revision && { base: plan.revision }) }),
+      () => ({ change: proposed, scope, harness, cwd, hook, event, ...(entry?.hook && { was: hookWas(entry.hook) }), path: plan.path, lines: plan.lines.slice(0, 2000), ...(plan.revision && { base: plan.revision }) }),
       (id) => ({ kind: "proposal", proposal: id, of: "hook", change: proposed, target: event, name: `${event} in ${this.#deps.label(harness)}`, ...(scope === "project" && { cwd }) }))
     return { outcome: "proposed", proposal: proposal.id, status: "pending", expiresAt: new Date(proposal.expiresAt).toISOString(), next: PROPOSED_NEXT }
   }
 
-  /** What its Inbox card shows: the file, and the preview's diff of it. */
+  /** What its Inbox card shows: the file and its project, and the hook as it was and would be, as settings. */
   view(proposal: HookProposal): ConfigProposalView {
     return {
       of: "hook", id: proposal.id, change: proposal.change, status: proposal.status, scope: proposal.scope, target: `${proposal.event} in ${this.#deps.label(proposal.harness)}`,
-      path: proposal.path, ...(proposal.why && { why: proposal.why }), ...(proposal.note && { note: proposal.note }), lines: proposal.lines,
+      path: proposal.path, ...(proposal.scope === "project" && { project: proposal.cwd }), ...(proposal.why && { why: proposal.why }), ...(proposal.note && { note: proposal.note }),
+      form: { fields: compareFormValues(hookFields(proposal.was), hookFields(proposal.hook.kind === "remove" ? undefined : proposal.hook.draft)) },
     }
   }
 

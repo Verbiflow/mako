@@ -5,7 +5,7 @@ import type { JsonValue } from "@mako/host/contracts/json"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { Collapse } from "@/components/ui/collapse"
-import { automationForm, FORM_SECTIONS, sectionSummary, type FormField, type FormItem, type FormMark, type FormTrigger, type PromptBlock } from "@/lib/automation-form"
+import { automationForm, foldRuns, FORM_SECTIONS, marked, sectionSummary, type FormField, type FormMark, type FormTrigger, type PromptBlock } from "@/lib/automation-form"
 import { cn } from "@/lib/utils"
 
 /**
@@ -86,15 +86,11 @@ export const AutomationFormView = memo(function AutomationFormView({
 })
 
 /** The bar and tint a changed part wears, on any row; the rest keep the same padding so nothing moves. */
-const ROW = "relative px-2"
-const MARKED = "bg-fill-hover before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-foreground/45"
-
-function marked(mark: FormMark): boolean {
-  return mark !== "same"
-}
+export const ROW = "relative px-2"
+export const MARKED = "bg-fill-hover before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-foreground/45"
 
 /** "Was …", struck, quiet, under what it is now; or what was removed, alone. */
-function Was({ mark, was }: { mark: FormMark; was?: string }) {
+export function Was({ mark, was }: { mark: FormMark; was?: ReactNode }) {
   if (mark === "added") return <span data-form-new className="block text-label text-faint">New</span>
   if (was === undefined) return null
   return (
@@ -125,39 +121,22 @@ function Section({ part, title, changed, folded, summary, children }: { part: st
   )
 }
 
-function Field({ field }: { field: FormField }) {
+/** A command or an address in a field, in its own letters. */
+const CODE = "bg-raised px-[0.34em] py-[0.08em] font-mono text-[0.88em] break-all [box-decoration-break:clone]"
+
+/** One labelled value, marked in place when it changed. Proposals' Inbox cards draw these too (`config-proposal.tsx`). */
+export function Field({ field }: { field: FormField }) {
+  const was = field.code && field.was !== undefined ? <code className={CODE}>{field.was}</code> : field.was
   return (
     <div data-form-field={field.label} data-form-mark={field.mark} className={cn(ROW, "grid grid-cols-[minmax(7rem,10rem)_minmax(0,1fr)] gap-x-4 py-1.5", marked(field.mark) && MARKED)}>
       <dt className="text-ui text-muted-foreground">{field.label}</dt>
       <dd className="min-w-0 break-words text-ui">
-        {field.value !== undefined ? <span className="text-foreground">{field.value}</span> : null}
+        {field.value !== undefined ? field.code ? <code className={cn(CODE, "text-foreground")}>{field.value}</code> : <span className="text-foreground">{field.value}</span> : null}
         {field.detail ? <span className="block text-label text-faint">{field.detail}</span> : null}
-        <Was mark={field.mark} was={field.was} />
+        <Was mark={field.mark} was={was} />
       </dd>
     </div>
   )
-}
-
-/** Runs of more than two unchanged items fold to a line that opens them, so what changed stands together. */
-type Shown = { item: FormItem; index: number } | { fold: number; at: number }
-
-function foldRuns(items: readonly FormItem[], compared: boolean, open: boolean): Shown[] {
-  const shown: Shown[] = []
-  for (let index = 0; index < items.length; ) {
-    let end = index
-    while (end < items.length && items[end]!.mark === "same") end++
-    if (compared && !open && end - index > 2) {
-      shown.push({ fold: end - index, at: index })
-      index = end
-    } else if (end > index) {
-      for (let at = index; at < end; at++) shown.push({ item: items[at]!, index: at })
-      index = end
-    } else {
-      shown.push({ item: items[index]!, index })
-      index++
-    }
-  }
-  return shown
 }
 
 function Block({ block, compared }: { block: PromptBlock; compared: boolean }) {
