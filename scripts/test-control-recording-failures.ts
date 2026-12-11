@@ -268,13 +268,19 @@ exec ${quote(helper)} "$@"
     await delay(1500)
     pausedPid = Number(await readFile(pidFile, "utf8"))
     process.kill(pausedPid, "SIGSTOP")
+    const stalled = performance.now()
     for (let i = 0; i < 30; i++) {
       await delay(18)
       await backlog.frame(dense, 640, 480)
     }
     assert.equal(backlog.receipt().status, "recording",
       "Exact repeated pixels share queued storage without dropping source observations")
-    for (let i = 0; i < 90 && backlog.receipt().status === "recording"; i++) {
+    // The stall lasts a set time, not a set number of frames: on resume the schedule jumps from where the encoder
+    // stopped to the present less the motion lookahead, so the slots it skips are the stall's length less what the
+    // encoder took before it stopped and the 500 ms lookahead. Counted in frames, the stall was as long as each
+    // frame took to queue, about 2.3 s, which left the skip at 60 slots or fewer on CI's Linux runner once #2241 added
+    // the lookahead. Three and a half seconds skips well over 60 however quickly frames queue.
+    for (let i = 0; performance.now() - stalled < 3500 && backlog.receipt().status === "recording"; i++) {
       await delay(18)
       await backlog.frame(i % 2 ? dense : different, 640, 480)
     }
