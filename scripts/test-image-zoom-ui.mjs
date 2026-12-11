@@ -61,23 +61,6 @@ if (process.versions.electron) {
 const SCALE = 2
 const PICTURE = "[data-expanded-file-preview] [data-zoom-surface] img"
 const SURFACE = "[data-expanded-file-preview] [data-zoom-surface]"
-/**
- * The page's record of the input it has handled, for a check to wait on rather than a number of frames: every wheel's
- * size added up (Chromium may coalesce a busy page's wheels, never their sum), how many fingers came down or lifted
- * (never coalesced), and the fingers its last touch event had down. A check reads it between the page's tasks, so once
- * it shows an event, the page's own handlers for that event have run.
- */
-const INPUT_SEEN = `window.__inputSeen ??= (() => {
-  const seen = { wheel: 0, downsAndUps: 0, touches: null }
-  addEventListener("wheel", (event) => { seen.wheel += Math.abs(event.deltaX) + Math.abs(event.deltaY) }, { capture: true, passive: true })
-  for (const name of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
-    addEventListener(name, (event) => {
-      if (name !== "touchmove") seen.downsAndUps++
-      seen.touches = [...event.touches].map((touch) => [touch.clientX, touch.clientY])
-    }, { capture: true, passive: true })
-  }
-  return seen
-})(), true`
 
 async function check() {
   const { app, BrowserWindow, screen } = await import("electron")
@@ -113,7 +96,6 @@ async function check() {
     await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: SCALE, mobile })
     await send("Emulation.setTouchEmulationEnabled", mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
     await navigate(window, `${base}${path}`)
-    await evaluate(INPUT_SEEN)
   }
   /**
    * The middle of a match of `selector` that's on screen, where a press or a wheel lands on it: one already in view
@@ -171,20 +153,12 @@ async function check() {
    * it. Sent at `WHEEL` times its size, a wheel reaches the page at the size given.
    */
   const WHEEL = SCALE / screen.getDisplayMatching(window.getBounds()).scaleFactor
-  /**
-   * Wheels at `point`, stamped as a trackpad's hardware stamps them: 8 ms apart from now, or at `stamps` (ms since the
-   * epoch). Returns once the page has handled them all, by the size of every wheel it saw added up (`INPUT_SEEN`), so
-   * what's read next is what they did however late a busy runner hands them over, and whether or not it coalesced them.
-   */
+  /** Wheels at `point`; `stamps`, in ms since the epoch, say when each was made, as a trackpad's hardware stamps it. */
   const wheel = async (point, deltaY, { ctrl = false, deltaX = 0, times = 1, stamps } = {}) => {
-    const before = await evaluate("window.__inputSeen.wheel")
-    const start = Date.now()
     for (let at = 0; at < times; at++) {
-      const timestamp = (stamps ? stamps[at] : start + at * 8) / 1000
+      const timestamp = stamps ? stamps[at] / 1000 : undefined
       await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: point.x, y: point.y, deltaX: deltaX * WHEEL, deltaY: deltaY * WHEEL, modifiers: ctrl ? 2 : 0, timestamp })
     }
-    const each = Math.abs(deltaX) + Math.abs(deltaY)
-    await until(`window.__inputSeen.wheel >= ${before + times * each - each / 4}`, `the page handled ${times} wheel${times === 1 ? "" : "s"}`)
   }
   const key = async (key, code, keyCode, modifiers = 0) => {
     await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers })
@@ -201,10 +175,8 @@ async function check() {
    */
   const pinchOpen = async (point, { trackpad = false } = {}) => {
     await evaluate(`window.__zoomWheels = [], addEventListener("wheel", (event) => window.__zoomWheels.push({ stamp: Math.round(event.timeStamp), late: Math.round(performance.now() - event.timeStamp), ctrl: event.ctrlKey, deltaY: event.deltaY, mode: event.deltaMode, on: event.target.closest?.("button")?.getAttribute("aria-label") ?? event.target.tagName, prevented: event.defaultPrevented }), true), true`)
-    // The trackpad made the whole pinch, 8 ms a wheel, before the page has any of it: so each wheel after the one that
-    // opens the lightbox is the same pinch finishing, which never zooms what it opened (`ZoomPan.wheel`).
     if (trackpad) {
-      const start = Date.now() - 64
+      const start = Date.now()
       await wheel(point, -4, { ctrl: true, times: 8, stamps: Array.from({ length: 8 }, (_, at) => start + at * 8) })
     } else await wheel(point, -40, { ctrl: true })
     const seen = async () => JSON.stringify(await evaluate("window.__zoomWheels"))
@@ -252,9 +224,11 @@ async function check() {
     // A two-finger scroll pans it, and stops at the edge.
     const before = state.rect
     await wheel(cursor, 0, { deltaX: 120 })
+    await frames(page, 2)
     state = await picture()
     assert.ok(state.rect.x < before.x - 60, `a scroll right moved the picture left: ${before.x} → ${state.rect.x}`)
     await wheel(cursor, 400, { deltaX: 400, times: 30 })
+    await frames(page, 2)
     state = await picture()
     assert.ok(covers(state), "however far it's scrolled, its edge stops at the box's")
     assert.ok(Math.abs(state.rect.x + state.rect.width - (state.box.x + state.box.width)) < 1.5, "at the right edge")
@@ -333,35 +307,13 @@ async function check() {
     // On a phone.
     await load("/scripts/media-shelf-browser.html?scene=conversation", 390, 844, true)
     await until(`Boolean(document.querySelector(${literal(LONE)}))`, "a screenshot in the phone's transcript")
-    /**
-     * Fingers at `points`, stamped `at` (ms since the epoch) as the screen stamps them: a gesture's touches are 16 ms
-     * apart by their stamps, which is what a tap, a double tap and a flick are told by, however late the page gets
-     * them.
-     */
-    const finger = (type, points, at) => send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })), timestamp: at / 1000 })
-    /**
-     * A gesture's touches, in order, each `[type, points]`, stamped 16 ms apart from now. Returns once the page has
-     * handled them all (`INPUT_SEEN`): every finger down and up, and its last touch with the last points sent.
-     */
-    const gesture = async (steps) => {
-      const before = await evaluate("window.__inputSeen.downsAndUps")
-      const start = Date.now()
-      for (const [at, [type, points]] of steps.entries()) await finger(type, points, start + at * 16)
-      const downsAndUps = before + steps.filter(([type]) => type !== "touchMove").length
-      const last = steps.at(-1)[0] === "touchEnd" ? [] : steps.at(-1)[1]
-      await until(`(() => {
-        const seen = window.__inputSeen, sent = ${JSON.stringify(last)}
-        return seen.downsAndUps >= ${downsAndUps} && seen.touches?.length === sent.length && sent.every(([x, y], at) => Math.abs(seen.touches[at][0] - x) < 1 && Math.abs(seen.touches[at][1] - y) < 1)
-      })()`, `the page handled the gesture ending ${JSON.stringify(steps.at(-1))}`)
-    }
-    const spread = (centre, from, by, steps) => Array.from({ length: steps }, (_, step) => {
-      const half = from + (step + 1) * by
-      return ["touchMove", [[centre.x - half, centre.y], [centre.x + half, centre.y]]]
-    })
+    const finger = (type, points) => send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
     // Two fingers spread on the screenshot in the transcript: Chrome on a phone sends no gesture event and no ⌃-wheel
     // for them, only touches, and without the thumbnail's own hold on them they zoomed the whole page.
     const thumb = await middleOf(LONE)
-    await gesture([["touchStart", [[thumb.x - 20, thumb.y], [thumb.x + 20, thumb.y]]], ...spread(thumb, 20, 8, 8), ["touchEnd", []]])
+    await finger("touchStart", [[thumb.x - 20, thumb.y], [thumb.x + 20, thumb.y]])
+    for (let step = 1; step <= 8; step++) await finger("touchMove", [[thumb.x - 20 - step * 8, thumb.y], [thumb.x + 20 + step * 8, thumb.y]])
+    await finger("touchEnd", [])
     await opened()
     await resting("fit")
     state = await picture()
@@ -371,28 +323,40 @@ async function check() {
     await capture("phone-1-fitted.png")
     // Two fingers on the viewer's bar, above the picture, hold the page still too: the viewer is all the phone shows.
     const bar = await evaluate("(() => { const r = document.querySelector('[data-expanded-file-preview] h2, [data-expanded-file-preview] [data-slot=dialog-title]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()")
-    await gesture([["touchStart", [[bar.x - 20, bar.y], [bar.x + 20, bar.y]]], ...spread(bar, 20, 8, 8), ["touchEnd", []]])
-    // Handled, and drawn: a pinch the page let through would have zoomed it by now.
+    await finger("touchStart", [[bar.x - 20, bar.y], [bar.x + 20, bar.y]])
+    for (let step = 1; step <= 8; step++) await finger("touchMove", [[bar.x - 20 - step * 8, bar.y], [bar.x + 20 + step * 8, bar.y]])
+    await finger("touchEnd", [])
     await frames(page, 10)
     assert.equal(await evaluate("visualViewport.scale"), 1, "a pinch on the viewer's bar never zooms the page behind it")
     const middle = { x: state.rect.x + state.rect.width / 2, y: state.rect.y + state.rect.height / 2 }
-    // Two fingers spread from 30 px either side of the middle to 120 px, still down.
-    await gesture([["touchStart", [[middle.x - 30, middle.y], [middle.x + 30, middle.y]]], ...spread(middle, 30, 9, 10)])
+    // Two fingers spread from 30 px either side of the middle to 120 px.
+    await finger("touchStart", [[middle.x - 30, middle.y], [middle.x + 30, middle.y]])
+    for (let step = 1; step <= 10; step++) {
+      const spread = 30 + step * 9
+      await finger("touchMove", [[middle.x - spread, middle.y], [middle.x + spread, middle.y]])
+    }
+    // Chromium hands moves to the page with its next frame.
+    await frames(page, 2)
     state = await picture()
     assert.ok(Math.abs(scaleOf(state) - 4) < 0.05, `fingers four times as far apart, four times the size: ${scaleOf(state)}`)
     await capture("phone-2-pinching.png")
-    await gesture([["touchEnd", []]])
+    await finger("touchEnd", [])
     await resting("zoomed")
     state = await picture()
     assert.equal(state.pageScale, 1, "the page never zoomed")
     assert.ok(covers(state), "no gap opened at an edge")
     await capture("phone-3-pinched.png")
 
-    // A double tap goes back to fitted, and in again: two taps 16 ms long, 16 ms apart, by their stamps.
-    const doubleTap = () => gesture([["touchStart", [[middle.x, middle.y]]], ["touchEnd", []], ["touchStart", [[middle.x, middle.y]]], ["touchEnd", []]])
-    await doubleTap()
+    // A double tap goes back to fitted, and in again.
+    const tap = async () => {
+      await finger("touchStart", [[middle.x, middle.y]])
+      await finger("touchEnd", [])
+    }
+    await tap()
+    await tap()
     await resting("fit")
-    await doubleTap()
+    await tap()
+    await tap()
     // A double tap goes in to actual size, which on a phone is well past fitted.
     await resting("actual")
     state = await picture()
@@ -401,16 +365,16 @@ async function check() {
     await capture("phone-4-double-tapped.png")
 
     // Fitted again, a finger pulls the picture down after it, and let go it closes the viewer, as Photos' does.
-    await doubleTap()
+    await tap()
+    await tap()
     await resting("fit")
-    const pull = [["touchStart", [[middle.x, middle.y]]], ...Array.from({ length: 10 }, (_, step) => ["touchMove", [[middle.x + step + 1, middle.y + (step + 1) * 20]]])]
-    await gesture(pull)
+    await finger("touchStart", [[middle.x, middle.y]])
+    for (let step = 1; step <= 10; step++) await finger("touchMove", [[middle.x + step, middle.y + step * 20]])
+    await frames(page, 2)
     state = await picture()
     assert.ok(state.rect.y > middle.y - state.rect.height / 2 + 100 && scaleOf(state) < 1, `the picture follows the finger down, smaller: ${JSON.stringify(state.rect)}`)
     await capture("phone-5-pulling.png")
-    // Its release closes the viewer, its touch's target with it, so the page's record never sees that touch end: what
-    // it did is the wait.
-    await finger("touchEnd", [], Date.now())
+    await finger("touchEnd", [])
     await until(`!document.querySelector("[data-expanded-file-preview]")`, "the viewer closed")
     assert.equal(await evaluate("visualViewport.scale"), 1)
     console.log("image-zoom-ui: ok")

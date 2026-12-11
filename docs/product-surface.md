@@ -253,12 +253,7 @@ thumbnail, a reply card's picture, a share page's) opens it
 (`usePinchToOpen`, `PinchOpen`): a trackpad's small wheels add up until
 they pass 24 px, and a pause of more than 240 ms between two of them starts
 a new pinch. The pause is read from the wheels' own stamps, not a timer, so
-a busy page that hands them over late still opens. The rest of that pinch,
-made before the lightbox was, never zooms what it opened: it opens fitted. In
-the lightbox, one pinch is the wheels made within 140 ms of each other, by
-their stamps too: a page that hands a pinch over late may let the picture
-settle part way, and the pinch's next wheel carries on from where the pinch
-had got to, so the point under the cursor stays under it. Two fingers spread on
+a busy page that hands them over late still opens. Two fingers spread on
 it on a phone open it too: Chrome there sends no gesture event and no
 ctrl-wheel for them, only touches, so the picture reads its own touches and
 takes no pinch of the page's (`touch-action: pan-x pan-y`, one finger still

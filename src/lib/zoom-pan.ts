@@ -220,8 +220,6 @@ export interface ZoomWheel {
   ctrlKey: boolean
   clientX: number
   clientY: number
-  /** When the trackpad or mouse made it (`event.timeStamp`), on the same clock as `ZoomHost.now`. */
-  timeStamp: number
 }
 
 export interface ZoomPointer {
@@ -262,11 +260,8 @@ export const PULL_DISMISS_DISTANCE = 110
 export const PULL_DISMISS_VELOCITY = 0.5
 /** How much a picture pulled down by the viewport's whole height shrinks, as Photos' does as it's swiped away. */
 const PULL_SHRINK = 0.3
-/**
- * How long after the last ctrl-wheel a pinch counts as over: the trackpad sends no end. Measured between the wheels'
- * own stamps, never by when the page got round to them (`ZoomPan.wheel`).
- */
-export const PINCH_IDLE_MS = 140
+/** How long after the last ctrl-wheel a pinch counts as over: the trackpad sends no end. */
+const PINCH_IDLE_MS = 140
 
 interface Sample {
   x: number
@@ -285,19 +280,6 @@ type Animation =
   | { kind: "free"; scale: Spring; x: Spring; y: Spring }
 
 /**
- * The trackpad pinch under way, as its ctrl-wheels' own stamps tell it: `raw` is the view it has pinched to, apart from
- * the resisting one it draws, or null for the pinch that opened this picture, which never zooms it; `stamp` is its last
- * wheel's; `rest` is where it was let settle once no wheel had come for a while, if it was.
- */
-interface WheelPinch {
-  raw: ZoomView | null
-  stamp: number
-  rest: ZoomView | null
-}
-
-const sameView = (a: ZoomView, b: ZoomView) => Math.abs(a.scale - b.scale) < EPSILON && Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5
-
-/**
  * One zoomable picture's state and the gestures that change it. Wheels and keys return whether they used the event,
  * so the page prevents the browser's own handling (its page zoom, a scroll, a menu's shortcut) only then.
  */
@@ -312,17 +294,14 @@ export class ZoomPan {
   private lastTap: (Sample & { kind: ZoomPointer["kind"] }) | null = null
   private press: (Sample & { id: number }) | null = null
   private safariStart: ZoomView | null = null
-  /** The trackpad pinch under way: its raw view, so pinching back out of a rubber-band retraces it. */
-  private pinch: WheelPinch | null = null
+  /** The pinch's raw view, apart from the resisting one it draws, so pinching back out of a rubber-band retraces it. */
+  private pinchRaw: ZoomView | null = null
   private lastTouchAt = -Infinity
-  /** When this picture was made, on the host's clock: a wheel stamped before it belongs to whatever opened it. */
-  private readonly born: number
 
   private readonly host: ZoomHost
 
   constructor(host: ZoomHost) {
     this.host = host
-    this.born = host.now()
   }
 
   get view(): ZoomView {
@@ -480,48 +459,28 @@ export class ZoomPan {
 
   // Wheels: a trackpad's pinch and two-finger scroll, a mouse's wheel
 
-  /**
-   * A wheel: with ctrl, a trackpad's pinch or ⌃ and a mouse wheel, which zooms at the cursor; without, a scroll, which
-   * pans a zoomed picture.
-   *
-   * One pinch is the ctrl-wheels its trackpad made within `PINCH_IDLE_MS` of each other, by their own stamps. A busy
-   * renderer hands a pinch's wheels over late and far apart, long enough for the idle timer to let the picture settle
-   * part way (a fitted-size picture settles back to the middle); the next wheel of the same pinch carries on from where
-   * the pinch had got to, not from where it settled, so the point under the cursor stays under it however late the
-   * wheels come. A pinch begun before this picture was made is the one that opened it, finishing: held from the page
-   * and never zooming what it opened.
-   */
   wheel(input: ZoomWheel): boolean {
     const measure = this.host.measure()
     if (!measure) return false
     if (input.ctrlKey) {
       if (this.gesture.kind !== "idle") return true
+      this.stopAnimation()
       const delta = wheelPixels(input.deltaY, input.deltaMode, measure.viewport.height)
       if (!delta) return true
-      const stamp = input.timeStamp
-      const run = this.pinch
-      const same = run !== null && stamp >= run.stamp && stamp - run.stamp <= PINCH_IDLE_MS && (run.rest === null || sameView(this.restingTarget(), run.rest))
-      if (same ? run.raw === null : stamp < this.born) {
-        this.pinch = { raw: null, stamp, rest: null }
-        return true
-      }
-      this.stopAnimation()
-      const raw = same && run.raw ? run.raw : this.current
+      const raw = this.pinchRaw ?? this.current
       const next = zoomAround(raw, raw.scale * pinchFactor(delta), this.anchor(measure, input.clientX, input.clientY))
-      const pinch: WheelPinch = { raw: next, stamp, rest: null }
-      this.pinch = pinch
+      this.pinchRaw = next
       this.draw(rubberView(next, measure), true)
       this.pinchEnd?.()
       this.pinchEnd = this.host.timer(() => {
         this.pinchEnd = null
-        pinch.rest = clampView(this.current, measure)
-        this.animateTo(pinch.rest)
+        this.pinchRaw = null
+        this.animateTo(clampView(this.current, measure))
       }, PINCH_IDLE_MS)
       return true
     }
     // A plain scroll pans a zoomed picture, its momentum the system's own, and leaves a fitted one to the page.
     if (!this.zoomed || this.gesture.kind !== "idle") return this.zoomed
-    this.endWheelPinch()
     this.stopAnimation()
     const dx = wheelPixels(input.deltaX, input.deltaMode, measure.viewport.width)
     const dy = wheelPixels(input.deltaY, input.deltaMode, measure.viewport.height)
@@ -694,7 +653,9 @@ export class ZoomPan {
 
   private beginDrag(id: number, x: number, y: number, time: number, rubber: boolean): void {
     this.stopAnimation()
-    this.endWheelPinch()
+    this.pinchEnd?.()
+    this.pinchEnd = null
+    this.pinchRaw = null
     this.gesture = { kind: "drag", id, from: { x, y }, start: this.current, samples: [{ x, y, time }], rubber }
     this.host.rest?.(this.current)
   }
@@ -740,19 +701,14 @@ export class ZoomPan {
     this.animateTo(landing, velocity)
   }
 
-  /** Whatever ends a trackpad pinch (a drag, a scroll): the next ctrl-wheel starts one afresh from where it is. */
-  private endWheelPinch(): void {
-    this.pinchEnd?.()
-    this.pinchEnd = null
-    this.pinch = null
-  }
-
   private cancelGestures(): void {
     this.pointers.clear()
     this.gesture = { kind: "idle" }
     this.press = null
     this.lastTap = null
-    this.endWheelPinch()
+    this.pinchEnd?.()
+    this.pinchEnd = null
+    this.pinchRaw = null
     this.safariStart = null
   }
 
