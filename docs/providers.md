@@ -605,6 +605,20 @@ wake is queued after a
 working Fin's turn, never steered. The reader also preserves `headRefOid` as
 `PullReading.head`; the wake and transcript event name that observed head.
 The wait follows the PR's current head when read, rather than pinning a commit.
+A failure while others run names what still runs, the first four by name:
+"check failed: gate (1), 13 still running (suites (3), gate (7), gate (8),
+gate (9), 9 more)". GitHub reruns a failed job only once its whole run has
+finished, so a Thread's `wait` on checks that such a failure fires doesn't end
+there: its note says "Mako wakes you again once they finish", and Mako arms a
+wait of the Thread's own on the rest of that run (`Agents.armSettles`, "Waiting
+for the rest of acme/app#371's checks"). It holds the head the failure was on
+(`TurnWait.failedOn`): on that head, only every check finishing meets it; a
+push starts over, its first failure waking at once. A wait the agent arms on
+the same checks replaces it and keeps that head. In one person's Threads on
+2026-12-10, 49 waits on checks woke mid-run; after them, 37 agents armed the
+same wait again, which the failure already heard woke at once, and 7 set a
+timer to let the run finish. 14 of those next waits were for a fix pushed at
+once, which is why the first failure still wakes.
 A queued note remains an observation of that head; it grants no authority to
 merge a later head, which must be verified at the action gate. Consecutive
 reports retaining the same PR and condition share their first registration
