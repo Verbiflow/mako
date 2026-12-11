@@ -1,6 +1,6 @@
 # Developing Mako
 
-This page holds lint, disk space, and running and checking the UI. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+This page holds lint, disk space, checks that hold on a loaded runner, and running and checking the UI. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
 ## Zero lint debt
 
@@ -31,6 +31,32 @@ the newest three packaged builds in `release/` (`scripts/lib/prune-release.mjs`)
 builds and `update:local` refuse to start when the disk lacks room
 (`ensureBuildSpace`). A new script that writes a build or a copy removes it on
 every exit path.
+
+## Timing a cost
+
+A check that holds code to a time budget, such as a keystroke's search over 5,000 Threads inside a 16 ms frame
+(`test-palette-rank.ts`), measures the code, not the runner. Run the work once untimed so it's compiled, then time each
+case several times and keep its fastest run: another process on the core, a garbage collection left by an earlier
+test or the first round's compiling only ever add time, so the fastest run is the code's own cost. A percentile over
+single runs measures the runner. The palette's p95 over 45 single runs, the first of them cold, read 17.6 ms on a
+2-vCPU Linux runner where its median was 5.5 ms, and failed 7 times in two days with nothing else in its shard. Keep
+the budget where the product needs it. When a case comes close, look at what it spends its time on: the palette's typo
+pass spent half of each keystroke building a fresh distance table for each word it tried.
+
+## Timing-safe checks outside the page
+
+A CI runner shares its CPUs with the other checks the gate runs at once, so anything a check sends can take far longer
+to arrive than it does here, and two processes' doings come in either order. The rules:
+
+- **Wait for the receiver to say it has something before reading what it has.** `test-gate-write-hold` read what the
+  conversation server's gate heard 200 ms after posting to it; a cold `fetch` reached it in about 50 ms here and in up
+  to 275 ms with three busy loops per core, so the gate had sometimes heard nothing yet. It now waits for the gate's own
+  call, then checks the post is still held.
+- **Two processes' events aren't ordered: wait for the end state.** The watcher can hear its new child is ready while
+  the old one, sent SIGTERM, is still exiting, so `test-watch-backend` reading the children once could see the old one
+  still there. It now waits until only the new child runs.
+- **Never raise a timeout or retry to make a check pass.** Run a changed check 30 times in a row with a busy loop per
+  core before calling it fixed.
 
 ## Working on the UI
 
