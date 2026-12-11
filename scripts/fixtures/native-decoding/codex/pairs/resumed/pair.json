@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.176.0"
+    "version": "0.177.0"
   },
   "about": "Read notes.md and tell me the release day. Don't run commands. / /compact / (resumed) / Without reading anything, which day did notes.md name? A turn, a manual compaction, the harness's process closed and the session resumed in a new one, then a turn that leans on the summary. What the harness replays while it opens is history.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/10/rollout-2026-12-10T22-45-22-01a26221-f4c6-70e0-94d0-55de396d8487.jsonl",
+      "path": ".codex/sessions/2026/12/11/rollout-2026-12-11T04-14-37-01a2634f-6548-78e0-9e9d-ade201171176.jsonl",
       "known": []
     }
   ]

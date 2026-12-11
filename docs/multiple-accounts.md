@@ -65,6 +65,16 @@ words: the model picker's accounts table, Settings › Accounts, the composer li
 | Signed out | The login is gone or was refused. | "Sign in again" |
 | Turned off | The person turned it off for new work. | "Turn on" |
 
+A sign-in kept in this Mac's keychain that the keychain can't answer for is not one of these states: the account is
+as it was, and only its read waits. A message held on it reads "Sends again by itself at …: this Mac's keychain is
+locked or showing a dialog" and goes once the keychain reads; one the keychain refused offers Send again, to unlock the
+keychain or choose Always Allow when macOS asks (`keychain-locked`, `keychain-denied`, `docs/access-and-steering.md`).
+What makes it unreadable, as read on 2026-12-11 on macOS 26.6: the login keychain is `no-timeout` with no lock on
+sleep (`security show-keychain-info`), so neither a locked screen, a screen saver, display sleep nor sleep locks it;
+locking it by hand or logging out does. That night the Mac never slept (`pmset -g log`): what held the keychain was
+another app's keychain dialog left open, which held every read of the login keychain until it was answered. A locked
+keychain asks to be unlocked with a dialog of its own, so to Mako both look the same: a read that runs out of time.
+
 `HarnessAccounts.standing` (`FallbackAccount`) already carries `spent`, `unread` and `unusable`. The health state is
 derived from those fields plus the cooldown record and the refresh owner's verdict. It becomes one type,
 `AccountHealth` in `contracts/accounts.ts`, that the renderer reads. No surface computes the state on its own.

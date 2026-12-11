@@ -1917,6 +1917,28 @@ The queue row says when it goes and why (`retryWords`). This holds for the
 person's messages, an Apex's wakes and a Fin's messages alike, on every
 harness (`test:delivery-retry`).
 
+A sign-in this Mac's keychain can't read for now is one more such cause
+(`keychain`). A harness whose login lives in the keychain (Claude Code's, and
+Codex's when it keeps one there) is read before every launch and prompt
+(`credentialRevision`), and on 2026-12-11 a "Chromium Safe Storage" dialog
+stood unanswered on the login keychain from 08:06:28 to 08:27:06 UTC: every
+`security` read of Claude Code's sign-in in that time ran out its two minutes,
+and a Fin's queued wake failed for good with "Could not read macOS Keychain"
+until its lead sent it again by hand. A read that runs out of time, or a
+locked keychain no dialog may unlock (`errSecInteractionNotAllowed`, exit
+36), now throws `keychain-locked` (`keychainReadError`), which is waited out
+like a stalled start: the queue row reads "Sends again by itself at …: this
+Mac's keychain is locked or showing a dialog", the session stays asleep, and
+the message goes once the keychain reads. The keychain is polled, at most a
+minute apart (`KEYCHAIN_STEPS_MS`), and never given up on, so a Mac locked
+overnight carries on in the morning: macOS posts no unlock a host process can
+hear without native code, and a dialog left open has no unlock to post. A read
+the keychain refused (the person chose Deny, exit 51, or cancelled its unlock,
+exit 128) fails as `keychain-denied`, with Send again and the words for the
+next ask: unlock the keychain or choose Always Allow. Older builds read both
+kinds as `unknown` and the cause as `launch-stalled`, with the exact one
+beside it (`retry-cause.ts`, `test:keychain-turns`).
+
 Drivers owe the receipt early, the death in one update, and the native
 path a new session resumes from. Each declares that in `turnRecovery`
 (`ProviderLiveDriver`), with the tests that kill its process mid-turn;
