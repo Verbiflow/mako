@@ -42,6 +42,7 @@ import { desktopWrappingKeys, electronSafeStorage } from "./secure-storage-elect
 import { DesktopLink } from "./desktop-link.js"
 import { deskPageAnswers, machineAnswers } from "./desktop-answers-electron.js"
 import { liveVideoAnswers } from "./live-video-electron.js"
+import type { AgentPointerOverlay } from "./agent-pointer-electron.js"
 import { desktopUpdates, type DesktopUpdates } from "./desktop-updates-electron.js"
 import { packagedDistribution } from "@mako/host/application/distribution"
 import { deskUrlPolicy } from "@mako/host/control/desk-policy"
@@ -760,11 +761,16 @@ async function start() {
   const pages = deskPageAnswers({ agentView: (previewId) => openWindow({ agentView: previewId }), frame: (frame) => desktopLink?.frame(frame) })
   deskPages = pages.contents
   const video = liveVideoAnswers({ directory, frame: (frame) => desktopLink?.frame(frame), page: pages.contents })
+  // The agent's pointer over the app windows agents drive on this screen; the person watching it is the viewer.
+  // Loaded at an agent's first native action, off the path to the first window.
+  let agentPointer: Promise<AgentPointerOverlay> | undefined
+  const pointerOverlay = () => (agentPointer ??= import("./agent-pointer-electron.js").then(({ AgentPointerOverlay }) => new AgentPointerOverlay({ directory })))
   desktopLink = new DesktopLink({
     socket: () => runtime.socket,
     role,
     handlers: {
       ...machineAnswers(focusForPermission),
+      "agent-pointer": async (pointer) => (await pointerOverlay()).show(pointer),
       ...pages.handlers,
       ...video.handlers,
       "update-check": () => updater.check(),
@@ -774,6 +780,7 @@ async function start() {
     detached: () => {
       video.forget()
       pages.forget()
+      void agentPointer?.then((overlay) => overlay.dispose())
     },
   })
   desktopLink.start()

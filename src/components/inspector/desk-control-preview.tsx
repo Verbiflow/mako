@@ -22,6 +22,7 @@ export function DeskControlPreview({
   label,
   className,
   onRate,
+  onSize,
 }: {
   id: string
   page: string
@@ -29,6 +30,8 @@ export function DeskControlPreview({
   label: string
   className?: string
   onRate?: (rate: ControlPreviewRate | null) => void
+  /** The capture's own pixel size, once it plays and whenever it changes: the card takes its shape from it. */
+  onSize?: (size: { width: number; height: number }) => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
@@ -112,6 +115,10 @@ export function DeskControlPreview({
           playsInline
           aria-label={label}
           className={playing ? className : "hidden"}
+          onResize={(event) => {
+            const { videoWidth: width, videoHeight: height } = event.currentTarget
+            if (width && height) onSize?.({ width, height })
+          }}
         />
       )}
     </>
