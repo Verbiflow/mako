@@ -484,11 +484,21 @@ await test("a run ends itself through automation_run, read-only to its harness, 
   assert.ok(!(await listed(false)).includes("automation_run"), "no other Thread does: it has no run to end")
 })
 
-await test("D4 and D5 are templates, off", () => {
+await test("D4 and D5 are templates, off: one saved from the editor stays off, while D1 to D3 are on and scheduled", async () => {
   const keys = AUTOMATION_TEMPLATES.map((template) => template.key)
   assert.ok(keys.includes("security-advisories"))
   assert.ok(keys.includes("weekly-review"))
   for (const shipped of [LOOSE_ENDS, AGENT_FRICTION, FIX_CHECKS]) assert.ok(!keys.includes(shipped.id), "a default isn't also a template")
+  const folder = join(scratch, "templates")
+  const projectFolder = join(scratch, "templates-project")
+  await mkdir(join(projectFolder, ".mako"), { recursive: true })
+  const world = makeWorld(folder, [projectFolder], { user: new UserAutomations(folder, { timezone: () => "UTC" }) })
+  const own = (await world.automations.reading(USER_AUTOMATIONS)).automations
+  assert.deepEqual(own.map((view) => [view.definition.id, view.local.enabled]), [["loose-ends", true], ["agent-friction", true], ["fix-checks", true]])
+  for (const view of own.slice(0, 2)) assert.ok(view.local.nextRunAt !== undefined && view.local.nextRunAt > world.clock.now, `${view.definition.id} is scheduled`)
+  for (const template of AUTOMATION_TEMPLATES.filter((each) => each.key === "security-advisories" || each.key === "weekly-review")) await world.automations.save(projectFolder, JSON.parse(JSON.stringify(template.definition)))
+  const saved = (await world.automations.reading(projectFolder)).automations
+  assert.deepEqual(saved.map((view) => [view.definition.id, view.local.enabled]), [["security-advisories", false], ["weekly-review", false]], "templates stay off until the person turns one on")
 })
 
 /* ------------------------------------------------------------------ the gates */

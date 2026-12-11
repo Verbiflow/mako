@@ -120,9 +120,9 @@ export const AgentAskWantSchema = z.lazy(() => z.union([LegacyProposalSchema, z.
   /**
    * An agent's config proposal (`contracts/config-proposals.ts`): what it changes (`of`, `target`), the person's alone to
    * answer, never an Apex's, and it doesn't hold the agent. `name` is the target's, as the card says it; `cwd` the
-   * project it applies in.
+   * project it applies in; `startOff` an automation's create that stays off once approved.
    */
-  z.object({ kind: z.literal("proposal"), proposal: z.string(), of: ProposalKindSchema, change: ProposalChangeSchema, target: z.string(), name: z.string().max(120).optional(), cwd: z.string().min(1).optional() }),
+  z.object({ kind: z.literal("proposal"), proposal: z.string(), of: ProposalKindSchema, change: ProposalChangeSchema, target: z.string(), name: z.string().max(120).optional(), cwd: z.string().min(1).optional(), startOff: z.literal(true).optional() }),
   VariablesWantSchema,
 ])]))
 export type AgentAskWant = z.infer<typeof AgentAskWantSchema>

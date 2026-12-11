@@ -521,6 +521,18 @@ export function automationForm(after: JsonValue | undefined, before: JsonValue |
   }
 }
 
+/**
+ * What approving an agent's create does, as its card says before the person decides: it turns on and runs as its
+ * triggers say, in the form's own words for them, or it stays off when its agent asked to leave it off (`startOff`).
+ */
+export function createApprovalWords(after: JsonValue | undefined, startOff: boolean, words: Pick<FormWords, "now" | "zone"> = {}): string {
+  if (startOff) return "Stays off when you approve, until you turn it on."
+  const triggers = triggerList(after, words.now ?? Date.now(), words.zone ?? localZone(), undefined).filter((item) => item.kind !== "unread" && item.kind !== "unsupported")
+  const firing = triggers.filter((item) => item.kind !== "manual")
+  const said = (firing.length ? firing : triggers).map((item) => lowerFirst(item.text))
+  return `Turns on when you approve: runs ${said.length ? said.join("; ") : "when you press Run now"}.`
+}
+
 /** A folded section's one line: its values, joined. */
 export function sectionSummary(fields: readonly FormField[]): string {
   return fields
