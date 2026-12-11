@@ -67,7 +67,8 @@ assert.deepEqual(
 
 const fixture = await browserFixture()
 const attachedFixture = await browserFixture()
-const service = new BrowserService([fixture.definition])
+// Each action restores its tab here, so the checks below see focus emulation end with the action that took it.
+const service = new BrowserService([fixture.definition], { focusLingerMs: 0 })
 let authorized = true
 const control = await startControlService(service, () => {
   if (!authorized) throw new Error("Binding is no longer active")
@@ -1823,6 +1824,41 @@ try {
   await profileFixture.close()
 }
 
+// An agent's actions keep its background tab visible between them, so the page runs its timers and draws frames
+// while the agent works, then let it go once the agent pauses. A failed action lets it go at once.
+const lingerFixture = await browserFixture()
+const lingerService = new BrowserService([lingerFixture.definition], { focusLingerMs: 200 })
+try {
+  const signal = () => new AbortController().signal
+  await lingerService.execute("a", BrowserCommandSchema.parse({ action: "connect", browser: "fixture" }), signal())
+  const tab = BrowserTargetSchema.parse(
+    await lingerService.execute("a", BrowserCommandSchema.parse({ action: "open", browser: "fixture" }), signal())
+  )
+  const session = lingerFixture.sessionFor(tab.tab)
+  const toggles = () =>
+    lingerFixture.calls
+      .filter((call) => call.sessionId === session && call.method === "Emulation.setFocusEmulationEnabled")
+      .map((call) => call.params.enabled)
+  await lingerService.execute("a", BrowserCommandSchema.parse({ action: "type", target: tab, text: "a" }), signal())
+  await lingerService.execute("a", BrowserCommandSchema.parse({ action: "press", target: tab, key: "Enter" }), signal())
+  await lingerService.execute("a", BrowserCommandSchema.parse({ action: "wait", target: tab, for: { title: "" }, timeoutMs: 100 }), signal())
+  assert.deepEqual(toggles(), [true], "actions close together share one hold; the page stays visible between them")
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.deepEqual(toggles(), [true, false], "the page is restored once the agent pauses")
+  await assert.rejects(
+    lingerService.execute("a", BrowserCommandSchema.parse({ action: "click", target: tab, at: { ref: "e999999" } }), signal())
+  )
+  assert.equal(toggles().at(-1), false, "a failed action restores the page at once")
+  await lingerService.execute("a", BrowserCommandSchema.parse({ action: "type", target: tab, text: "b" }), signal())
+  assert.equal(toggles().at(-1), true)
+  await lingerService.releaseOwner("a")
+  assert.equal(toggles().at(-1), false, "releasing the tab restores it without waiting out the linger")
+  console.log("Focus linger: actions share one hold, the page is restored after a pause, at once after a failure or release passed")
+} finally {
+  lingerService.close()
+  await lingerFixture.close()
+}
+
 // A browser drawn on the agents' own display (the machine's, headed on a cloud desktop): its tabs open in front even
 // when the opener asked for the background, so an agent's page is the picture its preview shows.
 const frontFixture = await browserFixture()
@@ -1838,6 +1874,29 @@ try {
   await frontService.releaseOwner("a")
   frontService.close()
   await frontFixture.close()
+}
+
+// A headless browser's windows show nowhere, so each agent's tab opens in a window of its own, in front, where its
+// page is visible and draws; a headed one keeps the opener's background tab.
+const headlessFixture = await browserFixture()
+headlessFixture.page.userAgent = "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/156.0.0.0 Safari/537.36"
+const headlessService = new BrowserService([headlessFixture.definition])
+try {
+  await headlessService.execute("a", BrowserCommandSchema.parse({ action: "connect", browser: "fixture" }), new AbortController().signal)
+  await headlessService.execute("a", BrowserCommandSchema.parse({ action: "open", browser: "fixture" }), new AbortController().signal)
+  await headlessService.execute("a", BrowserCommandSchema.parse({ action: "open", browser: "fixture" }), new AbortController().signal)
+  const created = headlessFixture.calls.filter((call) => call.method === "Target.createTarget")
+  assert.equal(created.length, 2)
+  for (const call of created) {
+    assert.equal(call.params.newWindow, true, "a headless browser's tab opens in a window of its own")
+    assert.equal(call.params.background, false, "and in front of it")
+  }
+  assert.equal(headlessFixture.calls.filter((call) => call.method === "Browser.getVersion").length, 1, "the browser is asked once per connection")
+  console.log("Headless browser: each tab opens in front, in a window of its own, after one version read passed")
+} finally {
+  await headlessService.releaseOwner("a")
+  headlessService.close()
+  await headlessFixture.close()
 }
 
 // A process's first call may be any verb: the host lists its browsers when asked (a catalog read by a function, as

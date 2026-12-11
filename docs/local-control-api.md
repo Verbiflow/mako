@@ -451,7 +451,30 @@ Browser previews and recordings share a temporary CDP focus-emulation hold.
 The first consumer enables it so an inactive tab can paint; the last consumer
 disables it. Input actions share that hold, so finishing a click cannot freeze
 an ongoing recording. No browser tab/window activation is requested. Text reads
-remain unchanged. Embedders can choose `focusPolicy: "off"` when page focus or
+remain unchanged.
+
+Input, screenshots, waits and navigation take the same hold, and an action that
+succeeds lets it go 1.5 s after the last one ends (`focusLingerMs`), not at once.
+A background tab is hidden: Chrome runs its timers about once a second, draws no
+animation frames, holds a mouse move's reply for a frame and, in headless Linux
+Chromium, holds a screenshot for seconds. So without the hold an agent's chain of
+actions ran at background speed between them: a click then a wait for the page's
+reply 150 ms later took 975 ms, and a Linux screenshot 2.7 s at the median and
+16 s at p95 (`scripts/bench-control-actions.ts`). With it, the page runs at full
+speed while the agent works and is hidden again once the agent pauses. A failed
+action lets go at once; releasing the tab ends the hold without waiting.
+Observation and `evaluate` never take it, so a read alone doesn't change the
+page's visibility.
+
+A headless browser (its user agent says `HeadlessChrome`) opens each new tab in
+a window of its own. Nobody sees a headless window, so there is no reason to
+hide the tab behind another, and a tab alone in its window stays visible: its
+page runs at full speed between an agent's actions. A three.js scene in headless
+Chrome on a Mac's GPU draws 60 fps this way; as a background tab it drew none. A headed browser and
+the extension transport keep opening background tabs, so an agent never takes
+focus from the person's window.
+
+Embedders can choose `focusPolicy: "off"` when page focus or
 visibility events must remain untouched; hidden capture may then refuse for lack
 of frames. `"lease"` retains its explicit whole-lease behavior.
 
