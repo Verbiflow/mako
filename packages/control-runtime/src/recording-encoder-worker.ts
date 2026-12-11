@@ -90,13 +90,12 @@ port.on("message", (input) => {
         const renderStart = performance.now()
         let image = pixels
         if (value.image) {
-          const { bytes, frame, pointer, press } = value.image
+          const { bytes, frame, ...overlay } = value.image
           image = await renderer.render(
             Buffer.from(bytes),
             frame,
             value.at,
-            pointer,
-            press,
+            overlay,
             width,
             height,
             "rgb"

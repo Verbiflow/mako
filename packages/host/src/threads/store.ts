@@ -58,7 +58,7 @@ import { WorkStatusSchema, type ThreadMarkChange, type ThreadMarkEntry } from ".
 import type { IssueLinkHow, IssueReading, IssueThread, ThreadIssueLink } from "../contracts/thread-issues.js"
 import { ApexProfileSchema, RetiredFinsSchema, type ApexProfile, type RetiredFins } from "../contracts/apexes.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../contracts/thread-environments.js"
-import { FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
+import { AskAsideSchema, FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type AskAside, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
 import { handTree, isApex, keepPlaceSources, keepPreSplitCopy, liveSession, placeBesideFin, placeBesideFins, retireStaleCheckIns, SPLIT_TABLES, splitApex, splitThreads, type Statements } from "./thread-split.js"
@@ -135,7 +135,7 @@ export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "nei
   thread_parents: "edges", native_claims: "edges", sources: "edges",
   memberships: "both", threads: "both", sessions: "both",
   journals: "threads",
-  agent_answers: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
+  agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
   retired_worktrees: "neither", store_meta: "neither", store_migrations: "neither", thread_environments: "neither", thread_places: "neither",
@@ -429,7 +429,7 @@ const LocatorPathRowSchema = z.lazy(() => z.object({ path: z.string(), harness: 
 /** An answered ask's row, read for every row each time a Fin's open asks are read, so its schema is made once. */
 const AnsweredAskRowSchema = z.lazy(() => z.object({ ask: z.string() }))
 const ReportStampRowSchema = z.lazy(() => z.object({ seq: z.number(), count: z.number() }))
-const AsksStampRowSchema = z.lazy(() => z.object({ reports: z.number(), reportCount: z.number(), answers: z.number(), answerCount: z.number() }))
+const AsksStampRowSchema = z.lazy(() => z.object({ reports: z.number(), reportCount: z.number(), answers: z.number(), answerCount: z.number(), asides: z.number() }))
 const DeliveredAtRowSchema = z.lazy(() => z.object({ delivered_at: z.number().nullable() }))
 const RefusedNoticeRowSchema = z.lazy(() => z.object({ report: z.string() }))
 const PendingActionRowSchema = z.lazy(() => z.object({ child_thread: z.string(), owner: z.string().nullable() }))
@@ -690,6 +690,7 @@ CREATE TABLE IF NOT EXISTS thread_api_runs (
 `
 const LooseRecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 const SplitOriginRowSchema = z.lazy(() => z.object({ from_thread: z.string(), from_title: z.string().nullable() }))
+const DerivedRowSchema = z.lazy(() => z.object({ thread: z.string(), conversation: z.string().nullable() }))
 const PlaceOriginRowSchema = z.lazy(() => z.object({ why: z.string(), place_thread: z.string(), from_thread: z.string().nullable() }))
 const AtRowSchema = z.lazy(() => z.object({ at: z.number() }))
 const MarkRowSchema = z.lazy(() => z.object({
@@ -847,6 +848,9 @@ CREATE TABLE IF NOT EXISTS agent_answers (
   ask TEXT PRIMARY KEY, child_thread TEXT NOT NULL, op TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL, delivered_at INTEGER);
 CREATE INDEX IF NOT EXISTS agent_answers_child ON agent_answers(child_thread, at);
 CREATE INDEX IF NOT EXISTS agent_answers_op ON agent_answers(op);
+CREATE TABLE IF NOT EXISTS agent_asks_aside (
+  ask TEXT PRIMARY KEY, child_thread TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS agent_asks_aside_child ON agent_asks_aside(child_thread);
 CREATE TABLE IF NOT EXISTS agent_pull_wakes (
   wait TEXT PRIMARY KEY, child_thread TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL, delivered_at INTEGER);
 CREATE INDEX IF NOT EXISTS agent_pull_wakes_waiting ON agent_pull_wakes(at) WHERE delivered_at IS NULL;
@@ -1095,6 +1099,9 @@ export class ThreadStore {
    */
   private readonly reportAsksKept = new Map<string, { stamp: string; asking: readonly Report[]; superseded: ReadonlySet<string>; latest: string | undefined }>()
   private readonly answersSeen = new Map<string, KeptAnswer | null>()
+  private readonly asidesSeen = new Map<string, AskAside | null>()
+  private readonly childAsidesSeen = new Map<string, readonly AskAside[]>()
+  private asidesTable = false
   private readonly forksSeen = new Map<string, SessionId | null>()
   private groupsSeen: { revision: number; groups: ThreadGroup[] } | undefined
   private edgesSeen: { epoch: number; edges: ThreadEdges } | undefined
@@ -1837,8 +1844,9 @@ export class ThreadStore {
     const held = this.depth === 0 ? this.asksSeen : undefined
     if (held && held.revision === this.revision) return held.stamp
     const rows = AsksStampRowSchema.parse(this.sql(`SELECT (SELECT coalesce(max(rowid), 0) FROM thread_reports) AS reports, (SELECT count(*) FROM thread_reports) AS reportCount,
-      (SELECT coalesce(max(rowid), 0) FROM agent_answers) AS answers, (SELECT count(*) FROM agent_answers) AS answerCount`).get())
-    const stamp = `${rows.reports}:${rows.reportCount}:${rows.answers}:${rows.answerCount}`
+      (SELECT coalesce(max(rowid), 0) FROM agent_answers) AS answers, (SELECT count(*) FROM agent_answers) AS answerCount,
+      ${this.hasAsides() ? "(SELECT count(*) FROM agent_asks_aside)" : "0"} AS asides`).get())
+    const stamp = `${rows.reports}:${rows.reportCount}:${rows.answers}:${rows.answerCount}:${rows.asides}`
     if (this.depth === 0) this.asksSeen = { revision: this.revision, stamp }
     return stamp
   }
@@ -1864,7 +1872,10 @@ export class ThreadStore {
       if (this.depth === 0) this.reportAsksKept.set(child, kept)
     }
     const { asking, superseded, latest } = kept
-    const answered = new Set(this.sql("SELECT ask FROM agent_answers WHERE child_thread = ?").all(child).map((row) => AnsweredAskRowSchema.parse(row).ask))
+    // Answered, or set aside unanswered (`setAsksAside`): either way nothing waits on it.
+    const answered = new Set((this.hasAsides()
+      ? this.sql("SELECT ask FROM agent_answers WHERE child_thread = ? UNION SELECT ask FROM agent_asks_aside WHERE child_thread = ?").all(child, child)
+      : this.sql("SELECT ask FROM agent_answers WHERE child_thread = ?").all(child)).map((row) => AnsweredAskRowSchema.parse(row).ask))
     const open = asking.filter((report) => (report.retainsQuestion || report.id === latest) && !answered.has(report.id) && !superseded.has(report.id))
     if (this.depth === 0) this.reportAsksSeen.set(child, open)
     return open
@@ -2173,6 +2184,57 @@ export class ThreadStore {
       const answer = { ...keptAnswer(held), delivered }
       this.sql("UPDATE agent_answers SET record = ?, delivered_at = ? WHERE ask = ?").run(JSON.stringify(answer), delivered.at, ask)
     })
+  }
+
+  /**
+   * Sets questions aside unanswered, in one write: the Fin went on past them (`AskAside`). One already answered or
+   * set aside keeps what it has, so a repeat, or a race with an answer, changes nothing. Returns those it set aside.
+   */
+  setAsksAside(asides: readonly AskAside[]): AskAside[] {
+    if (!asides.length) return []
+    return this.write(() => {
+      const set: AskAside[] = []
+      for (const input of asides) {
+        const aside = AskAsideSchema.parse(input)
+        if (this.sql("SELECT 1 AS found FROM agent_answers WHERE ask = ? UNION SELECT 1 AS found FROM agent_asks_aside WHERE ask = ?").get(aside.ask, aside.ask)) continue
+        this.sql("INSERT INTO agent_asks_aside (ask, child_thread, record, at) VALUES (?, ?, ?, ?)").run(aside.ask, aside.child, JSON.stringify(aside), aside.at)
+        set.push(aside)
+      }
+      return set
+    })
+  }
+
+  /**
+   * Whether the store has the table of set-aside questions: a reader of a store an older host migrated may not. Once
+   * found it stays, since a table is never dropped.
+   */
+  private hasAsides(): boolean {
+    this.asidesTable ||= this.sql("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'agent_asks_aside'").get() !== undefined
+    return this.asidesTable
+  }
+
+  /** Why a question was set aside unanswered, if it was. */
+  asideOf(ask: string): AskAside | undefined {
+    this.syncVersion()
+    if (!this.hasAsides()) return undefined
+    const known = this.depth === 0 ? this.asidesSeen.get(ask) : undefined
+    if (known !== undefined) return known ?? undefined
+    const row = this.sql("SELECT record FROM agent_asks_aside WHERE ask = ?").get(ask)
+    const aside = row ? AskAsideSchema.parse(JSON.parse(RecordRowSchema.parse(row).record)) : undefined
+    if (this.depth === 0) this.asidesSeen.set(ask, aside ?? null)
+    return aside
+  }
+
+  /** A Fin's questions set aside and still unanswered, oldest first: what its history offers to answer still. */
+  asidesOf(child: string): readonly AskAside[] {
+    this.syncVersion()
+    if (!this.hasAsides()) return []
+    const known = this.depth === 0 ? this.childAsidesSeen.get(child) : undefined
+    if (known) return known
+    const found = this.sql("SELECT record FROM agent_asks_aside s WHERE child_thread = ? AND NOT EXISTS (SELECT 1 FROM agent_answers a WHERE a.ask = s.ask) ORDER BY at, rowid").all(child)
+      .map((row) => AskAsideSchema.parse(JSON.parse(RecordRowSchema.parse(row).record)))
+    if (this.depth === 0) this.childAsidesSeen.set(child, found)
+    return found
   }
 
   /** Lets go of a claim whose delivery failed, so another answer can take the ask; one delivered stays. */
@@ -3688,6 +3750,24 @@ export class ThreadStore {
     })
   }
 
+  /**
+   * Threads a split, a fork or a `+` made that have no name of their own and may still be given one (`titleOpen`),
+   * each with its one conversation: the ones whose row may read like the Thread they came from, for the titler's
+   * pass (`ThreadTitler.retitleDerived`). A Thread the person named, or whose name they cleared, isn't one.
+   */
+  derivedUntitled(): { thread: ThreadId; conversation: string }[] {
+    return this.sql(`SELECT t.id AS thread, (SELECT j.conversation_id FROM memberships m JOIN journals j ON j.session_id = m.session_id
+        WHERE m.thread_id = t.id ORDER BY m.position, j.created_at LIMIT 1) AS conversation
+      FROM threads t
+      WHERE t.merged_into IS NULL AND t.title IS NULL AND (t.auto_context IS NULL OR t.auto_context = 'asked')
+        AND (EXISTS (SELECT 1 FROM thread_splits s WHERE s.thread_id = t.id)
+          OR EXISTS (SELECT 1 FROM thread_places p WHERE p.thread_id = t.id AND p.why IN ('fork', 'new')))
+      ORDER BY t.created_at, t.id`).all().flatMap((row) => {
+      const found = DerivedRowSchema.parse(row)
+      return found.conversation ? [{ thread: ThreadIdSchema.parse(found.thread), conversation: found.conversation }] : []
+    })
+  }
+
   /** One Thread's name, following merges; `title: null` when it has none. */
   titleEntry(id: ThreadId): ThreadTitleEntry | undefined {
     const thread = this.thread(id)
@@ -4973,6 +5053,8 @@ export class ThreadStore {
     this.reportAsksSeen.clear()
     this.limitNoticesSeen.clear()
     this.answersSeen.clear()
+    this.asidesSeen.clear()
+    this.childAsidesSeen.clear()
     this.forksSeen.clear()
     this.groupsSeen = undefined
     if (external) this.worktreesSeen = undefined

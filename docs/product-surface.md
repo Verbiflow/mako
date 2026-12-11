@@ -134,7 +134,8 @@ written at once; the project's (`.agents/skills` in the Thread's checkout) and
 the person's (`~/.agents/skills`, which follows the account and is spread to
 Claude and Antigravity at once) are config proposals (`ConfigProposals`, kind
 `skill`, kept in `<dataRoot>/proposals/skill.json`), approved on their Inbox
-card, which shows SKILL.md's change line by line. With the person's "Agents
+card, which shows SKILL.md as a form: its name and description as fields, its
+instructions as paragraphs. With the person's "Agents
 may add skills" (`agents.addTools`, which follows the account) they apply at
 once, but an agent's third removal in ten minutes still waits for the person.
 A skill whose text looks like a key is refused; a removed one goes to Mako's
@@ -152,14 +153,23 @@ applied only while the file is still that revision). A server on Mako's list may
 be a project's (`McpListServer.project`: its GitHub repository's key, else its
 repository's common folder here, `folderProject`), which reaches only Threads
 there. One Inbox card shows every kind but automations' (`ConfigProposalCard`,
-`mako:config-proposal`, `ProposalCards`): where it applies, the agent's reason,
-the change line by line, and a server's values by name only. Each kind has its
+`mako:config-proposal`, `ProposalCards`): where it applies, by the project's
+name with its folder (shortened with `~`) in the tooltip; the agent's reason; the
+change as a form, never a file's lines; and a server's values by name only. The
+host sends each kind's `ProposalForm` (settings by label, prose as rules or
+paragraphs, both sides whole) and `proposal-form.ts` marks it in place with the
+automation form's pieces (#2170): a rule reads as prose in the interface's font
+("Adds a rule: …"), a changed one with the rule it replaces struck and quiet
+under it, a removed one struck, the rules it leaves folded under it; a server's
+or a hook's settings are labelled fields, its command or address the only inline
+code. A monospace `+` line diff was the rejected look: proposals read like a
+form. Each kind has its
 own "Agents may …" switch at its point of use (`agents.addServers` in MCP
 servers, `agents.editRules` in Memory, `agents.editHooks` in Hooks and commands,
 beside `agents.addTools` in Skills), off by default and following the account;
 a run of removals of any kind (`RemovalHold`, shared with `skill`) waits for the
 person whatever they say. `scripts/test-config-proposals.ts` covers the kinds,
-`test:automations-ui` their cards.
+`test:proposal-form` how a card reads each, `test:automations-ui` their cards.
 Settings › Rules & skills (`history-section.tsx`, `BackupHistory` in
 `tools/backup-history.ts`, `mako:backups`, `mako:backup-restore`) lists what
 those backups and native config's (`<dataRoot>/backups/native-config`,
@@ -223,6 +233,29 @@ draws the host's `inline` rendition rather than the original
 (`lonePictureUrl`; `MediaRenditions` keeps a picture's renditions by its
 content's hash, so the staged file and the kept one share one, and
 attaching a picture asks for it ahead). The original loads in the lightbox.
+Every picture that zooms in place zooms through one surface, `ZoomImage`
+(`components/viewer/zoom-surface.tsx`, its math and gestures React-free in
+`lib/zoom-pan.ts`): the lightbox (and so every picture in the transcript, an
+attachment, `show`, the web app and the share page, which all open in it),
+the Files view and a changed picture's before and after. It zooms as Preview
+does: a trackpad pinch (Chromium's ctrl-wheel, Safari's gesture events) at
+the cursor, two fingers on a phone at their middle, a double-click or double
+tap in at that point (to actual size where that's a real step in, to twice
+fitted otherwise) and out, ⌘+ ⌘− ⌘0 while the lightbox or the picture has
+focus, and Fit and Actual size above it. Zoomed, a two-finger scroll, a drag
+or a finger pans it, an arrow pans before it steps the gallery, a flick
+coasts, and its edges and a pinch past its bounds resist and spring back
+(critically damped, from where it's drawn; at once with reduced motion). It
+never zooms the page or the window: the wheel and the keys are prevented
+only when the picture used them. A new picture or a closed viewer starts
+fitted. A pinch out on a picture that opens the lightbox (a transcript
+thumbnail, a reply card's picture, a share page's) opens it
+(`usePinchToOpen`, `PinchOpen`): a trackpad's small wheels add up until
+they pass 24 px, and a pause of more than 240 ms between two of them starts
+a new pinch. The pause is read from the wheels' own stamps, not a timer, so
+a busy page that hands them over late still opens.
+`scripts/test-zoom-pan.ts` and
+`npm run test:image-zoom-ui` hold it.
 A preview that fails to load (a picture, video, sound, PDF or Office file,
 inline or in the lightbox) is read again once by whoever read it, for a URL
 a restarted host or a rewritten file can't have spoiled
@@ -528,7 +561,10 @@ only where a dialog is mounted (`usePromoteOffered`, `useCommandOffered`), so th
 an Apexes folder stays there as a Thread's row (no tile, no drag). Person-facing words name what a Fin reports to as
 "the Thread that started it" (or its title), never as an Apex; a Fin's line beside its name is `finLine` on every
 pane (the Shiver card, the Overview, the rail, the phone, the digest), "Asks the Thread that started it: …" for an ask
-of its lead (`ASKS_STARTED_IT`). An Apex is a captain (Capy's pattern): its avatar is
+of its lead (`ASKS_STARTED_IT`). A question the Fin went on from without an answer (`docs/access-and-steering.md`, "When
+a question stops waiting") is never a card: it leaves Needs you, the counts and the Inbox by itself, so the person never
+dismisses a stale one, and stays under the Fin's row in the Shiver card as one quiet line ("Asked: … · went on without
+an answer", `AsideAsks`) that opens onto its answers; one given there reaches the Fin as a message. An Apex is a captain (Capy's pattern): its avatar is
 round, in its project's hue (the hue that project's own icon
 wears; a chat's Apex is neutral) with the Apex's mark on it, turning into the fold's chevron under the pointer; its
 Fins hang from it on 1 px square-elbow lines (`.rail-branch`). Folded (the default) none hang;

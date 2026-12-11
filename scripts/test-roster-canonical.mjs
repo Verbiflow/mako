@@ -30,7 +30,10 @@ const exited = new Promise((resolve) => child.once("close", (code, signal) => {
   resolve({ code, signal })
 }))
 const overall = setTimeout(() => child.kill("SIGKILL"), 60_000)
-function ask(command) {
+// The window says once that it listens (`rosterWindow`): a command sent before then would be lost.
+const listening = new Promise((resolve) => child.once("message", resolve))
+async function ask(command) {
+  await listening
   assert.ok(!closed && child.connected, "the owned renderer is still connected")
   return new Promise((resolve, reject) => {
     let settled = false

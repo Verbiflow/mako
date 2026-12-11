@@ -239,7 +239,19 @@ base on this device (`LandLeases`, `landing`, held at most `LAND_HOLD_MS`):
 another lander waits ("Waits to land: Backend is landing #431"), and after
 another Thread's land a branch that doesn't hold it is sent to bring the base
 in first; a base whose rules use GitHub's merge queue gets it queued instead
-(`mergeQueueRequired`, `queuePull`). The lease is the account's once this
+(`mergeQueueRequired`, `queuePull`: GraphQL `enqueuePullRequest`, pinned to the
+head its checks passed on, which needs no auto-merge setting), and the person's
+own merge from the Git sidebar is queued the same way. The tool says its place
+in line. It says queued only with the queue's entry to show for it; a pull
+request GitHub won't take is refused naming why (`mergeBlockers`): a conflict, a
+review it needs, a required check missing or failed, or the code scanning alerts
+its change brings, by number, rule and file (those open on the base too don't
+count, as the code scanning rule doesn't count them). A wait on it until merge
+(`pullOutcome`) ends when it merges, when the queue takes it out without merging
+(`dequeued`), or when auto-merge is on (`gh pr merge`, a Mac built before the
+queue) but GitHub blocks it once its checks finish (`blocked`, with the same
+reasons), all read over GraphQL only for a base with a queue
+(`RequiredChecks.queue`, `readPull`'s `mergeQueue`). The lease is the account's once this
 host's link agreed version 37 (`AccountLandLeases`, `@mako/protocol/land-lease`,
 `LAND_LEASE_PATH` on a device's sign-in, `machineLandLeasePath` on a machine's
 credential): one per repository and base across every device and machine, the
@@ -476,7 +488,10 @@ working Fins hold room against the Mac and the tree (`test:fin-states`). A
 Fin's harness asking (`askApex`) wakes its Apex, told whether it may
 answer, and so does its agent asking through Mako's tools (an `AgentAsk`, kept
 in its conversation and read as a pending approval, `LiveAsks.pending`, which
-`agents_answer` and the person answer through `LiveConversations.permission`):
+`agents_answer` and the person answer through `LiveConversations.permission`; its first open ask is on the
+conversation's listing line too, as `waitingOn` and `waitingFor` (`askedListing`, read from its control whether it's
+loaded or only on disk), so a window that hasn't read the Thread in still lists the ask in its Inbox and marks its row,
+and opening it shows the ask whole: a proposal filed before a restart, or by a Thread nobody opened, isn't lost):
 an approval under an Apex below full access is the person's at once, and the Apex hears so in the digest's "waits on the person" (`Report.told`).
 One the Apex may answer that it leaves for `APEX_ANSWER_MS` (a minute) goes
 to the person too (`escalate`), as an Apex mid-turn on a harness that hears
@@ -506,11 +521,13 @@ as before, so none waits behind a long turn; heard just before that, it has
 its minute. Both times are read from what's kept (the report, the Apex's
 queue, the store), so a restart keeps them. The digest's decision block and
 `agents_answer`'s description say the rule where the Apex reads it: answered
-with `agents_answer` even when already acted on, the person's otherwise
-(`ORCHESTRATION_INSTRUCTIONS` has no room for it under the 4,096 characters
-Claude Code shows of a server's instructions, `test:mako-instructions`). A
-plain `agents_send` to a Fin with one open decision answers nothing
-(`test-fin-decision-window.ts`, in `test:orch-answer`). The person's counts under needs you (`childGroup`) and
+with `agents_answer`, closed by a message with `agents_send`, the person's if
+left alone (`ORCHESTRATION_INSTRUCTIONS` has no room for it under the 4,096
+characters Claude Code shows of a server's instructions,
+`test:mako-instructions`). A plain `agents_send` to a Fin sets its open
+questions aside once its harness takes it, never answers them
+(`docs/access-and-steering.md`, "When a question stops waiting";
+`test-fin-decision-window.ts`, in `test:orch-answer`). The person's counts under needs you (`childGroup`) and
 reads "Done · needs you: <question>" (`askWords`) wherever asks are answered
 (`openAsk`, `personAsks`); the Apex's counts as done. An answer claims the
 question before it's delivered, so of two at once (its Apex's and the
@@ -535,9 +552,10 @@ line saying on what when nothing there can answer it; an approval its own
 conversation holds keeps that conversation's one card. `scripts/test-fin-asks-view.tsx`
 holds it.
 New explicit report questions carry `retainsQuestion`: later narration,
-notice delivery, and reads do not resolve them. `ThreadStore.openReportAsks`
-derives pending questions from report IDs, exact answer claims and explicit
-`supersedes` IDs. Legacy rows keep their prior latest-report semantics; never
+notice delivery, and reads do not resolve them; an answer, or the Fin going on
+past them, does (`AskAside`). `ThreadStore.openReportAsks`
+derives pending questions from report IDs, exact answer claims, set-aside
+questions and explicit `supersedes` IDs. Legacy rows keep their prior latest-report semantics; never
 invent outstanding work from every old unclaimed question. `agents_read`
 returns eight pending IDs per page (`afterAsk`), `agents_list` gives counts,
 and every Apex dispatch, including autonomous continuations, gets a bounded
@@ -596,6 +614,20 @@ wake is queued after a
 working Fin's turn, never steered. The reader also preserves `headRefOid` as
 `PullReading.head`; the wake and transcript event name that observed head.
 The wait follows the PR's current head when read, rather than pinning a commit.
+A failure while others run names what still runs, the first four by name:
+"check failed: gate (1), 13 still running (suites (3), gate (7), gate (8),
+gate (9), 9 more)". GitHub reruns a failed job only once its whole run has
+finished, so a Thread's `wait` on checks that such a failure fires doesn't end
+there: its note says "Mako wakes you again once they finish", and Mako arms a
+wait of the Thread's own on the rest of that run (`Agents.armSettles`, "Waiting
+for the rest of acme/app#371's checks"). It holds the head the failure was on
+(`TurnWait.failedOn`): on that head, only every check finishing meets it; a
+push starts over, its first failure waking at once. A wait the agent arms on
+the same checks replaces it and keeps that head. In one person's Threads on
+2026-12-10, 49 waits on checks woke mid-run; after them, 37 agents armed the
+same wait again, which the failure already heard woke at once, and 7 set a
+timer to let the run finish. 14 of those next waits were for a fix pushed at
+once, which is why the first failure still wakes.
 A queued note remains an observation of that head; it grants no authority to
 merge a later head, which must be verified at the action gate. Consecutive
 reports retaining the same PR and condition share their first registration
@@ -836,15 +868,43 @@ after the last digest went (`RESULT_COALESCE_MS` for a result it waited on)
 when that turn is already over, its provider waking through that wait when it
 sleeps (`AgentWakes.start`). Once it was woken within `HOLD_RESULTS_MS` (5
 minutes), a result that asks nothing (done, no question or decision, not a
-`wait` start's nor a turn wait's) is held in that unsent digest while another
-of its Fins is working, starting or queued, while the Apex is idle or in a
-turn its Fins' news started. What's held goes as one digest when a report
-that asks or went wrong joins it, with the person's next message
+`wait` start's) and that its Apex doesn't need now is held in that unsent
+digest while another of its Fins is working, starting or queued, while the
+Apex is idle or in a turn its Fins' news started. Its Apex needs it now
+(`ResultNeed`, `Agents.resultNeed`), read from what Mako keeps and never from
+a reply's words, when a turn wait it armed ends with it (one naming the Fin
+with nothing else still to come: `returnWhen` any, or the last of an all; or
+one this very result met and fired, as when the Apex's conversation had to be
+read in before the notice, `noticeOf`), when it answers a message the Apex
+sent that Fin (one its harness took since its last result, or one its report
+names in `answers`; its brief is none), or while the person watches the
+Apex's Thread on any client (`ThreadViewers`: a desk window visible and
+focused on it, `bindThreadWatched`, or its screen open in a focused browser
+or phone, `useThreadWatched`, each saying so through `mako:thread-watched`
+at once and each minute, passive, lapsing 150 s after the last word). Such a
+result goes within its window and takes everything held with it; one a wait
+ends with waits `RESULT_COALESCE_MS` so the wait's note, queued in the same
+step, carries it and the held ones as one turn (`foldQueued`); and a look
+beginning sends what was held at once. The first result of an all-wait is
+held for that wait like any other. What's held goes as one digest when a
+report that asks or went wrong joins it, with the person's next message
 (`foldQueued`), when none of its Fins is at work, when a turn of the Apex's
 own ends, or `HOLD_RESULTS_MS` after the first was held; the hold is the
 digest's own time in the queue (`RequestWake.since`), so a restart keeps it.
 Twelve Fins finishing over ten minutes are three digests, twelve before
-(`test:wake-queue`). Some wait the window even so: reports a previous
+(`test:wake-queue`). A Fin started `after` another is Mako's to start the
+moment that one finishes (`drain`), never the digest's, and that result
+stays held: the step it unblocked started by itself, and the Apex hears it
+with the next digest (`test:comms-storm`'s `afterStartMs`). The five minutes
+stay: with needed results no longer held, the cap bounds only how stale a
+result the Apex didn't need gets, and on four shapes of a Shiver finishing
+(`test:wake-queue`'s `HOLD-CAPS`) ten minutes saved one digest in ten
+minutes at twice the staleness, two minutes gave back most of the saving,
+and a cap scaled by the Fins at work saved no more than ten minutes did
+while a burst with stragglers left results as stale as it. Capy, by
+comparison, holds nothing by time: a wake drains every pending input and its
+captain paces itself with a ten-minute `wait`. Mako's digest drains the same
+way, and the hold is its pacing for an Apex that didn't arm a wait. Some wait the window even so: reports a previous
 host left unheard (a receipt read back as the Apex is taken up, a steer its
 harness had, takes them back rather than the Apex hearing them twice), and a
 digest for an Apex moving off a harness that ran out (sent at once, it knocks
@@ -871,7 +931,13 @@ holds both ways this can go wrong: a 30-Fin storm around a working Apex
 (steers per minute, the share of its turn left uninterrupted, its turns once
 free, the longest a result waits), a Fin's backlog after a long turn (the
 turns it takes to hear it all), an Apex's inbox (the person's message and a
-Fin's result that came during its turn) and an Apex's second check-in (what a
+Fin's result that came during its turn), an idle Apex's paced Fins (the
+longest a result it needs waits while the others are held: one its wait
+names, the last of an all-wait, one answering its message, one the person
+watches, one waited while its conversation was out of memory; its turns over
+the run and in its busiest minute; that what it didn't need stayed held), an
+`after` chain (how soon the next Fin starts, and that the result stayed
+held) and an Apex's second check-in (what a
 list and a note cost once one Fin of 30 changed); targets Mako misses are in its
 `EXPECTED_FAILING`. A steer the harness doesn't take goes as the Apex's next turn,
 never dropped. The digest is an entry in the Apex's own queue
@@ -1362,7 +1428,9 @@ handles split as its peers read it (`line`, `covers`, `not`, from the descriptio
 unread (`held`: fyis, or mail not yet posted) or hasn't answered (`owes`). One elsewhere has no Fins or digest here;
 its own row there says them. The briefing (`apexSystem`) names those elsewhere too, with where each runs. A message
 asks nobody whoever it's to (`asksNobody`): it's agents talking, bounded by its own limits, and no access mode is
-about it. An Apex never rewrites its own description: `apex describe` (and an agent's `apex update` with a
+about it. Claude's permission callback answers those calls the same as its PreToolUse hook (`ClaudePermissions.tool`):
+plan mode asks for every tool that isn't read-only past the hook's allow, and an automation's run at chat access,
+which nobody watches, otherwise waited on its `memory_save` until its timeout. An Apex never rewrites its own description: `apex describe` (and an agent's `apex update` with a
 description) keeps a proposal on its profile (`ApexProfile.proposed`, with why and the description it was made
 against), which the person uses or dismisses (`mako:apex-describe-use`, `mako:apex-describe-dismiss`); a dismissal is
 told to the Apex once, as an fyi of Mako's own (`tellApex`), and a proposal goes stale when the description changes.
@@ -2756,7 +2824,8 @@ A preload records it (`scripts/lib/host-start-recorder.mjs`), so the host runs
 as built. `check:host-headless`, in the PR gate, holds that start to its
 budgets: the JavaScript read once it settles, its start, its idle timers,
 which come only from `HostJobs` and the loop's watch while a job runs (a timer
-of its own that fires again and again is a poll outside them), the file
+of its own that fires again and again is a poll outside them), how long its
+named work stays open while idle (`WORKING_S`), the file
 events its threads hear while idle (`--fs-sites` also names where each file
 system request was asked), its open descriptors and its own memory once idle
 (`OPEN_FILES`, `FOOTPRINT_MB`: a Mac's physical footprint, Linux's PSS), and
@@ -2770,6 +2839,21 @@ waited for (`makeOwnRoot`); one in a harness's folder is waited for there, and
 a write that isn't the root rests that watch 5 s (`AWAIT_REST_MS`), so a
 harness's logs beside a sessions folder it hasn't made yet wake the catalog
 once every few seconds, not once a write.
+
+The idle window starts `--settle` seconds after the domains a start loads have
+loaded, not after `/health`: on a slow runner the core once took 10 s to load,
+its Thread store 9 s of it, and the jobs it schedules as it loads ran inside
+the window. Idle timers are counted by source (`scripts/lib/idle-timers.mjs`).
+The loop's watch is the exception: while named work is open it checks the loop
+every 20 ms, so its re-arms (`EventLoopWatch.check`) measure how long a job
+ran, not something polling. Counted as timers, one job's half second on a slow
+runner read as 26 and failed the gate on pull requests that didn't touch the
+host. They count as time worked instead, from the host's own count of the
+watch's checks (`/health`'s `eventLoop`), and a job that never settles still
+fails, as 30 s of a 30 s window. The bench prints which jobs ran in the window,
+from `/health`'s `jobs` either side of it. A job whose work is done ends
+itself rather than wake the host every minute to find nothing to do (naming
+Threads that read like the one they came from runs once a start).
 `bench:host-wake` times what a woken cloud machine's first message waits
 for: the same host, spawned, sent a Claude Code message the moment `/health`
 answers, to the call accepted and to the scripted model hearing it.
