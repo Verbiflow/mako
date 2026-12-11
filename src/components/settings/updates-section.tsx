@@ -171,7 +171,7 @@ function localCopy(installation: UpdateInstallation, text: UpdateSourceText | nu
       detail: localWords("The update is built and verified. Mako will check its performance again when the Mac is quieter, or you can install it without that check."),
     }
   if (local.kind === "ready" && local.automatic)
-    return { title: "Your update is ready", detail: "Mako built it by itself and installs it once agents are quiet. Install it now, after agents finish, if you'd rather not wait." }
+    return { title: "Your update is ready", detail: "Mako built it by itself and installs it once agents are quiet or at a safe point. Install it now, after agents finish, if you'd rather not wait." }
   if (local.kind === "ready") return { title: "Your update is ready", detail: "Verified and ready. Install after agents finish, or choose when to stop them." }
   if (local.kind === "building" && local.remeasuring)
     return {

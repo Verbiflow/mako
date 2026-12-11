@@ -48,6 +48,12 @@ export const CloudTriggerSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("slack"), event: z.enum(SLACK_EVENTS), channels: z.array(z.string().min(1).max(120)).max(40).default([]), filters: FiltersSchema.optional(), runWhen: RunWhenSchema.optional() }),
   z.object({ kind: z.literal("linear"), event: z.enum(LINEAR_EVENTS), team: z.string().min(1).max(120).optional(), filters: FiltersSchema.optional(), runWhen: RunWhenSchema.optional() }),
   z.object({ kind: z.literal("sentry"), event: z.enum(SENTRY_EVENTS), project: z.string().min(1).max(120).optional(), filters: FiltersSchema.optional(), runWhen: RunWhenSchema.optional() }),
+  /**
+   * Checks that failed on a pull request one of the person's Threads opened (`PULLS_PATH`): the account holds no event
+   * of its own for it. A device or the account's own watch claims each failed head (`POST /pulls/claim`), so exactly one
+   * place handles it, and the order (`away`) says where a head goes when no device that registered it is online.
+   */
+  z.object({ kind: z.literal("pull-checks") }),
   z.object({
     kind: z.literal("webhook"),
     /** The name of the account's hook, never its secret: the file is committed. */
@@ -443,3 +449,123 @@ function randomMarker(): string {
 
 /** The account's word that its automations' runs changed, up to `seq`. */
 export const AutomationsChangedEventSchema = z.lazy(() => z.object({ type: z.literal("automations-changed"), seq: z.number().int().positive() }))
+
+/**
+ * The pull requests the person's Threads opened, as the account keeps them for Fix failing checks: each Thread's host
+ * reports its pull request when it opens one or its worktree summaries read one (`PUT PULLS_PATH` from a device,
+ * `PUT machinePullsPath` from a cloud Thread's machine), and keeps reporting it while it holds it. A device that reads
+ * one it doesn't hold reports what it read as `seen`, which changes the head, state and checks but never whose it is.
+ * Every device reads the whole set (`GET PULLS_PATH`) and watches what it doesn't hold itself; the account's own watch
+ * reads them only while no device that registered Fix failing checks is online. Kept until a pull request is closed
+ * or merged a day, or unreported for `PULL_KEPT_MS`.
+ *
+ * Each failed head is handled once, wherever it's seen: `POST PULLS_PATH/claim` claims its occurrence
+ * (`pullChecksOccurrence`) in one transaction of the account's ledger. 200 `{ ok: true, run }`: the asking device
+ * handles it (tells the Thread that opened it, or runs). 409 `{ ok: false, run, why }`: another place holds it
+ * (`another-device`, `cloud`), the pull request's own device is online and handles it (`owner`, with no run kept), or
+ * it already had `PULL_ATTEMPTS_A_DAY` attempts in a day (`capped`).
+ */
+export const PULLS_PATH = `${AUTOMATIONS_PATH}/pulls`
+/** Where a cloud Thread's machine reports its pull requests, with its machine credential. */
+export function machinePullsPath(machine: string): string {
+  return `/v1/machines/${encodeURIComponent(machine)}/pulls`
+}
+/** Fix attempts (a Thread told, or a run) one pull request gets in a day, across every place. */
+export const PULL_ATTEMPTS_A_DAY = 2
+/** A pull request no host reported for this long leaves the set. */
+export const PULL_KEPT_MS = 14 * DAY_MS
+/** The most pull requests one account keeps; the least recently reported go first. */
+export const PULLS_MAX = 300
+/** A report's most pull requests. */
+export const PULLS_PER_REPORT = 100
+
+const RepositoryNameSchema = z.string().regex(/^[\w.-]+\/[\w.-]+$/).max(200)
+const HeadSchema = z.string().regex(/^[a-f0-9]{40,64}$/)
+
+/** One pull request as a host reports it. */
+export const ReportedPullSchema = z.lazy(() => z.object({
+  /** `owner/name`. */
+  repository: RepositoryNameSchema,
+  number: z.number().int().positive(),
+  url: z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/).max(400),
+  /** Its head branch. */
+  branch: z.string().min(1).max(200),
+  head: HeadSchema,
+  state: z.enum(["open", "draft", "merged", "closed"]),
+  /** How its head's checks stood when the host last read them: null when it read none, or none ran. */
+  checks: z.enum(["passed", "failed", "running"]).nullable(),
+  /** The Thread that opened it, and its conversation on that Thread's host. */
+  thread: z.string().min(1).max(200).optional(),
+  conversation: z.string().min(1).max(200).optional(),
+  /** Read by a host that doesn't hold it: its head, state and checks only. */
+  seen: z.literal(true).optional(),
+}))
+export type ReportedPull = z.infer<typeof ReportedPullSchema>
+
+export const PullReportSchema = z.lazy(() => z.object({ pulls: z.array(ReportedPullSchema).max(PULLS_PER_REPORT) }))
+export type PullReport = z.infer<typeof PullReportSchema>
+
+/** One pull request as the account keeps it and a device reads it. Read leniently: a newer field is passed over. */
+export const AccountPullSchema = z.lazy(() => z.object({
+  repository: z.string(),
+  number: z.number().int().positive(),
+  url: z.string(),
+  branch: z.string(),
+  head: z.string(),
+  state: z.enum(["open", "draft", "merged", "closed"]),
+  checks: z.enum(["passed", "failed", "running"]).nullable(),
+  thread: z.string().optional(),
+  conversation: z.string().optional(),
+  /** Whose it is: the device that holds its Thread, or `cloud` for a cloud Thread's machine. */
+  place: z.string(),
+  placeName: z.string().optional(),
+  /** When its own place last reported it, and when anyone last read its head. */
+  at: z.number(),
+  readAt: z.number(),
+}).loose())
+export type AccountPull = z.infer<typeof AccountPullSchema>
+
+export const AccountPullsSchema = z.lazy(() => z.object({ pulls: z.array(AccountPullSchema) }))
+
+/** `POST PULLS_PATH/claim`: one failed head, as the place that saw it settle read it. */
+export const PullClaimSchema = z.lazy(() => z.object({
+  repository: RepositoryNameSchema,
+  number: z.number().int().positive(),
+  url: z.string().max(400),
+  branch: z.string().min(1).max(200),
+  head: HeadSchema,
+  /** The checks that failed, by name. */
+  failed: z.array(z.string().min(1).max(200)).max(40),
+}))
+export type PullClaim = z.infer<typeof PullClaimSchema>
+
+/** `POST PULLS_PATH/claim`'s answer: 200 the device's, 409 why not, with the run that holds it when one does. */
+export const PullClaimAnswerSchema = z.lazy(() => z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), run: CloudRunSchema }),
+  z.object({ ok: z.literal(false), why: z.string().max(80), run: CloudRunSchema.optional() }),
+]))
+export type PullClaimAnswer = z.infer<typeof PullClaimAnswerSchema>
+
+/** `owner/name#12`, lower-cased: a pull request's key in the set and in a head's occurrence. */
+export function pullKey(repository: string, number: number): string {
+  return `${repository.toLowerCase()}#${number}`
+}
+
+/**
+ * A failed head's occurrence of Fix failing checks, the same on every device and in the account: `checks-` and the
+ * first 16 hex of the SHA-256 of `owner/name#12@<head>`.
+ */
+export async function pullChecksOccurrence(repository: string, number: number, head: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${pullKey(repository, number)}@${head}`))
+  return `checks-${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("").slice(0, 16)}`
+}
+
+/** What a failed head's run reads of it, fenced as its event: the pull request, its head, and what failed. */
+export function pullChecksEvent(claim: PullClaim) {
+  const named = claim.failed.slice(0, 4).join(", ") + (claim.failed.length > 4 ? `, ${claim.failed.length - 4} more` : "")
+  return {
+    summary: neutral(`Checks failed on ${pullKey(claim.repository, claim.number)} at ${claim.head.slice(0, 12)}: ${named}`),
+    url: claim.url.slice(0, 400),
+    payload: { repository: claim.repository, number: claim.number, branch: claim.branch, head: claim.head, failed: [...claim.failed] },
+  }
+}

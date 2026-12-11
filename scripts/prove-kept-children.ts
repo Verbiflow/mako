@@ -149,6 +149,7 @@ for (const name of chosen) {
         return restored
       },
       writers: (at) => recordWritersAt(records, at)?.writers ?? null,
+      foreign: (at) => catalog.foreignWrites(at),
       label: (each) => each,
     })
     const plan = await createContinuationPlanner({

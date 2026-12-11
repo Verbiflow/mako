@@ -190,7 +190,11 @@ split does to the record; "nothing" means the record is keyed by something the s
    the way back makes the same Thread. Same owner, created at the Session's own creation time, so the rail sorts the
    split Threads newest first by the same rule it sorts every Thread. Untitled: each reads as the conversation it was,
    which is what its tab showed. `thread_splits` keeps where it came from and the source's title for the crumb
-   ("Split from Thread Environments and Cloud"). `thread_places` points it at its source's place.
+   ("Split from Thread Environments and Cloud"). `thread_places` points it at its source's place. It never takes the
+   source's name, the person's or Mako's: its row reads its own conversation's title. Where that title only repeats
+   the source's (most of what one store's split made, from forks and from conversations that picked up an
+   earlier one), the titler names it from its own first message, at the turn's end for a new one and in a pass at the
+   first start after the catalog is read for the ones a split already made (`docs/access-and-steering.md`).
 6. **Edges.** A Fin edge whose `parentSession` (following merges) is a split-off Session moves to that Session's
    Thread, row and record. A child edge whose followed run is one of the split-off Sessions (by `sources`,
    `native_claims` or `locators`) moves to it with its reports. Names stay unique: they were unique under the source.

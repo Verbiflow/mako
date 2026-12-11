@@ -157,6 +157,7 @@ const AUTO_WAITS = {
   "harness-builds": "once its harness builds finish downloading",
   performance: "once the Mac is quiet enough to measure its performance",
   pending: "after what you asked Mako to do finishes",
+  held: "once work a restart wouldn't continue by itself ends",
 } satisfies Record<AutoUpdateWait, string>
 
 /**
@@ -174,12 +175,19 @@ export function autoUpdateText(auto: AutoUpdateState, upstream: string | null, t
       return step.why
     case "building":
       return `Building ${where} at ${shortRevision(step.revision)} in a clean copy, at low priority. Your checkout, agents and app stay as they are.`
-    case "waiting":
-      return `Built ${where} at ${shortRevision(step.revision)}; it installs ${AUTO_WAITS[step.for]}, and Mako reopens by itself.`
+    case "waiting": {
+      const built = `Built ${where} at ${shortRevision(step.revision)}; it installs ${AUTO_WAITS[step.for]}, and Mako reopens by itself.`
+      // Agents that keep working hold it only until its safe point.
+      return step.for === "turns" ? `${built} If agents are still working at ${time(step.safeAt)}, it installs once you're away: their turns pause and go on after it.` : built
+    }
     case "installing":
-      return `Installing ${shortRevision(step.revision)}; Mako reopens by itself.`
-    case "watching":
+      return step.handingOff
+        ? `Installing ${shortRevision(step.revision)}; ${count(step.handingOff, "turn")} ${step.handingOff === 1 ? "pauses" : "pause"} and ${step.handingOff === 1 ? "goes" : "go"} on once Mako reopens.`
+        : `Installing ${shortRevision(step.revision)}; Mako reopens by itself.`
+    case "watching": {
       if (failed) return failed.trim()
-      return `Builds ${where} in a clean copy when it moves, never your uncommitted files, and installs once agents are quiet.${auto.lookedAt ? ` Looked at ${time(auto.lookedAt)}` : ""}${auto.nextAt ? `${auto.lookedAt ? "; next" : " Next look"} at ${time(auto.nextAt)}.` : auto.lookedAt ? "." : ""}`
+      const installed = auto.installed ? `Installed ${shortRevision(auto.installed.revision)} by itself at ${time(auto.installed.at)}${auto.installed.handedOff ? `; ${count(auto.installed.handedOff, "turn")} working then went on after it` : ""}. ` : ""
+      return `${installed}Builds ${where} in a clean copy when it moves, never your uncommitted files, and installs once agents are quiet or at a safe point.${auto.lookedAt ? ` Looked at ${time(auto.lookedAt)}` : ""}${auto.nextAt ? `${auto.lookedAt ? "; next" : " Next look"} at ${time(auto.nextAt)}.` : auto.lookedAt ? "." : ""}`
+    }
   }
 }

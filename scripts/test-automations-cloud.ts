@@ -11,6 +11,8 @@ import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { projectKey } from "@mako/protocol/account-rules"
 import { AutomationCloud, cloudRunRecord, registrationOf, wantsCloud, type AutomationCloudApi } from "@mako/host/workspaces/automation-cloud"
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
+import { UserAutomations } from "@mako/host/workspaces/user-automations"
+import { USER_AUTOMATIONS } from "@mako/host/contracts/automations"
 import { AutomationNotStartedError, Automations, type AutomationLaunch, type AutomationThreadReading } from "@mako/host/workspaces/automations"
 import { planAutomationStart, type AutomationStartInput, type AutomationStartPorts } from "@mako/host/workspaces/automation-start"
 import type { FinPolicy } from "@mako/host/contracts/fin-tuning"
@@ -47,6 +49,8 @@ class FakeAccount {
   issues: Array<{ project: string; id: string; issue: string }> = []
   listed = 0
   down = false
+  /** An account from before Fix failing checks: its trigger's registration refused as an invalid body (400). */
+  knowsPullChecks = true
   #seq = 0
 
   /** A row the account wrote: a new state of an occurrence, at the next sequence. */
@@ -65,6 +69,7 @@ class FakeAccount {
     register: async (automation) => {
       if (this.down) throw new Error("offline")
       CloudAutomationSchema.parse(automation)
+      if (!this.knowsPullChecks && automation.triggers.some((trigger) => trigger.kind === "pull-checks")) throw new Error("The request body isn't valid.")
       if (this.refuse) return { conflict: this.refuse }
       this.registered.set(`${automation.project}\0${automation.id}`, automation)
       return { ok: true }
@@ -105,10 +110,12 @@ interface World {
   remote: Map<string, AutomationProposal[]>
   events: HostEvent[]
   clock: { now: number }
+  /** Failed heads the account offered here, handed to Fix failing checks. */
+  pulls: CloudRun[]
 }
 
 let worlds = 0
-function makeWorld(open: string[], options: { relays?: boolean; repository?: boolean; name?: string } = {}): World {
+function makeWorld(open: string[], options: { relays?: boolean; repository?: boolean; name?: string; user?: UserAutomations } = {}): World {
   worlds += 1
   const name = options.name
   const store = new AutomationStore(join(scratch, `state-${worlds}`))
@@ -144,13 +151,16 @@ function makeWorld(open: string[], options: { relays?: boolean; repository?: boo
     forward: () => cloud?.forward,
     hooks: () => cloud,
     ...(options.relays && { relaysProposals: true }),
+    ...(options.user && { user: options.user }),
   })
+  const pulls: CloudRun[] = []
   cloud = new AutomationCloud({
     api: () => account.api,
     automations,
     store,
     repository: async () => (options.repository === false ? undefined : { key: KEY, repository: { url: "https://github.com/acme/app", branch: "main" } }),
     retryMs: 3_600_000,
+    pullOffered: async (run) => void pulls.push(run),
     ...(name && { device: async () => ({ id: MAC, name }) }),
     now: () => clock.now,
     threadCall: async (thread, channel, args) => {
@@ -163,7 +173,7 @@ function makeWorld(open: string[], options: { relays?: boolean; repository?: boo
       throw new Error(`no ${channel} here`)
     },
   })
-  return { automations, cloud, account, starts, threads, told, settled, remote, events, clock }
+  return { automations, cloud, account, starts, threads, told, settled, remote, events, clock, pulls }
 }
 
 let projects = 0
@@ -287,6 +297,44 @@ await test("Review 2, 6: registration: one on but never approved (a fingerprint 
   await w.cloud.sync()
   assert.equal(w.account.registered.size, 0)
   assert.equal((await w.automations.reading(folder)).automations[0]!.standing, "paused", "shown as needing review")
+})
+
+await test("Fix failing checks is registered under the person's own key with no repository, and a failed head offered here goes to it", async () => {
+  const folder = join(scratch, "user-automations")
+  await mkdir(folder, { recursive: true })
+  const w = makeWorld([], { repository: false, user: new UserAutomations(folder, { timezone: () => "UTC" }) })
+  await w.automations.reading(USER_AUTOMATIONS)
+  await w.cloud.sync()
+  const held = w.account.registered.get(`${USER_AUTOMATIONS}\0fix-checks`)
+  assert.ok(held, "registered with the account under the person's key")
+  assert.equal(held.repository, undefined, "each run brings its pull request's repository and branch")
+  assert.deepEqual(held.triggers.map((trigger) => trigger.kind), ["pull-checks"])
+  assert.equal((await w.automations.reading(USER_AUTOMATIONS)).automations.find((each) => each.definition.id === "fix-checks")!.local.cloudRegistered, true)
+  // The account offers this device a failed head: it goes to Fix failing checks, not to a plain run.
+  w.account.write({ project: USER_AUTOMATIONS, automation: "fix-checks", occurrence: "checks-0123456789abcdef", cause: { kind: "event", source: "github", event: "check_failed", id: "x", summary: "s", url: "https://github.com/acme/app/pull/3" }, status: "offered", place: MAC })
+  w.account.write({ project: USER_AUTOMATIONS, automation: "fix-checks", occurrence: "checks-fedcba9876543210", cause: { kind: "event", source: "github", event: "check_failed", id: "y", summary: "s", url: "https://github.com/acme/app/pull/4" }, status: "offered", place: "00000000-0000-4000-8000-00000000000b" })
+  await w.cloud.feed()
+  assert.deepEqual(w.pulls.map((run) => run.occurrence), ["checks-0123456789abcdef"], "another device's offer is never taken here")
+  assert.equal(w.starts.length, 0)
+})
+
+await test("an account from before Fix failing checks refuses it: it waits on its row, and the person's other automations are still registered", async () => {
+  const folder = join(scratch, "user-automations-old")
+  await mkdir(folder, { recursive: true })
+  const repo = await project([onRelease])
+  const w = makeWorld([repo], { user: new UserAutomations(folder, { timezone: () => "UTC" }) })
+  w.account.knowsPullChecks = false
+  await turnOn(w, repo, "on-release")
+  await w.cloud.sync()
+  assert.ok(w.account.registered.has(`${KEY}\0on-release`), "the project's automation is registered all the same")
+  assert.equal(w.account.registered.has(`${USER_AUTOMATIONS}\0fix-checks`), false)
+  const fix = (await w.automations.reading(USER_AUTOMATIONS)).automations.find((each) => each.definition.id === "fix-checks")!
+  assert.equal(fix.local.cloudRegistered, undefined)
+  assert.match(fix.issues.join(" "), /can't hold it yet/)
+  // The account learns it: the next sync registers it.
+  w.account.knowsPullChecks = true
+  await w.cloud.sync()
+  assert.ok(w.account.registered.has(`${USER_AUTOMATIONS}\0fix-checks`))
 })
 
 /* ------------------------------------------------------------------ the feed */

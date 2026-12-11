@@ -196,7 +196,8 @@ import { holdOf, keepsLine, nextInLine } from "../contracts/request-hold.js"
 import { foldList, foldShiver } from "./agent-list-fold.js"
 import { FinChanges, type ChangeFacts } from "./fin-changes.js"
 import type { ThreadHistoryTools } from "./thread-history.js"
-import { AgentWakes, DIGEST_WAITS, firstParagraph, FROM_AGENTS, fromAgent, type Notice, type ParentReady } from "./agent-wakes.js"
+import { AgentWakes, DIGEST_WAITS, firstParagraph, FROM_AGENTS, fromAgent, type Notice, type ParentReady, type ResultNeed } from "./agent-wakes.js"
+import { ThreadViewers } from "./thread-viewers.js"
 import { namedUuid } from "./cloud-moves.js"
 import { carriedDigest } from "../contracts/delivery-retry.js"
 import { settledWithin, type ContinueOn, type ThreadTarget } from "./continue-on.js"
@@ -1000,6 +1001,8 @@ interface FinishedFacts {
 export class Agents implements AgentOperations, ConversationChildren {
   readonly runs: AgentRuns
   readonly wakes: AgentWakes
+  /** Who watches which Thread now, on any client (`threadWatched`): an Apex watched hears its Fins' results at once. */
+  private readonly viewers: ThreadViewers
   private readonly deps: AgentsDeps
   private readonly budget: TreeBudget
   /** This host's generation as a writer of reports: a report from an older owner is refused (`keepReport`). */
@@ -1246,13 +1249,14 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(deps.processes && { processes: deps.processes }),
       now: deps.now,
     })
+    this.viewers = new ThreadViewers((conversation) => this.wakes.watched(conversation), deps.now)
     this.wakes = new AgentWakes({
       ready: (conversation) => this.ready(conversation),
       moving: (conversation) => [...this.moving].some((key) => key.startsWith(`${conversation}:`)),
       awaited: (notice) => [...this.holds].some((hold) => notice.id === `notice:${hold.child}:${notice.report.id}`),
       working: (conversation, but) => this.finsAtWork(conversation, but),
       onNews: (conversation) => Boolean(deps.live.held(conversation)?.requests.find((request) => request.status === "dispatching")?.digest),
-      waitedFor: (notice) => Boolean(this.store()?.armedTurnWaits().some((wait) => wait.items.some((item) => item.kind === "fin" && item.fin === notice.report.child))),
+      needs: (conversation, notice) => this.resultNeed(conversation, notice),
       lastSent: (conversation) => ((deps.live.held(conversation) ?? deps.live.snapshot(conversation))?.requests ?? []).reduce<number | undefined>((last, request) =>
         request.digest?.sentAt !== undefined && (last === undefined || request.digest.sentAt > last) ? request.digest.sentAt : last, undefined),
       // Read in when it isn't loaded: after a restart the Apex's queue is the receipt a notice is checked against. A digest
@@ -9833,6 +9837,69 @@ export class Agents implements AgentOperations, ConversationChildren {
     return full && startRateWords(full, full.started, full.frees, this.now())
   }
 
+
+  /**
+   * A window of `client` shows `conversation`, visible and focused, or no longer does (`mako:thread-watched`): while
+   * someone watches an Apex's Thread its Fins' results reach it within the burst's window (`ThreadViewers`).
+   */
+  threadWatched(client: string, conversation: string, watched: boolean): void {
+    this.viewers.set(client, conversation, watched)
+  }
+
+  /**
+   * Why the Apex `conversation` needs this result now (`ResultNeed`), so it isn't held for the Fins still at work: a
+   * wait it armed ends with it, the Fin answers a message the Apex sent it, or the person watches the Apex's Thread.
+   * Each read from what Mako keeps (the wait, the Fin's journal, a window's word), never from what a reply says.
+   */
+  resultNeed(conversation: string, notice: Notice): ResultNeed | undefined {
+    if (this.waitEnds(conversation, notice.report)) return "its wait ends"
+    if (this.answersApex(notice.report)) return "it answers the Apex"
+    if (this.viewers.watched(conversation)) return "the person is looking"
+    return undefined
+  }
+
+  /**
+   * Whether a turn wait of the Apex ends with this result: an armed one naming its Fin with nothing else it waits for
+   * still to come (any, or all with the rest met), or one this very result met and fired. The second is the report
+   * whose Apex's conversation had to be read in first, so its wait was met before its notice came (`noticeOf`), and the
+   * wait's note is on its way or went already. A wait one of the Fin's earlier results met is neither.
+   */
+  private waitEnds(conversation: string, report: Report): boolean {
+    const waits = this.store()?.turnWaitsOf(conversation) ?? []
+    return waits.some((wait) => {
+      const item = wait.items.find((each) => each.kind === "fin" && each.fin === report.child)
+      if (!item) return false
+      if (wait.state === "armed") return wait.returnWhen !== "all" || wait.items.every((each) => each === item || wait.met[turnWaitItemKey(each)] !== undefined)
+      const met = wait.met[turnWaitItemKey(item)]
+      return wait.state === "fired" && met !== undefined && met.at >= report.at
+    })
+  }
+
+  /**
+   * Whether this result answers a message its Apex sent the Fin (`agents_send`, whatever it expects): the Fin's
+   * harness took one since its last result, or the report names one in `answers`. Its brief is none: every Fin has
+   * one, and its result is what a hold is for. Read from the Fin's journal and the store, so a restart reads it the same.
+   * The person's message to a Fin is no Apex's: their own message to the Apex already sends what's held (`foldQueued`).
+   */
+  private answersApex(report: Report): boolean {
+    if (report.answers?.length) return true
+    const store = this.store()
+    const edge = store?.edges().of(report.child)
+    const conversation = edge ? this.conversationOf(edge.child) : undefined
+    // In memory only: a Fin that just reported is, and one that isn't would be a journal read on the loop for a notice.
+    const snapshot = conversation ? this.deps.live.held(conversation) : undefined
+    if (!store || !edge || !snapshot) return false
+    const since = store.reportsOf(edge.child)
+      .filter((each) => each.id !== report.id && each.at <= report.at && (each.status === "done" || each.status === "failed"))
+      .reduce((latest, each) => Math.max(latest, each.at), Number.NEGATIVE_INFINITY)
+    const actions = snapshot.control?.actions ?? []
+    return snapshot.requests.some((request) => {
+      if (request.actor?.kind !== "agent" || request.digest || request.continues || request.goal || isBrief(request.text)) return false
+      if (store.sessionPlacement(request.actor.session)?.thread !== edge.parent) return false
+      const taken = takenAs(request, snapshot.requests, actions)
+      return taken !== undefined && taken.at > since && taken.at <= report.at
+    })
+  }
 
   /**
    * Whether a Fin of the Apex `conversation` other than `but` is working, starting, or queued and able to start: the

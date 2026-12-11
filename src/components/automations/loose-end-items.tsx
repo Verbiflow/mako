@@ -26,6 +26,9 @@ function actionsOf(kind: string): readonly string[] {
     case "unanswered":
       return ["continue"]
     case "pull-request":
+    case "pull-comments":
+    case "pull-changes":
+    case "pull-conflict":
       return ["continue", "open-pull"]
     case "merged-worktree":
       return ["remove-worktree", "archive"]

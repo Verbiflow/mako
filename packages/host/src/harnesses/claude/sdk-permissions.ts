@@ -12,6 +12,9 @@ import type { LivePermissionRequest, LivePermissionResponse } from "../../contra
 import { heavy } from "../../base/heavy-packages.js"
 import { hostLog } from "../../base/host-log.js"
 import { adapters } from "../heavy.js"
+import { AskedCallSchema, asksNobody } from "../../contracts/apexes.js"
+import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
+import { mcpToolName } from "../../contracts/native-calls.js"
 
 const QuestionsSchema = z.lazy(() => z.object({
   questions: z
@@ -156,6 +159,12 @@ export class ClaudePermissions {
       if (updates.length)
         this.emit({ type: "live-updates", id: this.id, updates })
     }
+    // Mako's own calls that ask nobody under any access (`asksNobody`, PreToolUse's allow) aren't asked here either:
+    // plan mode asks for every tool that isn't read-only past that allow, and an automation's run at chat access, which
+    // nobody watches, waited on its memory_save until its timeout.
+    const mako = mcpToolName(name)
+    if (mako?.server === MAKO_THREAD_SERVER && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(input)))
+      return { behavior: "allow", updatedInput: input }
     if (name === "AskUserQuestion") {
       const parsed = QuestionsSchema.parse(input)
       const response = await this.ask(

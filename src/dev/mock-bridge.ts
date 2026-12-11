@@ -2480,6 +2480,7 @@ export function installMockBridge() {
     ...mockCloudMachine(emit),
     accountCooldowns: async (harness: string, name: string) => mockCooldowns.get(`${harness}:${name}`) ?? [],
     usageShown: async () => undefined,
+    threadWatched: async () => undefined,
     accountUsage: async (harness: string, name: string): Promise<AccountUsage> => {
       // Each provider answers at its own pace; Grok starts a process to ask.
       await new Promise((resolve) => setTimeout(resolve, harness === "grok" ? 1_400 : 350))
