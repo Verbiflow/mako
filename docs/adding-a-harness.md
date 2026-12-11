@@ -56,7 +56,7 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 - Cursor, versions: tested 1.5.7, no oldest proven, bundled @cursor/sdk
 - OpenCode, versions: tested 2.5.1, oldest 2.0.0
 - Grok, versions: tested 1.0.106, oldest 0.2.97
-- Devin, versions: tested 3000.16.16, no oldest proven
+- Devin, versions: tested 3000.17.16, no oldest proven
 - Antigravity, versions: tested 1.5.28, oldest 1.5.15
 - Cursor, pinned build: none: it runs on the bundled @cursor/sdk
 - Cursor, runs in the cloud: gap to close: Mako hasn't proven it on a cloud machine: its model runs on Cursor's own service, so no test can stand in for it, and a machine would need a Cursor sign-in.
