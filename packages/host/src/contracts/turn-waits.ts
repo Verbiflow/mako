@@ -113,15 +113,6 @@ export const TurnWaitSchema = z.lazy(() => z.object({
   /** Mako's own Shiver check-in (`SHIVER_WAIT`), not the agent's `wait`: absent for the agent's. Its note is written as it's due. */
   armedBy: z.literal("mako").optional(),
   /**
-   * The head a pull request's check failed on while others still ran, which the agent has heard: on that head its
-   * checks are met only once every check has finished, never by a failure again. A push starts over, a failure on the
-   * new head waking at once. Mako arms a wait so after a wait on checks fires on a failure mid-run, and a wait the
-   * agent arms on the same checks keeps it (`Agents.armSettles`): GitHub reruns a failed job only once its whole run
-   * has finished, and agents re-armed the same wait and were woken at once by the same failure. A build that doesn't
-   * know it reads a plain wait on checks.
-   */
-  failedOn: z.string().max(100).optional(),
-  /**
    * The Shiver check-in's step of its backoff (`shiverWaitSeconds`): 0 is an hour. Stored in `turn_waits.record` under
    * its name from before the Shiver, kept so stored waits and older builds read the same.
    */

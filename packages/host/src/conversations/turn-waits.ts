@@ -58,8 +58,6 @@ export interface ArmTurnWait {
   met?: Readonly<Record<string, { at: number; words: string }>>
   /** Mako's own Shiver check-in (`SHIVER_WAIT`), not the agent's. */
   armedBy?: "mako"
-  /** The head whose failure mid-run the agent heard: on it, its checks are met once all finished (`TurnWait.failedOn`). */
-  failedOn?: string
   /** The Shiver check-in's step of its backoff. */
   // Its stored key from before the Shiver (`TurnWaitSchema.crewStep`).
   crewStep?: number
@@ -129,7 +127,6 @@ export class TurnWaits {
       met,
       state: "armed",
       ...(input.armedBy && { armedBy: input.armedBy }),
-      ...(input.failedOn !== undefined && { failedOn: input.failedOn }),
       ...(input.crewStep !== undefined && { crewStep: input.crewStep }),
     })
     if (!armed.existed) hostLog("waits", "armed", { wait: armed.wait.id, conversation: input.conversation, items: items.length, returnWhen, ...(endsBy !== undefined && { endsInMs: endsBy - now }), ...(armed.replaced.length && { replaced: armed.replaced.map((wait) => wait.id).join(" ") }) })

@@ -60,8 +60,7 @@ export type PullOutcome =
   | { kind: "incomplete"; minutes: number; running: string[] }
   | { kind: "unreadable"; minutes: number }
   | { kind: "settled"; passed: number; failed: string[]; cancelled?: string[]; skipped?: number }
-  /** `still` names the checks still running (a note names the first `NAMED_CHECKS`); `running` counts them. */
-  | { kind: "failed"; check: string; running: number; still?: string[] }
+  | { kind: "failed"; check: string; running: number }
   | { kind: "review"; by: string; state: "approved" | "changes" | "commented" }
   | { kind: "merged" }
   | { kind: "closed" }
@@ -118,8 +117,7 @@ export function pullOutcome(reading: PullReading, until: PullWaitUntil | undefin
   if (now !== undefined && now - headAt >= CI_INCOMPLETE_MS)
     return { kind: "incomplete", minutes: CI_INCOMPLETE_MS / 60_000, running: checks.filter(check => check.state === "running" || check.state === "unknown").map(check => check.name) }
   const first = failed[0]
-  const still = checks.filter((check) => check.state === "running" || check.state === "unknown").map((check) => check.name)
-  return first ? { kind: "failed", check: first.name, running, ...(still.length && { still }) } : undefined
+  return first ? { kind: "failed", check: first.name, running } : undefined
 }
 
 const NAMED_CHECKS = 4
@@ -147,8 +145,7 @@ function outcomeWords(outcome: PullOutcome): string {
     case "unreadable":
       return `GitHub reads failed for ${outcome.minutes}m; the PR's checks and state are unknown`
     case "failed":
-      // Which are still running: GitHub reruns a failed job only once its whole run has finished.
-      return `check failed: ${outcome.check}${outcome.running ? `, ${outcome.running} still running${outcome.still?.length ? ` (${listed(outcome.still)})` : ""}` : ""}`
+      return `check failed: ${outcome.check}${outcome.running ? `, ${outcome.running} still running` : ""}`
     case "review":
       return `review: ${outcome.by} ${outcome.state === "approved" ? "approved" : outcome.state === "changes" ? "requested changes" : "commented"}`
     case "merged":
