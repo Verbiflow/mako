@@ -120,7 +120,8 @@ try {
   await session.close()
 }
 
-// The SDK: window.screenshot()'s view carries the same check for {x,y,view}.
+// The SDK: window.screenshot()'s view carries the same check for {x,y,view}. Background pointer input into a window is
+// a Mac route; elsewhere the SDK refuses it as unsupported before the place matters, and nothing is sent either way.
 const sdk = controlSessionProbe({ command: process.execPath, args: ["--input-type=module", "--eval", driverSource] }, "place-sdk-task")
 const exec = async (source: string) => {
   const answer = await sdk.request({ method: "exec", arguments: { source } })
@@ -133,14 +134,21 @@ try {
   await exec("state.w = control.window({pid: 42, window_id: 7}); state.shot = await state.w.screenshot(); return 1")
   await world([{ ...home, bounds: { ...home.bounds, y: 200 } }])
   const moved = await exec("return await state.w.click({x: 20, y: 30, view: state.shot.view})")
-  assert.equal(moved.fault?.code, "window-changed", moved.text)
-  assert.equal(moved.fault?.outcome, "not-dispatched")
-  assert.match(moved.fault?.message ?? "", /moved from 100,80 to 100,200/)
-  assert.equal(await sdkClicks(), before, "the driver never heard it")
-  await world([home])
-  const still = await exec(`const w = control.window({pid: 42, window_id: 7}); const s = await w.screenshot(); return await w.click({x: 20, y: 30, view: s.view})`)
-  assert.equal(still.fault, undefined, still.text)
-  assert.notEqual(await sdkClicks(), before, "a window where its screenshot saw it takes the click")
+  if (process.platform !== "darwin") {
+    assert.equal(moved.fault?.code, "unsupported", moved.text)
+    assert.equal(moved.fault?.outcome, "not-dispatched")
+    assert.equal(await sdkClicks(), before, "the driver never heard it")
+    console.log(`window place: the SDK's background pointer route is a Mac route; on ${process.platform} it refuses before the place matters`)
+  } else {
+    assert.equal(moved.fault?.code, "window-changed", moved.text)
+    assert.equal(moved.fault?.outcome, "not-dispatched")
+    assert.match(moved.fault?.message ?? "", /moved from 100,80 to 100,200/)
+    assert.equal(await sdkClicks(), before, "the driver never heard it")
+    await world([home])
+    const still = await exec(`const w = control.window({pid: 42, window_id: 7}); const s = await w.screenshot(); return await w.click({x: 20, y: 30, view: s.view})`)
+    assert.equal(still.fault, undefined, still.text)
+    assert.notEqual(await sdkClicks(), before, "a window where its screenshot saw it takes the click")
+  }
 } finally {
   await sdk.close()
   await rm(artifacts, { recursive: true, force: true })
