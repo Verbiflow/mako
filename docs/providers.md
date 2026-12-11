@@ -2795,7 +2795,8 @@ A preload records it (`scripts/lib/host-start-recorder.mjs`), so the host runs
 as built. `check:host-headless`, in the PR gate, holds that start to its
 budgets: the JavaScript read once it settles, its start, its idle timers,
 which come only from `HostJobs` and the loop's watch while a job runs (a timer
-of its own that fires again and again is a poll outside them), the file
+of its own that fires again and again is a poll outside them), how long its
+named work stays open while idle (`WORKING_S`), the file
 events its threads hear while idle (`--fs-sites` also names where each file
 system request was asked), its open descriptors and its own memory once idle
 (`OPEN_FILES`, `FOOTPRINT_MB`: a Mac's physical footprint, Linux's PSS), and
@@ -2809,6 +2810,21 @@ waited for (`makeOwnRoot`); one in a harness's folder is waited for there, and
 a write that isn't the root rests that watch 5 s (`AWAIT_REST_MS`), so a
 harness's logs beside a sessions folder it hasn't made yet wake the catalog
 once every few seconds, not once a write.
+
+The idle window starts `--settle` seconds after the domains a start loads have
+loaded, not after `/health`: on a slow runner the core once took 10 s to load,
+its Thread store 9 s of it, and the jobs it schedules as it loads ran inside
+the window. Idle timers are counted by source (`scripts/lib/idle-timers.mjs`).
+The loop's watch is the exception: while named work is open it checks the loop
+every 20 ms, so its re-arms (`EventLoopWatch.check`) measure how long a job
+ran, not something polling. Counted as timers, one job's half second on a slow
+runner read as 26 and failed the gate on pull requests that didn't touch the
+host. They count as time worked instead, from the host's own count of the
+watch's checks (`/health`'s `eventLoop`), and a job that never settles still
+fails, as 30 s of a 30 s window. The bench prints which jobs ran in the window,
+from `/health`'s `jobs` either side of it. A job whose work is done ends
+itself rather than wake the host every minute to find nothing to do (naming
+Threads that read like the one they came from runs once a start).
 `bench:host-wake` times what a woken cloud machine's first message waits
 for: the same host, spawned, sent a Claude Code message the moment `/health`
 answers, to the call accepted and to the scripted model hearing it.
