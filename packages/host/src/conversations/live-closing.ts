@@ -3,6 +3,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { edgeStopped } from "../contracts/agents.js"
 import { disconnectNativeAgents } from "../contracts/native-agents.js"
 import { autoContinueCandidate } from "../contracts/turn-continuation.js"
+import type { LiveRequest } from "../contracts/live-conversations.js"
 import { stoppedWork } from "./interrupted-turn.js"
 import { answersAnotherThread } from "./thread-replies.js"
 import type { LiveActions } from "./live-actions.js"
@@ -121,6 +122,22 @@ export class LiveClosing {
     // Publish intent before the healed journal or a slow provider close can outlive this host.
     const always = this.inTree(resident) || answersAnotherThread(this.access.dependencies.threads, resident.snapshot.session.id, resident.snapshot.requests, running.id)
     this.parts.restarts.leave([{ conversationId: resident.snapshot.session.id, requestId: running.id, waiting, ...(always && { always: true as const }) }])
+  }
+
+  /**
+   * Whether Mako's exit now would cut this conversation's running turn and the next start continue it by itself, as
+   * `cutForNextHost` decides it: a Fin's or an Apex's always, a Thread answering another's always, any other Thread's
+   * while the person keeps continuing on, and never past three continuations in a row. A safe-point install hands off
+   * only such turns (`AutoUpdateLifecycle.handsOff`).
+   */
+  continuesAfterExit(resident: Resident): boolean {
+    const running = resident.snapshot.requests.find((request) => request.status === "dispatching")
+    if (!running) return false
+    // Judged as the exit would leave it: cut short by Mako's exit, then the next start's own rule.
+    const cut = resident.snapshot.requests.map((request): LiveRequest => request.id === running.id ? { ...request, status: "interrupted", interruption: { reason: "host-quit", at: Date.now() } } : request)
+    if (autoContinueCandidate(cut.filter((request) => request.status !== "queued"), true)?.id !== running.id) return false
+    return this.parts.restarts.settings().continueAfterRestart || this.inTree(resident) ||
+      answersAnotherThread(this.access.dependencies.threads, resident.snapshot.session.id, resident.snapshot.requests, running.id)
   }
 
   /** Whether a conversation's Thread is a Fin, or an Apex with Fins still open (`ThreadStore.edges`). */

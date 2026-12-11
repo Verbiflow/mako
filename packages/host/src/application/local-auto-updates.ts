@@ -21,6 +21,13 @@ import { errorMessage } from "../base/error-message.js"
  *     `quietMs`, nobody at the Mac for `awaySeconds`, the next release's harness builds in place, nothing the person
  *     asked the lifecycle for. Then it asks the lifecycle to install once work ends (`wait`, `install`), which never
  *     stops a turn, and the app reopens as after Install once agents finish.
+ *   * **Or at a safe point.** An Apex with Fins at work is never quiet for ten minutes, and a build that waited for that
+ *     waited for good (2026-12-10). After `safePointMs`, with nobody at the Mac and every other wait cleared, agents
+ *     still working don't hold it when every piece of work is a turn the next start goes on with
+ *     (`AutoUpdateLifecycle.handsOff`): the lifecycle stops them as Stop agents and install does, each turn cut as
+ *     Mako's own exit cuts it (`host-quit`), installs, and the new host continues them. The window says so once
+ *     (`AutoUpdateState.installed`). Work that wouldn't go on by itself (a headless run, a workspace operation, a Thread
+ *     whose person turned continuing off) keeps it waiting; the title bar's Restart to update stays meanwhile.
  *   * **Fail.** A failed build or install is logged and tried again later, an hour after the first failure and
  *     doubling to a day; Settings › Maintenance shows when.
  *
@@ -45,6 +52,14 @@ export interface AutoUpdateLifecycle {
   pending(): boolean
   /** Install once no work runs (`wait`, `install`); answers whether it failed, and why. */
   install(): Promise<{ failed?: string }>
+  /**
+   * How many turns an install now would pause and hand to the next start, when every piece of work is one the next
+   * start goes on with by itself; null when any isn't (a headless run, a workspace operation, a permission waiting, a
+   * Thread whose person turned continuing off).
+   */
+  handsOff(): number | null
+  /** Install now, pausing running turns for the next start to continue (`stop`, `install`); answers whether it failed. */
+  installHandingOff(): Promise<{ failed?: string }>
 }
 
 export interface AutoUpdateTiming {
@@ -57,6 +72,8 @@ export interface AutoUpdateTiming {
   quietMs: number
   /** How long nobody may have touched the Mac before an install. */
   awaySeconds: number
+  /** How long a ready build waits for quiet before it installs at a safe point, handing running turns to the next start. */
+  safePointMs: number
   /** How often a ready build reads whether it's quiet. */
   tickMs: number
   /** After a failure, the wait before the next try, doubling with each failure in a row up to `retryMaxMs`. */
@@ -72,6 +89,7 @@ export const AUTO_UPDATE_TIMING: AutoUpdateTiming = {
   spreadMs: 10 * 60_000,
   quietMs: 10 * 60_000,
   awaySeconds: 120,
+  safePointMs: 60 * 60_000,
   tickMs: 30_000,
   retryMs: 60 * 60_000,
   retryMaxMs: 24 * 60 * 60_000,
@@ -100,6 +118,7 @@ const TimingSchema = z.lazy(() => z.object({
   spreadMs: z.number().nonnegative(),
   quietMs: z.number().nonnegative(),
   awaySeconds: z.number().nonnegative(),
+  safePointMs: z.number().nonnegative(),
   tickMs: z.number().positive(),
   retryMs: z.number().positive(),
   retryMaxMs: z.number().positive(),
@@ -107,8 +126,17 @@ const TimingSchema = z.lazy(() => z.object({
 }).partial().strict())
 
 const FailedSchema = z.lazy(() => z.object({ revision: z.string(), at: z.string(), count: z.number().int().positive(), message: z.string(), retryAt: z.number() }))
-const SavedSchema = z.lazy(() => z.object({ on: z.boolean(), failed: FailedSchema.nullable().optional() }))
+/** An install of its own, written as it asks for it: the next host, running that revision, says so once. */
+const InstallSchema = z.lazy(() => z.object({ revision: z.string(), at: z.string(), handedOff: z.number().int().nonnegative() }))
+const SavedSchema = z.lazy(() => z.object({ on: z.boolean(), failed: FailedSchema.nullable().optional(), install: InstallSchema.nullable().optional() }))
 type Failed = z.infer<typeof FailedSchema>
+type Install = z.infer<typeof InstallSchema>
+
+/** How long after its own install a new build still says so. */
+const INSTALLED_SAID_MS = 24 * 60 * 60_000
+
+/** What a ready build of its own still waits on, or how it installs now. */
+type Verdict = { wait: AutoUpdateWait } | { install: "quiet" } | { install: "hand-off"; turns: number }
 
 export interface LocalAutoUpdatesOptions {
   builder: AutoUpdateBuilder
@@ -145,6 +173,10 @@ export class LocalAutoUpdates {
   #on = true
   #step: Step = { kind: "watching" }
   #failed: Failed | null = null
+  /** Its last install, as asked: kept until a host running that revision has read it. */
+  #install: Install | null = null
+  /** The install the running build came from, for the window to say once. */
+  #installed: Install | null = null
   #lookedAt: number | null = null
   #nextAt: number | null = null
   #lookTimer: NodeJS.Timeout | null = null
@@ -180,15 +212,33 @@ export class LocalAutoUpdates {
     }).catch(() => null)
     this.#on = saved?.on ?? true
     this.#failed = saved?.failed ?? null
+    await this.#readInstall(saved?.install ?? null)
     if (this.#options.unavailable) this.#step = { kind: "unavailable", why: this.#options.unavailable }
     else if (!this.#on) this.#step = { kind: "off" }
-    else this.#schedule(this.#failed ? Math.max(this.#failed.retryAt - this.#now(), this.#timing.firstAfterMs) : this.#timing.firstAfterMs + this.#random() * this.#timing.spreadMs / 4)
+    else {
+      // A build of its own an earlier host made and kept (`LocalUpdates` keeps a ready build across a restart) waits again.
+      this.#builderChanged()
+      if (this.#step.kind === "watching") this.#schedule(this.#failed ? Math.max(this.#failed.retryAt - this.#now(), this.#timing.firstAfterMs) : this.#timing.firstAfterMs + this.#random() * this.#timing.spreadMs / 4)
+    }
     this.#options.changed()
   }
 
   stop(): void {
     this.#stopped = true
     this.#clear()
+  }
+
+  /**
+   * Its last install, read at start: the running build has its revision, so it went in, and the window says so once,
+   * within a day of it. Either way it's settled: an install that didn't go in is retried as any build is.
+   */
+  async #readInstall(install: Install | null): Promise<void> {
+    if (!install) return
+    const went = await this.#options.builder.runningHas(install.revision).catch(() => false)
+    if (went && this.#now() - Date.parse(install.at) < INSTALLED_SAID_MS) this.#installed = install
+    if (went) hostLog("updates", "running the automatic update", { revision: install.revision.slice(0, 12), handedOff: install.handedOff })
+    this.#install = null
+    await this.#save()
   }
 
   state(): AutoUpdateState {
@@ -199,6 +249,7 @@ export class LocalAutoUpdates {
       lookedAt: iso(this.#lookedAt),
       nextAt: this.#step.kind === "watching" ? iso(this.#nextAt) : null,
       failed: this.#failed && { revision: this.#failed.revision, at: this.#failed.at, count: this.#failed.count, message: this.#failed.message },
+      ...this.#installed && { installed: { ...this.#installed } },
     }
   }
 
@@ -234,8 +285,9 @@ export class LocalAutoUpdates {
     if (local.kind === "ready" && local.automatic) {
       const revision = local.build.revision ?? (step.kind === "building" ? step.revision : "")
       if (step.kind === "waiting" || step.kind === "installing") return
-      hostLog("updates", "the automatic update is built; it installs once agents are quiet", { revision: revision.slice(0, 12) })
-      this.#step = { kind: "waiting", revision, for: "turns", since: new Date(this.#now()).toISOString() }
+      hostLog("updates", "the automatic update is built; it installs once agents are quiet, or at a safe point", { revision: revision.slice(0, 12) })
+      const since = this.#now()
+      this.#step = { kind: "waiting", revision, for: "turns", since: new Date(since).toISOString(), safeAt: new Date(since + this.#timing.safePointMs).toISOString() }
       this.#tickSoon()
       return
     }
@@ -353,15 +405,20 @@ export class LocalAutoUpdates {
       const step = this.#step
       if (step.kind === "building") this.#working()
       if (!this.#on || step.kind !== "waiting") return
-      const waiting = await this.#waitingFor()
-      if (waiting) {
-        if (waiting !== step.for) this.#step = { ...step, for: waiting }
+      const verdict = await this.#waitingFor(step)
+      if ("wait" in verdict) {
+        if (verdict.wait !== step.for) this.#step = { ...step, for: verdict.wait }
         return
       }
-      this.#step = { kind: "installing", revision: step.revision }
+      const handedOff = verdict.install === "hand-off" ? verdict.turns : 0
+      this.#step = { kind: "installing", revision: step.revision, ...handedOff && { handingOff: handedOff } }
       this.#options.changed()
-      hostLog("updates", "agents are quiet and nobody is at the Mac; installing the automatic update", { revision: step.revision.slice(0, 12) })
-      const outcome = await this.#options.lifecycle.install().catch((error: Error) => ({ failed: errorMessage({ error }) }))
+      this.#install = { revision: step.revision, at: new Date(this.#now()).toISOString(), handedOff }
+      await this.#save()
+      if (handedOff) hostLog("updates", "agents kept working past the safe point and nobody is at the Mac; installing the automatic update, their turns going on after it", { revision: step.revision.slice(0, 12), turns: handedOff })
+      else hostLog("updates", "agents are quiet and nobody is at the Mac; installing the automatic update", { revision: step.revision.slice(0, 12) })
+      const { lifecycle } = this.#options
+      const outcome = await (handedOff ? lifecycle.installHandingOff() : lifecycle.install()).catch((error: Error) => ({ failed: errorMessage({ error }) }))
       // Installed, the host has left by now. Still here, the install was refused or failed: it waits, and tries later.
       if (outcome.failed) {
         await this.#fail(step.revision, outcome.failed)
@@ -375,20 +432,29 @@ export class LocalAutoUpdates {
     }
   }
 
-  /** What a ready build of its own still waits on, or null when nothing does. */
-  async #waitingFor(): Promise<AutoUpdateWait | null> {
+  /**
+   * What a ready build of its own still waits on, or how it installs now: once quiet, or, past its safe point with
+   * agents still at work, handing their turns to the next start when every one goes on by itself.
+   */
+  async #waitingFor(step: Extract<Step, { kind: "waiting" }>): Promise<Verdict> {
     const { lifecycle, builder } = this.#options
     const now = this.#now()
     this.#working()
-    if (lifecycle.pending()) return "pending"
-    if (now - this.#workAt < this.#timing.quietMs || now < this.#installAfter) return "turns"
+    if (lifecycle.pending()) return { wait: "pending" }
+    if (now < this.#installAfter) return { wait: "turns" }
+    const quiet = now - this.#workAt >= this.#timing.quietMs
+    if (!quiet && now < Date.parse(step.safeAt)) return { wait: "turns" }
     const local = builder.snapshot().local
-    if (local.kind === "ready" && local.performance) return "performance"
-    if (!this.#options.harnessBuildsReady()) return "harness-builds"
+    if (local.kind === "ready" && local.performance) return { wait: "performance" }
+    if (!this.#options.harnessBuildsReady()) return { wait: "harness-builds" }
     const idle = await this.#options.idleSeconds().catch(() => undefined)
-    if (idle !== undefined && idle < this.#timing.awaySeconds) return "person"
+    if (idle !== undefined && idle < this.#timing.awaySeconds) return { wait: "person" }
     // Read last: the person may have started a turn while the Mac was read.
-    return this.#working() ? "turns" : null
+    if (quiet && !this.#working()) return { install: "quiet" }
+    const turns = lifecycle.handsOff()
+    // Nothing to hand off: the turns ended between the readings, and the quiet period after them runs.
+    if (turns === 0) return { wait: "turns" }
+    return turns === null ? { wait: "held" } : { install: "hand-off", turns }
   }
 
   /** Reads whether work runs, moving `#workAt` while it does and once more on the first reading that finds it gone. */
@@ -446,7 +512,7 @@ export class LocalAutoUpdates {
     const part = `${file}.${process.pid}.part`
     try {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      await writeFile(part, JSON.stringify({ on: this.#on, failed: this.#failed } satisfies z.infer<typeof SavedSchema>), { mode: 0o600 })
+      await writeFile(part, JSON.stringify({ on: this.#on, failed: this.#failed, install: this.#install } satisfies z.infer<typeof SavedSchema>), { mode: 0o600 })
       await rename(part, file)
     } catch (error) {
       hostWarn("updates", "the automatic update's state couldn't be saved", { error: errorMessage({ error }) })
