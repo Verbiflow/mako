@@ -76,39 +76,6 @@ export type ThreadNow =
   | { kind: "working" }
   | { kind: "gone" }
 
-/** What this host knows of a Thread and its conversations, as `threadNow` weighs them. */
-export interface ThreadPlaces {
-  /** Whether this host holds the Thread's record. */
-  known(thread: string): boolean
-  /** The Thread's newest conversation this host holds. */
-  held(thread: string): string | undefined
-  /** Whether the person archived the conversation here. */
-  archivedHere(conversation: string): boolean
-  /** Whether the account lists the cloud Thread as archived. */
-  archivedInCloud(thread: string): boolean
-  /** A conversation another place runs, as the account's list says it; undefined for one that isn't. */
-  elsewhere(conversation: string): "working" | "idle" | undefined
-  /** A conversation this host runs; undefined when it has no live session here. */
-  here(conversation: string): "working" | "idle" | undefined
-}
-
-/**
- * Whether the Thread that opened a pull request can take a message now. `reported`: its newest conversation as its own
- * host reported it, for a Thread this host doesn't hold. An archived cloud Thread is gone: every device still lists
- * its Sessions, at rest, but none takes a message, so its pull request gets a run of its own.
- */
-export function threadNow(thread: string, reported: string | undefined, places: ThreadPlaces): ThreadNow {
-  if (places.archivedInCloud(thread)) return { kind: "gone" }
-  const known = places.known(thread)
-  const listed = !known && reported ? places.elsewhere(reported) : undefined
-  if (listed && reported) return listed === "working" ? { kind: "working" } : { kind: "idle", conversation: reported }
-  const conversation = places.held(thread)
-  if (!known || !conversation || places.archivedHere(conversation)) return { kind: "gone" }
-  const now = places.elsewhere(conversation) ?? places.here(conversation)
-  if (!now) return { kind: "gone" }
-  return now === "working" ? { kind: "working" } : { kind: "idle", conversation }
-}
-
 /** What a claim of a failed head answered: this device's to handle, or another place's (`why` in the ledger's words). */
 export type PullClaimAnswer = { claimed: true } | { held: string }
 
