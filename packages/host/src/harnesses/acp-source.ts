@@ -252,8 +252,6 @@ export interface AcpPromptFailure {
 }
 
 export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<AcpPlanDecoder>, Pick<ProviderLiveDriver, "nativeSource" | "approvalEvidence" | "planning" | "approvalAnswerDigest" | "backgroundStop" | "nativePromptIdentity" | "questions" | "goals" | "review" | "attachments"> {
-  /** What its model saw, where this harness keeps a record of it; without one, ACP's own words (`ACP_MODEL_TRACE`). */
-  modelTrace?: ProviderLiveDriver["modelTrace"]
   /** Reads spend on the prompt reply for agents that report it there. */
   promptUsage?(result: PromptResponse | JsonObject): UsageObservation[]
   /**

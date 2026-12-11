@@ -70,15 +70,8 @@ export function callerWords(caller: Caller, channel: string): string {
   }
 }
 
-/**
- * Calls only this computer's own desk may make: what they answer holds a session's context (`contracts/model-trace.ts`),
- * so it never goes to another device, a cloud machine, the account or an agent's shell.
- */
-export const LOCAL_ONLY: ReadonlySet<string> = new Set(["mako:model-trace"])
-
 /** Why `caller` may not make this call, or undefined to let it run. */
 export function callerRefusal(channel: string, caller: Caller, client: string): string | undefined {
-  if (LOCAL_ONLY.has(channel) && caller.kind !== "desk") return "What the model saw stays on the computer that runs the session: open this Thread in Mako there to read it."
   if (caller.kind !== "session" || caller.verified || client.startsWith(GATEWAY_CLIENT) || !LEAD_ONLY.has(channel)) return undefined
   return `This call names Session ${caller.session} (${SESSION_VARIABLE}) without its proof (${SESSION_PROOF_VARIABLE}), so it can't do what only that Session may do. Run it from that Thread's own tools or its shell, which carry both.`
 }

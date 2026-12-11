@@ -427,7 +427,6 @@ export const HOST_CHANNELS = [
   "mako:model-connection-remove",
   "mako:model-connection-test",
   "mako:model-connections",
-  "mako:model-trace",
   "mako:move-answer",
   "mako:move-arrive",
   "mako:move-depart",

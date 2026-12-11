@@ -239,16 +239,6 @@ export type ContextBreakdownCapability =
   | DriverAbsent
 
 /**
- * What the model saw in a turn (`contracts/model-trace.ts`), read from the harness's own record of a session:
- * `recorded` reads the file at a session's path into its turns; `unknowable` says what the record never holds, each
- * a sentence. An absent one says why there's nothing to read. `harnesses/model-trace.ts` picks the turn and hides,
- * scrubs and cuts what it found.
- */
-export type ModelTraceCapability =
-  | { kind: "recorded"; via: string; unknowable: readonly string[]; read(path: string): Promise<import("./model-trace.js").RecordedTurns> }
-  | (DriverAbsent & { unknowable: readonly string[] })
-
-/**
  * A goal command as a driver receives it. `replacing`: an unfinished goal is
  * set already. `from`: the status a resumed goal stands at, with the objective
  * for a harness that has to be told it again.
@@ -590,8 +580,6 @@ export interface ProviderLiveDriver extends ProviderCapability {
    */
   accountContinuation: AccountContinuation
   contextBreakdown: ContextBreakdownCapability
-  /** What the model saw in a turn, read from the session's record, or why it can't be. */
-  modelTrace: ModelTraceCapability
   /** How a prompt's images and files reach the agent. */
   attachments: AttachmentCapability
   compaction: ProviderCompaction
@@ -781,8 +769,6 @@ function declaredTexts(driver: ProviderLiveDriver): [string, string][] {
     ["side questions", text(sideQuestions)], ["prompt suggestions", text(promptSuggestions)], ["review", text(review)], ["mode switching", text(modeSwitching)],
   ]
   if (resume.kind === "native") texts.push(["idle wake", resume.wake])
-  // A trace says what its harness keeps from Mako, readable or not: an empty list would read as "nothing hidden".
-  if (driver.modelTrace) texts.push(["model trace", text(driver.modelTrace)], ["model trace's unknowns", driver.modelTrace.unknowable.join(" ")])
   if (steering.kind === "supported") texts.push(["steering's hearing", steering.hears])
   const continuation = driver.accountContinuation
   texts.push(["account continuation", continuation ? continuation.kind === "resumes" ? continuation.via : continuation.reason : ""])

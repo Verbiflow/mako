@@ -179,8 +179,6 @@ export const STEPS = [
   [8, "npx tsx scripts/test-lead-fleet-orchestration.ts"],
   // Every harness's definitions, decoders, recorded pairs and spend readers, and the native-store layer's own suite.
   [2, "npx tsx --tsconfig tsconfig.app.json scripts/test-harness-definitions.ts"],
-  // What the model saw in a turn: Claude's and Codex's readers, held values hidden, the size cap and the desk-only door.
-  [2, "npm run test:model-trace"],
   [4, "npx tsx scripts/test-harness-concepts.ts"],
   [17, "npm run test:provider-startup"],
   [4, "npx tsx scripts/test-opencode-resume.ts"],

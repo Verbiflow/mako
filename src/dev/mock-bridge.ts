@@ -1,5 +1,4 @@
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
-import { mockModelTrace } from "./mock-model-trace"
 import type { ProposalKind } from "@mako/host/contracts/config-proposals"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
@@ -3169,7 +3168,6 @@ export function installMockBridge() {
         ? mockClaudeBreakdown(session.usage.used, session.usage.size)
         : null
     },
-    modelTrace: async (target, turn) => mockModelTrace("live" in target ? liveSnapshots.get(target.live)?.session.harness : undefined, turn.words ?? ""),
     liveRead: async (id: string, input: LiveHistoryRead) => {
       const snapshot = await window.mako!.liveSnapshot(id)
       const value = snapshot && streamsScene ? presentedRead(snapshot, input) : snapshot

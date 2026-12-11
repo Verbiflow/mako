@@ -78,16 +78,6 @@ export function cursorLiveDeclared(dependencies: Pick<CursorSdkDriverDependencie
     nativeRouting: { kind: "at-launch", via: "`disallowedTools: [\"task\"]` on the SDK's `Agent.create` and every `Agent.resume`, which removes the task tool. Cursor's SDK answers no call before it runs but the shell's, so a refusal can't name `agents_start`; the instructions do.", verified: { version: "1.2.0", how: "test:native-routing-cursor (2026-11-01), real turns asking for a subagent: a Thread switched off called no task tool and said it had none, as did that Thread resumed; one left on ran its task and its subagent was observed" } },
     layer: cursorLayer.capabilities,
     modelRoutes: { kind: "absent", reason: "Cursor's SDK runs its models through Cursor's own service and takes no endpoint of the person's." },
-    modelTrace: {
-      kind: "unavailable",
-      reason: "Cursor's service builds each request from what the SDK sends it; the SDK's store keeps the conversation's turns as content-addressed blobs, never the request.",
-      unknowable: [
-        "The system prompt, the rules Cursor applied and where Mako's note sits among them.",
-        "The tools and parameters of each request.",
-        "A compaction's summary and how much it kept word for word.",
-        "Each response's model id and stop reason.",
-      ],
-    },
     accountContinuation: { kind: "resumes", via: "Every account is a key over the one SDK store (`~/.mako/cursor-sdk`), so `Agent.resume` under another account's key opens the same agent: the SDK keeps no account on it, and each run sends the conversation from the client (`conversation_state` blob ids, each blob read from the local store over the run's stream, sealed with the agent's own key).", verified: "Read from @cursor/sdk 1.4.1's code, 2026-12-03 (`scripts/prove-cursor-account-switch.ts`), since Cursor's model runs only on its service: no account in the agent store, the key and team passed per call, and the service reading each blob from the client. Not run against the service with two accounts; a refusal hands off with history." },
     questions: { kind: "unavailable", reason: "Cursor doesn't offer its model `askQuestion` in a local SDK run, in agent or Plan mode, even when the run asks for the tool by name. A question that did come would be declined by the SDK itself." },
     attachments: {

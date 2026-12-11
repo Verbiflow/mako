@@ -65,7 +65,7 @@ import { bareCommand } from "@mako/sessions/tool-identity"
 import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
 import { askedWaiting } from "../contracts/agent-asks.js"
 import type { SessionSettings } from "@mako/sessions/settings"
-import { steerHeard, sameNativeSource, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
+import { steerHeard, sameNativeSource, type VerifiedSignIn } from "../harnesses/index.js"
 import { LiveAccounts } from "./live-accounts.js"
 import { LiveCompactions } from "./live-compactions.js"
 import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.js"
@@ -584,11 +584,6 @@ export class LiveConversations {
       }
     }
     return null
-  }
-
-  /** What a harness lets Mako read of what its model saw (`ModelTraceCapability`); undefined for one not installed here. */
-  modelTrace(harness: string): ModelTraceCapability | undefined {
-    return this.dependencies.driver(harness)?.modelTrace
   }
 
   /** The connected session's context by category; `null` when its harness does not itemize it or nothing is connected. */
