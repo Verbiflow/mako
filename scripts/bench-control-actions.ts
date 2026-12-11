@@ -36,6 +36,7 @@ import { createControlRuntime } from "@mako/control-runtime"
 import { createControlMcpServer } from "@mako/control-runtime/mcp"
 import { invokeControlSession, readControlSession, serveControlSession } from "@mako/control-runtime/session"
 // The same module instance the runtime loads, so the patch below sees every call it makes.
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 import { BrowserConnection } from "../packages/control-runtime/dist/browser-connection.js"
 
 const { values: flags } = parseArgs({
@@ -206,6 +207,7 @@ const chromium = spawn(
     "--headless=new",
     "--remote-debugging-port=0",
     `--user-data-dir=${join(root, "profile")}`,
+    ...ownProfileChromiumFlags(),
     "--no-first-run",
     "--no-default-browser-check",
     "--window-size=1280,800",

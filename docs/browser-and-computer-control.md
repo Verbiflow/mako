@@ -401,6 +401,16 @@ An unchanged semantic observation refreshes its refs to the newest backend
 node ids. If the exact target disappears after an action dispatch, the outcome
 is `target-closed`/`unknown`; no other tab is selected and nothing is retried.
 
+A Chromium that Mako starts on a profile of its own never reaches the operating
+system's keychain. This covers the machine's browser, a cloud worker's, the
+artifact poster's, and every test and benchmark browser.
+`ownProfileChromiumFlags` (`@mako/control-runtime/chromium-flags`) gives it
+`--use-mock-keychain` on macOS and `--password-store=basic` on Linux. Without
+those flags, Chromium asks the login keychain for its "Chromium Safe Storage"
+key and the person sees a dialog for it. Its navigations can also stall until
+someone answers. A person's own browser on their own profile never gets these
+flags, because its cookies are encrypted with their real key.
+
 External browsers are capability-discovered Chromium profiles, not a product
 allowlist: `browser-extension-setup.ts` recognizes bounded user-data roots from
 their standard `Local State` browser/profile records, so branded forks use the

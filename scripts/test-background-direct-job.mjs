@@ -3,6 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdtemp, readFile, mkdir, writeFile } from "node:fs/promises"
 import { once } from "node:events"
 import { createHash, generateKeyPairSync } from "node:crypto"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 const executable = process.env.MAKO_TEST_BROWSER_EXECUTABLE
 assert.ok(
@@ -49,6 +50,7 @@ const browser = spawn(
   executable,
   [
     `--user-data-dir=${root}`,
+    ...ownProfileChromiumFlags(),
     ...extensionArgs,
     "--headless=new",
     "--remote-debugging-port=0",

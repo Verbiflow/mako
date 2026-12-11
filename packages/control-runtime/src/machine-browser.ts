@@ -7,6 +7,7 @@ import { join, win32 } from "node:path"
 import { Readable, Writable } from "node:stream"
 import { z } from "zod"
 import type { LocalBrowser } from "./browser-discovery.js"
+import { ownProfileChromiumFlags } from "./chromium-flags.js"
 import { onLinux, onWindows } from "./platform.js"
 
 export const MACHINE_BROWSER_ID = "chromium:machine"
@@ -131,6 +132,7 @@ export class MachineBrowser {
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-background-networking",
+      ...ownProfileChromiumFlags(),
       ...(onLinux() && sharedMemory() < SHARED_MEMORY_FLOOR ? ["--disable-dev-shm-usage"] : []),
       ...(sandbox ? [] : ["--no-sandbox"]),
       ...(extension && piped ? ["--remote-debugging-pipe", "--enable-unsafe-extension-debugging", `--allowlisted-extension-id=${extension.id}`] : []),

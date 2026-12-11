@@ -21,6 +21,7 @@ import {
   BrowserCommandSchema,
   BrowserTargetSchema,
 } from "../packages/control-runtime/dist/contracts/browser-control.js"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 const executable = process.env.MAKO_TEST_BROWSER_EXECUTABLE
 if (!executable)
@@ -234,6 +235,7 @@ try {
   for (let round = 0; round < 2; round++) {
     const browserArgs = [
       `--user-data-dir=${join(root, "profile")}`,
+      ...ownProfileChromiumFlags(),
       ...(process.argv.includes("--recovery")
         ? ["--remote-debugging-port=0"]
         : []),
