@@ -269,14 +269,6 @@ export const ActionReceiptSchema = z.lazy(() => z.object({
     .object({
       kind: VerificationKindSchema,
       status: z.enum(["confirmed", "changed", "unchanged"]),
-      /**
-       * What ended the watch: `seen` the change or read-back it watched for, `quiet` nothing changed through the
-       * quiet window (a transition slower than that would still be painting; pass `wait` to keep watching), `wait`
-       * the caller's wait ran out.
-       */
-      ended: z.enum(["seen", "quiet", "wait"]).optional(),
-      /** Milliseconds from dispatch to the last read. */
-      ms: z.number().int().nonnegative().optional(),
     })
     .optional(),
   fronted: z

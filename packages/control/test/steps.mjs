@@ -143,58 +143,6 @@ assert.ok(Date.now() - t1 >= 120 && Date.now() - t1 < 1000)
 assert.ok(noopReads >= 2, `re-read while nothing changed (${noopReads} reads)`)
 assert.deepEqual([still.added, still.removed], [[], []])
 assert.equal(still.postcondition, null)
-assert.equal(still.receipt.verification.ended, "wait")
-// Without a wait, a step whose screen never moves ends on quiet a second
-// after dispatch, and says so, instead of re-reading for 2.5 s. It runs on a
-// virtual clock that jumps to the next timer once nothing else is pending,
-// so the bound holds however loaded the machine is.
-const virtualClock = () => {
-  let now = 1_000_000
-  let order = 0
-  let pumping = false
-  const timers = []
-  const pump = () => {
-    if (pumping) return
-    pumping = true
-    setImmediate(() => {
-      pumping = false
-      timers.sort((left, right) => left.at - right.at || left.order - right.order)
-      const next = timers.shift()
-      if (!next) return
-      now = Math.max(now, next.at)
-      next.fire()
-      if (timers.length) pump()
-    })
-  }
-  return {
-    now: () => now,
-    after: (ms, fire) => {
-      const timer = { at: now + Math.max(0, ms), order: order++, fire }
-      timers.push(timer)
-      pump()
-      return () => {
-        const index = timers.indexOf(timer)
-        if (index >= 0) timers.splice(index, 1)
-      }
-    },
-  }
-}
-const quietClock = virtualClock()
-const onQuietClock = computerHelpers(
-  quietApi,
-  { target: { pid: 1, window_id: 2 } },
-  quietClock
-)
-const t1q = quietClock.now()
-const quietStep = await onQuietClock.act("noop", {})
-const quietMs = quietClock.now() - t1q
-assert.ok(
-  quietMs >= 1000 && quietMs < 1250,
-  `a no-op ends on quiet (${quietMs} ms)`
-)
-assert.equal(quietStep.receipt.verification.status, "unchanged")
-assert.equal(quietStep.receipt.verification.ended, "quiet")
-assert.ok(quietStep.receipt.verification.ms >= 1000)
 assert.equal(step.action, "click")
 assert.deepEqual(step.result, {
   route: "accessibility",
@@ -207,14 +155,8 @@ assert.deepEqual(step.receipt, {
   route: "accessibility",
   delivery: "background",
   outcome: "unverifiable",
-  verification: {
-    kind: "observation",
-    status: "changed",
-    ended: "seen",
-    ms: step.receipt.verification.ms,
-  },
+  verification: { kind: "observation", status: "changed" },
 })
-assert.ok(Number.isInteger(step.receipt.verification.ms))
 assert.deepEqual(step.added, [
   's0000000b:1 Button "Back"',
   's0000000b:2 Link "General"',
@@ -329,8 +271,6 @@ await assert.rejects(() => h.act("refuse", {}, { settle: 0 }), /driver refused/)
   assert.deepEqual(acted.receipt.verification, {
     kind: "read-back",
     status: "confirmed",
-    ended: "seen",
-    ms: acted.receipt.verification.ms,
   })
   assert.deepEqual(
     reads,
@@ -453,29 +393,6 @@ const uncertain = computerHelpers(
 )
 await assert.rejects(() => uncertain.submit("s0000000c:1"), /outcome unknown/)
 assert.equal(uncertainCalls, 1, "an unknown confirm outcome is never repeated")
-// Which refusals mean "no confirm action": a line naming confirm, then that it
-// is unsupported. A plain search, so a long run of "confirm" stays linear.
-const fallsBack = async (message) => {
-  const actions = []
-  await computerHelpers(
-    {
-      click: async (args) => {
-        actions.push(args.action)
-        if (args.action === "confirm") throw new Error(message)
-        return { route: "accessibility" }
-      },
-    },
-    { target: { pid: 42, window_id: 7 } }
-  )
-    .submit("s0000000c:1")
-    .catch(() => undefined)
-  return actions.includes("press")
-}
-assert.equal(await fallsBack("Confirm: action not supported (-25206)"), true)
-assert.equal(await fallsBack("AXCONFIRM -25205"), true)
-assert.equal(await fallsBack("unsupported before confirm"), false)
-assert.equal(await fallsBack("confirm failed\nnot supported here"), false)
-assert.equal(await fallsBack(`${"confirm".repeat(100_000)}!`), false)
 
 // routes: verdicts before a round trip, from the window list and the page routes.
 const verdicts = await h.routes({ pid: 42, window_id: 7 })

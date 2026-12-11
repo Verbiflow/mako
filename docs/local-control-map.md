@@ -21,7 +21,6 @@ parity has not been established.
 - **Current media investigation:** [continuous recording, encoder-crash evidence and ordered implementation gates](local-control-media-investigation.md).
 - **Streaming choice and VNC:** [Selkies/pixelflux prototype, Moonlight comparison and compatibility boundary](local-control-streaming.md#september-24-selection-browser-streaming-moonlight-and-vnc).
 - **Using the existing API:** [API reference](local-control-api.md).
-- **How long a native `act` or `fill` watches the window:** [evidence-based settle](local-control-act-settle.md).
 - **Reusable packages:** [Node package ownership and consumer checks](package-boundaries.md); [LC-28](#lc-28--reusable-packages-and-public-entrypoints).
 - **Build, cloud and contributors:** [runtime](local-control-runtime.md),
   [packaging](local-control-packaging.md), [CI](local-control-ci.md).
