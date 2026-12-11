@@ -349,10 +349,13 @@ exec ${quote(helper)} "$@"
     throttling = true
     throttled = (async () => {
       while (throttling) {
-        // Stopped 120 ms of every 125: the video helper encodes a 640×480 picture in a few milliseconds, so less
-        // pressure than this never fills the retained history this checks.
+        // Stopped 120 ms of every 125 on Linux, 240 of 245 on a Mac: the video helper encodes a 640×480 picture in a
+        // few milliseconds, so less pressure than this never fills the retained history this checks. A Mac helper,
+        // which composes from the JPEG and draws on three queues, reached 1.78 s of the 1.9 s lag this needs at 120 of
+        // 125 in 2 runs of 3. On Linux a 245 ms cycle is itself half the freeze limit below: two cycles between
+        // encoded pictures reach it, and either helper, composing or not, then failed one run in three.
         process.kill(encoderPid, "SIGSTOP")
-        await delay(120)
+        await delay(process.platform === "darwin" ? 240 : 120)
         process.kill(encoderPid, "SIGCONT")
         await delay(5)
       }

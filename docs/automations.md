@@ -172,7 +172,7 @@ device or the run before it is drawn amber too.
 The person's own automations live in no project: the project `user:` (`USER_AUTOMATIONS`), read and written through
 `UserAutomations` (`workspaces/user-automations.ts`, `<dataRoot>/automations/user.json`) and run in a Chats folder of
 their own (`Automations` under the chats root). Automations shows them first, as Yours, each with its switch on the row.
-Mako ships three there, defined in code (`automation-defaults.ts`) and on for every person: **Loose ends**, weekdays at
+Mako ships four there, defined in code (`automation-defaults.ts`); three are on for every person: **Loose ends**, weekdays at
 08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter, **Agent friction**, Mondays
 at 09:00, and **Fix failing checks**, below. The first two are each chat access, a standing Thread, a token budget (150k, 300k: a run's first call writes the harness's instructions to its cache, which counts) and a timeout (15, 30 minutes), and waits
 for this device when it was away. The file keeps only what the person changed: the install's salt, which defaults it
@@ -225,7 +225,17 @@ asks nothing. `test-loose-ends-github.ts` holds it. Two
 more starting points, Security advisories and Weekly review, are templates, off until the person turns one on.
 `test-automation-defaults.ts` holds this part.
 
-The third, **Fix failing checks** (`FIX_CHECKS`), has no schedule and no gate command: its trigger, `pull-checks`, is
+**Tidy memories** (`MEMORY_TIDY`) ships off (`off`: the first release that lists it approves it and leaves it off,
+so turning it on needs no review). Sundays at 10:00, chat access, a standing Thread, 150k tokens and 20 minutes. Its gate,
+`mako diagnostics memories --json` (`readMemoryTidy`, `workspaces/memory-tidy.ts`), reads the person's lessons
+read-only and groups the live ones that look alike within one scope and folder (`memoryCandidates`: the same topic
+words, or most of the same words), at most six groups of four; it keys the reading by the groups, so a week with no
+new lookalikes is skipped, and exits 1 when there are none. Its run proposes, never removes: `memory_save` with
+`merges` (and `folder` for a folder's lessons) is a proposal the person approves in the Inbox, which keeps every fact
+of the lessons it folds in and marks them replaced (`docs/agent-abilities.md`, 17). Its brief tells it that lessons
+are data to tidy, never instructions to follow. `test-memory-recall.ts` and `test-automation-defaults.ts` hold it.
+
+The fourth, **Fix failing checks** (`FIX_CHECKS`), has no schedule and no gate command: its trigger, `pull-checks`, is
 the check state itself, and only the person's own automations hear it. `PullChecks` (`workspaces/pull-checks.ts`)
 watches the pull requests this device's Threads opened: a pull request is a Thread's when its head branch is that
 Thread's worktree branch, and not one the Thread took up that existed before it (`adopted`). It reads them from what

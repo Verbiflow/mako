@@ -306,6 +306,19 @@ the process's first low-latency session; the helper now starts that session, and
 until it's ready, as soon as it knows the size. [The streaming notes](local-control-streaming.md#december-10-the-mac-helpers-memory-its-pipeline-and-its-first-frame)
 have the measurements.
 
+A browser recording's pictures are composed by the video helper, not drawn on the host. The host hands the helper the
+screencast JPEG as it came, registers each sprite (the pointer in a pose, a ripple's phase, a key hint) once, and per
+picture sends only the canvas, the window and where each sprite goes: a few dozen bytes. The helper decodes the JPEG
+(VideoToolbox on a Mac, libjpeg-turbo on Linux), scales it with a C port of the libvips resize sharp uses, blends the
+sprites and encodes. The pointer still has one source: the host rasterizes every sprite with the same code and motion
+as before (`recording-render.ts`, `pointer-art.ts`), and the helper never draws, eases or moves anything, so a
+recording looks as it did. A helper that can't compose (Windows, an older build) says so to `mako-video features` and
+gets pictures rendered on the host as before; so does a picture sharp would decode at a fraction of its size, and a
+picture made smaller where the helper doesn't say it reduces exactly (`"reduce"`, x86-64 today). At
+1080p60 the host went from 0.63–0.65 cores to 0.16–0.17 on a Mac.
+[The streaming notes](local-control-streaming.md#december-11-recordings-composed-in-the-video-helper) have the
+measurements and the frame-by-frame comparison with the host's drawing.
+
 While someone watches, an agent's pointer input in an app's window waits for Mako's own pointer to glide there
 (280–650 ms), drawn over the window on the person's screen by a click-through, content-protected overlay from the
 desktop app and over the window's picture in the desk's preview card. The screen shows it only where the person can
@@ -653,6 +666,12 @@ in the transcript's top-right corner (`ControlPreviewOverlay`, the `transcript.o
   card was. Every picture path paints the device pixels it occupies: frames through the painter
   (`control-preview-painter.ts`) and the cloud stream onto canvases sized by `device-pixel-content-box`, desk and
   native captures as video fitted to the same box.
+- **What each picture costs.** A desk page plays as a tab capture in a `<video>`, decoded by the GPU. A tab in a Chrome
+  reached over its debugging port arrives as JPEGs from the frame server's own screencast, which the painter decodes
+  with `ImageDecoder` off the main thread and draws into the canvas. At the card the two cost the same; enlarged, the
+  JPEG path's pictures are some 20 ms older, and that time is spent in Chrome's screencast, not the viewer's decode.
+  While the frame server casts a tab, the host's own screencast of it stays a thumbnail, so Chrome encodes one stream
+  at the viewers' size rather than two. `docs/local-control-streaming.md` (December 11) has the measurements.
 - **Who and how, as small marks.** Top left, the fin every Thread wears (`LiveMark` with its harness's badge): working
   while the Thread's turn runs, still between turns, listed over when the turn failed; a negative dot when the last
   action failed; "Last view" when the picture is the one from before the turn ended. The operation's name is the

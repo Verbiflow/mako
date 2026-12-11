@@ -637,8 +637,8 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_status",
     {
       description:
-        "Call when you're unsure which checkout your edits land in, and before moving, bringing files, updating, merging or removing. Says whether this Session edits in the main checkout, this Thread's worktree, another Thread's (a Fin in its Apex's) or one made outside Mako; the folder, branch and uncommitted files, and in the main checkout whose those changes are: this Thread's, other Threads', the user's, or unknown. In this Thread's worktree: its commits, how far behind its base it is, whether its work landed, and its pull request's checks in a word. Also where a move you asked for stands (afterMove); ignored: true lists the main checkout's ignored paths.",
-      inputSchema: z.object({ ignored: z.boolean().optional() }).strict(),
+        "Call when you're unsure which checkout your edits land in, and before moving, bringing files, updating, merging or removing. Says whether this Session edits in the main checkout, this Thread's worktree, another Thread's (a Fin in its Apex's) or one made outside Mako; the folder, branch and uncommitted files, and in the main checkout whose those changes are: this Thread's, other Threads', the user's, or unknown. In this Thread's worktree: its commits, how far behind its base it is, whether its work landed, and its pull request's checks in a word. Also where a move you asked for stands (afterMove).",
+      inputSchema: z.object({ ignored: z.boolean().optional().describe("true: list the main checkout's ignored paths.") }).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     ({ ignored }) => reply(async () => toolText(await tools.status(conversationId(), { ignored: ignored === true })))
