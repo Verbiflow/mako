@@ -124,10 +124,9 @@ try {
   // files instead, a starved runner (CI's 2-vCPU gate) had already killed them by then and released their claims.
   const drain = runs.stop(1)
   let leftAtTimeout: { releases: number; work: number } | undefined
-  const failedDrain = assert.rejects(drain.catch((error: unknown) => {
-    leftAtTimeout = { releases: releases.length, work: runs.lifecycleWork().length }
-    throw error
-  }), /ownership was retained/)
+  // Registered first, so it runs first when the drain rejects.
+  void drain.catch(() => { leftAtTimeout = { releases: releases.length, work: runs.lifecycleWork().length } })
+  const failedDrain = assert.rejects(drain, /ownership was retained/)
   assert.equal(runs.stop(100), drain, "Concurrent shutdown callers join the exact drain")
   await assert.rejects(runs.resume({ ...refs[0]!, path: join(root, "late") }, "late resume"), /shutting down/)
   await failedDrain
