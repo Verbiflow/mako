@@ -1093,7 +1093,7 @@ autoreleased buffer, and that thread had no autorelease pool to drain. Every byt
 helper exited. Ten seconds of raw 1920×1080 at 60 fps is 600 pictures of 6.2 MB, 3.7 GB, which is what the helper
 held. The input is now read with `read(2)` into one buffer per command, freed once its picture is encoded, inside an
 autorelease pool. Every queue drains its pool after each item, and pictures go into pooled IOSurface pixel buffers
-instead of a new one each. A 60 s 1920×1080 60 fps recording now peaks at 61 MB, and raw 1080p60 input stays at
+instead of a new one each. A 60 s 1920×1080 60 fps recording now peaks at 62 MB, and raw 1080p60 input stays at
 63 MB from its first second to its last.
 
 **Pipeline.** A picture used to be read, drawn and handed to VideoToolbox on the input's thread, so the next one
@@ -1102,10 +1102,15 @@ drawn, or raw RGB rearranged into BGRA by vImage, which gives the same bytes as 
 the cost) and `work` (the encoder, which submits and returns while the media engine encodes). Commands pass through
 the same two queues, so they stay in order behind the pictures before them. At most three pictures are between the
 input and VideoToolbox's output. Past that the input isn't read, and the writer skips its slot as it does with a busy
-Linux helper. A recording's session is no longer held to real time, since a file has no clock to keep up with:
-VideoToolbox then encodes a 1920×1080 frame in 6.3 ms against 11.8 ms, and a 1280×800 one in 3.7 against 7.1, at
-the same quality setting with about 12% more bits. Live video stays real time on the low-latency encoder, where
-turning real time off saved nothing.
+Linux helper.
+
+Sessions stay real time, recordings' too. Without real time the media engine encoded a 1920×1080 recording frame in
+6.3 ms against 11.8, and a 1280×800 one in 3.7 against 7.1, which looked like a free halving. On the desk, under
+load averages of 9 to 33 with its preview and a recording running (`audit-control-preview.mjs --recording`), it
+wasn't. One run's encode p95 reached 46 ms, against at most 27 ms in real time. In three rounds alternating the two
+with main's helper, recordings kept 37–51 encoded frames a second without real time, 46–57 with it, and 46–57 with
+main's helper. With pictures pipelined, the encoder's time per frame isn't what limits a recording: the host's drawing
+and its worker are.
 
 **First frame.** VideoToolbox takes 0.3–1 s to make a process's first low-latency session and about 90 ms for its
 first ordinary hardware session. Every later session, at any size, takes about a millisecond. Live video starts a

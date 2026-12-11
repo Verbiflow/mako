@@ -268,9 +268,9 @@ draws the same pointer with the same motion, and input waits for it to arrive wh
 On a Mac, a recording's frames and a tab's live video are encoded by the video helper (`native/video-macos/main.swift`,
 VideoToolbox on the media engine), which holds no more memory than the few pictures it is working on. Its memory
 used to grow with every byte it was sent, to 2.3–3.6 GB in a 25 s recording, because the thread reading its input had
-no autorelease pool to free what it read; a 60 s 1080p60 recording now peaks at 61 MB. Reading, drawing and encoding
-overlap on three queues, so a picture is taken while the one before it is encoded, and a recording's encoder isn't
-held to real time (a 1080p frame in 6.3 ms, was 12.9). Live video's first frame waited 0.3–1 s for VideoToolbox to make
+no autorelease pool to free what it read; a 60 s 1080p60 recording now peaks at 62 MB. Reading, drawing and encoding
+overlap on three queues, so a picture is taken while the one before it is encoded and the encoder's own time no longer
+holds the next picture back. Live video's first frame waited 0.3–1 s for VideoToolbox to make
 the process's first low-latency session; the helper now starts that session, and an ordinary hardware one that encodes
 until it's ready, as soon as it knows the size. [The streaming notes](local-control-streaming.md#december-10-the-mac-helpers-memory-its-pipeline-and-its-first-frame)
 have the measurements.

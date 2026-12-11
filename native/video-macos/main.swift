@@ -230,20 +230,6 @@ final class Prewarm {
   }
 }
 
-/** Runs its body once, however many paths reach it. */
-final class Once {
-  private let lock = NSLock()
-  private var body: (() -> Void)?
-  init(_ body: @escaping () -> Void) { self.body = body }
-  func fire() {
-    lock.lock()
-    let run = body
-    body = nil
-    lock.unlock()
-    run?()
-  }
-}
-
 /** One H.264 stream, on the work queue: its session is replaced at a new size, each time with a key frame. */
 final class Encoder {
   private var session: VTCompressionSession?
@@ -264,9 +250,11 @@ final class Encoder {
 
   private func configure(_ session: VTCompressionSession, _ width: Int, _ height: Int) {
     let set = { (key: CFString, value: CFTypeRef) in VTSessionSetProperty(session, key: key, value: value) }
-    // Live video is encoded in real time. A recording is a file: not held to real time, the media engine encodes each
-    // frame as fast as it can, 6.3 ms a 1920×1080 frame against 11.8 ms in real time, 3.7 against 7.1 at 1280×800.
-    _ = set(kVTCompressionPropertyKey_RealTime, options.quality > 0 ? kCFBooleanFalse : kCFBooleanTrue)
+    // Real time for a recording too. Without it the media engine encoded a 1920×1080 frame in 6.3 ms rather than 11.8,
+    // but with the desk busy its frames waited behind other work (one desk recording's p95 was 46 ms against at most 27
+    // in real time), and its recordings kept fewer frames. Pictures are pipelined, so the encoder's time isn't the
+    // recording's limit.
+    _ = set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
     _ = set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
     _ = set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
     _ = set(kVTCompressionPropertyKey_ExpectedFrameRate, options.fps as CFNumber)
@@ -368,12 +356,13 @@ final class Encoder {
 
   /**
    * Submits the picture and returns: VideoToolbox encodes it on the media engine while the next is read and drawn,
-   * and its unit is written from its callback. `done` fires once the picture's buffer is VideoToolbox's no longer.
+   * and its unit is written from its callback. VideoToolbox keeps what it needs of the buffer, and holds this call
+   * when it has as many frames as it takes.
    */
-  func encode(_ buffer: CVPixelBuffer, sequence: UInt32, capturedAt: Double, done: Once? = nil) {
+  func encode(_ buffer: CVPixelBuffer, sequence: UInt32, capturedAt: Double) {
     let width = CVPixelBufferGetWidth(buffer) & ~1, height = CVPixelBufferGetHeight(buffer) & ~1
     guard ready(width, height) else { finish("VideoToolbox couldn't encode a \(width)×\(height) picture") }
-    guard let session else { done?.fire(); return }
+    guard let session else { return }
     last = (buffer, sequence, capturedAt)
     let key = forceKey
     forceKey = false
@@ -381,9 +370,8 @@ final class Encoder {
     let submitted = Date()
     let time = CMTime(value: Int64(submitted.timeIntervalSince(started) * 1_000_000), timescale: 1_000_000)
     let (encodedWidth, encodedHeight) = (self.width, self.height)
-    let status = VTCompressionSessionEncodeFrame(session, imageBuffer: buffer, presentationTimeStamp: time, duration: .invalid,
+    VTCompressionSessionEncodeFrame(session, imageBuffer: buffer, presentationTimeStamp: time, duration: .invalid,
                                                  frameProperties: properties, infoFlagsOut: nil) { [weak self] status, _, sample in
-      defer { done?.fire() }
       guard let self, status == noErr, let sample, let block = CMSampleBufferGetDataBuffer(sample) else { return }
       let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
       let sync = !(attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
@@ -397,7 +385,6 @@ final class Encoder {
       emit(key: sync, width: encodedWidth, height: encodedHeight, description: sync ? self.description : Data(), sequence: sequence,
            capturedAt: capturedAt, data: data, encodeMs: Date().timeIntervalSince(submitted) * 1000)
     }
-    if status != noErr { done?.fire() }
   }
 
   /** The kept picture again, as a key frame. */
@@ -415,9 +402,10 @@ final class Encoder {
 let decode = DispatchQueue(label: "mako-video.decode", qos: .userInitiated, autoreleaseFrequency: .workItem)
 let work = DispatchQueue(label: "mako-video.work", qos: .userInitiated, autoreleaseFrequency: .workItem)
 /**
- * Pictures read and not yet encoded. Past this many the input isn't read, so a picture written to a helper that is
- * behind stays in the pipe and its writer, which sends one only when the last was taken, skips the slot (as the
- * Linux helper's does) rather than queueing pictures here.
+ * Pictures read and not yet handed to VideoToolbox. Past this many the input isn't read, so a picture written to a
+ * helper that is behind stays in the pipe and its writer, which sends one only when the last was taken, skips the slot
+ * (as the Linux helper's does) rather than queueing pictures here. Counted to the hand-over, not to the unit: a real-time
+ * session may hold frames until more come, and a count it held would stop the input that brings them.
  */
 let inflight = DispatchSemaphore(value: 3)
 let encoder = Encoder()
@@ -747,9 +735,14 @@ func command(_ type: UInt8, _ body: Data) {
   case UInt8(ascii: "F"):
     inflight.wait()
     decode.async {
-      let done = Once { inflight.signal() }
-      guard let made = picture(body) else { return done.fire() }
-      work.async { encoder.encode(made.buffer, sequence: made.sequence, capturedAt: made.capturedAt, done: done) }
+      guard let made = picture(body) else {
+        inflight.signal()
+        return
+      }
+      work.async {
+        encoder.encode(made.buffer, sequence: made.sequence, capturedAt: made.capturedAt)
+        inflight.signal()
+      }
     }
   case UInt8(ascii: "K"):
     decode.async { work.async { encoder.again() } }
