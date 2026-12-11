@@ -43,7 +43,7 @@ export function ModelTracePanel({ id, source, prompt, onClose }: { id: string; s
         event.stopPropagation()
         onClose()
       }}
-      className="mt-2 flex h-[min(62vh,560px)] flex-col overflow-hidden bg-shell/40 text-foreground"
+      className="mt-2 flex flex-col overflow-hidden bg-shell/40 text-foreground"
     >
       <Suspense fallback={<Header onClose={onClose} />}>
         <TraceBody reading={reading} onClose={onClose} />
@@ -76,7 +76,7 @@ function TraceBody({ reading, onClose }: { reading: Promise<ModelTraceAnswer>; o
     return (
       <>
         <Header onClose={onClose} />
-        <div data-model-trace-unavailable="" className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-4">
+        <div data-model-trace-unavailable="" className="max-h-[min(62vh,560px)] overflow-y-auto px-4 pt-1 pb-4">
           <p className="text-ui text-foreground">{answer.reason}</p>
           <Unknowable sentences={answer.unknowable} />
         </div>
@@ -109,7 +109,8 @@ function TraceView({ trace, onClose }: { trace: ModelTrace; onClose: () => void 
   return (
     <>
       <Header file={file} onClose={onClose} />
-      <div className="grid min-h-0 flex-1 grid-cols-[176px_minmax(0,1fr)]">
+      {/* A fixed height, so moving between parts never moves the transcript under it. */}
+      <div className="grid h-[min(56vh,520px)] grid-cols-[176px_minmax(0,1fr)]">
         <div
           // Arrow keys move through the parts from the first moment.
           ref={(element) => element?.querySelector<HTMLElement>("[aria-selected=true]")?.focus({ preventScroll: true })}

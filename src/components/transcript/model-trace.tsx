@@ -18,7 +18,7 @@ export function ModelTraceButton({ trace }: { trace: ModelTraceState }) {
       data-model-trace=""
       aria-expanded={trace.open}
       aria-controls={trace.open ? trace.id : undefined}
-      onClick={() => trace.setOpen((open) => !open)}
+      onClick={() => trace.setOpen(!trace.open)}
       title="What the model saw this turn: its instructions, the words delivered, compactions, what was cut and each response"
       className="pressable flex h-5 items-center gap-1 px-1 hover:text-foreground focus-visible:text-foreground aria-expanded:text-foreground"
     >

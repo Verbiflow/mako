@@ -1376,7 +1376,7 @@ function Footer({ exchange, streaming, interrupted }: { exchange: ExchangeData; 
  const { copied, copy } = useCopy(text, undefined, () => completeLiveAnswer(liveId, exchange))
  const last = exchange.response.at(-1)
  const compact = useContext(CompactPresentationContext)?.reply
- const trace = useModelTrace(exchange.prompt)
+ const trace = useModelTrace(exchange.id, exchange.prompt)
  if (!text && !last?.timestamp && !interrupted) return null
  if (compact) return <CompactFooter exchange={exchange} text={text} streaming={streaming} interrupted={interrupted} reply={compact} />
 
