@@ -59,7 +59,7 @@ const LIMIT_RECHECK_MS = 60_000
 
 /** One shared deadline, never a timer per card or a poll of GitHub. */
 function retryStatus(status: GitHubStatus, generation: number, root?: string) {
-  const until = Math.max(status.limited?.until ?? 0, status.repoLookup?.until ?? 0)
+  const until = Math.max(status.limited?.until ?? 0, status.locked?.until ?? 0, status.repoLookup?.until ?? 0)
   const delay = Math.min(until - Date.now(), status.limited ? LIMIT_RECHECK_MS : Infinity)
   if (!Number.isFinite(delay) || delay <= 0) return
   statusRetry = setTimeout(() => {
@@ -124,6 +124,7 @@ export const github = {
       current.status &&
       (root === undefined || current.statusRoot === root) &&
       (!current.status.limited || current.status.limited.until > Date.now()) &&
+      (!current.status.locked || current.status.locked.until > Date.now()) &&
       (!current.status.repoLookup || current.status.repoLookup.until > Date.now())
     )
       return

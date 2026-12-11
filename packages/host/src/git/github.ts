@@ -3,7 +3,7 @@ import { hostFetch, hostStopping, type HostStopping } from "../base/host-stoppin
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { GitHubCliMissing, GitHubReads, GitHubRateLimitError, GitHubRepositoryLookupError, githubRateLimit, githubResource } from "./github-reads.js"
+import { GitHubCliMissing, GitHubReads, GitHubRateLimitError, GitHubRepositoryLookupError, GitHubSignInLocked, githubAnonymous, githubRateLimit, githubResource } from "./github-reads.js"
 import { hostLog } from "../base/host-log.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { findExecutable } from "../base/executable.js"
@@ -230,6 +230,8 @@ async function accountUser(cwd: string): Promise<GitHubUser | null> {
     text = await gh(cwd, ["api", "user"])
   } catch (cause) {
     if (cause instanceof GitHubRateLimitError || cause instanceof GitHubRepositoryLookupError) throw cause
+    // Asked with no token: gh's sign-in is there but locked in the Keychain. Said before SIGNED_OUT, which its 401 matches.
+    if (githubAnonymous(cause)) throw new GitHubSignInLocked(Date.now() + 60_000)
     const failure = LookupFailure.safeParse(cause)
     if (failure.success && (failure.data.code === 4 || SIGNED_OUT.test(`${failure.data.stderr ?? ""}\n${failure.data.message ?? ""}`))) return null
     hostLog("github", "the account lookup failed", { error: cause instanceof Error ? cause.message.slice(0, 200) : String(cause).slice(0, 200) })
@@ -307,6 +309,7 @@ export async function githubStatus(cwd: string): Promise<GitHubStatus> {
       ...(until !== undefined && { limited: { until } }),
     }
   } catch (cause) {
+    if (cause instanceof GitHubSignInLocked) return { installed: true, authenticated: false, locked: { until: cause.retryAt } }
     if (cause instanceof GitHubRepositoryLookupError) return {
       installed: true,
       authenticated: Boolean(who?.login),

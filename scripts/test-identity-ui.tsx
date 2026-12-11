@@ -157,11 +157,13 @@ const flush = () => new Promise<void>(resolve => setImmediate(resolve))
 const card = () => renderToStaticMarkup(<PullRequestCard />)
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 })
 try {
-  for (const failure of ["limited", "repoLookup"] as const) {
+  for (const failure of ["limited", "locked", "repoLookup"] as const) {
     const root = `/fixture/${failure}`
     const until = Date.now() + 1_000
     let statusReads = 0, avatarReads = 0, pullReads = 0
-    const failed: GitHubStatus = { installed: true, authenticated: true, login: "ada-gh", ...(failure === "limited" ? { limited: { until } } : { repoLookup: { state: "failed", until } }) }
+    const failed: GitHubStatus = failure === "locked"
+      ? { installed: true, authenticated: false, locked: { until } }
+      : { installed: true, authenticated: true, login: "ada-gh", ...(failure === "limited" ? { limited: { until } } : { repoLookup: { state: "failed", until } }) }
     Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
       githubStatus: async () => { statusReads++; return statusReads === 1 ? failed : gh },
       userAvatar: async () => { avatarReads++; return undefined },
@@ -172,8 +174,8 @@ try {
     await github.refresh(root, "fix")
     assert.equal(statusReads, 1)
     assert.equal(pullReads, 0, "a refused lookup does not read a PR")
-    if (failure === "limited") assert.equal(avatarReads, 0)
-    assert.match(card(), failure === "limited" ? /rate limiting this login/ : /could not read this repository/)
+    if (failure !== "repoLookup") assert.equal(avatarReads, 0)
+    assert.match(card(), failure === "limited" ? /rate limiting this login/ : failure === "locked" ? /Keychain is locked/ : /could not read this repository/)
     assert.doesNotMatch(card(), /refresh the Changes panel|gh auth login/)
     assert.match(card(), /Mako will retry automatically/)
     await Promise.all([github.refresh(root, "fix"), github.ensureStatus(root)])

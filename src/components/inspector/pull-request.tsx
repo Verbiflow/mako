@@ -3,7 +3,7 @@ import { Action, IconAction } from "@/components/ui/kit"
 import { harnessLabels, useHarnessIdentity } from "@/lib/harness-label"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { handGitAction, type GitHandoff } from "@/state/git-actions"
-import { GITHUB_REPOSITORY_LOOKUP_FAILED, githubRateLimitWords, pullBaseFor } from "@mako/host/contracts/git-actions"
+import { GITHUB_REPOSITORY_LOOKUP_FAILED, GITHUB_SIGN_IN_LOCKED, githubRateLimitWords, pullBaseFor } from "@mako/host/contracts/git-actions"
 import { SearchSelect } from "@/components/ui/search-select"
 import { desktop } from "@/state/desktop"
 import { github, pullComposer, pullRequestAttachment, toastPersonToken, useBranchPull, usePullComposer } from "@/state/github"
@@ -72,7 +72,7 @@ export function PullRequestCard() {
 
   // A cloud machine reaches GitHub with the account's access: what's missing is fixed from here, never with `gh`.
   if (status.cloud && !status.authenticated) return <CloudGitHubAccess repo={status.repo} />
-  if (status.limited || status.repoLookup || !status.installed || !status.authenticated || !status.repo) {
+  if (retrying(status) || !status.installed || !status.authenticated || !status.repo) {
     // The one place a "connect" affordance belongs is exactly where the
     // feature would live — hiding it from the people who have not set it
     // up is how a capability stays undiscovered.
@@ -85,16 +85,24 @@ export function PullRequestCard() {
   return null
 }
 
+/** A refusal that goes by itself (a rate limit, a locked Keychain, a failed lookup): Mako asks again, nobody signs in. */
+function retrying(status: GitHubStatus): boolean {
+  return Boolean(status.limited || status.locked || status.repoLookup)
+}
+
+/** What a refusal that goes by itself says. */
+function retryingWords(status: GitHubStatus): string {
+  return status.limited ? githubRateLimitWords(status.limited.until) : status.locked ? GITHUB_SIGN_IN_LOCKED : GITHUB_REPOSITORY_LOOKUP_FAILED
+}
+
 /**
  * A quiet doorway where the PR flow will live once GitHub is connected.
  * Three different "no"s keep three different sentences — a missing CLI, a
  * missing login, and a repo with no GitHub remote are fixed differently.
  */
 function ConnectGitHubRow({ status }: { status: GitHubStatus }) {
-  const label = status.limited
-    ? githubRateLimitWords(status.limited.until)
-    : status.repoLookup
-      ? GITHUB_REPOSITORY_LOOKUP_FAILED
+  const label = retrying(status)
+    ? retryingWords(status)
     : !status.installed
     ? "Install the gh CLI to track pull requests"
     : !status.authenticated
@@ -108,11 +116,11 @@ function ConnectGitHubRow({ status }: { status: GitHubStatus }) {
     <div className="shrink-0 px-2.5 py-2">
       <button
         type="button"
-        title={status.limited || status.repoLookup ? label : undefined}
-        onClick={!status.limited && !status.repoLookup && status.installed && !status.authenticated ? copy : undefined}
+        title={retrying(status) ? label : undefined}
+        onClick={!retrying(status) && status.installed && !status.authenticated ? copy : undefined}
         className={cn(
           "flex w-full items-center gap-2 px-2 py-1.5 text-left text-label text-faint",
-          !status.limited && !status.repoLookup && status.installed && !status.authenticated &&
+          !retrying(status) && status.installed && !status.authenticated &&
             "pressable transition-colors duration-100 hover:bg-fill-hover hover:text-foreground"
         )}
       >
@@ -128,16 +136,14 @@ function GitHubSetup({ status }: { status: GitHubStatus }) {
     void navigator.clipboard.writeText("gh auth login")
     toast.success("Copied gh auth login")
   }
-  const title = status.limited
-    ? githubRateLimitWords(status.limited.until)
-    : status.repoLookup
-      ? GITHUB_REPOSITORY_LOOKUP_FAILED
+  const title = retrying(status)
+    ? retryingWords(status)
     : !status.installed
     ? "Install the GitHub CLI to open a pull request"
     : !status.authenticated
       ? "Sign in to GitHub before opening a pull request"
       : "Add a GitHub remote before opening a pull request"
-  const detail = status.limited || status.repoLookup
+  const detail = retrying(status)
     ? "Mako will retry automatically."
     : !status.installed
     ? "Mako uses the gh CLI so it can reuse your existing GitHub account."
@@ -152,7 +158,7 @@ function GitHubSetup({ status }: { status: GitHubStatus }) {
         <span className="block text-muted-foreground">{title}</span>
         <span className="block text-faint">{detail}</span>
       </span>
-      {!status.limited && !status.repoLookup && status.installed && !status.authenticated ? (
+      {!retrying(status) && status.installed && !status.authenticated ? (
         <Action tone="ghost" size="xs" className="-my-0.5" onClick={copyLogin}>Copy login command</Action>
       ) : null}
     </div>

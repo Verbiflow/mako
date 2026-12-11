@@ -48,6 +48,9 @@ export function isGitHubRateLimitWords(message: string): boolean {
   return message.includes(RATE_LIMIT_WORDS)
 }
 
+/** `gh`'s sign-in is there but unreadable (a locked login Keychain): the one thing that fixes it, shared by host and window. */
+export const GITHUB_SIGN_IN_LOCKED = "GitHub's sign-in on this Mac can't be read while the login Keychain is locked. Unlock the Mac and Mako will try again."
+
 /** One safe retry message for repository metadata failures, shared by host and window. */
 export const GITHUB_REPOSITORY_LOOKUP_FAILED = "GitHub could not read this repository. Check repository access or try again; this does not mean its Git remote is missing."
 
@@ -69,6 +72,7 @@ export function cloudGitHubWords(repo: string | undefined): CloudGitHubWords {
 /** Why a pull request can't be opened from here, or null once GitHub is set up. */
 export function pullSetupReason(status: GitHubStatus): string | null {
   if (status.limited) return githubRateLimitWords(status.limited.until)
+  if (status.locked) return GITHUB_SIGN_IN_LOCKED
   if (status.repoLookup) return GITHUB_REPOSITORY_LOOKUP_FAILED
   if (!status.installed) return "Install the GitHub CLI to open a pull request."
   if (!status.authenticated && status.cloud) {
