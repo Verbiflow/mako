@@ -1,5 +1,4 @@
 import type { WriteHolds } from "../write-holds.js"
-import { OPENCODE_MODEL_TRACE_UNKNOWABLE, OPENCODE_MODEL_TRACE_VIA } from "./model-trace-words.js"
 import { realpath } from "node:fs/promises"
 import { openCodeModelRoutes } from "./connections.js"
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
@@ -94,7 +93,11 @@ export function openCodeLiveDeclared(dependencies: OpenCodeDriverDependencies & 
       files: { kind: "link", via: "A file part whose URL is the staged file's `file:` URL, which OpenCode reads into the prompt: a text file's words under its name, a PDF as a document beside its path (`promptFiles`). Its folder is an allowed `external_directory`, so a read of it asks nothing." },
     },
     contextBreakdown: { kind: "unavailable", reason: "OpenCode reports token totals per message, not what fills the context." },
-    modelTrace: { kind: "recorded", via: OPENCODE_MODEL_TRACE_VIA, unknowable: OPENCODE_MODEL_TRACE_UNKNOWABLE, read: async (path) => (await import("./model-trace.js")).readOpenCodeModelTrace(path) },
+    modelTrace: {
+      kind: "not-built",
+      reason: "OpenCode's plugin hook `session.model.request` hands over each request as it goes to the model; Mako doesn't read it yet, and its store keeps the messages, not the request.",
+      unknowable: ["Its system prompt and Mako's instructions file as OpenCode rendered them.", "The tools and parameters of each request.", "A compaction's summary and what it kept, beyond the summary message its store holds."],
+    },
     modeSwitching: { kind: "native", via: "Each mode is an OpenCode agent, switched on the running session with `session.switchAgent`." },
     backgroundStop: { kind: "ends-on-stop", how: "Stop interrupts every subagent session still executing and then removes every running shell of the conversation's sessions, once the interrupted turn settles, and at once with no turn running; closing does both before the server exits. OpenCode 2.0.1 keeps a background shell and a background subagent through an interrupt, and a shell past its server's exit." },
     startPrefetch: {

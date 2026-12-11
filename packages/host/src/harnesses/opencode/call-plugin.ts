@@ -7,27 +7,15 @@ import { z } from "zod"
 import { hostLog } from "../../base/host-log.js"
 import { publishFile } from "../../base/published-files.js"
 
-/** How much of one session's requests the plugin records before it stops: its trace then says so. */
-export const RECORD_BYTES = 8_000_000
-
 /**
- * Mako's OpenCode plugin. For native calls, each tool call is posted to the
+ * Mako's OpenCode plugin for native calls: each tool call is posted to the
  * conversation server's gate (`/calls/pre`, `/calls/post`) in Claude Code's
  * hook shape. A deny is thrown, which the model reads as the call's error
  * result, and the call never runs, before OpenCode asks anyone; a note is
  * appended to the result. Proven on 2.2.3 and 2.1.4 against a scripted
  * model (2026-11-03). A gate that doesn't answer leaves the call as it was.
- *
- * For what the model saw, it records each request OpenCode prepares for its model: the `context` session hook a turn's
- * request passes through, and `compaction`'s (2.4.4 on). One line per request, in a private folder on this computer
- * (`requests`): the system blocks and tool list when they change, the model and agent, its token limit, how many
- * messages it carried, the words after the last answer, and the cuts OpenCode marked in a tool's output since. A
- * session's file stops at RECORD_BYTES. A build without session hooks records nothing, and its calls are gated as before.
  */
-const PLUGIN_SOURCE = `import { appendFile, mkdir } from "node:fs/promises"
-import { join } from "node:path"
-
-const post = async (url, token, body) => {
+const PLUGIN_SOURCE = `const post = async (url, token, body) => {
   try {
     const response = await fetch(url, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) })
     return response.ok ? await response.json() : {}
@@ -36,50 +24,10 @@ const post = async (url, token, body) => {
   }
 }
 
-const RECORD_BYTES = ${RECORD_BYTES}
-const CUT = /\\[[^\\]]{0,200}\\bcut\\b[^\\]]{0,200}full output (?:saved to|could not be saved)[^\\]]{0,400}\\]/g
-const sessions = new Map()
-const textOf = (content) => typeof content === "string" ? content
-  : Array.isArray(content) ? content.map((part) => part && part.type === "text" && typeof part.text === "string" ? part.text : part && part.type === "image" ? "[image]" : "").filter(Boolean).join("\\n")
-  : ""
-const record = (folder, kind, request) => {
-  const id = String(request.sessionID ?? "").replace(/[^A-Za-z0-9_-]/g, "_")
-  if (!id) return
-  const session = sessions.get(id) ?? { system: "", tools: "", bytes: 0, writing: mkdir(folder, { recursive: true, mode: 0o700 }) }
-  sessions.set(id, session)
-  if (session.bytes >= RECORD_BYTES) return
-  const messages = Array.isArray(request.messages) ? request.messages : []
-  const last = messages.findLastIndex((message) => message && message.role === "assistant")
-  const after = messages.slice(last + 1)
-  const system = JSON.stringify((Array.isArray(request.system) ? request.system : []).map((block) => typeof block === "string" ? block : block && typeof block.text === "string" ? block.text : ""))
-  const tools = JSON.stringify(Object.entries(request.tools ?? {}).map(([name, tool]) => [name, tool && typeof tool.description === "string" ? tool.description : ""]))
-  const line = {
-    at: Date.now(), kind, agent: request.agent, model: request.model, maxTokens: request.options && request.options.maxTokens, messages: messages.length,
-    words: after.filter((message) => message && message.role === "user").map((message) => textOf(message.content)),
-    cuts: after.filter((message) => message && message.role === "tool").flatMap((message) => JSON.stringify(message.content ?? "").match(CUT) ?? []).slice(0, 8),
-  }
-  if (system !== session.system) line.system = JSON.parse(session.system = system)
-  if (tools !== session.tools) line.tools = JSON.parse(session.tools = tools)
-  let text = JSON.stringify(line) + "\\n"
-  session.bytes += text.length
-  if (session.bytes >= RECORD_BYTES) text += JSON.stringify({ at: Date.now(), kind: "stopped" }) + "\\n"
-  session.writing = session.writing.then(() => appendFile(join(folder, id + ".jsonl"), text, { mode: 0o600 })).catch(() => {})
-}
-
 export default {
   id: "mako-calls",
   async setup(context) {
-    const { url, token, requests } = context.options
-    if (requests && context.session && typeof context.session.hook === "function") {
-      for (const kind of ["context", "compaction"]) {
-        await context.session.hook(kind, (request) => {
-          try {
-            record(requests, kind, request)
-          } catch {}
-        })
-      }
-    }
-    if (!url) return
+    const { url, token } = context.options
     await context.tool.hook("execute.before", async (call) => {
       const answer = await post(\`\${url}/pre\`, token, { tool_name: call.tool, tool_input: call.input })
       const output = answer && answer.hookSpecificOutput
@@ -100,16 +48,6 @@ export default {
 }
 `
 
-/** Where Mako's plugin records the requests of this computer's OpenCode sessions, one file a session, for their traces. */
-export function openCodeRequestsFolder(): string {
-  return join(tmpdir(), "mako-opencode-requests")
-}
-
-/** A session's file in that folder, named as the plugin names it. */
-export function openCodeRequestsFile(sessionId: string): string {
-  return join(openCodeRequestsFolder(), `${sessionId.replace(/[^A-Za-z0-9_-]/g, "_")}.jsonl`)
-}
-
 /** How Mako's plugin folder's name begins. */
 const MAKO_OPENCODE_PLUGIN = "mako-opencode-calls-"
 
@@ -124,19 +62,18 @@ const Config = z.lazy(() => z.looseObject({ plugins: z.array(z.json()).optional(
 
 /**
  * Names Mako's plugin in the launch's inline config, after the person's own
- * (`plugins`, v2's key; their `plugin/` folders load as before): to gate calls
- * where the launch routes them and has Mako's server to post to, and to record
- * each request in `requests` for what the model saw.
+ * (`plugins`, v2's key; their `plugin/` folders load as before), where the
+ * launch routes calls and has Mako's server to post to.
  */
-export async function configureOpenCodeCalls(env: NodeJS.ProcessEnv, conversation: string, gate: { url: string; token: string } | undefined, requests?: string): Promise<string | undefined> {
-  if (!gate && !requests) return undefined
+export async function configureOpenCodeCalls(env: NodeJS.ProcessEnv, conversation: string, gate: { url: string; token: string } | undefined): Promise<string | undefined> {
+  if (!gate) return undefined
   const errors: ParseError[] = []
   const config = Config.parse(parse(env.OPENCODE_CONFIG_CONTENT || "{}", errors, { allowTrailingComma: true }))
   if (errors.length) throw new Error("OpenCode inline configuration contains invalid JSON.")
   const folder = await pluginFolder()
-  const plugin = { package: folder, options: { ...gate, ...requests && { requests } } }
+  const plugin = { package: folder, options: gate }
   env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, plugins: [...config.plugins ?? [], plugin] })
-  if (gate) hostLog("routing", "native calls gated", { harness: "opencode", via: "plugin execute.before", conversation })
+  hostLog("routing", "native calls gated", { harness: "opencode", via: "plugin execute.before", conversation })
   return folder
 }
 

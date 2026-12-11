@@ -1,15 +1,10 @@
 /**
- * "What the model saw" (`contracts/model-trace.ts`): Claude's, Codex's and Devin's record readers, OpenCode's
- * requests as Mako's plugin records them and their reader, the turn picked for a
+ * "What the model saw" (`contracts/model-trace.ts`): Claude's and Codex's record readers, the turn picked for a
  * prompt, Mako's blocks named among the harness's own, held values hidden and credentials scrubbed before anything
  * leaves the host, the size cap and its marker, the desk-only door, and every installed harness's contract cell.
  */
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { DatabaseSync } from "node:sqlite"
-import { setTimeout as delay } from "node:timers/promises"
-import { pathToFileURL } from "node:url"
-import { z } from "zod"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { HeldRedaction, printKey, printsOf } from "@mako/sessions/held-redaction"
@@ -20,9 +15,6 @@ import { POLICY, primerBlocks } from "@mako/host/contracts/primer"
 import { readModelTrace } from "@mako/host/conversations/model-trace"
 import { readClaudeModelTrace } from "@mako/host/harnesses/claude/model-trace"
 import { readCodexModelTrace } from "@mako/host/harnesses/codex/model-trace"
-import { readDevinModelTrace } from "@mako/host/harnesses/devin/model-trace"
-import { configureOpenCodeCalls, openCodeRequestsFile, openCodeRequestsFolder } from "@mako/host/harnesses/opencode/call-plugin"
-import { readOpenCodeModelTrace } from "@mako/host/harnesses/opencode/model-trace"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { finishTrace, pickTurn } from "@mako/host/harnesses/model-trace"
 import type { ModelTraceCapability } from "@mako/host/harnesses/live-driver"
@@ -32,16 +24,6 @@ const root = mkdtempSync(join(tmpdir(), "mako-model-trace-"))
 const lines = (records: readonly object[]) => `${records.map((record) => JSON.stringify(record)).join("\n")}\n`
 const NOTE = "<mako-local-control>\nThis Thread's own values: ports 3000-3009.\n</mako-local-control>"
 const FAKE_SECRET = "sk-fake-0123456789abcdefFAKE"
-/** A request as OpenCode's session hooks pass it to a plugin. */
-interface OpenCodeRequest {
-  sessionID: string
-  agent: string
-  model: { providerID: string; id: string }
-  system: Array<{ text: string }>
-  tools: Record<string, { description: string; input: Record<string, never> }>
-  options: { maxTokens: number }
-  messages: Array<{ role: string; content: string | Array<{ type: string; text?: string; output?: string }> }>
-}
 const routes = primerBlocks({ role: "thread", noRecipe: false, computer: true })[0]!.text
 
 try {
@@ -85,89 +67,6 @@ try {
   const older = join(root, "claude-old.jsonl")
   writeFileSync(older, lines([{ type: "user", uuid: "x", timestamp: "2026-12-11T10:00:00.000Z", message: { role: "user", content: "Hi" } }]))
   assert.match((await readClaudeModelTrace(older)).unknowable?.[0] ?? "", /didn't record its requests/, "an older build's record says what it lacks")
-
-  // ── OpenCode: Mako's plugin records each request its session hooks pass, and the reader turns them into turns
-  const openCodeSession = `ses_trace_test_${process.pid}`
-  const openCodeFile = openCodeRequestsFile(openCodeSession)
-  try {
-    const env: NodeJS.ProcessEnv = {}
-    await configureOpenCodeCalls(env, "conv", undefined, openCodeRequestsFolder())
-    const Plugin = z.object({ package: z.string(), options: z.object({ requests: z.string() }).strict() })
-    const plugin = z.object({ plugins: z.tuple([Plugin]) }).parse(JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}")).plugins[0]
-    const loaded = z.object({ default: z.object({ setup: z.instanceof(Function) }) }).parse(await import(pathToFileURL(join(plugin.package, "server.js")).href)).default
-    const hooks = new Map<string, (request: OpenCodeRequest) => void>()
-    const toolHooks: string[] = []
-    await loaded.setup({ options: plugin.options, session: { hook: async (name: string, run: (request: OpenCodeRequest) => void) => { hooks.set(name, run) } }, tool: { hook: async (name: string) => { toolHooks.push(name) } } })
-    assert.deepEqual([...hooks.keys()], ["context", "compaction"], "the plugin listens to the requests a turn and a compaction send")
-    assert.deepEqual(toolHooks, [], "without a gate it records and gates nothing")
-    const system = [{ text: `You are OpenCode.\n\n${routes}` }]
-    const tools = { bash: { description: "Run a shell command.\nMore words.", input: {} }, read: { description: "Read a file.", input: {} } }
-    const ask = { sessionID: openCodeSession, agent: "build", model: { providerID: "anthropic", id: "claude-opus-5-5" }, system, tools, options: { maxTokens: 32000 } }
-    hooks.get("context")!({ ...ask, messages: [{ role: "user", content: [{ type: "text", text: "Fix the build." }] }] })
-    hooks.get("context")!({ ...ask, messages: [{ role: "user", content: [{ type: "text", text: "Fix the build." }] }, { role: "assistant", content: [{ type: "tool-call" }] }, { role: "tool", content: [{ type: "tool-result", output: "[... 1200 lines cut (52 KB); full output saved to /tmp/out.txt]" }] }] })
-    hooks.get("compaction")!({ ...ask, messages: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }] })
-    hooks.get("context")!({ ...ask, messages: [{ role: "assistant", content: "Done." }, { role: "user", content: [{ type: "text", text: "Now the docs." }] }] })
-    const written = () => (existsSync(openCodeFile) ? readFileSync(openCodeFile, "utf8").split("\n").length : 0)
-    for (let tries = 0; written() < 5 && tries < 100; tries++) await delay(20)
-    assert.equal(statSync(openCodeFile).mode & 0o777, 0o600, "only the person can read the record")
-    const recorded = readFileSync(openCodeFile, "utf8")
-    assert.equal(recorded.match(/You are OpenCode/g)?.length, 1, "the system blocks are written only when they change")
-    const openCode = await readOpenCodeModelTrace(`/Users/someone/.local/share/opencode/opencode.db#${openCodeSession}`)
-    assert.equal(openCode.turns.length, 2, "a request carrying the same words is the same turn's next step")
-    const [build, docs] = openCode.turns
-    assert.deepEqual(build!.trace.layers.map((layer) => [layer.by, layer.label]), [["harness", "System block 1"], ["mako", "Mako's routes block"], ["tools", "2 tools"]])
-    assert.equal(build!.trace.layers.at(-1)!.text, "bash: Run a shell command.\nread: Read a file.")
-    assert.deepEqual(build!.trace.delivered.map((each) => [each.kind, each.words]), [["prompt", "Fix the build."]])
-    assert.equal(build!.trace.responses.length, 2)
-    assert.deepEqual(Object.fromEntries(build!.trace.responses[1]!.details), { agent: "build", "max output tokens": "32000", "messages in the request": "3" })
-    assert.equal(build!.trace.responses[0]!.model, "anthropic/claude-opus-5-5")
-    assert.deepEqual(build!.trace.truncations.map((each) => each.what), ["A tool's output"])
-    assert.equal(build!.trace.compactions.length, 1, "a compaction between turns is told in the turn it came in")
-    assert.match(build!.trace.compactions[0]!.summaryUnknown ?? "", /summarize 3 messages/)
-    assert.deepEqual(docs!.trace.delivered.map((each) => each.words), ["Now the docs."])
-    assert.equal(openCode.unknowable, undefined)
-    const unrecorded = await readOpenCodeModelTrace("/Users/someone/.local/share/opencode/opencode.db#ses_never_recorded")
-    assert.deepEqual([unrecorded.turns.length, /no record/.test(unrecorded.unknowable?.[0] ?? "")], [0, true], "a session Mako never recorded says so")
-  } finally {
-    rmSync(openCodeFile, { force: true })
-  }
-  assert.ok(!existsSync(openCodeFile))
-
-  // ── Devin: its store's main chain, an earlier chain it compacted, a cut skills list, the answers' metrics
-  const devinPath = join(root, "sessions.db")
-  {
-    const db = new DatabaseSync(devinPath)
-    db.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, main_chain_id INTEGER); CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, node_id INTEGER NOT NULL, parent_node_id INTEGER, chat_message TEXT NOT NULL, created_at INTEGER NOT NULL, metadata TEXT)")
-    const at = (second: number) => `2026-12-11T12:00:${String(second).padStart(2, "0")}.000000Z`
-    const nodes: Array<[number, number | null, object, object?]> = [
-      [1, null, { role: "system", content: "<system_info>You are Devin.</system_info>" }],
-      [2, 1, { role: "system", content: "<available_skills>review</available_skills>\n[additional skills truncated; use your skill tools to list them]" }],
-      [3, 2, { message_id: "u-1", role: "user", content: "Audit the parser.", metadata: { created_at: at(1), is_user_input: true } }],
-      [4, 3, { role: "assistant", content: "", tool_calls: [{ id: "t" }], metadata: { created_at: at(2), request_id: "req-1", generation_model: "swe-1.5", finish_reason: "tool_calls", metrics: { input_tokens: 900, output_tokens: 30 } } }],
-      [5, 4, { role: "tool", content: "ok" }],
-      [6, 5, { message_id: "u-2", role: "user", content: "Skip the tests.", metadata: { created_at: at(3), is_user_input: true } }],
-      [7, 6, { role: "user", content: "Now summarize the conversation above.", metadata: { created_at: at(4) } }],
-      [8, 7, { role: "assistant", content: "Found two bugs.", metadata: { created_at: at(5), request_id: "req-2", generation_model: "swe-1.5", finish_reason: "stop" } }],
-      [9, null, { role: "system", content: "<system_info>You are Devin.</system_info>" }],
-      [10, 9, { role: "system", content: "You are continuing work from a previous conversation thread. Below is a summary: two bugs.", metadata: { created_at: at(6), extensions: { "devin-rs/summary": { source: "file_compactor" } } } }, { summarized_from: 8 }],
-      [11, 10, { message_id: "u-3", role: "user", content: "Fix them.", metadata: { created_at: at(7), is_user_input: true } }],
-      [12, 11, { role: "assistant", content: "Fixed.", metadata: { created_at: at(8), generation_model: "swe-1.5", finish_reason: "stop" } }],
-    ]
-    const insert = db.prepare("INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at, metadata) VALUES (?, ?, ?, ?, ?, ?)")
-    for (const [node, parent, message, metadata] of nodes) insert.run("dv-1", node, parent, JSON.stringify(message), 1_796_990_400, metadata ? JSON.stringify(metadata) : null)
-    db.prepare("INSERT INTO sessions VALUES (?, ?)").run("dv-1", 12)
-    db.close()
-  }
-  const devin = await readDevinModelTrace(new NativeStores(false), `${devinPath}#dv-1`)
-  assert.deepEqual(devin.turns.map((turn) => turn.ids), [["u-1"], ["u-3"]], "a person's message mid-turn is a steer, and the chain before a compaction is read first")
-  const [audit, fix] = devin.turns
-  assert.deepEqual(audit!.trace.delivered.map((each) => [each.kind, each.words]), [["prompt", "Audit the parser."], ["steer", "Skip the tests."]], "a message Devin wrote itself isn't the person's")
-  assert.deepEqual(audit!.trace.layers.map((layer) => [layer.by, layer.label]), [["harness", "System info"], ["harness", "Skills"]])
-  assert.deepEqual(audit!.trace.truncations.map((each) => each.what), ["Skills"])
-  assert.deepEqual(audit!.trace.responses.map((each) => [each.model, each.id, each.stop]), [["swe-1.5", "req-1", "tool_calls"], ["swe-1.5", "req-2", "stop"]])
-  assert.equal(audit!.trace.responses[0]!.usage?.output, 30)
-  assert.deepEqual(fix!.trace.compactions, [{ at: Date.parse("2026-12-11T12:00:06.000Z"), trigger: "file_compactor", summary: "You are continuing work from a previous conversation thread. Below is a summary: two bugs.", tailKept: 0 }], "Devin's compaction summary is read from its store")
-  assert.deepEqual(fix!.trace.layers.map((layer) => layer.label), ["System info"], "a new chain starts its system messages again")
 
   // ── Picking the turn: by id, else by time and words
   assert.equal(pickTurn(claude.turns, { ids: ["attempt-2"] }), second)
@@ -256,17 +155,17 @@ try {
   for (const caller of [{ kind: "device", client: "web", device: "phone" }, { kind: "machine" }, { kind: "account" }, { kind: "session", session: "s", verified: true }, { kind: "apex", device: "d" }] as const)
     assert.match(callerRefusal("mako:model-trace", caller, "gateway:web:phone") ?? "", /stays on the computer that runs the session/, caller.kind)
 
-  // ── Every installed harness declares it: Claude Code, Codex, OpenCode and Devin read it, the rest say what's unknowable
+  // ── Every installed harness declares it: Claude Code and Codex read it, the rest say what's unknowable
   const host = createHarnessHost(detachedHarnessContext(new NativeStores(false)))
   const cells = new Map(host.harnesses.list().map((harness) => [harness.provider, harness.contract.modelTrace]))
   assert.equal(cells.get("claude")?.state, "implemented")
-  for (const harness of ["codex", "opencode", "devin"]) assert.equal(cells.get(harness)?.state, "implemented", harness)
-  for (const harness of ["cursor", "grok", "antigravity"]) {
+  assert.equal(cells.get("codex")?.state, "implemented")
+  for (const harness of ["cursor", "opencode", "grok", "devin", "antigravity"]) {
     const cell = cells.get(harness)
     assert.equal(cell?.state, "absent", harness)
     assert.match(cell && "reason" in cell ? cell.reason : "", /Not shown: /, `${harness} says what it can't show`)
   }
-  console.log("model trace: Claude, Codex, OpenCode and Devin readers, OpenCode's recording plugin, turn picking, redaction, size cap, desk-only door and contract cells pass")
+  console.log("model trace: Claude and Codex readers, turn picking, redaction, size cap, desk-only door and contract cells pass")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
