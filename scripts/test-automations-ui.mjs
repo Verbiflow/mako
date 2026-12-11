@@ -420,15 +420,14 @@ async function checkWindow() {
   console.log("PASS: the Inbox's card shows the diff and decides by what it shows, both ways")
 
   // An agent's proposals of a skill, a server on Mako's list, a rule and a hook: each card reads its proposal, shows where
-  // it applies by the project's name and its change as a form (a rule as prose, settings as fields), never a file's lines
-  // or a raw folder, and is decided there; a server's card names the values it needs, never one.
+  // it applies and its change line by line, and is decided there; a server's card names the values it needs, never one.
   await open(`${base}?mock&app=automations`)
   await evaluate(`import('/src/components/inbox/open-inbox.ts').then(({ openInbox }) => openInbox())`)
   const cards = [
-    { ask: "a7000000-ask0-4000-8000-0000000000ab", id: "p-skill-release-notes", line: /add the skill release-notes/, says: /This project's skills[\s\S]*a skill keeps it the same[\s\S]*Adds this skill:[\s\S]*Name\s*release-notes[\s\S]*What it says[\s\S]*grouped by area/, shot: "inbox-skill-proposal.png", decide: "approve", status: "approved" },
-    { ask: "a7000000-ask0-4000-8000-0000000000ac", id: "p-mcp-linear", line: /add the MCP server linear/, says: /MCP server linear, for every Thread[\s\S]*Adds this server to Mako's list:[\s\S]*Connects to\s*https:\/\/mcp\.linear\.app\/mcp[\s\S]*It needs Authorization: you give it on its own card/, shot: "inbox-mcp-proposal.png", decide: "approve", status: "approved" },
-    { ask: "a7000000-ask0-4000-8000-0000000000ad", id: "p-rule-lint", line: /change the rules for this folder/, says: /The rules for this folder[\s\S]*always pnpm in this repo[\s\S]*Adds a rule: Always use pnpm in this repo, never npm or yarn: pnpm test, pnpm dev\.[\s\S]*1 other rule stays as it is/, shot: "inbox-rule-proposal.png", decide: "decline", status: "declined" },
-    { ask: "a7000000-ask0-4000-8000-0000000000ae", id: "p-hook-lint", line: /add the hook PreToolUse in Claude Code/, says: /Hook PreToolUse in Claude Code, in this project's files[\s\S]*Adds this hook:[\s\S]*Event\s*PreToolUse[\s\S]*Matches\s*Bash[\s\S]*Runs\s*npm run lint/, shot: "inbox-hook-proposal.png", decide: "approve", status: "approved" },
+    { ask: "a7000000-ask0-4000-8000-0000000000ab", id: "p-skill-release-notes", line: /add the skill release-notes/, says: /This project's skills[\s\S]*a skill keeps it the same[\s\S]*name: release-notes/, shot: "inbox-skill-proposal.png", decide: "approve", status: "approved" },
+    { ask: "a7000000-ask0-4000-8000-0000000000ac", id: "p-mcp-linear", line: /add the MCP server linear/, says: /MCP server linear, for every Thread[\s\S]*http: https:\/\/mcp\.linear\.app\/mcp[\s\S]*It needs Authorization: you give it on its own card/, shot: "inbox-mcp-proposal.png", decide: "approve", status: "approved" },
+    { ask: "a7000000-ask0-4000-8000-0000000000ad", id: "p-rule-lint", line: /change the rules for this folder/, says: /The rules for this folder[\s\S]*always run lint before committing here[\s\S]*Run npm run lint before every commit\./, shot: "inbox-rule-proposal.png", decide: "decline", status: "declined" },
+    { ask: "a7000000-ask0-4000-8000-0000000000ae", id: "p-hook-lint", line: /add the hook PreToolUse in Claude Code/, says: /Hook PreToolUse in Claude Code, in this project's files[\s\S]*\.claude\/settings\.json[\s\S]*npm run lint/, shot: "inbox-hook-proposal.png", decide: "approve", status: "approved" },
   ]
   for (const card of cards) {
     const item = `[data-inbox-item$=":${card.ask}"]`
@@ -438,19 +437,12 @@ async function checkWindow() {
     const proposal = `[data-inbox] [data-config-proposal="${card.id}"]`
     await until(`document.querySelector('${proposal}') !== null`, `${card.id}'s card`)
     assert.match(await text(proposal), card.says)
-    assert.doesNotMatch(await text(proposal), /\/(?:Users|home|var|tmp)\//, "no raw folder on the card")
-    assert.equal(await evaluate(`document.querySelectorAll('${proposal} .font-mono:not(code)').length`), 0, "no line diff: monospace only for inline code")
     await capture(card.shot)
-    if (card.id === "p-rule-lint") {
-      assert.match(await evaluate(`document.querySelector('${proposal} [data-proposal-project]').title`), /^~\//, "the folder, shortened, is the project's tooltip")
-      await click(`${proposal} button[data-proposal-kept]`)
-      await until(`document.querySelector('${proposal} ul[data-proposal-kept]')?.innerText.includes('Keep pull requests under 400 lines.')`, "the rules it leaves, a press away")
-    }
     await click(`${proposal} [data-proposal-decide="${card.decide}"]`)
     await until(`document.querySelector('${proposal}')?.dataset.proposalStatus === '${card.status}' || document.querySelector('${proposal}') === null`, `${card.id} ${card.status} from its card`)
   }
   assert.ok(!(await text('[data-inbox]')).includes("Bearer"), "no value is on any card")
-  console.log("PASS: proposals of a skill, a server, a rule and a hook each show their change as a form on their Inbox card and are decided there")
+  console.log("PASS: proposals of a skill, a server, a rule and a hook each show their change on their Inbox card and are decided there")
 
   // A proposal's ask card, in its Thread or before the Inbox read its proposal, never approves unseen: it leads to the
   // change, or only declines.

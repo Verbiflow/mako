@@ -92,8 +92,6 @@ export const HookProposalSchema = z.lazy(() => z.object({
   hook: HookChangeSchema,
   /** The hook's event, as the card names it. */
   event: z.string().min(1).max(80),
-  /** The hook an edit or a removal changes, as it was: the card shows it struck. */
-  was: z.lazy(() => HookDraftSchema.unwrap().omit({ kind: true })).optional(),
   path: z.string().min(1).max(4096),
   lines: z.array(DiffLineSchema).max(2000),
 }))

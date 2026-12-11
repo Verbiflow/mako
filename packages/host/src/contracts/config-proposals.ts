@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { AuthoringDiffLine } from "./native-authoring.js"
 
 /**
  * An agent's change to the person's configuration beyond its own Thread, saved pending until the person decides
@@ -84,28 +85,9 @@ export type ForwardedOutcome = z.infer<typeof ForwardedOutcomeSchema>
 /** Where a change beyond a Thread applies: the Thread's project (its files, or its repository), or the person everywhere. */
 export type ProposalScope = "project" | "you"
 
-/** A labelled setting on a proposal's card, as it was and as it would be: absent on the side it isn't. */
-export interface ProposalFormField {
-  label: string
-  before?: string
-  after?: string
-  /** A command or an address, which keeps its own letters: shown as inline code. */
-  code?: boolean
-}
-
-/**
- * What a proposal changes as the card's form reads it, never as a file's lines: its settings by label, and its prose
- * as one item per rule (a rule layer's lines) or per paragraph (a skill's instructions), both sides whole so the card
- * marks what changed in place.
- */
-export interface ProposalForm {
-  fields: ProposalFormField[]
-  prose?: { unit: "rule" | "paragraph"; before: string[]; after: string[] }
-}
-
 /**
  * A proposal of every kind but automations' (whose card is Automations' own) as the Inbox's card shows it
- * (`mako:config-proposal`): what it changes and where, the agent's reason, and the change as a form.
+ * (`mako:config-proposal`): what it changes and where, the agent's reason, and the change line by line.
  */
 export interface ConfigProposalView {
   of: Exclude<ProposalKind, "automation">
@@ -115,14 +97,12 @@ export interface ConfigProposalView {
   scope: ProposalScope
   /** What it changes, by name: the skill, the server, the rule layer, the hook's event. */
   target: string
-  /** The file or folder it writes, or the project it applies in: the card's tooltip. */
+  /** The file or folder it writes, or the project it applies in. */
   path?: string
-  /** The project folder it applies in, which the card names by its last part. */
-  project?: string
   why?: string
   /** Why approving it didn't apply. */
   note?: string
-  form: ProposalForm
+  lines: AuthoringDiffLine[]
   /** A server's values by name, which the person gives on its secure card once it's in place: never on this card. */
   secrets?: string[]
 }

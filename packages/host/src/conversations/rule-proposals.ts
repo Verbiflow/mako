@@ -3,11 +3,12 @@ import { ConfigProposals, PROPOSED_NEXT, type ConfigProposalsDeps, type Proposal
 import { RULE_LAYER_CHARS, type ApexRefused, type MemorySaveInput, type MemorySaveResult } from "../contracts/apexes.js"
 import type { ProposedLayer, RuleProposal } from "../contracts/config-kinds.js"
 import type { ConfigProposalView, ProposalChange } from "../contracts/config-proposals.js"
+import type { AuthoringDiffLine } from "../contracts/native-authoring.js"
 
 /**
  * An agent's change to a rule layer (`memory_save` with `rule`, `docs/agent-abilities.md` §4): a line added to, or put
  * in place of another in, the project's rules for its folder (`folder`) or the person's (`you-folder`, `you`). The
- * person approves it on an Inbox card that shows the rule it adds or changes, the one it was struck under it, unless their "Agents may change
+ * person approves it on an Inbox card that shows the layer's words before and after, unless their "Agents may change
  * rules" (`agents.editRules`) lets it apply at once. Taking a rule out is the person's, in Settings › Rules & skills. Lessons
  * (`memory_save` without `rule`) stay the agent's to keep, as before.
  */
@@ -21,6 +22,8 @@ export interface RuleProposalsDeps {
   harnessOf?(conversation: string): string | undefined
   /** The line `CREDENTIAL_TEXT` reads as a secret, which no rule may hold. */
   secret(text: string): boolean
+  /** A diff of two texts, line by line, as every card shows one (`diffLines`). */
+  diff(before: string, after: string): AuthoringDiffLine[]
   store: ProposalStore<RuleProposal> & { load(): Promise<void> }
   proposals: ConfigProposalsDeps
 }
@@ -33,11 +36,6 @@ const LAYER_WORDS = { folder: "the rules for this folder", "you-folder": "your r
 
 function fingerprint(text: string): string {
   return createHash("sha256").update(text.trim()).digest("hex")
-}
-
-/** A layer's rules, one a line, as its card reads them: without a list's mark, and without blank lines. */
-function rulesOf(text: string | undefined): string[] {
-  return (text ?? "").split("\n").map((line) => line.replace(/^\s*[-*•]\s+/, "").trim()).filter(Boolean)
 }
 
 /** A line as it's compared: without a list's mark, spaces or case. */
@@ -125,13 +123,13 @@ export class RuleProposals {
     return { outcome: "proposed", proposal: proposal.id, status: "pending", expiresAt: new Date(proposal.expiresAt).toISOString(), next: PROPOSED_NEXT }
   }
 
-  /** What its Inbox card shows: the layer and its folder, and its rules before and after, which the card compares. */
+  /** What its Inbox card shows: the layer, and its words' change line by line. */
   view(proposal: RuleProposal): ConfigProposalView {
     return {
       of: "rule", id: proposal.id, change: proposal.change, status: proposal.status, scope: proposal.scope, target: LAYER_WORDS[proposal.layer],
-      ...(proposal.folder && { path: proposal.folder, project: proposal.folder }),
+      ...(proposal.folder && { path: proposal.folder }),
       ...(proposal.why && { why: proposal.why }), ...(proposal.note && { note: proposal.note }),
-      form: { fields: [], prose: { unit: "rule", before: rulesOf(proposal.before), after: rulesOf(proposal.after) } },
+      lines: this.#deps.diff(proposal.before ?? "", proposal.after ?? ""),
     }
   }
 }

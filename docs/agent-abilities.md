@@ -153,9 +153,8 @@ its agent hears; the card renders its diff. The lifecycle is the automation one,
 conversation and client key (a retry is the same proposal), the ask, the TTL tick, `decide` with the stale check,
 telling through `noteFromMako`, and the cloud relay. The ask kind `automation-proposal` became `proposal {proposal,
 of, change, target}`; an old ask still reads.
-`personOnlyAsk` covers every proposal. The Inbox's `ProposalAsk` renders any kind as a form marked in place: the
-automation form for automations, and for the rest the `ProposalForm` the host sends (a rule as prose, a skill's fields
-and paragraphs, a server's or a hook's settings), never a line diff.
+`personOnlyAsk` covers every proposal. The Inbox's `ProposalAsk` renders any kind with its diff: the automation field
+diff as today, a text diff for skills and rules, the definition for a server.
 
 - **Thread scope applies at once.** It reaches nothing else.
 - **Project and you are proposals**, unless the person switched on that kind's "Agents may …" (account preferences,

@@ -1,6 +1,6 @@
 import { hostLog, hostWarn } from "./host-log.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
-import { PROPOSAL_TTL_MS, type ConfigProposalView, type ProposalFormField, type ForwardedOutcome, type ProposalCore, type ProposalKind } from "../contracts/config-proposals.js"
+import { PROPOSAL_TTL_MS, type ConfigProposalView, type ForwardedOutcome, type ProposalCore, type ProposalKind } from "../contracts/config-proposals.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /** Where a kind keeps its proposals: pending ones and the newest decided. */
@@ -284,16 +284,4 @@ export class ProposalCards {
   async expire(now: number): Promise<void> {
     for (const kind of this.#kinds.values()) await kind.expire(now)
   }
-}
-
-/** A kind's settings by label as its card's form shows them, in order; `code` for a command or an address. */
-export type FormValues = Map<string, { value: string; code?: true }>
-
-/** Each setting as it was and as it would be, labels in the order the new one gives them and then those it drops. */
-export function compareFormValues(before: FormValues, after: FormValues): ProposalFormField[] {
-  return [...new Set([...after.keys(), ...before.keys()])].map((label) => {
-    const old = before.get(label)
-    const value = after.get(label)
-    return { label, ...(old && { before: old.value }), ...(value && { after: value.value }), ...((old?.code || value?.code) && { code: true }) }
-  })
 }

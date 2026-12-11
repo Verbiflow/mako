@@ -11,32 +11,40 @@ export const PROPOSAL_ASKS = {
   hook: "a7000000-ask0-4000-8000-0000000000ae",
 } as const satisfies Record<CardKind, string>
 
+/** Lines that are all added: a create's change. */
+function added(text: string): ConfigProposalView["lines"] {
+  return text.trimEnd().split("\n").map((line, index) => ({ kind: "add" as const, text: line, after: index + 1 }))
+}
+
 /** The mock desk's pending proposals: an agent asks to add a project skill, a server, a project rule and a hook. */
 export function configProposalsMock(cwd: string) {
+  const skill = "---\nname: release-notes\ndescription: \"Use when cutting a release: write the notes from merged pull requests.\"\n---\n\nList each merged pull request since the last tag, grouped by area.\nLead with what the person will notice.\n"
   const views = new Map<string, ConfigProposalView>([
     ["p-skill-release-notes", {
-      of: "skill", id: "p-skill-release-notes", change: "create", status: "pending", scope: "project", target: "release-notes", path: `${cwd}/.agents/skills/release-notes`, project: cwd,
-      why: "Every release this month I wrote the notes by hand the same way; a skill keeps it the same for every Thread.",
-      form: {
-        fields: [{ label: "Name", after: "release-notes" }, { label: "Description", after: "Use when cutting a release: write the notes from merged pull requests." }],
-        prose: { unit: "paragraph", before: [], after: ["List each merged pull request since the last tag, grouped by area.\nLead with what the person will notice.", "Run `git log --merges` from the last tag to find them."] },
-      },
+      of: "skill", id: "p-skill-release-notes", change: "create", status: "pending", scope: "project", target: "release-notes", path: `${cwd}/.agents/skills/release-notes`,
+      why: "Every release this month I wrote the notes by hand the same way; a skill keeps it the same for every Thread.", lines: added(skill),
     }],
     ["p-mcp-linear", {
       of: "mcp", id: "p-mcp-linear", change: "create", status: "pending", scope: "you", target: "linear",
       why: "You asked for the Linear MCP server: its tools read and update issues from any Thread.",
-      form: { fields: [{ label: "Connects to", after: "https://mcp.linear.app/mcp", code: true }, { label: "Over", after: "HTTP" }, { label: "For", after: "Every Thread" }, { label: "Turned on", after: "Yes" }] },
-      secrets: ["Authorization"],
+      lines: added("name: linear\nhttp: https://mcp.linear.app/mcp\nneeds: Authorization\nfor: every project\non: yes"), secrets: ["Authorization"],
     }],
     ["p-rule-lint", {
-      of: "rule", id: "p-rule-lint", change: "update", status: "pending", scope: "project", target: "the rules for this folder", path: cwd, project: cwd,
-      why: "\"always pnpm in this repo, so pnpm dev\"",
-      form: { fields: [], prose: { unit: "rule", before: ["Keep pull requests under 400 lines."], after: ["Keep pull requests under 400 lines.", "Always use pnpm in this repo, never npm or yarn: `pnpm test`, `pnpm dev`."] } },
+      of: "rule", id: "p-rule-lint", change: "update", status: "pending", scope: "project", target: "the rules for this folder", path: cwd,
+      why: "\"always run lint before committing here\"",
+      lines: [{ kind: "context", text: "Keep pull requests under 400 lines.", before: 1, after: 1 }, { kind: "add", text: "Run npm run lint before every commit.", after: 2 }],
     }],
     ["p-hook-lint", {
-      of: "hook", id: "p-hook-lint", change: "create", status: "pending", scope: "project", target: "PreToolUse in Claude Code", path: `${cwd}/.claude/settings.json`, project: cwd,
+      of: "hook", id: "p-hook-lint", change: "create", status: "pending", scope: "project", target: "PreToolUse in Claude Code", path: `${cwd}/.claude/settings.json`,
       why: "A hook runs lint before each commit whatever the agent remembers.",
-      form: { fields: [{ label: "Event", after: "PreToolUse" }, { label: "Matches", after: "Bash" }, { label: "Runs", after: "npm run lint", code: true }] },
+      lines: [
+        { kind: "context", text: "{", before: 1, after: 1 },
+        { kind: "add", text: "  \"hooks\": {", after: 2 },
+        { kind: "add", text: "    \"PreToolUse\": [{ \"matcher\": \"Bash\", \"hooks\": [{ \"type\": \"command\", \"command\": \"npm run lint\" }] }]", after: 3 },
+        { kind: "add", text: "  },", after: 4 },
+        { kind: "context", text: "  \"permissions\": {}", before: 2, after: 5 },
+        { kind: "context", text: "}", before: 3, after: 6 },
+      ],
     }],
   ])
   const ids = { skill: "p-skill-release-notes", mcp: "p-mcp-linear", rule: "p-rule-lint", hook: "p-hook-lint" } as const satisfies Record<CardKind, string>
