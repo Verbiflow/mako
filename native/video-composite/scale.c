@@ -168,40 +168,53 @@ static double reduce_start(const axis_plan *plan, int first) {
   return fma(first + 0.5, plan->shrink, -0.5) - plan->offset;
 }
 
-/* Vertical lanczos over len bytes: sum c[i] * row_i, rounded, clamped. 16 bytes at a time so it vectorizes. */
-static void reduce_rows(const uint8_t *const *rows, const int16_t *c, int n, int len, uint8_t *restrict out) {
-  int x = 0;
-  for (; x + 16 <= len; x += 16) {
-    int32_t acc[16];
-    for (int k = 0; k < 16; k++) acc[k] = COEFF_ROUND;
-    for (int i = 0; i < n; i++) {
-      const uint8_t *restrict r = rows[i] + x;
-      int32_t ci = c[i];
-      for (int k = 0; k < 16; k++) acc[k] += ci * r[k];
+/* Vertical lanczos over len bytes: sum c[i] * row_i, rounded, clamped. Two taps per pass over an accumulator row keeps
+   each loop simple enough for the compiler to vectorize. Each 4-byte pixel goes to out[16 * pixel], one lane of the
+   interleaved rows the horizontal pass reads. */
+static void reduce_rows(const uint8_t *const *rows, const int16_t *c, int n, int len, int16_t *restrict out) {
+  enum { CHUNK = 1024 };
+  int32_t acc[CHUNK];
+  for (int start = 0; start < len; start += CHUNK) {
+    int m = len - start < CHUNK ? len - start : CHUNK;
+    for (int x = 0; x < m; x++) acc[x] = COEFF_ROUND;
+    int i = 0;
+    for (; i + 1 < n; i += 2) {
+      const uint8_t *restrict ra = rows[i] + start, *restrict rb = rows[i + 1] + start;
+      int32_t ca = c[i], cb = c[i + 1];
+      for (int x = 0; x < m; x++) acc[x] += ca * ra[x] + cb * rb[x];
     }
-    for (int k = 0; k < 16; k++) out[x + k] = clamp_byte(acc[k] >> COEFF_SHIFT);
-  }
-  for (; x < len; x++) {
-    int32_t acc = COEFF_ROUND;
-    for (int i = 0; i < n; i++) acc += c[i] * rows[i][x];
-    out[x] = clamp_byte(acc >> COEFF_SHIFT);
+    if (i < n) {
+      const uint8_t *restrict ra = rows[i] + start;
+      int32_t ca = c[i];
+      for (int x = 0; x < m; x++) acc[x] += ca * ra[x];
+    }
+    int16_t *restrict o = out + (size_t)start * 4;
+    for (int x = 0; x < m; x += 4)
+      for (int ch = 0; ch < 4; ch++) o[4 * x + ch] = clamp_byte(acc[x + ch] >> COEFF_SHIFT);
   }
 }
 
-/* Horizontal lanczos for one output row. Each column's taps start at line + start[x], already padded at the edges. */
-static void reduce_columns(const uint8_t *restrict line, const int32_t *restrict start, const int16_t *restrict coeffs,
-                           int n, int width, uint8_t *restrict out) {
+/* Horizontal lanczos for four output rows at once, from rows interleaved pixel by pixel (pixel x of rows 0..3 in 16
+   consecutive values): each tap is 16 values times one weight.
+   The rounding is added after the sum (the same integer), and every lane is stored before the fourth bytes are set
+   opaque, so the compiler keeps all 16 lanes in vector registers. */
+static void reduce_columns4(const int16_t *restrict quad, const int32_t *restrict start,
+                            const int16_t *restrict coeffs, int n, int width, uint8_t *restrict out, size_t stride,
+                            int rows) {
   for (int x = 0; x < width; x++) {
-    const uint8_t *restrict p = line + start[x];
+    const int16_t *restrict p = quad + start[x];
     const int16_t *restrict c = coeffs + (size_t)x * MAX_POINTS;
-    int32_t s[4] = {COEFF_ROUND, COEFF_ROUND, COEFF_ROUND, COEFF_ROUND};
-    for (int i = 0; i < n; i++)
-      for (int ch = 0; ch < 4; ch++) s[ch] += c[i] * p[4 * i + ch];
-    out[4 * x] = clamp_byte(s[0] >> COEFF_SHIFT);
-    out[4 * x + 1] = clamp_byte(s[1] >> COEFF_SHIFT);
-    out[4 * x + 2] = clamp_byte(s[2] >> COEFF_SHIFT);
-    out[4 * x + 3] = 255;
+    int32_t s[16] = {0};
+    for (int i = 0; i < n; i++) {
+      int16_t ci = c[i];
+      for (int k = 0; k < 16; k++) s[k] += ci * p[16 * i + k];
+    }
+    uint8_t v[16];
+    for (int k = 0; k < 16; k++) v[k] = clamp_byte((s[k] + COEFF_ROUND) >> COEFF_SHIFT);
+    for (int r = 0; r < rows; r++) memcpy(out + (size_t)r * stride + 4 * (size_t)x, v + 4 * r, 4);
   }
+  for (int r = 0; r < rows; r++)
+    for (int x = 0; x < width; x++) out[(size_t)r * stride + 4 * (size_t)x + 3] = 255;
 }
 
 static int resize_reduce(const uint8_t *source, size_t source_stride, const axis_plan *h, const axis_plan *v,
@@ -216,17 +229,17 @@ static int resize_reduce(const uint8_t *source, size_t source_stride, const axis
   /* libvips pads its input by ceil(n/2)-1 copied pixels, so tap 0 sits that far before int(position). */
   int hpad = (hn + 1) / 2 - 1, vpad = (vn + 1) / 2 - 1;
 
-  /* Scratch: per-column tap offsets and masks, then one vertically reduced row. Taps never reach more than the kernel
-     width past either edge, which bounds that row. */
+  /* Scratch: per-column tap offsets and masks, then four vertically reduced rows interleaved pixel by pixel. Taps never
+     reach more than the kernel width past either edge, which bounds a row. */
   int sw = h->in, sh = v->in;
   size_t starts_bytes = align16((size_t)out_width * sizeof(int32_t));
   size_t coeffs_bytes = align16((size_t)out_width * MAX_POINTS * sizeof(int16_t));
-  size_t line_bytes = align16(((size_t)sw + 4 * MAX_POINTS) * 4);
-  uint8_t *base = scratch_get(starts_bytes + coeffs_bytes + line_bytes);
+  size_t quad_bytes = ((size_t)sw + 4 * MAX_POINTS) * 16 * sizeof(int16_t);
+  uint8_t *base = scratch_get(starts_bytes + coeffs_bytes + quad_bytes);
   if (!base) return -1;
   int32_t *starts = (int32_t *)base;
   int16_t *coeffs = (int16_t *)(base + starts_bytes);
-  uint8_t *line = base + starts_bytes + coeffs_bytes;
+  int16_t *quad = (int16_t *)(base + starts_bytes + coeffs_bytes);
 
   /* Columns: reduceh steps its position across each row of the window from the window's left edge. */
   double X = h->kind == AXIS_REDUCE ? reduce_start(h, left) : 0;
@@ -244,33 +257,43 @@ static int resize_reduce(const uint8_t *source, size_t source_stride, const axis
     if (x == 0 || first + hn - 1 > hi) hi = first + hn - 1;
   }
   if (lo < -2 * MAX_POINTS || hi >= sw + 2 * MAX_POINTS) return -1;
-  for (int x = 0; x < out_width; x++) starts[x] = (starts[x] - lo) * 4;
+  for (int x = 0; x < out_width; x++) starts[x] = (starts[x] - lo) * 16;
   int c0 = clamp_index(lo, sw), c1 = clamp_index(hi, sw);
 
   const uint8_t *rows[MAX_POINTS];
+  int span = hi - lo + 1;
   double Y = 0;
-  for (int y = 0; y < out_height; y++) {
-    int oy = top + y;
-    const int16_t *cy = vtab[0];
-    int first = oy;
-    if (v->kind == AXIS_REDUCE) {
-      /* reducev restarts its position at each strip of rows and steps by adding the shrink within it. */
-      int strip_start = MV_RESIZE_ROW_STRIP_FROM_TOP ? top + (oy - top) / MV_RESIZE_ROW_STRIP * MV_RESIZE_ROW_STRIP
-                                                     : oy - oy % MV_RESIZE_ROW_STRIP;
-      if (y == 0 || oy == strip_start) {
-        Y = reduce_start(v, strip_start);
-        for (int k = strip_start; k < oy; k++) Y += v->shrink;
+  /* Rows go four at a time: each is reduced vertically, then the four are reduced horizontally together. */
+  for (int y0 = 0; y0 < out_height; y0 += 4) {
+    int group = out_height - y0 < 4 ? out_height - y0 : 4;
+    for (int r = 0; r < 4; r++) {
+      if (r >= group) {
+        /* Past the last row: its lane is summed but never stored; keep it defined. */
+        for (int x = 0; x < span; x++) memset(quad + (size_t)x * 16 + 4 * r, 0, 8);
+        continue;
       }
-      first = (int)Y - vpad;
-      cy = vtab[position_table(Y)];
-      Y += v->shrink;
+      int y = y0 + r, oy = top + y;
+      const int16_t *cy = vtab[0];
+      int first = oy;
+      if (v->kind == AXIS_REDUCE) {
+        int strip_start = MV_RESIZE_ROW_STRIP_FROM_TOP ? top + (oy - top) / MV_RESIZE_ROW_STRIP * MV_RESIZE_ROW_STRIP
+                                                       : oy - oy % MV_RESIZE_ROW_STRIP;
+        if (y == 0 || oy == strip_start) {
+          Y = reduce_start(v, strip_start);
+          for (int k = strip_start; k < oy; k++) Y += v->shrink;
+        }
+        first = (int)Y - vpad;
+        cy = vtab[position_table(Y)];
+        Y += v->shrink;
+      }
+      for (int i = 0; i < vn; i++) rows[i] = source + (size_t)clamp_index(first + i, sh) * source_stride + (size_t)c0 * 4;
+      int16_t *lane = quad + 4 * r;
+      int16_t *mid = lane + (size_t)(c0 - lo) * 16;
+      reduce_rows(rows, cy, vn, (c1 - c0 + 1) * 4, mid);
+      for (int x = lo; x < c0; x++) memcpy(lane + (size_t)(x - lo) * 16, mid, 8);
+      for (int x = c1 + 1; x <= hi; x++) memcpy(lane + (size_t)(x - lo) * 16, lane + (size_t)(c1 - lo) * 16, 8);
     }
-    for (int i = 0; i < vn; i++) rows[i] = source + (size_t)clamp_index(first + i, sh) * source_stride + (size_t)c0 * 4;
-    uint8_t *mid = line + (size_t)(c0 - lo) * 4;
-    reduce_rows(rows, cy, vn, (c1 - c0 + 1) * 4, mid);
-    for (int x = lo; x < c0; x++) memcpy(line + (size_t)(x - lo) * 4, mid, 4);
-    for (int x = c1 + 1; x <= hi; x++) memcpy(line + (size_t)(x - lo) * 4, line + (size_t)(c1 - lo) * 4, 4);
-    reduce_columns(line, starts, coeffs, hn, out_width, out + (size_t)y * out_stride);
+    reduce_columns4(quad, starts, coeffs, hn, out_width, out + (size_t)y0 * out_stride, out_stride, group);
   }
   return 0;
 }
@@ -321,11 +344,12 @@ static void cubic_columns(const uint8_t *restrict padded, const int32_t *restric
 /* The vertical Catmull-Rom sum of 4 rounded rows, clamped; the fourth byte of each pixel is opaque. */
 static void cubic_rows(const int16_t *restrict l0, const int16_t *restrict l1, const int16_t *restrict l2,
                        const int16_t *restrict l3, const int *cy, int n, uint8_t *restrict out) {
-  int32_t c0 = cy[0], c1 = cy[1], c2 = cy[2], c3 = cy[3];
+  int16_t c0 = (int16_t)cy[0], c1 = (int16_t)cy[1], c2 = (int16_t)cy[2], c3 = (int16_t)cy[3];
   for (int i = 0; i < n; i++) {
     int32_t s = (c0 * l0[i] + c1 * l1[i] + c2 * l2[i] + c3 * l3[i] + COEFF_ROUND) >> COEFF_SHIFT;
-    out[i] = (i & 3) == 3 ? 255 : clamp_byte(s);
+    out[i] = clamp_byte(s);
   }
+  for (int i = 3; i < n; i += 4) out[i] = 255;
 }
 
 static int resize_enlarge(const uint8_t *source, size_t source_stride, const axis_plan *h, const axis_plan *v,
