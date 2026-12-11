@@ -428,6 +428,23 @@ key and the person sees a dialog for it. Its navigations can also stall until
 someone answers. A person's own browser on their own profile never gets these
 flags, because its cookies are encrypted with their real key.
 
+The dialog does more harm than the one browser it stalls. While it is open,
+other programs' reads of the login keychain wait behind it, and agents' coding
+tools keep their sign-ins there. On 2026-12-11 a benchmark started Chrome for
+Testing by hand, without the flags, and its dialog stayed open for over an hour.
+Fins failed as signed out, Threads hung while starting, and Mako had to be
+restarted. So the flags are a rule, not a habit: every launch takes them from
+`ownProfileChromiumFlags`, directly or through `HEADLESS_CHROME_ARGS`
+(`scripts/lib/headless-chrome.ts`), and never copies the flag by hand.
+`scripts/check-chromium-launch-flags.mjs` runs in `npm run lint`. It fails any
+array of launch arguments that holds `--remote-debugging-port`,
+`--remote-debugging-pipe`, `--user-data-dir=` or `--headless=` without them. It
+also fails a Playwright launch with `ignoreDefaultArgs`, which drops the
+no-keychain flags Playwright otherwise adds itself. The few launches that rightly
+go without the flags are listed in the check, each with its reason: the person's
+own application, Mako itself, and Windows-only scripts. A scratch script outside
+the repository isn't checked, so it imports the same function.
+
 External browsers are capability-discovered Chromium profiles, not a product
 allowlist: `browser-extension-setup.ts` recognizes bounded user-data roots from
 their standard `Local State` browser/profile records, so branded forks use the
