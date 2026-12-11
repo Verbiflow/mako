@@ -7,7 +7,7 @@ import {
   RecordingRenderer,
   type RecordingLayout,
 } from "./recording-render.js"
-import { helperComposes } from "./video-helper-composite.js"
+import { helperComposition, helperDraws, type HelperComposition } from "./video-helper-composite.js"
 
 const port = parentPort
 if (!port) throw new Error("Video encoder must run in its owned worker")
@@ -40,8 +40,8 @@ let width = 0,
   height = 0
 let pixels: Buffer | undefined
 let queuedFrames = 0
-/** The helper decodes and composes pictures itself (`helperComposes`), and the JPEG it was last given. */
-let composes = false
+/** What the helper composes itself (`helperComposition`), if anything, and the JPEG it was last given. */
+let composition: HelperComposition | undefined
 let lastJpeg: Buffer | undefined
 let rendering: Promise<void> = Promise.resolve()
 let writing: Promise<void> = Promise.resolve()
@@ -60,15 +60,6 @@ function releasePixels() {
     throw new Error("Video worker cannot release unowned frame memory")
   pixels.buffer.transfer(0)
   pixels = undefined
-}
-/**
- * Whether the helper draws this picture as sharp would. It decodes only JPEG, which every screencast frame is; another
- * source picture (a PNG) is rendered here. sharp decodes a JPEG it shrinks by three or more at a fraction of its size
- * (shrink-on-load), which the helper doesn't, so such a picture is rendered here too.
- */
-function helperDraws(source: Buffer, frame: { width: number; height: number }, layout: RecordingLayout) {
-  const jpeg = source.length > 3 && source[0] === 0xff && source[1] === 0xd8 && source[2] === 0xff
-  return jpeg && Math.max(frame.width / layout.canvas.width, frame.height / layout.canvas.height) < 3
 }
 port.on("message", (input) => {
   const parsed = command.safeParse(input)
@@ -108,8 +99,8 @@ port.on("message", (input) => {
         if (value.image) {
           const { bytes, frame, ...overlay } = value.image
           const source = Buffer.from(bytes)
-          const layout = composes ? await renderer.layout(frame, value.at, overlay, width, height) : undefined
-          if (layout && helperDraws(source, frame, layout)) {
+          const layout = composition ? await renderer.layout(frame, value.at, overlay, width, height) : undefined
+          if (composition && layout && helperDraws(composition, source, frame, layout.canvas)) {
             // The same page picture as last time (the pointer moved over a still page) isn't sent again.
             composed = { layout, jpeg: lastJpeg?.equals(source) ? undefined : source }
             lastJpeg = source
@@ -119,7 +110,7 @@ port.on("message", (input) => {
         await writing
         const pipeStart = performance.now()
         if (composed) writing = encoder!.compose(composed.layout, composed.jpeg, value.pts)
-        else if (!image && composes) writing = encoder!.again(value.pts)
+        else if (!image && composition) writing = encoder!.again(value.pts)
         else {
           image ??= pixels
           if (!image || image.length !== frameBytes)
@@ -153,7 +144,7 @@ port.on("message", (input) => {
   void (async () => {
     if (value.kind === "initialize") {
       if (encoder) throw new Error("Video encoder is already initialized")
-      composes = await helperComposes(recordingEncoder())
+      composition = await helperComposition(recordingEncoder())
       encoder = new RecordingEncoderProcess(
         settings.directory,
         value.width,

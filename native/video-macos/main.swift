@@ -72,7 +72,7 @@ if kind == "poster" {
 }
 // A recording's pictures, composed here from its screencast's JPEGs and the sprites its host gives.
 if kind == "features" {
-  print("{\"composite\":\(MV_COMPOSITE_VERSION)}")
+  print("{\"composite\":\(MV_COMPOSITE_VERSION),\"reduce\":\(MV_COMPOSITE_REDUCE)}")
   exit(0)
 }
 switch kind {

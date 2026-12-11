@@ -9,7 +9,7 @@ import { VideoHelper, helperCapture, helperWindowSource, linuxDesktop, portalMon
 import { decodeControlVideo, type ControlVideoPacket } from "@mako/control-runtime/contracts"
 import { writeFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
-import { againBody, composedPictureBody, helperComposes, releaseBody, spriteBody } from "../packages/control-runtime/src/video-helper-composite.js"
+import { againBody, composedPictureBody, helperComposition, helperDraws, releaseBody, spriteBody } from "../packages/control-runtime/src/video-helper-composite.js"
 import { HelperSprites } from "../packages/control-runtime/src/recording-encoder-process.js"
 import { RECORDING_BACKGROUND, RecordingRenderer } from "../packages/control-runtime/src/recording-render.js"
 
@@ -84,11 +84,27 @@ const said = async (name: string, features: string | undefined) => {
   await writeFile(path, `${features === undefined ? "delete process.env.FAKE_VIDEO_FEATURES" : `process.env.FAKE_VIDEO_FEATURES = ${JSON.stringify(features)}`}\nawait import(${JSON.stringify(pathToFileURL(fake).href)})\n`)
   return path
 }
-assert.equal(await helperComposes(await said("old", undefined)), false, "a helper without `features` composes nothing")
-assert.equal(await helperComposes(await said("other", "{\"composite\":2}")), false, "nor one of another version")
-assert.equal(await helperComposes(await said("broken", "not json")), false, "nor one whose answer can't be read")
+assert.equal(await helperComposition(await said("old", undefined)), undefined, "a helper without `features` composes nothing")
+assert.equal(await helperComposition(await said("other", "{\"composite\":2}")), undefined, "nor one of another version")
+assert.equal(await helperComposition(await said("broken", "not json")), undefined, "nor one whose answer can't be read")
 const composing = await said("composing", "{\"composite\":1}")
-assert.equal(await helperComposes(composing), true)
+assert.deepEqual(await helperComposition(composing), { reduce: false }, "one that doesn't say `reduce` composes pictures at their size or larger")
+assert.deepEqual(await helperComposition(await said("reducing", "{\"composite\":1,\"reduce\":1}")), { reduce: true })
+
+// Which pictures a composing helper is given: JPEGs kept at their size or enlarged (zoom) everywhere, reduced ones only
+// where it reduces exactly, and never a PNG or a JPEG sharp would shrink on load (by three or more).
+{
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0])
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+  const video = { width: 1280, height: 800 }
+  for (const reduce of [false, true]) {
+    assert.equal(helperDraws({ reduce }, jpeg, video, video), true, "1:1")
+    assert.equal(helperDraws({ reduce }, jpeg, video, { width: 1920, height: 1200 }), true, "enlarged, as zoom draws it")
+    assert.equal(helperDraws({ reduce }, jpeg, { width: 1920, height: 1200 }, video), reduce, "reduced")
+    assert.equal(helperDraws({ reduce }, jpeg, { width: 3840, height: 2400 }, video), false, "shrunk on load")
+    assert.equal(helperDraws({ reduce }, png, video, video), false, "not a JPEG")
+  }
+}
 
 // Composed pictures: each sprite goes once, before the first picture that names it, and is named by id after; the
 // sprites come in drawing order (the ripple under the pointer); past the budget the least recently drawn are released,

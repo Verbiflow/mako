@@ -15,11 +15,12 @@ import { ControlRecording } from "../packages/control-runtime/src/control-record
 import { readMp4 } from "../packages/control-runtime/src/mp4.js"
 import { HelperSprites, premultiply } from "../packages/control-runtime/src/recording-encoder-process.js"
 import { RECORDING_BACKGROUND, RecordingRenderer, type RecordingOverlay } from "../packages/control-runtime/src/recording-render.js"
-import { composedPictureBody, helperCommandHeader, helperComposes, spriteBody, releaseBody } from "../packages/control-runtime/src/video-helper-composite.js"
+import { composedPictureBody, helperCommandHeader, helperComposition, helperDraws, spriteBody, releaseBody } from "../packages/control-runtime/src/video-helper-composite.js"
 import { videoHelperExecutable } from "../packages/control-runtime/src/video-helper.js"
 
 const helper = videoHelperExecutable()
-if (process.platform === "win32" || !helper || !(await helperComposes(helper))) {
+const composition = helper && process.platform !== "win32" ? await helperComposition(helper) : undefined
+if (!helper || !composition) {
   console.log("Recording composite: skipped, no composing video helper here (node scripts/build-video-helper.mjs)")
   process.exit(0)
 }
@@ -159,6 +160,13 @@ async function record(name: string, old: boolean) {
     for (const [index, overlay] of overlays.entries()) {
       const at = 120 * index
       const layout = await renderer.layout(frame, at, overlay, width, height)
+      // A reduced picture goes to the helper only where it says it reduces exactly (arm64); elsewhere the host renders it.
+      const reduced = jpegWidth > width
+      assert.equal(helperDraws(composition, jpeg, frame, layout.canvas), !reduced || composition.reduce, `${jpegWidth}×${jpegHeight} goes where the helper's features say`)
+      if (reduced && !composition.reduce) {
+        console.log(`Recording composite: ${jpegWidth}×${jpegHeight} into ${width}×${height} is rendered by the host here; this helper doesn't declare reduce`)
+        continue
+      }
       const ids = sprites.place(layout, (id, sprite) => send("S", spriteBody(id, sprite.width, sprite.height, premultiply(sprite))), (id) => send("X", releaseBody(id)))
       const drawn = new Promise<Buffer>((resolve) => waiting.push(resolve))
       send("F", composedPictureBody(++sequence, at, { width, height, background: RECORDING_BACKGROUND, canvas: layout.canvas, sprites: ids, jpeg }))

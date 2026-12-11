@@ -1154,9 +1154,21 @@ pointer. `native/video-composite/composite.h` documents the commands.
   decoder.
 - Scale. `native/video-composite/scale.c` ports libvips 8.18's resize as sharp 0.35 runs it, byte for byte: Lanczos3
   reduce in libvips's row strips, bicubic enlarge, its rounding and fused multiply-adds
-  (`npm run test:video-composite-scale`, 472 cases, 0 bytes differ on a Mac and in a Linux container). sharp decodes
-  a JPEG it shrinks three times or more at a fraction of its size, which the helper doesn't, so such a picture is still
-  rendered on the host.
+  (`npm run test:video-composite-scale`, 472 cases, 0 bytes differ on a Mac and in an arm64 Linux container). sharp
+  decodes a JPEG it shrinks three times or more at a fraction of its size, which the helper doesn't, so such a picture
+  is still rendered on the host. On x86-64, sharp's own reductions differ from it by up to 5 levels at some positions
+  (CI's x64 runner, 54–82 dB, in synthetic boundary cases only; the same scale.c built for x86-64 matches a Mac's
+  sharp), so a helper declares `"reduce":1` only where it is proven exact (arm64, `MV_COMPOSITE_REDUCE`). Elsewhere the
+  host renders any picture it makes smaller; pictures kept at their size or enlarged, as zoom draws them, go to the
+  helper everywhere.
+
+  | Picture | arm64 (Mac, Linux) | x86-64 (Linux) |
+  | --- | --- | --- |
+  | Kept at its size (1:1) | helper | helper |
+  | Enlarged (zoom, a small page in a larger video) | helper | helper |
+  | Reduced by less than 3 (a HiDPI page, a smaller video) | helper | host |
+  | Reduced by 3 or more (shrink-on-load) | host | host |
+  | Not a JPEG | host | host |
 - Blend. Premultiplied sprites over the picture, rounded.
 
 The zoomed window used to pass through a quality 80 JPEG between its two sharp steps, because its `toBuffer()` had
@@ -1182,7 +1194,7 @@ are unanswered by a unit. Units come in order, so one skipped by the encoder is 
 one comes.
 
 **Negotiated.** The host asks `mako-video features` as a recording starts and composes only with one that answers
-`"composite":1`. The Windows helper, an older helper and one whose answer can't be read get rendered pictures as
+`"composite":1`, and gives it reduced pictures only if it also answers `"reduce":1` (`helperDraws`). The Windows helper, an older helper and one whose answer can't be read get rendered pictures as
 before (`scripts/test-video-helper-protocol.ts`, `scripts/test-recording-composite.ts`).
 
 **Measured** on an Apple silicon Mac (other work running, load average 6–10), `bench-control-media.mjs --only=recording`,

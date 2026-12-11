@@ -160,7 +160,10 @@ try {
   assert.equal(ended, undefined)
 
   // 6.
-  assert.equal(JSON.parse(execFileSync(helper, ["features"], { encoding: "utf8" }).trim()).composite, 1, "features names the composite version")
+  const features = JSON.parse(execFileSync(helper, ["features"], { encoding: "utf8" }).trim())
+  assert.equal(features.composite, 1, "features names the composite version")
+  // scale.c reduces exactly as sharp does on arm64 only (scripts/test-video-composite-scale.mjs); elsewhere the host does.
+  assert.equal(features.reduce, process.arch === "arm64" ? 1 : 0, "features says reduce only where it is exact")
   const [pageWidth, pageHeight] = [64, 48]
   const page = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${pageWidth}" height="${pageHeight}">
     <defs><linearGradient id="g"><stop offset="0" stop-color="#1e6bd6"/><stop offset="1" stop-color="#f0c419"/></linearGradient></defs>

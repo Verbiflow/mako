@@ -583,7 +583,7 @@ export const STEPS = [
   [1, "tsx scripts/test-transport-agreement.ts"],
   [1, "node scripts/test-ui-feedback.mjs"],
   // The helpers' C port of sharp's resize, compared byte for byte with sharp (it compiles with the runner's cc).
-  [4, "node scripts/test-video-composite-scale.mjs"],
+  [4, "tsx scripts/test-video-composite-scale.mjs"],
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-warm-open.ts"],
   [2, "node scripts/test-web-proxy.mjs"],
   [2, "tsx scripts/test-window-shutdown.ts"],

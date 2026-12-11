@@ -6,16 +6,22 @@
 // recording renderer gives it today. scale.c is also built for sharp given raw pixels (libvips reduces those in
 // differently aligned strips of rows, see MV_RESIZE_ROW_STRIP) and checked against sharp given the decoded pixels.
 //
+// A helper says whether it reduces exactly (MV_COMPOSITE_REDUCE in composite.h, `reduce` in `mako-video features`),
+// and is given reduced pictures only if it does. Built where it doesn't (x86-64 today), each reduce case must go to the
+// host's renderer instead (`helperDraws`): that is what this checks there, printing how far scale.c is from sharp for
+// the work that would turn it on, without failing on it.
+//
 // Compiles scale.c with a small C harness into a temporary folder (never the checkout). Timings are printed for
 // information only; nothing here asserts on time.
 //
-//   node scripts/test-video-composite-scale.mjs [--cc <compiler>] [--keep]
+//   tsx scripts/test-video-composite-scale.mjs [--cc <compiler>] [--keep]
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import sharp from "sharp"
+import { helperDraws } from "../packages/control-runtime/src/video-helper-composite.ts"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const args = process.argv.slice(2)
@@ -168,6 +174,15 @@ const binaries = {
   jpeg: compile("harness-jpeg", []),
   raw: compile("harness-raw", ["-DMV_RESIZE_ROW_STRIP=16", "-DMV_RESIZE_ROW_STRIP_FROM_TOP=1"]),
 }
+/** What a helper built here with this compiler declares: whether it reduces exactly (MV_COMPOSITE_REDUCE). */
+function declaredReduce() {
+  const probe = join(work, "reduce.c")
+  writeFileSync(probe, '#include <stdio.h>\n#include "composite.h"\nint main(void) { printf("%d\\n", MV_COMPOSITE_REDUCE); return 0; }\n')
+  execFileSync(cc, ["-I", join(root, "native/video-composite"), probe, "-o", join(work, "reduce")], { stdio: "inherit" })
+  return execFileSync(join(work, "reduce")).toString().trim() === "1"
+}
+const reduce = declaredReduce()
+console.log(`MV_COMPOSITE_REDUCE ${reduce ? 1 : 0} here: reduced pictures go ${reduce ? "to the helper" : "to the host's renderer"}`)
 const pictures = new Map()
 async function input(width, height) {
   const key = `${width}x${height}`
@@ -224,9 +239,21 @@ function windows(resized, size) {
 }
 
 let failures = 0
+let rendered = 0
 for (const item of cases) {
   const source = await input(...item.source)
   const shrinkValue = Math.max(source.width / item.canvas.width, source.height / item.canvas.height)
+  // Where the host sends this picture: to the helper when kept or enlarged, and when reduced (below shrink-on-load's
+  // three) only by a helper that declares reduce. A reduction one built here doesn't declare is the host's to render,
+  // so scale.c's bytes for it are information only.
+  const native = helperDraws({ reduce }, source.jpeg, source, item.canvas)
+  const expected = shrinkValue <= 1 || (reduce && shrinkValue < 3)
+  if (native !== expected) failures++
+  const counts = shrinkValue <= 1 || reduce
+  if (!counts) rendered++
+  if (native !== expected || !counts)
+    console.log(`${native === expected ? "host" : "FAIL"} ${item.name}: ${native ? "goes to the helper" : "is rendered by the host"}` +
+      (counts ? "" : "; scale.c against sharp below is for information"))
   const shrink = { h: shrinkValue, v: shrinkValue }
   const contain = await sharpContain(source, item.canvas.width, item.canvas.height)
   const full = runNative(binaries.jpeg, source, shrink, { left: 0, top: 0, width: 1, height: 1 }, 1)
@@ -234,7 +261,7 @@ for (const item of cases) {
     top: Math.trunc((item.canvas.height - full.size.height) / 2) }
   const sizeMatches = full.size.width === contain.resized.width && full.size.height === contain.resized.height &&
     embed.left === contain.left && embed.top === contain.top
-  if (!sizeMatches) failures++
+  if (!sizeMatches && counts) failures++
   console.log(`${sizeMatches ? "ok  " : "FAIL"} ${item.name}: shrink ${shrinkValue.toFixed(6)}, resized ` +
     `${full.size.width}x${full.size.height} at ${embed.left},${embed.top} (sharp ${contain.resized.width}x` +
     `${contain.resized.height} at ${contain.left},${contain.top})`)
@@ -243,11 +270,11 @@ for (const item of cases) {
       // From a shrink of 3, sharp decodes a JPEG at reduced size first (scale.h): there's nothing to compare.
       if (from === "jpeg" && shrinkValue >= 3) continue
       const reference = await sharpWindow(source, from, item.canvas, contain, window)
-      const native = runNative(binaries[from], source, shrink, window, from === "jpeg" ? 5 : 1)
-      const result = compare(reference, native.pixels, window)
-      if (result.differing) failures++
-      const timing = from === "jpeg" ? ` ${native.ms.toFixed(2)} ms` : ""
-      console.log(`  ${result.differing ? "FAIL" : "ok  "} ${from.padEnd(4)} window ${window.width}x${window.height}` +
+      const run = runNative(binaries[from], source, shrink, window, from === "jpeg" ? 5 : 1)
+      const result = compare(reference, run.pixels, window)
+      if (result.differing && counts) failures++
+      const timing = from === "jpeg" ? ` ${run.ms.toFixed(2)} ms` : ""
+      console.log(`  ${result.differing ? (counts ? "FAIL" : "info") : "ok  "} ${from.padEnd(4)} window ${window.width}x${window.height}` +
         ` at ${window.left},${window.top}: ${result.differing} bytes differ` +
         (result.differing ? ` (max ${result.maximum}, mean ${result.mean.toFixed(4)}, PSNR ${result.psnr.toFixed(1)} dB)` : "") +
         timing)
@@ -260,4 +287,6 @@ if (failures) {
   console.error(`${failures} comparisons differ from sharp`)
   process.exit(1)
 }
-console.log("scale.c matches sharp byte for byte")
+console.log(rendered
+  ? `scale.c matches sharp byte for byte in every case a helper built here draws; ${rendered} reduce cases go to the host's renderer`
+  : "scale.c matches sharp byte for byte")

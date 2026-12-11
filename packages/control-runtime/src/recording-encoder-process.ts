@@ -156,7 +156,7 @@ export class RecordingEncoderProcess {
   }
 
   /**
-   * A picture the helper composes (`helperComposes`): the screencast's JPEG (none when the page is the one it was last sent) laid out
+   * A picture the helper composes (`helperDraws`): the screencast's JPEG (none when the page is the one it was last sent) laid out
    * as `layout` says, presented `atMs` into the video. Sprites it hasn't been given go first.
    */
   compose(layout: RecordingLayout, jpeg: Uint8Array | undefined, atMs: number) {

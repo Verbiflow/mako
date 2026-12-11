@@ -1345,9 +1345,9 @@ int main(int argc, char **argv) {
   int arg = 2;
   if (!strcmp(argv[1], "features")) {
 #ifdef MAKO_PORTAL
-    printf("{\"x11\":true,\"portal\":true,\"composite\":%d}\n", MV_COMPOSITE_VERSION);
+    printf("{\"x11\":true,\"portal\":true,\"composite\":%d,\"reduce\":%d}\n", MV_COMPOSITE_VERSION, MV_COMPOSITE_REDUCE);
 #else
-    printf("{\"x11\":true,\"portal\":false,\"composite\":%d}\n", MV_COMPOSITE_VERSION);
+    printf("{\"x11\":true,\"portal\":false,\"composite\":%d,\"reduce\":%d}\n", MV_COMPOSITE_VERSION, MV_COMPOSITE_REDUCE);
 #endif
     return 0;
   }

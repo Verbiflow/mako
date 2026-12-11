@@ -14,8 +14,12 @@ import { command } from "./processes.js"
  */
 export const RECORDING_COMPOSITE_VERSION = 1
 
-/** What `mako-video features` says, as far as this host reads it: the recording picture version it composes, if any. */
-const HelperFeatures = z.lazy(() => z.object({ composite: z.number().optional() }))
+/**
+ * What `mako-video features` says, as far as this host reads it: the recording picture version it composes, if any,
+ * and whether it reduces pictures exactly as sharp does (`MV_COMPOSITE_REDUCE`). A helper that doesn't say `reduce`
+ * composes only pictures kept at their size or enlarged.
+ */
+const HelperFeatures = z.lazy(() => z.object({ composite: z.number().optional(), reduce: z.number().optional() }))
 
 /**
  * What a helper says it can do (`mako-video features`, a JSON object on its last line), asked as a recording starts. A
@@ -31,9 +35,34 @@ export async function videoHelperFeatures(executable: string): Promise<z.infer<t
   }
 }
 
-/** Whether a helper composes recording pictures itself, at the version this host sends. */
-export async function helperComposes(executable: string): Promise<boolean> {
-  return (await videoHelperFeatures(executable)).composite === RECORDING_COMPOSITE_VERSION
+/** What a helper composes, when it composes recording pictures at the version this host sends. */
+export interface HelperComposition {
+  /** It reduces pictures exactly as sharp does, besides keeping them at their size and enlarging them. */
+  reduce: boolean
+}
+
+/** What a helper composes itself, at the version this host sends; none when it composes nothing. */
+export async function helperComposition(executable: string): Promise<HelperComposition | undefined> {
+  const features = await videoHelperFeatures(executable)
+  return features.composite === RECORDING_COMPOSITE_VERSION ? { reduce: features.reduce === 1 } : undefined
+}
+
+/**
+ * Whether a composing helper draws this picture as sharp would, so the host sends it the JPEG rather than rendering
+ * the picture itself. The helper decodes only JPEG, which every screencast frame is; another source picture (a PNG)
+ * is rendered by the host. sharp decodes a JPEG it shrinks by three or more at a fraction of its size
+ * (shrink-on-load), which the helper doesn't. And a picture made smaller goes to the helper only if it says it
+ * reduces exactly (`reduce`); kept at its size or enlarged, as zoom does, it matches everywhere.
+ */
+export function helperDraws(
+  composition: HelperComposition,
+  source: Uint8Array,
+  size: { width: number; height: number },
+  canvas: { width: number; height: number }
+): boolean {
+  const jpeg = source.length > 3 && source[0] === 0xff && source[1] === 0xd8 && source[2] === 0xff
+  const shrink = Math.max(size.width / canvas.width, size.height / canvas.height)
+  return jpeg && shrink < 3 && (shrink <= 1 || composition.reduce)
 }
 
 /** One recording picture for a composing helper: where the page's picture and each sprite go. */

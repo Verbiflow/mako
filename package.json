@@ -332,7 +332,7 @@
     "clean:fixture-sessions": "tsx scripts/clean-fixture-sessions.ts",
     "test:desk-browser-electron": "npm run build:electron && electron scripts/test-desk-browser-electron.mjs",
     "test:live-video-electron": "npm run build:electron && electron scripts/test-live-video-electron.mjs",
-    "test:video-composite-scale": "node scripts/test-video-composite-scale.mjs",
+    "test:video-composite-scale": "tsx scripts/test-video-composite-scale.mjs",
     "test:recording-composite": "tsx scripts/test-recording-composite.ts",
     "test:control-api-e2e": "npm run build:electron && node scripts/test-control-api-e2e.mjs",
     "audit:control-typing": "npm run build:electron && node scripts/audit-control-typing.mjs",

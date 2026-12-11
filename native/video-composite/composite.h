@@ -24,6 +24,18 @@
 /** The version of the picture above, as `mako-video features` names it ("composite"). */
 #define MV_COMPOSITE_VERSION 1
 
+/**
+ * Whether this build reduces a picture (resizes it smaller) exactly as sharp does, as `mako-video features` says
+ * ("reduce"). scale.c matches sharp byte for byte on arm64; on x86-64 sharp's reductions differ from it by a few levels
+ * at some positions (scripts/test-video-composite-scale.mjs), so a host renders those pictures itself there. Pictures
+ * kept at their size or enlarged match everywhere.
+ */
+#if defined(__aarch64__) || defined(__arm64__)
+#define MV_COMPOSITE_REDUCE 1
+#else
+#define MV_COMPOSITE_REDUCE 0
+#endif
+
 typedef struct {
   uint32_t sequence;
   double captured_at;
