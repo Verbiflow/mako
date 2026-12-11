@@ -234,7 +234,7 @@ import { APEX_ASK_BY_MAX_MS, APEX_MAIL_HOPS, ApexMailDeliverySchema, apexMailAdd
 import { agoWords, ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, sentBackMail, type AccountApex, type MailAccount } from "./apex-mail.js"
 import { mailWords } from "../contracts/apex-mail-words.js"
 import { handleCode, threadCode } from "../contracts/thread-handles.js"
-import type { PullOutcome, PullReading, PullWaitUntil } from "../contracts/pull-waits.js"
+import { pullStandingOutcome, pullWakeNote, type PullOutcome, type PullReading, type PullWaitUntil } from "../contracts/pull-waits.js"
 import type { PullTarget as ReadTarget } from "../git/index.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { PollAnswers, turnOf } from "../base/poll-answers.js"
@@ -5398,6 +5398,10 @@ export class Agents implements AgentOperations, ConversationChildren {
         if (item.until !== "merge") return { refused: "never", why: `${item.pull} is merged already: its checks and reviews won't change now.` }
         met[turnWaitItemKey(item)] = { at: this.now(), words: "merged" }
       }
+      // Out of the merge queue with nothing to put it back: a wait for its merge would never end by itself, so the
+      // agent hears so now, with the queue's reason, instead of waiting on it.
+      const standing = reading ? pullStandingOutcome(reading, item.until) : undefined
+      if (reading && standing) met[turnWaitItemKey(item)] = { at: this.now(), words: clipped(pullWakeNote(item.pull, reading.url, standing).slice(`Mako: PR ${item.pull} `.length), MET_WORDS_MAX) }
       pulls.set(index, item)
     }
     for (const [index, on] of asked.entries()) {
