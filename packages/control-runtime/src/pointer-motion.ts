@@ -289,6 +289,8 @@ export function pointerAt(samples: readonly PointerSample[], at: number, view: P
   // Appear where it first shows; leave when told.
   const appear = easeOut((at - appearedAt) / APPEAR_MS)
   const leave = moment.leaveAt !== undefined && at > moment.leaveAt ? easeOut((at - moment.leaveAt) / LEAVE_MS) : 0
+  // Gone once it has left, so whoever draws it can stop.
+  if (leave >= 1) return {}
   const opacity = appear * (1 - leave)
   const blur = (1 - appear) * 3 + leave * 3
   let scale = (0.72 + 0.28 * appear) * (1 - 0.2 * leave)

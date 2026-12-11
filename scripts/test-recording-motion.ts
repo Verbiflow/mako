@@ -28,7 +28,7 @@ import {
   pointerHeight,
   pointerSvg,
   poseCssTransform,
-  poseSvgTransform,
+  poseMatrix,
 } from "../packages/control-runtime/src/pointer-art.js"
 
 // The agent's pointer moves the same way in the live view and in a recording: a spring along a scored arc, landing
@@ -122,7 +122,8 @@ assert.equal(pointerAt(still, IDLE_AFTER_MS - 1, view, { working: true }).pose!.
 // Leaving: a fade and a blur once the view stops being live.
 const leaving = pointerAt(still, 5000 + LEAVE_MS / 2, view, { leaveAt: 5000 }).pose!
 assert.ok(leaving.opacity > 0 && leaving.opacity < 1 && leaving.blur > 0)
-assert.equal(pointerAt(still, 5000 + LEAVE_MS, view, { leaveAt: 5000 }).pose!.opacity, 0)
+// Once it has left there is nothing to draw, so the live view stops its frames.
+assert.equal(pointerAt(still, 5000 + LEAVE_MS, view, { leaveAt: 5000 }).pose, undefined)
 
 // Key hints: runs of keys join, long text keeps its end, and the hint goes after a while.
 const keys = [{ at: 100, text: "Atlas" }, { at: 300, key: "⏎" }, { at: 5000, key: "⌘A" }]
@@ -164,7 +165,12 @@ assert.equal((svg.match(new RegExp(POINTER_ACCENT, "g")) ?? []).length, 2, "The 
 assert.ok(!pointerSvg({ height: 30, accent: '"/><script>' }).includes("<script>"), "An accent can't escape its attribute")
 const box = pointerBox(30)
 assert.ok(box.tipX > 0 && box.tipX < box.width && box.tipY > 0 && box.tipY < box.height)
-const pose = { x: 0, y: 0, opacity: 1, blur: 0, scale: 0.9, lean: 12, stretch: 1.1, travel: 30, driftX: 0.5, driftY: 0 }
-assert.match(poseSvgTransform(pose), /rotate\(30\) scale\(1\.1 0\.953\) rotate\(-30\) rotate\(12\) scale\(0\.9\)/)
-assert.match(poseCssTransform(pose, 2), /^translate\(1px, 0px\) rotate\(30deg\) scale\(1\.1, 0\.953\) rotate\(-30deg\) rotate\(12deg\) scale\(0\.9\)$/)
+// One matrix poses the pointer for both renderers: the live view's CSS and a recording's pixels.
+const rest = { x: 0, y: 0, opacity: 1, blur: 0, scale: 1, lean: 0, stretch: 1, travel: 0, driftX: 0, driftY: 0 }
+assert.deepEqual(poseMatrix(rest, 2).map((value) => Math.round(value * 1e6) / 1e6), [1, 0, 0, 1, 0, 0], "At rest it is the identity")
+const turned = poseMatrix({ ...rest, lean: 90, driftX: 0.5 }, 2)
+assert.ok(Math.abs(turned[0]) < 1e-9 && Math.abs(turned[1] - 1) < 1e-9 && turned[4] === 1, "A lean turns it clockwise on screen; drift is in artwork units")
+const stretched = poseMatrix({ ...rest, stretch: 1.21, travel: 0 }, 1)
+assert.ok(Math.abs(stretched[0] - 1.21) < 1e-9 && Math.abs(stretched[3] - 1 / 1.1) < 1e-9, "It stretches along its travel and narrows across it")
+assert.match(poseCssTransform({ ...rest, lean: 90 }, 1), /^matrix\(0, 1, -1, 0, 0, 0\)$/)
 console.log("pointer motion: springs along scored arcs, leans and stretches in travel, squashes, appears, drifts, leaves; recording zoom follows smoothly")

@@ -1,6 +1,6 @@
 /**
  * Mako's agent pointer, drawn the same way everywhere: the live view paints this artwork as an image and moves it
- * with CSS, and a recording rasterizes it with the pose baked in. Its look is a dark arrow with a white rim, a soft
+ * with CSS, and a recording moves its pixels by the same matrix (`poseMatrix`). Its look is a dark arrow with a white rim, a soft
  * contact shadow and a two-layer glow in the accent: a tight bright edge and a wide soft halo, so it reads on light
  * and dark pages alike and says "the agent" rather than "your mouse".
  *
@@ -37,28 +37,27 @@ function safeColour(colour: string | undefined) {
 
 const round = (value: number, places = 3) => Number(value.toFixed(places))
 
-/** The pose's turn, stretch and drift as an SVG transform about the tip, in the artwork's units. */
-export function poseSvgTransform(pose: PointerPose) {
-  const { x, y } = POINTER_ART.tip
+/**
+ * The pose's turn, stretch, lean, scale and drift as one matrix about the tip, `[a, b, c, d, e, f]` as CSS `matrix()`
+ * reads it (x' = a·x + c·y + e, y' = b·x + d·y + f), in pixels for a pointer whose artwork unit is `unit` pixels.
+ * Both renderers use exactly this: the live view as CSS, a recording on the artwork's pixels.
+ */
+export function poseMatrix(pose: PointerPose, unit: number): [number, number, number, number, number, number] {
+  const radians = (degrees: number) => (degrees * Math.PI) / 180
+  const multiply = (m: number[], n: number[]) => [m[0]! * n[0]! + m[2]! * n[1]!, m[1]! * n[0]! + m[3]! * n[1]!, m[0]! * n[2]! + m[2]! * n[3]!, m[1]! * n[2]! + m[3]! * n[3]!]
+  const rotate = (degrees: number) => [Math.cos(radians(degrees)), Math.sin(radians(degrees)), -Math.sin(radians(degrees)), Math.cos(radians(degrees))]
   const across = 1 / Math.sqrt(pose.stretch)
-  return (
-    `translate(${round(x + pose.driftX)} ${round(y + pose.driftY)}) ` +
-    `rotate(${round(pose.travel, 2)}) scale(${round(pose.stretch)} ${round(across)}) rotate(${round(-pose.travel, 2)}) ` +
-    `rotate(${round(pose.lean, 2)}) scale(${round(pose.scale)}) translate(${-x} ${-y})`
-  )
+  let m = rotate(pose.travel)
+  m = multiply(m, [pose.stretch, 0, 0, across])
+  m = multiply(m, rotate(-pose.travel))
+  m = multiply(m, rotate(pose.lean))
+  m = multiply(m, [pose.scale, 0, 0, pose.scale])
+  return [m[0]!, m[1]!, m[2]!, m[3]!, pose.driftX * unit, pose.driftY * unit]
 }
 
-/**
- * The same transform for CSS, applied to the whole artwork image with `transform-origin` at the tip
- * (`pointerTipOrigin`). `unit` is pixels per artwork unit.
- */
+/** The same matrix for CSS, applied to the artwork image with `transform-origin` at the tip (`pointerTipOrigin`). */
 export function poseCssTransform(pose: PointerPose, unit: number) {
-  const across = 1 / Math.sqrt(pose.stretch)
-  return (
-    `translate(${round(pose.driftX * unit, 2)}px, ${round(pose.driftY * unit, 2)}px) ` +
-    `rotate(${round(pose.travel, 2)}deg) scale(${round(pose.stretch)}, ${round(across)}) rotate(${round(-pose.travel, 2)}deg) ` +
-    `rotate(${round(pose.lean, 2)}deg) scale(${round(pose.scale)})`
-  )
+  return `matrix(${poseMatrix(pose, unit).map((value) => round(value, 4)).join(", ")})`
 }
 
 /** Where the tip sits in the artwork's image, as CSS `transform-origin`. */
@@ -68,16 +67,13 @@ export function pointerTipOrigin(unit: number) {
 }
 
 /**
- * The artwork as SVG markup, `height` output pixels tall for the arrow itself. With a pose, its turn, stretch,
- * opacity and blur are drawn in (a recording); without one it is the still artwork, moved by CSS (the live view).
+ * The still artwork as SVG markup, `height` output pixels tall for the arrow itself. A pose moves the whole picture by
+ * `poseMatrix`: CSS in the live view, the same matrix on its pixels in a recording.
  */
-export function pointerSvg(options: { height: number; accent?: string; pose?: PointerPose }) {
+export function pointerSvg(options: { height: number; accent?: string }) {
   const { viewBox } = POINTER_ART
   const unit = options.height / POINTER_ART.height
   const accent = safeColour(options.accent)
-  const pose = options.pose
-  const blur = pose && pose.blur > 0.05 ? round(pose.blur, 2) : 0
-  const opacity = pose ? round(Math.min(1, Math.max(0, pose.opacity))) : 1
   const arrow =
     `<path d="${ARROW}" fill="#1c1a17" stroke="#ffffff" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>`
   return (
@@ -94,12 +90,8 @@ export function pointerSvg(options: { height: number; accent?: string; pose?: Po
     `<feFlood flood-color="#000000" flood-opacity="0.35"/><feComposite in2="drop" operator="in" result="shadow"/>` +
     `<feMerge><feMergeNode in="outer"/><feMergeNode in="shadow"/><feMergeNode in="inner"/><feMergeNode in="SourceGraphic"/></feMerge>` +
     `</filter>` +
-    (blur ? `<filter id="soft" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="${blur}"/></filter>` : "") +
     `</defs>` +
-    // The pose turns the glowing arrow as a whole, as CSS turns the live view's image, so the two match.
-    `<g opacity="${opacity}"${blur ? ' filter="url(#soft)"' : ""}>` +
-    (pose ? `<g transform="${poseSvgTransform(pose)}"><g filter="url(#glow)">${arrow}</g></g>` : `<g filter="url(#glow)">${arrow}</g>`) +
-    `</g></svg>`
+    `<g filter="url(#glow)">${arrow}</g></svg>`
   )
 }
 

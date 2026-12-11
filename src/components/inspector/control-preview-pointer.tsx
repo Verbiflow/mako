@@ -155,18 +155,14 @@ export function ControlPreviewPointer({ id, live }: { id: string; live: boolean 
       }
     }
     let timer: ReturnType<typeof setTimeout> | undefined
+    // A step waits on a timer, not on every animation frame, so a drifting pointer wakes 30 times a second, not 60.
     const schedule = (step = 0) => {
       clearTimeout(timer)
       timer = undefined
       if (frame !== undefined) return
-      frame = requestAnimationFrame((time) => {
-        if (step && time - lastDraw < step - 2) {
-          frame = undefined
-          schedule(step)
-          return
-        }
-        draw(time)
-      })
+      const wait = step ? lastDraw + step - performance.now() : 0
+      if (wait > 1) timer = setTimeout(() => schedule(), wait)
+      else frame = requestAnimationFrame(draw)
     }
     wake.current = () => schedule()
     const unwatch = watchControlPointer(id, () => schedule())

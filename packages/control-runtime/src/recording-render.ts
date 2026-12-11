@@ -1,7 +1,7 @@
 import { heavy } from "./heavy-packages.js"
 import { z } from "zod"
 import { PRESS_MS, rippleAt, type PointerPose } from "./pointer-motion.js"
-import { POINTER_ACCENT, pointerBox, pointerHeight, pointerSvg, rippleSize, rippleSvg } from "./pointer-art.js"
+import { POINTER_ACCENT, pointerBox, pointerHeight, pointerSvg, poseMatrix, rippleSize, rippleSvg } from "./pointer-art.js"
 
 const pointer = z.lazy(() => z.object({
   at: z.number(),
@@ -67,6 +67,57 @@ export function roundPose(value: PointerPose): PointerPose {
 /** The parts of a pose that change its pixels, as a cache key. */
 export const poseKey = (value: PointerPose) =>
   `${value.opacity},${value.blur},${value.scale},${value.lean},${value.stretch},${value.travel},${value.driftX},${value.driftY}`
+
+const REST: PointerPose = { x: 0, y: 0, opacity: 1, blur: 0, scale: 1, lean: 0, stretch: 1, travel: 0, driftX: 0, driftY: 0 }
+
+/**
+ * The still artwork's pixels moved by a pose about the tip (`poseMatrix`), sampled bilinearly with premultiplied alpha
+ * so the glow's soft edge keeps its colour; then faded and, while it appears, blurred.
+ */
+async function posed(base: Sprite, pose: PointerPose, box: ReturnType<typeof pointerBox>): Promise<Sprite> {
+  const [a, b, c, d, e, f] = poseMatrix(pose, box.unit)
+  const determinant = a * d - b * c || 1
+  const { width, height, pixels } = base
+  const out = Buffer.alloc(width * height * 4)
+  const opacity = Math.min(1, Math.max(0, pose.opacity))
+  const read = (x: number, y: number, channel: number) =>
+    x < 0 || y < 0 || x >= width || y >= height ? 0 : pixels[(y * width + x) * 4 + channel]!
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      // From this output pixel back to the artwork: undo the drift, then the matrix, about the tip.
+      const ox = x + 0.5 - box.tipX - e,
+        oy = y + 0.5 - box.tipY - f
+      const sx = (d * ox - c * oy) / determinant + box.tipX - 0.5,
+        sy = (-b * ox + a * oy) / determinant + box.tipY - 0.5
+      const x0 = Math.floor(sx),
+        y0 = Math.floor(sy)
+      if (x0 < -1 || y0 < -1 || x0 >= width || y0 >= height) continue
+      const fx = sx - x0,
+        fy = sy - y0
+      let alpha = 0,
+        red = 0,
+        green = 0,
+        blue = 0
+      for (const [px, py, weight] of [[x0, y0, (1 - fx) * (1 - fy)], [x0 + 1, y0, fx * (1 - fy)], [x0, y0 + 1, (1 - fx) * fy], [x0 + 1, y0 + 1, fx * fy]] as const) {
+        const covered = (read(px, py, 3) / 255) * weight
+        alpha += covered
+        red += read(px, py, 0) * covered
+        green += read(px, py, 1) * covered
+        blue += read(px, py, 2) * covered
+      }
+      if (alpha <= 0) continue
+      const index = (y * width + x) * 4
+      out[index] = Math.round(red / alpha)
+      out[index + 1] = Math.round(green / alpha)
+      out[index + 2] = Math.round(blue / alpha)
+      out[index + 3] = Math.round(alpha * opacity * 255)
+    }
+  const sigma = pose.blur * box.unit
+  if (sigma < 0.35) return { pixels: out, width, height }
+  const sharp = await heavy.sharp.load("recording cursor")
+  const blurred = await sharp(out, { raw: { width, height, channels: 4 } }).blur(sigma).raw().toBuffer()
+  return { pixels: blurred, width, height }
+}
 
 const escapeMarkup = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
@@ -236,8 +287,11 @@ async function renderRecordingImage(
     const shown = roundPose(overlay.pose)
     const tip = project(shown)
     const box = pointerBox(arrowHeight)
-    const art = await sprite(`pointer:${arrowHeight}:${poseKey(shown)}`, () =>
-      rasterize(Buffer.from(pointerSvg({ height: arrowHeight, accent: POINTER_ACCENT, pose: shown }))))
+    // The glowing artwork is rasterized once a size; each pose moves its pixels by the matrix the live view's CSS uses.
+    const still = () => sprite(`pointer:${arrowHeight}`, () => rasterize(Buffer.from(pointerSvg({ height: arrowHeight, accent: POINTER_ACCENT }))))
+    const art = poseKey(shown) === poseKey(REST)
+      ? await still()
+      : await sprite(`pointer:${arrowHeight}:${poseKey(shown)}`, async () => posed(await still(), shown, box))
     const placed = place(art, Math.round(tip.x - box.tipX), Math.round(tip.y - box.tipY), width, height)
     if (placed) pointerGroup.push(placed)
   }
