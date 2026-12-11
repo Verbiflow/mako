@@ -383,11 +383,8 @@ async function silentCanary(): Promise<void> {
   const detected = Date.now() - deafAt
   assert.equal(c.mutes[0], true)
   await until("and restarts the child once, which re-reads", () => c.dropped() === 1, 60_000)
-  // The watch hears `dropped` once the new child is ready, and the stuck one, sent SIGTERM, may not have exited by then:
-  // nothing orders the two. So the test waits for the end state, one child and a new one, rather than reading it once.
-  const own = () => watcherChildren().filter((pid) => !earlier.includes(pid))
-  await until("in a new child, the stuck one gone", () => own().length === 1 && own()[0] !== healthy, 60_000)
-  const [recycled] = own()
+  const [recycled] = watcherChildren().filter((pid) => !earlier.includes(pid))
+  assert.ok(recycled && recycled !== healthy, "in a new child")
   await wait(5000)
   assert.deepEqual(watcherChildren().filter((pid) => !earlier.includes(pid)), [recycled], "a restart that doesn't help isn't repeated")
   assert.deepEqual(c.mutes, [true])
