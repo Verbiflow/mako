@@ -19,13 +19,13 @@ export const DEVIN_VERSIONS: HarnessVersions = {
   tested: "3000.17.16",
   interchangeable: {
     from: "3000.13.4",
-    through: "3000.16.16",
-    how: "scripts/measure-cross-version.ts on 2026-12-04: 3000.16.16 into 3000.16.11 and 3000.16.11 into 3000.16.16 each restored as a fork and resumed natively with the prompt's and the answer's codewords in the resumed request, and a new session started in that store after; the shell's output reached neither, nor either build resuming its own session, so that part of the history is the same as within one build. On 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store (Devin's stand-in API server). 3000.16.11 into 3000.13.4, and 3000.13.4 into 3000.16.11, each as a fork beside the reader's own sessions. 3000.10.23's store has no tool_call_state.source_node_ids, and 3000.16.11 drops the answer of a session 3000.10.23 wrote; 3000.12.57 back to 3000.10.23 can no longer be downloaded",
+    through: "3000.17.16",
+    how: "scripts/measure-cross-version.ts on 2026-12-10: 3000.17.16 into 3000.16.16 and 3000.16.16 into 3000.17.16 each restored as a fork and resumed natively with the prompt's and the answer's codewords in the resumed request, and a new session started in that store after; the shell's output reached neither, nor 3000.17.16 resuming its own session. On 2026-12-04: 3000.16.16 into 3000.16.11 and 3000.16.11 into 3000.16.16 each restored as a fork and resumed natively with the prompt's and the answer's codewords in the resumed request, and a new session started in that store after; the shell's output reached neither, nor either build resuming its own session, so that part of the history is the same as within one build. On 2026-12-02: a session with a shell call, written by one build in a home of its own against the scripted model, captured by Mako's record store, restored with the fork rule into another build's store and resumed natively, the resumed request carrying the prompt's codeword, the answer's and the shell's output; then a new session starts in that store (Devin's stand-in API server). 3000.16.11 into 3000.13.4, and 3000.13.4 into 3000.16.11, each as a fork beside the reader's own sessions. 3000.10.23's store has no tool_call_state.source_node_ids, and 3000.16.11 drops the answer of a session 3000.10.23 wrote; 3000.12.57 back to 3000.10.23 can no longer be downloaded",
   },
   feed: { manifest: "https://static.devin.ai/cli/current/manifest.json" },
   checked: {
     on: "2026-12-10",
-    how: "the version every record names: the vocabulary, native-tools/devin-3000.16.16.json, the decode pairs and devin-concepts.json",
+    how: "the version every record names: the vocabulary, native-tools/devin-3000.17.16.json, the decode pairs and devin-concepts.json",
   },
   // Its setup script's layout: the build under `_versions`, `current` and `~/.local/bin/devin` linked to it, and the
   // marker its updater reads for where it came from.
