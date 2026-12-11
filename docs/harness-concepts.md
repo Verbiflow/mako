@@ -7,7 +7,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 | Harness | Checked on | Version | Places confirmed by |
 | --- | --- | --- | --- |
 | Claude Code | 2026-12-10 | 2.1.341 | its own listing (MCP) |
-| Codex | 2026-12-11 | 0.177.0 | its own listing (skills) |
+| Codex | 2026-12-10 | 0.176.0 | its own listing (skills) |
 | Cursor | 2026-12-10 | SDK 1.5.7 | its own listing (skills, MCP) |
 | OpenCode | 2026-12-10 | 2.5.1 | its own listing (skills, MCP) |
 | Grok | 2026-12-08 | 1.0.106 | its own listing (skills, MCP) |
@@ -146,7 +146,7 @@ Each harness's tools as it defines them, recorded per version by `npm run harnes
 | Harness | Version | Recorded | Tools | Configurations | Declared, unlisted | Source |
 | --- | --- | --- | --- | --- | --- | --- |
 | Claude Code | 2.1.341 | 2026-12-10 | 27 (15 deferred) | 6 | 16 | the tools in the model request of Claude Code as Mako's SDK driver launches it (claudeSdkOptions), once per Mako mode; deferred tools' schemas from a second run with tool search off |
-| Codex | 0.177.0 | 2026-12-11 | 23 (9 called from a script) | 33 | 20 | the tools in the model request of Codex's app-server with Mako's thread config (codexInteractiveConfig, codexCollaborationMode), per listed model, with and without plan, and as a lead (codexRoutingConfig) |
+| Codex | 0.176.0 | 2026-12-10 | 23 (9 called from a script) | 33 | 20 | the tools in the model request of Codex's app-server with Mako's thread config (codexInteractiveConfig, codexCollaborationMode), per listed model, with and without plan, and as a lead (codexRoutingConfig) |
 | Cursor | 1.5.7 | 2026-12-10 | 17 | 1 | 8 | the tool-call schema in @cursor/sdk (ConversationStepSchema's toolCall message): the arguments Cursor reports each tool with, not its model's definitions |
 | OpenCode | 2.5.1 | 2026-12-10 | 13 | 4 | 4 | the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model |
 | Grok | 1.0.106 | 2026-12-08 | 27 | 8 | 2 | the tools in the model request of grok agent stdio as Mako's ACP source launches it, once per Mako mode, and as a lead (nativeSpawnsOff) |

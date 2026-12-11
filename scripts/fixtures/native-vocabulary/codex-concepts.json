@@ -1,7 +1,7 @@
 {
   "harness": "codex",
-  "version": "0.177.0",
-  "on": "2026-12-11",
+  "version": "0.176.0",
+  "on": "2026-12-10",
   "searched": "codex",
   "probed": 14,
   "missing": [],

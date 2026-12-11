@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.177.0"
+    "version": "0.176.0"
   },
   "about": "In one code cell, run `cat notes.md`, then throw an error saying the release day is unknown, and tell me what happened. A code cell that runs one command and then throws, so the cell's own failure, which no nested call carries, can be told apart from a cell that finished.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/11/rollout-2026-12-11T04-13-51-01a2634e-b055-7b61-b690-06ac18686116.jsonl",
+      "path": ".codex/sessions/2026/12/10/rollout-2026-12-10T22-44-36-01a26221-43c2-77c0-9820-0a633b9fe65f.jsonl",
       "known": []
     }
   ]
