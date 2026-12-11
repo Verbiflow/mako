@@ -26,6 +26,7 @@ import type { JsonObject } from "../contracts/json.js"
 import { Appshots } from "./appshots.js"
 import { DesktopChannel } from "./desktop-channel.js"
 import { NativePointers } from "./native-pointers.js"
+import { NativeDrives } from "./native-drives.js"
 import { desktopLiveEncoder, desktopPreviewCapture } from "./desktop-video.js"
 import { machineCaptureExtension } from "./machine-video.js"
 import { AgentViewsApp } from "./agent-views.js"
@@ -178,7 +179,12 @@ export function openControl(
   const { environment, fixtureDesk } = config
   const configuredDevServerUrl = config.development?.devServerUrl ?? null
   let activeDevServerUrl = configuredDevServerUrl
-  const desktop = new DesktopChannel({ updated })
+  // The windows agents drive on the person's screen: a glow and Stop there, drawn by the desktop app the person opened,
+  // and a pause when they take over, which that desktop hears.
+  const nativeDrives = new NativeDrives({
+    screen: (drive) => (desktop.attached()?.role === "desktop" && desktop.answers("agent-drive") ? desktop.ask("agent-drive", drive) : Promise.resolve(false)),
+  })
+  const desktop = new DesktopChannel({ updated, drive: (frame) => nativeDrives.heard(frame) })
   const agentViews = new AgentViewsApp({
     channel: desktop,
     launch: () => config.desktopExecutable ? {
@@ -492,7 +498,7 @@ export function openControl(
     computerPermissions: readComputerPermissions,
     desktopGrants,
     async startService(authorize, devices) {
-      service = await startControlService(browser, authorize, previews, devices, nativePointers)
+      service = await startControlService(browser, authorize, previews, devices, nativePointers, nativeDrives)
       return service
     },
     stop() {

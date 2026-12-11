@@ -302,6 +302,27 @@ export function makoCallRefusal(call: Pick<ToolCall, "tool" | "isError" | "resul
   return makoRefusal(call.result)
 }
 
+/** What the person did to an agent's computer use, when a call ended on it: paused it by taking over, or stopped it. */
+export type PersonHold = "paused" | "stopped"
+
+/**
+ * A computer call the person held back: it ended because they took over the window it drove or pressed Stop, which
+ * the call's answer opens with in every harness (`Error person-paused (nothing dispatched): …`, `driveRefusal` in the
+ * control runtime). It's the person's own decision, so a row says it calmly and it never counts as a failure.
+ */
+export function personHold(call: Pick<ToolCall, "isError" | "result">): PersonHold | undefined {
+  if (!call.isError || !call.result) return undefined
+  const held = PERSON_HOLD.exec(call.result.slice(0, 400))?.[1]
+  return held === "paused" || held === "stopped" ? held : undefined
+}
+
+const PERSON_HOLD = /\bError person-(paused|stopped) \(/
+
+/** How a held call reads on its row and in its turn's headline. */
+export function personHoldWords(held: PersonHold): string {
+  return held === "paused" ? "Paused by you" : "Stopped by you"
+}
+
 /** A refusal's first sentence, for its row's one line; the rest is the row's when it opens. */
 export function refusalLine(why: string): string {
   return (/^.*?[.!?](?=\s|$)/s.exec(why)?.[0] ?? why.split("\n", 1)[0]!).trim()
@@ -369,6 +390,8 @@ export interface ToolWorkSummary {
   stopped: number
   /** Calls cut off by a lost process or a quit before they finished; not counted as failed. */
   cutOff: number
+  /** The newest call the person held back by taking over or pressing Stop (`personHold`); not counted as failed. */
+  held?: PersonHold
   /** Of `failed`, the commands. */
   failedCommands: number
   /** The exit code those commands share, when they all ended on one. */
@@ -435,7 +458,7 @@ function unfixedFailed(calls: readonly ToolCall[], harness: string | undefined, 
   for (let index = calls.length - 1; index >= 0; index -= 1) {
     const call = calls[index]!
     if (call.isError) {
-      if (!fixed.has(callKey(call, harness)) && !calm?.(call)) failed.push(call)
+      if (!fixed.has(callKey(call, harness)) && !calm?.(call) && !personHold(call)) failed.push(call)
     } else if (succeeded(call, harness)) fixed.add(callKey(call, harness))
   }
   return failed
@@ -479,7 +502,9 @@ export function summarizeToolWork(calls: ToolCall[], harness?: string, calm?: (c
   const [failedExit] = exits
   let stopped = 0
   let cutOff = 0
+  let held: PersonHold | undefined
   for (const call of calls) {
+    held = personHold(call) ?? held
     if (call.isCutOff && call.isCanceled) stopped += 1
     else if (call.isCutOff) cutOff += 1
     // A refused spawn started no agent: it counts as another tool.
@@ -505,6 +530,7 @@ export function summarizeToolWork(calls: ToolCall[], harness?: string, calm?: (c
     cutOff,
     failedCommands: failedShells.length,
     ...(exits.size === 1 && failedExit !== undefined && { failedExit }),
+    ...(held && { held }),
   }
 }
 

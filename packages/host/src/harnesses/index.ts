@@ -62,7 +62,12 @@ export { MachineAccounts } from "./machine-accounts.js"
 export type { CloudSignInPlace } from "./cloud-sign-in.js"
 export { resolveHarnessTuning } from "./harness-models.js"
 export { steerHeard, STEER_LANDS_MS } from "./live-driver.js"
-export type { AdmittedLiveDriver, ConversationTools, DriverGoalCommand, DriverSideQuestion, GoalDelivery, GoalsCapability, PromptSuggestionsCapability, ProviderLiveDriver, ReviewCapability, ReviewStart, SideQuestionsCapability } from "./live-driver.js"
+export type { AdmittedLiveDriver, ConversationTools, DriverGoalCommand, DriverSideQuestion, GoalDelivery, GoalsCapability, ModelTraceCapability, PromptSuggestionsCapability, ProviderLiveDriver, ReviewCapability, ReviewStart, SideQuestionsCapability } from "./live-driver.js"
+export type { RecordedTurns } from "./model-trace.js"
+/** Picking a turn and finishing its trace, loaded when a trace is asked for rather than at every start. */
+export function loadModelTrace(): Promise<typeof import("./model-trace.js")> {
+  return import("./model-trace.js")
+}
 export { resumes } from "./live-capabilities.js"
 export { nativeRoutingReadings } from "./native-routing.js"
 export { approvalAnswerDigest } from "./approval-evidence.js"
