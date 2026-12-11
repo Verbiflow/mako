@@ -50,8 +50,7 @@ const permissions = { supported: true, persistentAcrossUpdates: true, accessibil
 
 try {
   const updates: Array<UpdateState | undefined> = []
-  const drives: string[] = []
-  const channel = new DesktopChannel({ updated: (state) => updates.push(state), drive: (frame) => drives.push(frame.event) })
+  const channel = new DesktopChannel({ updated: (state) => updates.push(state) })
   let host = await serve(channel)
 
   // Nothing attached: every ask says to open the desktop app, only POST attaches, and a desktop says which it is.
@@ -106,13 +105,6 @@ try {
   assert.deepEqual(await channel.capturer().windows(), pictured)
   thumbnailsValid = false
   await assert.rejects(channel.capturer().windows(), /answered window-thumbnails with something else/)
-
-  // The person took over a window an agent drives, then pressed Resume and Stop: each reaches the host's drives.
-  frames[0]({ kind: "drive", conversationId: "thread", event: "person", input: "escape" })
-  frames[0]({ kind: "drive", conversationId: "thread", event: "resume" })
-  frames[0]({ kind: "drive", conversationId: "thread", event: "stop" })
-  await until(() => drives.length === 3, "the drive frames")
-  assert.deepEqual(drives, ["person", "resume", "stop"])
 
   // A desk window the desktop made: commands go out, its own events come back.
   const page = await channel.deskPage("p1")

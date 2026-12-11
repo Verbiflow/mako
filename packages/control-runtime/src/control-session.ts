@@ -11,8 +11,6 @@ import { captureAppshot, type AppshotRead } from "./native-appshot.js"
 import { verifyForegroundInput } from "./computer-input-target.js"
 import { ComputerObservationClient } from "./computer-observation-client.js"
 import { NativePointerAnnouncer, NativePointerGeometry, nativePointVisible, VISIBILITY_LIMIT_MS } from "./native-pointer.js"
-import { driveRefusal, NativeDriveGate, PERSON_FAULTS } from "./native-drive.js"
-import type { NativeDriveRequest } from "./contracts/native-drive.js"
 import { resolveDriverPaths } from "./computer-paths.js"
 import {
   ControlProgramRequestSchema,
@@ -225,34 +223,6 @@ const NATIVE_READ_TOOLS: ReadonlySet<string> = new Set([
   "screenshot",
   "zoom",
 ])
-/**
- * Driver calls that send an app no input, besides the reads: the session's own setup, the driver's cursor and
- * recordings. Every other call that names an app asks the host first, so a person's pause holds it back.
- */
-const NATIVE_UNDRIVEN_TOOLS: ReadonlySet<string> = new Set([
-  "start_session",
-  "escalate_session",
-  "end_session",
-  "set_agent_cursor_enabled",
-  "set_agent_cursor_motion",
-  "set_agent_cursor_theme",
-  "get_agent_cursor_state",
-  "start_recording",
-  "stop_recording",
-  "check_permissions",
-  "set_config",
-])
-const driveArgsSchema = z.lazy(() => z.looseObject({
-  pid: z.number().int().positive(),
-  window_id: z.number().int().positive().optional(),
-}))
-/** The app and window a driver call sends input to, or nothing for a read, the session's own calls or no app. */
-export function nativeDriveTarget(tool: string, args: Readonly<Record<string, JsonValue>>): NativeDriveRequest | undefined {
-  if (NATIVE_READ_TOOLS.has(tool) || NATIVE_UNDRIVEN_TOOLS.has(tool)) return
-  const parsed = driveArgsSchema.safeParse(args)
-  if (!parsed.success) return
-  return { pid: parsed.data.pid, ...(parsed.data.window_id !== undefined && { windowId: parsed.data.window_id }), tool }
-}
 const namedCallSchema = z.lazy(() => z.object({ name: z.string(), args: z.record(z.string(), z.json()).optional() }))
 /** How a failed cell's error names a control call that may have changed
  * something: "activate e12", "navigate", "press_key". Reads are unnamed. */
@@ -821,7 +791,6 @@ export function createControlSession(
   const observations = new ComputerObservationClient(options.previewEnvironment)
   const nativePointerGeometry = new NativePointerGeometry()
   const nativePointer = new NativePointerAnnouncer(options.previewEnvironment)
-  const nativeDrive = new NativeDriveGate(options.previewEnvironment)
   const recordingDesktop = options.recordingDesktop
   const nativeRecordings = new NativeRecordings(recordingDesktop)
   const protocol = new ProtocolReference()
@@ -1402,12 +1371,6 @@ export function createControlSession(
           "not-dispatched"
         )
       }
-    }
-    // The person sees which window Mako drives and may take it back: a paused or stopped Thread sends nothing more.
-    const driven = nativeDriveTarget(tool.name, computerArgumentsSchema.parse(args))
-    if (driven) {
-      const refused = driveRefusal(await nativeDrive.before(driven, signal))
-      if (refused) throw refused
     }
     const capturedWindow = AppshotTargetSchema.safeParse({
       pid: args.pid,
@@ -3415,13 +3378,11 @@ export function createControlSession(
         desktopNote = undefined
         return said ? [{ type: "text", text: said }, ...output] : output
       } catch (error) {
-        // The person's pause or Stop is theirs to make, not a failed action: the preview marks no failure for it.
-        if (!PERSON_FAULTS.has(controlFaultData(error)?.code ?? ""))
-          observations.submit({
-            operation: "exec",
-            target: "Selected application",
-            status: "error",
-          })
+        observations.submit({
+          operation: "exec",
+          target: "Selected application",
+          status: "error",
+        })
         throw error
       } finally {
         signal.removeEventListener("abort", cancelled)

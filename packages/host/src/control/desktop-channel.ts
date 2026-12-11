@@ -10,7 +10,6 @@ import {
   DesktopRoleSchema,
   readDesktopLine,
   type DesktopAsk,
-  type DesktopDriveFrame,
   type DesktopFrame,
   type DesktopMethod,
   type DesktopParams,
@@ -41,8 +40,6 @@ const ASK_TIMEOUT_MS = {
   "device-grant-request": 45_000,
   // Answered at once, before the overlay draws: the agent's action waits on it.
   "agent-pointer": 1_000,
-  // Answered at once too; nothing waits on it.
-  "agent-drive": 1_000,
   "live-video-frame": 10_000,
   "live-video-key": 5_000,
   "live-video-rate": 5_000,
@@ -65,8 +62,6 @@ interface Desktop {
 export interface DesktopChannelOptions {
   /** The attached desktop's updater moved, or the desktop that had one left (nothing). */
   updated?(state: UpdateState | undefined): void
-  /** The person took over a window an agent drives, or pressed Stop or Resume on its bar. */
-  drive?(frame: DesktopDriveFrame): void
 }
 
 /** What a live video session the desktop encodes hears from it (`contracts/live-video.ts`). */
@@ -264,11 +259,6 @@ export class DesktopChannel {
     if (frame.kind === "update") {
       desktop.update = frame.state
       this.options.updated?.(frame.state)
-      return
-    }
-    if (frame.kind === "drive") {
-      // Only the person's own desktop draws drives and hears their input.
-      if (desktop.role === "desktop") this.options.drive?.(frame)
       return
     }
     if (frame.kind === "live-video") {

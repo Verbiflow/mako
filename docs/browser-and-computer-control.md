@@ -294,14 +294,6 @@ desktop app and over the window's picture in the desk's preview card. The screen
 see the input land; nobody watching, nothing waits. [How a recording looks](local-control-recording-look.md#the-live-pointer-in-an-apps-window)
 has the gate, the overlay and their costs. The driver's own agent cursor stays quiet, below.
 
-While an agent sends input to an app on the person's own screen, the desktop app draws a soft glow around that window
-and a small bar under it, "Mako is using this window" with Stop. The person's own keyboard, mouse or trackpad in that
-window, a key while its app is in front, or Escape anywhere pauses the Thread's computer use at once: its next input is
-refused before the driver hears it as `person-paused`, a decision of the person's and never a failure, and it resumes
-with Resume on the bar or their next message. Stop ends it for the rest of the turn. Mako's own synthesized input
-never pauses it. [Who drives a window](local-control-drive.md) has the input watch, the host's gate and the words an
-agent reads.
-
 The driver's agent cursor is quieted per session. It glides an overlay
 along a Dubins path to every new target and awaits the arrival before
 acting, and `set_agent_cursor_enabled(false)` hides the overlay without

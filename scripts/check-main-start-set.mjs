@@ -48,11 +48,9 @@ for (const file of kept)
  * keychain locked is told from one it refused (`securityReadFailure`), so a message waits for the keychain to read
  * instead of failing. 911,000: `mako:notice-route`, where an ask goes from this Mac, in the channel list and the replay
  * policy, and the banner helper's answer read by main and the host from one contract; the permission card loads with
- * import() at the first ask for the grants. 916,000 and 125 files: `agent-drive` and the `drive` frame, the glow and
- * Stop around a window an agent drives and the person's pause, whose params and frames main parses, with the drive's
- * small contract (`native-drive.ts`) beside the preview's; its overlay loads with import() at the first drive.
+ * import() at the first ask for the grants.
  */
-const BUDGET = { files: 125, bytes: 916_000 }
+const BUDGET = { files: 124, bytes: 911_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

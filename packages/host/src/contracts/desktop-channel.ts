@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { ControlImageSchema, PersonInputSchema } from "@mako/control-runtime/preview-contracts"
+import { ControlImageSchema } from "@mako/control-runtime/preview-contracts"
 import { UpdateStateSchema } from "./automations-usage-updates.js"
 import { ControlVideoBoxSchema } from "./control-video.js"
 import { LiveVideoFrameEventSchema, LiveVideoFrameSchema, LiveVideoOpenSchema, LiveVideoOpenedSchema, LiveVideoSessionSchema } from "./live-video.js"
@@ -80,30 +80,6 @@ export const ScreenPointerSchema = z.lazy(() => {
 })
 export type ScreenPointer = z.infer<typeof ScreenPointerSchema>
 
-/**
- * An app window an agent drives on the person's screen (`agent-drive-electron.ts`): the desktop draws a glow around it
- * and a bar with Stop, and Resume while `paused`. `acted` says an input is about to land, for the glow's brief lift.
- * Or the drive leaving: the Thread's turn ended, the person pressed Stop, or the agent has sent no input for a while.
- */
-export const ScreenDriveSchema = z.lazy(() => {
-  const id = z.string().max(1024)
-  return z.union([
-    z.object({ conversationId: id, pid: z.number().int().positive(), windowId: z.number().int().positive(), state: z.enum(["active", "paused"]), acted: z.boolean() }).strict(),
-    z.object({ conversationId: id, leave: z.literal(true) }).strict(),
-  ])
-})
-export type ScreenDrive = z.infer<typeof ScreenDriveSchema>
-
-/**
- * What the person did about a drive, from the desktop: took over with their own input (a press or a scroll in the
- * window, a key while its app is in front, Escape anywhere), or pressed Stop or Resume on its bar.
- */
-export const DesktopDriveFrameSchema = z.union([
-  z.object({ kind: z.literal("drive"), conversationId: z.string().max(1024), event: z.literal("person"), input: PersonInputSchema }).strict(),
-  z.object({ kind: z.literal("drive"), conversationId: z.string().max(1024), event: z.enum(["stop", "resume"]) }).strict(),
-])
-export type DesktopDriveFrame = z.infer<typeof DesktopDriveFrameSchema>
-
 export const DESKTOP_METHODS = [
   "computer-permissions",
   "computer-permissions-request",
@@ -123,7 +99,6 @@ export const DESKTOP_METHODS = [
   "live-video-close",
   "device-grant-request",
   "agent-pointer",
-  "agent-drive",
 ] as const
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number]
 
@@ -187,8 +162,6 @@ export const DESKTOP_CALLS = {
   "device-grant-request": { params: DeviceGrantPromptSchema, result: z.enum(["thread", "apex", "deny", "dismissed"]) },
   /** A move of the agent's pointer, answered with whether the person's screen draws it; or its leaving. */
   "agent-pointer": { params: ScreenPointerSchema, result: z.boolean() },
-  /** An app window an agent drives, answered with whether the person's screen shows it; or the drive leaving. */
-  "agent-drive": { params: ScreenDriveSchema, result: z.boolean() },
 } as const satisfies Record<DesktopMethod, { params: z.ZodType; result: z.ZodType }>
 
 export type DesktopParams<Method extends DesktopMethod> = z.infer<(typeof DESKTOP_CALLS)[Method]["params"]>
@@ -206,8 +179,7 @@ export type DesktopAsk = z.infer<typeof DesktopAskSchema>
 /**
  * Desktop to host: who answers, each answer, what the desk windows it made
  * say on their own, where its updater is, sent after the hello and on
- * every change, what the person did about a window an agent drives, and the
- * units of the live video it encodes.
+ * every change, and the units of the live video it encodes.
  */
 export const DesktopFrameSchema = z.lazy(() => z.union([
   z.object({ kind: z.literal("hello"), pid: z.number().int(), methods: z.array(z.string().max(100)).max(64) }),
@@ -217,7 +189,6 @@ export const DesktopFrameSchema = z.lazy(() => z.union([
   z.object({ kind: z.literal("page"), page: PageIdSchema, state: z.object({ url: z.string(), title: z.string() }) }),
   z.object({ kind: z.literal("page"), page: PageIdSchema, destroyed: z.literal(true) }),
   z.object({ kind: z.literal("update"), state: UpdateStateSchema }),
-  ...DesktopDriveFrameSchema.options,
   ...LiveVideoFrameEventSchema.options,
 ]))
 export type DesktopFrame = z.infer<typeof DesktopFrameSchema>
