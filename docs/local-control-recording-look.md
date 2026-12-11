@@ -110,11 +110,11 @@ it is drawn only over the window the agent acts in.
 **What it costs.** Measured on an Apple silicon Mac against a scratch Electron window and the real driver, through the
 host's control service (`scripts/test-native-pointer.ts` prints the latency on every run): nobody watching, a pointer
 action pays the request's loopback round trip, 1–3 ms (median), and the on-screen window list, 6–18 ms; watched, it
-waits for the glide, 280–650 ms by distance, and 2–5 ms besides. The overlay, measured on a 14-core M3 Max over
-three runs (`app.getAppMetrics()`, a share of the whole machine): while the pointer drifts its page takes 0.36% and
-the GPU process 0.24% (about 5% and 3% of one core); gliding, an action every 0.7 s, the GPU process takes 0.35%;
-hidden, after the turn, both take nothing. The window server's own load (78–99% of one core on that machine, from
-its other displays and apps) moved by no more than its run-to-run noise between the phases.
+waits for the glide, 280–650 ms by distance, and 2–5 ms besides. The overlay, measured on an M3 Max over three runs
+from each process's CPU time (percent of one core): gliding, an action every 0.7 s, its page takes 5% and the GPU
+process 4%; drifting while the agent thinks, 3–4% and 2%; hidden after the turn, nothing. The window server, which
+also serves the machine's other apps, went from 47–54% before the pointer to 52–76% while it showed, and back when it
+hid.
 
 ## Keys
 
