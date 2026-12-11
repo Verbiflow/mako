@@ -355,7 +355,7 @@ export const STEPS = [
   // test:native-agents, test:shared-continuation, test:live and others no workflow runs) or nothing did: each passed
   // on main on a Mac before it came in, as its npm script runs it. Not yet here: test-thread-processes.ts (160 s, past
   // a shard's floor, to be split), the manual proofs (live harnesses, packaged builds, arguments), the *-ui suites of
-  // those npm scripts, and the ones red on main (test-control-recording-failures.ts, test-update-performance.ts,
+  // those npm scripts, and the ones red on main (test-update-performance.ts,
   // test-local-update-startup.ts). test-repository-discovery.ts passes again and is below.
   [2, "tsx scripts/test-acp-background.ts"],
   [2, "tsx scripts/test-acp-notifications.ts"],
@@ -398,6 +398,7 @@ export const STEPS = [
   [3, "tsx scripts/test-continuation-plan.ts"],
   [2, "tsx scripts/test-control-optional.ts"],
   [10, "tsx scripts/test-control-recording-stream.ts"],
+  [30, "tsx scripts/test-control-recording-failures.ts"],
   [3, "tsx scripts/test-control-recording.ts"],
   [4, "tsx scripts/test-conversation-transfers.ts"],
   [2, "node scripts/test-cursor-sdk-lifecycle.mjs"],
@@ -779,7 +780,7 @@ const NEEDS = {
  */
 const NEEDS_NOTHING = [/scripts\/test-mcp\.ts\b/, /scripts\/test-computer-tools\.ts\b/]
 /** What a part run outside an npm script needs, by its file: recording and live video encode with the video helper, which also takes a video's poster. */
-const NEEDS_BY_FILE = [[/scripts\/test-(native-recording|control-recording|control-recording-idle|control-recording-stream|recording-composite|browser-recording|browser-video|media-serving)\.ts\b/, "video"]]
+const NEEDS_BY_FILE = [[/scripts\/test-(native-recording|control-recording|control-recording-idle|control-recording-stream|control-recording-failures|recording-composite|browser-recording|browser-video|media-serving)\.ts\b/, "video"]]
 /**
  * Each prints `install-via: <path>`: image (already there), cache, apt or archive (`install-apt-cached.sh`), brew.
  * On Linux, the helper's libraries and FFmpeg come from the .debs `MAKO_APT_DEBS` holds, which the gate job keeps between runs, so a shard that
@@ -811,6 +812,8 @@ const ALONE = [
   /scripts\/test-terminal-backpressure\.mjs\b/,
   // It times idle cuts in a recording against the wall clock to within 120 ms; beside another part it missed by 230.
   /scripts\/test-control-recording-idle\.ts\b/,
+  // It stops the video helper for set times and checks how far encoding fell behind; another lane's work moves that.
+  /scripts\/test-control-recording-failures\.ts\b/,
   // Beside another lane's Electron, the host took 73 s to start the agent views app, and createTarget passed 90 s.
   /scripts\/test-fixture-desk\.mjs\b/,
   /scripts\/test-comms-storm\.ts\b/,
