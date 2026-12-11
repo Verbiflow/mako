@@ -57,7 +57,8 @@ assert.deepEqual(geometry.plan("click", { pid: 42, window_id: 7, x: 1568, y: 0 }
 
 // --- Whether the person sees it -------------------------------------------------------------------------------------
 const request: NativePointRequest = { window: { pid: 42, windowId: 7 }, bounds: { x: 200, y: 160, width: 900, height: 600 }, points: [{ x: 450, y: 150, kind: "press" }] }
-interface Row {
+// A type, not an interface: the driver's reply is JSON, and only a type's fields are known to be JSON values.
+type Row = {
   pid?: number
   window_id?: number
   z_index?: number
