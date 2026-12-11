@@ -268,13 +268,19 @@ exec ${quote(helper)} "$@"
     await delay(1500)
     pausedPid = Number(await readFile(pidFile, "utf8"))
     process.kill(pausedPid, "SIGSTOP")
+    const stoppedAt = performance.now()
     for (let i = 0; i < 30; i++) {
       await delay(18)
       await backlog.frame(dense, 640, 480)
     }
     assert.equal(backlog.receipt().status, "recording",
       "Exact repeated pixels share queued storage without dropping source observations")
-    for (let i = 0; i < 90 && backlog.receipt().status === "recording"; i++) {
+    // The helper stays stopped a set time past the two seconds of capture a recording retains, with changing pictures
+    // coming all along. On resume the oldest retained slot is (BACKLOG_STALL_MS - 2000) / 16.7 slots past where encoding
+    // stopped, about 96, and those are the skipped slots this checks for more than 60 of. A set number of pictures
+    // instead made the stall as long as they took to hand over, and on a fast runner that fell short of 60.
+    const BACKLOG_STALL_MS = 3600
+    for (let i = 0; performance.now() - stoppedAt < BACKLOG_STALL_MS && backlog.receipt().status === "recording"; i++) {
       await delay(18)
       await backlog.frame(i % 2 ? dense : different, 640, 480)
     }

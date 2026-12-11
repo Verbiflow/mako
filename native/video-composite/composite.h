@@ -26,11 +26,11 @@
 
 /**
  * Whether this build reduces a picture (resizes it smaller) exactly as sharp does, as `mako-video features` says
- * ("reduce"). scale.c matches sharp byte for byte on arm64; on x86-64 sharp's reductions differ from it by a few levels
- * at some positions (scripts/test-video-composite-scale.mjs), so a host renders those pictures itself there. Pictures
- * kept at their size or enlarged match everywhere.
+ * ("reduce"): on arm64 and x86-64, where scale.c follows how sharp's libvips build rounds its multiply-adds (FUSED in
+ * scale.c) and matches it byte for byte (scripts/test-video-composite-scale.mjs). Elsewhere a host renders the pictures
+ * it makes smaller itself. Pictures kept at their size or enlarged match everywhere.
  */
-#if defined(__aarch64__) || defined(__arm64__)
+#if defined(__aarch64__) || defined(__arm64__) || defined(__x86_64__) || defined(_M_X64)
 #define MV_COMPOSITE_REDUCE 1
 #else
 #define MV_COMPOSITE_REDUCE 0
