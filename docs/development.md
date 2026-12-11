@@ -32,6 +32,17 @@ builds and `update:local` refuse to start when the disk lacks room
 (`ensureBuildSpace`). A new script that writes a build or a copy removes it on
 every exit path.
 
+## Timing a cost
+
+A check that holds code to a time budget, such as a keystroke's search over 5,000 Threads inside a 16 ms frame
+(`test-palette-rank.ts`), measures the code, not the runner. Run the work once untimed so it's compiled, then time each
+case several times and keep its fastest run: another process on the core, a garbage collection left by an earlier
+test or the first round's compiling only ever add time, so the fastest run is the code's own cost. A percentile over
+single runs measures the runner. The palette's p95 over 45 single runs, the first of them cold, read 17.6 ms on a
+2-vCPU Linux runner where its median was 5.5 ms, and failed 7 times in two days with nothing else in its shard. Keep
+the budget where the product needs it. When a case comes close, look at what it spends its time on: the palette's typo
+pass spent half of each keystroke building a fresh distance table for each word it tried.
+
 ## Working on the UI
 
 `npm run dev` (or `npm run web`) attaches a local web UI to the `dev` profile's
