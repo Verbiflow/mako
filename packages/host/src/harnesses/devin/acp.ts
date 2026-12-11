@@ -22,6 +22,7 @@ import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identit
 import { adapters } from "../heavy.js"
 import { DEVIN_LAYER } from "./layer.js"
 import { DEVIN_ROUTING_VERIFIED, DEVIN_SPAWNS } from "./routing.js"
+import { DEVIN_MODEL_TRACE_UNKNOWABLE, DEVIN_MODEL_TRACE_VIA } from "./model-trace-words.js"
 
 /**
  * The session's running bill as the meter counts it: credits, else ACUs, the
@@ -58,6 +59,12 @@ export function createDevinAcpSource(stores: NativeStores): ProviderAcpSource {
       open: devinFork,
     },
     questions: { kind: "request", via: "The `ask_user_question` tool's request." },
+    modelTrace: {
+      kind: "recorded",
+      via: DEVIN_MODEL_TRACE_VIA,
+      unknowable: DEVIN_MODEL_TRACE_UNKNOWABLE,
+      read: async (path) => (await import("./model-trace.js")).readDevinModelTrace(stores, path),
+    },
     attachments: { images: acpInlineImages("its `initialize` advertises `promptCapabilities.image`, and the `image-prompt` pair shows it read."), files: ACP_FILE_LINKS },
     provider: "devin",
     approvalEvidence: { kind: "native-decisions", recovery: "retained-observer", nativeRequests: ["structured-question"], coverage: "Structured question selections from exact native tool events and the saved main branch. Tool permission choices remain submission-only." },
