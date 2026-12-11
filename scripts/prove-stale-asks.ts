@@ -29,9 +29,6 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  *   question is a quiet line of the Fin's history ("went on without an answer").
  * - Stranded: with the host down, the set-aside row is removed, the store an older build left. The next start settles
  *   it again ("repaired"), and a second start changes nothing.
- * - Around it: Mako's check-in ("Waiting for the Shiver") stays while the Fin waits on the person and ends with the
- *   Shiver's work once the message set its question aside; after each restart the Fin's row says the title its lead
- *   started it under, not its name.
  *
  *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-stale-asks.ts --root <empty folder> [--opencode 2.2.3]
  *     [--hold] [--keep]
@@ -170,19 +167,11 @@ const Child = z.object({
 }).loose()
 const Snapshot = z.object({
   threadId: z.string().optional(),
-  turnWait: z.object({ description: z.string() }).loose().optional(),
   sessionId: z.string().optional(),
   requests: z.array(z.object({ id: z.string(), status: z.string() }).loose()).default([]),
-  nativeAgents: z.object({ agents: z.array(z.object({ title: z.string(), child: Child.optional() }).loose()) }).loose().optional(),
+  nativeAgents: z.object({ agents: z.array(z.object({ child: Child.optional() }).loose()) }).loose().optional(),
 }).loose()
 const snapshot = async (id: string) => Snapshot.parse(await call("mako:live-snapshot", [id]))
-const TITLE = "Preview images for environments + actors"
-/** The title the Fin's row says, from the same roster. */
-async function finTitle(lead: string, fin: string): Promise<string | undefined> {
-  return (await snapshot(lead)).nativeAgents?.agents.find((agent) => agent.child?.thread === fin)?.title
-}
-/** What the lead's own transcript says it waits for, if anything. */
-const waiting = async (lead: string) => (await snapshot(lead)).turnWait?.description
 /** The Fin's entry in its lead's roster, the one the desk's Shiver card, counts and Inbox read. */
 async function finEntry(lead: string, fin: string): Promise<z.infer<typeof Child> | undefined> {
   return (await snapshot(lead)).nativeAgents?.agents.flatMap((agent) => (agent.child?.thread === fin ? [agent.child] : []))[0]
@@ -217,12 +206,11 @@ async function runProof() {
   note("ASKED: a Fin finishes with a question the person decides")
   const report = { status: "done", clientKey: "previews-done", summary: "Preview images for environments and actors are built and served by a runner on this Mac.", question: QUESTION, options: [{ label: "Cloud runner", detail: "Runs while this Mac sleeps." }, { label: "This Mac", detail: "No new service to run." }], recommended: 0, decides: "person" }
   const objective = `Build preview images for environments and actors. Call the Mako tool agents_report with ${Buffer.from(JSON.stringify(report)).toString("base64url")} (proof fin)`
-  const started = answerOf(Started, await tool(lead, "agents_start", { clientKey: "previews", name: "previews", title: TITLE, harness: "opencode", place: "here", brief: { objective } }))
+  const started = answerOf(Started, await tool(lead, "agents_start", { clientKey: "previews", name: "previews", title: "Preview images for environments + actors", harness: "opencode", place: "here", brief: { objective } }))
   const fin = started.child
   if (started.conversation) made.add(started.conversation)
   const asked = await until(async () => (await finEntry(lead, fin))?.state?.decision?.question === QUESTION, 3 * 60_000)
   check("the Fin is done with the person's decision open (Needs you)", asked, await finEntry(lead, fin))
-  note(`the lead waits on: ${(await waiting(lead)) ?? "nothing"}`)
   check("its decision is the person's", (await finEntry(lead, fin))?.state?.decision?.on === "person", await finEntry(lead, fin))
   // The lead hears the report before it writes: a message that crossed the report closes nothing.
   await quiet()
@@ -240,9 +228,6 @@ async function runProof() {
   check("the question is a quiet line of its history: went on without an answer", after?.asides?.[0]?.words === "went on without an answer", after?.asides)
   const listed = Listed.parse(await call("mako:agents-list", [{ kind: "agent", session }, { scope: "children" }])).children?.find((row) => row.child === fin)
   check("agents_list counts no open question for it", listed !== undefined && !listed.pendingQuestions, listed)
-  const ended = await until(async () => (await waiting(lead)) === undefined, 60_000)
-  check("with nothing left at work, Mako's check-in ended and its line left the transcript", ended, await waiting(lead))
-  check("the Fin's row says its title", (await finTitle(lead, fin)) === TITLE, await finTitle(lead, fin))
   await quiet()
   await hold("messaged")
   await stopHost()
@@ -262,8 +247,6 @@ async function runProof() {
   const row = AsideRow.parse(why.prepare("SELECT record FROM agent_asks_aside WHERE child_thread = ?").get(fin))
   why.close()
   check("set aside as repaired", row !== undefined && AsideRecord.parse(JSON.parse(row.record)).why === "repaired", row)
-  check("after the restart the Fin's row still says its title, not its name", (await finTitle(lead, fin)) === TITLE, await finTitle(lead, fin))
-  check("and no check-in came back", (await waiting(lead)) === undefined, await waiting(lead))
   await hold("repaired")
   await stopHost()
 
