@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.4.6"
+    "version": "2.5.1"
   },
   "about": "Run `sleep 3` in the shell, then tell me how it went. A message steered in while a shell command runs, which the harness reads at its next step, then the answer it asked for.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_da6a1b2fbffeocLA3m5M4QEkIg",
+      "path": ".local/share/opencode/opencode.db#v2:ses_d9ddd7fe8ffewSr5oc2Dsq2yXc",
       "known": []
     }
   ]

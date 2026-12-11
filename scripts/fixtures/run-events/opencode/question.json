@@ -26,7 +26,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-ses_da6a3503dffeknlZ4TL71sQN5F:call_1",
+   "ask": "approval-ses_d9ddef911ffeqAnrp0YQB8kYNA:call_1",
    "kind": "approval",
    "title": "question",
    "options": [
@@ -54,7 +54,7 @@
    "waiting": {
     "on": "answer",
     "detail": "question",
-    "ask": "approval-ses_da6a3503dffeknlZ4TL71sQN5F:call_1"
+    "ask": "approval-ses_d9ddef911ffeqAnrp0YQB8kYNA:call_1"
    }
   },
   {
@@ -64,7 +64,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "ses_da6a3503dffeknlZ4TL71sQN5F:call_1",
+   "tool": "ses_d9ddef911ffeqAnrp0YQB8kYNA:call_1",
    "name": "question",
    "kind": "question",
    "title": "question",
@@ -77,7 +77,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-ses_da6a3503dffeknlZ4TL71sQN5F:call_1",
+   "ask": "approval-ses_d9ddef911ffeqAnrp0YQB8kYNA:call_1",
    "outcome": "answered"
   },
   {
@@ -96,7 +96,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "ses_da6a3503dffeknlZ4TL71sQN5F:call_1",
+   "tool": "ses_d9ddef911ffeqAnrp0YQB8kYNA:call_1",
    "name": "question",
    "kind": "question",
    "title": "Which day should the release ship?",
