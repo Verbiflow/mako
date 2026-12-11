@@ -91,8 +91,8 @@
   },
   {
    "v": 1,
-   "seq": 24,
-   "at": "2026-12-07T12:00:23.000Z",
+   "seq": 22,
+   "at": "2026-12-07T12:00:21.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
@@ -105,13 +105,23 @@
   },
   {
    "v": 1,
+   "seq": 27,
+   "at": "2026-12-07T12:00:26.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "27.0",
+   "text": "You "
+  },
+  {
+   "v": 1,
    "seq": 29,
    "at": "2026-12-07T12:00:28.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "29.0",
-   "text": "You "
+   "message": "27.0",
+   "text": "picked "
   },
   {
    "v": 1,
@@ -120,33 +130,23 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "29.0",
-   "text": "picked "
-  },
-  {
-   "v": 1,
-   "seq": 31,
-   "at": "2026-12-07T12:00:30.000Z",
-   "run": "thread-run",
-   "turn": "request-1",
-   "type": "message.delta",
-   "message": "29.0",
+   "message": "27.0",
    "text": "Friday."
   },
   {
    "v": 1,
-   "seq": 42,
-   "at": "2026-12-07T12:00:41.000Z",
+   "seq": 41,
+   "at": "2026-12-07T12:00:40.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.completed",
-   "message": "29.0",
+   "message": "27.0",
    "text": "You picked Friday."
   },
   {
    "v": 1,
-   "seq": 42,
-   "at": "2026-12-07T12:00:41.000Z",
+   "seq": 41,
+   "at": "2026-12-07T12:00:40.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.completed",
@@ -165,8 +165,8 @@
   },
   {
    "v": 1,
-   "seq": 42,
-   "at": "2026-12-07T12:00:41.000Z",
+   "seq": 41,
+   "at": "2026-12-07T12:00:40.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.result",
@@ -179,8 +179,8 @@
   },
   {
    "v": 1,
-   "seq": 42,
-   "at": "2026-12-07T12:00:41.000Z",
+   "seq": 41,
+   "at": "2026-12-07T12:00:40.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",

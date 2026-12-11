@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.174.0"
+    "version": "0.177.0"
   },
   "about": "Start one subagent to read notes.md and docs/plan.md and report which day the release ships and when the branch freezes. Don't read the files yourself; answer with what it reports. A subagent that reads two files and reports back, whose own calls are its progress while it runs, then the answer from its report.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/04/rollout-2026-12-04T14-53-41-01a2418b-f695-7c91-9e0b-e4c490bb8005.jsonl",
+      "path": ".codex/sessions/2026/12/11/rollout-2026-12-11T04-14-32-01a2634f-5277-7690-a257-33d7fe177080.jsonl",
       "known": []
     }
   ]

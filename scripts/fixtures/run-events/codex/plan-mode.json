@@ -166,23 +166,13 @@
   },
   {
    "v": 1,
-   "seq": 62,
-   "at": "2026-12-07T12:01:01.000Z",
-   "run": "thread-run",
-   "turn": "request-2",
-   "type": "message.delta",
-   "message": "62.0",
-   "text": "Change "
-  },
-  {
-   "v": 1,
    "seq": 65,
    "at": "2026-12-07T12:01:04.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.delta",
-   "message": "62.0",
-   "text": "Friday "
+   "message": "65.0",
+   "text": "Change "
   },
   {
    "v": 1,
@@ -191,8 +181,8 @@
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.delta",
-   "message": "62.0",
-   "text": "to "
+   "message": "65.0",
+   "text": "Friday "
   },
   {
    "v": 1,
@@ -201,8 +191,8 @@
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.delta",
-   "message": "62.0",
-   "text": "Monday "
+   "message": "65.0",
+   "text": "to "
   },
   {
    "v": 1,
@@ -211,8 +201,8 @@
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.delta",
-   "message": "62.0",
-   "text": "in "
+   "message": "65.0",
+   "text": "Monday "
   },
   {
    "v": 1,
@@ -221,23 +211,33 @@
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.delta",
-   "message": "62.0",
+   "message": "65.0",
+   "text": "in "
+  },
+  {
+   "v": 1,
+   "seq": 71,
+   "at": "2026-12-07T12:01:10.000Z",
+   "run": "thread-run",
+   "turn": "request-2",
+   "type": "message.delta",
+   "message": "65.0",
    "text": "notes.md."
   },
   {
    "v": 1,
-   "seq": 81,
-   "at": "2026-12-07T12:01:20.000Z",
+   "seq": 82,
+   "at": "2026-12-07T12:01:21.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "message.completed",
-   "message": "62.0",
+   "message": "65.0",
    "text": "Change Friday to Monday in notes.md."
   },
   {
    "v": 1,
-   "seq": 81,
-   "at": "2026-12-07T12:01:20.000Z",
+   "seq": 82,
+   "at": "2026-12-07T12:01:21.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "turn.completed",
@@ -256,8 +256,8 @@
   },
   {
    "v": 1,
-   "seq": 81,
-   "at": "2026-12-07T12:01:20.000Z",
+   "seq": 82,
+   "at": "2026-12-07T12:01:21.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "run.result",
@@ -270,8 +270,8 @@
   },
   {
    "v": 1,
-   "seq": 81,
-   "at": "2026-12-07T12:01:20.000Z",
+   "seq": 82,
+   "at": "2026-12-07T12:01:21.000Z",
    "run": "thread-run",
    "turn": "request-2",
    "type": "run.status",
