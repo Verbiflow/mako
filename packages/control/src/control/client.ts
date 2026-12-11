@@ -742,16 +742,7 @@ export class ControlHandle {
   selectOption(ref: string, option: { value: string } | { label: string }, said: Said = {}) {
     return this.perform({ kind: "select-option", ref, ...option }, said)
   }
-  /**
-   * Several inputs in one call, each sent once and in order. A step with
-   * `expect` waits for that change before the next step runs; the first
-   * change that doesn't appear stops the batch and says which step it was
-   * and what the target showed instead. A step whose outcome is unknown
-   * stops it too, and nothing is ever sent again. A step that can delete,
-   * send, buy or close something needs {allowDestructive:true}, checked for
-   * every step before the first one runs. Loaded at its first use
-   * (`batch.ts`), so the host's start doesn't carry it.
-   */
+  /** Several inputs in one call, each checked against the change it expects: `batch.ts`, loaded at first use. */
   async steps(steps: BatchStep[], options: { allowDestructive?: boolean } = {}): Promise<BatchReport> {
     const { runBatch } = await import("./batch.js")
     return runBatch(this, steps, options)

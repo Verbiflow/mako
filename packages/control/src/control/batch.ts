@@ -118,7 +118,12 @@ export interface BatchReport {
   steps: BatchStepReport[]
 }
 
-/** Checks every step, refuses destructive ones without `allowDestructive`, then runs them. */
+/**
+ * Checks every step, refuses destructive ones without `allowDestructive`, then runs them, each sent once and in order.
+ * A step with `expect` waits for that change before the next step runs; the first change that doesn't appear stops
+ * the batch and says which step it was and what the target showed instead. A step whose outcome is unknown stops it
+ * too, and nothing is ever sent again.
+ */
 export async function runBatch(handle: ControlHandle, steps: BatchStep[], options: { allowDestructive?: boolean }): Promise<BatchReport> {
     // A name may be a RegExp, as in locator(); it becomes {regex,flags} before the steps are checked.
     const named = ProgramListSchema.safeParse(steps).success
