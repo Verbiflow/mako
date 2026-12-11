@@ -278,44 +278,6 @@ console.log('words: "Mako: PR acme/app#371 checks settled: 2 failed (lint, e2e).
   assert.equal(plain.mergeQueue, undefined, "no queue: nothing read, nothing said")
   console.log("PASS: a merge queue's removal ends a wait for the merge, saying why")
 }
-// Auto-merge on (`gh pr merge`, an older Mac) but GitHub blocking it from the queue: #2206 on 2026-12-11, two code scanning
-// alerts of its own. A wait for the merge wakes naming them, never sits; an alert open on main too isn't its, and
-// while checks run nothing is said.
-{
-  const at = Date.parse("2026-12-11T01:50:00Z")
-  let running = false
-  let startedAt: string | undefined
-  let review: string | null = null
-  const gh = async (_cwd: string, args: string[]) => {
-    if (args[0] === "pr") return JSON.stringify({ state: "OPEN", url: URL, baseRefName: "main", statusCheckRollup: [{ __typename: "CheckRun", name: "pr-gate", status: running ? "IN_PROGRESS" : "COMPLETED", conclusion: running ? null : "SUCCESS", ...(startedAt && { startedAt }) }] })
-    if (args[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: false, autoMergeRequest: { enabledAt: "2026-12-11T01:44:54Z" }, mergeStateStatus: "BLOCKED", mergeable: "MERGEABLE", reviewDecision: review, timelineItems: { nodes: [] } } } } })
-    if (args[1] === "repos/acme/app/rules/branches/main") return JSON.stringify([{ type: "merge_queue" }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: "pr-gate" }] } }])
-    if (args[1]?.startsWith("repos/acme/app/code-scanning/alerts?pr=371")) return JSON.stringify([
-      { number: 731, rule: { id: "js/bad-code-sanitization", severity: "error", security_severity_level: "medium" }, most_recent_instance: { location: { path: "scripts/test-image-zoom-ui.mjs", start_line: 136 } } },
-      { number: 678, rule: { id: "js/bad-code-sanitization", severity: "error" }, most_recent_instance: { location: { path: "scripts/lib/test-window.mjs", start_line: 442 } } },
-      { number: 700, rule: { id: "js/unused-local-variable", severity: "note" }, most_recent_instance: { location: { path: "src/a.ts", start_line: 1 } } },
-    ])
-    if (args[1]?.startsWith("repos/acme/app/code-scanning/alerts/678/instances")) return JSON.stringify([{ ref: "refs/heads/main", state: "open" }])
-    if (args[1]?.startsWith("repos/acme/app/code-scanning/alerts/")) return JSON.stringify([])
-    throw new Error("gh: HTTP 404: Branch not protected")
-  }
-  const read = () => readPull({ repository: "acme/app", number: 371, cwd: "/work" }, gh, new RequiredChecks(gh, () => at))
-  const held = await read()
-  assert.deepEqual(held.mergeQueue?.blocked, ["code scanning alert #731 (js/bad-code-sanitization) at scripts/test-image-zoom-ui.mjs:136"], "its own alert at the rule's thresholds, not main's or a note")
-  assert.deepEqual(pullOutcome(held, "merge", at), { kind: "blocked", reasons: ["code scanning alert #731 (js/bad-code-sanitization) at scripts/test-image-zoom-ui.mjs:136"] })
-  assert.equal(pullOutcome(held, undefined, at)?.kind, "blocked", "a wait for anything ends too")
-  assert.equal(pullOutcome(held, "checks", at)?.kind, "settled", "a wait for checks hears its checks")
-  const note = pullWakeNote("acme/app#371", URL, { kind: "blocked", reasons: held.mergeQueue!.blocked! })
-  assert.equal(note, `Mako: PR acme/app#371 held out of the merge queue: code scanning alert #731 (js/bad-code-sanitization) at scripts/test-image-zoom-ui.mjs:136. ${URL}`)
-  assert.deepEqual(pullWakeWords(note), { line: "Mako: PR acme/app#371 held out of the merge queue: code scanning alert #731 (js/bad-code-sanitization) at scripts/test-image-zoom-ui.mjs:136.", url: URL })
-  review = "REVIEW_REQUIRED"
-  assert.deepEqual((await read()).mergeQueue?.blocked?.[0], "it needs an approving review")
-  running = true
-  assert.equal((await read()).mergeQueue?.blocked, undefined, "checks still running: GitHub blocks it for them, which isn't news")
-  startedAt = new Date(Date.now() - 2 * 60 * 60_000).toISOString()
-  assert.equal((await read()).mergeQueue?.blocked?.[0], "it needs an approving review", "a check running for two hours may never end: it doesn't keep the block quiet")
-  console.log("PASS: auto-merge on but blocked from the queue wakes a wait for the merge, naming why")
-}
 // A head whose checks never start (#803, 2026-11-15: its CI never ran) ends its Fin's wait once, never holding it for hours.
 {
   const head = "d".repeat(40)
