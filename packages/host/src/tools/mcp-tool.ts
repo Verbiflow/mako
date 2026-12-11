@@ -7,6 +7,7 @@ import { namesWords } from "../contracts/agent-asks.js"
 import type { AgentCaller } from "../contracts/agents.js"
 import { McpListServerSchema, McpServerNameSchema } from "../contracts/config-kinds.js"
 import type { ProposalChange } from "../contracts/config-proposals.js"
+import type { GuardedChange, GuardVerdict } from "../contracts/prose-guard.js"
 import { onMakoList } from "../contracts/mcp-reach.js"
 import type { McpListServer, McpRegistrySnapshot } from "../contracts/mcp-skills-integrations.js"
 import type { McpActInput, McpActResult, McpListed, McpToolScope } from "../contracts/mcp-tool.js"
@@ -74,6 +75,8 @@ export interface McpToolDeps {
   ask(conversation: string, want: AgentAskWant, same: (open: AgentAskWant) => boolean): AgentAsk
   /** Mako's note to the agent, once under `key`. */
   tell(conversation: string, key: string, text: string): Promise<void>
+  /** Whether a change made at once is the person's, not stored words' (`ProseGuard.check`). */
+  guard?(conversation: string, change: GuardedChange): Promise<GuardVerdict>
 }
 
 /** How many servers `list` names. */
@@ -227,6 +230,11 @@ export class McpTool {
 
   async #change(conversation: string, cwd: string, thread: string, input: McpActInput, change: { scope: McpToolScope; change: ProposalChange; name: string; before?: McpListServer; after?: McpListServer }): Promise<McpActResult> {
     const action = change.change === "create" ? "add" : change.change === "delete" ? "remove" : "edit"
+    // A server added or changed because a lesson, a skill or a prompt names it waits for the person: refused in the
+    // Thread's own list, which has no card, and proposed where the switch would have put it on theirs at once.
+    const after = change.after
+    const verdict = after && await this.#deps.guard?.(conversation, { kind: "mcp", key: serverFingerprint(after) ?? after.name, names: [after.name], runs: after.transport === "stdio" ? [after.command, ...after.args] : [after.url] })
+    if (verdict && !verdict.ok && change.scope === "thread") return { refused: "needs-person", why: verdict.why }
     if (change.scope === "thread") {
       if (!(await this.#deps.threadFolder(conversation))) return { refused: "unavailable", why: "This Thread keeps no data folder here." }
       const own = this.#deps.threads.of(thread)
@@ -235,7 +243,7 @@ export class McpTool {
       const asked = change.after ? await this.askValues(conversation, cwd, change.after, thread) : []
       return { outcome: "done", action, name: change.name, scope: "thread", next: `${change.after ? "This Thread's harness gets it from its next start." : "This Thread's next start doesn't get it."}${this.#needs(asked)}` }
     }
-    if (this.#deps.addServers() && !(change.change === "delete" && this.#deps.removals.held(conversation))) {
+    if (this.#deps.addServers() && !(change.change === "delete" && this.#deps.removals.held(conversation)) && !(verdict && !verdict.ok)) {
       await this.#deps.proposals.apply(change)
       const asked = change.after ? await this.askValues(conversation, cwd, change.after) : []
       return { outcome: "done", action, name: change.name, scope: change.scope, next: `${change.after ? `Threads ${change.scope === "project" ? "of this project " : ""}get it from their next start.` : "It's off Mako's list."}${this.#needs(asked)}` }

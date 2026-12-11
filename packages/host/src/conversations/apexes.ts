@@ -93,6 +93,7 @@ import {
   type Remembered,
 } from "../contracts/apexes.js"
 import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MemorySchema, lessonsForTurn, liveMemory, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
+import type { ProseReads } from "../contracts/prose-guard.js"
 import { ApexMailHeldSchema, ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
@@ -1444,6 +1445,18 @@ export class Apexes {
   }
 
   /** Every lesson kept on this device, replaced ones too: what a merge proposal checks its lessons against. */
+  /**
+   * What a conversation reads that the prose guard weighs (`ProseGuard`): the person's own rules, which are theirs to
+   * set, and the live lessons kept for it, which anyone's agent may have written.
+   */
+  proseOf(conversation: string): ProseReads {
+    const { reading } = this.reading(conversation)
+    return {
+      rules: [reading.you, reading.youFolder].filter((rules): rules is string => Boolean(rules?.trim())),
+      memories: reading.memories.filter(liveMemory).map((memory) => `${memory.topic}: ${memory.lesson}${memory.quote ? `\n${memory.quote}` : ""}`),
+    }
+  }
+
   keptMemories(): Memory[] {
     return this.layers().memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
   }
