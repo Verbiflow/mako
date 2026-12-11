@@ -410,7 +410,7 @@ export class Automations {
    */
   async #userFile(): Promise<UserAutomationReading> {
     const user = this.#deps.user
-    if (!user) return { exists: false, definitions: [], legacy: false, kept: [], skipped: [], shipped: new Set(), edited: new Set(), seen: new Set(), intros: new Map() }
+    if (!user) return { exists: false, definitions: [], legacy: false, kept: [], skipped: [], shipped: new Set(), edited: new Set(), seen: new Set(), intros: new Map(), startOff: new Set() }
     const reading = await user.read()
     const store = this.#deps.store
     const fresh: string[] = []
@@ -419,9 +419,11 @@ export class Automations {
       const local = store.local(USER_AUTOMATIONS, definition.id)
       const now = this.#now()
       if (!reading.seen.has(definition.id)) {
-        store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) })
+        // One that starts off is approved as shipped and left off: the person's switch turns it on with no review.
+        if (reading.startOff.has(definition.id)) store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: false })
+        else store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) })
         fresh.push(definition.id)
-        hostLog("automations", "a shipped default turned on", { automation: definition.id })
+        hostLog("automations", reading.startOff.has(definition.id) ? "a shipped default approved, off" : "a shipped default turned on", { automation: definition.id })
         continue
       }
       if (isApproved(local, automationFingerprint(definition))) continue

@@ -289,9 +289,19 @@ reach their Apex and the person once.
     versions are replaced by it.
 16. **Background work left unwaited.** A turn that ends with an app check, a device job or a Fin running and no
     `wait` gets one note naming it (`conversations/mako-note.ts`).
-17. **Memory provenance.** `Memory` gains `quote`, `saidBy`, `thread`, `kind: decision | lesson`, `supersededBy`,
-    `confirmedAt` (exists). Past the budget, a turn loads the lessons whose topics match the turn's words before the
-    most general, instead of cutting the most general first.
+17. **Memory provenance and recall.** `Memory` gains `quote`, `saidBy`, `thread`, `kind: decision | lesson`,
+    `supersededBy`, `confirmedAt` (exists). Built: the note carries each scope's 12 newest lessons (`MEMORY_NOTED`;
+    the person's own words and decisions count a month newer, so they stay) and one line saying how many more are
+    kept. `memory_recall {query, scope, limit}` finds the rest by relevance: topic words weigh twice the lesson's, rare
+    words more than common ones, and the most specific scope wins a tie. Each comes back with who said it, when, the
+    Thread it came from, its quote and whether the note carries it, so a lesson past the note is one call away. Past
+    the rules budget, a turn leaves out the noted lessons its words don't name before cutting anything else.
+    `memory_save {merges}` folds older lessons into one as a proposal the person approves (`MemoryProposals`, kind
+    `memory`): approving keeps the new lesson and marks each folded one `supersededBy` it in the same write. A
+    replaced lesson is never recalled, never noted and never counted in the 60 a scope keeps, and nothing drops it;
+    forgetting the new lesson brings them back. Tidy memories (`docs/automations.md`) proposes these merges weekly
+    once the person turns it on. With 60 lessons in each of three scopes, the note's memory lines went from 7,797
+    tokens to 1,587 (o200k_base). `test-memory-recall.ts` holds it.
 18. **What will this agent load?** The composer's + popover lists, for the selected harness, the skills (native or
     listed), MCP servers, rule layers and the primer, each with its size, from the same reach functions a launch uses.
 

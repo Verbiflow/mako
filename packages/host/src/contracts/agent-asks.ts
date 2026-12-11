@@ -184,7 +184,7 @@ export function agentAskLine(want: AgentAskWant): string {
 }
 
 const PROPOSAL_VERBS = { create: "Wants to add", update: "Wants to change", delete: "Wants to delete", enable: "Wants to turn on" } as const
-const PROPOSAL_NOUNS = { automation: "automation", skill: "skill", mcp: "MCP server", rule: "rules", hook: "hook" } as const satisfies Record<ProposalKind, string>
+const PROPOSAL_NOUNS = { automation: "automation", skill: "skill", mcp: "MCP server", rule: "rules", hook: "hook", memory: "lessons on" } as const satisfies Record<ProposalKind, string>
 
 /** Names in a line: "STRIPE_KEY", "STRIPE_KEY and DATABASE_URL", "A, B and C". */
 export function namesWords(names: readonly string[]): string {

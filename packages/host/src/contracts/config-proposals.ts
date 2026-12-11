@@ -8,8 +8,8 @@ import { z } from "zod"
  * `stale`: what it changes changed after it was proposed, so approving it would undo that change; it's never applied.
  */
 
-/** What a proposal changes: an automation, a skill, an MCP server, a rule layer, a hook, a recipe. */
-export const PROPOSAL_KINDS = ["automation", "skill", "mcp", "rule", "hook"] as const
+/** What a proposal changes: an automation, a skill, an MCP server, a rule layer, a hook, the person's lessons. */
+export const PROPOSAL_KINDS = ["automation", "skill", "mcp", "rule", "hook", "memory"] as const
 export const ProposalKindSchema = z.enum(PROPOSAL_KINDS)
 export type ProposalKind = z.infer<typeof ProposalKindSchema>
 

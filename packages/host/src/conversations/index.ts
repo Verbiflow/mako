@@ -64,6 +64,7 @@ import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
 import type { RuleProposals } from "./rule-proposals.js"
+import type { MemoryProposals } from "./memory-proposals.js"
 import { placeLink, type DeviceCallSigner } from "./place-link.js"
 import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.js"
 import type { PlaceLink } from "./agent-places.js"
@@ -124,6 +125,7 @@ export { CloudConversations, folderRepository } from "./cloud-conversations.js"
 export { cloudFinLimits } from "./fin-capacity.js"
 export { deviceCallArgs, placeLink } from "./place-link.js"
 export { RuleProposals } from "./rule-proposals.js"
+export { MemoryProposals } from "./memory-proposals.js"
 export { SlotFolders, sameClone, type SlotFolder } from "./slot-folders.js"
 export { DeviceArrivals, type DeviceArrivalsDeps } from "./device-moves.js"
 export { PlacedCheckouts } from "./placed-checkouts.js"
@@ -248,6 +250,8 @@ export interface ConversationsDeps {
   sessionProof?(session: string): string | undefined
   /** An agent's change to a rule layer, applied or proposed as the person's switch says (`RuleProposals`). */
   ruleProposals?(): RuleProposals | undefined
+  /** An agent's merge of the person's lessons, always proposed (`MemoryProposals`). */
+  memoryProposals?(): MemoryProposals | undefined
   /** Every saved journal's listing, read ahead on worker threads (`listJournalsAhead`); listed here when none, or one left out. */
   journals?: Promise<ReadonlyMap<string, ListedJournal> | undefined>
   /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
@@ -837,6 +841,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.pausedAutomations && { pausedAutomations: deps.pausedAutomations }),
       ...(deps.ruleProposals && { rules: deps.ruleProposals }),
+      ...(deps.memoryProposals && { merges: deps.memoryProposals }),
       ...(away && {
         devices: async () => {
           const [devices, self] = await Promise.all([away.devices(), away.self()])

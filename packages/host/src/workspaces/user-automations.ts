@@ -15,8 +15,8 @@ import { SHIPPED_DEFAULTS, type ShippedDefault } from "./automation-defaults.js"
  * Whether each is on, its approval and its runs are `AutomationStore`'s, under `USER_AUTOMATIONS`, like any project's.
  *
  * A shipped default's definition is the code's; the file keeps only what the person changed (`edits`), so a release's
- * new words reach everyone who didn't edit it. `seen` names the defaults this Mac has turned on once, so the person's
- * off stays off. Any trigger kind is kept: a default fired by an event, not a schedule, lives here the same way.
+ * new words reach everyone who didn't edit it. `seen` names the defaults this Mac has turned on (or, for one that starts
+ * off, approved) once, so the person's off stays off. Any trigger kind is kept: a default fired by an event, not a schedule, lives here the same way.
  */
 
 export interface UserAutomationReading extends AutomationFileReading {
@@ -28,6 +28,8 @@ export interface UserAutomationReading extends AutomationFileReading {
   seen: Set<string>
   /** Each shipped default's first-run words. */
   intros: Map<string, string>
+  /** Shipped defaults that start off (`ShippedDefault.off`): approved as shipped, on only once the person turns them on. */
+  startOff: Set<string>
 }
 
 const FileSchema = z.lazy(() => z.object({
@@ -136,6 +138,7 @@ export class UserAutomations {
       edited,
       seen: new Set(file.seen),
       intros: new Map(this.#defaults.map((each) => [each.id, each.intro])),
+      startOff: new Set(this.#defaults.filter((each) => each.off).map((each) => each.id)),
     }
   }
 

@@ -153,6 +153,8 @@ const reads = [
   "mako:routing-cluster-draft",
   "mako:rule-layers",
   "mako:remembered",
+  /** `Apexes.recall`: the lessons a Thread reads, found by its query; changes nothing. */
+  "mako:memory-recall",
   /** A GitHub owner's avatar, kept on disk once fetched: asking again reaches the same picture. */
   "mako:repo-avatar",
   /** A logo or icon file in a project's folder; reads a few directories, writes nothing. */
