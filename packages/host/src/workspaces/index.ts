@@ -89,9 +89,10 @@ export { parseAutomationFile, readAutomationFile } from "./automation-file.js"
 export { UserAutomations, type UserAutomationReading } from "./user-automations.js"
 export { FIX_CHECKS, SHIPPED_DEFAULTS, SHIPPED_GATES, shippedWidens } from "./automation-defaults.js"
 export { PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository, threadNow } from "./pull-checks.js"
-export { printedLooseEnds, readLooseEnds, type LooseEnd, type LooseEndsReading } from "./loose-ends.js"
-export { ghLooseEndsGitHub } from "./loose-ends-github.js"
-export { readFriction, readCorrections } from "./agent-friction.js"
+export type { LooseEnd, LooseEndsInput, LooseEndsReading, PrintedLooseEnds } from "./loose-ends.js"
+import type { LooseEndsInput, LooseEndsReading, PrintedLooseEnds } from "./loose-ends.js"
+export type { FrictionReading } from "./agent-friction.js"
+import type { FrictionReading } from "./agent-friction.js"
 export type { MemoryTidyReading } from "./memory-tidy.js"
 import type { MemoryTidyReading } from "./memory-tidy.js"
 export { checkoutConversations } from "./checkout-conversations.js"
@@ -242,6 +243,18 @@ export interface WorkspacesDeps {
   probes?: ProcessReader
   /** Brings a Thread's variables into this host's memory before its processes start (`ProjectVariables.prepare`). */
   variables?: (checkout: string, thread: ThreadId) => Promise<Record<string, string>>
+}
+
+/** Loose ends' gate (`loose-ends.ts`), reading GitHub too: loaded at its first run, not as the host starts. */
+export async function readLooseEndsGate(input: Omit<LooseEndsInput, "github">, refOf: (conversation: string) => string | undefined): Promise<{ reading: LooseEndsReading; printed: PrintedLooseEnds }> {
+  const [{ readLooseEnds, printedLooseEnds }, { ghLooseEndsGitHub }] = await Promise.all([import("./loose-ends.js"), import("./loose-ends-github.js")])
+  const reading = await readLooseEnds({ ...input, github: ghLooseEndsGitHub() })
+  return { reading, printed: printedLooseEnds(reading, refOf) }
+}
+
+/** Agent friction's gate (`agent-friction.ts`): loaded at its first run, not as the host starts. */
+export async function readFriction(dataRoot: string, since: number, until: number): Promise<FrictionReading> {
+  return (await import("./agent-friction.js")).readFriction(dataRoot, since, until)
 }
 
 /** Tidy memories' gate (`memory-tidy.ts`): loaded at its first run, not as the host starts. */
