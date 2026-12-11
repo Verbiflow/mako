@@ -133,6 +133,53 @@ try {
   assert.equal(ci, `Mako: the wait "Waiting for CI on #371" is over.\n- acme/app#371 checks: checks settled: 1 passed. ${URL}`)
   assert.equal(apexTexts.filter((text) => text === ci).length, 1, "once")
 
+  // A check that fails while others still run wakes the wait at once, naming them, and Mako waits on for the rest of
+  // that run: GitHub reruns a failed job only once the whole run has finished.
+  const failedHead = "1".repeat(40)
+  const pushedHead = "2".repeat(40)
+  const failing = (head: string, rest: PullReading["checks"]): PullReading => ({ state: "open", url: URL, head, author: "fin-bot", checks: [{ name: "lint", state: "failed", at: now() - 1000 }, ...rest], reviews: [] })
+  const tick = async () => {
+    offset += 8 * 60_000
+    await world.agents.pulls.tick()
+    await world.settle(300)
+  }
+  const over = (description: string) => apexTexts.filter((text) => text.startsWith(`Mako: the wait "${description}" is over.`))
+  pull = failing(failedHead, [{ name: "e2e", state: "running" }, { name: "unit", state: "running" }])
+  armed(await world.agents.turnWait(apex.caller, { description: "Waiting for CI on #371's fix", on: [{ pull: "acme/app#371", until: "checks" }], clientKey: "mid-run" }))
+  await tick()
+  assert.deepEqual(over("Waiting for CI on #371's fix"), [`Mako: the wait "Waiting for CI on #371's fix" is over.\n- acme/app#371 checks: check failed: lint, 2 still running (e2e, unit); observed head ${failedHead}. ${URL} Mako wakes you again once they finish; a wait of your own replaces that.`], "the failure wakes at once, saying what still runs")
+  const rest = world.store.armedTurnWaitOf(apex.conversation)
+  assert.equal(rest?.description, "Waiting for the rest of acme/app#371's checks")
+  assert.equal(rest?.failedOn, failedHead, "it waits on the head that failed")
+  assert.deepEqual(rest?.items, [{ kind: "pull", pull: "acme/app#371", until: "checks" }])
+  await tick()
+  assert.deepEqual(over("Waiting for the rest of acme/app#371's checks"), [], "the failure heard already doesn't wake it again")
+  // The agent's own wait on the same checks replaces it, and keeps its head: agents re-armed this wait and the same
+  // failure woke them at once.
+  armed(await world.agents.turnWait(apex.caller, { description: "Waiting for #371's run to finish", on: [{ pull: "acme/app#371", until: "checks" }], clientKey: "re-armed" }))
+  assert.equal(world.store.turnWait(rest!.id)?.cancelled?.by, "replaced")
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation)?.failedOn, failedHead)
+  pull = failing(failedHead, [{ name: "e2e", state: "failed", at: now() - 500 }, { name: "unit", state: "running" }])
+  await tick()
+  assert.deepEqual(over("Waiting for #371's run to finish"), [], "nor does a second failure on that head while the run goes on")
+  pull = failing(failedHead, [{ name: "e2e", state: "failed", at: now() - 500 }, { name: "unit", state: "passed", at: now() - 100 }])
+  await tick()
+  assert.deepEqual(over("Waiting for #371's run to finish"), [`Mako: the wait "Waiting for #371's run to finish" is over.\n- acme/app#371 checks: checks settled: 2 failed (lint, e2e); observed head ${failedHead}. ${URL}`], "once the run is over it wakes, when a failed job can be rerun")
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation), undefined, "a settled run leaves nothing armed")
+  // A push starts over: a failure on the new head wakes at once, even while Mako waits on the old one's run.
+  pull = failing(failedHead, [{ name: "e2e", state: "running" }])
+  armed(await world.agents.turnWait(apex.caller, { description: "Waiting for CI on #371 once more", on: [{ pull: "acme/app#371", until: "checks" }], clientKey: "once-more" }))
+  await tick()
+  assert.equal(over("Waiting for CI on #371 once more").length, 1)
+  pull = failing(pushedHead, [{ name: "e2e", state: "running" }])
+  await tick()
+  assert.equal(over("Waiting for the rest of acme/app#371's checks").length, 1, "the pushedHead head's failure wakes the follow-up")
+  assert.match(over("Waiting for the rest of acme/app#371's checks")[0]!, new RegExp(`check failed: lint, 1 still running \\(e2e\\); observed head ${pushedHead}`))
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation)?.failedOn, pushedHead, "and Mako waits on for that head's run")
+  armed(await world.agents.turnWait(apex.caller, { description: "Checking the deploy instead", seconds: 60, clientKey: "instead" }))
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation)?.failedOn, undefined, "a wait on something else doesn't keep it")
+  world.agents.turnWaits.cancel(world.store.armedTurnWaitOf(apex.conversation)!.id, "agent")
+
   // The host wakes from a sleep the timer slept through: the wait fires once, saying it's late.
   armed(await world.agents.turnWait(apex.caller, { description: "Checking in after lunch", seconds: 60, clientKey: "lunch" }))
   offset += 2 * 3600_000

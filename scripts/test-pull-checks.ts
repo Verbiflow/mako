@@ -6,7 +6,7 @@ import type { AutomationDefinition, AutomationRun } from "@mako/host/contracts/a
 import type { PullReading } from "@mako/host/contracts/pull-waits"
 import type { WorktreeBranchPull } from "@mako/host/contracts/thread-worktrees"
 import { FIX_CHECKS } from "@mako/host/workspaces/automation-defaults"
-import { ATTEMPTS_A_DAY, FIXING_MS, PullChecks, REMOTE_READS_AN_HOUR, STALE_MS, settledFailure, type PullAccount, type PullClaimAnswer, type ThreadNow, type ThreadPull } from "@mako/host/workspaces/pull-checks"
+import { ATTEMPTS_A_DAY, FIXING_MS, PullChecks, REMOTE_READS_AN_HOUR, STALE_MS, settledFailure, threadNow, type PullAccount, type PullClaimAnswer, type ThreadNow, type ThreadPull } from "@mako/host/workspaces/pull-checks"
 import { pullChecksOccurrence, type AccountPull, type PullClaim, type ReportedPull } from "@mako/protocol/automations-cloud"
 import { createHash } from "node:crypto"
 
@@ -397,6 +397,28 @@ await test("an occurrence the account offers this device (it waited while every 
   await world.checks.offered({ seq: 1, project: "user:", automation: "fix-checks", occurrence: "checks-1", clientKey: "k", fingerprint: "f", status: "offered", at: world.clock.now, cause: { kind: "event", source: "github", event: "check_failed", id: "x", summary: "s", url: "https://github.com/acme/web/pull/7" }, event: { repository: "acme/web", number: 7, branch: "mako/cloud-fix", head: HEAD, failed: ["test"] } })
   assert.equal(world.account.claims.length, 1)
   assert.deepEqual(world.runs[0]!.checkout, { folder: "/Users/someone/clones/web", branch: "mako/cloud-fix", worktree: true, pull: 7 })
+})
+
+await test("an archived cloud Thread is gone though every device still lists it: its pull request gets a run of its own", () => {
+  const places = (archived: boolean) => ({
+    known: () => false,
+    held: () => undefined,
+    archivedHere: () => false,
+    archivedInCloud: (thread: string) => archived && thread === "t-00000000000000c1",
+    elsewhere: (conversation: string) => (conversation === "00000000-0000-4000-8000-0000000000c1" ? ("idle" as const) : undefined),
+    here: () => undefined,
+  })
+  assert.deepEqual(threadNow("t-00000000000000c1", "00000000-0000-4000-8000-0000000000c1", places(false)), { kind: "idle", conversation: "00000000-0000-4000-8000-0000000000c1" })
+  assert.deepEqual(threadNow("t-00000000000000c1", "00000000-0000-4000-8000-0000000000c1", places(true)), { kind: "gone" })
+})
+
+await test("a Thread this host holds: told while idle here, waited on while it works, gone once archived here or unheld", () => {
+  const base = { known: () => true, held: () => "c-1", archivedHere: () => false, archivedInCloud: () => false, elsewhere: () => undefined, here: (): "working" | "idle" | undefined => "idle" }
+  assert.deepEqual(threadNow("t-1", undefined, base), { kind: "idle", conversation: "c-1" })
+  assert.deepEqual(threadNow("t-1", undefined, { ...base, here: () => "working" }), { kind: "working" })
+  assert.deepEqual(threadNow("t-1", undefined, { ...base, archivedHere: () => true }), { kind: "gone" })
+  assert.deepEqual(threadNow("t-1", undefined, { ...base, here: () => undefined }), { kind: "gone" })
+  assert.deepEqual(threadNow("t-1", "c-9", { ...base, known: () => false }), { kind: "gone" }, "a conversation no place lists is no Thread to tell")
 })
 
 await test("not linked: the account's set is never read and this device's own pull requests are handled as before", async () => {
