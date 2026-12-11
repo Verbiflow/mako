@@ -476,7 +476,10 @@ working Fins hold room against the Mac and the tree (`test:fin-states`). A
 Fin's harness asking (`askApex`) wakes its Apex, told whether it may
 answer, and so does its agent asking through Mako's tools (an `AgentAsk`, kept
 in its conversation and read as a pending approval, `LiveAsks.pending`, which
-`agents_answer` and the person answer through `LiveConversations.permission`):
+`agents_answer` and the person answer through `LiveConversations.permission`; its first open ask is on the
+conversation's listing line too, as `waitingOn` and `waitingFor` (`askedListing`, read from its control whether it's
+loaded or only on disk), so a window that hasn't read the Thread in still lists the ask in its Inbox and marks its row,
+and opening it shows the ask whole: a proposal filed before a restart, or by a Thread nobody opened, isn't lost):
 an approval under an Apex below full access is the person's at once, and the Apex hears so in the digest's "waits on the person" (`Report.told`).
 One the Apex may answer that it leaves for `APEX_ANSWER_MS` (a minute) goes
 to the person too (`escalate`), as an Apex mid-turn on a harness that hears
@@ -1396,7 +1399,9 @@ handles split as its peers read it (`line`, `covers`, `not`, from the descriptio
 unread (`held`: fyis, or mail not yet posted) or hasn't answered (`owes`). One elsewhere has no Fins or digest here;
 its own row there says them. The briefing (`apexSystem`) names those elsewhere too, with where each runs. A message
 asks nobody whoever it's to (`asksNobody`): it's agents talking, bounded by its own limits, and no access mode is
-about it. An Apex never rewrites its own description: `apex describe` (and an agent's `apex update` with a
+about it. Claude's permission callback answers those calls the same as its PreToolUse hook (`ClaudePermissions.tool`):
+plan mode asks for every tool that isn't read-only past the hook's allow, and an automation's run at chat access,
+which nobody watches, otherwise waited on its `memory_save` until its timeout. An Apex never rewrites its own description: `apex describe` (and an agent's `apex update` with a
 description) keeps a proposal on its profile (`ApexProfile.proposed`, with why and the description it was made
 against), which the person uses or dismisses (`mako:apex-describe-use`, `mako:apex-describe-dismiss`); a dismissal is
 told to the Apex once, as an fyi of Mako's own (`tellApex`), and a proposal goes stale when the description changes.

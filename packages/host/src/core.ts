@@ -63,7 +63,7 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository, readLooseEnds, printedLooseEnds, readFriction, automationUsageOf } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository, readLooseEnds, printedLooseEnds, ghLooseEndsGitHub, readFriction, automationUsageOf } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
@@ -2931,6 +2931,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     archive: async (conversation) => {
       await methods.invoke("mako:thread-archive", [{ id: randomUUID(), target: { kind: "live", id: conversation }, archived: true }])
     },
+    fold: async (conversation, since, request) => live.foldQuiet(conversation, since, request),
     claims: () => automationCloud?.claims,
     // The name `device:<name>` matches: the one this device has in the account, else this Mac's own.
     deviceName: async () => (await late.cloud?.deviceName?.().catch(() => undefined)) ?? (await describeThisDevice(environment.version)).name,
@@ -2960,7 +2961,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
             return session?.nativeId ? threadToken(session.harness, session.nativeId).slice(1) : undefined
           }
           if (command.includes("loose-ends")) {
-            const reading = await readLooseEnds({ userRoot: environment.userRoot, dataRoot: environment.dataRoot, now })
+            // GitHub is read for what waits on the Threads' own pull requests, within its day's budget and conditionally.
+            const ownPulls = workspaces.worktrees ? new Set(workspaces.worktrees.pullsHeld().map((each) => each.worktree)) : undefined
+            const reading = await readLooseEnds({ userRoot: environment.userRoot, dataRoot: environment.dataRoot, now, github: ghLooseEndsGitHub(), ...(ownPulls && { ownPulls }) })
+            // What it asked GitHub, as counts only: a budget can be read from the log.
+            if (reading.github) hostLog("automations", "loose ends read GitHub", reading.github)
             return { exit: reading.items.length ? 0 : 1, stdout: JSON.stringify(printedLooseEnds(reading, refOf)), stderr: "" }
           }
           const reading = await readFriction(environment.dataRoot, now - 7 * 24 * 3_600_000, now)
@@ -3038,7 +3043,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (listed.attention?.kind === "finished") return { state: "ended", status: "done", summary: "Its Thread finished in the cloud; its last reply is there." }
       return { state: "working" }
     }
-    if (live.atWork(conversation) || live.pendingAsk(conversation)) return { state: "working" }
+    // A proposal it filed waits on the person alone and doesn't hold its agent (`AgentAskWant`'s proposal): its run ends
+    // with its turn, and the proposal waits in the Inbox. A run that filed one was otherwise held until its timeout.
+    const asked = live.pendingAsk(conversation)
+    if (live.atWork(conversation) || (asked && !asked.review)) return { state: "working" }
     const requests = held.requests
     const at = requests.findIndex((each) => each.id === request)
     // A goal's start sends no message of its own: its newest is the run's.

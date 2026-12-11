@@ -35,7 +35,7 @@ import { usePlanDecision } from "@/state/plan-mode"
 import { viewerHandedOff } from "@/state/thread-viewing"
 import type { LivePermissionRequest, LiveRequest } from "@/lib/types"
 import { usageLimitSources } from "@/state/usage-limit-wait"
-import { withoutWaitingLimitNotes } from "@/lib/exchanges"
+import { quietRequests, withoutQuietRuns, withoutWaitingLimitNotes } from "@/lib/exchanges"
 import { harnessLabel } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { bareCommand, identifyTool } from "@mako/sessions/tool-identity"
@@ -236,7 +236,10 @@ function Blocks({ starting = false, continued = false, compact = false }: { star
     return sent ? `acp-request-${sent.id}` : undefined
   }, [requests])
   const waitingLimits = useMemo(() => copy ? new Set<string>() : usageLimitSources(requests), [requests, copy])
-  const exchanges = useMemo(() => withoutWaitingLimitNotes(projection?.exchanges ?? EMPTY_QUEUE, waitingLimits), [projection?.exchanges, waitingLimits])
+  // An automation's quiet run in a standing Thread is folded out of what's drawn (`LiveRequest.quiet`).
+  const quietKey = useMemo(() => [...quietRequests(requests)].join(" "), [requests])
+  const quiet = useMemo(() => new Set(quietKey ? quietKey.split(" ") : []), [quietKey])
+  const exchanges = useMemo(() => withoutWaitingLimitNotes(withoutQuietRuns(projection?.exchanges ?? EMPTY_QUEUE, quiet), waitingLimits), [projection?.exchanges, quiet, waitingLimits])
   const unread = useAcp((state) => scopedLiveAcp(state, scope)?.hydrated === false)
   const lastExchangeId = exchanges.at(-1)?.id
   const row = useAcp((state) => {

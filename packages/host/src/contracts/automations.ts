@@ -525,6 +525,8 @@ export const AutomationRunSchema = z.lazy(() => z.object({
   usage: AutomationRunUsageSchema.optional(),
   /** Its Thread was archived: quiet, or read after it ended (`archiveOnceRead`). */
   archived: z.literal(true).optional(),
+  /** Quiet in a Thread that isn't its own (a standing Thread's, an Apex's): its exchange is folded out of that Thread's transcript (`LiveRequest.quiet`). */
+  folded: z.literal(true).optional(),
   /**
    * Where the account placed it and why (`@mako/protocol/automations-cloud`'s `Placement`): `where` the place that took
    * it by name (a device's, or `cloud`), absent while it waits.

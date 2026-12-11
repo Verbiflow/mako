@@ -215,6 +215,11 @@ export interface AutomationsDeps {
   usageOf?(conversation: string, request: string): AutomationRunUsage | undefined
   /** Archives a quiet run's own Thread: nothing in it needs the person. */
   archive?(conversation: string): Promise<void>
+  /**
+   * Folds a quiet run out of a Thread that isn't its own (`LiveConversations.foldQuiet`): the requests that Thread
+   * admitted since `since`, the run's message `request` first, unless the person wrote among them. How many it folded.
+   */
+  fold?(conversation: string, since: number, request: string): Promise<number>
   /** The account's webhooks (`AutomationCloud.hook`), once this Mac is signed in to one with the cloud. */
   hooks?(): { hook(name: string, provider?: AutomationHook["provider"], rotate?: boolean, secret?: string): Promise<AutomationHook> } | undefined
   now?(): number
@@ -997,12 +1002,24 @@ export class Automations {
   }
 
   /**
-   * A quiet run: nothing in it needs the person. Its own Thread is archived; a standing Thread's, or an Apex's, stays as
-   * it is, its run marked read by the notice it never gave.
+   * A quiet run: nothing in it needs the person. Its own Thread is archived. In a standing Thread's, or an Apex's, its
+   * exchange is folded out of the transcript (`fold`, `LiveRequest.quiet`): kept in the journal and the harness's
+   * context, which a standing Thread exists to carry between runs, and shown nowhere, so a quiet morning leaves
+   * nothing there. Removing it would take what the agent knows out of what the person can ever find; a side session
+   * would cost a second turn whenever a run does have something to say.
    */
   async #quiet(run: AutomationRun): Promise<void> {
     const definition = this.#approvedDefinition(this.#deps.store.local(run.project, run.automation))
     const own = run.thread && definition?.thread !== "standing" && run.to?.apex === undefined
+    if (!own && run.thread && run.thread.place !== "cloud" && this.#deps.fold) {
+      try {
+        const folded = await this.#deps.fold(run.thread.conversation, run.startedAt ?? run.at, run.thread.request)
+        if (folded) await this.#record({ ...run, folded: true })
+      } catch (error) {
+        hostWarn("automations", "a quiet run's exchange wasn't folded", { automation: run.automation, occurrence: run.occurrence, error: error instanceof Error ? error.message : String(error) })
+      }
+      return
+    }
     if (!own || !this.#deps.archive || !run.thread) return
     try {
       await this.#deps.archive(run.thread.conversation)
