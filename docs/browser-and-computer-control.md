@@ -666,6 +666,12 @@ in the transcript's top-right corner (`ControlPreviewOverlay`, the `transcript.o
   card was. Every picture path paints the device pixels it occupies: frames through the painter
   (`control-preview-painter.ts`) and the cloud stream onto canvases sized by `device-pixel-content-box`, desk and
   native captures as video fitted to the same box.
+- **What each picture costs.** A desk page plays as a tab capture in a `<video>`, decoded by the GPU. A tab in a Chrome
+  reached over its debugging port arrives as JPEGs from the frame server's own screencast, which the painter decodes
+  with `ImageDecoder` off the main thread and draws into the canvas. At the card the two cost the same; enlarged, the
+  JPEG path's pictures are some 20 ms older, and that time is spent in Chrome's screencast, not the viewer's decode.
+  While the frame server casts a tab, the host's own screencast of it stays a thumbnail, so Chrome encodes one stream
+  at the viewers' size rather than two. `docs/local-control-streaming.md` (December 11) has the measurements.
 - **Who and how, as small marks.** Top left, the fin every Thread wears (`LiveMark` with its harness's badge): working
   while the Thread's turn runs, still between turns, listed over when the turn failed; a negative dot when the last
   action failed; "Last view" when the picture is the one from before the turn ended. The operation's name is the
