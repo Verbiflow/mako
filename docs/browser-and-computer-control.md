@@ -265,6 +265,12 @@ Recordings draw their own pointer, click ripples and key hints, and cut dead tim
 draws the same pointer with the same motion, and input waits for it to arrive while someone watches:
 [how a recording looks](local-control-recording-look.md) gives the motion, the rules and why.
 
+While someone watches, an agent's pointer input in an app's window waits for Mako's own pointer to glide there
+(280–650 ms), drawn over the window on the person's screen by a click-through, content-protected overlay from the
+desktop app and over the window's picture in the desk's preview card. The screen shows it only where the person can
+see the input land; nobody watching, nothing waits. [How a recording looks](local-control-recording-look.md#the-live-pointer-in-an-apps-window)
+has the gate, the overlay and their costs. The driver's own agent cursor stays quiet, below.
+
 The driver's agent cursor is quieted per session. It glides an overlay
 along a Dubins path to every new target and awaits the arrival before
 acting, and `set_agent_cursor_enabled(false)` hides the overlay without
@@ -493,3 +499,40 @@ covers it against a fake daemon, `scripts/benchmark-control-driver.mjs`
 measures the topology, and the audits are
 `docs/audits/2026-10-12/control-driver-broker.md` and
 `docs/audits/2026-10-12/driver-snapshots/README.md`.
+
+## The live preview card
+
+While an agent drives a browser tab or an app window, its Thread's transcript shows what it sees in a card anchored
+in the transcript's top-right corner (`ControlPreviewOverlay`, the `transcript.overlay` slot,
+`src/components/inspector/control-preview-overlay.tsx`). It is never a centred dialog at rest.
+
+- **The picture is the card.** One box (`data-control-preview-media`) is exactly the displayed picture: its width is
+  the picture's at the most the corner allows (20rem wide, 13.5rem tall, three quarters of a narrow pane), and its
+  height follows by the picture's own ratio, so there is no band on any side. The ratio comes from the frame's header,
+  or from the live video or the machine's stream once it plays (`onSize`), and a change of shape glides from where the
+  card was. Every picture path paints the device pixels it occupies: frames through the painter
+  (`control-preview-painter.ts`) and the cloud stream onto canvases sized by `device-pixel-content-box`, desk and
+  native captures as video fitted to the same box.
+- **Who and how, as small marks.** Top left, the fin every Thread wears (`LiveMark` with its harness's badge): working
+  while the Thread's turn runs, still between turns, listed over when the turn failed; a negative dot when the last
+  action failed; "Last view" when the picture is the one from before the turn ended. The operation's name is the
+  mark's accessible name, and its words when enlarged. The running call's `say` caption sits along the bottom. A thin
+  light travels the rim while it works.
+- **Controls.** On hover or focus (always on a touch screen, and when enlarged): Stop, Enlarge or Shrink, and Hide.
+  Stop stops this Thread's turn (`acp.cancelConversation`, as the composer's Stop does for the focused Thread). There
+  is no Take over or Pause. A person can't be handed the tab from here honestly: the browser service's `takeover`
+  moves a tab's lease between tasks, the desk browser's pages are hidden windows, and a cloud machine's tab has no
+  window on this device. Nothing holds an agent's next action either, so a Pause would only hide that the agent goes on.
+- **Elevation and motion.** At rest the card is raised over the conversation (`--elevation-raised`); enlarged, it
+  floats (`--elevation-floating`) over a scrim. It arrives from its corner (opacity and a 0.96 scale,
+  `--duration-menu`), leaves toward it when hidden (`--duration-menu-out`, `--ease-swift`), and enlarges and shrinks
+  in place by FLIP from where it is drawn, so a second press mid-way turns it around (`--duration-panel` and
+  `--duration-panel-out`); the scrim is a transition for the same reason. Esc and a press on the scrim shrink it.
+  Under reduced motion nothing moves.
+- **What draws over the picture.** The agent's pointer (`ControlPreviewPointer`) is the last child of the media box,
+  `div[data-control-preview-media]`: every child of that box is laid over the whole box, so a point in the picture's
+  pixels maps by the box's size, and it rides the enlarge and shrink with the picture.
+
+`src/dev/control-preview-check.tsx` (served as `scripts/control-preview-browser.html` by `npm run dev:fixtures`, and
+run in Electron by `scripts/test-control-preview-e2e.mjs`) holds its behaviour; `scripts/control-preview-gallery.html`
+shows every state at rest, `?theme=light` for the light look.

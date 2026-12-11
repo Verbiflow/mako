@@ -38,6 +38,8 @@ const ASK_TIMEOUT_MS = {
   "live-video-open": 15_000,
   // The person reads the prompt and decides; the call that asked waits inside its own minute.
   "device-grant-request": 45_000,
+  // Answered at once, before the overlay draws: the agent's action waits on it.
+  "agent-pointer": 1_000,
   "live-video-frame": 10_000,
   "live-video-key": 5_000,
   "live-video-rate": 5_000,

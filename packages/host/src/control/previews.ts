@@ -354,6 +354,15 @@ export class ControlPreviews {
     this.showVideo(entry)
   }
 
+  /** Whether someone watches a conversation's preview of an app's window now, for the agent's pointer there. */
+  watching(conversationId: string): boolean {
+    const entry = this.entries.get(conversationId)
+    if (!entry || entry.preview.activity.kind !== "computer") return false
+    const now = Date.now()
+    for (const until of entry.watchers.values()) if (until >= now) return true
+    return false
+  }
+
   /** The browser tab a conversation's preview shows, for a person to pick in. */
   browserTab(conversationId: string): { browser: string; tab: string } | null {
     const target = this.entries.get(conversationId)?.target

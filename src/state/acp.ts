@@ -852,7 +852,16 @@ export const acp = {
 
   async cancel(): Promise<boolean> {
     const current = activeLiveAcp(acpStore.get())
-    if (!current || !hasBridge()) return false
+    return current ? acp.cancelConversation(current.key) : false
+  },
+
+  /**
+   * Stops one conversation's turn, whichever conversation has focus: the composer stops the focused one, and a
+   * surface inside a transcript (the live preview card) stops the one it belongs to.
+   */
+  async cancelConversation(key: string): Promise<boolean> {
+    const current = acpStore.get().conversations[key]
+    if (current?.kind !== "live" || !hasBridge()) return false
     updateLive(current.key, (conversation) => ({
       ...conversation,
       canceling: true,

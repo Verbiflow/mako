@@ -8,3 +8,4 @@ export {
   type VideoCapture, type VideoSource, type VideoSourceConsumer, type LiveEncoder, type LiveEncoderFactory, type VideoSourceFrame,
 } from "./browser-video.js"
 export * from "./browser-element-pick.js"
+export { LivePointer, type LivePointerSample } from "./live-pointer.js"

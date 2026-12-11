@@ -83,21 +83,63 @@ async function pinnedTip(git: Git, root: string): Promise<{ repository: Committe
   return { repository: { url, ...(branch && { branch }) }, commit }
 }
 
+/** The folders of a repository's work trees that have `branch` checked out, from `git worktree list` (none that Git would prune). */
+async function checkedOutAt(git: Git, root: string, branch: string): Promise<string[]> {
+  const listing = await read(git, root, ["worktree", "list", "--porcelain"])
+  const folders: string[] = []
+  for (const block of listing.split(/\n\n+/)) {
+    const lines = block.split("\n")
+    const folder = lines.find(line => line.startsWith("worktree "))?.slice("worktree ".length)
+    if (folder && lines.includes(`branch refs/heads/${branch}`) && !lines.some(line => line === "prunable" || line.startsWith("prunable "))) folders.push(folder)
+  }
+  return folders
+}
+
+/**
+ * One repository's pushed tip of `branch`, a workspace branch its Fin starts on: the branch's commit on its remote,
+ * whatever the checkout at `root` has checked out. The checkout's own work stays out of it unless it's on that branch:
+ * a work tree with the branch checked out must be clean, and the branch here must have nothing its remote lacks, so work
+ * the Fin's branch would need is refused, never dropped.
+ */
+async function branchTip(git: Git, root: string, branch: string): Promise<{ repository: CommittedFinSource["repository"]; commit: string }> {
+  const url = githubRepositoryUrl(await read(git, root, ["config", "--get", "remote.origin.url"]))
+  if (!url) throw new FinSourceError("remote")
+  const refs = await read(git, root, ["ls-remote", "--heads", "origin", `refs/heads/${branch}`])
+  const commit = refs.split("\n").map(row => row.split(/\s+/)).find(([, ref]) => ref === `refs/heads/${branch}`)?.[0]
+  if (!commit || !/^[0-9a-f]{40,64}$/.test(commit)) throw new FinSourceError("unpublished")
+  for (const folder of await checkedOutAt(git, root, branch)) await clean(git, folder)
+  const local = await read(git, root, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], [0, 1])
+  // A local branch behind its remote is fine: the Fin starts further on. One with commits the remote lacks is not.
+  if (local && local !== commit) {
+    const within = (tip: string) => git.run({ cwd: root, args: ["merge-base", "--is-ancestor", local, tip], codes: [0, 1, 128], read: true, timeoutMs: 15_000, maxBytes: 4096, env: { GIT_TERMINAL_PROMPT: "0" } }).then(result => result.code, () => undefined)
+    const behind = await within(commit)
+    // A remote tip this checkout hasn't fetched can't be walked: the branch as last fetched, holding all of it, says the same.
+    if (behind !== 0 && !(behind === 128 && await within(`refs/remotes/origin/${branch}`) === 0)) throw new FinSourceError("unpublished")
+  }
+  for (const folder of await checkedOutAt(git, root, branch)) await clean(git, folder)
+  return { repository: { url, branch }, commit }
+}
+
 /**
  * Read the actual Apex checkout. A local-only commit or dirty tree needs a different, explicit source choice. A
  * folder of several repositories that is none itself (a project folder) is the source of each, every one a committed,
  * pushed tip: its first by path is the manifest's repository, the others its `project`, by their places in it.
+ *
+ * With `branch`, the workspace branch the Fin is asked to start on, each repository's source is that branch's pushed
+ * tip instead (`branchTip`), not the checkout's own: a Fin on a branch of its own never had the Apex's uncommitted
+ * work, here or anywhere, so the Apex's other work in its checkout doesn't hold it back.
  */
-export async function captureFinSource(git: Git, folder: string): Promise<CommittedFinSource> {
+export async function captureFinSource(git: Git, folder: string, branch?: string): Promise<CommittedFinSource> {
   const cwd = await realpath(folder).catch(() => { throw new FinSourceError("cwd") })
-  if (!(await inRepository(git, cwd))) return captureProject(git, cwd)
+  const tipOf = (root: string) => (branch ? branchTip(git, root, branch) : pinnedTip(git, root))
+  if (!(await inRepository(git, cwd))) return captureProject(git, cwd, tipOf)
   const root = await realpath(await read(git, cwd, ["rev-parse", "--show-toplevel"]))
   if (!inside(root, cwd)) throw new FinSourceError("cwd")
-  const tip = await pinnedTip(git, root)
+  const tip = await tipOf(root)
   return sealFinSource({ version: 1, ...tip, cwd: relative(root, cwd).split(sep).join("/") || "." })
 }
 
-async function captureProject(git: Git, cwd: string): Promise<CommittedFinSource> {
+async function captureProject(git: Git, cwd: string, tipOf: (root: string) => ReturnType<typeof pinnedTip>): Promise<CommittedFinSource> {
   const found = await projectRepositories(git, cwd).catch(() => undefined)
   if (!found || !("roots" in found)) throw new FinSourceError("unavailable")
   const tips: { path: string; repository: CommittedFinSource["repository"]; commit: string }[] = []
@@ -107,7 +149,7 @@ async function captureProject(git: Git, cwd: string): Promise<CommittedFinSource
     if (!path || !inside(cwd, root)) throw new FinSourceError("cwd", path || ".")
     try {
       if (await realpath(await read(git, root, ["rev-parse", "--show-toplevel"])) !== root) throw new FinSourceError("cwd")
-      tips.push({ path, ...await pinnedTip(git, root) })
+      tips.push({ path, ...await tipOf(root) })
     } catch (error) {
       throw error instanceof FinSourceError ? new FinSourceError(error.reason, path) : error
     }

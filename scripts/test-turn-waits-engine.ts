@@ -180,6 +180,47 @@ try {
   assert.equal(world.store.armedTurnWaitOf(apex.conversation)?.failedOn, undefined, "a wait on something else doesn't keep it")
   world.agents.turnWaits.cancel(world.store.armedTurnWaitOf(apex.conversation)!.id, "agent")
 
+  // #2258 on 2026-12-11, replayed: queued, a wait armed for its merge, then the queue took it out because its merge
+  // group's checks failed. The wait wakes with GitHub's reason, the failed check and its run, and nothing stays armed;
+  // a wait armed for its merge afterwards is answered at once, since nothing would ever end it.
+  const run = "https://git.example.com/acme/app/actions/runs/48737204237"
+  const queueHead = "3".repeat(40)
+  pull = { state: "open", url: URL, head: queueHead, author: "fin-bot", checks: [{ name: "pr-gate", state: "passed", at: now() - 60_000 }], reviews: [], mergeQueue: { queued: true } }
+  armed(await world.agents.turnWait(apex.caller, { description: "Waiting for #371 to land", on: [{ pull: "acme/app#371", until: "merge" }], clientKey: "land" }))
+  await tick()
+  assert.deepEqual(over("Waiting for #371 to land"), [], "queued: nothing to say")
+  pull = { ...pull, mergeQueue: { queued: false, removed: { at: now(), reason: "failed_checks", failed: ["Lint and typecheck"], run } } }
+  await tick()
+  assert.deepEqual(over("Waiting for #371 to land"), [`Mako: the wait "Waiting for #371 to land" is over.\n- acme/app#371 merge: left the merge queue without merging: failed checks (Lint and typecheck); run ${run}; observed head ${queueHead}. ${URL}`], "the queue's removal wakes the wait, with its reason and run")
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation), undefined, "nothing stays armed on a pull request that won't merge by itself")
+  offset += 60 * 60_000
+  const afterwards = await world.agents.turnWait(apex.caller, { description: "Waiting for #371 to land again", on: [{ pull: "acme/app#371", until: "merge" }], clientKey: "land-again" })
+  assert.ok("outcome" in afterwards && afterwards.outcome === "already-done", JSON.stringify(afterwards))
+  assert.deepEqual(afterwards.met, [`left the merge queue without merging: failed checks (Lint and typecheck); run ${run}. ${URL}`], "answered at once, never armed")
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation), undefined)
+  pull = { ...pull, mergeQueue: { queued: true } }
+  armed(await world.agents.turnWait(apex.caller, { description: "Waiting for #371 to land, queued again", on: [{ pull: "acme/app#371", until: "merge" }], clientKey: "land-requeued" }))
+  pull = { ...pull, state: "merged" }
+  await tick()
+  assert.deepEqual(over("Waiting for #371 to land, queued again"), [`Mako: the wait "Waiting for #371 to land, queued again" is over.\n- acme/app#371 merge: merged; observed head ${queueHead}. ${URL}`], "queued again, it waits for the merge")
+
+  // #2261 on 2026-12-11, replayed: a wait for checks armed while they run wakes when they finish, green or red.
+  const checksHead = "4".repeat(40)
+  pull = { state: "open", url: URL, head: checksHead, author: "fin-bot", checks: [{ name: "pr-gate", state: "running" }, { name: "Lint and typecheck", state: "running" }], reviews: [] }
+  armed(await world.agents.turnWait(apex.caller, { description: "Waiting for checks on #371", on: [{ pull: "acme/app#371", until: "checks" }], clientKey: "green" }))
+  await tick()
+  assert.deepEqual(over("Waiting for checks on #371"), [], "running: nothing to say")
+  pull = { ...pull, checks: [{ name: "pr-gate", state: "passed", at: now() }, { name: "Lint and typecheck", state: "passed", at: now() }] }
+  await tick()
+  assert.deepEqual(over("Waiting for checks on #371"), [`Mako: the wait "Waiting for checks on #371" is over.\n- acme/app#371 checks: checks settled: all 2 passed; observed head ${checksHead}. ${URL}`], "green wakes it")
+  pull = { ...pull, head: queueHead, checks: [{ name: "pr-gate", state: "running" }] }
+  armed(await world.agents.turnWait(apex.caller, { description: "Waiting for checks on #371 after a push", on: [{ pull: "acme/app#371", until: "checks" }], clientKey: "red" }))
+  await tick()
+  pull = { ...pull, checks: [{ name: "pr-gate", state: "failed", at: now() }] }
+  await tick()
+  assert.deepEqual(over("Waiting for checks on #371 after a push"), [`Mako: the wait "Waiting for checks on #371 after a push" is over.\n- acme/app#371 checks: checks settled: 1 failed (pr-gate); observed head ${queueHead}. ${URL}`], "red wakes it")
+  assert.equal(world.store.armedTurnWaitOf(apex.conversation), undefined)
+
   // The host wakes from a sleep the timer slept through: the wait fires once, saying it's late.
   armed(await world.agents.turnWait(apex.caller, { description: "Checking in after lunch", seconds: 60, clientKey: "lunch" }))
   offset += 2 * 3600_000
