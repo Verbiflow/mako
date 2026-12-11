@@ -253,46 +253,6 @@ try {
     assert.deepEqual((await captureFinSource(git, join(project, "web"))).project, undefined, "a folder inside one repository is that one's alone")
     await assert.rejects(captureFinSource(git, join(root, "host")), reason("unavailable"), "a folder that holds no repository is none")
 
-    // A workspace branch pushed in every repository: the Fin starts from that branch's tips, whatever the Apex's own
-    // checkouts hold on theirs, even someone else's untracked files in a sibling repository.
-    {
-      const branch = "fin/bench"
-      for (const name of names) {
-        const at = join(project, name)
-        await run(at, "branch", branch)
-        const worktree = join(root, "worktrees", name)
-        await run(at, "worktree", "add", "-q", worktree, branch)
-        await commitIn(worktree, `${name} on the branch`)
-        await run(worktree, "push", "-q", "origin", branch)
-      }
-      const tips = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await run(join(root, "worktrees", name), "rev-parse", "HEAD")] as const)))
-      await writeFile(join(project, "web", "audit.png"), "someone else's")
-      await assert.rejects(captureFinSource(git, project), (error: Error) => error instanceof FinSourceError && error.reason === "dirty" && error.repository === "web", "with no workspace a dirty sibling still refuses it")
-      const onBranch = await captureFinSource(git, project, branch)
-      assert.equal(onBranch.commit, tips.api!.trim())
-      assert.deepEqual(onBranch.repository, { url: urls.api, branch })
-      assert.deepEqual(onBranch.project?.others.map(other => [other.path, other.repository.url, other.repository.branch, other.commit]), [["web", urls.web, branch, tips.web!.trim()]], "each repository at its branch's pushed tip")
-      assert.equal(await run(join(project, "web"), "status", "--porcelain"), "?? audit.png", "the Apex's checkout is left as it was")
-      assert.notEqual(onBranch.sha256, pushed.sha256)
-      // Work on the branch itself is work the Fin would need: refused, naming the repository, never dropped.
-      await writeFile(join(root, "worktrees", "web", "draft"), "not committed")
-      await assert.rejects(captureFinSource(git, project, branch), (error: Error) => error instanceof FinSourceError && error.reason === "dirty" && error.repository === "web", "the branch's own checkout with uncommitted work refuses it")
-      await rm(join(root, "worktrees", "web", "draft"))
-      await commitIn(join(root, "worktrees", "web"), "ahead of its remote")
-      await assert.rejects(captureFinSource(git, project, branch), (error: Error) => error instanceof FinSourceError && error.reason === "unpublished" && error.repository === "web", "the branch with commits its remote lacks refuses it")
-      await run(join(root, "worktrees", "web"), "reset", "-q", "--hard", tips.web!.trim())
-      await assert.rejects(captureFinSource(git, project, "fin/never-pushed"), (error: Error) => error instanceof FinSourceError && error.reason === "unpublished" && error.repository === "api", "a branch its remote lacks refuses it")
-      // Behind its remote is fine: the Fin starts further on.
-      await commitIn(join(root, "worktrees", "web"), "pushed by another")
-      await run(join(root, "worktrees", "web"), "push", "-q", "origin", branch)
-      const ahead = (await run(join(root, "worktrees", "web"), "rev-parse", "HEAD")).trim()
-      await run(join(root, "worktrees", "web"), "reset", "-q", "--hard", tips.web!.trim())
-      assert.equal((await captureFinSource(git, project, branch)).project?.others[0]?.commit, ahead, "a local branch behind its remote starts at the remote's tip")
-      assert.equal((await captureFinSource(git, join(project, "api"), branch)).commit, tips.api!.trim(), "and one repository's folder alone takes its branch's tip too")
-      await rm(join(project, "web", "audit.png"))
-      for (const name of names) await run(join(project, name), "worktree", "remove", "--force", join(root, "worktrees", name))
-    }
-
     // The machine: the first prepared where the placement named, the others cloned beside it.
     const machine = join(root, "machine", "project")
     for (const name of names) {

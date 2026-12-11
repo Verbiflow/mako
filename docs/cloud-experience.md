@@ -166,10 +166,6 @@ whole-history bundles. A machine image with this Mako is needed before Bring the
 
 **Cloud Fins from a project folder of several repositories** start from every repository in it, each at its committed, pushed tip (`CommittedFinSource.project`): the machine makes the folder at its own path, clones each repository at its place as a project folder's move does (`mako:move-ready`), verifies every one, and the Fin works in the folder; uncommitted or unpushed work in any of them refuses the start, naming which, and nothing uncommitted is carried. A `cwd` inside one repository starts it in that one alone.
 
-**A cloud Fin with a workspace branch** (`workspace: { branch }`) starts from that branch's pushed tip in each repository (`captureFinSource` with a branch, `branchTip`), not from the lead's checkout: its machine clones each at the branch, so the lead's own work on other branches, or someone else's untracked files in a sibling repository, doesn't hold it back, and its checkouts are left as they are. What the Fin's branch would need still refuses it, naming the repository: a branch its remote lacks, a branch here with commits its remote lacks, or a checkout with the branch checked out that has uncommitted work. With no workspace, the folder's own checkouts are the source, as above, and a dirty or unpushed one refuses it.
-
-**A Fin starts a cloud Fin as its lead does.** The account holds the Apex a placement names (`CloudFinPlace.apex`) to a Thread the placing device lists, and a Fin listed inside its lead's Thread has no row of its own, so its start names the Thread whose row it is (`listedThreadOf`), the one a standing grant for the Apex covers; the new Fin is still the Fin's own, reporting to it. `scripts/test-fins-cloud.ts` and `scripts/test-fin-source.ts` cover both.
-
 ## 3. A cloud Thread on the desk does what a local one does
 
 **Today.** Files, Changes and Git are routed to the machine (`ELSEWHERE_CALLS`). The Terminal panel opens a shell on
