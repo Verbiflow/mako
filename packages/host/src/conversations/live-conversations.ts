@@ -62,8 +62,8 @@ import type { Relocation } from "../workspaces/index.js"
 import { changedEntryStart, compactLiveUpdates, deliverLiveUpdates, queueLiveUpdate, reduceLiveUpdates } from "@mako/sessions/live-content"
 import type { DirectRoute } from "@mako/sessions/events"
 import { bareCommand } from "@mako/sessions/tool-identity"
-import { needsYouWaiting, questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
-import { agentAskLine } from "../contracts/agent-asks.js"
+import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
+import { askedWaiting } from "../contracts/agent-asks.js"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { steerHeard, sameNativeSource, type VerifiedSignIn } from "../harnesses/index.js"
 import { LiveAccounts } from "./live-accounts.js"
@@ -611,6 +611,11 @@ export class LiveConversations {
     return this.records.nativeIds(id)
   }
 
+  /** The first message the conversation sent that wasn't taken back, never reading the conversation in. */
+  firstRequest(id: string): LiveRequest | undefined {
+    return this.records.firstRequest(id)
+  }
+
   /** What memory holds of the conversation now; `undefined` for one only on disk, which this never reads in. */
   held(id: string): LiveSnapshot | undefined {
     return this.records.get(id)?.snapshot
@@ -742,6 +747,32 @@ export class LiveConversations {
   }
 
   /**
+   * Folds an automation's quiet run out of `id`'s transcript (`LiveRequest.quiet`): its message (`request`, else the
+   * first admitted since `since`, the run's start) and what followed it, unless the person wrote among them, when the
+   * exchange is theirs and stays. The run's message is admitted as the person's, so it's known by its id. Nothing is
+   * removed: the journal, its usage and the harness's own context keep the run, so the next run still knows it. How
+   * many it folded.
+   */
+  foldQuiet(id: string, since: number, request?: string): number {
+    const resident = this.records.get(id) ?? this.records.load(id)
+    if (!resident) return 0
+    const previous = resident.snapshot
+    const run = previous.requests.filter((each) => (each.createdAt ?? 0) >= since && each.status !== "queued" && each.status !== "held" && each.status !== "dispatching")
+    const own = run.find((each) => each.id === request) ?? run[0]
+    if (!own || run.some((each) => each !== own && (!each.actor || each.actor.kind === "person"))) return 0
+    const folded = new Set(run.filter((each) => !each.quiet).map((each) => each.id))
+    if (!folded.size) return 0
+    resident.snapshot = { ...previous, requests: previous.requests.map((each) => (folded.has(each.id) ? { ...each, quiet: true as const } : each)) }
+    try {
+      this.flush(resident)
+    } catch (error) {
+      resident.snapshot = previous
+      throw error
+    }
+    return folded.size
+  }
+
+  /**
    * A Stop of `id`, the person's or an Apex's of its Fin: every message waiting there pauses, and one that was to go by
    * itself (again, or at a time) stops being so, so nothing sends until a deliberate resume (`resumeHeld`, Resume),
    * across a restart too. A message waiting for a sign-in keeps its own hold and takes the mark, so a move that lifts
@@ -842,8 +873,7 @@ export class LiveConversations {
 
   /** What its agent asked the person through Mako's tools, as its row says it. */
   askWaiting(id: string): Waiting | undefined {
-    const ask = this.asks.open(id)[0]
-    return ask && needsYouWaiting(agentAskLine(ask.want))
+    return askedWaiting(this.asks.open(id))
   }
 
   /** What `waitingOn` names, whole, so an answer can reach it through `permission`. */

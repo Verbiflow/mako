@@ -142,6 +142,8 @@ assert.ok(tipOf({ markedUnread: true }).includes("Marked unread"), "Mark as unre
 assert.ok(tipOf({ quiet: false, statusLabel: "Failed" }).includes("Failed"), "a row with news says it")
 assert.ok(tipOf({ mark: { fins: "dot", label: "3 Fins working" }, quiet: false }).includes("3 Fins working"), "an Apex's ring says its words")
 assert.ok(tipOf({ work: "in-review" }).includes(WORK_STATUS_WORDS["in-review"]), "its Status")
+// A Thread a split made says where it came from right under its title, as its header's crumb does.
+assert.equal(tipOf({ origin: "Split from Renderer port review" })[1], "Split from Renderer port review")
 // A Thread Mako started to set a project up says so in its tip, naming the project the host recorded.
 assert.equal(purposeWords("setup", "/Users/ana/api"), "Mako started this Thread to set up api")
 assert.equal(purposeWords("setup", undefined), "Mako started this Thread to set this project up")

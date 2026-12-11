@@ -4102,6 +4102,7 @@ const inputs = {
         quote: z.string().optional(),
         replaces: z.string().optional(),
         rule: z.boolean().optional(),
+        folder: z.string().optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),

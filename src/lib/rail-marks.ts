@@ -55,6 +55,8 @@ export function railIssueCount(lines: number, servers: number): number {
 /** What a Thread row's tip says, top to bottom: each line the row has, those it hasn't left out. */
 export interface ThreadRowTip {
   title: string
+  /** Where the Thread came from, as its header's crumb says it ("Split from …"). */
+  origin?: string
   /** The row's mark: an Apex's ring says its words; otherwise a quiet row says only a Mark as unread. */
   mark: { fins?: "dot" | "beside"; label: string }
   quiet: boolean
@@ -85,6 +87,7 @@ export interface ThreadRowTip {
 export function threadRowTip(tip: ThreadRowTip): string {
   return [
     tip.title,
+    tip.origin,
     tip.mark.fins === "dot" ? tip.mark.label : tip.quiet ? (tip.markedUnread ? "Marked unread" : undefined) : tip.statusLabel,
     tip.project,
     tip.work ? WORK_STATUS_WORDS[tip.work] : undefined,

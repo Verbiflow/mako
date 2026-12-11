@@ -116,7 +116,13 @@ try {
   const you = await save({ scope: "you", lesson: "Write commit messages in the imperative.", clientKey: "r6" })
   assert.ok("outcome" in you && you.outcome === "ruled", "with the switch on it applies at once")
   assert.equal(layers.get("you:"), "Write commit messages in the imperative.")
-  console.log("ok  a rule layer: proposed with the person's words, its lines' change shown, applied once approved; stale after an edit; at once with the switch")
+  // Another folder's rules (an automation's run, from a folder of its own, for the Threads that showed the lesson) are
+  // proposed whatever the switch says.
+  const elsewhere = await rules.act("conv-1", "/work/notes", { topic: "pnpm", rule: true, scope: "folder", lesson: "Use pnpm here, never npm.", folder: "/work/notes", clientKey: "r7" }, { propose: true })
+  assert.ok("outcome" in elsewhere && elsewhere.outcome === "proposed", "another folder's rule waits for the person, switch on or not")
+  assert.equal(layers.get("folder:/work/notes"), undefined)
+  assert.equal((await cards.read("rule", elsewhere.proposal))?.path, "/work/notes", "its card names the folder it's for")
+  console.log("ok  a rule layer: proposed with the person's words, its lines' change shown, applied once approved; stale after an edit; at once with the switch, never for another folder")
 
   // ── A hook ──
   // A harness's settings files as native authoring reads them: their hooks by id, a file's revision the hash of its text.

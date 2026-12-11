@@ -5,24 +5,29 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import { USER_AUTOMATIONS } from "../contracts/automations.js"
+import { readPullWaits, type LooseEndsGitHub, type PullWaitsReading } from "./loose-ends-github.js"
 
 /**
  * `mako diagnostics loose-ends`: work the person left behind on this device, read from what Mako already keeps, read
- * only. It's the free gate of the Loose ends default (`automation-defaults.ts`): it asks no model and no network,
- * GitHub included (a pull request's state is what the worktree summaries last cached).
+ * only. It's the free gate of the Loose ends default (`automation-defaults.ts`): it asks no model. Its one network read
+ * is GitHub, given `github`, for what waits on the pull requests this device's Threads opened, within a day's budget and
+ * conditionally, so an unchanged pull request costs nothing (`loose-ends-github.ts`); checks are what the worktree
+ * summaries last cached.
  *
  * - Threads quiet a day or more whose worktree holds uncommitted changes, or commits in no pull request;
  * - Fins whose last report said failed or blocked, with nothing after it;
  * - asks waiting on the person a day or more: a Fin's question, an automation's proposal;
  * - Threads whose last turn ended failed;
  * - pull requests from Mako's worktrees open three days or more whose checks failed;
+ * - pull requests a Thread opened with review comments nobody on its side answered, changes requested with nothing
+ *   pushed since, or merge conflicts (given `github`);
  * - worktrees whose branch merged but which are still here.
  *
  * An item whose `key` the Loose ends automation's memory names (reported or dismissed) is left out. Each item names
  * its Thread. `key` of the whole is a hash of the items' keys, so the same findings never run twice.
  */
 
-export type LooseEndKind = "unsaved-work" | "fin-stopped" | "unanswered" | "turn-failed" | "pull-request" | "merged-worktree"
+export type LooseEndKind = "unsaved-work" | "fin-stopped" | "unanswered" | "turn-failed" | "pull-request" | "pull-comments" | "pull-changes" | "pull-conflict" | "merged-worktree"
 
 export interface LooseEnd {
   /** Stable across reads, short enough for a run's memory to list: `<kind>:<thread>[:<detail>]`. */
@@ -53,6 +58,8 @@ export interface LooseEndsReading {
   remembered: number
   /** What couldn't be read, in words; the rest still counts. */
   unread: string[]
+  /** What the read asked GitHub, when it was given GitHub (`PullWaitsReading.asked`). */
+  github?: PullWaitsReading["asked"]
 }
 
 export interface LooseEndsInput {
@@ -63,6 +70,15 @@ export interface LooseEndsInput {
   now: number
   /** The memory to drop items by; absent, the Loose ends automation's own, from `automations/state.json`. */
   memory?: string
+  /** GitHub, to read what waits on the Threads' pull requests; absent, nothing is asked of the network. */
+  github?: LooseEndsGitHub
+  /** Where that read keeps what it read and its day's budget; `<dataRoot>/automations/loose-ends-github.json` by default. */
+  githubKept?: string
+  /**
+   * The worktrees whose pull requests are their Threads' own (`ThreadWorktreeService.pullsHeld`): a branch a Thread took
+   * up that existed before it may be anyone's. Absent, every Thread worktree's pull request counts.
+   */
+  ownPulls?: ReadonlySet<string>
 }
 
 const HOUR = 3_600_000
@@ -192,6 +208,8 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
   } catch (error) {
     unread.push(`the worktree summaries: ${error instanceof Error ? error.message : String(error)}`)
   }
+  /** Open pull requests the Threads opened, for GitHub's read of what waits on them. */
+  const threadPulls: Array<{ thread: string; worktree: string; branch: string; url: string; number: number }> = []
   if (store) {
     for (const worktree of rows(store, WorktreeRow, "SELECT path, thread_id, branch, created_at FROM thread_worktrees")) {
       if (!existsSync(worktree.path) || skip(worktree.thread_id)) continue
@@ -200,6 +218,9 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
       const idle = now - active
       const thread = about(worktree.thread_id)
       const pull = held?.pull ?? null
+      if (pull && (pull.state === "open" || pull.state === "draft") && (!input.ownPulls || input.ownPulls.has(worktree.path))) {
+        threadPulls.push({ thread: worktree.thread_id, worktree: worktree.path, branch: worktree.branch, url: pull.url, number: pull.number })
+      }
       if (held && (held.landing.kind === "merged" || pull?.state === "merged") && idle > HOUR) {
         items.push({ key: `merged-worktree:${worktree.thread_id}`, kind: "merged-worktree", ...thread, worktree: worktree.path, branch: worktree.branch, since: active, detail: `${worktree.branch} merged; its worktree is still here`, actions: ["remove-worktree", "archive"] })
         continue
@@ -270,10 +291,23 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
   }
   store?.close()
 
+  // What waits on the Threads' pull requests, from GitHub within its budget, or from what was kept.
+  let github: PullWaitsReading["asked"] | undefined
+  if (input.github && threadPulls.length) {
+    const read = await readPullWaits({ pulls: threadPulls, github: input.github, path: input.githubKept ?? join(dataRoot, "automations", "loose-ends-github.json"), now })
+    github = read.asked
+    unread.push(...read.unread)
+    for (const wait of read.waits) {
+      const pull = threadPulls.find((each) => each.url === wait.url)
+      if (!pull) continue
+      items.push({ key: `${wait.kind}:${wait.number}:${pull.thread}:${wait.mark}`, kind: wait.kind, ...about(pull.thread), worktree: pull.worktree, branch: pull.branch, since: wait.since, detail: wait.detail, actions: ["continue", "open-pull"], pull: { url: wait.url, number: wait.number } })
+    }
+  }
+
   const kept = items.filter((item) => !memory.includes(item.key))
   const sorted = kept.sort((a, b) => a.since - b.since).slice(0, ITEMS_MAX)
   const key = createHash("sha256").update(sorted.map((item) => item.key).sort().join("\n")).digest("hex").slice(0, 16)
-  return { key: `loose-ends:${key}`, items: sorted, remembered: items.length - kept.length, unread }
+  return { key: `loose-ends:${key}`, items: sorted, remembered: items.length - kept.length, unread, ...(github && { github }) }
 }
 
 /** An item as the gate prints it: what a run reads, and a worktree or pull request where its button needs one. */
@@ -295,6 +329,8 @@ export interface PrintedLooseEnds {
   items: PrintedLooseEnd[]
   remembered?: number
   unread?: string[]
+  /** What it asked GitHub: reads that counted, 304s, GraphQL queries, pull requests answered from what was kept. */
+  github?: PullWaitsReading["asked"]
 }
 
 /**
@@ -318,6 +354,7 @@ export function printedLooseEnds(reading: LooseEndsReading, refOf: (conversation
   const printed: PrintedLooseEnds = { key: reading.key, items }
   if (reading.remembered) printed.remembered = reading.remembered
   if (reading.unread.length) printed.unread = reading.unread
+  if (reading.github) printed.github = reading.github
   return printed
 }
 
