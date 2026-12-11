@@ -14,7 +14,8 @@ import { parseObject, tokenTotal, usageCounts, yieldToMain, type ProviderUsageHi
  * state root in the host's user root (`cursorSdkStateRoot`), which the host's
  * driver, native runner and side questions share,
  * and the stores any other `@cursor/sdk` program keeps under the SDK's
- * default root, `~/.cursor/projects/<workspace>/sdk-agent-store/<md5>/`.
+ * default root, `~/.cursor/projects/<workspace>/sdk-agent-store/<hash>/`: the workspace's MD5 before SDK 1.5.7,
+ * its SHA-256 since (1.5.7 renames an MD5 folder on first use). Every folder there is read, whichever hash names it.
  * `cursor-agent`'s own stores keep no token counts.
  */
 export function cursorUsageHistory(stores: NativeStores): ProviderUsageHistory {

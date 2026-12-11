@@ -46,7 +46,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-baacec74-a0a1-441c-a3b3-99f2007f0ba5",
+   "ask": "approval-29341acf-ce1f-46e3-9fc1-f2df10c2186e",
    "kind": "approval",
    "title": "tail -f notes.md",
    "options": [
@@ -74,7 +74,7 @@
    "waiting": {
     "on": "answer",
     "detail": "tail -f notes.md",
-    "ask": "approval-baacec74-a0a1-441c-a3b3-99f2007f0ba5"
+    "ask": "approval-29341acf-ce1f-46e3-9fc1-f2df10c2186e"
    }
   },
   {
@@ -94,7 +94,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "baacec74-a0a1-441c-a3b3-99f2007f0ba5",
+   "tool": "29341acf-ce1f-46e3-9fc1-f2df10c2186e",
    "name": "run_command",
    "kind": "shell",
    "title": "tail -f notes.md",
@@ -107,7 +107,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-baacec74-a0a1-441c-a3b3-99f2007f0ba5",
+   "ask": "approval-29341acf-ce1f-46e3-9fc1-f2df10c2186e",
    "outcome": "answered"
   },
   {
@@ -126,7 +126,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "baacec74-a0a1-441c-a3b3-99f2007f0ba5",
+   "tool": "29341acf-ce1f-46e3-9fc1-f2df10c2186e",
    "name": "run_command",
    "kind": "shell",
    "title": "tail -f notes.md",
