@@ -112,6 +112,11 @@ export interface GitHubStatus {
   defaultBranch?: string
   /** A failed lookup is not evidence that the remote or sign-in is missing. Epoch milliseconds, shared with the host's cooldown. */
   limited?: { until: number }
+  /**
+   * `gh` is signed in but couldn't read its token: it keeps it in the login Keychain, which is locked, and asked GitHub
+   * with none. Not a missing sign-in, and not a rate limit: unlocking fixes it, and Mako asks again by `until`.
+   */
+  locked?: { until: number }
   /** Repository metadata is temporarily unavailable; the known login still works for unrelated integrations. */
   repoLookup?: { state: "failed"; until: number }
   /**

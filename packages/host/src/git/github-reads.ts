@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { createHash } from "node:crypto"
-import { GITHUB_REPOSITORY_LOOKUP_FAILED, githubRateLimitWords } from "../contracts/git-actions.js"
+import { GITHUB_REPOSITORY_LOOKUP_FAILED, GITHUB_SIGN_IN_LOCKED, githubRateLimitWords } from "../contracts/git-actions.js"
 
 /** A cheap repository list; checks belong to individual PRs whose heads a caller is actually using. */
 const LIST_FIELDS = "number,title,url,headRefName,headRefOid,state,isDraft,author,updatedAt,isCrossRepository"
@@ -145,6 +145,18 @@ export class GitHubRepositoryLookupError extends Error {
 }
 
 /**
+ * `gh` has a sign-in but sent GitHub no token: it couldn't read it from the login Keychain, which is locked. A lookup
+ * to try again, never "Sign in", which an agent relayed to the person while their sign-in was fine (2026-12-11).
+ */
+export class GitHubSignInLocked extends GitHubRepositoryLookupError {
+  constructor(retryAt: number) {
+    super(retryAt)
+    this.name = "GitHubSignInLocked"
+    this.message = GITHUB_SIGN_IN_LOCKED
+  }
+}
+
+/**
  * The folder a read would find its repository from is gone (a Thread's worktree whose checkout was deleted): nothing
  * is asked of `gh`, which could only fail. A summaries' pass asked it every minute of each such checkout.
  */
@@ -165,13 +177,15 @@ export class GitHubCliMissing extends Error {
 
 /**
  * What GitHub answers a request that reached it with no token, as `gh` sends when its token can't be read (a locked
- * macOS Keychain): GraphQL says 403 with `x-ratelimit-limit: 0` and a reset an hour out, REST limits the address.
+ * macOS Keychain): GraphQL says 403 with `x-ratelimit-limit: 0` and a reset an hour out, REST limits the address, and
+ * a REST call that needs a login says 401 "Requires authentication" (a token GitHub refused says "Bad credentials").
+ * A `gh` with no sign-in at all never asks: it exits 4.
  * Neither is this login's limit. Read as one, a locked Keychain at 08:05 held every pull request for an hour
  * (2026-12-11) while the login had 4,998 of 5,000 left.
  */
 /** What a failed `gh` left: its standard error, and with `--include`, GitHub's response on standard output. */
 const GhFailure = z.lazy(() => z.object({ stderr: z.string().optional(), stdout: z.string().optional() }))
-const ANONYMOUS = /Authenticated requests get a higher rate limit|rate limit exceeded for [\d.:a-f]+[.\s]/i
+const ANONYMOUS = /Authenticated requests get a higher rate limit|rate limit exceeded for [\d.:a-f]+[.\s]|Requires authentication/i
 
 /** Whether a failure is GitHub answering a request that carried no token. */
 export function githubAnonymous(cause: unknown): boolean {

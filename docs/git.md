@@ -333,7 +333,19 @@ and a locked Keychain gives it none); GitHub answers GraphQL with 403,
 `x-ratelimit-limit: 0` and a reset an hour out, and REST with the address's
 limit ("API rate limit exceeded for 192.0.2.7 … Authenticated requests get a
 higher rate limit"). `githubAnonymous` reads both as the failure they are, and
-the log says `github anonymous`. On 2026-12-11 at 08:05:57 one such answer,
+the log says `github anonymous`.
+
+Every GitHub call Mako makes on a Mac goes through `gh` and its one sign-in:
+the desk, the pull request tools, pull waits, the board and landing. Mako
+keeps no GitHub token of its own there (a cloud machine uses Mako's GitHub
+App or the person's token for cloud pull requests instead). So a locked
+Keychain also reaches the sign-in check: `gh api user` comes back 401
+"Requires authentication", where a token GitHub refused says "Bad
+credentials". `githubStatus` reads the first as `locked`
+(`GitHubSignInLocked`, `GITHUB_SIGN_IN_LOCKED`). The words say to unlock the
+Mac. The Changes card, the identity badge and the Accounts tile offer no
+sign-in, and the desk asks again each minute. Only a refused token, or `gh`
+with no sign-in at all (exit 4), asks for `gh auth login`. On 2026-12-11 at 08:05:57 one such answer,
 read as the login's limit, held every pull request until 09:05:57 while
 GitHub said the login had 4,998 of 5,000 REST and 4,935 of 5,000 GraphQL
 left, and the desk asked for the refused pull request about 100 times a
