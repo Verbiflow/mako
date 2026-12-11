@@ -21,6 +21,7 @@ import {
 import { connectMcpComputerDriver, type ComputerDriverClient } from "../packages/control-runtime/src/computer-driver-client.js"
 import { canonicalDriverPath } from "../packages/control-runtime/src/computer-paths.js"
 import type { JsonValue } from "../packages/control-runtime/src/json.js"
+import { computerHelpers } from "../packages/control/src/computer/steps.js"
 
 const source = `
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -1740,6 +1741,122 @@ return {guard:receipt.guard.status,events:events.events.map(e=>e.kind),blocked};
   await guardServer.close()
   if (previousGuard === undefined) delete process.env.MAKO_CONTROL_ASYNC_GUARD
   else process.env.MAKO_CONTROL_ASYNC_GUARD = previousGuard
+}
+
+// act and fill end on evidence, never on a fixed grid: a change is seen
+// within half its own delay, an action with no visible effect ends on quiet
+// (and says so) a second after dispatch instead of 2.5 s, and an explicit
+// wait or a postcondition is watched to its deadline exactly as before.
+{
+  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  const settleWindow = (changeAt: number | null, answerMs = 5, normalize?: (value: string) => string) => {
+    let snapshot = 0
+    let dispatchedAt = 0
+    let reads = 0
+    let readsAfterAnswer = 0
+    let answered = false
+    let value = ""
+    let written = ""
+    const changed = () => changeAt !== null && dispatchedAt > 0 && Date.now() - dispatchedAt >= changeAt
+    const dispatch = async () => {
+      dispatchedAt = Date.now()
+      answered = false
+      await pause(answerMs)
+      answered = true
+      return { route: "accessibility" }
+    }
+    return {
+      api: {
+        get_window_state: async () => {
+          reads += 1
+          if (answered) readsAfterAnswer += 1
+          await pause(5)
+          const id = `s${(++snapshot).toString(16).padStart(8, "0")}`
+          value = changed() ? (normalize ? normalize(written) : written) : value
+          return {
+            elements: [
+              { element_token: `${id}:0`, role: "AXButton", label: "Go" },
+              ...(changed() ? [{ element_token: `${id}:1`, role: "AXStaticText", label: "Done", value: "Done" }] : []),
+              { element_token: `${id}:2`, role: "AXTextField", label: "Name", value, value_exact: true },
+            ],
+          }
+        },
+        click: dispatch,
+        set_value: async (args: Record<string, JsonValue> = {}) => {
+          written = String(args.value)
+          return dispatch()
+        },
+      },
+      reads: () => reads,
+      readsAfterAnswer: () => readsAfterAnswer,
+    }
+  }
+  const stepOn = async (
+    window: ReturnType<typeof settleWindow>,
+    run: (helpers: ReturnType<typeof computerHelpers>, lines: string[]) => Promise<{ verification?: { status: string; ended?: string; ms?: number } }>
+  ) => {
+    const helpers = computerHelpers(window.api, {})
+    const lines = await helpers.view({ pid: 42, window_id: 7 })
+    const started = Date.now()
+    const receipt = await run(helpers, lines)
+    return { ms: Date.now() - started, verification: receipt.verification }
+  }
+  const click = (options: Parameters<ReturnType<typeof computerHelpers>["act"]>[2] = {}) =>
+    async (helpers: ReturnType<typeof computerHelpers>, lines: string[]) =>
+      (await helpers.act("click", { element_token: helpers.token(lines[0]) }, options)).receipt
+  const fillName = (wait?: number) =>
+    async (helpers: ReturnType<typeof computerHelpers>, lines: string[]) =>
+      (await helpers.fill(helpers.token(lines[lines.length - 1]), "Ada", wait === undefined ? {} : { wait })).receipt
+
+  const noop = await stepOn(settleWindow(null), click())
+  assert.deepEqual([noop.verification?.status, noop.verification?.ended], ["unchanged", "quiet"])
+  assert.ok(noop.ms >= 1_000 && noop.ms < 1_400, `A no-op act ends on quiet a second after dispatch, not at 2.5 s: ${noop.ms} ms`)
+  assert.ok((noop.verification?.ms ?? 0) >= 1_000)
+
+  const delayed = await stepOn(settleWindow(300), click())
+  assert.deepEqual([delayed.verification?.status, delayed.verification?.ended], ["changed", "seen"])
+  assert.ok(delayed.ms >= 300 && delayed.ms < 300 + 150 + 60, `A change 300 ms after dispatch is seen within half its delay: ${delayed.ms} ms`)
+
+  const slowAnswer = settleWindow(null, 1_300)
+  const slow = await stepOn(slowAnswer, click())
+  assert.equal(slow.verification?.ended, "quiet")
+  assert.ok(slow.ms >= 1_300 && slow.ms < 1_400, `A slow driver answer wakes a read at once, and quiet needs that read: ${slow.ms} ms`)
+  assert.ok(slowAnswer.readsAfterAnswer() >= 1, "Quiet is declared only from a read taken after the driver answered")
+
+  const waited = await stepOn(settleWindow(null), click({ settle: 10, wait: 2_000 }))
+  assert.deepEqual([waited.verification?.status, waited.verification?.ended], ["unchanged", "wait"])
+  assert.ok(waited.ms >= 2_010 && waited.ms < 2_120, `An explicit wait is honoured to its end, not cut by quiet: ${waited.ms} ms`)
+
+  const late = await stepOn(settleWindow(1_500), click({ wait: 2_500 }))
+  assert.deepEqual([late.verification?.status, late.verification?.ended], ["changed", "seen"], "A transition slower than the quiet window is seen when the caller waits for it")
+
+  const unmet = await stepOn(settleWindow(null), click({ postcondition: (lines) => lines.some((line) => /Done/.test(line)) }))
+  assert.deepEqual([unmet.verification?.status, unmet.verification?.ended], ["unchanged", "wait"])
+  assert.ok(unmet.ms >= 2_550 && unmet.ms < 2_700, `A postcondition is watched for the full default wait: ${unmet.ms} ms`)
+
+  const met = await stepOn(settleWindow(200), click({ postcondition: (lines) => lines.some((line) => /Done/.test(line)) }))
+  assert.deepEqual([met.verification?.status, met.verification?.ended], ["confirmed", "seen"])
+
+  const filled = await stepOn(settleWindow(0), fillName())
+  assert.deepEqual([filled.verification?.status, filled.verification?.ended], ["confirmed", "seen"])
+
+  const filledLater = await stepOn(settleWindow(300), fillName())
+  assert.deepEqual([filledLater.verification?.status, filledLater.verification?.ended], ["confirmed", "seen"])
+
+  const ignored = await stepOn(settleWindow(null), fillName())
+  assert.deepEqual([ignored.verification?.status, ignored.verification?.ended], ["unchanged", "quiet"])
+  assert.ok(ignored.ms >= 1_000 && ignored.ms < 1_300, `A write the window never shows ends after a second unchanged, not 1.5 s: ${ignored.ms} ms`)
+
+  const normalized = await stepOn(settleWindow(200, 5, () => "A d a"), fillName())
+  assert.deepEqual([normalized.verification?.status, normalized.verification?.ended], ["unchanged", "quiet"])
+  assert.ok(normalized.ms >= 1_200 && normalized.ms < 1_450, `Quiet counts from the window's last change: ${normalized.ms} ms`)
+
+  const echoedLate = await stepOn(settleWindow(800), fillName())
+  assert.deepEqual([echoedLate.verification?.status, echoedLate.verification?.ended], ["confirmed", "seen"], "A field that shows its text 800 ms after the write is still confirmed")
+
+  const fillWaited = await stepOn(settleWindow(null), fillName(1_200))
+  assert.deepEqual([fillWaited.verification?.status, fillWaited.verification?.ended], ["unchanged", "wait"])
+  assert.ok(fillWaited.ms >= 1_200 && fillWaited.ms < 1_300, `fill honours an explicit wait exactly: ${fillWaited.ms} ms`)
 }
 // No native process may be started by discovery of the public contract or page execution.
 const pageOnly = controlSessionProbe(
