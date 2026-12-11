@@ -418,6 +418,7 @@ export const HOST_CHANNELS = [
   "mako:measure-update-again",
   "mako:memory-forget",
   "mako:memory-put",
+  "mako:memory-recall",
   "mako:memory-save",
   "mako:merge-pull",
   "mako:model-connection-add",

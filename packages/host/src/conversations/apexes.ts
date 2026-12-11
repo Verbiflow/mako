@@ -85,12 +85,14 @@ import {
   type KeptNotes,
   type MemorySaveInput,
   type MemorySaveResult,
+  type MemoryRecallInput,
+  type MemoryRecallResult,
   type LessonSaveResult,
   type RuleLayer,
   type RuleReading,
   type Remembered,
 } from "../contracts/apexes.js"
-import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MemorySchema, lessonsForTurn, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
+import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MemorySchema, lessonsForTurn, liveMemory, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
 import { ApexMailHeldSchema, ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
@@ -104,6 +106,7 @@ import { projectFolder } from "../contracts/worktree-paths.js"
 import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
 import type { PlaceDevice } from "./agent-places.js"
 import type { RuleProposals } from "./rule-proposals.js"
+import type { MemoryMerges } from "./memory-merges.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { CarriedNotes } from "../workspaces/index.js"
 import { namedUuid } from "./cloud-moves.js"
@@ -163,6 +166,8 @@ export interface ApexesDeps {
   pausedAutomations?(apex: Pick<ApexEntry, "thread" | "handle" | "name">): readonly { name: string; why: string }[]
   /** An agent's change to a rule layer (`memory_save` with `layer`): applied or proposed as the person's switch says. */
   rules?(): RuleProposals | undefined
+  /** An agent's merge of lessons (`memory_save` with `merges`): always proposed for the person. */
+  merges?(): MemoryMerges | undefined
   now?(): number
 }
 
@@ -1247,7 +1252,7 @@ export class Apexes {
     let parts = ruleParts(reading)
     // Past the budget, the turn's words choose its lessons (`lessonsForTurn`) before any layer is cut.
     const excess = parts.reduce((sum, part) => sum + part.chars, 0) - RULES_BUDGET_CHARS
-    if (words !== undefined && excess > 0) parts = ruleParts({ ...reading, memories: lessonsForTurn(reading.memories, words, excess) })
+    if (words !== undefined && excess > 0) parts = ruleParts({ ...reading, unread: lessonsForTurn(reading.memories, words, excess) })
     const lines: ApexStandingLines = ruleLayerLines(parts, read)
     const keeper = reading.as === "apex" ? this.keeperOf(this.threadOf(conversation)!) : undefined
     if (keeper?.led) {
@@ -1405,7 +1410,7 @@ export class Apexes {
   }
 
   /** A lesson an agent keeps for the person; the same topic in the same scope replaces the last and is confirmed today. */
-  saveMemory(input: { scope: MemoryScope; topic: string; lesson: string; folder?: string; by?: string; kind?: MemoryKind; quote?: string; replaces?: string }): { id: string; replaced: boolean; superseded?: string } | ApexRefused {
+  saveMemory(input: { scope: MemoryScope; topic: string; lesson: string; folder?: string; by?: string; kind?: MemoryKind; quote?: string; replaces?: string; merges?: readonly string[] }): { id: string; replaced: boolean; superseded?: string } | ApexRefused {
     const topic = input.topic.trim()
     const lesson = input.lesson.trim()
     const quote = input.quote?.trim() || undefined
@@ -1426,13 +1431,21 @@ export class Apexes {
     // Saved again in the same words with nothing new said of it: where it came from stays.
     const provenance = before && before.lesson === lesson && !quote && input.kind === undefined ? memoryProvenance(before) : said
     const next: Memory = { id, scope: input.scope, ...(input.folder && input.scope !== "you" && { folder: input.folder }), topic, lesson, savedAt: before?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }), ...provenance }
-    let kept = [...memories.filter((memory) => !same(memory)).map((memory) => (memory === older ? { ...memory, supersededBy: id } : memory)), next]
-    const scoped = kept.filter((memory) => memory.scope === next.scope && (memory.folder === next.folder || sameFolder(memory.folder, next.folder))).sort((a, b) => a.confirmedAt - b.confirmedAt)
+    // An approved merge (`merges`) marks the lessons it folds in, in the same write, so the cap counts them replaced.
+    const merged = new Set(input.merges)
+    let kept = [...memories.filter((memory) => !same(memory)).map((memory) => (memory === older || merged.has(memory.id) ? { ...memory, supersededBy: id } : memory)), next]
+    // A lesson another replaced isn't counted, and is never the one dropped: it says where the newer came from.
+    const scoped = kept.filter((memory) => liveMemory(memory) && memory.scope === next.scope && (memory.folder === next.folder || sameFolder(memory.folder, next.folder))).sort((a, b) => a.confirmedAt - b.confirmedAt)
     if (scoped.length > MEMORY_KEPT) kept = kept.filter((memory) => memory !== scoped[0])
     file.memories = kept
     this.saveLayers(file)
     this.deps.emit({ type: "apex-rules" })
     return { id, replaced: before !== undefined, ...(older && { superseded: older.topic }) }
+  }
+
+  /** Every lesson kept on this device, replaced ones too: what a merge proposal checks its lessons against. */
+  keptMemories(): Memory[] {
+    return this.layers().memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
   }
 
   /** Forgets a lesson; one it had replaced is read again. */
@@ -1779,6 +1792,25 @@ export class Apexes {
     if (input.scope === "you") return { refused: "invalid", why: "folder goes with scope folder or you-folder: scope you is everywhere already." }
     if (!isAbsolute(input.folder) || !existsSync(input.folder) || !statSync(input.folder).isDirectory()) return { refused: "invalid", why: `folder must be an absolute path of an existing folder: ${input.folder} isn't.` }
     return rules.act(own.conversation, input.folder, input, { propose: true })
+  }
+
+  /** `memory_save` with `merges`: one lesson in place of older ones, proposed for the person (`MemoryProposals`). */
+  async mergeAct(caller: AgentCaller, input: MemorySaveInput): Promise<MemorySaveResult> {
+    const own = this.callerThread(caller, input.conversation)
+    if ("refused" in own) return own
+    const merges = await this.deps.merges?.()?.load()
+    if (!merges) return { refused: "unavailable", why: "This host keeps no lessons for agents to merge." }
+    const { reading, folder } = this.reading(own.conversation)
+    return merges.act(own.conversation, { thread: own.thread, ...(folder && { folder }), reads: (other) => (other === undefined ? reading.memories : this.memories(this.layers(), other)) }, input)
+  }
+
+  /** `memory_recall`: what this Thread reads, best answer first, each with where it came from (`recallAnswer`). */
+  async recall(caller: AgentCaller, input: MemoryRecallInput): Promise<MemoryRecallResult> {
+    const own = this.callerThread(caller, input.conversation)
+    if ("refused" in own) return own
+    // Recall loads at its first call, not as the host starts.
+    const { recallAnswer } = await import("../contracts/memory-recall.js")
+    return recallAnswer(this.reading(own.conversation).reading.memories, input, (id) => this.titleOf(id))
   }
 
   memoryAct(caller: AgentCaller, input: MemorySaveInput): LessonSaveResult {
