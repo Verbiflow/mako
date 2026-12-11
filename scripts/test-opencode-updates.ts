@@ -18,9 +18,6 @@ import { runtimeRowView } from "../src/lib/runtime-updates.ts"
 import { tooOld } from "../src/lib/runtime-versions.ts"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 
-/** The vendor's feed, never asked in a test: it names nothing newer than any build here. */
-const noNewerRelease = async () => "0.0.0"
-
 const processes = new DiscoveryProcesses()
 
 assert.equal(OPENCODE_RELEASE, hostPackage.dependencies["@opencode/client"], "Mako installs the OpenCode release its client was published with")
@@ -46,7 +43,7 @@ try {
   const read: string[] = []
   const ran: Array<{ command: string; args: string[] }> = []
   const changed: string[] = []
-  const runtime = new RuntimeUpdates({ served: noNewerRelease,
+  const runtime = new RuntimeUpdates({
     processes,
     sources: () => [openCodeUpdateSource],
     path: join(root, "updates.json"),
@@ -160,7 +157,7 @@ try {
     installations: [],
     binary: () => "/opt/bin/opencode2",
   }
-  const packaged = new RuntimeUpdates({ served: noNewerRelease,
+  const packaged = new RuntimeUpdates({
     processes,
     sources: () => [packageSource],
     path: join(root, "packaged.json"),
@@ -211,7 +208,7 @@ try {
   assert.equal(runtimeRowView(unsupported).version, "1.18.31")
   assert.equal(runtimeRowView(unsupported).action, undefined)
   assert.equal(runtime.snapshot().opencode, undefined, "retired runtime is absent from Settings")
-  const cached = new RuntimeUpdates({ served: noNewerRelease, processes, sources: () => [openCodeUpdateSource], path: join(root, "updates.json"), emit: () => {} })
+  const cached = new RuntimeUpdates({ processes, sources: () => [openCodeUpdateSource], path: join(root, "updates.json"), emit: () => {} })
   await cached.load()
   assert.equal(cached.snapshot().opencode, undefined, "cached v1 reading must not flash on startup")
   assert.ok(cached.snapshot()["opencode:opencode2"], "supported installation remains visible")

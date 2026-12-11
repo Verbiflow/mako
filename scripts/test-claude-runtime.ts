@@ -19,9 +19,6 @@ import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
-/** The vendor's feed, never asked in a test: it names nothing newer than any build here. */
-const noNewerRelease = async () => "0.0.0"
-
 const nativeStores = new NativeStores(false)
 
 const processes = new DiscoveryProcesses()
@@ -116,7 +113,7 @@ try {
     [bundled, "2.1.283 (Claude Code)"],
     [terminal, "2.1.290 (Claude Code)"],
   ])
-  const updates = new RuntimeUpdates({ served: noNewerRelease,
+  const updates = new RuntimeUpdates({
     processes,
     sources: () => sources,
     path: join(root, "runtime-updates.json"),

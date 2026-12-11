@@ -20,10 +20,6 @@ name: Harness versions
 # all touch docs/adding-a-harness.md and package-lock.json) is regenerated on
 # main and force-pushed to the same branch, unless someone else pushed to it.
 #
-# It runs each morning, after each bump lands (the lander starts it), and whenever
-# harness-release-watch.yml finds a release no bump has taken up: that watch runs
-# on every push to main, since GitHub's schedule here can come many hours late.
-#
 # Locally, `npx tsx scripts/bump-harness-versions.ts --dry-run` prints what
 # this would bump and changes nothing.
 

@@ -18,9 +18,6 @@ import type { ProviderUpdateSource } from "@mako/host/harnesses/update-source"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
-/** The vendor's feed, never asked in a test: it names nothing newer than any build here. */
-const noNewerRelease = async () => "0.0.0"
-
 /**
  * A new Thread starts through the live driver even while Mako's copy of its harness isn't in place (2026-12-03: a
  * window opened before agy 1.5.22 landed kept `live: false` for Antigravity, and its first message went to the
@@ -71,7 +68,7 @@ const PINNED = ["claude", "codex", "opencode", "grok", "devin", "antigravity"] a
   }
   const changed: string[] = []
   const phases: Array<string | undefined> = []
-  const updates = new RuntimeUpdates({ served: noNewerRelease,
+  const updates = new RuntimeUpdates({
     sources: () => [fake],
     processes: new DiscoveryProcesses(),
     path: join(scratch, "readings.json"),

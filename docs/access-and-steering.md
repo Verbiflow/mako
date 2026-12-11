@@ -2332,7 +2332,7 @@ compatible. Cloud images install exactly `tested` with the vendors'
 auto-updaters off; a person's own machine keeps its own. The daily job
 (`scripts/bump-harness-versions.ts`, `.github/workflows/harness-versions.yml`)
 proposes the next `tested`, and a green proposal lands by itself
-(`harness-bump-land.yml`; `docs/pinned-harness-builds.md`, "The bump").
+(`harness-bump-land.yml`; `docs/pinned-harness-builds.md`, "The daily bump").
 
 A missing CLI installs from its Settings row. `install` is required on every
 `ProviderUpdateSource`, most preferred first: the vendor's documented

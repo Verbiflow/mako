@@ -362,7 +362,7 @@ export const HARNESS_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "harness",
-    description: "Read each harness's installed, Update and newer-release versions, or Install or Update one, as Settings › Harnesses does. Call it when the person asks, or when a harness you need is missing or too old. read answers at once; install and update start now on full access, and on other access Mako asks the person first.",
+    description: "Read each harness's installed and latest versions, or Install or Update one, as Settings › Harnesses does. Call it when the person asks, or when a harness you need is missing or too old. read answers at once; install and update start now on full access, and on other access Mako asks the person first.",
     fields: {
       action: "read, install or update.",
       harness: "install, update: its id, as read lists them.",

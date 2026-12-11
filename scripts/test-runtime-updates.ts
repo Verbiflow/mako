@@ -17,9 +17,6 @@ import { LaunchReadings, runtimeFloor } from "@mako/host/harnesses/runtime-floor
 import { launchContext, reportedRuntime } from "@mako/host/base/execution-context"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 
-/** The vendor's feed, never asked in a test: it names nothing newer than any build here. */
-const noNewerRelease = async () => "0.0.0"
-
 const processes = new DiscoveryProcesses()
 
 // Versions the way CLIs print them, ordered the way a person would.
@@ -218,7 +215,7 @@ function service(world: Fake, path: string, options: { startDelayMs?: number } =
     { ...claude, binary: () => world.binaries.claude },
     { ...devin, binary: () => world.binaries.devin },
   ]
-  return new RuntimeUpdates({ served: noNewerRelease,
+  return new RuntimeUpdates({
     processes,
     sources: () => sources,
     path,
@@ -514,7 +511,7 @@ try {
     retired.versions[devinBinary] = "devin 1.0.0"
     retired.stats[devinBinary] = { mtimeMs: 3, size: 3 }
   }
-  const retiredService = new RuntimeUpdates({ served: noNewerRelease,
+  const retiredService = new RuntimeUpdates({
     processes,
     sources: () => [{ ...devin, binary: () => retired.binaries.devin, supportsVersion: (version) => version.startsWith("3000.") }],
     path: join(dir, "retired.json"),
@@ -546,7 +543,7 @@ try {
     pruned.stats[devinBinary] = { mtimeMs: 4, size: 4 }
   }
   let readAfterDrop: boolean | undefined
-  const prunedService = new RuntimeUpdates({ served: noNewerRelease,
+  const prunedService = new RuntimeUpdates({
     processes,
     sources: () => [{ ...devin, binary: () => pruned.binaries.devin, unusedBuilds: (executable) => (executable === devinBinary ? leftBehind : []) }],
     path: join(dir, "pruned.json"),
@@ -577,7 +574,7 @@ try {
 
   // A pinned build its vendor withdrew: the install says which harness and version, and what to do, never the
   // installer's bare HTTP error. A failure that names no withdrawn build keeps the installer's words.
-  const withdrawn = (output: string, version = "3000.12.17") => new RuntimeUpdates({ served: noNewerRelease,
+  const withdrawn = (output: string, version = "3000.12.17") => new RuntimeUpdates({
     processes,
     sources: () => [{
       ...devin, label: "Devin",
@@ -675,7 +672,7 @@ try {
   const third = service(next, path)
   await third.load()
   const originalRun = next.runResult
-  const gated = new RuntimeUpdates({ served: noNewerRelease,
+  const gated = new RuntimeUpdates({
     processes,
     sources: () => [
       { ...codex, binary: () => codexBinary },
@@ -879,7 +876,7 @@ try {
     native: { label: "Update Devin", ownsPath: (path) => path.includes("/.local/share/devin/"), installVersion: (version) => scriptInstall(`https://static.devin.ai/cli/${version}/setup.sh`) },
     install: [],
   }
-  const runtimes = new RuntimeUpdates({ served: noNewerRelease,
+  const runtimes = new RuntimeUpdates({
     processes,
     sources: () => [
       { ...codex, versions: declared, binary: () => binaries.get("codex") ?? null, installations: [{ id: "brew", label: "Codex (Homebrew)", binary: () => binaries.get("brew") ?? null }] },
@@ -992,72 +989,6 @@ try {
 } finally {
   await rm(versionsDir, { recursive: true, force: true })
 }
-
-// The vendor's newest release, from the feed the bump reads, beside the build this Mako runs: a row never reads
-// "Current" while the vendor has shipped a newer build, and says so until a Mako that moved to it runs.
-const releaseDir = await mkdtemp(join(tmpdir(), "mako-runtime-releases-"))
-try {
-  const feeds = new Map<string, string | Error>([["@vendor/h", "1.0.1"], ["@vendor/sdk", "2.0.1"]])
-  const asked: string[] = []
-  let tested = "1.0.0"
-  let clock = 9_000_000
-  const declared = (): HarnessVersions => ({ tested, checked: { on: "x", how: "x" }, feed: { npm: "@vendor/h" } })
-  const releases = new RuntimeUpdates({
-    processes,
-    sources: () => [
-      { provider: "h", binary: () => "/x/h", versions: declared(), install: [] },
-      // A bundled runtime whose row is a CLI of the person's own beside the SDK Mako ships: its numbering isn't the SDK's.
-      { provider: "b", binary: () => "/x/b", versions: { tested: "2.0.0", checked: { on: "x", how: "x" }, feed: { npm: "@vendor/sdk" }, bundled: { package: "@vendor/sdk", version: "2.0.0" } }, install: [] },
-    ],
-    path: join(releaseDir, "runtime-updates.json"),
-    env: () => ({ PATH: "/usr/bin" }),
-    emit: () => {},
-    version: async (binary) => binary === "/x/h" ? `h ${tested}` : "b 2026.11.05",
-    served: async (feed) => {
-      const name = "npm" in feed ? feed.npm : feed.manifest
-      asked.push(name)
-      const answer = feeds.get(name)
-      if (answer instanceof Error) throw answer
-      return answer ?? "0.0.0"
-    },
-    stat: async () => ({ mtimeMs: clock, size: 1 }),
-    now: () => clock,
-  })
-  const first = await releases.refresh()
-  assert.equal(first.h.newerRelease, "1.0.1", "the vendor's newest, newer than tested, is named")
-  assert.equal(first.h.releaseOf, undefined, "a CLI's own release needs no package named")
-  assert.equal(runtimeRowView(first.h).detail, "1.0.1 is out · Mako is checking it", "never Current while the vendor has a newer build")
-  assert.equal(first.b.newerRelease, undefined, "a bundled SDK's release isn't said on a CLI row that isn't the build Mako ships")
-  assert.deepEqual(asked, ["@vendor/h"], "the feed is read only for a row it describes")
-
-  // Read once an hour, like the public version; a failed read keeps what was known.
-  asked.length = 0
-  clock += 60_000
-  assert.equal((await releases.refresh()).h.newerRelease, "1.0.1", "carried between readings")
-  assert.deepEqual(asked, [], "the feed stands for an hour")
-  feeds.set("@vendor/h", new Error("npm registry answered 503"))
-  clock += 61 * 60_000
-  assert.equal((await releases.refresh()).h.newerRelease, "1.0.1", "an unreadable feed takes back nothing it said")
-
-  // The Mako build that moved tested runs it: the line goes by itself, with nothing for the person to do.
-  feeds.set("@vendor/h", "1.0.1")
-  tested = "1.0.1"
-  clock += 1_000
-  const moved = await releases.refresh()
-  assert.equal(moved.h.installed, "1.0.1")
-  assert.equal(moved.h.newerRelease, undefined, "running the vendor's newest, nothing newer is named")
-  assert.doesNotMatch(runtimeRowView(moved.h).detail, /is out/)
-  const kept = JSON.parse(await readFile(join(releaseDir, "runtime-updates.json"), "utf8"))
-  assert.equal(kept.updates.h.newerRelease, undefined, "and the kept reading forgets it")
-} finally {
-  await rm(releaseDir, { recursive: true, force: true })
-}
-// Mako's own copy, and a bundled build's SDK named, in the row's words.
-assert.equal(runtimeRowView({ installed: "0.177.0", latest: "0.177.0", channel: "managed", managedBy: "Mako", newerRelease: "0.177.1", checkedAt: 1 }, 2).detail, "0.177.1 is out · Mako is checking it", "Mako's own copy at tested isn't Current while the vendor has 0.177.1")
-assert.equal(runtimeRowView({ installed: "2.1.341", channel: "managed", managedBy: "Mako", newerRelease: "0.3.342", releaseOf: "@anthropic-ai/claude-agent-sdk", checkedAt: 1 }, 2).detail, "@anthropic-ai/claude-agent-sdk 0.3.342 is out · Mako is checking it")
-assert.equal(runtimeRowView({ installed: "0.177.0", latest: "0.177.0", channel: "managed", managedBy: "Mako", checkedAt: 1 }, 2).detail, "Current · Mako’s own copy", "with nothing newer out, it is current")
-assert.equal(runtimeRowView({ installed: "0.178.0", channel: "npm", newerRelease: "0.177.1", versions: { tested: "0.177.0", standing: "newer" }, checkedAt: 1 }, 2).detail, "Newer than Mako has tested", "an install ahead of tested says that first")
-console.log("PASS: a vendor release newer than the build Mako runs is named on its row until a Mako that runs it is installed")
 
 // What an updater printed is said in a sentence, never as its own output; what no rule names "didn't finish".
 assert.equal(updateFailureWords("npm ERR! code ENOSPC\nnpm ERR! nospc ENOSPC: no space left on device"), "The disk is full.")
