@@ -125,7 +125,7 @@ async function capture(viewport: { width: number; height: number; scale: number 
       socket.onerror = fail
     })
     let id = 0
-    const waiting = new Map<number, (reply: CdpMessage) => void>()
+    const waiting = new Map<number, { settle: (reply: CdpMessage) => void }>()
     const frames: Captured[] = []
     let sessionId = ""
     let enough!: () => void
@@ -133,13 +133,17 @@ async function capture(viewport: { width: number; height: number; scale: number 
     const send = (method: string, params: CdpParams = {}, session?: string) =>
       new Promise<CdpMessage["result"]>((resolve, reject) => {
         const message = ++id
-        waiting.set(message, (reply) => (reply.error ? reject(new Error(`${method}: ${reply.error.message}`)) : resolve(reply.result)))
+        waiting.set(message, { settle: (reply) => (reply.error ? reject(new Error(`${method}: ${reply.error.message}`)) : resolve(reply.result)) })
         // A command to the browser goes without a session; one to a page names its session.
         socket.send(JSON.stringify(session ? { id: message, method, params, sessionId: session } : { id: message, method, params }))
       })
     socket.onmessage = (event) => {
       const message = CdpMessage.parse(JSON.parse(String(event.data)))
-      if (message.id) waiting.get(message.id)?.(message)
+      const request = message.id ? waiting.get(message.id) : undefined
+      if (request) {
+        waiting.delete(message.id!)
+        request.settle(message)
+      }
       if (message.method === "Page.screencastFrame" && message.sessionId === sessionId) {
         const { data, metadata, sessionId: ack } = ScreencastFrame.parse(message.params)
         send("Page.screencastFrameAck", { sessionId: ack }, sessionId).catch(() => {})

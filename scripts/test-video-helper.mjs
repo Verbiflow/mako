@@ -33,7 +33,8 @@ async function until(read, check, what, ms = 10_000) {
 }
 const helper = "/tmp/mako-video"
 const composite = join(repo, "native/video-composite")
-execFileSync("sh", ["-c", `gcc -O2 -Wall -Werror -o ${helper} ${join(repo, "native/video-linux/mako-video.c")} ${composite}/*.c -I${composite} $(pkg-config --cflags --libs x11 xext xdamage xfixes xcomposite openh264 libturbojpeg) -lyuv -lm`])
+const libraries = execFileSync("pkg-config", ["--cflags", "--libs", "x11", "xext", "xdamage", "xfixes", "xcomposite", "openh264", "libturbojpeg"]).toString().trim().split(/\s+/)
+execFileSync("gcc", ["-O2", "-Wall", "-Werror", "-o", helper, join(repo, "native/video-linux/mako-video.c"), join(composite, "composite.c"), join(composite, "scale.c"), `-I${composite}`, ...libraries, "-lyuv", "-lm"])
 execFileSync("gcc", ["-O2", "-o", "/tmp/xanim", join(repo, "scripts/fixtures/xanim.c"), "-lX11"])
 process.env.DISPLAY = ":98"
 const children = [spawn("Xvfb", [":98", "-screen", "0", "1280x800x24", "-nolisten", "tcp"], { stdio: "ignore" })]
