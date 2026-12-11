@@ -1733,21 +1733,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * What a Thread whose turn ended still waits on, in words, as a Fin's is read (`waitsOn`): a wait it armed, its own
-   * Fins at work, their reports on their way to it, or work its harness left running. An automation's run in it isn't
-   * over while any holds: its turn's end was a pause, and the next turn carries the run on.
-   */
-  waitingOn(conversation: string): string | undefined {
-    const store = this.store()
-    const thread = store?.journalPlacement(conversation)?.thread
-    if (!store || !thread) return undefined
-    const armed = store.armedTurnWaitOf(conversation)
-    if (armed) return `its wait (${turnWaitDescription(armed)})`
-    this.sync()
-    return this.waitsOn(thread, conversation)
-  }
-
-  /**
    * The person's Stop waiting on the line they saw: that wait ends, waking no one. A wait that already ended, or a newer
    * one armed since, is left as it is, so a repeat stops nothing more. Answers whether it ended now or by them before.
    */
@@ -6611,7 +6596,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const said = store.reportsOf(edge.child, (from.createdAt ?? 0) - 1).filter((report) => !report.implicit).at(-1)
     // A result or a question said this turn stands. So does progress on what will wake it.
     if (said && !(ended.status === "completed" && this.progressLeftUnwatched(said, conversation))) return this.childMoved(edge, false)
-    const waits = ended.status === "completed" ? this.waitsOn(edge.child, conversation) : undefined
+    const waits = ended.status === "completed" ? this.waitsOn(edge, conversation) : undefined
     if (waits) {
       const work = this.heldWork(conversation)
       this.awaiting.set(edge.child, { conversation, request, ...(work && { work }) })
@@ -6729,7 +6714,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!running || running.notification || this.stopAsked.has(running.id) || this.reportAskOf(conversation, running)) return undefined
     const said = store.reportsOf(edge.child, (running.createdAt ?? 0) - 1).filter((report) => !report.implicit).at(-1)
     if (said && !this.progressLeftUnwatched(said, conversation)) return undefined
-    if (this.waitsOn(edge.child, conversation) || store.armedTurnWaits().some((wait) => wait.conversation === conversation)) return undefined
+    if (this.waitsOn(edge, conversation) || store.armedTurnWaits().some((wait) => wait.conversation === conversation)) return undefined
     // Asked as its turn ends, the session still reads as running: what its harness holds is read as at the turn's end.
     const held = this.deps.live.held(conversation)
     if (held && pendingWake({ ...held.session, status: "ready" }, held.nativeAgents, this.now())) return undefined
@@ -7432,8 +7417,8 @@ export class Agents implements AgentOperations, ConversationChildren {
    * its worktree it asked for, after which it carries on there. Its turn's end
    * isn't its result while any holds.
    */
-  private waitsOn(thread: ThreadId, conversation: string): string | undefined {
-    const own = this.store()!.edges().children(thread).filter((child) => !child.closedAt && WAITED_ON.has(this.stateOf(child).kind))
+  private waitsOn(edge: ThreadParent, conversation: string): string | undefined {
+    const own = this.store()!.edges().children(edge.child).filter((child) => !child.closedAt && WAITED_ON.has(this.stateOf(child).kind))
     const parts: string[] = []
     if (own.length === 1) parts.push(`its ${FIN_WORD} ${own[0]!.name}`)
     else if (own.length) parts.push(`its ${own.length} ${FIN_WORD}s (${own.map((child) => child.name).join(", ")})`)
@@ -7463,7 +7448,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private checkAwaiting(edge: ThreadParent): void {
     const held = this.awaiting.get(edge.child)
     if (!held || edge.closedAt !== undefined) return
-    if (this.ready(held.conversation) !== "idle" || this.wakes.waits(held.conversation) || this.waitsOn(edge.child, held.conversation)) {
+    if (this.ready(held.conversation) !== "idle" || this.wakes.waits(held.conversation) || this.waitsOn(edge, held.conversation)) {
       // Its work is back, or a turn runs: the wait for a wake counts again from the next end it's seen with none.
       delete held.quiet
       this.graces.get(edge.child)?.()
@@ -8266,7 +8251,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A turn that ended on its own Fins' work or its move is still at work, on that.
     const ownerWait = !busy && !waiting && held && nextInLine(held.requests, session.status === "failed")?.ownerCheck
       ? "your account" : undefined
-    const waits = ownerWait || resetWait || signedInWait || (!busy && !waiting && last?.status === "completed" ? this.waitsOn(edge.child, conversation) : undefined)
+    const waits = ownerWait || resetWait || signedInWait || (!busy && !waiting && last?.status === "completed" ? this.waitsOn(edge, conversation) : undefined)
     const working = busy || waits !== undefined
     const workSince = waits ? held?.activityAt : last && (last.dispatchedAt ?? last.createdAt)
     const thread = this.store()?.thread(edge.child)

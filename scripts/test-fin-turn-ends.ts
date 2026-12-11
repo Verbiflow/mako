@@ -477,36 +477,10 @@ async function askedAtStop(): Promise<void> {
   await Promise.all([f.w.close(), g.w.close(), h.w.close()])
 }
 
-/**
- * A Thread that isn't a Fin, an automation's run, ended its turn on its Fins (2026-12-11, a run with one Fin per pull
- * request): its run read as over, its Thread was put away while six Fins worked, and it came back each time one
- * reported. `waitingOn` says what it still waits on, so its run goes on until the turn they wake ends it.
- */
-async function leadWaitingOn(): Promise<void> {
-  let release!: () => void
-  const held = new Promise<void>((resolve) => (release = resolve))
-  const f = await world("lead-waiting", async (turn) => {
-    if (!turn.text.includes("You're fin:")) return "ok"
-    await held
-    return "Bumped."
-  })
-  assert.equal(f.w.agents.waitingOn(f.apex.conversation), undefined, "nothing started: its turn's end is its end")
-  await f.start("bump-codex", "Fix the codex bump")
-  assert.match(f.w.agents.waitingOn(f.apex.conversation) ?? "", /bump-codex/, "a Fin at work holds it")
-  const armed = await f.w.agents.turnWait(f.apex.caller, { on: [{ fin: "bump-codex" }], description: "Waiting for the codex bump", clientKey: "bump" })
-  assert.ok("wait" in armed, JSON.stringify(armed))
-  assert.match(f.w.agents.waitingOn(f.apex.conversation) ?? "", /Waiting for the codex bump/, "so does a wait it armed")
-  release()
-  await f.w.settle()
-  await until("the wait and the Fin's report to settle", () => f.w.agents.waitingOn(f.apex.conversation) === undefined)
-  console.log("a lead's turn: its Fins and its wait hold it open; once they settle, nothing does")
-  await f.w.close()
-}
-
 try {
   const only = process.argv.slice(2)
   const cases = {
-    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, leadWaitingOn,
+    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop,
     wakeAfterEnd: async () => { for (const harness of ["claude", "cursor", "devin", "grok", "opencode"] as const) await wakeAfterEnd(harness) },
     noWakeAfterGrace: () => noWakeAfterGrace("codex"),
   }

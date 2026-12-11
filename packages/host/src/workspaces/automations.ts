@@ -112,11 +112,6 @@ export interface AutomationLaunch {
 /** How a run's Thread stands, as the host holds it. */
 export type AutomationThreadReading =
   | { state: "working" }
-  /**
-   * Its turn ended on what wakes it again (`on`): its Fins at work, a wait it armed, their reports on the way. The run
-   * goes on, and its timeout, a cap on a turn at work, doesn't stop a Thread that waits; the wait's own horizon ends it.
-   */
-  | { state: "waiting"; on: string }
   | { state: "ended"; status: Exclude<ReportStatus, "progress">; summary: string }
   /** Not on this host now (not loaded, or another place's): the timeout still applies. */
   | { state: "unknown" }
@@ -1341,7 +1336,6 @@ export class Automations {
         await this.#settle(run)
         continue
       }
-      if (reading.state === "waiting") continue
       const definition = await this.#definition(run.project, run.automation)
       const timeoutMs = (definition?.limits.timeoutMin ?? 60) * 60_000
       if (now - (run.startedAt ?? run.at) < timeoutMs) continue
