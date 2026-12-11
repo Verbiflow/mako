@@ -4,11 +4,11 @@ import { basename, dirname, join } from "node:path"
 import type { MethodTable } from "../base/methods.js"
 import { publishFile } from "../base/published-files.js"
 import type { AgentCaller } from "../contracts/agents.js"
-import type { ConfigProposalView, ProposalChange } from "../contracts/config-proposals.js"
+import type { ConfigProposalView, ProposalChange, ProposalForm } from "../contracts/config-proposals.js"
 import type { SkillRecord, SkillRegistrySnapshot } from "../contracts/mcp-skills-integrations.js"
 import { SKILL_HANDOVER_LIMIT, skillDelivery, skillDeliveryOrigin, UNIVERSAL_SKILL_PROVIDER } from "../contracts/skill-reach.js"
 import { SkillNameSchema, type SkillActInput, type SkillActResult, type SkillListed, type SkillProposal, type SkillToolScope } from "../contracts/skill-tool.js"
-import { diffLines } from "./authoring-text.js"
+import { frontmatter } from "./authoring-text.js"
 import { ConfigProposals, PROPOSED_NEXT, type ConfigProposalsDeps, type ProposalStore, type RemovalHold } from "../base/config-proposals.js"
 import { CREDENTIAL_TEXT } from "./skill-folder.js"
 import { discoverSkillRecords, skillBody } from "./skill-registry.js"
@@ -80,6 +80,26 @@ function decisionNote(proposal: SkillProposal): string {
 }
 
 /** An agent's look at the skills its Thread reaches, and its changes to them: its own at once, the rest the person's to approve. */
+/** A skill's paragraphs: blank lines part them. */
+function paragraphsOf(text: string | undefined): string[] {
+  return text === undefined ? [] : skillBody(text).split(/\n[ \t]*\n/).map((each) => each.trim()).filter(Boolean)
+}
+
+/** SKILL.md as its card reads it: its name and description as fields, its instructions as paragraphs. */
+function skillForm(before: string | undefined, after: string | undefined): ProposalForm {
+  const was = before === undefined ? undefined : frontmatter(before)
+  const now = after === undefined ? undefined : frontmatter(after)
+  const field = (label: string, key: string) => {
+    const old = was?.get(key) || undefined
+    const value = now?.get(key) || undefined
+    return { label, ...(old !== undefined && { before: old }), ...(value !== undefined && { after: value }) }
+  }
+  return {
+    fields: [field("Name", "name"), field("Description", "description")].filter((each) => each.before !== undefined || each.after !== undefined),
+    prose: { unit: "paragraph", before: paragraphsOf(before), after: paragraphsOf(after) },
+  }
+}
+
 export class SkillTool {
   readonly #deps: SkillToolDeps
   readonly proposals: ConfigProposals<SkillProposal>
@@ -150,12 +170,13 @@ export class SkillTool {
     return { outcome: "proposed", proposal: proposal.id, status: "pending", expiresAt: new Date(proposal.expiresAt).toISOString(), next: PROPOSED_NEXT }
   }
 
-  /** What its Inbox card shows: where it goes, and SKILL.md's change line by line. */
+  /** What its Inbox card shows: where it goes, and SKILL.md as its name, description and instructions, before and after. */
   view(proposal: SkillProposal): ConfigProposalView {
     return {
       of: "skill", id: proposal.id, change: proposal.change, status: proposal.status, scope: proposal.scope, target: proposal.name, path: proposal.folder,
+      ...(proposal.scope === "project" && { project: dirname(dirname(dirname(proposal.folder))) }),
       ...(proposal.why && { why: proposal.why }), ...(proposal.note && { note: proposal.note }),
-      lines: diffLines(proposal.before ?? "", proposal.after ?? ""),
+      form: skillForm(proposal.before, proposal.after),
     }
   }
 
