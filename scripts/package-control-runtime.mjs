@@ -66,6 +66,8 @@ await copy("scripts/linux-host/prune-install.mjs", "prune-install.mjs")
 await copy("LICENSE", "LICENSE")
 // The video helper's source: runtime/control/Dockerfile compiles it against the image's own libraries.
 await copy("native/video-linux/mako-video.c", "video/mako-video.c")
+// The recording compositor and resize both video helpers build in (native/video-composite).
+for (const name of ["composite.c", "composite.h", "scale.c", "scale.h"]) await copy(join("native/video-composite", name), join("video", name))
 if (values.driver) {
   const driver = await realpath(resolve(values.driver))
   const provenance = JSON.parse(await readFile(join(driver, "provenance.json"), "utf8"))
