@@ -409,6 +409,13 @@ export interface LiveRequest {
   admissionOrder?: number
   /** An agent's informational message, whose successful turn needs no synthetic completion report. */
   notification?: true
+  /**
+   * An automation's run that ended silent in a Thread that isn't its own (a standing Thread's, an Apex's): its message
+   * and the turn that answered it stay in the journal and the harness's own context, and are folded out of the
+   * transcript the person reads (`foldQuiet`), so a quiet morning leaves nothing to see. A run in a Thread of its own is
+   * archived instead.
+   */
+  quiet?: true
   /** A question its Apex asked that the Fin owes an answer, not only a result (`Agents.owedOf`, delivery rule 17). */
   expects?: "answer"
   /**

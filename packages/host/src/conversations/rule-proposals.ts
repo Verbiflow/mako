@@ -86,7 +86,7 @@ export class RuleProposals {
   }
 
   /** `memory_save` with `rule`: the lesson as a line of its scope's layer, applied at once where the person's switch allows it, else proposed. */
-  async act(conversation: string, folder: string | undefined, input: MemorySaveInput): Promise<MemorySaveResult> {
+  async act(conversation: string, folder: string | undefined, input: MemorySaveInput, how: { propose?: true } = {}): Promise<MemorySaveResult> {
     await this.#deps.store.load()
     const layer: ProposedLayer = input.scope
     if (layer !== "you" && !folder) return { refused: "invalid", why: "This Thread has no folder for those rules: use scope you." }
@@ -109,7 +109,8 @@ export class RuleProposals {
     const after = next.join("\n").trim()
     if (after.length > RULE_LAYER_CHARS) return { refused: "invalid", why: `A layer is at most ${RULE_LAYER_CHARS} characters; this would be ${after.length}.` }
     const change: ProposalChange = "update"
-    if (this.#deps.editRules()) {
+    // Another folder's rules (`MemorySaveInput.folder`) are always proposed: the person's switch is for a Thread's own.
+    if (!how.propose && this.#deps.editRules()) {
       const written = this.#deps.write(layer, after, at)
       if ("refused" in written) return written
       return { outcome: "ruled", scope: layer, chars: written.chars, next: RULED_NEXT }

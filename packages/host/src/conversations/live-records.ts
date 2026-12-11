@@ -22,7 +22,7 @@ import { clearAutoContinue } from "./live-auto-continue.js"
 import { JournalReaders } from "./journal-readers.js"
 import { cutLast } from "../contracts/turn-continuation.js"
 import { JournalWriter } from "./journal-writer.js"
-import { ColdJournal, LiveJournal, journalIds, listJournal, storedFirstRequest, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
+import { ColdJournal, LiveJournal, askedListing, journalIds, listJournal, storedFirstRequest, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
 import { backfillMemory } from "./live-ledger.js"
 import { conversationControl, residentOf, type Dependencies, type Resident } from "./live-runtime.js"
 import { interruptRequests, requestTurnEnd } from "./live-settlement.js"
@@ -1119,7 +1119,7 @@ function folderHeldAt(requests: readonly LiveRequest[]): Pick<LiveSummary, "fold
 }
 
 /** What a listing line says that is read by scanning a conversation's requests and its control: the costly part of it. */
-type SummaryFacts = Pick<LiveSummary, "hasCompactionRecovery" | "hasSignInHold" | "folderHold" | "hasSessionQuestions" | "nativePaths" | "nativeIds" | "wakeAt" | "promptedAt">
+type SummaryFacts = Pick<LiveSummary, "hasCompactionRecovery" | "hasSignInHold" | "folderHold" | "hasSessionQuestions" | "waitingOn" | "waitingFor" | "nativePaths" | "nativeIds" | "wakeAt" | "promptedAt">
 
 /** A pure reading of a snapshot's requests and control, so it holds for as long as both are the same objects. */
 function summaryFacts(snapshot: Pick<LiveSnapshot, "requests" | "control">): SummaryFacts {
@@ -1130,6 +1130,7 @@ function summaryFacts(snapshot: Pick<LiveSnapshot, "requests" | "control">): Sum
     hasSignInHold: snapshot.requests.some(request => request.signIn && request.status !== "canceled"),
     ...folderHeldAt(snapshot.requests),
     hasSessionQuestions: Boolean(snapshot.control?.questions?.length),
+    ...askedListing(snapshot.control?.asks),
     nativePaths: snapshot.control?.bindings.flatMap((binding) =>
       binding.path ? [binding.path] : []
     ),
