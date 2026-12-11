@@ -415,7 +415,9 @@ than a third of its time. Each watch lasts at most a second and is armed again
 with a fresh check, which catches text a stylesheet shows without a DOM change.
 The session holds the deadline too, since a hidden or paused tab may never run
 the page's own timer, and a navigation that replaces the document is watched
-again in the new one. A wait that also names `url`, `title` or `networkIdle`
+again in the new one. The watch that reaches the deadline is the last: once it
+ends unmet the wait is over, even when a timer fired a few milliseconds early
+and the clock says a sliver is left. A wait that also names `url`, `title` or `networkIdle`
 checks every 50 ms from the session. An invalid `selector` is refused as
 `invalid-request`.
 
