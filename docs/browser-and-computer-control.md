@@ -527,6 +527,45 @@ measures the topology, and the audits are
 `docs/audits/2026-10-12/control-driver-broker.md` and
 `docs/audits/2026-10-12/driver-snapshots/README.md`.
 
+## Granting computer use on a Mac: the permission card
+
+Computer use on a Mac needs two grants for Mako, which only the person can
+give in System Settings › Privacy & Security: Accessibility, to click and type,
+and Screen Recording, to see the windows agents work in. Asking for them
+(Settings › Integrations' Allow access, the Appshot shortcut, or
+`mako:computer-permissions-request` from any other surface) no longer raises
+the system's prompts in front of Mako. The desktop app opens the pane for the
+first grant still missing and stands a small card beside System Settings'
+window (`electron/permission-card-electron.ts`, its page
+`src/permission-card/page.ts`): Mako's icon, which the person drags straight
+into the pane's list, and one line saying what to do.
+
+- **Beside, never centered.** The card finds System Settings' window by its
+  bundle id's process through Core Graphics (`WINDOW_LIST_SCRIPT`, a window's
+  frame needs no grant, only its title would) and stands to its right, else
+  to its left, else over its sidebar's foot (`cardPlacement`). It follows the
+  window as it moves. It is a non-activating panel floating over System
+  Settings: pressing it never brings Mako's own windows forward.
+- **The drag is the app.** Dragging the icon starts a file drag of the
+  running app's bundle (`webContents.startDrag`), which the list takes as
+  Finder's own drag would. The row added is the running build's own, by its
+  bundle id: before the pane opens, a row macOS no longer honours is dropped
+  for this app's id only, read from its Info.plist, so a review or scratch
+  build never touches the release's grants.
+- **Each grant is seen as it lands.** The card reads the grants every 400 ms
+  (`isTrustedAccessibilityClient`, the capture preflight). Accessibility on,
+  it says so, opens the Screen Recording pane and moves beside it; both on,
+  it says computer use is ready and leaves. The host reads the grants from
+  the desktop at each use, so agents carry on with no restart; Settings reads
+  them again when its window is focused.
+- **No dead end.** System Settings closed with the grant still off: the card
+  offers to open it again. The card has a close button, and gives up by
+  itself after 15 minutes so nothing polls forever.
+
+`scripts/test-permission-card.ts` holds the order of grants, the placement,
+the words and the window it finds. A checkout runs as `Electron.app`, so the
+card offers that bundle; the packaged app offers itself.
+
 ## The live preview card
 
 While an agent drives a browser tab or an app window, its Thread's transcript shows what it sees in a card anchored
