@@ -88,47 +88,6 @@ try {
   nestedRelease.complete()
   assert.deepEqual(focusChanges(nestedTarget).map((call) => call.params.enabled), [true, false])
 
-  // Move, press and release leave together: the press and release are sent before the move's reply arrives.
-  const pipelineTarget = await open()
-  const heldMove = fixture.holdNextInput("mouseMoved")
-  const pipelined = settled(click(pipelineTarget))
-  await bounded(heldMove.dispatched, "Click never moved")
-  await until(() => inputs(pipelineTarget).some((call) => call.params.type === "mouseReleased"), "Press and release waited for the move's reply")
-  assert.deepEqual(inputs(pipelineTarget).map((call) => call.params.type), ["mouseMoved", "mousePressed", "mouseReleased"])
-  heldMove.complete()
-  assert.equal((await bounded(pipelined, "A pipelined click did not finish")).ok, true)
-
-  // An input gate (the live view's pointer) may hold each event for its own time. A later event must never overtake an
-  // earlier one, however long each is held.
-  const gatedTarget = await open()
-  const send = BrowserConnection.prototype.send
-  const holds = new Map([["mouseMoved", 40], ["mousePressed", 20], ["mouseReleased", 0]])
-  BrowserConnection.prototype.send = function (this: BrowserConnection, method, params, signal, sessionId) {
-    const hold = method === "Input.dispatchMouseEvent" ? holds.get(String(params.type)) : undefined
-    if (hold === undefined) return send.call(this, method, params, signal, sessionId)
-    return new Promise((resolve) => setTimeout(resolve, hold)).then(() => send.call(this, method, params, signal, sessionId))
-  }
-  try {
-    await bounded(click(gatedTarget), "A gated click did not finish")
-  } finally {
-    BrowserConnection.prototype.send = send
-  }
-  assert.deepEqual(inputs(gatedTarget).map((call) => call.params.type), ["mouseMoved", "mousePressed", "mouseReleased"])
-
-  // The live view's own pointer gate holds the move for its glide and the press and release until it lands.
-  const watchedTarget = await open()
-  const samples: { pressed: boolean; glideMs: number }[] = []
-  const stopWatching = await service.previewPointer("modal-test", watchedTarget, () => {}, (sample) => samples.push(sample))
-  try {
-    await run({ action: "dialog", target: watchedTarget }) // The gate's page-size read is answered before this.
-    await bounded(click(watchedTarget), "A click under the live pointer did not finish")
-  } finally {
-    stopWatching()
-  }
-  assert.deepEqual(inputs(watchedTarget).map((call) => call.params.type), ["mouseMoved", "mousePressed", "mouseReleased"])
-  assert.deepEqual(samples.map((sample) => sample.pressed), [false, true, false], "the gate saw each event once, in order")
-  assert.ok(samples[0]!.glideMs > 0, "the move glided, so the press and release were held behind it")
-
   // Dialogs on mouse-down still need exactly one button-up cleanup.
   const pressTarget = await open()
   const press = fixture.holdNextInput("mousePressed")
@@ -140,7 +99,6 @@ try {
   assert.deepEqual(inputs(pressTarget).map((call) => call.params.type), ["mouseMoved", "mousePressed", "mouseReleased"])
   press.complete()
   await run({ action: "dialog", target: pressTarget, respond: "dismiss" })
-  assert.equal(inputs(pressTarget).filter((call) => call.params.type === "mouseReleased").length, 1, "A press of unknown outcome gets exactly one release")
 
   // Remember the opening even if another actor closes it in the same event burst.
   const closedTarget = await open()
@@ -196,8 +154,6 @@ try {
   fault(await bounded(cancellationResult, "Cancellation did not release the held button"), "cancelled")
   assert.deepEqual(inputs(cancelledTarget).map((call) => call.params.type), ["mouseMoved", "mousePressed", "mouseReleased"])
   cancelledPress.complete()
-  await run({ action: "dialog", target: cancelledTarget }) // Round-trip after the late reply.
-  assert.equal(inputs(cancelledTarget).filter((call) => call.params.type === "mouseReleased").length, 1, "A cancelled press gets exactly one release")
 
   // Enter can open a modal during keyDown. Cancellation must also let a held key go.
   for (const interrupt of ["dialog", "cancel"] as const) {

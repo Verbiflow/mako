@@ -389,9 +389,7 @@ its README holds the coverage per compositor and what each needs.
 
 Browser actions publish input-mode JSON Schemas (defaults optional, every
 field described, `$defs` kept) through `help`. Input is real:
-click sends its move, press and release together, as Playwright and Puppeteer do, since Chromium answers a move
-only at its next frame; each event still leaves only after the one before it, so an input gate (the live view's
-pointer) that holds events cannot reorder them. A press that left gets exactly one release, on its own budget; type
+click moves, presses with a buttons mask and releases on its own budget; type
 checks editability and can clear and submit; press covers the keys insertText
 cannot. An attached Electron/Chromium route names one verified application
 generation as `app:<bundle>:<pid>:<nonce>`; a live id is never replaced,
@@ -400,8 +398,7 @@ application. Observations carry element states, viewport scroll context, paging
 (`offset`/`nextOffset`) and short per-observation refs. The navigation waiter
 marks its event boundary before dispatching `Page.navigate`: the reply and the
 new document's lifecycle events can share one frame. Wheel scrolls settle on the
-compositor, so the page listens for the scroll before the wheel is sent and the position is read on its `scrollend`,
-at once when nothing under the pointer can move that way, or after 250 ms. A malformed
+compositor, so the scroll position is read after it stops moving. A malformed
 frame is dropped, never allowed to close the shared socket. An open JavaScript
 dialog blocks every action on its tab except `dialog`, `events`, `release` and
 `close`; a per-tab `auto` policy answers dialogs as they open and records the
@@ -409,9 +406,8 @@ answer as a `mako.dialogAutoHandled` event through the connection's cursor
 sequence. Downloads use `Page.setDownloadBehavior` so they work over the
 extension transport, which has no `Browser` domain; the desk browser maps
 `Page.printToPDF` onto Electron's own printer because its debugger lacks it.
-Cookie listings omit values unless `includeValues` is set. `wait` for a selector or text watches the page's DOM
-mutations in arms of at most a second, each shorter than the request timeout; url, title and `networkIdle` poll from
-the session, and `networkIdle` counts
+Cookie listings omit values unless `includeValues` is set. `wait` polls inside
+the page in slices shorter than the request timeout, and `networkIdle` counts
 requests from `Network` events, so only network events the tab really emits
 belong in a fixture that tests it.
 An unchanged semantic observation refreshes its refs to the newest backend

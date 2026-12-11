@@ -159,9 +159,8 @@ fixed:
 - A form printed each label twice. Label text is now left out when it names a
   control that already holds it.
 - A ref no read had printed was reported as expired.
-- Page waits in hidden task tabs were about 1,000 ms late. They polled from
-  the session every 50 ms (lag 17–53 ms); a text or selector wait now answers
-  on the DOM mutation that meets it.
+- Page waits in hidden task tabs were about 1,000 ms late. They now poll from
+  the session every 50 ms, and measured lag is 17–53 ms.
 - An invalid wait selector failed as a schema dump.
 
 A third fresh agent (run 5) then did the task on the restructured documentation

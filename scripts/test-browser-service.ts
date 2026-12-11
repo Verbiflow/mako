@@ -1521,46 +1521,20 @@ try {
   )
   assert.equal(inFrame.result.value, "frame-context-77")
 
-  // wait: a selector alone is watched on the page and answers on the mutation that meets it; the session ends an arm
-  // the page never answers (a tab whose timers don't run) at the deadline; with url, title or network it polls.
-  const waitResult = z.object({ satisfied: z.boolean(), elapsedMs: z.number() })
-  const arms = () => fixture.calls.filter((call) =>
-    call.method === "Runtime.evaluate" && String(call.params.expression).includes("MutationObserver")).length
+  // wait: selector polling, network idle, and a false result at timeout.
   fixture.page.selectorPresent = false
-  const armsBeforeMiss = arms()
-  const missStarted = performance.now()
-  const missed = waitResult.parse(
-    await run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 300 })
-  )
+  const missed = z
+    .object({ satisfied: z.boolean(), elapsedMs: z.number() })
+    .parse(
+      await run("task-c", {
+        action: "wait",
+        target: c,
+        for: { selector: "#late" },
+        timeoutMs: 300,
+      })
+    )
   assert.equal(missed.satisfied, false)
-  assert.ok(performance.now() - missStarted < 1000, "the session ends a held arm at the wait's deadline")
-  assert.equal(arms() - armsBeforeMiss, 1, "a wait shorter than the re-arm interval arms the page once")
-  const armsBeforeReveal = arms()
-  const revealed = run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 5000 })
-  for (const deadline = performance.now() + 2000; arms() === armsBeforeReveal;) {
-    assert.ok(performance.now() < deadline, "the wait armed the page")
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-  await new Promise((resolve) => setTimeout(resolve, 120))
-  fixture.revealSelector()
-  const seen = waitResult.parse(await revealed)
-  assert.equal(seen.satisfied, true)
-  assert.ok(seen.elapsedMs < 1000, `the wait answered on the mutation, after ${seen.elapsedMs} ms`)
-  assert.equal(arms() - armsBeforeReveal, 1, "the page answered the one arm; nothing polled")
-  // A navigation destroys the arm's document; the wait arms again in the new one.
-  fixture.failNextWait("Execution context was destroyed.")
-  const armsBeforeNavigation = arms()
-  const navigated = waitResult.parse(
-    await run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 2000 })
-  )
-  assert.equal(navigated.satisfied, true)
-  assert.equal(arms() - armsBeforeNavigation, 2)
-  fixture.failNextWait("Uncaught SyntaxError")
-  await assert.rejects(
-    run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 2000 }),
-    /SyntaxError/,
-    "a page error other than a lost document is the wait's failure"
-  )
+  fixture.page.selectorPresent = true
   const found = z.object({ satisfied: z.boolean() }).parse(
     await run("task-c", {
       action: "wait",
