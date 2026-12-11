@@ -2,7 +2,7 @@
 import { createRoot } from "react-dom/client"
 import { ControlPreviewOverlay } from "../src/components/inspector/control-preview-overlay"
 import { getMako } from "../src/lib/bridge"
-import { controlPreviewDemand, controlPreviewSize } from "../src/lib/control-preview-decoder"
+import { controlPreviewDemand } from "../src/lib/control-preview-decoder"
 import {
   controlPreviewStore,
   receiveControlActivity,
@@ -17,11 +17,9 @@ interface StageTrace {
   stored: { at: number; id: string; capturedAt: number; publishedAt?: number }[]
   decoded: { at: number; ms: number }[]
   drawn: number[]
-  /** Main-thread milliseconds each connected canvas's drawImage call held. */
-  drawMs: number[]
   lagged: { at: number; ms: number }[]
 }
-const stages: StageTrace = { notified: [], stored: [], decoded: [], drawn: [], drawMs: [], lagged: [] }
+const stages: StageTrace = { notified: [], stored: [], decoded: [], drawn: [], lagged: [] }
 if ("ImageDecoder" in globalThis) {
   const decode = ImageDecoder.prototype.decode
   ImageDecoder.prototype.decode = function (this: ImageDecoder, options) {
@@ -39,17 +37,11 @@ CanvasRenderingContext2D.prototype.drawImage = function (
   image: CanvasImageSource,
   ...place: [number, number] | [number, number, number, number] | [number, number, number, number, number, number, number, number]
 ) {
-  const connected = this.canvas.isConnected
-  if (connected) stages.drawn.push(wall())
+  if (this.canvas.isConnected) stages.drawn.push(wall())
   const draw = drawImage.bind(this)
-  const started = performance.now()
-  try {
-    if (place.length === 2) return draw(image, ...place)
-    if (place.length === 4) return draw(image, ...place)
-    return draw(image, ...place)
-  } finally {
-    if (connected) stages.drawMs.push(performance.now() - started)
-  }
+  if (place.length === 2) return draw(image, ...place)
+  if (place.length === 4) return draw(image, ...place)
+  return draw(image, ...place)
 }
 let tick = performance.now()
 setInterval(() => {
@@ -70,16 +62,13 @@ getMako().onEvent((event) => {
   stages.notified.push(wall())
   receiveControlActivity(event.activity)
 })
-const query = new URLSearchParams(location.search)
-// The transcript's box the overlay sits in; the audit's `--viewer` and `--enlarge` set it.
-const pane = { position: "relative", width: Number(query.get("width") ?? 640), height: Number(query.get("height") ?? 240) } as const
 createRoot(document.getElementById("root")!).render(
   <>
-    <div style={pane}>
+    <div style={{ position: "relative", width: 640, height: 240 }}>
       <ControlPreviewOverlay conversationId="preview-audit" />
     </div>
-    {query.get("viewers") === "2" && (
-      <div style={pane}>
+    {new URLSearchParams(location.search).get("viewers") === "2" && (
+      <div style={{ position: "relative", width: 640, height: 240 }}>
         <ControlPreviewOverlay conversationId="preview-audit" />
       </div>
     )}
@@ -93,16 +82,6 @@ Object.assign(window, {
   previewAudit: {
     trace: () => stages,
     demand: () => controlPreviewDemand() ?? null,
-    /**
-     * Whether the retained frame was published after `after` (wall-clock ms) and is no larger than the canvas showing
-     * it: a viewer-sized frame from after a full-size read, not the full one.
-     */
-    retainedFits: (after: number) => {
-      const frame = controlPreviewStore.get().previews["preview-audit"]?.frame
-      const size = frame && controlPreviewSize(frame)
-      const canvas = document.querySelector("canvas")
-      return !!size && !!canvas && (frame.publishedAt ?? 0) > after && size.width <= canvas.width + 1 && size.height <= canvas.height + 1
-    },
     // `capture`: the same page's full-resolution frame as base64 JPEG, when
     // the host sent the viewer a scaled one.
     fidelity: async (capture?: string) => {

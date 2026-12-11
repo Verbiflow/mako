@@ -99,16 +99,6 @@ if (process.versions.electron) {
     })
   )
   const viewers = process.argv.includes("--two-viewers") ? 2 : 1
-  const sizeArgument = (name, fallback) => {
-    const value = process.argv.find((argument) => argument.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
-    assert.match(value, /^\d+x\d+$/, `--${name} takes WIDTHxHEIGHT`)
-    return value
-  }
-  // The tab's CSS viewport and the window that shows the preview, in CSS pixels.
-  const viewport = sizeArgument("viewport", "1920x1080")
-  const viewerSize = sizeArgument("viewer", "640x480")
-  const deviceScale = Number(process.argv.find((value) => value.startsWith("--dpr="))?.slice(6) ?? 1)
-  assert.ok([1, 2].includes(deviceScale), "--dpr is 1 or 2")
   const loadWorkers = Number(process.argv.find((value) => value.startsWith("--load-workers="))?.split("=")[1] ?? 0)
   const browserPid = Number(process.argv.find((value) => value.startsWith("--browser-pid="))?.split("=")[1] ?? 0)
   assert.ok(Number.isInteger(loadWorkers) && loadWorkers >= 0 && loadWorkers <= 4, "--load-workers must be 0–4")
@@ -144,14 +134,7 @@ if (process.versions.electron) {
       : "0",
     MAKO_PREVIEW_IDENTITY: process.argv.includes("--identity") ? "1" : "0",
     MAKO_PREVIEW_CAPTURE: process.argv.includes("--png") ? "png" : "jpeg",
-    MAKO_PREVIEW_VIEWPORT: viewport,
-    MAKO_PREVIEW_VIEWER: viewerSize,
-    MAKO_PREVIEW_DPR: String(deviceScale),
-    // A page that changes only when input acknowledges: what the viewer costs while the tab sits still.
-    MAKO_PREVIEW_STILL: process.argv.includes("--still") ? "1" : "0",
-    MAKO_PREVIEW_ENLARGE: process.argv.includes("--enlarge") ? "1" : "0",
-    MAKO_PREVIEW_TRACE: process.argv.includes("--trace") ? "1" : "0",
-    MAKO_PREVIEW_AUDIT_URL: `${server.resolvedUrls.local[0]}scripts/control-preview-performance.html?viewers=${viewers}&width=${viewerSize.split("x")[0]}&height=${Number(viewerSize.split("x")[1]) / (process.argv.includes("--enlarge") ? 1 : 2)}`,
+    MAKO_PREVIEW_AUDIT_URL: `${server.resolvedUrls.local[0]}scripts/control-preview-performance.html?viewers=${viewers}`,
   }
   delete env.ELECTRON_RUN_AS_NODE
   const { default: electron } = await import("electron")
@@ -173,7 +156,7 @@ if (process.versions.electron) {
 async function audit() {
   const machine = { logicalCpus: availableParallelism(), loadAverageAtStart: loadavg(),
     cpuProfiled: process.env.MAKO_PREVIEW_CPU_PROFILE === "1" }
-  const { app, BrowserWindow, contentTracing, ipcMain, nativeImage, powerSaveBlocker } = await import("electron")
+  const { app, BrowserWindow, ipcMain, nativeImage, powerSaveBlocker } = await import("electron")
   const { DeskBrowser } = await import("@mako/host/control/desk-browser")
   const { HostJobs } = await import("@mako/host/base/host-jobs")
   const { deskPageForWindow } =
@@ -211,17 +194,13 @@ async function audit() {
   // lowers its priority, which reads as viewer freezes. A visible Mako window is not napped.
   if (process.env.MAKO_PREVIEW_APP_NAP !== "1") powerSaveBlocker.start("prevent-app-suspension")
   const durationMs = Number(process.env.MAKO_PREVIEW_SECONDS ?? 4) * 1000
-  const [pageWidth, pageHeight] = (process.env.MAKO_PREVIEW_VIEWPORT ?? "1920x1080").split("x").map(Number)
-  const [viewerWidth, viewerHeight] = (process.env.MAKO_PREVIEW_VIEWER ?? "640x480").split("x").map(Number)
-  const deviceScale = Number(process.env.MAKO_PREVIEW_DPR ?? 1)
-  const still = process.env.MAKO_PREVIEW_STILL === "1"
   const watchdog = setTimeout(() => app.exit(2), durationMs + 90_000)
   const viewer = new BrowserWindow({
     show: false,
-    width: viewerWidth,
-    height: viewerHeight,
+    width: 640,
+    height: 480,
     webPreferences: {
-      offscreen: deviceScale === 1 ? true : { deviceScaleFactor: deviceScale },
+      offscreen: true,
       backgroundThrottling: false,
       preload: resolve("dist-electron/preload.cjs"),
     },
@@ -238,14 +217,14 @@ async function audit() {
     createPage: async () => {
       source = new BrowserWindow({
         show: false,
-        width: pageWidth,
-        height: pageHeight,
+        width: 1920,
+        height: 1080,
         enableLargerThanScreen: true,
         webPreferences: { backgroundThrottling: false },
       })
-      source.setContentSize(pageWidth, pageHeight)
+      source.setContentSize(1920, 1080)
       await source.loadURL(
-        `data:text/html,${encodeURIComponent(fixtureHTML(still))}`
+        `data:text/html,${encodeURIComponent(fixtureHTML())}`
       )
       const page = deskPageForWindow(source)
       return {
@@ -363,7 +342,7 @@ async function audit() {
       if (remote) {
         fixtureServer = createServer((_request, response) => {
           response.setHeader("content-type", "text/html; charset=utf-8")
-          response.end(fixtureHTML(still))
+          response.end(fixtureHTML())
         })
         await new Promise((resolve) =>
           fixtureServer.listen(0, "127.0.0.1", resolve)
@@ -461,15 +440,13 @@ async function audit() {
       const now = performance.now() // Same process/clock as input dispatch below.
       if (!rectangle || !observing) return
       paints++
-      const { width: fullWidth } = image.getSize()
-      const scale = fullWidth / viewerWidth
-      // Only the marker row is read: copying the whole offscreen frame would load the process that carries the frames.
-      const row = Math.floor((rectangle.y + (rectangle.height * 450) / 1080) * scale)
-      const strip = image.crop({ x: 0, y: row, width: fullWidth, height: 1 })
-      const pixels = strip.toBitmap(),
-        { width, height } = strip.getSize()
+      const pixels = image.toBitmap(),
+        { width, height } = image.getSize()
       assert.equal(pixels.length, width * height * 4)
-      const y = 0
+      const scale = width / 640
+      const y = Math.floor(
+        (rectangle.y + (rectangle.width * 450) / 1920) * scale
+      )
       const words = []
       for (let byte = 0; byte < 6; byte++) {
         let value = 0
@@ -488,7 +465,7 @@ async function audit() {
         words[5] !== (words[0] ^ words[1] ^ words[2] ^ words[3] ^ 165)
       ) {
         if (!invalid++) {
-          console.error("First invalid paint:", { width: fullWidth, rectangle, words })
+          console.error("First invalid paint:", { width, height, rectangle, words })
           void writeFile(join(root, "invalid-paint.png"), image.toPNG())
         }
         return
@@ -549,8 +526,8 @@ async function audit() {
         target,
         method: "Emulation.setDeviceMetricsOverride",
         params: {
-          width: pageWidth,
-          height: pageHeight,
+          width: 1920,
+          height: 1080,
           deviceScaleFactor: 1,
           mobile: false,
         },
@@ -603,7 +580,7 @@ async function audit() {
       rectangle = await viewer.webContents.executeJavaScript(
         // The painter sets the source aspect ratio on its first paint; canvas pixels now follow the displayed box.
         // The card arrives with a scale/opacity animation; its box is final only once that has finished.
-        `(()=>{const image=document.querySelector('video:not(.hidden), canvas, img');if(${process.env.MAKO_PREVIEW_ENLARGE === "1"} && image && !document.querySelector('[data-zoomed]')){document.querySelector('[aria-label="Enlarge preview"]')?.click();return null}if(!image || !(image.style.aspectRatio || image.naturalWidth || image.videoWidth))return null;if(${shared && !remote && !installed && process.env.MAKO_PREVIEW_NO_PAGES !== "1"} && image.tagName !== 'VIDEO')return null;const card=image.closest('.control-preview-card');if(card?.getAnimations().some(a=>a.playState!=='finished'))return null;const r=image.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,pixels:image.width ? [image.width,image.height] : undefined}})()`
+        `(()=>{const image=document.querySelector('video:not(.hidden), canvas, img');if(!image || !(image.style.aspectRatio || image.naturalWidth || image.videoWidth))return null;if(${shared && !remote && !installed && process.env.MAKO_PREVIEW_NO_PAGES !== "1"} && image.tagName !== 'VIDEO')return null;const card=image.closest('.control-preview-card');if(card?.getAnimations().some(a=>a.playState!=='finished'))return null;const r=image.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,pixels:image.width ? [image.width,image.height] : undefined}})()`
       )
       return rectangle
     }, "production preview image")
@@ -611,12 +588,9 @@ async function audit() {
     // steady state it precedes.
     const startupAt = performance.now()
     await delay(2000)
-    const enough = still ? 0 : 10
-    // A still page repaints nothing once its box is measured; one forced paint reads the picture it shows.
-    if (still) viewer.webContents.invalidate()
-    while (samples.length <= enough && performance.now() - startupAt < 15_000) await delay(100)
+    while (samples.length <= 10 && performance.now() - startupAt < 15_000) await delay(100)
     const startupMs = Math.round(performance.now() - startupAt)
-    if (process.env.MAKO_PREVIEW_BASELINE !== "1" && samples.length <= enough) {
+    if (process.env.MAKO_PREVIEW_BASELINE !== "1" && samples.length <= 10) {
       const page = await viewer.webContents.executeJavaScript(
         "(()=>{const t=previewAudit.trace();return {demand:previewAudit.demand(),canvases:[...document.querySelectorAll('canvas')].map(c=>[c.width,c.height,c.clientWidth,c.clientHeight]),visibility:document.visibilityState,notified:t.notified.length,stored:t.stored.length,decoded:t.decoded.length,drawn:t.drawn.length,lagged:t.lagged.length}})()"
       )
@@ -710,25 +684,11 @@ async function audit() {
     // Exercise input while both recording and synthetic load are active.
     // The old audit waited until after load ended, which understated loaded latency.
     const inputPhase = {}
-    // Five seconds of the animating window before input starts, traced for where each process and thread spends it.
-    const tracing = process.env.MAKO_PREVIEW_TRACE === "1"
-      ? (async () => {
-          await delay(Math.min(3000, durationMs / 4))
-          await contentTracing.startRecording({
-            included_categories: ["toplevel", "benchmark", "devtools.timeline", "disabled-by-default-devtools.timeline",
-              "blink", "cc", "gpu", "media", "viz", "v8", "ipc", "mojom", "disabled-by-default-devtools.timeline.frame"],
-          })
-          const tracedFrom = performance.now()
-          await delay(Math.min(5000, durationMs / 4))
-          const path = await contentTracing.stopRecording(join(root, "trace.json"))
-          return { path, fromMs: tracedFrom - started, toMs: performance.now() - started }
-        })()
-      : undefined
     const inputWork = (async () => {
       await delay(Math.min(10000, durationMs / 2))
       inputPhase.startedAtMs = performance.now() - started
       inputPhase.viewport = await source.webContents.executeJavaScript("({width:innerWidth,height:innerHeight})")
-      assert.deepEqual(inputPhase.viewport, { width: pageWidth, height: pageHeight },
+      assert.deepEqual(inputPhase.viewport, { width: 1920, height: 1080 },
         "Fixture viewport changed before input; fixed-resolution pixel acceptance is invalid")
       if (recording) {
         const receipt = await run({ action: "recording", target, operation: "status", id: recording.id })
@@ -751,7 +711,7 @@ async function audit() {
             await run({
               action: "scroll",
               target,
-              at: { x: Math.round(pageWidth * 0.52), y: Math.round(pageHeight * 0.74) },
+              at: { x: 1000, y: 800 },
               deltaY: 70,
             })
           await until(
@@ -773,7 +733,6 @@ async function audit() {
       rateLabels.push(await viewer.webContents.executeJavaScript(rateLabel))
     }
     await inputWork
-    const traced = await tracing
     const elapsed = performance.now() - started
     for (const child of loadProcesses) child.stdin.end()
     const animated = samples.splice(0)
@@ -819,14 +778,6 @@ async function audit() {
     const gaps = animated
       .slice(1)
       .map((frame, index) => frame.at - animated[index].at)
-    // Age of each shown picture: when the viewer's compositor painted it, against when the tab's page drew that step
-    // (its requestAnimationFrame time), both on the wall clock.
-    const drawnAt = animated.length
-      ? await source.webContents.executeJavaScript(`[${animated.map((frame) => frame.sequence).join(",")}].map((s) => fixture.drawnAt[s])`)
-      : []
-    const frameAges = animated.flatMap((frame, index) => drawnAt[index] ? [performance.timeOrigin + frame.at - drawnAt[index]] : [])
-    // Display frames that passed with no new picture while the page kept animating, at 60 Hz.
-    const missedFrames = gaps.reduce((sum, gap) => sum + Math.max(0, Math.round(gap / (1000 / 60)) - 1), 0)
     const stageTrace = await viewer.webContents.executeJavaScript("previewAudit.trace()")
     const stageWindow = [performance.timeOrigin + started, performance.timeOrigin + started + elapsed]
     const stalls = attributeStalls(mainStages, stageTrace, stageWindow)
@@ -844,10 +795,6 @@ async function audit() {
       distinctFrames: animated.length,
       fps: (animated.length * 1000) / elapsed,
       gapsMs: stats(gaps),
-      frameAgeMs: stats(frameAges),
-      inputToVisibleMs: Object.fromEntries(Object.entries(latencies).map(([key, values]) => [key, stats(values)])),
-      missedFrames,
-      traced,
       stages: summarizeStages(mainStages, stageTrace, stageWindow),
       stalls,
       ...transfer,
@@ -919,9 +866,7 @@ async function audit() {
     // Scaled frames are judged against the full capture they came from, not
     // only against themselves.
     let capture
-    // A still desk page's retained frame can predate the input its painting window showed; a fresh full read is the
-    // reference.
-    if ((still && !remote) || mainStages.reads.some((read) => read.box)) {
+    if (mainStages.reads.some((read) => read.box)) {
       const conversation = installed ? process.env.MAKO_PREVIEW_CONVERSATION : "preview-audit"
       const read = (watching) => shared
         ? invokeRuntimePreview(socket, client, [conversation, watching, "fidelity"])
@@ -930,22 +875,13 @@ async function audit() {
       // already published stay viewer-sized until the first full frame lands.
       let full
       const startsBefore = captureStarts
-      // A frame from after this read: one the host kept from before a painting window took over is older than the
-      // input that followed it.
-      const readFrom = Date.now()
       await until(async () => {
         full = (await read(true))?.frame
         const bytes = full && (full.image.bytes ?? Buffer.from(full.image.data, "base64"))
-        if (still && (full?.publishedAt ?? 0) < readFrom) return false
-        return bytes ? nativeImage.createFromBuffer(Buffer.from(bytes)).getSize().width >= Math.min(pageWidth, 1920) : false
+        return bytes ? nativeImage.createFromBuffer(Buffer.from(bytes)).getSize().width >= 1920 : false
       }, "a read without a box restarts the capture at full size", 3_000)
       await read(false)
-      const released = Date.now()
       assert.ok(full && !full.id.includes(":"), "A read without a box returns the full capture")
-      // The frame server's cast of a directly reached tab returns to the viewers' size after the resize debounce too:
-      // judge the viewer on a frame from after that.
-      if (direct)
-        await until(() => viewer.webContents.executeJavaScript(`previewAudit.retainedFits(${released})`), "the viewer holds a frame of its own size again")
       // Releasing the full read shrinks the screencast back after the resize
       // debounce; judge the viewer only once it shows a frame from that stream.
       // A window painting the desk page itself needs no frames once the full read ends: the capture stops, not shrinks.
@@ -961,14 +897,6 @@ async function audit() {
       }
       capture = full.image.data ?? Buffer.from(full.image.bytes).toString("base64")
     }
-    // A canvas judged against the retained frame must have drawn it: the boxless read above can leave a frame of the
-    // restored size stored while the decode of the one before is still on the canvas.
-    await until(() => viewer.webContents.executeJavaScript(
-      "(()=>{const t=previewAudit.trace(),s=t.stored.at(-1);return !document.querySelector('canvas') || !s || (t.drawn.at(-1) ?? 0) > s.at})()"
-    ), "the viewer draws the frame it retains")
-    await viewer.webContents.executeJavaScript(
-      "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
-    )
     const fidelity = await viewer.webContents.executeJavaScript(
       `previewAudit.fidelity(${capture ? JSON.stringify(capture) : ""})`
     )
@@ -991,21 +919,21 @@ async function audit() {
           `A viewer-sized frame fills its viewer: ${scaled} for ${image.box.join("x")}`
         )
         assert.ok(
-          Math.abs(image.sourceWidth * pageHeight - image.sourceHeight * pageWidth) <= 1500,
+          Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1500,
           "Scaling preserves the viewport aspect ratio"
         )
       } else if (image.page) {
         // The desk page as the window paints it from its own capture: the tab's shape, and below its picture
         // against the host's full frame, read once the fixture stopped.
         assert.ok(
-          Math.abs(image.sourceWidth * pageHeight - image.sourceHeight * pageWidth) <= pageWidth,
+          Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1920,
           "A painted desk page keeps the viewport aspect ratio"
         )
       } else if (image.frameId.includes("#")) {
         // From the frame server, as the tab sent it: the boxless read above made it full size, and the window's
         // decoder scales it, since nothing on the way rescales.
         assert.ok(
-          Math.abs(image.sourceWidth * pageHeight - image.sourceHeight * pageWidth) <= pageWidth,
+          Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1920,
           "A frame from the frame server keeps the viewport aspect ratio"
         )
       } else if (mainStages.reads.some((read) => read.box)) {
@@ -1020,20 +948,20 @@ async function audit() {
           `A viewer-sized capture stays within one step of its viewer: ${image.sourceWidth}x${image.sourceHeight} for ${image.box.join("x")}`
         )
         assert.ok(
-          Math.abs(image.sourceWidth * pageHeight - image.sourceHeight * pageWidth) <= pageWidth,
+          Math.abs(image.sourceWidth * 1080 - image.sourceHeight * 1920) <= 1920,
           "A viewer-sized capture preserves the viewport aspect ratio"
         )
       } else if (remote) {
         assert.ok(
-          image.sourceWidth >= pageWidth && image.sourceHeight >= pageHeight,
+          image.sourceWidth >= 1920 && image.sourceHeight >= 1080,
           "Browser capture must retain at least the requested viewport resolution"
         )
         assert.equal(
-          image.sourceWidth * pageHeight,
-          image.sourceHeight * pageWidth,
+          image.sourceWidth * 1080,
+          image.sourceHeight * 1920,
           "Capture preserves viewport aspect ratio"
         )
-      } else assert.deepEqual([image.sourceWidth, image.sourceHeight], [pageWidth, pageHeight])
+      } else assert.deepEqual([image.sourceWidth, image.sourceHeight], [1920, 1080])
       assert.ok(
         Math.abs(image.width - image.displayed[0]) <= 1 &&
           Math.abs(image.height - image.displayed[1]) <= 1,
@@ -1041,7 +969,7 @@ async function audit() {
       )
       assert.ok(
         image.psnr >= 35 && image.meanAbsolute <= 2,
-        `Viewer matches a high-quality downscale of the retained frame: ${image.psnr.toFixed(1)} dB, mean ${image.meanAbsolute.toFixed(2)}, ${image.sourceWidth}x${image.sourceHeight} shown at ${image.width}x${image.height}`
+        `Viewer matches a high-quality downscale of the retained frame: ${image.psnr.toFixed(1)} dB, mean ${image.meanAbsolute.toFixed(2)}`
       )
       // Against Chromium's own downscale, the viewer decoding a full 1080p
       // capture itself scores 33.1 dB at a 576-pixel card; host scaling must
@@ -1071,11 +999,6 @@ async function audit() {
         "All viewers and recording share the same capture"
       )
     const consumers = fidelity.length
-    // An enlarged card offers Shrink in place of Hide.
-    if (process.env.MAKO_PREVIEW_ENLARGE === "1") {
-      await viewer.webContents.executeJavaScript(`document.querySelector('[aria-label="Shrink preview"]')?.click()`)
-      await until(() => viewer.webContents.executeJavaScript(`!!document.querySelector('[aria-label="Hide preview"]')`), "the enlarged card shrinks")
-    }
     if (consumers === 2) {
       await viewer.webContents.executeJavaScript(
         `document.querySelector('[aria-label="Hide preview"]').click()`
@@ -1129,9 +1052,6 @@ async function audit() {
           // This fixture explicitly opened a background tab; capture must release
           // its emulated visibility after the fixture consumers stop. hasFocus
           // is reported separately; it is not an internal ownership receipt.
-          // A directly reached Chrome's preview starts with the tab it opens, so the first probe already sees the
-          // capture's emulated visibility; the background tab it opened is hidden once that is released.
-          if (direct) return restoredPage.visibility === "hidden"
           if (!installed) return restoredPage.visibility === initialPage.visibility
           viewers = await invokeRuntime(socket, client, "mako:control-preview-viewers", [process.env.MAKO_PREVIEW_CONVERSATION])
             .catch((error) => ({ unavailable: error instanceof Error ? error.message : String(error) }))
@@ -1195,7 +1115,7 @@ async function audit() {
       installed: installed?.identity,
       clock:
         "input dispatch and compositor delivery use the same main-process performance.now; excludes physical display scanout",
-      dimensions: { sourceCss: [pageWidth, pageHeight], viewerCss: [viewerWidth, viewerHeight], deviceScale, enlarged: process.env.MAKO_PREVIEW_ENLARGE === "1", still, preview: rectangle },
+      dimensions: { sourceCss: [1920, 1080], preview: rectangle },
       captureFormat: process.env.MAKO_PREVIEW_CAPTURE,
       initialPage,
       restoredPage,
@@ -1247,7 +1167,7 @@ async function audit() {
     // the sustained 55 fps floor cannot hide corrupt pixels or long stalls.
     // September 26: under requested load a lower rate is accepted when the
     // viewer shows it, so the floor applies to ordinary load only.
-    if (!animation.requestedLoadWorkers && !still) {
+    if (!animation.requestedLoadWorkers) {
       assert.ok(animation.fps >= (durationMs >= 30_000 ? 55 : 45), `Composited unique fps: ${animation.fps}`)
       assert.ok(animation.shownRate.labelled <= Math.ceil(animation.shownRate.samples / 10),
         `Ordinary load rarely shows a reduced rate: ${JSON.stringify(animation.shownRate)}`)
@@ -1360,7 +1280,6 @@ function summarizeStages(main, viewer, [start, end]) {
     hostCaptureToPublishMs: rounded(stored.map((frame) => frame.publishedAt - frame.capturedAt)),
     publishToViewerStoreMs: rounded(stored.map((frame) => frame.at - frame.publishedAt)),
     decodeMs: rounded(viewer.decoded.filter((decode) => inside(decode.at)).map((decode) => decode.ms)),
-    drawMs: rounded((viewer.drawMs ?? []).filter((_, index) => inside(viewer.drawn[index])).map((ms) => ms)),
     silenceMs: Object.fromEntries(stageEvents(main, viewer).map(([name, times]) => [name, round(longestSilence(times.filter(inside), start, end))])),
     mainLagMs: rounded(main.lagged.filter((entry) => inside(entry.at)).map((entry) => entry.ms)),
     viewerLagMs: rounded(viewer.lagged.filter((entry) => inside(entry.at)).map((entry) => entry.ms)),
@@ -1377,17 +1296,15 @@ function stats(values) {
   }
 }
 
-function fixtureHTML(still = false) {
-  // Sized by the viewport, so any page size carries the same marker band: 48 one-bit cells across the full width,
-  // centred at 450/1080 of the height, as the viewer's paint readout expects.
-  return `<style>body{margin:0;background:#181b20;color:#dbe5ef;font:14px monospace}button,input{position:absolute;top:20px;height:60px}button{left:20px;width:180px}input{left:300px;width:400px}canvas{position:fixed;top:37.037vh;left:0;width:100vw;height:9.259vh;image-rendering:pixelated}main{position:absolute;top:55.556vh;height:41.667vh;width:98.958vw;overflow:auto}pre{font:14px/21px monospace}</style>
-<button>Save</button><input><canvas width="48" height="1"></canvas><main><pre>${Array.from({ length: 300 }, (_, i) => `${i}  const result = await tab.locator({ role: "button", name: "Save ${i}" }).click(); // independently checked text`).join("\n")}</pre></main>
+function fixtureHTML() {
+  return `<style>body{margin:0;background:#181b20;color:#dbe5ef;font:14px monospace}button,input{position:absolute;top:20px;height:60px}button{left:20px;width:180px}input{left:300px;width:400px}canvas{position:fixed;top:400px;left:0}main{position:absolute;top:600px;height:450px;width:1900px;overflow:auto}pre{font:14px/21px monospace}</style>
+<button>Save</button><input><canvas width="1920" height="100"></canvas><main><pre>${Array.from({ length: 300 }, (_, i) => `${i}  const result = await tab.locator({ role: "button", name: "Save ${i}" }).click(); // independently checked text`).join("\n")}</pre></main>
 <script>
-window.fixture={sequence:0,nextAck:0,ack:0,clicks:0,paused:${still},drawnAt:new Float64Array(65536)};
+window.fixture={sequence:0,nextAck:0,ack:0,clicks:0,paused:false};
 const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
-function paint(){const f=fixture;const words=[f.sequence>>8,f.sequence&255,f.ack>>8,f.ack&255,165];words.push(words.reduce((a,b)=>a^b,0));words.forEach((value,byte)=>{for(let bit=0;bit<8;bit++){ctx.fillStyle=value&(1<<(7-bit))?'white':'black';ctx.fillRect(byte*8+bit,0,1,1)}})}
+function paint(){const f=fixture;const words=[f.sequence>>8,f.sequence&255,f.ack>>8,f.ack&255,165];words.push(words.reduce((a,b)=>a^b,0));words.forEach((value,byte)=>{for(let bit=0;bit<8;bit++){ctx.fillStyle=value&(1<<(7-bit))?'white':'black';ctx.fillRect((byte*8+bit)*40,0,40,100)}})}
 function ack(){fixture.ack=fixture.nextAck;paint()}
 document.querySelector('button').onclick=()=>{fixture.clicks++;ack()};document.querySelector('input').oninput=ack;document.querySelector('main').onscroll=ack;
-function animate(time){if(!fixture.paused){fixture.sequence=(fixture.sequence+1)&65535;fixture.drawnAt[fixture.sequence]=performance.timeOrigin+time;paint()}requestAnimationFrame(animate)}paint();requestAnimationFrame(animate);
+function animate(){if(!fixture.paused){fixture.sequence=(fixture.sequence+1)&65535;paint()}requestAnimationFrame(animate)}animate();
 </script>`
 }

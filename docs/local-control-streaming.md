@@ -988,9 +988,8 @@ pace the other's. So the host keeps its own screencast while the frame server
 runs one: it still feeds recordings and remote video, it holds the tab's
 focus emulation, it gives a new window its first picture and a boxless read
 its full-size frame, and its per-frame authorisation ends the preview at the
-first frame after the turn pauses. None of its frames waits for a window any
-more, and since December 11 the preview's share of it is a thumbnail while the
-cast runs (below).
+first frame after the turn pauses. Its frames are viewer-sized and cost the
+host little; none of them waits for a window any more.
 
 `audit-control-preview.mjs --shared-host --direct=<port>` against a scratch
 Chrome for Testing started with `--remote-debugging-port` (1080p animating
@@ -1129,69 +1128,3 @@ The baseline's encode-only bench (`bench-video-helper-encode.mjs`) counts its ow
 group, because its JSON argument contains the helper's path. Its process sampler also calls `ps -A` synchronously
 every 500 ms, which holds Node's event loop and skips slots on its own. Without the sampler, 1080p60 JPEG input
 skipped 34 of 602 slots with the old helper and none with this one, and raw 1080p60 input skipped 6 and 5.
-
-## December 11: a directly reached Chrome's preview, measured, and one screencast instead of two
-
-A tab in a Chrome reached over its debugging port is the one preview the window
-decodes on its CPU: the frame server's cast sends JPEGs, the window's painter
-decodes them with `ImageDecoder` and draws them into a canvas. A desk page plays
-as a tab capture in a `<video>`. `audit-control-preview.mjs` now measures both
-at the desk's real sizes: `--dpr=2` renders the viewer at 2×, `--viewer=WxH
---enlarge` opens the enlarged card (1152×648 CSS, so 1920×1080 frames),
-`--viewport=WxH` sets the tab's size, `--still` keeps the page still, and
-`--trace` records five seconds of Chromium trace. It also reports each picture's
-age (the viewer's paint against the step the tab's page drew, both on the wall
-clock), missed display frames, and the scratch Chrome's own CPU with
-`--browser-pid`.
-
-On an M3 Max with other work running (load average 5 to 14), against a headed
-Chrome 158 on a scratch profile, three 20 s runs each (medians):
-
-| Viewer | Path | fps | Frame age p50 | Click→visible p50 | Viewer renderer | Host |
-| --- | --- | --- | --- | --- | --- | --- |
-| card at 2×, 1920×1080 tab | direct | 60.0 | 23 ms | 42 ms | 0.090 cores | 0.139 cores |
-| card at 2×, 1920×1080 tab | desk page | 59.6 | 25 ms | 37 ms | 0.093 cores | 0.007 cores |
-| enlarged at 2×, 1920×1080 tab | direct | 58.9 | 56 ms | 79 ms | 0.234 cores | 0.472 cores |
-| enlarged at 2×, 1920×1080 tab | desk page | 59.4 | 32 ms | 41 ms | 0.092 cores | 0.007 cores |
-
-At the card the two paths are equal: the cast sends 640×360 frames, which decode
-in 0.4 ms off the main thread. The cost shows up enlarged. A trace of an enlarged direct
-run shows where each frame goes: the screencast frame takes 16 ms from Chrome's
-capture to the frame server, 2.7 ms on to the window, and 2.3 ms to decode
-(`Decode Image` on a worker thread, 130 ms of each second). On the viewer's
-main thread each frame costs 1.3 ms: the paint callback and its upload of the
-decoded frame (`GpuImageDecodeCache::DecodeImage`, 0.44 ms), and the IPC reply
-that carries the JPEG (0.4 ms). The video path's main thread spends 0.15 ms a
-frame. Decoding and drawing are not where the age comes from, so moving them to
-a worker or to `VideoDecoder` would save under 1 ms of main thread a frame, and
-little of the 24 ms the direct path trails by.
-
-The capture side was doing twice the work. While the frame server casts a tab,
-the host kept its own screencast at the same viewer size, for the roles above,
-though no window paints those frames while it follows the cast, so Chrome
-encoded two full-size JPEG streams of the tab. Now the preview's subscription to
-the host's own screencast asks for at most 320×320 while the frame server casts
-(`ControlPreviews.ownSize`), and its viewers' box again once the cast ends. A
-boxless read still takes full size, and recordings and remote video keep their
-own subscriptions, so the screencast still takes the largest of them. An
-extension's tap forwards the host's own screencast, so it keeps the viewers'
-size there.
-
-Before and after on the same machine, interleaved run by run, four pairs, enlarged card at 2× on a
-1920×1080 tab: the scratch Chrome used 1.73 cores against 2.68 and the host 0.30
-against 0.43; Chrome's capture to the frame server took 12.3 ms against 15.8,
-frame age p50 50 ms against 57, at 59 fps either way. At the card the change is
-within noise (Chrome 0.51 against 0.54 cores at 2×). Twenty runs of the direct
-audit at its default settings then passed every check: 59.4 to 60.0 fps, no
-invalid pixel sample.
-
-What's left of the gap enlarged is Chrome's JPEG screencast itself: encoding
-and sending 1080p frames, which a tab capture never does. Closing it would take
-a video stream rather than JPEGs, not a faster viewer.
-
-The audit's own checks needed three repairs to judge these runs. A headed
-Chrome opens the audit's tab in the background, so the tab is hidden once the
-capture lets it go, whatever the first probe saw. On a still desk page the
-reference frame is a fresh full read, not one kept from before the input. A
-directly reached tab's viewer is judged on a frame published after the
-full-size read ends, and only once the canvas has drawn it.
