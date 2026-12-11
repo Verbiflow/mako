@@ -217,6 +217,13 @@ const SCROLL_SETTLE_MS = 250
 function scrollSettleScript(point: { x: number; y: number }, deltaX: number, deltaY: number): string {
   return `new Promise((resolve)=>{const read=()=>({x:window.scrollX,y:window.scrollY});const key=Symbol.for('mako.scroll');const state=window[key];const X=${point.x},Y=${point.y},DX=${deltaX},DY=${deltaY},CAP=${SCROLL_SETTLE_MS};if(!state||!('onscrollend' in window)){state?.cancel();let last=read(),changed=false;const start=performance.now();const tick=()=>{const now=read();if(now.x!==last.x||now.y!==last.y){changed=true;last=now;return setTimeout(tick,16)}if(changed||performance.now()-start>CAP)return resolve(now);setTimeout(tick,16)};return setTimeout(tick,16)}const can=(n)=>{if(DX!==0&&getComputedStyle(n).direction==='rtl')return true;return (DY>0&&n.scrollTop+n.clientHeight<n.scrollHeight-1)||(DY<0&&n.scrollTop>0)||(DX>0&&n.scrollLeft+n.clientWidth<n.scrollWidth-1)||(DX<0&&n.scrollLeft>0)};const movable=()=>{const root=document.scrollingElement||document.documentElement;for(let el=document.elementFromPoint(X,Y);el&&el!==root;el=el.parentElement){if(el.shadowRoot||/^(IFRAME|FRAME|EMBED|OBJECT)$/.test(el.tagName))return true;const style=getComputedStyle(el);if(/auto|scroll|overlay/.test(style.overflowX+' '+style.overflowY)&&can(el))return true}return !!root&&can(root)};let timer=0;const done=()=>{clearTimeout(timer);state.cancel();resolve(read())};if(state.ended||(!state.scrolled&&!movable()))return done();state.wake=done;timer=setTimeout(done,CAP)})`
 }
+/**
+ * A caller's value as a literal in page script. JSON leaves `<`, `>`, `/` and the line separators as they are; escaping
+ * them too keeps the value a plain string wherever the script ends up embedded.
+ */
+function scriptLiteral(value: string | null): string {
+  return JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
+}
 /** A protocol error that says the page's document went away under a script: a navigation, not a failure. */
 const CONTEXT_GONE = /context was destroyed|Cannot find (default )?(execution )?context|Inspected target navigated or closed/i
 
@@ -227,7 +234,7 @@ const CONTEXT_GONE = /context was destroyed|Cannot find (default )?(execution )?
  * timers don't run cannot end itself.
  */
 function domWaitScript(selector: string | null, text: string | null, hidden: boolean, budgetMs: number): string {
-  return `new Promise((resolve)=>{const key=Symbol.for('mako.wait');window[key]?.();const wantSelector=${JSON.stringify(selector)},wantText=${JSON.stringify(text)},hidden=${hidden};const check=()=>(wantSelector===null||!!document.querySelector(wantSelector)!==hidden)&&(wantText===null||(!!document.body&&document.body.innerText.includes(wantText))!==hidden);let cost=0,last=0,pending=0,done=false,observer,timer;const stop=()=>finish({met:false,ms:cost});const finish=(value)=>{if(done)return;done=true;observer?.disconnect();clearTimeout(timer);clearTimeout(pending);if(window[key]===stop)delete window[key];resolve(value)};const run=()=>{pending=0;const began=performance.now();let met;try{met=check()}catch(e){return finish(String(e.message))}last=performance.now();cost=last-began;if(met)finish({met:true,ms:cost})};window[key]=stop;run();if(done)return;observer=new MutationObserver(()=>{if(done||pending)return;const wait=last+2*cost-performance.now();if(wait<=0)run();else pending=setTimeout(run,wait)});observer.observe(document,{subtree:true,childList:true,characterData:true,attributes:true});timer=setTimeout(stop,${budgetMs})})`
+  return `new Promise((resolve)=>{const key=Symbol.for('mako.wait');window[key]?.();const wantSelector=${scriptLiteral(selector)},wantText=${scriptLiteral(text)},hidden=${hidden};const check=()=>(wantSelector===null||!!document.querySelector(wantSelector)!==hidden)&&(wantText===null||(!!document.body&&document.body.innerText.includes(wantText))!==hidden);let cost=0,last=0,pending=0,done=false,observer,timer;const stop=()=>finish({met:false,ms:cost});const finish=(value)=>{if(done)return;done=true;observer?.disconnect();clearTimeout(timer);clearTimeout(pending);if(window[key]===stop)delete window[key];resolve(value)};const run=()=>{pending=0;const began=performance.now();let met;try{met=check()}catch(e){return finish(String(e.message))}last=performance.now();cost=last-began;if(met)finish({met:true,ms:cost})};window[key]=stop;run();if(done)return;observer=new MutationObserver(()=>{if(done||pending)return;const wait=last+2*cost-performance.now();if(wait<=0)run();else pending=setTimeout(run,wait)});observer.observe(document,{subtree:true,childList:true,characterData:true,attributes:true});timer=setTimeout(stop,${budgetMs})})`
 }
 interface DialogState {
   type: string
@@ -3017,7 +3024,7 @@ export class BrowserService {
           const satisfied = await this.waitForDom(binding, conditions, deadline, signal)
           return { satisfied, elapsedMs: Date.now() - started }
         }
-        const check = `(()=>{const began=performance.now();const wantSelector=${JSON.stringify(conditions.selector ?? null)};const wantText=${JSON.stringify(conditions.text ?? null)};const hidden=${conditions.hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return {met:s&&t,ms:performance.now()-began}})()`
+        const check = `(()=>{const began=performance.now();const wantSelector=${scriptLiteral(conditions.selector ?? null)};const wantText=${scriptLiteral(conditions.text ?? null)};const hidden=${conditions.hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return {met:s&&t,ms:performance.now()-began}})()`
         let pause = WAIT_POLL_MS
         const settled = async () => {
           if (domCondition) {
