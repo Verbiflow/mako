@@ -68,6 +68,30 @@ export const agentPointerBuildOptions = {
   logLevel: "warning",
 }
 
+/**
+ * The permission card (`src/permission-card/page.ts`), its stylesheet and Geist's Latin face beside it, and its own
+ * sandboxed preload, which the desktop's card window loads (`electron/permission-card-electron.ts`).
+ */
+export const permissionCardBuildOptions = [
+  { ...preloadBuildOptions, entryPoints: [join(root, "electron/permission-card-preload.ts")], outfile: join(root, "dist-electron/permission-card-preload.cjs") },
+  {
+    entryPoints: [join(root, "src/permission-card/page.ts")],
+    outfile: join(root, "dist-electron/permission-card-page.js"),
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: "chrome150",
+    tsconfig: join(root, "tsconfig.app.json"),
+    loader: { ".woff2": "file" },
+    assetNames: "permission-card-[name]",
+    sourcemap: false,
+    legalComments: "none",
+    logLevel: "warning",
+  },
+]
+
+const PERMISSION_CARD_HTML = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src file:; font-src file:; img-src data:"><title>Mako</title><link rel="stylesheet" href="permission-card-page.css"><body><script src="permission-card-page.js"></script>\n`
+
 const AGENT_POINTER_HTML = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; img-src data:; style-src 'unsafe-inline'"><title>Mako agent pointer</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;pointer-events:none;-webkit-user-select:none}img{position:absolute;top:0;left:0;max-width:none;opacity:0}img.arrow{will-change:transform}</style><body><script src="agent-pointer-page.js"></script>\n`
 
 const LIVE_VIDEO_HTML = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:"><title>Mako live video</title><script src="live-video-page.js"></script>\n`
@@ -76,6 +100,7 @@ function writeLiveVideoPage() {
   mkdirSync(join(root, "dist-electron"), { recursive: true })
   writeFileSync(join(root, "dist-electron/live-video.html"), LIVE_VIDEO_HTML)
   writeFileSync(join(root, "dist-electron/agent-pointer.html"), AGENT_POINTER_HTML)
+  writeFileSync(join(root, "dist-electron/permission-card.html"), PERMISSION_CARD_HTML)
 }
 
 /** Build once, or keep rebuilding while `electron/` changes; returns the disposer. */
@@ -91,10 +116,10 @@ export async function buildPreload({ watch = false } = {}) {
   }
   writeLiveVideoPage()
   if (!watch) {
-    await Promise.all([build(preloadBuildOptions), build(startupOptions), ...liveVideoBuildOptions.map((options) => build(options)), build(agentPointerBuildOptions)])
+    await Promise.all([build(preloadBuildOptions), build(startupOptions), ...liveVideoBuildOptions.map((options) => build(options)), build(agentPointerBuildOptions), ...permissionCardBuildOptions.map((options) => build(options))])
     return async () => {}
   }
-  const watchers = await Promise.all([preloadBuildOptions, startupOptions, ...liveVideoBuildOptions, agentPointerBuildOptions].map((options) => context(options)))
+  const watchers = await Promise.all([preloadBuildOptions, startupOptions, ...liveVideoBuildOptions, agentPointerBuildOptions, ...permissionCardBuildOptions].map((options) => context(options)))
   await Promise.all(watchers.map((watcher) => watcher.watch()))
   return () => Promise.all(watchers.map((watcher) => watcher.dispose()))
 }
