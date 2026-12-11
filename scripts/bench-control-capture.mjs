@@ -23,6 +23,7 @@ import { join } from "node:path"
 import { setTimeout as wait } from "node:timers/promises"
 import WebSocket from "ws"
 import { chromiumRole, sampleProcesses } from "./lib/bench-media-processes.mjs"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 const config = JSON.parse(process.argv[2])
 const { mode, width, height, fps = 60, seconds = 10, scene = "moving", chrome } = config
@@ -69,7 +70,7 @@ const url = `data:text/html;base64,${Buffer.from(PAGE).toString("base64")}`
 const root = process.getuid?.() === 0
 function launch(windowWidth, windowHeight, profile) {
   const child = spawn(chrome, [
-    "--headless=new", `--user-data-dir=${profile}`, "--remote-debugging-port=0", `--window-size=${windowWidth},${windowHeight}`,
+    "--headless=new", `--user-data-dir=${profile}`, ...ownProfileChromiumFlags(), "--remote-debugging-port=0", `--window-size=${windowWidth},${windowHeight}`,
     "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows", "--hide-scrollbars", "--mute-audio", ...(root ? ["--no-sandbox"] : []), "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] })

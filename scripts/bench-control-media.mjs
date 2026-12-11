@@ -24,6 +24,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { availableParallelism, cpus, homedir, loadavg, tmpdir, totalmem } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const flag = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.split("=").slice(1).join("=")
@@ -262,7 +263,7 @@ function auditResult(stdout, stderr) {
 /** A scratch Chrome for Testing with its own profile and a debugging port, for the direct-CDP preview path. */
 async function scratchChrome(executable) {
   const profile = mkdtempSync(join(scratch, "chrome-"))
-  const child = spawn(executable, ["--headless=new", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--window-size=1920,1080",
+  const child = spawn(executable, ["--headless=new", `--user-data-dir=${profile}`, ...ownProfileChromiumFlags(), "--remote-debugging-port=0", "--window-size=1920,1080",
     "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] })
   const port = await new Promise((done, fail) => {
     let text = ""
