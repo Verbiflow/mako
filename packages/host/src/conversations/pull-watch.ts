@@ -30,6 +30,8 @@ export interface PullWait {
   pull: string
   target: PullTarget
   until?: PullWaitUntil
+  /** A head whose failure mid-run its waiter heard already: on it, only every check finished meets it (`TurnWait.failedOn`). */
+  failedOn?: string
   /** The head/check completion observation, independent of report narration. Filled by the reader before firing. */
   observation?: string
 }
@@ -38,8 +40,8 @@ export interface PullWatchDeps {
   /** What waits now: every open Fin's latest report's retained pull request dependencies. */
   waits(): readonly PullWait[]
   read(target: PullTarget): Promise<PullReading | null>
-  /** Wakes the Fin with `note`, once per retained wait and observation, across restarts. */
-  fire(wait: PullWait, outcome: PullOutcome, note: string): Promise<void>
+  /** Wakes the Fin with `note`, once per retained wait and observation, across restarts; `head` is the one read. */
+  fire(wait: PullWait, outcome: PullOutcome, note: string, head?: string): Promise<void>
   /** Whether anything is watched, so the job that reads runs only then. */
   watching?(on: boolean): void
   now(): number
@@ -147,7 +149,7 @@ export class PullWatch {
         const head = `${wait.key}@${reading.head ?? ""}`
         if (!this.seenHeads.has(head)) this.seenHeads.set(head, this.deps.now())
         const outcome = pullOutcome(reading, wait.until, wait.since, this.deps.now(), this.seenHeads.get(head))
-        if (!outcome) continue
+        if (!outcome || (outcome.kind === "failed" && wait.failedOn !== undefined && wait.failedOn === (reading.head ?? ""))) continue
         await this.fire(wait, outcome, reading)
       }
     }
@@ -171,7 +173,7 @@ export class PullWatch {
         outcome.kind === "unreadable" ? null : reading?.head ?? null, outcome.kind,
         outcome.kind === "settled" || outcome.kind === "failed" ? checks : outcome.kind === "incomplete" || outcome.kind === "unreadable" ? null : outcome,
       ])).digest("hex")
-      await this.deps.fire({ ...wait, observation }, outcome, note)
+      await this.deps.fire({ ...wait, observation }, outcome, note, reading?.head)
     } catch (error) {
       hostWarn("agents", "a pull request's outcome didn't reach its Fin", { wait: wait.key, error: errorMessage({ error }) })
     }

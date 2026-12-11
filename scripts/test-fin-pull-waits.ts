@@ -38,9 +38,9 @@ const check = (name: string, state: PullReading["checks"][number]["state"], at?:
   const stale = reading({ checks: [check("lint", "passed", SINCE - 50), check("e2e", "failed", SINCE - 10)] })
   assert.deepEqual(pullOutcome(stale, "checks", SINCE), { kind: "settled", passed: 1, failed: ["e2e"] }, "current-head checks already settled when the wait was registered still answer it")
   const first = reading({ checks: [check("lint", "failed", SINCE + 5), check("e2e", "running")] })
-  assert.deepEqual(pullOutcome(first, "checks", SINCE), { kind: "failed", check: "lint", running: 1 }, "the first failure, while others run")
+  assert.deepEqual(pullOutcome(first, "checks", SINCE), { kind: "failed", check: "lint", running: 1, still: ["e2e"] }, "the first failure, while others run, names them")
   const known = reading({ checks: [check("lint", "failed", SINCE - 5), check("e2e", "running")] })
-  assert.deepEqual(pullOutcome(known, "checks", SINCE), { kind: "failed", check: "lint", running: 1 }, "a current-head failure already present when the wait was registered still answers it")
+  assert.deepEqual(pullOutcome(known, "checks", SINCE), { kind: "failed", check: "lint", running: 1, still: ["e2e"] }, "a current-head failure already present when the wait was registered still answers it")
   assert.equal(pullOutcome(reading(), "checks", SINCE), undefined, "no checks yet: a push GitHub hasn't started on")
   assert.equal(pullOutcome(reading(), "checks", SINCE, SINCE + NO_CHECKS_MS - 1), undefined, "no checks a little while after the report: still starting")
   assert.deepEqual(pullOutcome(reading(), "checks", SINCE, SINCE + NO_CHECKS_MS), { kind: "no-checks", minutes: 15 }, "no checks long after the report: none are coming, and the Fin hears so")
@@ -84,6 +84,10 @@ console.log("outcomes: settled, first failure, review, merged and closed, each m
   assert.equal(note, `Mako: PR acme/app#371 checks settled: 2 failed (lint, e2e). ${URL}`)
   assert.equal(pullWakeNote("acme/app#371", URL, { kind: "settled", passed: 7, failed: [] }), `Mako: PR acme/app#371 checks settled: all 7 passed. ${URL}`)
   assert.equal(pullWakeNote("acme/app#371", URL, { kind: "failed", check: "lint", running: 3 }), `Mako: PR acme/app#371 check failed: lint, 3 still running. ${URL}`)
+  // Which still run, the first four by name: a failed job is rerun only once the whole run has finished.
+  const still = pullWakeNote("acme/app#371", URL, { kind: "failed", check: "lint", running: 6, still: ["e2e", "unit", "gate (1)", "gate (2)", "gate (3)", "gate (4)"] })
+  assert.equal(still, `Mako: PR acme/app#371 check failed: lint, 6 still running (e2e, unit, gate (1), gate (2), 2 more). ${URL}`)
+  assert.equal(pullWakeWords(still)?.line, "Mako: PR acme/app#371 check failed: lint, 6 still running (e2e, unit, gate (1), gate (2), 2 more).", "a saved transcript reads it back")
   assert.equal(pullWakeNote("acme/app#371", URL, { kind: "review", by: "ada", state: "changes" }), `Mako: PR acme/app#371 review: ada requested changes. ${URL}`)
   assert.equal(pullWakeNote("#371", undefined, { kind: "merged" }), "Mako: PR #371 merged.")
   assert.equal(pullWakeNote("acme/app#371", URL, { kind: "closed" }), `Mako: PR acme/app#371 closed without merging. ${URL}`)
@@ -232,6 +236,86 @@ console.log('words: "Mako: PR acme/app#371 checks settled: 2 failed (lint, e2e).
   assert.deepEqual(pullOutcome(ran, "checks", SINCE), { kind: "settled", passed: 3, failed: ["pr-gate"] }, "once each required check ran, it settles")
   assert.deepEqual(pullOutcome({ ...read803!, checks: [check("lint", "failed")] }, "checks", SINCE), { kind: "failed", check: "lint", running: 0 }, "a failure is news even while what's required never started")
 }
+// A base with GitHub's merge queue: a wait for the merge ends when the queue takes the pull request out without merging
+// it, saying why, and not on an old removal or one it went back in after. Read over GraphQL only for such a base.
+{
+  const removedAt = "2026-12-10T22:30:00Z"
+  const at = Date.parse(removedAt)
+  const asked: string[][] = []
+  const queueRules = JSON.stringify([{ type: "merge_queue", parameters: {} }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: "pr-gate" }] } }])
+  let inQueue = false
+  const gh = async (_cwd: string, args: string[]) => {
+    asked.push(args)
+    if (args[0] === "pr") return JSON.stringify({ state: "OPEN", url: URL, baseRefName: "main", statusCheckRollup: [] })
+    if (args[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: inQueue, timelineItems: { nodes: [{ createdAt: removedAt, reason: "Merge group checks failed" }] } } } } })
+    if (args[1] === "repos/acme/app/rules/branches/main") return queueRules
+    throw new Error("gh: HTTP 404: Branch not protected")
+  }
+  const required = new RequiredChecks(gh, () => at)
+  const out = await readPull({ repository: "acme/app", number: 371, cwd: "/work" }, gh, required)
+  assert.deepEqual(out.mergeQueue, { queued: false, removed: { at, reason: "Merge group checks failed" } })
+  assert.deepEqual(out.required, ["pr-gate"])
+  assert.equal(await required.queue("/work", "acme/app", "main"), true)
+  assert.deepEqual(pullOutcome(out, "merge", at - 60_000), { kind: "dequeued", at, reason: "Merge group checks failed" }, "taken out after the wait began")
+  assert.deepEqual(pullOutcome(out, "merge", at + 5 * 60_000), { kind: "dequeued", at, reason: "Merge group checks failed" }, "taken out just before the report: queued, then dropped at once")
+  assert.deepEqual(pullOutcome(out, undefined, at - 60_000)?.kind, "dequeued", "a wait for anything ends too")
+  assert.equal(pullOutcome(out, "merge", at + 60 * 60_000), undefined, "an old removal, from before this wait's merge, isn't news")
+  assert.equal(pullOutcome(out, "checks", at - 60_000), undefined, "a wait for checks waits for checks")
+  inQueue = true
+  const back = await readPull({ repository: "acme/app", number: 371, cwd: "/work" }, gh, required)
+  assert.equal(pullOutcome(back, "merge", at - 60_000), undefined, "queued again: still waiting")
+  assert.equal(pullOutcome({ ...out, state: "merged" }, "merge", at - 60_000)?.kind, "merged")
+  const note = pullWakeNote("acme/app#371", URL, { kind: "dequeued", at, reason: "Merge group checks failed" })
+  assert.equal(note, `Mako: PR acme/app#371 left the merge queue without merging: Merge group checks failed. ${URL}`)
+  assert.deepEqual(pullWakeWords(note), { line: "Mako: PR acme/app#371 left the merge queue without merging: Merge group checks failed.", url: URL })
+  assert.deepEqual(pullWakeWords("Mako: PR #371 left the merge queue without merging."), { line: "Mako: PR #371 left the merge queue without merging." })
+  const plainGh = async (_cwd: string, args: string[]) => {
+    if (args[1] === "graphql") throw new Error("a base without a queue asks no GraphQL")
+    if (args[0] === "pr") return JSON.stringify({ state: "OPEN", url: URL, baseRefName: "main", statusCheckRollup: [] })
+    return JSON.stringify([{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "pr-gate" }] } }])
+  }
+  const plain = await readPull({ repository: "acme/app", number: 371, cwd: "/work" }, plainGh, new RequiredChecks(plainGh, () => at))
+  assert.equal(plain.mergeQueue, undefined, "no queue: nothing read, nothing said")
+  console.log("PASS: a merge queue's removal ends a wait for the merge, saying why")
+}
+// Auto-merge on (`gh pr merge`, an older Mac) but GitHub blocking it from the queue: #2206 on 2026-12-11, two code scanning
+// alerts of its own. A wait for the merge wakes naming them, never sits; an alert open on main too isn't its, and
+// while checks run nothing is said.
+{
+  const at = Date.parse("2026-12-11T01:50:00Z")
+  let running = false
+  let startedAt: string | undefined
+  let review: string | null = null
+  const gh = async (_cwd: string, args: string[]) => {
+    if (args[0] === "pr") return JSON.stringify({ state: "OPEN", url: URL, baseRefName: "main", statusCheckRollup: [{ __typename: "CheckRun", name: "pr-gate", status: running ? "IN_PROGRESS" : "COMPLETED", conclusion: running ? null : "SUCCESS", ...(startedAt && { startedAt }) }] })
+    if (args[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: false, autoMergeRequest: { enabledAt: "2026-12-11T01:44:54Z" }, mergeStateStatus: "BLOCKED", mergeable: "MERGEABLE", reviewDecision: review, timelineItems: { nodes: [] } } } } })
+    if (args[1] === "repos/acme/app/rules/branches/main") return JSON.stringify([{ type: "merge_queue" }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: "pr-gate" }] } }])
+    if (args[1]?.startsWith("repos/acme/app/code-scanning/alerts?pr=371")) return JSON.stringify([
+      { number: 731, rule: { id: "js/bad-code-sanitization", severity: "error", security_severity_level: "medium" }, most_recent_instance: { location: { path: "scripts/test-image-zoom-ui.mjs", start_line: 136 } } },
+      { number: 678, rule: { id: "js/bad-code-sanitization", severity: "error" }, most_recent_instance: { location: { path: "scripts/lib/test-window.mjs", start_line: 442 } } },
+      { number: 700, rule: { id: "js/unused-local-variable", severity: "note" }, most_recent_instance: { location: { path: "src/a.ts", start_line: 1 } } },
+    ])
+    if (args[1]?.startsWith("repos/acme/app/code-scanning/alerts/678/instances")) return JSON.stringify([{ ref: "refs/heads/main", state: "open" }])
+    if (args[1]?.startsWith("repos/acme/app/code-scanning/alerts/")) return JSON.stringify([])
+    throw new Error("gh: HTTP 404: Branch not protected")
+  }
+  const read = () => readPull({ repository: "acme/app", number: 371, cwd: "/work" }, gh, new RequiredChecks(gh, () => at))
+  const held = await read()
+  assert.deepEqual(held.mergeQueue?.blocked, ["code scanning alert #731 (js/bad-code-sanitization) at scripts/test-image-zoom-ui.mjs:136"], "its own alert at the rule's thresholds, not main's or a note")
+  assert.deepEqual(pullOutcome(held, "merge", at), { kind: "blocked", reasons: ["code scanning alert #731 (js/bad-code-sanitization) at scripts/test-image-zoom-ui.mjs:136"] })
+  assert.equal(pullOutcome(held, undefined, at)?.kind, "blocked", "a wait for anything ends too")
+  assert.equal(pullOutcome(held, "checks", at)?.kind, "settled", "a wait for checks hears its checks")
+  const note = pullWakeNote("acme/app#371", URL, { kind: "blocked", reasons: held.mergeQueue!.blocked! })
+  assert.equal(note, `Mako: PR acme/app#371 held out of the merge queue: code scanning alert #731 (js/bad-code-sanitization) at scripts/test-image-zoom-ui.mjs:136. ${URL}`)
+  assert.deepEqual(pullWakeWords(note), { line: "Mako: PR acme/app#371 held out of the merge queue: code scanning alert #731 (js/bad-code-sanitization) at scripts/test-image-zoom-ui.mjs:136.", url: URL })
+  review = "REVIEW_REQUIRED"
+  assert.deepEqual((await read()).mergeQueue?.blocked?.[0], "it needs an approving review")
+  running = true
+  assert.equal((await read()).mergeQueue?.blocked, undefined, "checks still running: GitHub blocks it for them, which isn't news")
+  startedAt = new Date(Date.now() - 2 * 60 * 60_000).toISOString()
+  assert.equal((await read()).mergeQueue?.blocked?.[0], "it needs an approving review", "a check running for two hours may never end: it doesn't keep the block quiet")
+  console.log("PASS: auto-merge on but blocked from the queue wakes a wait for the merge, naming why")
+}
 // A head whose checks never start (#803, 2026-11-15: its CI never ran) ends its Fin's wait once, never holding it for hours.
 {
   const head = "d".repeat(40)
@@ -352,7 +436,7 @@ console.log("readPull: one gh pr view by repository and number, parsed as the st
   readings.set("acme/app#371", reading({ checks: [check("lint", "failed", 10), check("e2e", "running")] }))
   now = watch.due("acme/app#371")!
   await watch.tick()
-  assert.deepEqual(fired, [`w1: Mako: PR acme/app#371 check failed: lint, 1 still running. ${URL}`], "the first failure fires the wait on checks, not the one on merge")
+  assert.deepEqual(fired, [`w1: Mako: PR acme/app#371 check failed: lint, 1 still running (e2e). ${URL}`], "the first failure fires the wait on checks, not the one on merge")
   assert.equal(watch.due("acme/app#371")! - now, PULL_WATCH_EVERY_MS, "a change brings the minute back")
   now = watch.due("acme/app#371")!
   await watch.tick()

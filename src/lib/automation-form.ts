@@ -55,6 +55,8 @@ export interface FormField {
   mark: FormMark
   /** A quieter line under the value (what a result means). */
   detail?: string
+  /** A command or an address, which keeps its own letters: drawn as inline code. */
+  code?: boolean
 }
 
 /** A paragraph, list item or trigger, kept, changed, added or removed. */
@@ -519,10 +521,49 @@ export function automationForm(after: JsonValue | undefined, before: JsonValue |
   }
 }
 
+/**
+ * What approving an agent's create does, as its card says before the person decides: it turns on and runs as its
+ * triggers say, in the form's own words for them, or it stays off when its agent asked to leave it off (`startOff`).
+ */
+export function createApprovalWords(after: JsonValue | undefined, startOff: boolean, words: Pick<FormWords, "now" | "zone"> = {}): string {
+  if (startOff) return "Stays off when you approve, until you turn it on."
+  const triggers = triggerList(after, words.now ?? Date.now(), words.zone ?? localZone(), undefined).filter((item) => item.kind !== "unread" && item.kind !== "unsupported")
+  const firing = triggers.filter((item) => item.kind !== "manual")
+  const said = (firing.length ? firing : triggers).map((item) => lowerFirst(item.text))
+  return `Turns on when you approve: runs ${said.length ? said.join("; ") : "when you press Run now"}.`
+}
+
 /** A folded section's one line: its values, joined. */
 export function sectionSummary(fields: readonly FormField[]): string {
   return fields
     .filter((field) => field.value !== undefined)
     .map((field) => field.value!)
     .join(", ")
+}
+
+/** Whether a part wears the changed bar and tint (`automation-form-view.tsx`). */
+export function marked(mark: FormMark): boolean {
+  return mark !== "same"
+}
+
+/** Runs of more than two unchanged items fold to a line that opens them, so what changed stands together. */
+type Shown = { item: FormItem; index: number } | { fold: number; at: number }
+
+export function foldRuns(items: readonly FormItem[], compared: boolean, open: boolean): Shown[] {
+  const shown: Shown[] = []
+  for (let index = 0; index < items.length; ) {
+    let end = index
+    while (end < items.length && items[end]!.mark === "same") end++
+    if (compared && !open && end - index > 2) {
+      shown.push({ fold: end - index, at: index })
+      index = end
+    } else if (end > index) {
+      for (let at = index; at < end; at++) shown.push({ item: items[at]!, index: at })
+      index = end
+    } else {
+      shown.push({ item: items[index]!, index })
+      index++
+    }
+  }
+  return shown
 }

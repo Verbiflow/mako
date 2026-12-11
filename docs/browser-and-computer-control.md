@@ -261,6 +261,9 @@ background with a private DevTools port and registers it as browser
 computer program, so keyboard, pointer and DOM reads that never touch
 focus reach the one kind of window the pid keyboard cannot.
 
+Recordings draw their own pointer, click ripples and key hints, and cut dead time:
+[how a recording looks](local-control-recording-look.md) gives the motion, the rules and why.
+
 The driver's agent cursor is quieted per session. It glides an overlay
 along a Dubins path to every new target and awaits the arrival before
 acting, and `set_agent_cursor_enabled(false)` hides the overlay without

@@ -129,6 +129,40 @@ assert.equal(planAsksOf([apex], {}).length, 0, "no plan, no lines")
   assert.equal(inboxCount({ asks, toRead: [] }, []), 1, "and counted")
 }
 
+// A Thread this window hasn't read in says what its agent asked on its listing line (`askedListing`): one item that
+// opens it, and once it's read in, its ask whole in that item's place.
+{
+  const line = "Wants to change the rules for this folder"
+  // SAFETY: a listed live conversation; the Inbox reads its key, whether it's read in, its line and its asks.
+  const listed = (hydrated: boolean): LiveAcpConversation => ({
+    kind: "live",
+    key: "solo",
+    draftKey: "solo",
+    harness: "claude",
+    cwd: "/Users/you/mako",
+    title: "Start the dev server",
+    blocks: [],
+    queued: [],
+    hiddenUserPrompt: null,
+    createdAt: 0,
+    updatedAt: 0,
+    revision: 1,
+    session: { connection: "connected", id: "solo", harness: "claude", cwd: "/Users/you/mako", status: "ready", modes: [], currentMode: null, configOptions: [] },
+    permission: null,
+    sending: false,
+    canceling: false,
+    hydrated,
+    waitingOn: line,
+    waitingFor: "needs-you",
+    ...(hydrated && { control: ConversationControlSchema.parse({ activeBindingId: crypto.randomUUID(), bindings: [], transfers: [], asks: [{ id: "ask-solo", at: 1, want: { kind: "proposal", proposal: "p1", of: "rule", change: "update", target: "folder", name: "for this folder" } }] }) }),
+  }) as LiveAcpConversation
+  const read = (hydrated: boolean) => inboxModel({ ...acpStore.get(), activeKey: null, conversations: { solo: listed(hydrated) } }, threadsStore.get(), setupStore.get()).asks
+  const unread = read(false)
+  assert.deepEqual(unread.map((ask) => [ask.kind, ask.key, ask.question]), [["waiting", "asked:solo", line]], "listed before its Thread is opened")
+  assert.deepEqual(unread[0]?.kind === "waiting" ? unread[0].open : null, { kind: "conversation", key: "solo" }, "and it opens the Thread")
+  assert.deepEqual(read(true).map((ask) => [ask.kind, ask.key]), [["agent-ask", "agent-ask:solo:ask-solo"]], "read in, the ask itself takes its place")
+}
+
 // One ask is one in the count, wherever the window hears it from (the device-approval pull request's mock once counted
 // one Thread's ask twice): a Thread's record waiting on the person, the same ask held by its live conversation too, and
 // a call from elsewhere waiting on this device each count once; a Thread's first-use grant isn't the Inbox's.
@@ -173,4 +207,4 @@ assert.equal(planAsksOf([apex], {}).length, 0, "no plan, no lines")
   assert.equal(inboxCount(read(threads({})), []), 0, "the ask answered, the Inbox counts nothing")
 }
 
-console.log("PASS: the Inbox's count is its asks and the Apex plan lines waiting on the person, and a Thread held by its limit under Ask me")
+console.log("PASS: the Inbox's count is its asks and the Apex plan lines waiting on the person, a Thread held by its limit under Ask me, and an ask on a Thread not read in")

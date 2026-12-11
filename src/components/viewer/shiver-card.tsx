@@ -12,6 +12,7 @@ import {
 import { FinRowActions } from "@/components/viewer/fin-row-actions"
 import { HOVER_ROW } from "@/components/ui/row-actions"
 import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
+import { AsideAsks } from "@/components/viewer/aside-asks"
 import { reviewProposal } from "@/components/composer/review-proposal"
 import { useFinAnswer } from "@/components/viewer/use-fin-answer"
 import { useRowRef } from "@/lib/virtual-row-ref"
@@ -536,12 +537,15 @@ function ShiverCardBody({
                     compact={compact}
                   />
                 ) : (
-                  <ShiverLineRow
-                    agent={row.agent}
-                    onOpen={onOpen}
-                    conversation={routed ? undefined : conversation}
-                    compact={compact}
-                  />
+                  <>
+                    <ShiverLineRow
+                      agent={row.agent}
+                      onOpen={onOpen}
+                      conversation={routed ? undefined : conversation}
+                      compact={compact}
+                    />
+                    <AsideAsks agent={row.agent} apex={conversation} apexTitle={apexTitle} />
+                  </>
                 )}
               </div>
             )

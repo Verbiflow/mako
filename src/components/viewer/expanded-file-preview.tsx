@@ -31,13 +31,13 @@ export function ExpandedFilePreview({ file, name, mode, open, onOpenChange, focu
   const selectedMode = view.mode
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent overlayClassName="z-60" className="z-60 flex h-[min(76dvh,48rem)] w-[min(84vw,64rem)] max-w-none flex-col overflow-hidden p-0 asset-surface" onKeyDown={(event) => {
-      if (!navigation || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (!navigation || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       const target = event.target
       // Document controls keep their own cursor, cell and playback shortcuts.
       if (!(target instanceof HTMLElement) || target.closest("input, textarea, select, video, audio, [contenteditable], [role=grid], canvas, iframe")) return
       if (event.key === "ArrowLeft" && navigation.index > 0) { event.preventDefault(); navigation.previous() }
       if (event.key === "ArrowRight" && navigation.index + 1 < navigation.count) { event.preventDefault(); navigation.next() }
-    }} data-expanded-file-preview={name} onOpenAutoFocus={() => {
+    }} data-expanded-file-preview={name} data-zoom-scope onOpenAutoFocus={() => {
       const active = document.activeElement
       if (active instanceof HTMLElement) returnFocus.current = active.closest("[data-inline-file-preview], [data-inline-document]")?.querySelector<HTMLButtonElement>(`button[title="Expand preview"]`) ?? active
     }} onCloseAutoFocus={(event) => {

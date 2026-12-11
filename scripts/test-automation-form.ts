@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { z } from "zod"
-import { automationForm, clockWords, compareItems, durationWords, paragraphs, scheduleWords, secondsWords } from "@/lib/automation-form"
+import { automationForm, clockWords, compareItems, createApprovalWords, durationWords, paragraphs, scheduleWords, secondsWords } from "@/lib/automation-form"
 
 /**
  * The read form of an automation (`src/lib/automation-form.ts`): schedules in the person's own time, the prompt as
@@ -108,3 +108,15 @@ assert.deepEqual(gated.sections[0]!.fields.filter((field) => field.mark !== "sam
 const odd = automationForm(JSON_VALUE.parse({ ...BEFORE, limits: "whatever" }), undefined, { harnessLabel, now: NOW, zone: LA })
 assert.deepEqual(odd.sections.find((section) => section.key === "limits")!.fields.map((field) => [field.label, field.value]), [["Limits", "whatever"]])
 console.log("PASS: gates, removed settings and unreadable parts")
+
+// An agent's create says, before the person decides, that approving turns it on and when it then runs, in the form's
+// own words for its triggers; one proposed off says it stays off.
+const daily = JSON_VALUE.parse({ id: "d", name: "D", prompt: { objective: "x" }, triggers: [{ kind: "schedule", cron: "30 9 * * *", timezone: "UTC" }, { kind: "manual" }] })
+assert.equal(createApprovalWords(daily, false, { now: NOW, zone: "UTC" }), `Turns on when you approve: runs every day at ${clockWords(9, 30)}.`)
+assert.equal(createApprovalWords(daily, false, { now: NOW, zone: LA }), `Turns on when you approve: runs every day at ${clockWords(1, 30)} your time.`, "in the person's own time, as the form says it")
+const two = JSON_VALUE.parse({ id: "t", name: "T", prompt: { objective: "x" }, triggers: [{ kind: "schedule", cron: "0 6 * * 1", timezone: "UTC" }, { kind: "commit", branch: "main" }] })
+assert.equal(createApprovalWords(two, false, { now: NOW, zone: "UTC" }), `Turns on when you approve: runs every Monday at ${clockWords(6, 0)}; when a commit lands on main.`)
+const byHand = JSON_VALUE.parse({ id: "m", name: "M", prompt: { objective: "x" }, triggers: [{ kind: "manual" }] })
+assert.equal(createApprovalWords(byHand, false, { now: NOW, zone: "UTC" }), "Turns on when you approve: runs when you press Run now.")
+assert.equal(createApprovalWords(daily, true, { now: NOW, zone: "UTC" }), "Stays off when you approve, until you turn it on.")
+console.log("PASS: a create's card says whether approving turns it on, and when it then runs")

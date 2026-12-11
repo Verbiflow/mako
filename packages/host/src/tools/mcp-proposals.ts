@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto"
-import { ConfigProposals, type ConfigProposalsDeps, type ProposalStore } from "../base/config-proposals.js"
+import { basename } from "node:path"
+import { compareFormValues, ConfigProposals, type ConfigProposalsDeps, type FormValues, type ProposalStore } from "../base/config-proposals.js"
 import type { McpProposal } from "../contracts/config-kinds.js"
 import type { ConfigProposalView } from "../contracts/config-proposals.js"
 import type { McpListServer } from "../contracts/mcp-skills-integrations.js"
-import { diffLines } from "./authoring-text.js"
 import type { McpList } from "./mcp-list.js"
 
 /**
  * Agents' changes to servers on Mako's MCP list (`tools/mcp-list.ts`) beyond their own Thread, the person's to approve
  * on an Inbox card: a project's (a server only Threads there get) or the person's (every Thread). The card shows the
- * server's definition as it was and as it would be; it never holds a value, only the names of the secrets it needs.
+ * server's settings as they were and as they would be; it never holds a value, only the names of the secrets it needs.
  */
 export interface McpProposalsDeps {
   list: Pick<McpList, "server" | "change">
@@ -29,16 +29,19 @@ export function serverFingerprint(server: McpListServer | undefined): string | u
   return createHash("sha256").update(JSON.stringify(sorted)).digest("hex")
 }
 
-/** A server as its card's lines show it, one field a line. */
-export function serverText(server: McpListServer | undefined): string {
-  if (!server) return ""
-  return [
-    `name: ${server.name}`,
-    ...(server.transport === "stdio" ? [`command: ${server.command}`, ...(server.args.length ? [`args: ${server.args.join(" ")}`] : [])] : [`${server.transport}: ${server.url}`]),
-    ...(server.secrets.length ? [`needs: ${server.secrets.join(", ")}`] : []),
-    `for: ${server.project ?? "every project"}`,
-    `on: ${server.enabled ? "yes" : "no"}`,
-  ].join("\n")
+/** A server's settings as its card's form labels them: what it runs or where it connects, and where it's on. The secrets it needs are the card's own line. */
+function serverFields(server: McpListServer | undefined): FormValues {
+  const fields: FormValues = new Map()
+  if (!server) return fields
+  if (server.transport === "stdio") fields.set("Runs", { value: [server.command, ...server.args].join(" "), code: true })
+  else {
+    fields.set("Connects to", { value: server.url, code: true })
+    fields.set("Over", { value: server.transport === "sse" ? "Server-sent events" : "HTTP" })
+    if (server.auth === "oauth") fields.set("Signs in", { value: "In the browser, once" })
+  }
+  fields.set("For", { value: server.project ? `Threads in ${basename(server.project)}` : "Every Thread" })
+  fields.set("Turned on", { value: server.enabled ? "Yes" : "No" })
+  return fields
 }
 
 function decisionNote(proposal: McpProposal, asked: readonly string[] = []): string {
@@ -100,14 +103,14 @@ export class McpProposals {
     this.#deps.changed?.()
   }
 
-  /** What its Inbox card shows: where it goes, the definition's change line by line, and the values it'll need by name. */
+  /** What its Inbox card shows: where it goes, its settings as they were and would be, and the values it'll need by name. */
   view(proposal: McpProposal): ConfigProposalView {
     const server = proposal.after ?? proposal.before
     return {
       of: "mcp", id: proposal.id, change: proposal.change, status: proposal.status, scope: proposal.scope, target: proposal.name,
-      ...(server?.project && { path: proposal.cwd ?? server.project }),
+      ...(server?.project && { path: proposal.cwd ?? server.project, project: proposal.cwd ?? server.project }),
       ...(proposal.why && { why: proposal.why }), ...(proposal.note && { note: proposal.note }),
-      lines: diffLines(serverText(proposal.before), serverText(proposal.after)),
+      form: { fields: compareFormValues(serverFields(proposal.before), serverFields(proposal.after)) },
       ...(proposal.after?.secrets.length && { secrets: [...proposal.after.secrets] }),
     }
   }
