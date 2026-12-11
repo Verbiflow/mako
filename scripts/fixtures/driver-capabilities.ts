@@ -5,7 +5,7 @@ import type { LayerCapabilities } from "@mako/host/contracts/mako-layer"
 const FIXTURE = "Injected driver fixture"
 const none = { kind: "unavailable", reason: FIXTURE } as const
 
-type Capabilities = Pick<ProviderLiveDriver, "resume" | "fork" | "steering" | "questions" | "nativeAgents" | "nativeRouting" | "modelRoutes" | "contextBreakdown" | "compaction" | "modeSwitching" | "goals" | "sideQuestions" | "promptSuggestions" | "review" | "layer" | "accountContinuation" | "attachments" | "startPrefetch">
+type Capabilities = Pick<ProviderLiveDriver, "resume" | "fork" | "steering" | "questions" | "nativeAgents" | "nativeRouting" | "modelRoutes" | "contextBreakdown" | "modelTrace" | "compaction" | "modeSwitching" | "goals" | "sideQuestions" | "promptSuggestions" | "review" | "layer" | "accountContinuation" | "attachments" | "startPrefetch">
 
 /** A fake harness's adapter that takes nothing of the Mako layer natively. */
 export const noLayer: LayerCapabilities = {
@@ -34,6 +34,7 @@ export const noCapabilities: Capabilities = {
   nativeRouting: { kind: "instructions", reason: FIXTURE },
   modelRoutes: { kind: "absent", reason: FIXTURE },
   contextBreakdown: none,
+  modelTrace: { ...none, unknowable: [FIXTURE] },
   compaction: none,
   modeSwitching: { kind: "single", reason: FIXTURE },
   goals: { kind: "mako", reason: FIXTURE },

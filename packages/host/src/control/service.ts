@@ -5,9 +5,11 @@ import { configuredListenPort } from "../base/listen-port.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { ControlPreviews } from "./previews.js"
 import type { NativePointers } from "./native-pointers.js"
+import type { NativeDrives } from "./native-drives.js"
 import {
   ComputerObservationSchema,
   NativePointRequestSchema,
+  NativeDriveRequestSchema,
   ControlImageSchema,
   BrowserTargetSchema,
   BrowserCommandSchema,
@@ -53,7 +55,9 @@ export async function startControlService(
   previews?: ControlPreviews,
   devices?: DeviceRoutes,
   /** The agent's pointer in apps' windows, which a native action waits for while someone watches. */
-  nativePointers?: NativePointers
+  nativePointers?: NativePointers,
+  /** The windows agents drive on the person's screen, and whether the person let them go on. */
+  nativeDrives?: NativeDrives
 ) {
   const scopes = new Map<string, Scope>()
   const latestControlToken = new Map<string, string>()
@@ -88,6 +92,7 @@ export async function startControlService(
           "/browser/release-owner",
           "/computer-observation",
           "/computer-pointer",
+          "/computer-drive",
           "/devices",
           "/device",
         ].includes(request.url ?? "") ||
@@ -139,6 +144,15 @@ export async function startControlService(
         const value = nativePointers
           ? await nativePointers.point(scope.conversationId, point, () => assertScope(token, scope))
           : { heldMs: 0 }
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, value }))
+        return
+      }
+      if (request.url === "/computer-drive") {
+        const drive = NativeDriveRequestSchema.parse(JSON.parse(await body(request, 4 * 1024)))
+        assertScope(token, scope)
+        const value = nativeDrives
+          ? nativeDrives.drive(scope.conversationId, drive, () => assertScope(token, scope))
+          : { state: "active" }
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, value }))
         return
       }
@@ -305,6 +319,7 @@ export async function startControlService(
       if (removedLatest && !hasReplacement) {
         previews?.revoked(conversationId, bindingId)
         nativePointers?.leave(conversationId)
+        nativeDrives?.leave(conversationId)
         await browser.releaseOwner(bindingId)
       }
     },
@@ -318,6 +333,7 @@ export async function startControlService(
       server.close()
       previews?.close()
       nativePointers?.close()
+      nativeDrives?.close()
       browser.close()
     },
   }

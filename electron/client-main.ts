@@ -43,6 +43,7 @@ import { DesktopLink } from "./desktop-link.js"
 import { deskPageAnswers, machineAnswers } from "./desktop-answers-electron.js"
 import { liveVideoAnswers } from "./live-video-electron.js"
 import type { AgentPointerOverlay } from "./agent-pointer-electron.js"
+import type { AgentDriveOverlay } from "./agent-drive-electron.js"
 import { desktopUpdates, type DesktopUpdates } from "./desktop-updates-electron.js"
 import { packagedDistribution } from "@mako/host/application/distribution"
 import { deskUrlPolicy } from "@mako/host/control/desk-policy"
@@ -765,12 +766,25 @@ async function start() {
   // Loaded at an agent's first native action, off the path to the first window.
   let agentPointer: Promise<AgentPointerOverlay> | undefined
   const pointerOverlay = () => (agentPointer ??= import("./agent-pointer-electron.js").then(({ AgentPointerOverlay }) => new AgentPointerOverlay({ directory })))
+  // The windows agents drive on this screen: a glow and Stop around each, and a pause when the person takes one over,
+  // which the Mac helper hears. Loaded at an agent's first input to an app, like the pointer.
+  let agentDrive: Promise<AgentDriveOverlay> | undefined
+  const driveOverlay = () => (agentDrive ??= import("./agent-drive-electron.js").then(({ AgentDriveOverlay }) => new AgentDriveOverlay({
+    directory,
+    helper: process.platform !== "darwin" ? undefined : app.isPackaged ? join(dirname(process.execPath), "mako-sleep-watch") : join(app.getAppPath(), "build", "mako-sleep-watch"),
+    send: (frame) => desktopLink?.frame(frame),
+    log: (message) => hostLog("desktop", message),
+    // A checkout's proof films a pause from a process it names, since nothing a program posts is the hardware's.
+    ...(!app.isPackaged && Number(process.env.MAKO_DRIVE_PROOF_PERSON) > 0 && { proofPerson: Number(process.env.MAKO_DRIVE_PROOF_PERSON), capturable: true }),
+    ...(!app.isPackaged && (process.env.MAKO_DRIVE_PROOF_THEME === "light" || process.env.MAKO_DRIVE_PROOF_THEME === "dark") && { theme: process.env.MAKO_DRIVE_PROOF_THEME }),
+  })))
   desktopLink = new DesktopLink({
     socket: () => runtime.socket,
     role,
     handlers: {
       ...machineAnswers(focusForPermission, directory),
       "agent-pointer": async (pointer) => (await pointerOverlay()).show(pointer),
+      "agent-drive": async (drive) => ("leave" in drive && !agentDrive ? false : (await driveOverlay()).show(drive)),
       ...pages.handlers,
       ...video.handlers,
       "update-check": () => updater.check(),
@@ -781,6 +795,10 @@ async function start() {
       video.forget()
       pages.forget()
       void agentPointer?.then((overlay) => overlay.dispose())
+      void agentDrive?.then((overlay) => {
+        overlay.dispose()
+        agentDrive = undefined
+      })
     },
   })
   desktopLink.start()

@@ -163,6 +163,24 @@ Refs belong to the exact target's latest observation and expire on mutation.
 Coordinates require that target's latest screenshot `view` token. Reobserve
 before the next ref-based action; never carry tokens by label or position.
 Unknown outcomes require observation and are never automatically replayed.
+
+`handle.steps([...], {allowDestructive?})` sends several inputs in one call,
+so a short flow costs one turn without the agent writing its own checks
+between them. Each step is sent once, in order, and finds its element fresh
+by role and name, since a ref expires after the first input. A step's
+`expect` is waited for before the next step is sent; the first change that
+doesn't appear stops the rest with `step-unmet`, naming the step, what it
+expected and what the target showed instead. A step that fails keeps its own
+code and outcome, and an unknown one is never sent again. Before anything is
+sent, every step and expectation is checked, and a press on a control named
+for deleting, sending, paying, publishing or closing (or a command chord
+that quits, closes, sends or deletes) is refused with `destructive-step`
+unless the call passes `allowDestructive: true`. A click on a point can't be
+judged by its name, so it must say `destructive` itself. The judgment is a
+word list, so a step that only looks destructive can say `destructive:
+false`; `packages/control/test/batch-steps.mjs` replays an unmet change, an
+unknown outcome and the destructive refusals against a fake window.
+
 Native background/foreground routing remains host-owned. Page leases,
 generations and action-scoped focus emulation remain BrowserService-owned.
 Raw driver/page access is explicit through `control.native`, `window.raw` or
@@ -288,11 +306,36 @@ the process's first low-latency session; the helper now starts that session, and
 until it's ready, as soon as it knows the size. [The streaming notes](local-control-streaming.md#december-10-the-mac-helpers-memory-its-pipeline-and-its-first-frame)
 have the measurements.
 
+A browser recording's pictures are composed by the video helper, not drawn on the host. The host hands the helper the
+screencast JPEG as it came, registers each sprite (the pointer in a pose, a ripple's phase, a key hint) once, and per
+picture sends only the canvas, the window and where each sprite goes: a few dozen bytes. The helper decodes the JPEG
+(VideoToolbox on a Mac, libjpeg-turbo on Linux), scales it with a C port of the libvips resize sharp uses, blends the
+sprites and encodes. The pointer still has one source: the host rasterizes every sprite with the same code and motion
+as before (`recording-render.ts`, `pointer-art.ts`), and the helper never draws, eases or moves anything, so a
+recording looks as it did. A helper that can't compose (Windows, an older build) says so to `mako-video features` and
+gets pictures rendered on the host as before; so does a picture sharp would decode at a fraction of its size. At
+1080p60 the host went from 0.63–0.65 cores to 0.16–0.17 on a Mac.
+[The streaming notes](local-control-streaming.md#december-11-recordings-composed-in-the-video-helper) have the
+measurements and the frame-by-frame comparison with the host's drawing.
+
 While someone watches, an agent's pointer input in an app's window waits for Mako's own pointer to glide there
 (280–650 ms), drawn over the window on the person's screen by a click-through, content-protected overlay from the
 desktop app and over the window's picture in the desk's preview card. The screen shows it only where the person can
 see the input land; nobody watching, nothing waits. [How a recording looks](local-control-recording-look.md#the-live-pointer-in-an-apps-window)
 has the gate, the overlay and their costs. The driver's own agent cursor stays quiet, below.
+
+While an agent sends input to an app on the person's own screen, the desktop app draws a soft glow around that window
+and a small bar under it, "Mako is using this window" with Stop. The person's own keyboard, mouse or trackpad in that
+window, a key while its app is in front, or Escape anywhere pauses the Thread's computer use at once: its next input is
+refused before the driver hears it as `person-paused`, a decision of the person's and never a failure, and it resumes
+with Resume on the bar or their next message. Stop ends it for the rest of the turn. Mako's own synthesized input
+never pauses it. [Who drives a window](local-control-drive.md) has the input watch, the host's gate and the words an
+agent reads.
+
+A native screenshot's view token holds where its window was. A coordinate action with it is refused before any input,
+as `window-changed`, once the window moved, was resized, left the screen or got a sheet or dialog of its app over it;
+the refusal says what changed and to take a new screenshot. Raw `get_window_state` screenshots return the same token,
+and actions without one go as before ([the API page](local-control-api.md) has the rules and their cost).
 
 The driver's agent cursor is quieted per session. It glides an overlay
 along a Dubins path to every new target and awaits the arrival before
@@ -453,6 +496,23 @@ those flags, Chromium asks the login keychain for its "Chromium Safe Storage"
 key and the person sees a dialog for it. Its navigations can also stall until
 someone answers. A person's own browser on their own profile never gets these
 flags, because its cookies are encrypted with their real key.
+
+The dialog does more harm than the one browser it stalls. While it is open,
+other programs' reads of the login keychain wait behind it, and agents' coding
+tools keep their sign-ins there. On 2026-12-11 a benchmark started Chrome for
+Testing by hand, without the flags, and its dialog stayed open for over an hour.
+Fins failed as signed out, Threads hung while starting, and Mako had to be
+restarted. So the flags are a rule, not a habit: every launch takes them from
+`ownProfileChromiumFlags`, directly or through `HEADLESS_CHROME_ARGS`
+(`scripts/lib/headless-chrome.ts`), and never copies the flag by hand.
+`scripts/check-chromium-launch-flags.mjs` runs in `npm run lint`. It fails any
+array of launch arguments that holds `--remote-debugging-port`,
+`--remote-debugging-pipe`, `--user-data-dir=` or `--headless=` without them. It
+also fails a Playwright launch with `ignoreDefaultArgs`, which drops the
+no-keychain flags Playwright otherwise adds itself. The few launches that rightly
+go without the flags are listed in the check, each with its reason: the person's
+own application, Mako itself, and Windows-only scripts. A scratch script outside
+the repository isn't checked, so it imports the same function.
 
 External browsers are capability-discovered Chromium profiles, not a product
 allowlist: `browser-extension-setup.ts` recognizes bounded user-data roots from
