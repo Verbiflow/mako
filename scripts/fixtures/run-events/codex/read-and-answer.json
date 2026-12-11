@@ -3,8 +3,8 @@
  "events": [
   {
    "v": 1,
-   "seq": 2,
-   "at": "2026-12-07T12:00:01.000Z",
+   "seq": 5,
+   "at": "2026-12-07T12:00:04.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.started",
@@ -12,8 +12,8 @@
   },
   {
    "v": 1,
-   "seq": 2,
-   "at": "2026-12-07T12:00:01.000Z",
+   "seq": 5,
+   "at": "2026-12-07T12:00:04.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",
@@ -231,12 +231,42 @@
    "turn": "request-1",
    "type": "message.delta",
    "message": "46.3",
-   "text": "Friday, after QA signs off on Thursday."
+   "text": "Friday, "
   },
   {
    "v": 1,
-   "seq": 75,
-   "at": "2026-12-07T12:01:14.000Z",
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "46.3",
+   "text": "after "
+  },
+  {
+   "v": 1,
+   "seq": 57,
+   "at": "2026-12-07T12:00:56.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "46.3",
+   "text": "QA "
+  },
+  {
+   "v": 1,
+   "seq": 59,
+   "at": "2026-12-07T12:00:58.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "46.3",
+   "text": "signs off on Thursday."
+  },
+  {
+   "v": 1,
+   "seq": 74,
+   "at": "2026-12-07T12:01:13.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.completed",
@@ -245,8 +275,8 @@
   },
   {
    "v": 1,
-   "seq": 75,
-   "at": "2026-12-07T12:01:14.000Z",
+   "seq": 74,
+   "at": "2026-12-07T12:01:13.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.completed",
@@ -265,8 +295,8 @@
   },
   {
    "v": 1,
-   "seq": 75,
-   "at": "2026-12-07T12:01:14.000Z",
+   "seq": 74,
+   "at": "2026-12-07T12:01:13.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.result",
@@ -279,8 +309,8 @@
   },
   {
    "v": 1,
-   "seq": 75,
-   "at": "2026-12-07T12:01:14.000Z",
+   "seq": 74,
+   "at": "2026-12-07T12:01:13.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",

@@ -7,6 +7,7 @@ import { ExecutionContextSchema } from "./execution-context.js"
 import { LiveActionSchema } from "./live-actions.js"
 import { PromptAttachmentSchema } from "./prompt-attachments.js"
 import { StoredFailureFields, readStoredFailure } from "./provider-failure-evidence.js"
+import { RETRY_CAUSES, readRetry } from "./retry-cause.js"
 import { MessageAnchorSchema } from "./message-anchor.js"
 import { ActorSchema } from "./thread-identity.js"
 import { INTERRUPTION_REASONS, readReason, type InterruptionReason } from "./live-conversations.js"
@@ -194,7 +195,9 @@ export const RequestRetrySchema = z.lazy(() => z.object({
   at: z.number(),
   attempt: z.number().int().positive(),
   since: z.number(),
-  cause: z.enum(["rate-limited", "provider-unavailable", "network", "launch-stalled", "busy"]),
+  cause: z.enum(RETRY_CAUSES),
+  /** A cause older builds don't know, beside the one they read (`savedRetry`); read back as `cause`. */
+  exactCause: z.string().optional(),
   reason: z.string(),
   until: z.number().optional(),
   /** A plan's limit or a throttle (`RequestRetry.limit`); an older build's row has none, and drops it. */
@@ -203,7 +206,7 @@ export const RequestRetrySchema = z.lazy(() => z.object({
   /** The person's own time from the limit card's Wait menu (`RequestRetry.chosen`); older builds drop it. */
   chosen: z.number().optional(),
   planned: z.number().optional(),
-}))
+}).overwrite(readRetry))
 
 /** One host-owned compaction incident. Original action receipts stay truthful and immutable. */
 const CompactionRecoveryBaseSchema = z.object({

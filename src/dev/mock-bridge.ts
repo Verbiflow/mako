@@ -3280,6 +3280,14 @@ export function installMockBridge() {
         emitRequests(id, { ...snapshot, session: { ...snapshot.session, status: "ready", connection: "hibernated" }, revision: snapshot.revision + 1, requests: [...snapshot.requests, waiting] })
         return waiting
       }
+      // "the keychain is locked": the sign-in's read finds this Mac's keychain locked or held by a dialog, as the host's
+      // does, and the message waits and goes by itself once it reads (`RetryCause` "keychain").
+      if (/the keychain is locked/i.test(text)) {
+        const at = Date.now()
+        const waiting: LiveRequest = { id: requestId, text, attachments, status: "held", retry: { at: at + 60_000, attempt: 3, since: at - 2 * 60_000, cause: "keychain", reason: "This Mac's keychain didn't answer for this login (it timed out): it's locked, or a keychain dialog is open. Mako tries again by itself." } }
+        emitRequests(id, { ...snapshot, session: { ...snapshot.session, status: "ready", connection: "hibernated" }, revision: snapshot.revision + 1, requests: [...snapshot.requests, waiting] })
+        return waiting
+      }
       // "fail as rate-limited", "fail as auth after it started", "hit the usage limit": a turn that fails the way
       // that kind does, with the provider's own words, so each failure row can be looked at.
       const failing = mockFailure(text)
@@ -4685,6 +4693,7 @@ const MOCK_FAILURES = new Map<ProviderFailureKind, string>([
   ["missing-folder", "/Users/you/mako-feature no longer exists. Open this in a folder that exists."],
   ["wrong-account", "This agent is signed in as sam@work.dev, not you@mako.dev, the account this session started with."],
   ["session-lost", "Session not found: 3f1c9a2e-5b7d-4e0a-9c11-2d4f6a8b0e13"],
+  ["keychain-denied", "This Mac's keychain refused this login (security exited 51). Send again, and when macOS asks, unlock the keychain or choose Always Allow."],
   ["unknown", "The agent ended the turn without a result."],
 ])
 
@@ -4710,7 +4719,7 @@ function mockFailure(text: string): { kind: ProviderFailureKind | "uncertain" | 
   const named = /^fail as ([a-z-]+)/i.exec(text.trim())?.[1]
   const kind = PROVIDER_FAILURE_KINDS.find((candidate) => candidate === named)
   if (!kind) return undefined
-  return { kind, error: MOCK_FAILURES.get(kind), started: /after it started/i.test(text), unsent: kind === "missing-folder" || kind === "wrong-account" || kind === "launch-failed" }
+  return { kind, error: MOCK_FAILURES.get(kind), started: /after it started/i.test(text), unsent: kind === "missing-folder" || kind === "wrong-account" || kind === "launch-failed" || kind === "keychain-denied" }
 }
 
 /** fseventsd as `?app=fseventsd` and `?app=fseventsd-restarted` read it, and healthy for every other scene. */

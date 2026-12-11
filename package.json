@@ -433,6 +433,7 @@
     "test:fin-quiet": "tsx scripts/test-fin-quiet.ts",
     "test:fin-collisions": "tsx scripts/test-fin-collisions.ts && tsx scripts/test-stacked-base.ts && tsx scripts/test-land-lease.ts",
     "test:held-digest": "tsx scripts/test-held-digest.ts",
+    "test:keychain-turns": "tsx --tsconfig tsconfig.scripts.json scripts/test-keychain-locked-turns.ts && tsx scripts/test-account-keychain.ts",
     "test:delivery-retry": "tsx scripts/test-provider-quota-evidence.ts && tsx scripts/test-host-failure-classification.ts && tsx scripts/test-host-failure-admission.ts && tsx scripts/test-limit-reset.ts && tsx scripts/test-delivery-retry.ts",
     "test:handoff": "tsx scripts/test-handoff.ts",
     "test:request-holds": "tsx scripts/test-request-holds.ts",

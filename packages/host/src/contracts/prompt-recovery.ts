@@ -1,5 +1,6 @@
 import type { LiveRequest } from "./live-conversations.js"
 import { describeProviderFailure, type ProviderFailureKind } from "./provider-failure.js"
+import { localWords } from "@mako/protocol/computer-words"
 
 /** A failed message's outcome, in a few words: the headline its recovery is shown under. */
 const FAILURE_TITLES = {
@@ -22,6 +23,8 @@ const FAILURE_TITLES = {
   "launch-failed": "Agent could not start",
   "launch-stalled": "Agent stopped responding while starting",
   "out-of-memory": "The machine ran out of memory",
+  "keychain-locked": localWords("Waiting for this Mac's keychain"),
+  "keychain-denied": "The keychain refused the sign-in",
   unknown: "Message could not be completed",
 } satisfies Record<ProviderFailureKind, string>
 
