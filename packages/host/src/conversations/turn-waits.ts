@@ -149,6 +149,16 @@ export class TurnWaits {
     if (wait.state === "armed") this.deps.changed?.(wait.conversation)
   }
 
+  /**
+   * Fires an armed wait before its time, because what it waited on is over: Mako's Shiver check-in once its Shiver has
+   * nothing left at work (`Agents.checkInsPast`). Its delivery decides what, if anything, the conversation hears.
+   */
+  fireNow(id: string): void {
+    const wait = this.deps.store()?.armedTurnWaits().find((armed) => armed.id === id)
+    if (!wait || this.stopped) return
+    this.fire(wait, "met")
+  }
+
   /** Ends a wait without waking anyone, whoever asks; a fired one whose note hasn't gone is retired. */
   cancel(id: string, by: TurnWaitCancel): TurnWait | undefined {
     const store = this.deps.store()

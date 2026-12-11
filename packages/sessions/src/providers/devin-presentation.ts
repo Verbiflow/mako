@@ -3,10 +3,11 @@ import { z } from "zod"
 import type { AttachmentContent } from "../content.js"
 
 /**
- * Devin's reference markup as Devin 3000.10.23 streams it to its client,
+ * Devin's reference markup as Devin 3000.17.16 streams it to its client,
  * outside code: `<ref_file file="P" />` becomes `[name](file://P)` and
- * `<ref_snippet file="P" lines="2-4" />` becomes `[name:2-4](file://P)`.
- * Its store keeps the model's tags.
+ * `<ref_snippet file="P" lines="2-4" />` becomes `[name:2-4](file://P#L2-L4)`.
+ * Its store keeps the model's tags. Builds before 3000.17.16 streamed the
+ * lines in the label only; the desk reads both alike (`citation-markdown.ts`).
  */
 export function devinReferences(text: string): string {
   return text
@@ -19,7 +20,9 @@ export function devinReferences(text: string): string {
             (_match, file: string | undefined, snippet: string | undefined, lines: string | undefined) => {
               const path = file ?? snippet ?? ""
               const name = path.split("/").at(-1) ?? path
-              return `[${lines ? `${name}:${lines}` : name}](file://${path})`
+              const range = lines === undefined ? null : /^(\d+)(?:-(\d+))?$/.exec(lines)
+              const fragment = range ? `#L${range[1]}${range[2] ? `-L${range[2]}` : ""}` : ""
+              return `[${lines ? `${name}:${lines}` : name}](file://${path}${fragment})`
             }
           )
     )
