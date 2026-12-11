@@ -1617,6 +1617,33 @@ try {
     Date.now = realNow
   }
   assert.equal(arms() - armsBeforeEarly, 1, "a timer that fires early still leaves the deadline's arm the last")
+  // A wait whose page answered no arm has checked nothing, so it looks once more before answering. On a CI Mac the page
+  // didn't answer a 500 ms wait's only arm in time, and a selector that isn't CSS came back as not met. The look needs
+  // no page timer: a held arm (a tab whose timers don't run) still ends as not met, as above, a selector that isn't CSS
+  // is refused, and a page that answers the look no more than the arm is said not to have answered.
+  fixture.page.selectorError = "'[[bad' is not a valid selector."
+  await assert.rejects(
+    run("task-c", { action: "wait", target: c, for: { selector: "[[bad" }, timeoutMs: 300 }),
+    /is not valid CSS: '\[\[bad' is not a valid selector/,
+    "a selector that isn't CSS is refused though the page held its arm past the deadline"
+  )
+  fixture.page.selectorError = undefined
+  fixture.holdNextLook()
+  await assert.rejects(
+    run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 300 }),
+    /didn't answer by the wait's deadline/,
+    "a page that answered nothing doesn't have its condition called unmet"
+  )
+  // The page answers its arm at once, but the session's loop is then held past the arm's end before it reads the
+  // answer, as a busy runner holds it: the answer that came is read, not dropped for the end that fell due meanwhile.
+  fixture.whenWaitArrives((answer) => {
+    answer({ met: true, ms: 0 })
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1300)
+  })
+  const heldLoop = waitResult.parse(
+    await run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 1000 })
+  )
+  assert.equal(heldLoop.satisfied, true, "an answer that came while the loop was held still counts")
   const armsBeforeReveal = arms()
   const revealed = run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 5000 })
   for (const deadline = performance.now() + 2000; arms() === armsBeforeReveal;) {

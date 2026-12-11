@@ -413,13 +413,18 @@ Chrome runs about once a second, is not late. The page re-checks at most once
 per twice its last check's time, so reading a large page's text takes no more
 than a third of its time. Each watch lasts at most a second and is armed again
 with a fresh check, which catches text a stylesheet shows without a DOM change.
-The session holds the deadline too, since a hidden or paused tab may never run
-the page's own timer, and a navigation that replaces the document is watched
-again in the new one. The watch that reaches the deadline is the last: once it
-ends unmet the wait is over, even when a timer fired a few milliseconds early
-and the clock says a sliver is left. A wait that also names `url`, `title` or `networkIdle`
-checks every 50 ms from the session. An invalid `selector` is refused as
-`invalid-request`.
+The session holds the deadline too, 100 ms after each watch's end, since a
+hidden or paused tab may never run the page's own timer, and a navigation that
+replaces the document is watched again in the new one. The watch that reaches
+the deadline is the last: once it ends unmet the wait is over, even when a timer
+fired a few milliseconds early and the clock says a sliver is left. A page that
+answered no watch has had nothing checked, so the wait looks once more, which
+needs no page timer, before it answers; a page that doesn't answer that look
+within 100 ms either fails the wait as `timed-out` ("The page didn't answer by
+the wait's deadline") rather than calling the condition unmet. A wait that also
+names `url`, `title` or `networkIdle` checks every 50 ms from the session. An
+invalid `selector` is refused as `invalid-request`, by a watch or by that last
+look.
 
 A click sends its move, press and release at once rather than waiting for
 each reply: Chromium answers a move only at its next animation frame, which

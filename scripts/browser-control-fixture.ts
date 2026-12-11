@@ -65,6 +65,8 @@ export async function browserFixture() {
     historyIndex: number
     history: string[]
     selectorPresent: boolean
+    /** The syntax error a one-off look at the selector answers, as a page does for a selector that isn't CSS. */
+    selectorError?: string
     inflight: number
     coarseView: boolean
     /** window.devicePixelRatio. Screenshots come back at this many pixels per CSS pixel. */
@@ -98,6 +100,8 @@ export async function browserFixture() {
   }
   let delayed: (() => void) | undefined
   const heldWaits: Array<() => void> = []
+  let holdLook = false
+  let waitArrives: ((answer: (value: JsonValue) => void) => void) | undefined
   const waitFailures: string[] = []
   let holdStop = false
   let delayedStop: (() => void) | undefined
@@ -231,11 +235,17 @@ export async function browserFixture() {
             // A page-side wait answers once the selector appears, as a real page's mutation would; until then it is
             // held, as on a page whose timers never run, and the session must end it at its deadline.
             const failure = waitFailures.shift()
+            const arrives = waitArrives
+            waitArrives = undefined
             if (failure !== undefined) fail(failure)
+            else if (arrives) arrives((value) => reply({ result: { value } }))
             else if (page.selectorPresent) reply({ result: { value: { met: true, ms: 0 } } })
             else heldWaits.push(() => reply({ result: { value: { met: true, ms: 0 } } }))
-          } else if (expression.includes("wantSelector"))
-            reply({ result: { value: { met: page.selectorPresent, ms: 0 } } })
+          } else if (expression.includes("wantSelector")) {
+            // A held look is a page that answers nothing at all.
+            if (holdLook) holdLook = false
+            else reply({ result: { value: page.selectorError ?? { met: page.selectorPresent, ms: 0 } } })
+          }
           else if (command.params.contextId !== undefined)
             reply({
               result: { value: `frame-context-${command.params.contextId}` },
@@ -579,6 +589,14 @@ export async function browserFixture() {
     revealSelector() {
       page.selectorPresent = true
       for (const answer of heldWaits.splice(0)) answer()
+    },
+    /** The next one-off look at a wait's condition is never answered, as by a page that has stopped answering. */
+    holdNextLook() {
+      holdLook = true
+    },
+    /** The next page-side wait is handed to this as it arrives, with what answers it, instead of being held. */
+    whenWaitArrives(handler: (answer: (value: JsonValue) => void) => void) {
+      waitArrives = handler
     },
     /** The next page-side wait fails with this protocol error, such as a navigation destroying its context. */
     failNextWait(message: string) {
