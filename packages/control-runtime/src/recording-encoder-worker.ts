@@ -7,7 +7,7 @@ import {
   RecordingRenderer,
   type RecordingLayout,
 } from "./recording-render.js"
-import { helperComposes } from "./video-helper.js"
+import { helperComposes } from "./video-helper-composite.js"
 
 const port = parentPort
 if (!port) throw new Error("Video encoder must run in its owned worker")

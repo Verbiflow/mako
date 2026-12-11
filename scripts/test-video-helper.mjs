@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url"
 import { BrowserVideo } from "../packages/control-runtime/dist/browser.js"
 import { VideoHelper, helperCapture } from "../packages/control-runtime/dist/desktop.js"
 import { decodeControlVideo } from "../packages/control-runtime/dist/contracts/control-video.js"
-import { againBody, composedPictureBody, helperCommandHeader, releaseBody, spriteBody } from "../packages/control-runtime/dist/video-helper.js"
+import { againBody, composedPictureBody, helperCommandHeader, releaseBody, spriteBody } from "../packages/control-runtime/dist/video-helper-composite.js"
 import sharp from "sharp"
 
 const repo = resolve(fileURLToPath(import.meta.url), "../..")
@@ -230,10 +230,10 @@ try {
   const encodedUnits = []
   let encodedEnded
   const encoding = new VideoHelper(helper, { kind: "frames" }, { fps: 30 }, { unit: (packet) => encodedUnits.push(packet), ended: (reason) => (encodedEnded = reason) })
-  encoding.sprite(9, spriteWidth, spriteHeight, sprite)
-  encoding.compose(11, 500, layout([{ id: 9, left: 30, top: 30 }], page), () => {})
-  encoding.again(12, 533, () => {})
-  encoding.release(9)
+  encoding.instruct("S", spriteBody(9, spriteWidth, spriteHeight, sprite))
+  encoding.send(composedPictureBody(11, 500, layout([{ id: 9, left: 30, top: 30 }], page)), () => {})
+  encoding.send(againBody(12, 533), () => {})
+  encoding.instruct("X", releaseBody(9))
   await until(() => encodedUnits, (sent) => sent.length === 2, "a unit for the composed picture and one for its again")
   assert.deepEqual(encodedUnits.map((unit) => [unit.kind, unit.sequence, unit.capturedAt, unit.width, unit.height]), [["key", 11, 500, 64, 48], ["delta", 12, 533, 64, 48]])
   encoding.key()

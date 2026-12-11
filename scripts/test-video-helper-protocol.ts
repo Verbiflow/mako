@@ -9,7 +9,7 @@ import { VideoHelper, helperCapture, helperWindowSource, linuxDesktop, portalMon
 import { decodeControlVideo, type ControlVideoPacket } from "@mako/control-runtime/contracts"
 import { writeFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
-import { helperComposes } from "../packages/control-runtime/src/video-helper.js"
+import { againBody, composedPictureBody, helperComposes, releaseBody, spriteBody } from "../packages/control-runtime/src/video-helper-composite.js"
 import { HelperSprites } from "../packages/control-runtime/src/recording-encoder-process.js"
 import { RECORDING_BACKGROUND, RecordingRenderer } from "../packages/control-runtime/src/recording-render.js"
 
@@ -111,12 +111,12 @@ assert.equal(await helperComposes(composing), true)
   const sent: { canvas: number[]; sprites: number[][] }[] = []
   for (const [index, { at, overlay }] of timeline.entries()) {
     const layout = await renderer.layout(frame, at, overlay, 640, 360)
-    const ids = sprites.place(layout, (id, sprite) => helper.sprite(id, sprite.width, sprite.height, Buffer.alloc(sprite.width * sprite.height * 4)), (id) => helper.release(id))
+    const ids = sprites.place(layout, (id, sprite) => helper.instruct("S", spriteBody(id, sprite.width, sprite.height, Buffer.alloc(sprite.width * sprite.height * 4))), (id) => helper.instruct("X", releaseBody(id)))
     sent.push({ canvas: [layout.canvas.width, layout.canvas.height, layout.canvas.left, layout.canvas.top], sprites: ids.map((item) => [item.id, item.left, item.top]) })
     await new Promise<void>((resolve, reject) =>
-      helper.compose(index + 1, at, { width: 640, height: 360, background: RECORDING_BACKGROUND, canvas: layout.canvas, sprites: ids, jpeg: index ? undefined : Buffer.from([0xff, 0xd8, 0xff, 0xd9]) }, (error) => (error ? reject(error) : resolve())))
+      helper.send(composedPictureBody(index + 1, at, { width: 640, height: 360, background: RECORDING_BACKGROUND, canvas: layout.canvas, sprites: ids, jpeg: index ? undefined : Buffer.from([0xff, 0xd8, 0xff, 0xd9]) }), (error) => (error ? reject(error) : resolve())))
   }
-  await new Promise<void>((resolve, reject) => helper.again(9, 700, (error) => (error ? reject(error) : resolve())))
+  await new Promise<void>((resolve, reject) => helper.send(againBody(9, 700), (error) => (error ? reject(error) : resolve())))
   await until(() => read().filter((entry, index) => index >= start && entry.type === "F").length === timeline.length + 1, "every composed picture")
   const log = read().slice(start).filter((entry) => !entry.args)
   // Each id is sent once, before any picture names it.

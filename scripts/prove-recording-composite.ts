@@ -25,7 +25,7 @@ import { z } from "zod"
 import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 import { RECORDING_BACKGROUND, RecordingRenderer, type RecordingOverlay } from "../packages/control-runtime/src/recording-render.js"
 import { HelperSprites, premultiply } from "../packages/control-runtime/src/recording-encoder-process.js"
-import { againBody, composedPictureBody, helperCommandHeader, releaseBody, spriteBody } from "../packages/control-runtime/src/video-helper.js"
+import { againBody, composedPictureBody, helperCommandHeader, releaseBody, spriteBody } from "../packages/control-runtime/src/video-helper-composite.js"
 import { captionAt, pointerAt, zoomAt, type KeySample, type PointerSample } from "../packages/control-runtime/src/recording-motion.js"
 
 const flag = (name: string) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.split("=").slice(1).join("=")

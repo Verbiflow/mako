@@ -6,7 +6,7 @@
 // sharp's `contain` does (scale.c, libvips' arithmetic), fills the ground around it, keeps the zoom's window, and
 // blends the premultiplied sprites the host gave it at the places it gave, in its order.
 //
-// The commands (packages/control-runtime/src/video-helper.ts), each a body after the helper's type byte and length:
+// The commands (packages/control-runtime/src/video-helper-composite.ts), each a body after the helper's type byte and length:
 //   'S'  a sprite: u32 id, u16 width, u16 height, then width·height premultiplied R,G,B,A bytes. Kept until released.
 //   'X'  a sprite let go: u32 id.
 //   'F'  format 3, a picture to compose: u8 3, u32 sequence, f64 capture time, u16 width, u16 height, u8 R,G,B of the

@@ -446,7 +446,7 @@ not know is negotiated, never assumed: the host asks `mako-video features` as ea
 recording pictures (`'S'`, `'X'`, `'F'` formats 3 and 4) only to a helper that answers `"composite"` at the host's
 `RECORDING_COMPOSITE_VERSION`. Any other helper, an older one that prints its usage, or one whose answer can't be read
 gets rendered pictures as before (`scripts/test-video-helper-protocol.ts`, `scripts/test-recording-composite.ts`). A
-change to a composed picture's layout raises both versions, `RECORDING_COMPOSITE_VERSION` in `video-helper.ts` and
+change to a composed picture's layout raises both versions, `RECORDING_COMPOSITE_VERSION` in `video-helper-composite.ts` and
 `MV_COMPOSITE_VERSION` in `composite.h`.
 
 The public API's v1 promises the names in `packages/protocol/stable-public-api.json`: its calls, the fields of what

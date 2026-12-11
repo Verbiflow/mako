@@ -15,7 +15,8 @@ import { ControlRecording } from "../packages/control-runtime/src/control-record
 import { readMp4 } from "../packages/control-runtime/src/mp4.js"
 import { HelperSprites, premultiply } from "../packages/control-runtime/src/recording-encoder-process.js"
 import { RECORDING_BACKGROUND, RecordingRenderer, type RecordingOverlay } from "../packages/control-runtime/src/recording-render.js"
-import { composedPictureBody, helperCommandHeader, helperComposes, spriteBody, releaseBody, videoHelperExecutable } from "../packages/control-runtime/src/video-helper.js"
+import { composedPictureBody, helperCommandHeader, helperComposes, spriteBody, releaseBody } from "../packages/control-runtime/src/video-helper-composite.js"
+import { videoHelperExecutable } from "../packages/control-runtime/src/video-helper.js"
 
 const helper = videoHelperExecutable()
 if (process.platform === "win32" || !helper || !(await helperComposes(helper))) {

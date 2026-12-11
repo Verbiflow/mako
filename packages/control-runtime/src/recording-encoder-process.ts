@@ -2,7 +2,8 @@ import { rename, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { Mp4Writer, readMp4 } from "./mp4.js"
 import { onMac, onWindows } from "./platform.js"
-import { VideoHelper, videoHelperExecutable, type ComposedPicture } from "./video-helper.js"
+import { VideoHelper, videoHelperExecutable } from "./video-helper.js"
+import { againBody, composedPictureBody, releaseBody, spriteBody, type ComposedPicture } from "./video-helper-composite.js"
 import { RECORDING_BACKGROUND, type RecordingLayout, type Sprite } from "./recording-render.js"
 
 /** The quality recordings ask the helper for: VideoToolbox's 0.85, or OpenH264's quantizer 21. */
@@ -162,16 +163,16 @@ export class RecordingEncoderProcess {
     if (this.failure) return Promise.reject(new Error(this.failure))
     const sprites = this.sprites.place(
       layout,
-      (id, sprite) => this.helper.sprite(id, sprite.width, sprite.height, premultiply(sprite)),
-      (id) => this.helper.release(id)
+      (id, sprite) => this.helper.instruct("S", spriteBody(id, sprite.width, sprite.height, premultiply(sprite))),
+      (id) => this.helper.instruct("X", releaseBody(id))
     )
     const picture: ComposedPicture = { width: this.width, height: this.height, background: RECORDING_BACKGROUND, canvas: layout.canvas, sprites, jpeg }
-    return this.submit(atMs, (sequence, taken) => this.helper.compose(sequence, atMs, picture, taken))
+    return this.submit(atMs, (sequence, taken) => this.helper.send(composedPictureBody(sequence, atMs, picture), taken))
   }
 
   /** The last picture again, presented `atMs` into the video. */
   again(atMs: number) {
-    return this.submit(atMs, (sequence, taken) => this.helper.again(sequence, atMs, taken))
+    return this.submit(atMs, (sequence, taken) => this.helper.send(againBody(sequence, atMs), taken))
   }
 
   /** Sprites sent to the helper so far. */

@@ -1,4 +1,3 @@
-import { z } from "zod"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { existsSync, mkdirSync } from "node:fs"
 import { homedir } from "node:os"
@@ -9,7 +8,7 @@ import type { VideoSource, LiveEncoderFactory } from "./browser-video.js"
 import { CONTROL_VIDEO_DATA_LIMIT, decodeControlVideo, type ControlVideoPacket } from "./contracts/control-video.js"
 import { resolveExecutable } from "./executable.js"
 import { onMac, onWindows, type LinuxDesktop } from "./platform.js"
-import { command, spawn } from "./processes.js"
+import { spawn } from "./processes.js"
 
 /**
  * Mako's video helper: a small native program that captures and encodes H.264 without FFmpeg
@@ -95,111 +94,6 @@ export function portalMonitor(desktop: LinuxDesktop, env: NodeJS.ProcessEnv = pr
 }
 
 const PICTURE = { jpeg: 0, rgb: 1, rgba: 2 } as const
-
-/**
- * The version of the recording picture this host sends (`VideoHelper.compose`): a screencast JPEG the helper decodes,
- * drawn as sharp's `contain` into a canvas whose window is kept, with sprites it was given placed over it. A helper
- * offers it by naming it in `mako-video features`; one that doesn't is sent finished RGB pictures instead.
- */
-export const RECORDING_COMPOSITE_VERSION = 1
-
-/** What `mako-video features` says, as far as this host reads it: the recording picture version it composes, if any. */
-const HelperFeatures = z.lazy(() => z.object({ composite: z.number().optional() }))
-
-/**
- * What a helper says it can do (`mako-video features`, a JSON object on its last line), asked as a recording starts. A
- * helper too old to say, or one that fails to answer, offers nothing beyond capture and encoding.
- */
-export async function videoHelperFeatures(executable: string): Promise<z.infer<typeof HelperFeatures>> {
-  const [file, prefix] = /\.[cm]?js$/.test(executable) ? [process.execPath, [executable]] : [executable, []]
-  try {
-    const { stdout } = await command(file, [...prefix, "features"], { timeout: 5_000, windowsHide: true })
-    return HelperFeatures.safeParse(JSON.parse(stdout.trim().split("\n").at(-1) ?? "")).data ?? {}
-  } catch {
-    return {}
-  }
-}
-
-/** Whether a helper composes recording pictures itself, at the version this host sends. */
-export async function helperComposes(executable: string): Promise<boolean> {
-  return (await videoHelperFeatures(executable)).composite === RECORDING_COMPOSITE_VERSION
-}
-
-/** One recording picture for a composing helper: where the page's picture and each sprite go. */
-export interface ComposedPicture {
-  /** The picture's size. */
-  width: number
-  height: number
-  /** The ground where the page's picture doesn't reach. */
-  background: { r: number; g: number; b: number }
-  /** The page's picture is resized into this as sharp's `contain` does, and the window at `left`/`top` kept. */
-  canvas: { width: number; height: number; left: number; top: number }
-  /** Sprites the helper was given (`VideoHelper.sprite`), drawn over the picture in this order, by top-left corner. */
-  sprites: { id: number; left: number; top: number }[]
-  /** The screencast's JPEG; none draws the page's picture of the last composed one again. */
-  jpeg?: Uint8Array
-}
-
-/** What starts a command as the helper reads it: its type, then its body's length (u32, big-endian). */
-export function helperCommandHeader(type: "K" | "B" | "R" | "F" | "V" | "S" | "X", length: number): Buffer {
-  const header = Buffer.alloc(5)
-  header.write(type, 0, "latin1")
-  header.writeUInt32BE(length, 1)
-  return header
-}
-
-/** An 'S' command's body: a sprite kept under `id`, premultiplied R, G, B, A bytes, `width`×`height`. */
-export function spriteBody(id: number, width: number, height: number, premultiplied: Uint8Array): Buffer {
-  const header = Buffer.alloc(8)
-  header.writeUInt32BE(id >>> 0, 0)
-  header.writeUInt16BE(width, 4)
-  header.writeUInt16BE(height, 6)
-  return Buffer.concat([header, premultiplied])
-}
-
-/** An 'X' command's body: the sprite under `id` let go. */
-export function releaseBody(id: number): Buffer {
-  const body = Buffer.alloc(4)
-  body.writeUInt32BE(id >>> 0, 0)
-  return body
-}
-
-/** A format 3 'F' command's body: a picture the helper composes (native/video-composite/composite.h). */
-export function composedPictureBody(sequence: number, capturedAt: number, picture: ComposedPicture): Buffer {
-  const jpeg = picture.jpeg ?? new Uint8Array(0)
-  const body = Buffer.alloc(34 + picture.sprites.length * 12 + jpeg.byteLength)
-  let at = 0
-  at = body.writeUInt8(3, at)
-  at = body.writeUInt32BE(sequence >>> 0, at)
-  at = body.writeDoubleBE(capturedAt, at)
-  at = body.writeUInt16BE(picture.width, at)
-  at = body.writeUInt16BE(picture.height, at)
-  at = body.writeUInt8(picture.background.r, at)
-  at = body.writeUInt8(picture.background.g, at)
-  at = body.writeUInt8(picture.background.b, at)
-  at = body.writeUInt16BE(picture.canvas.width, at)
-  at = body.writeUInt16BE(picture.canvas.height, at)
-  at = body.writeUInt16BE(picture.canvas.left, at)
-  at = body.writeUInt16BE(picture.canvas.top, at)
-  at = body.writeUInt16BE(picture.sprites.length, at)
-  for (const sprite of picture.sprites) {
-    at = body.writeUInt32BE(sprite.id >>> 0, at)
-    at = body.writeInt32BE(sprite.left, at)
-    at = body.writeInt32BE(sprite.top, at)
-  }
-  at = body.writeUInt32BE(jpeg.byteLength, at)
-  body.set(jpeg, at)
-  return body
-}
-
-/** A format 4 'F' command's body: the last picture the helper took, again at a later time. */
-export function againBody(sequence: number, capturedAt: number): Buffer {
-  const body = Buffer.alloc(13)
-  body.writeUInt8(4, 0)
-  body.writeUInt32BE(sequence >>> 0, 1)
-  body.writeDoubleBE(capturedAt, 5)
-  return body
-}
 
 /** One helper process: one capture or one stream of pictures, encoded at one rate. */
 export class VideoHelper {
@@ -307,37 +201,16 @@ export class VideoHelper {
       header.writeUInt16BE(size?.width ?? 0, 13)
       header.writeUInt16BE(size?.height ?? 0, 15)
     }
-    this.#send(Buffer.concat([header, bytes]), taken)
+    this.send(Buffer.concat([header, bytes]), taken)
   }
 
-  /**
-   * A sprite for composed pictures (`compose`), kept by the helper under `id` until released: premultiplied R, G, B, A
-   * bytes, `width`×`height`. Sent once; the pictures after it name it.
-   */
-  sprite(id: number, width: number, height: number, premultiplied: Uint8Array): void {
-    this.#command("S", spriteBody(id, width, height, premultiplied))
+  /** A sprite command ('S', 'X'), its body built in `video-helper-composite.ts`. */
+  instruct(type: "S" | "X", body: Uint8Array): void {
+    this.#command(type, body)
   }
 
-  /** The helper lets a sprite go; its id may be given again. */
-  release(id: number): void {
-    this.#command("X", releaseBody(id))
-  }
-
-  /**
-   * A recording picture the helper composes itself (`helperComposes`): it decodes the JPEG, resizes it into the canvas
-   * and keeps the window, and places the sprites over it. `taken` once the helper's input has it.
-   */
-  compose(sequence: number, capturedAt: number, picture: ComposedPicture, taken: (error?: Error) => void): void {
-    this.#send(composedPictureBody(sequence, capturedAt, picture), taken)
-  }
-
-  /** The last picture the helper took, encoded again at a later time. */
-  again(sequence: number, capturedAt: number, taken: (error?: Error) => void): void {
-    this.#send(againBody(sequence, capturedAt), taken)
-  }
-
-  /** A picture command, counted until the helper's input has it. */
-  #send(body: Uint8Array, taken?: (error?: Error) => void): void {
+  /** A picture command, counted until the helper's input has it: `picture`'s, or one `video-helper-composite.ts` built. */
+  send(body: Uint8Array, taken?: (error?: Error) => void): void {
     this.#writing++
     const sent = this.#command("F", body, (error) => {
       this.#writing--
@@ -372,9 +245,11 @@ export class VideoHelper {
   /** False when the command wasn't sent: the helper has ended or is closing. */
   #command(type: "K" | "B" | "R" | "F" | "V" | "S" | "X", body: Uint8Array, written?: (error?: Error | null) => void): boolean {
     if (this.#ended || this.#closing || !this.#child.stdin.writable) return false
-    // Two writes, corked into one, so a picture's bytes aren't copied to put the header before them.
+    const header = Buffer.alloc(5)
+    header.write(type, 0, "latin1")
+    header.writeUInt32BE(body.byteLength, 1)
     this.#child.stdin.cork()
-    this.#child.stdin.write(helperCommandHeader(type, body.byteLength))
+    this.#child.stdin.write(header)
     this.#child.stdin.write(body, written)
     this.#child.stdin.uncork()
     return true
