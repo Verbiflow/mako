@@ -2,7 +2,7 @@ import type { ConfigProposalView } from "@mako/host/contracts/config-proposals"
 import { compareItems, type FormField, type FormItem } from "@/lib/automation-form"
 
 /**
- * A rule, skill, server or hook proposal as its Inbox card reads it: a lead that says what it does in words ("Adds a
+ * A rule, skill, server, hook or lessons proposal as its Inbox card reads it: a lead that says what it does in words ("Adds a
  * rule:"), its settings as labelled fields and its prose as rules or paragraphs, each marked in place against what it
  * said before (the automation form's marks, `automation-form.ts`). Never a file's lines.
  */
@@ -35,8 +35,15 @@ function ruleLead(changed: readonly FormItem[]): string {
   return `${verb} ${count(changed.length, "rule")}:`
 }
 
+/** A merge of lessons: the older ones it folds in stay, marked replaced, so the card says so. */
+function lessonLead(changed: readonly FormItem[]): string {
+  const older = changed.filter((item) => item.mark === "removed").length
+  if (!older) return "Keeps this lesson:"
+  return `Keeps one lesson for ${older === 1 ? "an older one" : `${older} older ones`}, which stay, marked replaced:`
+}
+
 function lead(view: ConfigProposalView): string {
-  if (view.of === "rule") return ""
+  if (view.of === "rule" || view.of === "memory") return ""
   const noun = NOUN[view.of]
   switch (view.change) {
     case "create":
@@ -57,7 +64,7 @@ export function proposalForm(view: ConfigProposalView): ProposalFormRead {
     const items = compareItems(form.prose.before, form.prose.after)
     const changed = items.filter((item) => item.mark !== "same")
     const kept = items.filter((item) => item.mark === "same").map((item) => item.text)
-    return { lead: changed.length ? ruleLead(changed) : "It already says this.", fields: [], prose: { unit: "rule", items: changed }, kept, compared: true, removes: false, nothing: changed.length === 0 }
+    return { lead: changed.length ? (view.of === "memory" ? lessonLead(changed) : ruleLead(changed)) : "It already says this.", fields: [], prose: { unit: "rule", items: changed }, kept, compared: true, removes: false, nothing: changed.length === 0 }
   }
   const compared = view.change === "update" || view.change === "enable"
   const fields: FormField[] = form.fields.flatMap((field): FormField[] => {

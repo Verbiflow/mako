@@ -22,11 +22,13 @@ function whereWords(view: ConfigProposalView): string {
       return view.target.charAt(0).toUpperCase() + view.target.slice(1)
     case "hook":
       return `Hook ${view.target}, ${view.scope === "you" ? "in your settings" : "in this project's files"}`
+    case "memory":
+      return `Lessons on ${view.target}, ${view.scope === "you" ? "remembered for you" : "remembered in this folder"}`
   }
 }
 
 /** What a stale one says when its kind gave no note. */
-const STALE = { skill: "the skill", mcp: "the server", rule: "these rules", hook: "the file" } as const satisfies Record<Exclude<ProposalKind, "automation">, string>
+const STALE = { skill: "the skill", mcp: "the server", rule: "these rules", hook: "the file", memory: "these lessons" } as const satisfies Record<Exclude<ProposalKind, "automation">, string>
 
 /** Inline code as the transcript's prose draws it (`.mako-prose code`): a touch smaller than the words around it. */
 const INLINE_CODE = "bg-raised px-[0.34em] py-[0.08em] font-mono text-[0.88em] [box-decoration-break:clone]"
