@@ -13,7 +13,6 @@ import { ComputerObservationClient } from "./computer-observation-client.js"
 import { NativePointerAnnouncer, NativePointerGeometry, nativePointVisible, VISIBILITY_LIMIT_MS } from "./native-pointer.js"
 import { driveRefusal, NativeDriveGate, PERSON_FAULTS } from "./native-drive.js"
 import type { NativeDriveRequest } from "./contracts/native-drive.js"
-import { ListedWindowsSchema, placeChange, placeRefusalMessage, windowPlace, type WindowPlace } from "./window-place.js"
 import { resolveDriverPaths } from "./computer-paths.js"
 import {
   ControlProgramRequestSchema,
@@ -123,7 +122,7 @@ const instructions = `Mako computer control is one program tool over a host-owne
 
 How to work: windows(pid) to pick the document window; view(target) to read it as one line per element; act('click', {element_token}, {postcondition: lines => lines.some(...)}) for a step whose intended result must be proved, since the compact delta and a provider-neutral receipt come back together; omit postcondition when a changed/unchanged observation is enough to decide. fill(element_token, text) writes a field without a keyboard and proves it by read-back; submit(element_token) performs Enter without a keyboard; route(intent, target) selects the strongest proven route for exact, text, control, page, pointer, keyboard, menu or visual work, while routes(target) returns the complete capability set. Chain steps in one program when each follows from the last without your judgement, with expect() guarding assumptions and until() waiting for the screen; return when the next action needs model judgement. When the intent has a command, script({language, source}) runs AppleScript or JXA and shell({command}) runs a command line, both without touching focus; a Finder listing is one line there and eleven windows of accessibility on the GUI route. A window is about 800 tokens as view() lines and about 12,000 as get_window_state JSON: read with view, and use get_window_state when you need frames, actions or the screenshot. \`state\` persists between programs of this session (the helpers keep state.target and state.last there); \`console.log(value)\` adds a text block; \`emitImage(result)\` adds the image a result carries (get_window_state with its screenshot, zoom) with its snapshot receipt; \`artifacts.save(name, value)\` writes a value or image to a file and returns its path. Your session identity is supplied automatically and cannot collide with another task; never pass session.
 
-Long tasks: \`checkpoint({objective?, location?, remember?, completed?, pending?})\` keeps the bounded working set a later cell needs and \`recall()\` reads it. Store constraints, discoveries and evidence receipts there; put raw trees, screenshots and long prose in artifacts instead. Grounding: an element_token alone addresses an action, because Mako remembers which pid and window produced each snapshot; every read (view, act, until, get_window_state) takes a new snapshot and invalidates the earlier tokens for that window. Never carry a token by role or label: duplicate or reordered controls can make that target unsafe. fill() returns view, the exact newest lines from its read-back, so take the next token from written.view before another action. Screenshot coordinates are window-local pixels of that window's latest capture (element frames are screen points: subtract window_bounds and multiply by screenshot_scale); get_window_state's screenshot returns a view token; pass it as view on click, double_click, right_click, scroll, drag or move_cursor and Mako refuses the action, sending nothing, once the window has moved, been resized, left the screen or had a sheet or dialog of its app open over it (window-changed: take a new screenshot); without view the coordinates are sent as given. for a small target zoom a region and pass from_zoom:true with coordinates read off the zoom image. Reobserve after acting: transport success is not proof the UI changed, and a timeout or cancellation does not prove an action did not run. A stale token or a missing window means rediscover, never another window.
+Long tasks: \`checkpoint({objective?, location?, remember?, completed?, pending?})\` keeps the bounded working set a later cell needs and \`recall()\` reads it. Store constraints, discoveries and evidence receipts there; put raw trees, screenshots and long prose in artifacts instead. Grounding: an element_token alone addresses an action, because Mako remembers which pid and window produced each snapshot; every read (view, act, until, get_window_state) takes a new snapshot and invalidates the earlier tokens for that window. Never carry a token by role or label: duplicate or reordered controls can make that target unsafe. fill() returns view, the exact newest lines from its read-back, so take the next token from written.view before another action. Screenshot coordinates are window-local pixels of that window's latest capture (element frames are screen points: subtract window_bounds and multiply by screenshot_scale); for a small target zoom a region and pass from_zoom:true with coordinates read off the zoom image. Reobserve after acting: transport success is not proof the UI changed, and a timeout or cancellation does not prove an action did not run. A stale token or a missing window means rediscover, never another window.
 
 Background input, in order (details in the driver reference routes): 1 accessibility — fill, set_value and element_token clicks (action press/pick/confirm/open), for anything an observed element exposes; this is how a backgrounded Electron or Chromium field is written, since set_value replaces text where a keyboard would select-all and retype. 2 page route — launch_app({bundle_id, page_route: true}) starts an Electron or Chromium app in the background with a private DevTools port and registers it as browser 'app:<bundle_id>'; the browser object is available in every computer program (browser.tabs({browser}), browser.select, browser.click, browser.type, browser.press, browser.observe, browser.screenshot), with keyboard, pointer, DOM reads and screenshots that never touch focus. 3 command — script and shell. 4 window pointer with x,y. 5 pid keyboard (type_text, press_key, hotkey): native Cocoa fields only and never a Cmd chord — Mako refuses a background Cmd chord before it is posted because the installed keyboard path has not passed background Command delivery acceptance (force: true posts it anyway); a Chromium or Electron renderer that is not frontmost drops every posted key; the driver cannot read keys back, so send them through act() and let the delta say whether they landed, and treat mako_routes.status 'unconfirmed' as a reason to read, not to retry. 6 invoke_menu for a menu item or its shortcut: the driver fronts the application for the call and restores the previous frontmost app itself, so it requires foreground: true and reports fronted.ms. 7 delivery_mode:'foreground' with foreground: true: Mako verifies that the exact application and window are already frontmost and refuses otherwise; bring_to_front requires foreground: true too. Mako never fronts on its own, and a result never asks you to: the user is working in another application. Electron and Chromium windows ignore background scrolling on macOS; use their page route. Do not repeat text based on delivered_chars alone: the driver can report zero when the field received everything.
 
@@ -131,8 +130,6 @@ Results: every action resolves to the driver's structured data, and a refused ac
 
 Output and input file paths (screenshot_out_file, output_dir, destination_root, files) may be absolute, ~-rooted or relative to the working directory; Mako resolves symlinked parents such as /tmp before the driver inspects them. macOS permissions, Chrome debugging consent and provider tool approval are distinct.`
 const controlInstructions = controlReplDocumentation
-/** A screenshot's view token, as a coordinate action passes it back. */
-const ViewTokenSchema = z.string()
 const toolInputSchema = z.lazy(() => z.object({
   properties: z.record(z.string(), z.json()).optional(),
   required: z.array(z.string()).optional(),
@@ -213,9 +210,6 @@ const programImageReceiptSchema = z.lazy(() => z.object({
   window_id: z.number().int().positive().optional(),
   screenshot_scale: z.number().positive().optional(),
 }))
-/** Driver actions that take window-local screenshot coordinates; with a screenshot's `view`, Mako checks the window
- * is still where that screenshot saw it before sending (`window-place.ts`). */
-const COORDINATE_TOOLS: ReadonlySet<string> = new Set(["click", "double_click", "right_click", "scroll", "drag", "move_cursor"])
 const FRONTING_NOTE_ACTIONS: ReadonlySet<string> = new Set([
   "invoke_menu",
   "bring_to_front",
@@ -930,11 +924,9 @@ export function createControlSession(
   }
   const controlVisuals = new Map<
     string,
-    { view: string; native?: NativeCaptureGeometry; place?: WindowPlace }
+    { view: string; native?: NativeCaptureGeometry }
   >()
   const issuedViews = new Set<string>()
-  /** The view tokens a raw `get_window_state` screenshot returned, with the window's place when it was taken. */
-  const windowStateViews = new Map<string, { pid: number; windowId: number; place: WindowPlace }>()
   /** `token` is the driver's element token behind a native alias. */
   const controlRefs = new Map<
     string,
@@ -1323,32 +1315,6 @@ export function createControlSession(
     }
     snapshots.set(snapshot.snapshot_id, snapshot)
   }
-  /** Where a window is now, for a screenshot's view token (`window-place.ts`): one read of its app's windows. */
-  const currentPlace = async (pid: number, windowId: number, signal: AbortSignal): Promise<WindowPlace | undefined> => {
-    await tools()
-    const connection = client
-    if (!connection) return undefined
-    const reply = await connection.callTool("list_windows", { pid }, { signal, timeout: 5_000 })
-    // An answer that doesn't list the app's windows can't vouch for the place, so it reads as a window gone.
-    const listed = ListedWindowsSchema.safeParse(reply.structuredContent)
-    return listed.success ? windowPlace(listed.data, pid, windowId) : undefined
-  }
-  /** Refuses a coordinate action, before any input, when its screenshot's window has moved, resized or been covered. */
-  const assertPlace = async (taken: WindowPlace, pid: number, windowId: number, signal: AbortSignal) => {
-    let now: WindowPlace | undefined
-    try {
-      now = await currentPlace(pid, windowId, signal)
-    } catch (error) {
-      signal.throwIfAborted()
-      throw new ControlFault(
-        "window-unverified",
-        `Mako couldn't read where this window is now (${error instanceof Error ? error.message : String(error)}), so it sent nothing rather than click where the screenshot was. Take a new screenshot and use its view token.`,
-        "not-dispatched"
-      )
-    }
-    const change = placeChange(taken, now)
-    if (change) throw new ControlFault("window-changed", placeRefusalMessage(change), "not-dispatched")
-  }
   const invokeTool = async (
     name: string,
     inputArguments: ComputerArguments,
@@ -1437,22 +1403,6 @@ export function createControlSession(
         )
       }
     }
-    // Coordinates read off a screenshot are refused once its window moved, resized or got a sheet over it.
-    if (COORDINATE_TOOLS.has(tool.name) && args.view !== undefined) {
-      const given = args.view
-      const view = ViewTokenSchema.safeParse(given).data
-      delete args.view
-      const shot = view ? windowStateViews.get(view) : undefined
-      if (!shot)
-        throw new ControlFault(
-          "missing-view",
-          `${JSON.stringify(String(view ?? given).slice(0, 40))} is not a view token from this session's get_window_state screenshot; pass the view of the screenshot these coordinates came from, or leave view out. Nothing was sent.`,
-          "not-dispatched"
-        )
-      if (shot.pid !== args.pid || (args.window_id !== undefined && shot.windowId !== args.window_id))
-        throw new ControlFault("stale-view", "That view token is from another window's screenshot; pass the view of this window's own. Nothing was sent.", "not-dispatched")
-      await assertPlace(shot.place, shot.pid, shot.windowId, signal)
-    }
     // The person sees which window Mako drives and may take it back: a paused or stopped Thread sends nothing more.
     const driven = nativeDriveTarget(tool.name, computerArgumentsSchema.parse(args))
     if (driven) {
@@ -1537,17 +1487,6 @@ export function createControlSession(
     })
     const inline = result.content?.find((block) => block.type === "image")
     const file = captureFileSchema.safeParse(result.structuredContent).data
-    // A screenshot's coordinates come with a view token that holds where its window was (`window-place.ts`).
-    if (tool.name === "get_window_state" && !result.isError && (inline || file) && result.structuredContent) {
-      const windowId = positiveInteger.safeParse(args.window_id).data
-      const place = pid !== undefined && windowId !== undefined ? await currentPlace(pid, windowId, signal).catch(() => undefined) : undefined
-      if (pid !== undefined && windowId !== undefined && place) {
-        const view = randomUUID()
-        windowStateViews.set(view, { pid, windowId, place })
-        while (windowStateViews.size > 256) windowStateViews.delete(windowStateViews.keys().next().value!)
-        result.structuredContent = { ...result.structuredContent, view }
-      }
-    }
     const image =
       ControlImageSchema.safeParse(inline).data ??
       (file
@@ -2518,8 +2457,6 @@ export function createControlSession(
         ...operation,
         at: { ...operation.at, ...nativeCapturePoint(geometry, operation.at) },
       }
-      const taken = controlVisuals.get(controlTargetKey(request.target))?.place
-      if (taken) await assertPlace(taken, request.target.pid, request.target.window_id, signal)
     }
     const change = operationLabel(operation)
     // Starting the mutation expires this window's aliases; resolve them first.
@@ -2857,10 +2794,9 @@ export function createControlSession(
   const rememberVisual = (
     key: string,
     view: string,
-    native?: NativeCaptureGeometry,
-    place?: WindowPlace
+    native?: NativeCaptureGeometry
   ) => {
-    controlVisuals.set(key, { view, native, ...(place && { place }) })
+    controlVisuals.set(key, { view, native })
     issuedViews.add(view)
     while (controlVisuals.size > 64)
       controlVisuals.delete(controlVisuals.keys().next().value!)
@@ -2961,9 +2897,7 @@ export function createControlSession(
     }
     programImageSchema.parse(result)
     signal.throwIfAborted()
-    // Where the window is as its picture is taken: an action with this view is refused once it moves (`window-place.ts`).
-    const place = await currentPlace(request.target.pid, request.target.window_id, signal).catch(() => undefined)
-    rememberVisual(key, view, normalized.geometry, place)
+    rememberVisual(key, view, normalized.geometry)
     reconcileControlTarget(request.target)
     return result
   }
@@ -3009,8 +2943,7 @@ export function createControlSession(
     signal.throwIfAborted()
     const normalized = await nativeCapture(shot.image, {})
     const view = randomUUID()
-    const place = await currentPlace(target.pid, target.window_id, signal).catch(() => undefined)
-    rememberVisual(key, view, normalized.geometry, place)
+    rememberVisual(key, view, normalized.geometry)
     reconcileControlTarget(target)
     const window: ComputerArguments = {
       pid: target.pid,
@@ -3108,7 +3041,7 @@ export function createControlSession(
         "await handle.record({directory?,name?,cursor?,keys?,zoom?,idle?,fps?,maxSide?,maxDurationMs?}) starts video capture of this tab or window; nothing records until you call it. The defaults already make a watchable proof: act at your normal pace, with no waits or slow moves for the camera; the pointer glides into each target, clicks ripple, typed text shows as a hint and pauses are cut. Keep the returned handle; after a program reset, await handle.recording(id) reattaches from the receipt id and never starts another capture. recording.stop() begins finalization and recording.status() returns recording, finalizing, finished, interrupted or failed; a finished receipt names the MP4 video (Mako shows it to the person) and timeline.json (while capture runs, timeline names timeline.jsonl, an append-only journal that stays beside it). idle:'trim' (default) plays any still stretch for at most 0.7 s, so the video shows actions rather than waiting; a blinking caret or a spinner is no activity. Timeline times stay wall-clock, timeline.idle.trims lists each cut as {at,videoAt,trimmedMs} and receipt.idleTrimmedMs totals them. idle:'keep' plays in real time. cursor (default true) draws the agent's pointer where dispatch coordinates are known, never the human's: a dark arrowhead with a white rim and an accent glow that glides along a gentle arc into each target in 280-650 ms by distance, turning to face its travel and arriving as the input lands (recording never slows input), and each click squashes it and ripples. The live view in Mako draws the same pointer with the same motion while someone watches, and then each pointer move waits for its glide. keys (default true) shows typed text and pressed keys in a hint at the bottom; password and one-time-code fields show dots (browser tabs). zoom (default true) eases in toward the action, follows the pointer smoothly and eases back out when the page goes quiet (browser tabs); pass zoom:false for a fixed full-page frame. A finished browser recording also names poster, a JPEG of its last picture. fps caps sampling (browser default and max 60; native defaults to the driver's maximum, up to 60). maxSide caps output size without inventing detail or changing devicePixelRatio. maxDurationMs defaults to 120000 (1000 to 600000). Receipt counts: frames is source frames (or retained samples); encodedFrames and encodedDurationMs describe the playable video, after idle cuts; frameRate gives requestedFps, encodedFps, skippedFrameSlots (dropped under scheduling or encoder pressure) and unchangedFrameSlots (identical pixels held, not re-encoded); droppedFrames counts source-queue evictions. Under load a recording lowers its frame rate and keeps sharpness; a stalled or failed encoder reports interruption and keeps the playable prefix. Media stays in files, never in observations; capture stops when the task ends. Mako's video helper (mako-video) encodes it. Native windows need the updated shared driver; unsupported window capture refuses rather than recording the desktop.",
       page: "tab.evaluate(fn,...jsonArgs) or evaluate('expression') returns the JSON value of page JavaScript; the function is serialized into the page and cannot see program variables, and a throw reports its message and line. tab.inspect(ref,{attributes?,styles?}) reads {tag,text,attributes,box,visible,inViewport,value?,checked?,disabled?,styles?} without changing the page and prints the element, its box, then the styles and attributes asked for. tab.hover(ref|{x,y,view}), drag(from,to,{steps?,modifiers?}) (refs or points; handles pointer-event and native HTML5 drag and drop and always releases the button), scrollIntoView(ref), waitFor(condition,{timeoutMs?}). tab.navigate(url,{waitUntil?,timeoutMs?}), screenshot({ref?,region?:{x,y,width,height},fullPage?,format?:png|jpeg,quality?,maxSide?}), upload(ref,files), dialog({auto?:'ask'|'accept'|'dismiss',respond?:'accept'|'dismiss',promptText?:string}), children(), retain(name), download({directory,ref?|url?,timeoutMs?}), downloadStatus(id,{timeoutMs?}), close(), release(), cdp(method,params?). Prefer the verbs above to cdp: raw Input events skip ref and view checks. tab.raw(name,args?) is the explicit page escape hatch; run mako-control api --domain DOMAIN --method METHOD for pinned CDP schemas. tab.locator({role,name}).screenshot({maxSide:2048}) reads and captures one exact element; emitImage(await ...) writes an image artifact; CLI output includes its receipt. dialog({}) reads pending without answering; respond answers only the current dialog, while auto changes future handling. A dialog-triggering click may already have run: inspect and answer it without repeating the click. Screenshot coordinates report actual image pixels and viewport CSS geometry; do not infer coordinates from a resized chat thumbnail. A Mako desk is a live client of the real app, not a side-effect-free sandbox, and refuses URLs outside its own origin. Profile/task/background defaults. name labels the task group; retain(name) keeps a result after task cleanup. children() returns {children:[{browser,tab,title,url}],note}; pass a child to control.claimTab(child). Extension downloads accept an explicit http(s) URL, await the browser-issued ID, and copy the completed file into a unique subdirectory of directory; browserPath retains the original. In-progress results have an id for downloadStatus, never repeat the start. Ref-triggered download routing and isolated contexts require direct CDP.",
       native:
-        "window.screenshot({format?,quality?,maxSide?,screenshot_out_file?}) returns actual image geometry and a view token; coordinates use the returned image pixels with {x,y,view}, including resized captures. The view also holds where the window was: {x,y,view} input is refused before anything is sent once the window moved, was resized, left the screen or got a sheet or dialog of its app over it (window-changed); take a new screenshot. window.appshot() returns the Appshot a person takes: {window,text,elements,truncated,data,mimeType,view,coordinates}, where text is the window's outline, one element per line indented under what holds it with its [x,y,width,height] box in the picture's pixels; it prints as that outline, emitImage(shot) shows the picture, and it is a read whose outline has no refs. window.raw(name,args?), control.native(name,args?) for driver lifecycle/capabilities. Same host validation and foreground policy. Raw calls invalidate unified refs; observe before returning to high-level input.",
+        "window.screenshot({format?,quality?,maxSide?,screenshot_out_file?}) returns actual image geometry and a view token; coordinates use the returned image pixels with {x,y,view}, including resized captures. window.appshot() returns the Appshot a person takes: {window,text,elements,truncated,data,mimeType,view,coordinates}, where text is the window's outline, one element per line indented under what holds it with its [x,y,width,height] box in the picture's pixels; it prints as that outline, emitImage(shot) shows the picture, and it is a read whose outline has no refs. window.raw(name,args?), control.native(name,args?) for driver lifecycle/capabilities. Same host validation and foreground policy. Raw calls invalidate unified refs; observe before returning to high-level input.",
       command:
         "control.command({language:'shell'|'applescript'|'jxa',source,cwd?}) returns dispatch evidence plus result (stdout,stderr,exit_code,timed_out,truncated). Inspect exit_code; dispatch is not command success.",
       output:

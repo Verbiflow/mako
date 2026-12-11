@@ -279,23 +279,6 @@ supply their own coordinate metadata. Mutations, raw calls and known topology
 changes invalidate the target's refs and views; a new native observation or
 capture supersedes that window's earlier ones. Page reads and screenshots keep
 page refs. Obtain fresh refs after input.
-
-A native view token also holds where its window was when the picture was taken:
-its frame and the app's other windows over it (`window-place.ts`). Before a
-coordinate action with that token, Mako reads the app's windows once (one
-`list_windows`, a few milliseconds) and refuses the action, before any input, as
-`window-changed` (`not-dispatched`) when the window moved, was resized, left the
-screen or closed, or when another real window of its app opened over it: a sheet,
-a dialog, an open panel. Tooltips and toolbar strips don't count. The refusal says
-what changed and to take a new screenshot. Window moves happen outside Mako, so the
-earlier view checks, which only see Mako's own actions, can't catch them. The raw
-driver API gets the same check: `get_window_state` with a screenshot returns `view`,
-and `click`, `double_click`, `right_click`, `scroll`, `drag` and `move_cursor` take
-it as an optional `view`. Without a token, coordinates are sent as given. The
-screenshot's scale is the capture's own; a scale change without a move or resize
-(a display's resolution changed under the window) isn't seen until the next
-screenshot. `scripts/test-window-place.ts` replays a moved, a resized and a covered
-window through both APIs.
 Oversized output spills to recoverable artifacts under the existing output
 budgets. `checkpoint`/`recall` retain bounded JSON facts; use artifacts for trees
 and images. `state` is task-local memory, not durable storage.
