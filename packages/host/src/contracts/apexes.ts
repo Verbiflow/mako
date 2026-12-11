@@ -1076,6 +1076,12 @@ export interface MemorySaveInput {
    * `you-folder` and `you` the person's. The person approves it on an Inbox card, unless they let agents change rules.
    */
   rule?: boolean
+  /**
+   * With `rule` and a folder scope: another folder's rules, by its absolute path, where the Threads that show the lesson
+   * work (an automation's run reads Threads of the person's projects from a folder of its own). Always a proposal the
+   * person approves, whatever their switch says.
+   */
+  folder?: string
   conversation?: string
   clientKey: string
 }

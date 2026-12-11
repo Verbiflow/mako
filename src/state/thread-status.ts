@@ -103,6 +103,8 @@ export function threadStatus(
     // What its agent asked through Mako's tools, while it works on.
     const agentAsk = agentAskDetail(owned)
     if (agentAsk) return { kind: "needs-permission", since: owned.updatedAt, detail: agentAsk }
+    // Not read into this window yet: what it asked, as its listing line says it.
+    if (!owned.hydrated && owned.waitingOn) return { kind: "needs-permission", since: owned.updatedAt, detail: owned.waitingOn }
     if (owned.session.status === "running" || owned.session.status === "starting")
       return state.working[owned.threadPath ?? ref.path] ?? { kind: "working", since: owned.createdAt }
     // A failure is an outcome you acknowledge by opening the thread, exactly

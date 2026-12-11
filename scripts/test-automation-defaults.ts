@@ -19,7 +19,8 @@ import { AGENT_FRICTION, FIX_CHECKS, fixChecksMessage, installJitter, LOOSE_ENDS
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
 import { planAutomationStart, type AutomationStartPorts } from "@mako/host/workspaces/automation-start"
 import { Automations, automationUsageOf, gateGrants, type AutomationLaunch, type AutomationThreadReading, type GateOutcome } from "@mako/host/workspaces/automations"
-import { correctionsIn, FRICTION_CORRECTIONS } from "@mako/host/workspaces/agent-friction"
+import { correctionsIn, FRICTION_CORRECTIONS, readFriction } from "@mako/host/workspaces/agent-friction"
+import { TOOL_REFUSALS_FILE } from "@mako/host/base/tool-refusals"
 import { readLooseEnds } from "@mako/host/workspaces/loose-ends"
 import { UserAutomations } from "@mako/host/workspaces/user-automations"
 import { AUTOMATION_TEMPLATES } from "@mako/host/workspaces/automation-templates"
@@ -48,6 +49,7 @@ interface World {
   starts: AutomationLaunch[]
   threads: Map<string, AutomationThreadReading>
   archived: string[]
+  folded: Array<{ conversation: string; since: number; request: string }>
   gates: string[]
   usage: Map<string, AutomationRunUsage>
   clock: { now: number }
@@ -59,6 +61,7 @@ function makeWorld(state: string, open: string[], options: { clock?: { now: numb
   const starts: AutomationLaunch[] = []
   const threads = new Map<string, AutomationThreadReading>()
   const archived: string[] = []
+  const folded: Array<{ conversation: string; since: number; request: string }> = []
   const gates: string[] = []
   const usage = new Map<string, AutomationRunUsage>()
   let gate: (project: string, command: string) => GateOutcome = () => ({ exit: 0, stdout: "", stderr: "" })
@@ -94,11 +97,12 @@ function makeWorld(state: string, open: string[], options: { clock?: { now: numb
     asks: { raise: (conversation, want) => askGate.ask(conversation, want).id, settle: (conversation, ask) => void live.settle(conversation, ask) },
     usageOf: (conversation) => usage.get(conversation),
     archive: async (conversation) => void archived.push(conversation),
+    fold: async (conversation, since, request) => folded.push({ conversation, since, request }),
     now: () => clock.now,
     ...(options.user && { user: options.user }),
   })
   const tool = new AutomationTool({ conversationOf: (session) => session, tier: () => "full", folderOf: () => open[0], automations: () => automations, gate: askGate })
-  return { automations, tool, starts, threads, archived, gates, usage, clock, setGate: (outcome) => void (gate = outcome) }
+  return { automations, tool, starts, threads, archived, folded, gates, usage, clock, setGate: (outcome) => void (gate = outcome) }
 }
 
 let projects = 0
@@ -154,7 +158,7 @@ await test("a run's agent ends it silent: recorded quiet, its own Thread archive
   assert.equal(view.week?.days.at(-1)?.done, 0)
 })
 
-await test("a notify result is kept and the Thread stays; a standing Thread is never archived", async () => {
+await test("a notify result is kept and the Thread stays; a standing Thread is never archived, a quiet run folded out of it", async () => {
   const folder = await project([{ id: "n", name: "N", prompt: brief }, { id: "s", name: "S", prompt: brief, thread: "standing" }])
   const world = makeWorld(join(scratch, "notify"), [folder])
   await turnOn(world, folder, "n")
@@ -169,6 +173,14 @@ await test("a notify result is kept and the Thread stays; a standing Thread is n
   const quiet = await end(world, standing, "")
   assert.ok(runQuiet(quiet))
   assert.deepEqual(world.archived, [], "a standing Thread is the automation's, kept")
+  assert.deepEqual(world.folded, [{ conversation: standing.thread!.conversation, since: standing.startedAt, request: standing.thread!.request }], "its quiet exchange is folded out of the standing Thread, from the run's start")
+  assert.equal(quiet.folded, true)
+  // A notify run in the standing Thread posts as it always did: nothing folded.
+  const told = await runOnce(world, folder, "s", "k2")
+  await world.tool.act({ kind: "agent", session: told.thread!.conversation }, { action: "result", decision: "notify", outcome: "findings", title: "One loose end found today", summary: "Continue the auth Thread to finish its tests." })
+  const shown = await end(world, told)
+  assert.equal(shown.folded, undefined)
+  assert.equal(world.folded.length, 1, "only the quiet run was folded")
 })
 
 await test("result is refused outside a run, and for words that aren't a result", async () => {
@@ -582,6 +594,42 @@ await test("corrections: an early steer or a message reversing the turn counts; 
   ], at - DAY, at + DAY)
   assert.deepEqual(found.map((each) => [each.how, each.words]), [["words", "no, use the existing one"], ["steer", "stop, wrong file"], ["words", "I said the other branch"]])
   assert.equal(FRICTION_CORRECTIONS, 3)
+})
+
+await test("corrections: a Thread's first message, sent with its start, has no admission order and still comes first", () => {
+  const at = Date.parse("2026-12-08T10:00:00Z")
+  const found = correctionsIn("c", [
+    { id: "1", text: "What's the test command?", createdAt: at, dispatchedAt: at, actor: { kind: "person" } },
+    { id: "2", text: "No, this project uses pnpm.", createdAt: at + 6_000, admissionOrder: 2, actor: { kind: "person" } },
+  ], at - DAY, at + DAY)
+  assert.deepEqual(found.map((each) => [each.how, each.words]), [["words", "No, this project uses pnpm."]])
+})
+
+await test("friction: an automation's own run is no friction of the person's, and each Thread names its folder", async () => {
+  const dataRoot = join(scratch, "friction-data")
+  const at = Date.now() - HOUR
+  await mkdir(join(dataRoot, "conversations"), { recursive: true })
+  const journal = (id: string, folder: string, texts: readonly string[]) => {
+    const db = new DatabaseSync(join(dataRoot, "conversations", `${id}.sqlite`))
+    db.exec("CREATE TABLE requests (id TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE metadata (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
+    db.prepare("INSERT INTO metadata VALUES (1, ?)").run(JSON.stringify({ session: { cwd: folder } }))
+    texts.forEach((text, index) => db.prepare("INSERT INTO requests VALUES (?, ?)").run(`r${index}`, JSON.stringify({ id: `r${index}`, text, status: "completed", createdAt: at + index * MINUTE, actor: { kind: "person" } })))
+    db.close()
+  }
+  const person = randomUUID()
+  const run = randomUUID()
+  journal(person, "/Users/someone/notes", ["What's the test command?", "No, it's pnpm test.", "Wrong again: pnpm."])
+  journal(run, "/Users/someone/Mako/Chats/Automations", ["Agent friction: read the Threads.", "No line reads that: resend.", "Wrong layer, again."])
+  await mkdir(join(dataRoot, "automations"), { recursive: true })
+  await writeFile(join(dataRoot, "automations", "state.json"), JSON.stringify({ projects: { p: { automations: { "user:agent-friction": { runs: [{ thread: { conversation: run } }] } } } } }))
+  await mkdir(join(dataRoot, "logs"), { recursive: true })
+  const line = (conversation: string) => JSON.stringify({ at: new Date(at).toISOString(), door: "mcp", tool: "memory_save", code: "invalid", conversation, repeat: 0 })
+  await writeFile(join(dataRoot, "logs", TOOL_REFUSALS_FILE), `${line(run)}\n${line(person)}\n`)
+  const reading = await readFriction(dataRoot, at - DAY, Date.now())
+  assert.deepEqual([reading.corrections, reading.refused], [2, 1], "the run's own wording and refused call aren't counted")
+  assert.deepEqual(reading.threads.map((each) => [each.conversation, each.folder]), [[person, "/Users/someone/notes"]], "the person's Thread, with the folder its fix is for")
+  await writeFile(join(dataRoot, "logs", TOOL_REFUSALS_FILE), `${line(run)}\n${line(run)}\n${line(person)}\n`)
+  assert.equal((await readFriction(dataRoot, at - DAY, Date.now())).key, reading.key, "a run's refusals leave the week's key as it was")
 })
 
 console.log(`${passed} automation default checks passed`)
