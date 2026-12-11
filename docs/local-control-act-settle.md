@@ -74,4 +74,7 @@ With a 150 ms window read, an `act` with no visible change went from 2,623 to 1,
 because the step returns the driver's result.
 
 `scripts/test-computer-tools.ts` asserts these bounds: quiet, exact explicit waits, the postcondition's full wait, a
-slow driver answer, and fill's quiet counted from the window's last change.
+slow driver answer, and fill's quiet counted from the window's last change. `computerHelpers(api, state, clock)` takes
+the clock the steps read and wait on (the system clock by default), and those tests pass a virtual one that jumps to
+the next timer once nothing else is pending, so a bound fails only when the schedule changes, never because the machine
+was busy. The benchmark keeps the system clock, because it measures real time.

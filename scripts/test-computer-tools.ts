@@ -21,7 +21,7 @@ import {
 import { connectMcpComputerDriver, type ComputerDriverClient } from "../packages/control-runtime/src/computer-driver-client.js"
 import { canonicalDriverPath } from "../packages/control-runtime/src/computer-paths.js"
 import type { JsonValue } from "../packages/control-runtime/src/json.js"
-import { computerHelpers } from "../packages/control/src/computer/steps.js"
+import { computerHelpers, type StepClock } from "../packages/control/src/computer/steps.js"
 
 const source = `
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -1747,9 +1747,46 @@ return {guard:receipt.guard.status,events:events.events.map(e=>e.kind),blocked};
 // within half its own delay, an action with no visible effect ends on quiet
 // (and says so) a second after dispatch instead of 2.5 s, and an explicit
 // wait or a postcondition is watched to its deadline exactly as before.
+// Every case runs on a virtual clock that jumps to the next timer once
+// nothing else is pending, so the bounds hold however loaded the machine is.
 {
-  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  const virtualClock = () => {
+    let now = 1_000_000
+    let order = 0
+    let pumping = false
+    const timers: { at: number; order: number; fire: () => void }[] = []
+    const pump = () => {
+      if (pumping) return
+      pumping = true
+      // setImmediate runs only after every pending promise has settled, so
+      // the next timer fires only once the steps and the fake driver wait.
+      setImmediate(() => {
+        pumping = false
+        timers.sort((left, right) => left.at - right.at || left.order - right.order)
+        const next = timers.shift()
+        if (!next) return
+        now = Math.max(now, next.at)
+        next.fire()
+        if (timers.length) pump()
+      })
+    }
+    const clock: StepClock = {
+      now: () => now,
+      after: (ms, fire) => {
+        const timer = { at: now + Math.max(0, ms), order: order++, fire }
+        timers.push(timer)
+        pump()
+        return () => {
+          const index = timers.indexOf(timer)
+          if (index >= 0) timers.splice(index, 1)
+        }
+      },
+    }
+    return clock
+  }
   const settleWindow = (changeAt: number | null, answerMs = 5, normalize?: (value: string) => string) => {
+    const clock = virtualClock()
+    const pause = (ms: number) => new Promise<void>((resolve) => clock.after(ms, resolve))
     let snapshot = 0
     let dispatchedAt = 0
     let reads = 0
@@ -1757,9 +1794,9 @@ return {guard:receipt.guard.status,events:events.events.map(e=>e.kind),blocked};
     let answered = false
     let value = ""
     let written = ""
-    const changed = () => changeAt !== null && dispatchedAt > 0 && Date.now() - dispatchedAt >= changeAt
+    const changed = () => changeAt !== null && dispatchedAt > 0 && clock.now() - dispatchedAt >= changeAt
     const dispatch = async () => {
-      dispatchedAt = Date.now()
+      dispatchedAt = clock.now()
       answered = false
       await pause(answerMs)
       answered = true
@@ -1787,6 +1824,7 @@ return {guard:receipt.guard.status,events:events.events.map(e=>e.kind),blocked};
           return dispatch()
         },
       },
+      clock,
       reads: () => reads,
       readsAfterAnswer: () => readsAfterAnswer,
     }
@@ -1795,11 +1833,11 @@ return {guard:receipt.guard.status,events:events.events.map(e=>e.kind),blocked};
     window: ReturnType<typeof settleWindow>,
     run: (helpers: ReturnType<typeof computerHelpers>, lines: string[]) => Promise<{ verification?: { status: string; ended?: string; ms?: number } }>
   ) => {
-    const helpers = computerHelpers(window.api, {})
+    const helpers = computerHelpers(window.api, {}, window.clock)
     const lines = await helpers.view({ pid: 42, window_id: 7 })
-    const started = Date.now()
+    const started = window.clock.now()
     const receipt = await run(helpers, lines)
-    return { ms: Date.now() - started, verification: receipt.verification }
+    return { ms: window.clock.now() - started, verification: receipt.verification }
   }
   const click = (options: Parameters<ReturnType<typeof computerHelpers>["act"]>[2] = {}) =>
     async (helpers: ReturnType<typeof computerHelpers>, lines: string[]) =>

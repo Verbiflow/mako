@@ -145,12 +145,52 @@ assert.deepEqual([still.added, still.removed], [[], []])
 assert.equal(still.postcondition, null)
 assert.equal(still.receipt.verification.ended, "wait")
 // Without a wait, a step whose screen never moves ends on quiet a second
-// after dispatch, and says so, instead of re-reading for 2.5 s.
-const t1q = Date.now()
-const quietStep = await quiet.act("noop", {})
+// after dispatch, and says so, instead of re-reading for 2.5 s. It runs on a
+// virtual clock that jumps to the next timer once nothing else is pending,
+// so the bound holds however loaded the machine is.
+const virtualClock = () => {
+  let now = 1_000_000
+  let order = 0
+  let pumping = false
+  const timers = []
+  const pump = () => {
+    if (pumping) return
+    pumping = true
+    setImmediate(() => {
+      pumping = false
+      timers.sort((left, right) => left.at - right.at || left.order - right.order)
+      const next = timers.shift()
+      if (!next) return
+      now = Math.max(now, next.at)
+      next.fire()
+      if (timers.length) pump()
+    })
+  }
+  return {
+    now: () => now,
+    after: (ms, fire) => {
+      const timer = { at: now + Math.max(0, ms), order: order++, fire }
+      timers.push(timer)
+      pump()
+      return () => {
+        const index = timers.indexOf(timer)
+        if (index >= 0) timers.splice(index, 1)
+      }
+    },
+  }
+}
+const quietClock = virtualClock()
+const onQuietClock = computerHelpers(
+  quietApi,
+  { target: { pid: 1, window_id: 2 } },
+  quietClock
+)
+const t1q = quietClock.now()
+const quietStep = await onQuietClock.act("noop", {})
+const quietMs = quietClock.now() - t1q
 assert.ok(
-  Date.now() - t1q >= 1000 && Date.now() - t1q < 1500,
-  `a no-op ends on quiet (${Date.now() - t1q} ms)`
+  quietMs >= 1000 && quietMs < 1250,
+  `a no-op ends on quiet (${quietMs} ms)`
 )
 assert.equal(quietStep.receipt.verification.status, "unchanged")
 assert.equal(quietStep.receipt.verification.ended, "quiet")

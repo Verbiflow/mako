@@ -183,11 +183,24 @@ and every model asked to list its windows counted them at every size of
 context (F11). `view(target)` reads a window as one line per element
 (~13 tokens a line against ~65 as JSON: 12,006 tokens for a real window's
 state, 838 as lines); `act(action, args)` performs one action and returns
-the lines that appeared and disappeared, re-reading every 250 ms while
-nothing has changed (a WebKit page transition outlasted one settle and
-the empty delta cost a turn), so a click and what it revealed are one
-call and one turn; its receipt also names same-application windows opened
-or closed by the action. `expect` stops a chained program with the current
+the lines that appeared and disappeared, so a click and what it revealed
+are one call and one turn; its receipt also names same-application windows
+opened or closed by the action. While nothing has changed it re-reads on
+evidence, not a fixed grid: the gap is a third of the time since dispatch
+(25 to 200 ms), and the driver's answer wakes a read at once (on a Mac the
+driver answers only once the application's accessibility notifications go
+quiet). With neither `wait` nor a postcondition it stops a second after
+dispatch if the window hasn't changed and has been read since the driver
+answered; `fill` stops once the window has stayed the same for a second
+without its text. It used to re-read every 250 ms for 2.5 s (`fill` every
+150 ms for 1.5 s), so every action with no visible effect cost 2.8 s and a
+change was seen up to 250 ms late. An explicit `wait` and a postcondition
+are still watched to their deadline, so a caller that knows a transition is
+slow (a WebKit page transition outlasted the old 400 ms settle) passes
+`wait`. The receipt's `verification.ended` says what ended the watch
+(`seen`, `quiet` or `wait`) and `verification.ms` when;
+[local-control-act-settle.md](local-control-act-settle.md) has the
+measurements and the risk. `expect` stops a chained program with the current
 view in the error when the screen is not what it assumed. Every read is a
 new driver snapshot and only its newest tokens are valid. `token(line)`
 extracts one without hand-parsing it; never remap an older token by role or

@@ -136,22 +136,28 @@ const FILL_WAIT_MS = 1_500
 const BEFORE_MAX_AGE_MS = 1_500
 const EXPECT_MAX_AGE_MS = 5_000
 
-const wait = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms))
+/**
+ * Where the steps read the time and wait. The default is the system clock; a
+ * test passes a virtual one, so its timing assertions never depend on how
+ * loaded the machine is.
+ */
+export interface StepClock {
+  now(): number
+  /** Calls `fire` after `ms`; the returned function cancels it. */
+  after(ms: number, fire: () => void): () => void
+}
+
+const systemClock: StepClock = {
+  now: () => Date.now(),
+  after: (ms, fire) => {
+    const timer = setTimeout(fire, ms)
+    return () => clearTimeout(timer)
+  },
+}
 
 /** The pause before the next re-read, `elapsed` ms after dispatch. */
 const recheckGap = (elapsed: number) =>
   Math.min(RECHECK_MAX_MS, Math.max(RECHECK_MIN_MS, Math.round(elapsed / 3)))
-
-/** Waits `ms`, or less when `early` settles first; never leaves a timer behind. */
-const waitUnless = (ms: number, early?: Promise<unknown>) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, Math.max(0, ms))
-    void early?.then(() => {
-      clearTimeout(timer)
-      resolve()
-    })
-  })
 
 export interface FillResult {
   action: "fill"
@@ -212,8 +218,22 @@ export interface ComputerHelpers {
 
 export function computerHelpers(
   api: Actions,
-  state: Record<string, JsonValue>
+  state: Record<string, JsonValue>,
+  clock: StepClock = systemClock
 ): ComputerHelpers {
+  const wait = (ms: number) =>
+    new Promise<void>((resolve) => {
+      clock.after(Math.max(0, ms), resolve)
+    })
+  /** Waits `ms`, or less when `early` settles first; never leaves a timer behind. */
+  const waitUnless = (ms: number, early?: Promise<unknown>) =>
+    new Promise<void>((resolve) => {
+      const cancel = clock.after(Math.max(0, ms), resolve)
+      void early?.then(() => {
+        cancel()
+        resolve()
+      })
+    })
   const call = (name: string, args: JsonObject): Promise<JsonValue> => {
     const action = api[name]
     if (!action)
@@ -253,7 +273,7 @@ export function computerHelpers(
       )
     const lines = elementLines(parsed.data.elements, lineOptions)
     state.last = lines
-    state.lastAt = Date.now()
+    state.lastAt = clock.now()
     state.lastTarget = selected
     return lines
   }
@@ -269,7 +289,7 @@ export function computerHelpers(
     if (
       !cached.success ||
       !at.success ||
-      Date.now() - at.data > maxAgeMs ||
+      clock.now() - at.data > maxAgeMs ||
       (target &&
         (!rememberedTarget.success ||
           !sameTarget(rememberedTarget.data, target)))
@@ -398,7 +418,7 @@ export function computerHelpers(
       const before = addressed
         ? (lastView(Number.POSITIVE_INFINITY, selected) ?? [])
         : (lastView(BEFORE_MAX_AGE_MS, selected) ?? (await view(selected)))
-      const dispatchedAt = Date.now()
+      const dispatchedAt = clock.now()
       const pending = call(action, dispatchedArgs)
       let settled = false
       let failed = false
@@ -413,7 +433,7 @@ export function computerHelpers(
       )
       await wait(options.settle ?? DEFAULT_SETTLE_MS)
       if (failed) await pending
-      const deadline = Date.now() + (options.wait ?? DEFAULT_WAIT_MS)
+      const deadline = clock.now() + (options.wait ?? DEFAULT_WAIT_MS)
       // Only a call that names neither a wait nor a postcondition may end
       // on quiet; an explicit one is watched to its deadline as it always was.
       const quietBy =
@@ -425,7 +445,7 @@ export function computerHelpers(
       // accessibility notifications to go quiet.
       let readAfterAnswer = settled
       let after = await view(selected)
-      let readAt = Date.now()
+      let readAt = clock.now()
       let delta = diffLines(before, after)
       let postcondition = options.postcondition
         ? options.postcondition(after)
@@ -436,7 +456,7 @@ export function computerHelpers(
           : delta.added.length === 0 && delta.removed.length === 0
       let ended: "seen" | "quiet" | "wait" = "seen"
       while (!failed && unmet()) {
-        const now = Date.now()
+        const now = clock.now()
         if (settled && now >= deadline) {
           ended = "wait"
           break
@@ -455,7 +475,7 @@ export function computerHelpers(
         await waitUnless(gap, settled ? undefined : answered)
         const answeredBeforeRead = settled
         after = await view(selected)
-        readAt = Date.now()
+        readAt = clock.now()
         if (answeredBeforeRead) readAfterAnswer = true
         delta = diffLines(before, after)
         postcondition = options.postcondition
@@ -517,15 +537,15 @@ export function computerHelpers(
       const selected = resolveTarget(options.target)
       const timeout = options.timeout ?? DEFAULT_TIMEOUT_MS
       const every = options.every ?? DEFAULT_EVERY_MS
-      const started = Date.now()
+      const started = clock.now()
       let lines = await view(selected)
       while (!predicate(lines)) {
-        if (Date.now() - started >= timeout)
-          return { satisfied: false, ms: Date.now() - started, view: lines }
+        if (clock.now() - started >= timeout)
+          return { satisfied: false, ms: clock.now() - started, view: lines }
         await wait(every)
         lines = await view(selected)
       }
-      return { satisfied: true, ms: Date.now() - started, view: lines }
+      return { satisfied: true, ms: clock.now() - started, view: lines }
     },
     expect: async (expectation, message) => {
       const selected = resolveTarget()
@@ -559,7 +579,7 @@ export function computerHelpers(
         { element_token, value: text },
         selected
       )
-      const dispatchedAt = Date.now()
+      const dispatchedAt = clock.now()
       const rawResult = await call("set_value", dispatchedArgs)
       const result = resultOf(rawResult)
       const baseReceipt = actionReceipt(
@@ -569,7 +589,7 @@ export function computerHelpers(
         rawResult
       )
       const expected = shownValue(text)
-      const deadline = Date.now() + (options.wait ?? FILL_WAIT_MS)
+      const deadline = clock.now() + (options.wait ?? FILL_WAIT_MS)
       // An explicit wait is read back to its end; without one, a window
       // that stays the same for QUIET_MS without the text ends early. A
       // shorter window (500 ms) missed a field that showed its text later.
@@ -582,7 +602,7 @@ export function computerHelpers(
       let ended: "seen" | "quiet" | "wait"
       for (;;) {
         lines = await view(selected)
-        readAt = Date.now()
+        readAt = clock.now()
         line = address
           ? lines.find((entry) => lineAddress(entry) === address)
           : lines.find((entry) => entry.includes(expected))
