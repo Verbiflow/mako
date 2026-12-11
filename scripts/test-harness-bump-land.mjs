@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { decide, harnessOf, isBump, plan, queued, redMarker, RED_LABEL, regenerate, requiredFor, summaryRow, supersede, superseded, supersededMarker } from "./harness-bump-land.mjs"
+import { decide, isBump, plan, queued, redMarker, RED_LABEL, regenerate, requiredFor, summaryRow } from "./harness-bump-land.mjs"
 
 /** The lander's decisions on planted pull requests and checks: what lands, what stays red, what waits. */
 
@@ -128,38 +128,3 @@ assert.equal(regenerate({ merged: 0, queue: true, inQueue: 0, conflicts: 2, last
 assert.equal(regenerate({ merged: 0, queue: true, inQueue: 0, conflicts: 2, lastRunOn: main, main }), false, "the bump run already ran on this main")
 assert.equal(regenerate({ merged: 0, queue: true, inQueue: 0, conflicts: 0, lastRunOn: "x", main }), false)
 console.log("PASS: the other bumps are regenerated after a queued bump lands, once per main commit")
-
-// An older open bump of a harness a newer one replaces is closed with "Superseded by #N" when every commit on it is the
-// bot's; one someone pushed to stays open, said once. Other harnesses, other bases and unreadable branches are untouched.
-const bump = (number, ref, base = "main") => pull({ number, head: { ref, sha: String(number).repeat(40).slice(0, 40), repo }, base: { ref: base, repo } })
-assert.equal(harnessOf("harness-versions/codex-0.175.0"), "codex")
-assert.equal(harnessOf("harness-versions/devin-3000.17.16"), "devin")
-assert.equal(harnessOf("harness-versions/claude-0.3.341-proof-99"), "claude")
-assert.equal(harnessOf("harness-versions/codex"), undefined, "a branch that names no version")
-assert.equal(harnessOf("fix/codex-1.0"), undefined)
-const open = [
-  bump(2156, "harness-versions/codex-0.175.0"), bump(2210, "harness-versions/codex-0.176.0"),
-  bump(2155, "harness-versions/antigravity-1.5.27"), bump(2209, "harness-versions/antigravity-1.5.28"),
-  bump(2154, "harness-versions/devin-3000.17.16"), bump(2208, "harness-versions/cursor-1.5.7"),
-  bump(2300, "harness-versions/devin-3000.17.16-proof-5", "harness-bump-proof/5"), bump(2140, "harness-versions/codex"),
-]
-assert.deepEqual(superseded(open).map(({ pull: older, by }) => [older.number, by.number]), [[2156, 2210], [2155, 2209]])
-assert.deepEqual(superseded([bump(2210, "harness-versions/codex-0.176.0"), bump(2156, "harness-versions/codex-0.175.0")]).map(({ pull: older }) => older.number), [2156], "the order they're listed in doesn't matter")
-assert.deepEqual(superseded([bump(2154, "harness-versions/devin-3000.17.16")]), [], "a lone bump is never superseded")
-
-const pair = { pull: bump(2156, "harness-versions/codex-0.175.0"), by: bump(2210, "harness-versions/codex-0.176.0") }
-const commit = (author, committer = author) => ({ author: author && { login: author }, committer: committer && { login: committer } })
-assert.deepEqual(supersede(pair, { total_commits: 1, commits: [commit(BOT)] }, BOT, []), { kind: "close", body: "Superseded by #2210." })
-for (const [what, compare] of [
-  ["a person's fix on top of the bot's commit", { total_commits: 2, commits: [commit(BOT), commit("someone")] }],
-  ["the bot's commit rebased by a person", { total_commits: 1, commits: [commit(BOT, "someone")] }],
-  ["a commit GitHub ties to no account", { total_commits: 1, commits: [commit(null)] }],
-  ["more commits than the compare lists", { total_commits: 300, commits: [commit(BOT)] }],
-  ["no commits at all", { total_commits: 0, commits: [] }],
-]) {
-  const kept = supersede(pair, compare, BOT, [])
-  assert.equal(kept.kind, "keep", what)
-  assert.ok(kept.body.startsWith(supersededMarker(2210)) && kept.body.includes("Superseded by #2210"), what)
-  assert.deepEqual(supersede(pair, compare, BOT, [kept.body]), { kind: "keep" }, `${what}: said once`)
-}
-console.log("PASS: an older bump a newer one of its harness replaces is closed as superseded, unless someone pushed to it")

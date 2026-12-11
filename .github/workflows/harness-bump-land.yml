@@ -1,9 +1,8 @@
 name: Harness bump land
 
-# Lands the daily harness bump by itself (`scripts/harness-bump-land.mjs`). First it closes each open bump a newer bump
-# of the same harness replaces ("Superseded by #N", its branch deleted), unless someone pushed commits to it.
-# A bump pull request the bot opened from harness-versions.yml squash-merges once every check run and status on its head
-# passed, its own drift and macOS results among them (`harness-bump/drift`, `harness-bump/macos`); a red one is labelled `bump-red`, commented on once
+# Lands the daily harness bump by itself (`scripts/harness-bump-land.mjs`). A bump pull request the bot opened from
+# harness-versions.yml squash-merges once every check run and status on its head passed, its own drift and macOS
+# results among them (`harness-bump/drift`, `harness-bump/macos`); a red one is labelled `bump-red`, commented on once
 # per head naming what failed, and never merged. After a merge it starts harness-versions.yml, which regenerates the
 # other open bumps on the new main: they all touch docs/adding-a-harness.md and package-lock.json, so one landing
 # leaves the rest conflicting.
@@ -81,7 +80,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/harness-bump-land.mjs
           sparse-checkout-cone-mode: false
-      - name: Close superseded bumps, land each green bump, label each red one
+      - name: Land each green bump, label each red one
         id: land
         env:
           GH_TOKEN: ${{ github.token }}
