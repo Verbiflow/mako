@@ -1,3 +1,4 @@
+import { onlyForTheAgent } from "../internal-envelopes.js"
 import { event, turnFailedEvent, usageLimitEvent, type TranscriptEvent } from "../events.js"
 import { backgroundCommandTurn, PROVIDER_TURN_FALLBACK, subagentTurn, UNNAMED_TURN, type ProviderTurnCause } from "../provider-turn.js"
 
@@ -75,12 +76,14 @@ export function openCodeNoticeTurn(notice: OpenCodeNotice): ProviderTurnCause {
 }
 
 /**
- * A synthetic message that only instructs the model, like the
- * `<system-reminder>` Plan mode writes ahead of each prompt. It isn't a
- * notice and opens no turn.
+ * A synthetic message that only instructs the model: the `<system-reminder>`
+ * Plan mode writes ahead of each prompt, the `<fork-notice>` a fork starts
+ * with (OpenCode 2.4), and any other that is nothing but tagged words for the
+ * agent (`onlyForTheAgent`). It isn't a notice, opens no turn, and the person
+ * never reads its markup.
  */
 export function isOpenCodeInstruction(notice: OpenCodeNotice): boolean {
-  return notice.source === undefined && /^\s*<system-reminder>/.test(notice.text ?? "")
+  return notice.source === undefined && onlyForTheAgent(notice.text)
 }
 
 /** An error that ended an OpenCode turn, by its type (OpenCode 2) or name (OpenCode 1), live or stored. */

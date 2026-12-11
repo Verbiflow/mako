@@ -4,9 +4,14 @@ name: Lint and typecheck
 # Electron (scripts/check-host-electron.mjs), reads the platform only through
 # its platform modules, adds no module-level state and keeps its start set.
 
+# `merge_group`: a pull request GitHub's merge queue lines up is checked again as it would land, on main with every
+# entry ahead of it, by the same pull request gate (`pr-gate`, the check main requires) and nothing else: the UI suites
+# ran on the pull request and run again on main, and the benches and long proofs stay main's. With no queue on main
+# GitHub sends no such event, so this changes nothing (docs/ci-runners.md, "The merge queue").
 on:
   workflow_dispatch:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
@@ -19,7 +24,7 @@ env:
   MAKO_COMPUTER_WORDS: mac
 
 # A pull request's newer push cancels its older run. A push to main never cancels: each merge's run finishes, so main
-# always has a complete run to compare with.
+# always has a complete run to compare with. Each merge group is its own commit, so its run is never cancelled by another.
 concurrency:
   group: checks-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -58,7 +63,7 @@ jobs:
   # A cold install on every push to main: the jobs above restore the installed tree by its key, which skips `npm ci`,
   # so this is where a lockfile that no longer installs, or a package gone from the registry, still fails.
   install-cold:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -76,7 +81,8 @@ jobs:
 
   # Which jobs a pull request's files can affect (`scripts/ci-changes.mjs`): none for prose alone, the UI suites and the
   # Mac's host parts where its paths reach them. Every push to main runs them all, and so does a pull request whose file
-  # list can't be read.
+  # list can't be read. A merge group's files are what it adds to main: its own and those of every entry ahead of it,
+  # read from GitHub's compare of the group's base and head; a compare at its 300-file limit runs everything.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -99,10 +105,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           NUMBER: ${{ github.event.pull_request.number }}
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           : > "$RUNNER_TEMP/changed"
           if [ "$EVENT" = "pull_request" ]; then
             gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/files" --paginate --jq '.[].filename' > "$RUNNER_TEMP/changed" || : > "$RUNNER_TEMP/changed"
+          elif [ "$EVENT" = "merge_group" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/compare/$GROUP_BASE...$GROUP_HEAD" --jq 'if (.files | length) >= 300 then empty else .files[].filename end' > "$RUNNER_TEMP/changed" || : > "$RUNNER_TEMP/changed"
           fi
           node scripts/ci-changes.mjs < "$RUNNER_TEMP/changed"
 
@@ -130,7 +140,7 @@ jobs:
       # which the recording checks decode their files with), with no network: on 2026-11-19 the
       # runners couldn't reach Ubuntu's mirrors, and every such shard hung on `apt-get update` (`install-apt-cached.sh`).
       - id: needs
-        run: echo "needs=$(node scripts/ci-gate.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} --needs ${{ matrix.shard }} 40)" >> "$GITHUB_OUTPUT"
+        run: echo "needs=$(node scripts/ci-gate.mjs ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '--pr' || '' }} --needs ${{ matrix.shard }} 40)" >> "$GITHUB_OUTPUT"
       - id: apt-debs
         if: contains(steps.needs.outputs.needs, 'video')
         uses: ./.github/actions/restore-apt-debs
@@ -146,7 +156,7 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # A display for the suites that open Electron, and no XDG_CONFIG_HOME: the runner points it at its own home,
       # which a scratch-home test rightly refuses to write outside.
-      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-gate.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} 40
+      - run: env -u XDG_CONFIG_HOME xvfb-run -a node scripts/ci-gate.mjs ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '--pr' || '' }} ${{ matrix.shard }} 40
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
           MAKO_APT_DEBS: ${{ steps.apt-debs.outputs.path }}
@@ -174,14 +184,14 @@ jobs:
   # reason), about two minutes of them, on one Mac.
   mac-host:
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.macHost == 'true'
+    if: (github.event_name != 'pull_request' && github.event_name != 'merge_group') || needs.changes.outputs.macHost == 'true'
     runs-on: macos-15
     timeout-minutes: 25
     # Three Macs on main, two on a pull request, which leaves `MAIN_ONLY`'s Mac parts to main (`ci-gate.mjs --pr`).
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3]') }}
+        shard: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[1, 2]' || '[1, 2, 3]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -194,7 +204,7 @@ jobs:
       - uses: ./.github/actions/build-control-runtime
         with:
           save: ${{ matrix.shard == 1 }}
-      - run: node scripts/ci-gate.mjs --mac ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && 2 || 3 }}
+      - run: node scripts/ci-gate.mjs --mac ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '--pr' || '' }} ${{ matrix.shard }} ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 2 || 3 }}
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
       # A cancelled job (one past its timeout) too: its progress log names the part that was running.
@@ -211,7 +221,7 @@ jobs:
   # against the old way in the same run, on this checkout and 100,000 generated files (`bench-file-search.ts`): every
   # number goes to the job's summary, and it fails only on a gross regression, never on a fixed number of milliseconds.
   file-search:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -240,7 +250,7 @@ jobs:
   # steer-latency, file-search, codex-sandbox and grok-live never failed a pull request the gate and lint passed, and
   # host-load, sync-bench and update-checks did once or twice, while they made a pull request wait 4 to 24 minutes.
   performance:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -271,7 +281,7 @@ jobs:
   # the job's summary. A report, not a gate: nothing waits on it and `ci` doesn't read it. Counted on a Mac, as the
   # budgets were: on Linux under Xvfb the audit ran past ten minutes and failed (2026-12-08's runner benchmark).
   desk-performance:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -292,7 +302,7 @@ jobs:
   # rather than on someone's update: the updater trusts only a main commit whose run this job passed (`readCi`). Each
   # step's time goes to the job's summary.
   update-checks:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -326,7 +336,7 @@ jobs:
   # one notice reads the same in the Inbox, on the phone and in the laptop's browser (`test:limit-notice-ui`).
   suites:
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
+    if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true')
     runs-on: macos-15
     timeout-minutes: 30
     # Four Macs for a pull request, each about 190 s of suites as CI measured them (`ci-suites-times.json`); eight on
@@ -337,7 +347,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
+        shard: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[1, 2, 3, 4]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     env:
       MAKO_UI_VITE_URL: http://127.0.0.1:5310/
       MAKO_UI_VITE_MANUAL_URL: http://127.0.0.1:5311/
@@ -367,7 +377,7 @@ jobs:
           exit 1
       # The shard's first Electron start and page load, once and timed, before any suite pays for it.
       - run: node scripts/ci-ui-warm.mjs
-      - run: node scripts/ci-suites.mjs ${{ github.event_name == 'pull_request' && '--pr' || '' }} ${{ matrix.shard }} ${{ github.event_name == 'pull_request' && 4 || 8 }}
+      - run: node scripts/ci-suites.mjs ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '--pr' || '' }} ${{ matrix.shard }} ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 4 || 8 }}
         env:
           MAKO_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
       # The job's Vite servers end with it, whatever the checks did.
@@ -549,7 +559,7 @@ jobs:
   # batches a frame, bytes a token at the plan's cadence) fail at once; a time, read past the owner at the median,
   # fails only when a second run in this job has it over too. Every check goes to the job's summary.
   sync-bench:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -575,7 +585,7 @@ jobs:
   # once it returns, through Mako's own host, on the real harnesses this runner has (Claude Code from its SDK, Codex
   # at the tested build), each against the probe's stand-in model (`probe-steer-semantics.ts --lands`).
   steer-latency:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -603,7 +613,7 @@ jobs:
   # limits are calibrated by a yardstick process timed beside it on this runner; it fails only on a clear regression
   # (a loop held for seconds, or several times the yardstick's waits) and writes every number to the job's summary.
   host-load:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -625,7 +635,7 @@ jobs:
   # Codex's own sandbox on the setup the daily harness bump records Codex with, at the tested build: workspace-write
   # writes the workspace and nothing else, read-only writes nothing, and neither reaches the network.
   codex-sandbox:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -649,7 +659,7 @@ jobs:
   # itself where grok isn't installed, which every other runner is, so until this job none of them ran in CI
   # (2026-11-17: plan feedback's and side questions' cleanup failed on main three times in three, unseen).
   grok-live:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -680,7 +690,7 @@ jobs:
   # through Launch Services). #786: a control root under that TMPDIR ran out of a socket's 103 bytes and packaging failed on
   # every Mac for five days, while CI's short Linux /tmp passed. After the merge only: it builds the whole app.
   mac-package:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     # About a hundred main pushes a day would each queue a macOS job for five or six minutes; only the newest main commit
     # packages, and `ci` takes this job's cancel as the newer one's to judge.
     concurrency:
@@ -712,13 +722,14 @@ jobs:
           node scripts/package-mac.mjs --dir --require-device-key --output="$RUNNER_TEMP/mako-package"
 
   # The one result to wait on: it passes when every job passed, or was skipped because the change can't reach it.
-  # The pull request gate: what a change must pass to merge, in a few minutes. Lint, the typecheck, the Linux gate's
-  # shards and, when the host is touched, its Mac-only parts. The UI suites run on a pull request when its paths reach
-  # them; the benches and long proofs (the updater, performance, load and latency) only on main after the merge, under
-  # `ci`: a failure there is fixed or reverted, never waited on by an unrelated pull request. Prose alone runs nothing.
+  # The pull request gate, and a merge group's, the one check main requires: what a change must pass to merge, in a few
+  # minutes. Lint, the typecheck, the Linux gate's shards and, when the host is touched, its Mac-only parts. The UI
+  # suites run on a pull request when its paths reach them; the benches and long proofs (the updater, performance, load
+  # and latency) only on main after the merge, under `ci`: a failure there is fixed or reverted, never waited on by an
+  # unrelated pull request. Prose alone runs nothing.
   pr-gate:
-    # A pull request's verdict only: on main, `ci` is the one verdict, after the heavy jobs too.
-    if: always() && github.event_name == 'pull_request'
+    # A pull request's or a merge group's verdict only: on main, `ci` is the one verdict, after the heavy jobs too.
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
     needs: [changes, checks, gate, mac-host]
     runs-on: ubuntu-24.04
     timeout-minutes: 2

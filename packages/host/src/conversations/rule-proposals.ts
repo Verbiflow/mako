@@ -3,12 +3,11 @@ import { ConfigProposals, PROPOSED_NEXT, type ConfigProposalsDeps, type Proposal
 import { RULE_LAYER_CHARS, type ApexRefused, type MemorySaveInput, type MemorySaveResult } from "../contracts/apexes.js"
 import type { ProposedLayer, RuleProposal } from "../contracts/config-kinds.js"
 import type { ConfigProposalView, ProposalChange } from "../contracts/config-proposals.js"
-import type { AuthoringDiffLine } from "../contracts/native-authoring.js"
 
 /**
  * An agent's change to a rule layer (`memory_save` with `rule`, `docs/agent-abilities.md` §4): a line added to, or put
  * in place of another in, the project's rules for its folder (`folder`) or the person's (`you-folder`, `you`). The
- * person approves it on an Inbox card that shows the layer's words before and after, unless their "Agents may change
+ * person approves it on an Inbox card that shows the rule it adds or changes, the one it was struck under it, unless their "Agents may change
  * rules" (`agents.editRules`) lets it apply at once. Taking a rule out is the person's, in Settings › Rules & skills. Lessons
  * (`memory_save` without `rule`) stay the agent's to keep, as before.
  */
@@ -22,8 +21,6 @@ export interface RuleProposalsDeps {
   harnessOf?(conversation: string): string | undefined
   /** The line `CREDENTIAL_TEXT` reads as a secret, which no rule may hold. */
   secret(text: string): boolean
-  /** A diff of two texts, line by line, as every card shows one (`diffLines`). */
-  diff(before: string, after: string): AuthoringDiffLine[]
   store: ProposalStore<RuleProposal> & { load(): Promise<void> }
   proposals: ConfigProposalsDeps
 }
@@ -36,6 +33,11 @@ const LAYER_WORDS = { folder: "the rules for this folder", "you-folder": "your r
 
 function fingerprint(text: string): string {
   return createHash("sha256").update(text.trim()).digest("hex")
+}
+
+/** A layer's rules, one a line, as its card reads them: without a list's mark, and without blank lines. */
+function rulesOf(text: string | undefined): string[] {
+  return (text ?? "").split("\n").map((line) => line.replace(/^\s*[-*•]\s+/, "").trim()).filter(Boolean)
 }
 
 /** A line as it's compared: without a list's mark, spaces or case. */
@@ -86,7 +88,7 @@ export class RuleProposals {
   }
 
   /** `memory_save` with `rule`: the lesson as a line of its scope's layer, applied at once where the person's switch allows it, else proposed. */
-  async act(conversation: string, folder: string | undefined, input: MemorySaveInput): Promise<MemorySaveResult> {
+  async act(conversation: string, folder: string | undefined, input: MemorySaveInput, how: { propose?: true } = {}): Promise<MemorySaveResult> {
     await this.#deps.store.load()
     const layer: ProposedLayer = input.scope
     if (layer !== "you" && !folder) return { refused: "invalid", why: "This Thread has no folder for those rules: use scope you." }
@@ -109,7 +111,8 @@ export class RuleProposals {
     const after = next.join("\n").trim()
     if (after.length > RULE_LAYER_CHARS) return { refused: "invalid", why: `A layer is at most ${RULE_LAYER_CHARS} characters; this would be ${after.length}.` }
     const change: ProposalChange = "update"
-    if (this.#deps.editRules()) {
+    // Another folder's rules (`MemorySaveInput.folder`) are always proposed: the person's switch is for a Thread's own.
+    if (!how.propose && this.#deps.editRules()) {
       const written = this.#deps.write(layer, after, at)
       if ("refused" in written) return written
       return { outcome: "ruled", scope: layer, chars: written.chars, next: RULED_NEXT }
@@ -122,13 +125,13 @@ export class RuleProposals {
     return { outcome: "proposed", proposal: proposal.id, status: "pending", expiresAt: new Date(proposal.expiresAt).toISOString(), next: PROPOSED_NEXT }
   }
 
-  /** What its Inbox card shows: the layer, and its words' change line by line. */
+  /** What its Inbox card shows: the layer and its folder, and its rules before and after, which the card compares. */
   view(proposal: RuleProposal): ConfigProposalView {
     return {
       of: "rule", id: proposal.id, change: proposal.change, status: proposal.status, scope: proposal.scope, target: LAYER_WORDS[proposal.layer],
-      ...(proposal.folder && { path: proposal.folder }),
+      ...(proposal.folder && { path: proposal.folder, project: proposal.folder }),
       ...(proposal.why && { why: proposal.why }), ...(proposal.note && { note: proposal.note }),
-      lines: this.#deps.diff(proposal.before ?? "", proposal.after ?? ""),
+      form: { fields: [], prose: { unit: "rule", before: rulesOf(proposal.before), after: rulesOf(proposal.after) } },
     }
   }
 }

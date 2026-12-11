@@ -1,6 +1,6 @@
 import { hostLog, hostWarn } from "./host-log.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
-import { PROPOSAL_TTL_MS, type ConfigProposalView, type ForwardedOutcome, type ProposalCore, type ProposalKind } from "../contracts/config-proposals.js"
+import { PROPOSAL_TTL_MS, type ConfigProposalView, type ProposalFormField, type ForwardedOutcome, type ProposalCore, type ProposalKind } from "../contracts/config-proposals.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /** Where a kind keeps its proposals: pending ones and the newest decided. */
@@ -167,6 +167,23 @@ export class ConfigProposals<P extends ProposalCore> {
     }
   }
 
+  /**
+   * A pending one that what it asks for already happened by another way (an automation turned on as its card showed):
+   * settled with nothing more applied, its ask cleared, and its agent told why, in `note`. Recorded as approved, since
+   * what it asked for is what holds now. Not on a cloud machine's host, whose copy the person's Mac decides for.
+   */
+  async done(id: string, note: string): Promise<P | undefined> {
+    const proposal = this.#store.proposal(id)
+    if (!proposal || proposal.status !== "pending" || this.#deps.relays) return proposal
+    if (proposal.ask) this.#deps.asks.settle(proposal.by.conversation, proposal.ask)
+    const settled: P = { ...proposal, status: "approved", decidedAt: this.#deps.now(), note: note.slice(0, 1000) }
+    this.#store.putProposal(settled)
+    hostLog("proposals", "a proposal settled itself: what it asks for holds already", { kind: this.#kind.name, proposal: id })
+    await this.#kind.changed?.(settled)
+    await this.tell(settled)
+    return this.#store.proposal(id) ?? settled
+  }
+
   /** On a cloud machine's host: its agents' proposals the person's Mac hasn't settled, pending or decided here. */
   forwarded(): P[] {
     return this.#store.proposals().filter((proposal) => proposal.status === "pending" || proposal.relay === "awaiting")
@@ -284,4 +301,16 @@ export class ProposalCards {
   async expire(now: number): Promise<void> {
     for (const kind of this.#kinds.values()) await kind.expire(now)
   }
+}
+
+/** A kind's settings by label as its card's form shows them, in order; `code` for a command or an address. */
+export type FormValues = Map<string, { value: string; code?: true }>
+
+/** Each setting as it was and as it would be, labels in the order the new one gives them and then those it drops. */
+export function compareFormValues(before: FormValues, after: FormValues): ProposalFormField[] {
+  return [...new Set([...after.keys(), ...before.keys()])].map((label) => {
+    const old = before.get(label)
+    const value = after.get(label)
+    return { label, ...(old && { before: old.value }), ...(value && { after: value.value }), ...((old?.code || value?.code) && { code: true }) }
+  })
 }

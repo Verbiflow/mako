@@ -28,15 +28,20 @@ import type { JsonValue } from "@mako/host/contracts/json"
  *   npx tsx scripts/prove-local-auto-update.ts --root <scratch> --app <scratch>/app/Mako.app --checkout <scratch>/checkout
  *
  * Writes `evidence.jsonl` and screenshots of Settings › Maintenance under `<root>/run`.
+ *
+ * With `--safe-point <ms>` the turn outlasts the safe point instead (pass a `--sleep` longer than the build and the safe
+ * point together): the app installs while it runs, handing the turn to the reopened app, which continues it and says
+ * once that it updated itself (`AutoUpdateState.installed`, the toast).
  */
 
-const { values } = parseArgs({ options: { root: { type: "string" }, app: { type: "string" }, checkout: { type: "string" }, quiet: { type: "string" }, sleep: { type: "string" } } })
+const { values } = parseArgs({ options: { root: { type: "string" }, app: { type: "string" }, checkout: { type: "string" }, quiet: { type: "string" }, sleep: { type: "string" }, "safe-point": { type: "string" } } })
 const root = values.root ?? ""
 const app = values.app ?? ""
 const checkout = values.checkout ?? ""
 assert.ok(root && app.endsWith("/Mako.app") && checkout, "--root, --app <…/Mako.app> and --checkout are required")
 const quietMs = Number(values.quiet ?? 90_000)
 const sleepSeconds = Number(values.sleep ?? 240)
+const safePointMs = values["safe-point"] === undefined ? undefined : Number(values["safe-point"])
 const run = join(root, "run")
 const home = join(run, "home")
 const workspace = join(run, "workspace")
@@ -113,7 +118,7 @@ const pkg = new PackagedApp({
     HOME: home,
     PATH: [shims, join(process.execPath, ".."), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":"),
     MAKO_LOCAL_INSTALL_TARGET: app,
-    MAKO_AUTO_UPDATE_TIMING: JSON.stringify({ firstAfterMs: 3_000, quietMs, awaySeconds: 0, tickMs: 3_000, spreadMs: 0 }),
+    MAKO_AUTO_UPDATE_TIMING: JSON.stringify({ firstAfterMs: 3_000, quietMs, awaySeconds: 0, tickMs: 3_000, spreadMs: 0, ...safePointMs !== undefined && { safePointMs } }),
     // No harness copies to download: Claude Code runs from the app's own SDK build.
     MAKO_HARNESS_BUILDS: "none",
     GIT_AUTHOR_NAME: "Proof", GIT_AUTHOR_EMAIL: "proof@example.invalid", GIT_COMMITTER_NAME: "Proof", GIT_COMMITTER_EMAIL: "proof@example.invalid",
@@ -146,7 +151,10 @@ const shoot = async (name: string) => {
 const DevToolsReply = z.object({ id: z.number().optional(), result: z.object({ data: z.string().optional() }).optional() })
 const RequestSchema = z.object({ requests: z.array(z.object({ id: z.string(), status: z.string() }).loose()).optional() }).loose()
 
-// Watch until the app leaves to install.
+// Watch until the host starts the install. After that the old app is on its way out: a DevTools call into it can hang
+// until its socket times out, so the watch reads nothing more from it and only waits for its process to end.
+let installingAt: number | null = null
+let turnAtInstall: "not started" | "running" | "ended" | null = null
 for (const deadline = Date.now() + 40 * 60_000; ;) {
   if (Date.now() > deadline) throw new Error("the automatic update didn't install within 40 minutes")
   if (pkg.child?.exitCode !== null || pkg.child?.signalCode) break
@@ -155,6 +163,12 @@ for (const deadline = Date.now() + 40 * 60_000; ;) {
     const now = JSON.stringify({ local: state.local.kind, phase: state.local.phase, auto: state.auto?.step })
     if (now !== last) await say("state", { local: state.local.kind, phase: state.local.phase, auto: state.auto?.step, turn })
     last = now
+    if (state.auto?.step.kind === "installing") {
+      installingAt = Date.now()
+      turnAtInstall = turn
+      await say("installing", { turn })
+      break
+    }
     if (state.local.kind === "building" && state.local.phase === "compiling") await shoot("1-building")
     // The turn starts as the build packages, so it's still running when the build is ready.
     if (turn === "not started" && state.local.kind === "building" && (state.local.phase === "packaging" || state.local.phase === "verifying")) {
@@ -176,11 +190,15 @@ for (const deadline = Date.now() + 40 * 60_000; ;) {
   }
   await delay(2_000)
 }
+for (const deadline = Date.now() + 2 * 60_000; pkg.child?.exitCode === null && !pkg.child?.signalCode; await delay(250)) {
+  if (Date.now() > deadline) throw new Error("the old app didn't leave within 2 minutes of the install starting")
+}
 const leftAt = Date.now()
 const leftMarker = join(run, "left-to-install")
 await writeFile(leftMarker, "")
-await say("app left to install", { afterTurnEndedMs: turnEndedAt ? leftAt - turnEndedAt : null, quietMs })
-if (turnEndedAt) assert.ok(leftAt - turnEndedAt >= quietMs, "never before the quiet period after the turn")
+await say("app left to install", { afterInstallingMs: installingAt ? leftAt - installingAt : null, afterTurnEndedMs: turnEndedAt && installingAt ? installingAt - turnEndedAt : null, quietMs })
+if (safePointMs !== undefined) assert.equal(turnAtInstall, "running", "past the safe point it installs while the turn runs")
+else if (turnEndedAt && installingAt) assert.ok(installingAt - turnEndedAt >= quietMs, "never before the quiet period after the turn")
 
 // The installer replaces the scratch bundle and opens it again on the same profile.
 let after = before
@@ -207,6 +225,22 @@ for (const deadline = Date.now() + 3 * 60_000; !reopened; await delay(2_000)) {
   reopened = InstalledSchema.parse(await invokeRuntime(socket, randomUUID(), "mako:installation-state", []).catch(() => null))
 }
 await say("reopened host", { installation: reopened })
+if (safePointMs !== undefined) {
+  // The reopened host continues the turn the install cut, and says once that it updated itself.
+  const Snapshot = z.object({ requests: z.array(z.object({ id: z.string(), status: z.string(), interruption: z.object({ reason: z.string() }).loose().optional() }).loose()) }).loose()
+  const Said = z.object({ auto: z.object({ installed: z.object({ revision: z.string(), handedOff: z.number() }).optional() }).loose().nullable().optional() }).loose()
+  let requests: z.infer<typeof Snapshot>["requests"] = []
+  for (const deadline = Date.now() + 3 * 60_000; requests.length < 2; await delay(2_000)) {
+    if (Date.now() > deadline) throw new Error("the reopened host didn't continue the cut turn within 3 minutes")
+    const snapshot = Snapshot.nullable().safeParse(await invokeRuntime(socket, randomUUID(), "mako:live-snapshot", [conversationId]).catch(() => null))
+    requests = snapshot.success && snapshot.data ? snapshot.data.requests : []
+  }
+  await say("continued", { requests: requests.map((request) => ({ id: request.id, status: request.status, reason: request.interruption?.reason ?? null })) })
+  assert.equal(requests[0]?.interruption?.reason, "host-quit", "the install cut the turn as a restart does")
+  const said = Said.parse(reopened).auto?.installed
+  await say("installed note", { installed: said })
+  assert.equal(said?.handedOff, 1, "the reopened host says the one turn went on")
+}
 // Whichever client folder the reopened window took, its port file is the one written since the install.
 let portFile: string | undefined
 for (const deadline = Date.now() + 60_000; !portFile && Date.now() < deadline; await delay(1_000))
@@ -229,7 +263,11 @@ if (portFile) {
       })
       ws.send(JSON.stringify({ id: mine, method, params }))
     })
-    await delay(5_000)
+    await delay(4_000)
+    // Before Settings covers it: the reopened desk, with its one line about the install while it shows.
+    const opened = await command("Page.captureScreenshot", { format: "png" })
+    if (opened.result?.data) await writeFile(join(run, "4a-reopened.png"), Buffer.from(opened.result.data, "base64"))
+    await say("screenshot", { name: "4a-reopened" })
     await command("Runtime.evaluate", { expression: `window.dispatchEvent(new CustomEvent("mako:settings", { detail: "updates" }))` })
     await delay(3_000)
     const shot = await command("Page.captureScreenshot", { format: "png" })

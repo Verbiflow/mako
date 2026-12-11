@@ -250,6 +250,39 @@ Fins coming along as the Apex's grandchildren. A `+` or fork on a Fin is that Fi
 an Apex's earlier conversation is never woken by it. `test:fin-ownership`, `test:orch-front-door` and `test:apexes`
 hold it.
 
+### When a question stops waiting
+
+A Fin's question (a report's `question`, `done` with a decision or `blocked`/`needs-input`) is live until one of
+these settles it, and each is the host's, so every surface follows the same record:
+
+- **Answered**: `agents_answer`, the person's tap on a card, the Inbox or a phone (`respond`), or the person's own
+  message to a Fin blocked on an older-style question. The answer is kept by the ask's ID (`agent_answers`).
+- **Set aside**: the Fin went on past it without an answer (`AskAside`, `agent_asks_aside`, `Agents.setAside`):
+  - `message`: its Apex or the person sent it something else and its harness took it (`asideByMessage`). Its Apex
+    acting by message instead of `agents_answer` is the usual case. An `agents_send` names the questions it closes in
+    its receipt (`closes`) and in a line the Fin reads with it, so a Fin whose question still holds asks again. An Apex's
+    message closes only what reached it, a message written before a question leaves that one open, and another
+    agent's message (a sibling's) closes nothing.
+  - `reported`: the Fin's own newer result or question from a later turn (`asideByReport`). Questions asked in one
+    turn all stay, so a burst asks each of them; progress settles nothing.
+  - `stopped`, `archived` (`end`), `moved` (`agents_move`): its work there ended or went elsewhere.
+  - `repaired`: a host's start found one a build before this left open though the Fin went past it (`repairAsides`).
+
+Mako's own wakes (a wait firing, a pull request's outcome, a digest, an auto-continue) set nothing aside: a question
+the Fin still waits on stays the person's, through restarts, until its Fin reports past it. Escalation reads only open
+questions, so one set aside never reaches the person later. A set-aside question leaves Needs you, the counts, the
+rail, the Inbox and notifications at once, since they read `openReportAsks` and `childState` (`journal.aside`). It
+stays in the Fin's history: the roster entry carries the person's ones (`child.asides`, the newest three), the Shiver
+card draws each as a quiet line under the Fin's row ("Asked: … · went on without an answer"), and an answer given
+there, or `agents_answer` with its exact `ask`, reaches the Fin as a message and is kept as its answer.
+`repairAsides` is idempotent: what it sets aside is no longer open, and a question nothing went past is left as it
+was. On 2026-12-10 a Fin's "Which long-term home should the previews runner have?" stayed in Needs you for two hours
+after the person told its Apex, which passed the choice on with `agents_send`: a message closed nothing then.
+`test-stale-asks.ts` holds every path, `test-fin-decision-window.ts` and `test-fin-obligations.ts` (in
+`test:orch-answer`) the message and burst rules. `prove-stale-asks.ts` shows the same on a real host in a scratch home:
+the card in Needs you, its quiet line once the Fin takes its Apex's message, and a stranded store settled at the next
+start.
+
 ### Plan mode
 
 Plan is one composer control (Shift+Tab, the palette's "Toggle plan mode",
@@ -497,6 +530,30 @@ the provider of the API connection commit messages use, which need not be
 the provider the Thread's harness talks to. It runs only on that connection
 (`UtilityWork.resolve("commit")`), never on a harness: with no key, or the
 switch off, nothing is asked and nothing is recorded against the Thread.
+
+A Thread a split, a fork or a `+` made is named apart from the one it came
+from. Its harness often names it the same: a fork carries its source's
+`ai-title`, and Claude Code asked to pick up an earlier conversation names the
+new one after it, so the rail showed two rows of one name. The titler reads
+such a title as no name of the Thread's own (`sourceTitle`, the name its
+source's row shows, `sameTitle`), and names it from the first message sent in
+it (`firstExchange(conversation, true)`, past any history it carried). With
+Title Threads on, the model hears the source's name and is asked for another;
+with the switch off, no key, or a reply that repeats it, the Thread takes the
+start of the person's own first message there, without the conversations it
+pointed at (`standInTitle`), and no model is asked. Either is an `auto` title,
+so a rename replaces it, and a Thread the person named, or whose name they
+cleared, is never touched. A Thread whose harness gave it a name of its own
+keeps that. A title that is only the source's with a note in brackets after it,
+as OpenCode numbers a fork (`Renderer port review (fork #1)`), repeats it too
+(`repeatsTitle`): the crumb already says where the Thread came from. Once a
+start, after the catalog is read, the host passes over the
+unnamed Threads a split, fork or `+` made (`derivedUntitled`) and names each
+whose row is known to repeat its source's (`retitleDerived`): from memory when
+the conversation is held, else from the first message its journal keeps
+(`storedFirstRequest`), read without loading the conversation, whose history
+can be large. A second pass finds them named. `test:thread-titles` covers it,
+and `scripts/prove-split-titles.ts` shows it on a real host.
 
 A turn's end sets a timer (`QUIET_MS`), and the look that follows asks
 nothing for a Thread with a name, a Fin or a linked run (any Thread with a
@@ -1606,6 +1663,21 @@ its next write, and the store's `delegation` Sessions become `fork` on open.
 `test-live-conversations.ts` covers the reasons, `test-live-controls.tsx` the
 footer and the recovery rows, and `test-conversation-transfers.ts` a journal
 Delegate wrote across a restart.
+
+A turn its exit cut short is Mako's own after the restart, never a session
+continued outside Mako. The harness's process writes its record as it goes
+down, after the turn settled here, so the record has moved past what this host
+read. `checkpointIdle` takes no coverage checkpoint while a conversation closes
+(`Resident.closing`, or a newer generation by the time the reading lands): one
+taken then covered the cut turn, and the next host's reconnect read the move as
+someone else's (2026-12-10, logged as "the session was continued outside
+Mako"). The reconnect asks `movedByOwnTurn` (`interrupted-turn.ts`) whose move
+it was: a prompt Mako sent past the checkpoint, or the newest turn handed to
+the harness ending `host-quit` or `host-crashed`. Neither, and the log says the
+session was continued outside Mako. Only the host log says either. The
+transcript's footer reads from the request's own `interruption`.
+`test-live-conversations.ts` (`quitCutTurnStaysMakos`) and
+`test-interrupted-turn.ts` hold it.
 
 Every Stop Mako sends a provider goes through `LiveConversations.stopProvider`,
 which writes `live Mako stops the provider's turn` to the host log with `why`:

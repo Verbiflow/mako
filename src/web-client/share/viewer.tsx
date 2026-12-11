@@ -5,6 +5,8 @@ import { z } from "zod"
 import type { RunArtifact } from "@mako/protocol/run-artifacts"
 import { AcpPanel } from "@/components/viewer/acp-panel"
 import { ConversationSkeleton } from "@/components/viewer/conversation-skeleton"
+import { ExpandedFilePreview } from "@/components/viewer/expanded-file-preview"
+import { usePinchToOpen } from "@/components/viewer/use-pinch-to-open"
 import { CompactPresentationContext, type CompactPresentation } from "@/components/transcript/compact-presentation"
 import { ViewOnlyContext } from "@/components/transcript/view-only"
 import { TranscriptEndContext, type TranscriptEnd } from "@/components/transcript/transcript-end"
@@ -13,6 +15,7 @@ import { HarnessIcon } from "@/components/ui/provider-icon"
 import { MakoMark } from "@/components/ui/mako-mark"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { formatBytes, formatRelative } from "@/lib/format"
+import type { FileContents } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { acp, useAcp } from "@/state/acp"
 import { listLive } from "@/state/live-recovery"
@@ -214,6 +217,27 @@ function MadeList({ artifacts }: { artifacts: readonly RunArtifact[] }) {
   )
 }
 
+/**
+ * A picture a turn made opens in the lightbox the transcript's pictures open in, where it zooms and pans as they do
+ * (`ZoomImage`); a pinch out on it opens it there too.
+ */
+function MadePicture({ artifact }: { artifact: RunArtifact }) {
+  const [open, setOpen] = useState(false)
+  const pinch = usePinchToOpen(() => setOpen(true))
+  const file = useMemo<FileContents>(
+    () => ({ path: artifact.label, contents: "", size: artifact.bytes, binary: true, truncated: false, media: "image", mimeType: artifact.mime, previewUrl: artifact.url }),
+    [artifact],
+  )
+  return (
+    <>
+      <button ref={pinch} type="button" aria-label={`Open ${artifact.label}`} onClick={() => setOpen(true)} className="pressable block w-full cursor-zoom-in overflow-hidden bg-raised">
+        <img src={artifact.url} alt={artifact.label} loading="lazy" className="block max-h-72 w-full object-contain" />
+      </button>
+      <ExpandedFilePreview file={file} name={artifact.label} open={open} onOpenChange={setOpen} />
+    </>
+  )
+}
+
 function MadeItem({ artifact }: { artifact: RunArtifact }) {
   const caption = (
     <div className="flex items-center gap-2 text-label">
@@ -227,9 +251,7 @@ function MadeItem({ artifact }: { artifact: RunArtifact }) {
   if (artifact.kind === "image" && artifact.mime !== "image/svg+xml")
     return (
       <>
-        <a href={artifact.url} target="_blank" rel="noreferrer" className="block overflow-hidden bg-raised">
-          <img src={artifact.url} alt={artifact.label} loading="lazy" className="block max-h-72 w-full object-contain" />
-        </a>
+        <MadePicture artifact={artifact} />
         {caption}
       </>
     )

@@ -28,6 +28,12 @@ export interface PullReading {
    */
   required?: string[]
   reviews: { login: string; state: "approved" | "changes" | "commented"; at?: number }[]
+  /**
+   * An open pull request whose base lands through GitHub's merge queue: whether it's queued now, when the queue last
+   * took it out and why (a merge group's checks failed, a conflict, a push), and, with auto-merge on and every check
+   * finished, what GitHub blocks it from joining for (`mergeBlockers`). Absent for any other base, or unread.
+   */
+  mergeQueue?: { queued: boolean; removed?: { at: number; reason?: string }; blocked?: string[] }
 }
 
 /**
@@ -38,21 +44,30 @@ export interface PullReading {
 export const NO_CHECKS_MS = 15 * 60_000
 export const CI_INCOMPLETE_MS = 45 * 60_000
 export const PULL_READ_FAILED_MS = 15 * 60_000
+/**
+ * How long before a wait's report a merge queue's removal still answers it: `pull_request_merge` queues, then the Fin
+ * reports or the Thread waits, and a group that failed at once may have dropped it in between.
+ */
+export const DEQUEUED_GRACE_MS = 15 * 60_000
 
 /**
  * What happened on a pull request a Fin waits on: its checks all finished, one failed while others still run, its head
  * still had no checks `NO_CHECKS_MS` after the report, checks remained incomplete for `CI_INCOMPLETE_MS`, its reader
- * failed for `PULL_READ_FAILED_MS`, a review came in, or it merged or closed. Incomplete/unreadable is never a pass.
+ * failed for `PULL_READ_FAILED_MS`, a review came in, it merged or closed, or its base's merge queue took it out
+ * without merging. Incomplete/unreadable is never a pass.
  */
 export type PullOutcome =
   | { kind: "no-checks"; minutes: number; missing?: string[] }
   | { kind: "incomplete"; minutes: number; running: string[] }
   | { kind: "unreadable"; minutes: number }
   | { kind: "settled"; passed: number; failed: string[]; cancelled?: string[]; skipped?: number }
-  | { kind: "failed"; check: string; running: number }
+  /** `still` names the checks still running (a note names the first `NAMED_CHECKS`); `running` counts them. */
+  | { kind: "failed"; check: string; running: number; still?: string[] }
   | { kind: "review"; by: string; state: "approved" | "changes" | "commented" }
   | { kind: "merged" }
   | { kind: "closed" }
+  | { kind: "dequeued"; at: number; reason?: string }
+  | { kind: "blocked"; reasons: string[] }
 
 /**
  * The outcome a wait since `since` (its report's time) sees in `reading`, matched to `until`: merged or closed ends
@@ -65,6 +80,13 @@ export type PullOutcome =
 export function pullOutcome(reading: PullReading, until: PullWaitUntil | undefined, since: number, now?: number, seen?: number): PullOutcome | undefined {
   if (reading.state === "merged") return { kind: "merged" }
   if (reading.state === "closed") return { kind: "closed" }
+  // A wait for the merge, or for anything, ends when the queue drops it: it won't merge until someone queues it again.
+  const removed = reading.mergeQueue && !reading.mergeQueue.queued ? reading.mergeQueue.removed : undefined
+  if (removed && until !== "checks" && until !== "review" && removed.at >= since - DEQUEUED_GRACE_MS)
+    return { kind: "dequeued", at: removed.at, ...(removed.reason && { reason: removed.reason }) }
+  // Auto-merge on but GitHub blocking it (a code scanning alert, a review, a conflict): it will never join on its own.
+  const blocked = reading.mergeQueue && !reading.mergeQueue.queued ? reading.mergeQueue.blocked : undefined
+  if (blocked?.length && until !== "checks" && until !== "review") return { kind: "blocked", reasons: blocked }
   if (until === "merge") return undefined
   if (until !== "checks") {
     const review = reading.reviews
@@ -101,7 +123,8 @@ export function pullOutcome(reading: PullReading, until: PullWaitUntil | undefin
   if (now !== undefined && now - headAt >= CI_INCOMPLETE_MS)
     return { kind: "incomplete", minutes: CI_INCOMPLETE_MS / 60_000, running: checks.filter(check => check.state === "running" || check.state === "unknown").map(check => check.name) }
   const first = failed[0]
-  return first ? { kind: "failed", check: first.name, running } : undefined
+  const still = checks.filter((check) => check.state === "running" || check.state === "unknown").map((check) => check.name)
+  return first ? { kind: "failed", check: first.name, running, ...(still.length && { still }) } : undefined
 }
 
 const NAMED_CHECKS = 4
@@ -129,13 +152,18 @@ function outcomeWords(outcome: PullOutcome): string {
     case "unreadable":
       return `GitHub reads failed for ${outcome.minutes}m; the PR's checks and state are unknown`
     case "failed":
-      return `check failed: ${outcome.check}${outcome.running ? `, ${outcome.running} still running` : ""}`
+      // Which are still running: GitHub reruns a failed job only once its whole run has finished.
+      return `check failed: ${outcome.check}${outcome.running ? `, ${outcome.running} still running${outcome.still?.length ? ` (${listed(outcome.still)})` : ""}` : ""}`
     case "review":
       return `review: ${outcome.by} ${outcome.state === "approved" ? "approved" : outcome.state === "changes" ? "requested changes" : "commented"}`
     case "merged":
       return "merged"
     case "closed":
       return "closed without merging"
+    case "blocked":
+      return `held out of the merge queue: ${outcome.reasons.join("; ").replace(/\s+/g, " ").trim().slice(0, 400)}`
+    case "dequeued":
+      return `left the merge queue without merging${outcome.reason ? `: ${outcome.reason.replace(/\s+/g, " ").trim().slice(0, 120)}` : ""}`
   }
 }
 
@@ -145,7 +173,7 @@ export function pullWakeNote(pull: string, url: string | undefined, outcome: Pul
 }
 const PULL_WAKE_HEAD = "Mako: PR "
 // Saved transcripts keep every wording a build ever wrote, so a wording only gains alternatives here, never loses one.
-const OUTCOME_WORDS = String.raw`checks settled: (?:all \d+ passed|\d+ passed(?:, \d+ skipped)?|(?:all )?\d+ skipped \(none ran\)|\d+ failed \([^\n)]*\))(?:, \d+ cancelled \([^\n)]*\))?|checks: none after \d+m|required checks missing after \d+m: [^\n]+?|checks incomplete after \d+m: [^\n]+?|GitHub reads failed for \d+m; the PR's checks and state are unknown|check failed: [^\n]+?|review: \S+ (?:approved|requested changes|commented)|merged|closed without merging`
+const OUTCOME_WORDS = String.raw`checks settled: (?:all \d+ passed|\d+ passed(?:, \d+ skipped)?|(?:all )?\d+ skipped \(none ran\)|\d+ failed \([^\n)]*\))(?:, \d+ cancelled \([^\n)]*\))?|checks: none after \d+m|required checks missing after \d+m: [^\n]+?|checks incomplete after \d+m: [^\n]+?|GitHub reads failed for \d+m; the PR's checks and state are unknown|check failed: [^\n]+?|review: \S+ (?:approved|requested changes|commented)|merged|closed without merging|left the merge queue without merging(?:: [^\n]+?)?|held out of the merge queue: [^\n]+?`
 const PULL_WAKE = new RegExp(String.raw`^Mako: PR ([\w.-]+\/[\w.-]+#\d+|#\d+) (${OUTCOME_WORDS})(; observed head [a-f0-9]{40,64})?\.(?: (https?:\/\/\S+))?$`)
 
 /** A wake's note read back from its words, as a saved transcript keeps it: what its event line says, and the link. */
