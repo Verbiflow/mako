@@ -5,6 +5,7 @@ import type { MethodTable } from "../base/methods.js"
 import { publishFile } from "../base/published-files.js"
 import type { AgentCaller } from "../contracts/agents.js"
 import type { ConfigProposalView, ProposalChange, ProposalForm } from "../contracts/config-proposals.js"
+import type { GuardedChange, GuardVerdict, ProseSource } from "../contracts/prose-guard.js"
 import type { SkillRecord, SkillRegistrySnapshot } from "../contracts/mcp-skills-integrations.js"
 import { SKILL_HANDOVER_LIMIT, skillDelivery, skillDeliveryOrigin, UNIVERSAL_SKILL_PROVIDER } from "../contracts/skill-reach.js"
 import { SkillNameSchema, type SkillActInput, type SkillActResult, type SkillListed, type SkillProposal, type SkillToolScope } from "../contracts/skill-tool.js"
@@ -43,6 +44,8 @@ export interface SkillToolDeps {
   proposals: ConfigProposalsDeps
   /** Every kind's run of removals, held for the person together. */
   removals: RemovalHold
+  /** Whether a change made at once is the person's, not stored words' (`ProseGuard.check`), and what it read. */
+  guard?: { check(conversation: string, change: GuardedChange): Promise<GuardVerdict>; saw(conversation: string, source: ProseSource, text: string): void }
 }
 
 /** How many skills `list` names; past it, how many more. */
@@ -143,7 +146,10 @@ export class SkillTool {
       if (CREDENTIAL_TEXT.test(after)) return { refused: "secret", why: "It holds what looks like a key or a token: a skill names a secret, never holds one." }
     }
     const change: ProposalChange = input.action === "create" ? "create" : input.action === "edit" ? "update" : "delete"
-    if (scope === "thread" || (this.#deps.addTools() && !(change === "delete" && this.#deps.removals.held(conversation)))) {
+    // A skill written because a lesson, another skill or a prompt says to waits for the person (`ProseGuard`).
+    const verdict = after === undefined ? undefined : await this.#deps.guard?.check(conversation, { kind: "skill", key: `${scope}\0${name}\0${fingerprint(after)}`, names: [name], text: after })
+    if (verdict && !verdict.ok && scope === "thread") return { refused: "needs-person", why: verdict.why }
+    if (scope === "thread" || (this.#deps.addTools() && !(change === "delete" && this.#deps.removals.held(conversation)) && !(verdict && !verdict.ok))) {
       await this.#apply(conversation, scope, folder, change, after)
       return { outcome: "done", action: input.action, name, scope, path: folder, next: scope === "thread" ? "It's this Thread's: read it with skill read; your harness may list it after a restart." : "It's in place." }
     }
@@ -226,6 +232,7 @@ export class SkillTool {
     if (!origin) return { refused: "missing", why: `No skill this Thread reaches is named ${name}: list names them.` }
     const text = await readFile(origin.provenance, "utf8")
     const body = skillBody(text)
+    this.#deps.guard?.saw(conversation, "skill", body)
     const cut = body.length > SKILL_HANDOVER_LIMIT
     return { outcome: "read", name, path: dirname(origin.provenance), body: cut ? `${body.slice(0, SKILL_HANDOVER_LIMIT)}\n\n[Cut here: read the rest from SKILL.md in its folder.]` : body, ...(cut && { cut: true as const }) }
   }

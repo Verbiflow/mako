@@ -8,6 +8,7 @@ import type { AgentAskWant } from "../contracts/agent-asks.js"
 import { approvedDefinitionOf, AUTOMATION_DEFINITION_GUIDE, AutomationRunReportSchema, automationDiff, isApproved, triggerWords, type AutomationCause, type AutomationRunReport, type AutomationProjectReading, type AutomationProposal, type AutomationRun, type AutomationRunNowResult } from "../contracts/automations.js"
 import type { ProposalChange } from "../contracts/config-proposals.js"
 import type { JsonValue } from "../contracts/json.js"
+import type { GuardedChange, GuardVerdict, ProseSource } from "../contracts/prose-guard.js"
 import { dataMarker, untrustedDataText } from "@mako/protocol/automations-cloud"
 import { AFTER_ACT, type AutomationActInput, type AutomationActResult, type AutomationRunInput } from "../contracts/thread-tools.js"
 import type { AgentAskGate } from "./agent-ask-gate.js"
@@ -44,6 +45,8 @@ export interface AutomationToolDeps {
   gate: AgentAskGate
   /** The deliberate Apex a conversation speaks for, by its handle: what it proposes is its own (`to: apex:<handle>`). */
   apexOf?(conversationId: string): { handle: string } | undefined
+  /** Whether a change made at once is the person's, not stored words' (`ProseGuard.check`), and what it read. */
+  guard?: { check(conversation: string, change: GuardedChange): Promise<GuardVerdict>; saw(conversation: string, source: ProseSource, text: string): void }
 }
 
 const PROPOSED_NEXT = "Go on with your work: the person decides from the Inbox or Automations, and you hear the decision as Mako's note. Don't wait or ask again."
@@ -106,7 +109,9 @@ export class AutomationTool {
     // approved, since its card couldn't say what would run.
     if (change === "run" && own && !isApproved(view.local, view.fingerprint))
       return { refused: "invalid", why: `${view.definition.name} runs only as the person approved it, and its definition ${approvedDefinitionOf(view.local) === undefined ? "was never approved" : "changed since they did"}. Propose the change (update or enable) for them to review, or ask them to approve it in Automations.` }
-    if (own && this.#deps.tier(own) !== "full") {
+    // On full access too, turning one off or running it because a lesson, a skill or a prompt says to asks the person.
+    const verdict = own && await this.#deps.guard?.check(own, { kind: "automation", key: `${project}\0${input.id}\0${change}`, names: [input.id, view.definition.name] })
+    if (own && (this.#deps.tier(own) !== "full" || (verdict && !verdict.ok))) {
       const ask = this.#deps.gate.ask(own, { kind: "automation", action: change, id: input.id, cwd: project })
       return { outcome: "asked", ask: ask.id, next: AFTER_ACT.asked }
     }
@@ -129,6 +134,7 @@ export class AutomationTool {
     if (!automations.memory) return { refused: "unavailable", why: "This host keeps no automation memory." }
     const kept = await automations.memory(own, input.text)
     if ("refused" in kept) return { refused: input.text !== undefined && kept.refused.startsWith("Its memory holds") ? "invalid" : "no-thread", why: kept.refused }
+    if (input.text === undefined && kept.text) this.#deps.guard?.saw(own, "automation", kept.text)
     // What a gate printed came from outside the person's words: fenced as untrusted, as a run's message fences it.
     const gate = kept.gate !== undefined ? untrustedDataText("What its gate printed", kept.gate, await dataMarker(kept.gate)) : undefined
     return { outcome: "memory", text: kept.text, ...(kept.at !== undefined && { at: new Date(kept.at).toISOString() }), ...(gate && { gate }) }

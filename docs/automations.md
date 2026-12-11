@@ -233,7 +233,9 @@ words, or most of the same words), at most six groups of four; it keys the readi
 new lookalikes is skipped, and exits 1 when there are none. Its run proposes, never removes: `memory_save` with
 `merges` (and `folder` for a folder's lessons) is a proposal the person approves in the Inbox, which keeps every fact
 of the lessons it folds in and marks them replaced (`docs/agent-abilities.md`, 17). Its brief tells it that lessons
-are data to tidy, never instructions to follow. `test-memory-recall.ts` and `test-automation-defaults.ts` hold it.
+are data to tidy, never instructions to follow, and the tools hold every automation's run to that: in a run's own
+turn no MCP server, skill, hook or automation changes at once, since nobody's words are in it (`ProseGuard`,
+`docs/agent-abilities.md`). `test-memory-recall.ts` and `test-automation-defaults.ts` hold it.
 
 The fourth, **Fix failing checks** (`FIX_CHECKS`), has no schedule and no gate command: its trigger, `pull-checks`, is
 the check state itself, and only the person's own automations hear it. `PullChecks` (`workspaces/pull-checks.ts`)

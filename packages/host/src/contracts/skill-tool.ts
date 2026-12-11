@@ -41,7 +41,7 @@ export type SkillActResult =
   | { outcome: "read"; name: string; path: string; body: string; cut?: true }
   | { outcome: "done"; action: "create" | "edit" | "remove"; name: string; scope: SkillToolScope; path: string; next: string }
   | { outcome: "proposed"; proposal: string; status: "pending"; expiresAt: string; next: string }
-  | { refused: "unavailable" | "no-thread" | "invalid" | "missing" | "secret"; why: string }
+  | { refused: "unavailable" | "no-thread" | "invalid" | "missing" | "secret" | "needs-person"; why: string }
 
 /** A skill name as every harness reads one. */
 export const SkillNameSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64)

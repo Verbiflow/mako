@@ -10,6 +10,7 @@ import { projectKey, trustKey } from "@mako/protocol/account-rules"
 import { SkillProposalSchema } from "./contracts/skill-tool.js"
 import { HookProposalSchema, McpProposalSchema, RuleProposalSchema } from "./contracts/config-kinds.js"
 import { ProposalCards, RemovalHold, type ConfigProposalsDeps } from "./base/config-proposals.js"
+import { ProseGuard } from "./base/prose-guard.js"
 import { skillsBlock, unloadedSkills } from "./contracts/skill-reach.js"
 import { machineUsagePath } from "@mako/protocol/account-usage"
 import type { RecordsLink } from "@mako/sessions/record-sync"
@@ -2558,6 +2559,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   const removals = new RemovalHold(() => Date.now())
   const proposalCards = new ProposalCards()
+  // What the turn's sender and the Thread's stored words say of a change an agent would make at once.
+  const proseGuard = new ProseGuard({
+    requests: (id) => live.held(id)?.requests,
+    active: (id) => live.activeRequest(id),
+    // The runs at work in it and its newest: the turns an automation began, whose words are its prompt.
+    automationRequests: (id) => new Set([...automationStore.runsOf(id), automationStore.runByConversation(id)].flatMap((run) => (run?.thread ? [run.thread.request] : []))),
+    reads: (id) => late.conversations?.apexes?.proseOf(id) ?? { rules: [], memories: [] },
+  })
   late.skillTool = new SkillTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     cwdOf: (id) => live.session(id)?.cwd,
@@ -2579,6 +2588,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     store: new ProposalFile(join(environment.dataRoot, "proposals", "skill.json"), SkillProposalSchema),
     proposals: proposalDeps,
     removals,
+    guard: proseGuard,
   })
   const skillTool = late.skillTool
   proposalCards.add("skill", { ready: () => skillTool.ready(), view: (proposal) => skillTool.view(proposal) })
@@ -2635,6 +2645,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         if (!agents) throw new Error("This host's agents aren't open.")
         await agents.noteFromMako(conversation, automationUuid(key), text)
       },
+      guard: (conversation, change) => proseGuard.check(conversation, change),
     })
     late.mcpTool = mcpTool
     servers.approved = (proposal, server) => {
@@ -2678,6 +2689,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     label: (harness) => harnesses.tools.label(harness),
     authoring: tools.authoring,
     editHooks: () => preferences.value("agents.editHooks") === true,
+    guard: (conversation, change) => proseGuard.check(conversation, change),
     removals,
     store: new ProposalFile(join(environment.dataRoot, "proposals", "hook.json"), HookProposalSchema),
     proposals: proposalDeps,
@@ -2699,6 +2711,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       const thread = threads.store?.journalPlacement(id)?.thread
       return thread ? late.conversations?.apexes?.list().find((apex) => apex.thread === thread) : undefined
     },
+    guard: proseGuard,
   })
   // A proposal the person declines from its card is recorded as declined, and its agent hears so.
   late.agentAsks.declined = async (id, want, ask) => {
