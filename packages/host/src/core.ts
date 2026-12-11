@@ -3694,13 +3694,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       record: helperRuns.record,
     })
     // Threads the split made before they were named apart: once the catalog has every row's title, each that still
-    // reads like the Thread it came from is named from its own first message. Done once a start; new ones are named as
-    // their turns end.
-    let retitled = false
-    shell.jobs.every("name Threads that read like the one they came from", 60_000, async () => {
-      if (retitled || !catalog.ready()) return
+    // reads like the Thread it came from is named from its own first message. Done once a start, after which the job
+    // ends rather than wake the host every minute for nothing; new ones are named as their turns end.
+    const retitled = shell.jobs.every("name Threads that read like the one they came from", 60_000, async () => {
+      if (!catalog.ready()) return
       await catalog.railPlaced()
-      retitled = true
+      retitled()
       await late.titles?.retitleDerived(store.derivedUntitled())
     }, { firstAfterMs: 30_000 })
   }
