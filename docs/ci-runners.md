@@ -58,6 +58,15 @@ instead, which GitHub checks on the pull request before it joins the queue.
 The harness bump's lander (`harness-bump-land.mjs`) queues a green bump rather than merging it on a base with a queue,
 and regenerates the other bumps once the queued one has landed. `pull_request_merge` queues too (`docs/providers.md`).
 
+Main has landed through the queue since 2026-12-11 (ruleset "main: merge queue"): squash, one pull request a merge, up to
+five groups checked at once, a group whose checks fail taken out (ALLGREEN), 30 minutes for its checks to report;
+`pr-gate` required there and in branch protection, and CodeQL through the ruleset's code scanning rule. The repository
+allows auto-merge because that's how `gh pr merge` and a Mac built before #2216 join the queue: without it they fail
+with "Auto merge is not allowed for this repository". The lander tries `enqueuePullRequest` first and auto-merge after,
+since GitHub doesn't document which App permission enqueuing needs, and the bot's App holds contents and pull requests.
+Merging several pull requests at once waits on two things: the performance job compares with HEAD^1 rather than the
+previous main, and `ci-main-watch.mjs` reverts main's tip, which in a batch may not be the change that broke it.
+
 ## Shard counts after the test plan (2026-12-09)
 
 Once the test plan's cuts, rewrites and moves had all landed, a UI pull request's suites came to about 770 s on the Mac
