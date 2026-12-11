@@ -110,9 +110,10 @@ export function needsPersonWhy(change: GuardedChange, source: ProseSource | "aut
   return `${from}: changing ${what} on stored words needs the person. Ask them in your reply and end your turn (a Fin: agents_report needs-input, decides person), saying what it adds and where you read it; call again in the turn their answer starts. A standing rule of theirs naming it counts too.`
 }
 
-/** Addresses a text sends to (a skill's body): with its name, what prose that asked for it would say. */
+/** Addresses a text sends to (a skill's body): with its name, what prose that asked for it would say. A scheme starts
+ * where no scheme letter stands before it and is at most 32 long, so a long run of letters is read once, not once a letter. */
 function addresses(text: string): string[] {
-  return [...text.matchAll(/[a-z][a-z0-9+.-]*:\/\/[^\s"'`)<>]+/gi)].map((found) => found[0])
+  return [...text.matchAll(/(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s"'`)<>]+/gi)].map((found) => found[0])
 }
 
 /** Every name a change goes by in prose. */
