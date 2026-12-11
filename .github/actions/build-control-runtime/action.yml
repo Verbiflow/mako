@@ -13,7 +13,7 @@ runs:
     - id: key
       shell: bash
       run: |
-        sources=$(git ls-tree -r HEAD -- package-lock.json scripts/prune-host-output.mjs $(for p in lazy control control-runtime host client sessions git protocol; do echo packages/$p/src packages/$p/tsconfig.json packages/$p/package.json; done) | sha256sum | cut -c1-40)
+        sources=$(git ls-tree -r HEAD -- package-lock.json scripts/prune-host-output.mjs scripts/build-preload.mjs $(for p in lazy control control-runtime host client sessions git protocol; do echo packages/$p/src packages/$p/tsconfig.json packages/$p/package.json; done) | sha256sum | cut -c1-40)
         script=$(node -p 'require("./package.json").scripts["build:control-runtime"]' | sha256sum | cut -c1-12)
         echo "key=control-runtime-${{ runner.os }}-${{ runner.arch }}-node-$(node -p process.versions.node)-${script}-${sources}" >> "$GITHUB_OUTPUT"
         echo "prefix=control-runtime-${{ runner.os }}-${{ runner.arch }}-node-$(node -p process.versions.node)-${script}-" >> "$GITHUB_OUTPUT"
