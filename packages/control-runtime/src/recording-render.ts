@@ -256,11 +256,14 @@ async function renderRecordingImage(
     const focus = toPicture(overlay.zoom)
     const left = Math.round(Math.min(Math.max(focus.x * zoom - width / 2, 0), zoomedWidth - width))
     const top = Math.round(Math.min(Math.max(focus.y * zoom - height / 2, 0), zoomedHeight - height))
+    // Raw pixels between the two steps: an encoded buffer here would be a JPEG round trip that blurs every zoomed
+    // frame.
     const zoomed = await sharp(bytes)
       .resize(zoomedWidth, zoomedHeight, { fit: "contain", background })
       .extract({ left, top, width, height })
-      .toBuffer()
-    image = sharp(zoomed)
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    image = sharp(zoomed.data, { raw: { width: zoomed.info.width, height: zoomed.info.height, channels: zoomed.info.channels } })
     project = (point) => {
       const base = toPicture(point)
       return { x: base.x * zoom - left, y: base.y * zoom - top }
