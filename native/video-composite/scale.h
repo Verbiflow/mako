@@ -16,9 +16,12 @@
  *   [2, 3) is lowered back to no shrink-on-load). This module takes decoded pixels, so it matches sharp only for
  *   shrink < 3 on JPEG input (any shrink for raw input up to the limit below).
  * - libvips does an integer box pre-shrink when a reduce is 4× or more (reduce gap 2). That is not ported:
- *   mv_resize_region returns -1 for it.
+ *   mv_resize_region returns -1 and mv_resize_size reports 0×0 for it, as for any other unsupported shrink.
  * - hshrink and vshrink must both be >= 1 (reduce) or both <= 1 (enlarge); equal to 1 on both axes is a copy.
  * - Pixels are 4 bytes, B,G,R,A, opaque. The fourth byte is written as 255.
+ * - A reduce's pixels depend on the strips of rows libvips computes at once, which differ between sharp given a JPEG
+ *   (the default here, as recording frames are) and sharp given raw pixels (build with -DMV_RESIZE_ROW_STRIP=16
+ *   -DMV_RESIZE_ROW_STRIP_FROM_TOP=1). scripts/test-video-composite-scale.mjs checks both.
  */
 #ifndef MAKO_VIDEO_COMPOSITE_SCALE_H
 #define MAKO_VIDEO_COMPOSITE_SCALE_H

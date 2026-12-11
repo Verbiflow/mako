@@ -11,6 +11,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* GCC vectorizes at -O2 only loops that need no remainder handling; every pass here has a remainder. Clang needs no
+   help. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("vect-cost-model=dynamic")
+#endif
+
 /* Positions are quantized to 1/64 pixel (VIPS_TRANSFORM_SCALE); coefficients to 1/4096 (VIPS_INTERPOLATE_SCALE). */
 #define POSITIONS 64
 #define COEFF_SHIFT 12
@@ -188,9 +194,12 @@ static void reduce_rows(const uint8_t *const *rows, const int16_t *c, int n, int
       int32_t ca = c[i];
       for (int x = 0; x < m; x++) acc[x] += ca * ra[x];
     }
+    /* Clamp into a plain row first, then spread it out: both compilers vectorize the two loops apart. */
+    int16_t done[CHUNK];
+    for (int x = 0; x < m; x++) done[x] = clamp_byte(acc[x] >> COEFF_SHIFT);
     int16_t *restrict o = out + (size_t)start * 4;
-    for (int x = 0; x < m; x += 4)
-      for (int ch = 0; ch < 4; ch++) o[4 * x + ch] = clamp_byte(acc[x + ch] >> COEFF_SHIFT);
+    for (int px = 0; px < m / 4; px++)
+      for (int ch = 0; ch < 4; ch++) o[16 * px + ch] = done[4 * px + ch];
   }
 }
 
@@ -207,6 +216,7 @@ static void reduce_columns4(const int16_t *restrict quad, const int32_t *restric
     int32_t s[16] = {0};
     for (int i = 0; i < n; i++) {
       int16_t ci = c[i];
+#pragma GCC unroll 16
       for (int k = 0; k < 16; k++) s[k] += ci * p[16 * i + k];
     }
     uint8_t v[16];
@@ -329,10 +339,10 @@ static int cubic_position(double p, int in, int *first, int *table) {
 
 /* One source row's horizontal Catmull-Rom sums, rounded to 12 bits as libvips rounds them before the vertical sum.
    Each output column reads 4 consecutive pixels from the padded row at start[x]. */
-static void cubic_columns(const uint8_t *restrict padded, const int32_t *restrict start,
+static void cubic_columns(const int16_t *restrict padded, const int32_t *restrict start,
                           const int16_t *restrict coeffs, int width, int16_t *restrict out) {
   for (int x = 0; x < width; x++) {
-    const uint8_t *restrict p = padded + start[x];
+    const int16_t *restrict p = padded + start[x];
     const int16_t *restrict c = coeffs + 4 * x;
     for (int ch = 0; ch < 4; ch++)
       out[4 * x + ch] =
@@ -367,16 +377,16 @@ static int resize_enlarge(const uint8_t *source, size_t source_stride, const axi
   size_t starts_bytes = align16((size_t)out_width * sizeof(int32_t));
   size_t coeffs_bytes = align16((size_t)out_width * 4 * sizeof(int16_t));
   size_t inside_bytes = align16((size_t)out_width);
-  size_t padded_bytes = align16(((size_t)sw + 2 * CUBIC_PAD) * 4);
+  size_t padded_bytes = align16(((size_t)sw + 2 * CUBIC_PAD) * 4 * sizeof(int16_t));
   size_t line_bytes = align16((size_t)out_width * 4 * sizeof(int16_t));
   uint8_t *base = scratch_get(starts_bytes + coeffs_bytes + inside_bytes + padded_bytes + 4 * line_bytes);
   if (!base) return -1;
   int32_t *starts = (int32_t *)base;
   int16_t *coeffs = (int16_t *)(base + starts_bytes);
   uint8_t *inside = base + starts_bytes + coeffs_bytes;
-  uint8_t *padded = inside + inside_bytes;
+  int16_t *padded = (int16_t *)(inside + inside_bytes);
   int16_t *lines[4];
-  for (int i = 0; i < 4; i++) lines[i] = (int16_t *)(padded + padded_bytes + i * line_bytes);
+  for (int i = 0; i < 4; i++) lines[i] = (int16_t *)(inside + inside_bytes + padded_bytes + i * line_bytes);
   int line_row[4] = {-1, -1, -1, -1};
 
   /* Columns: the affine maps output x to ia * x + 0.5 + 1 in the padded input and steps by adding ia across the
@@ -409,12 +419,15 @@ static int resize_enlarge(const uint8_t *source, size_t source_stride, const axi
       int r = clamp_index(first + j, sh);
       int slot = r & 3;
       if (line_row[slot] != r) {
-        const uint8_t *row = source + (size_t)r * source_stride;
-        memcpy(padded + CUBIC_PAD * 4, row, (size_t)sw * 4);
-        for (int k = 0; k < CUBIC_PAD; k++) {
-          memcpy(padded + k * 4, row, 4);
-          memcpy(padded + ((size_t)sw + CUBIC_PAD + k) * 4, row + ((size_t)sw - 1) * 4, 4);
-        }
+        /* Widen the row to 16 bits with its edges copied outward: gcc vectorizes the sums only on 16-bit input. */
+        const uint8_t *restrict row = source + (size_t)r * source_stride;
+        int16_t *restrict wide = padded;
+        for (size_t k = 0; k < (size_t)sw * 4; k++) wide[CUBIC_PAD * 4 + k] = row[k];
+        for (int k = 0; k < CUBIC_PAD; k++)
+          for (int ch = 0; ch < 4; ch++) {
+            wide[k * 4 + ch] = row[ch];
+            wide[((size_t)sw + CUBIC_PAD + k) * 4 + ch] = row[((size_t)sw - 1) * 4 + ch];
+          }
         cubic_columns(padded, starts, coeffs, out_width, lines[slot]);
         line_row[slot] = r;
       }
