@@ -23,19 +23,19 @@ function kept<T extends object>(value: T | AgentRefused): T {
   return value
 }
 
-// The rule itself: a Fin's start names its Thread only with a title that says more than its name.
-const parent = { op: "op", parent: "apex", parentSession: "session", name: "previews", origin: "spawn", asked: { brief: { objective: "Build previews" } } } as const
-assert.equal(startNamesThread({ title: TITLE, parent }), TITLE, "a Fin keeps the title its Apex gave it")
-assert.equal(startNamesThread({ title: "previews", parent }), undefined, "one given none starts under its name, which names nothing")
-assert.equal(startNamesThread({ title: TITLE }), TITLE, "a Thread the person started keeps its title as ever")
-assert.equal(startNamesThread({ title: TITLE, resume: "native" }), undefined, "a resume names nothing")
-
 const world = new AgentsWorld({ root: join(root, "world"), script: async () => "ok" })
 try {
   const apex = await world.apex("codex", "full")
   const titled = kept(await world.agents.start(apex.caller, { name: "previews", title: TITLE, clientKey: "titled", harness: "claude", brief: { objective: "Build previews" }, cwd: root }))
   const plain = kept(await world.agents.start(apex.caller, { name: "plain", clientKey: "plain", harness: "claude", brief: { objective: "Tidy the docs" }, cwd: root }))
   await world.settle(100)
+  // The rule itself: a Fin's start names its Thread only with a title that says more than its name.
+  const parent = world.store.edges().of(ThreadIdSchema.parse(titled.child))
+  assert.ok(parent)
+  assert.equal(startNamesThread({ title: TITLE, parent }), TITLE, "a Fin keeps the title its Apex gave it")
+  assert.equal(startNamesThread({ title: "previews", parent }), undefined, "one given none starts under its name, which names nothing")
+  assert.equal(startNamesThread({ title: TITLE }), TITLE, "a Thread the person started keeps its title as ever")
+  assert.equal(startNamesThread({ title: TITLE, resume: "native" }), undefined, "a resume names nothing")
   const thread = (child: string | undefined) => world.store.thread(ThreadIdSchema.parse(child))
   const row = (child: string | undefined) => world.agents.roster(apex.conversation).find((agent) => agent.child?.thread === child)?.title
 
