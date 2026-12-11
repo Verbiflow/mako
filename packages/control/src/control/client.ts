@@ -1,4 +1,4 @@
-import { ControlFault, controlFaultData, controlInput } from "./fault.js"
+import { ControlFault, controlInput } from "./fault.js"
 import {
   RecordingHandle,
   RecordingOptionsSchema,
@@ -18,7 +18,7 @@ import {
   type ControlReadScope,
   type NameMatch,
 } from "./scope.js"
-import { PRESENT, PresentationSchema, presented } from "./present.js"
+import { PRESENT, presented } from "./present.js"
 import { appsValue, browsersValue, tabsValue, windowsValue } from "./discovery.js"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
@@ -50,6 +50,7 @@ import type {
 } from "../browser/protocol.js"
 import type { JsonObject, JsonValue } from "../json.js"
 import { SAY_CHARS, StepSaySchema } from "../program/steps.js"
+import type { BatchReport, BatchStep } from "./batch.js"
 
 export type ControlCall = (
   action: string,
@@ -85,7 +86,7 @@ export const ControlObservationSchema = z.object({
   matched: z.number().int().optional(),
 })
 export type ControlObservationData = z.infer<typeof ControlObservationSchema>
-const selectorSchema = ControlSelectorSchema.extend({
+export const selectorSchema = ControlSelectorSchema.extend({
   // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- Zod schema composition API.
   within: ControlReadScopeSchema.shape.within.optional(),
 })
@@ -97,8 +98,8 @@ export type ElementSelector = z.infer<typeof selectorSchema>
 
 // Program values may come from another realm: Zod's checks hold across
 // realms, and a RegExp is detected by its tag.
-const ProgramObjectSchema = z.lazy(() => z.looseObject({}))
-const ProgramListSchema = z.lazy(() => z.array(z.unknown()))
+export const ProgramObjectSchema = z.lazy(() => z.looseObject({}))
+export const ProgramListSchema = z.lazy(() => z.array(z.unknown()))
 const RegExpNameSchema = z
   .custom<RegExp>((value) => Object.prototype.toString.call(value) === "[object RegExp]")
   .transform((pattern) => {
@@ -121,7 +122,7 @@ export function regexNames<T>(value: T): T {
   return converted as T
 }
 /** Text a name pattern can search by, or undefined for a regular expression. */
-function nameText(name: NameMatch): string | undefined {
+export function nameText(name: NameMatch): string | undefined {
   if (isExactName(name)) return name
   if ("prefix" in name) return name.prefix
   if ("contains" in name) return name.contains
@@ -156,7 +157,7 @@ export function controlSelector(value: JsonValue | ElementSelector): ElementSele
   )
 }
 /** Without a name, a role alone says one exists (or, with `absent`, none does); a value or states need exactly one. */
-const expectationSchema = selectorSchema
+export const expectationSchema = selectorSchema
   .extend({
     name: NameMatchSchema.optional(),
     value: z.string().optional(),
@@ -178,7 +179,7 @@ const expectationSchema = selectorSchema
   )
 export type ElementExpectation = z.input<typeof expectationSchema>
 /** What a tab can wait for without naming an element. */
-const pageConditionSchema = z.lazy(() => z
+export const pageConditionSchema = z.lazy(() => z
   .object({
     text: z.string().optional(),
     selector: z.string().optional(),
@@ -568,7 +569,7 @@ export type ObserveOptions = ControlReadScope & {
   max?: number
 }
 export type NativeObserveOptions = ObserveOptions & { maxDepth?: number }
-const pointSchema = z.lazy(() => z
+export const pointSchema = z.lazy(() => z
   .object({
     x: z.number().finite(),
     y: z.number().finite(),
@@ -576,7 +577,7 @@ const pointSchema = z.lazy(() => z
   })
   .strict())
 const clickOptionsSchema = pointerOperationSchema.omit({ kind: true, at: true })
-const SaySchema = StepSaySchema.optional()
+export const SaySchema = StepSaySchema.optional()
 /**
  * What an action says it does, in a few words the person reads: over their live view of the tab or app while it runs,
  * and as that action's line in the transcript ("Open the billing page"). Never required.
@@ -613,96 +614,6 @@ function pointerAt(at: string | Point) {
         "point",
         "Use an observed ref string or {x:100,y:80,view:shot.view} from this tab’s latest screenshot."
       )
-}
-
-/** Where a step acts: an element found fresh by role and name, or, for a pointer, a point from a screenshot. */
-const stepElementSchema = z.lazy(() => selectorSchema)
-const stepPointSchema = z.lazy(() => z.union([pointSchema, selectorSchema]))
-const stepCommon = {
-  /** The change this step should make, checked like expect() before the next step runs. */
-  expect: z.json().optional(),
-  /** How long to wait for that change; default 5000. */
-  timeoutMs: z.number().int().min(0).max(55_000).optional(),
-  /** Whether the step can delete, send, buy or close something; judged from its name or key when left out. */
-  destructive: z.boolean().optional(),
-  say: SaySchema,
-}
-const BatchStepSchema = z.lazy(() => z.discriminatedUnion("do", [
-  z.object({ do: z.literal("click"), at: stepPointSchema, button: z.enum(["left", "right", "middle"]).optional(), count: z.number().int().min(1).max(3).optional(), ...stepCommon }).strict(),
-  z.object({ do: z.literal("setValue"), at: stepElementSchema, text: z.string(), ...stepCommon }).strict(),
-  z.object({ do: z.literal("pressKey"), key: z.string().min(1), at: stepElementSchema.optional(), modifiers: z.array(z.string()).optional(), ...stepCommon }).strict(),
-  z.object({ do: z.literal("scroll"), at: stepPointSchema.optional(), deltaX: z.number().finite().optional(), deltaY: z.number().finite().optional(), ...stepCommon }).strict(),
-  z.object({ do: z.literal("selectOption"), at: stepElementSchema, option: z.union([z.object({ value: z.string() }).strict(), z.object({ label: z.string() }).strict()]), ...stepCommon }).strict(),
-]))
-export type BatchStep = z.input<typeof BatchStepSchema>
-type CheckedStep = z.output<typeof BatchStepSchema>
-const BatchOptionsSchema = z.lazy(() => z.object({ allowDestructive: z.boolean().optional() }).strict())
-const BatchStepsSchema = z.lazy(() => z.array(BatchStepSchema).min(1).max(40))
-const NamePatternSchema = z.lazy(() => z.object({ regex: z.string() }))
-const stepsHint =
-  'Use steps([{do:"click",at:{role:"button",name:"New"},expect:{role:"dialog"}}, {do:"setValue",at:{role:"textbox",name:"Title"},text:"Q3"}, {do:"pressKey",key:"Enter"}]). do is click, setValue, pressKey, scroll or selectOption; at is {role,name,within?} (or {x,y,view} for click and scroll); expect, timeoutMs, destructive and say are optional on each.'
-/** Words on a control whose press can't be taken back: it deletes, sends, pays, publishes or closes. */
-const DESTRUCTIVE_WORDS =
-  /\b(?:delete|remove|discard|erase|trash|destroy|wipe|empty|send|submit|post|publish|share|pay|purchase|buy|order|checkout|transfer|confirm|approve|merge|deploy|quit|close|sign out|log out|logout|uninstall|revoke|reset|overwrite|replace|unsubscribe)\b/i
-/** Chords that close, quit, send or delete in most apps, held with a command modifier. */
-const DESTRUCTIVE_CHORD_KEYS = new Set(["q", "w", "backspace", "delete", "enter", "return"])
-const COMMAND_MODIFIERS = new Set(["cmd", "meta", "command", "ctrl", "control"])
-const PRESSING_KEYS = new Set(["enter", "return", " ", "space"])
-
-/** What a step does, in a few words: click button "Save". */
-function stepLabel(step: CheckedStep): string {
-  const element = (at: ElementSelector | Point | undefined) =>
-    !at ? "" : "role" in at ? ` ${at.role} ${JSON.stringify(nameText(at.name) ?? at.name)}` : ` at ${Math.round(at.x)},${Math.round(at.y)}`
-  switch (step.do) {
-    case "click": return `click${element(step.at)}`
-    case "setValue": return `setValue${element(step.at)}`
-    case "pressKey": return `pressKey ${[...(step.modifiers ?? []), step.key].join("+")}${step.at ? ` on${element(step.at)}` : ""}`
-    case "scroll": return `scroll${element(step.at)}`
-    case "selectOption": return `selectOption${element(step.at)}`
-  }
-}
-
-/**
- * Whether a step can't be taken back, judged before anything runs: a press
- * on a control named for deleting, sending, paying or closing, or a command
- * chord that quits, closes, sends or deletes. A point says nothing about
- * what it presses, so a click there must say `destructive` itself.
- */
-function stepDestructive(step: CheckedStep, index: number): boolean {
-  if (step.destructive !== undefined) return step.destructive
-  const named = (at: ElementSelector) => {
-    const pattern = NamePatternSchema.safeParse(at.name)
-    return DESTRUCTIVE_WORDS.test(nameText(at.name) ?? (pattern.success ? pattern.data.regex : ""))
-  }
-  if (step.do === "click") {
-    if (!("role" in step.at))
-      throw new ControlFault(
-        "invalid-request",
-        `Step ${index + 1} clicks a point, and a point doesn't say what it presses. Add destructive:false when it can't delete, send, buy or close anything, or destructive:true (with allowDestructive) when it can. Nothing was sent.`,
-        "not-dispatched"
-      )
-    return named(step.at)
-  }
-  if (step.do === "pressKey") {
-    const chord = keyChord(step.key)
-    const modifiers = [...(step.modifiers ?? []), ...chord.modifiers].map((name) => name.toLowerCase())
-    const key = chord.key.toLowerCase()
-    if (modifiers.some((name) => COMMAND_MODIFIERS.has(name)) && DESTRUCTIVE_CHORD_KEYS.has(key)) return true
-    return step.at !== undefined && PRESSING_KEYS.has(key) && named(step.at)
-  }
-  return false
-}
-
-export interface BatchStepReport {
-  step: number
-  did: string
-  receipt: ExecutionReceipt
-  /** The expected change, as matched; absent when the step expected none. */
-  saw?: string
-}
-export interface BatchReport {
-  status: "completed"
-  steps: BatchStepReport[]
 }
 
 export class ControlHandle {
@@ -838,33 +749,12 @@ export class ControlHandle {
    * and what the target showed instead. A step whose outcome is unknown
    * stops it too, and nothing is ever sent again. A step that can delete,
    * send, buy or close something needs {allowDestructive:true}, checked for
-   * every step before the first one runs.
+   * every step before the first one runs. Loaded at its first use
+   * (`batch.ts`), so the host's start doesn't carry it.
    */
   async steps(steps: BatchStep[], options: { allowDestructive?: boolean } = {}): Promise<BatchReport> {
-    // A name may be a RegExp, as in locator(); it becomes {regex,flags} before the steps are checked.
-    const named = ProgramListSchema.safeParse(steps).success
-      ? steps.map((step) => {
-          const fields = ProgramObjectSchema.safeParse(step)
-          return fields.success && fields.data.at !== undefined ? { ...fields.data, at: regexNames(fields.data.at) } : step
-        })
-      : steps
-    const list = controlInput(BatchStepsSchema.safeParse(named), "steps", stepsHint)
-    const { allowDestructive = false } = controlInput(BatchOptionsSchema.safeParse(options), "steps options", "Use {allowDestructive:true} only when the person asked for what those steps do.")
-    // Every expectation is checked before anything is sent, so a typo in
-    // step four can't stop a batch after three inputs already landed.
-    list.forEach((step, index) => {
-      if (step.expect === undefined) return
-      if (this instanceof TabHandle && pageConditionSchema.safeParse(step.expect).success) return
-      controlInput(expectationSchema.safeParse(regexNames(step.expect)), `step ${index + 1}'s expect`, `Use expect:{role:"dialog"} or {role:"textbox",name:"Title",value:"Q3"}${this instanceof TabHandle ? ", or a page condition such as {text:\"Saved\"}" : ""}.`)
-    })
-    const destructive = list.flatMap((step, index) => stepDestructive(step, index) ? [index] : [])
-    if (destructive.length && !allowDestructive)
-      throw new ControlFault(
-        "destructive-step",
-        `${destructive.map((index) => `Step ${index + 1} (${stepLabel(list[index]!)})`).join(", ")} can delete, send, buy or close something that can't be taken back, so nothing was sent. If the person asked for exactly that, pass {allowDestructive:true}; otherwise leave ${destructive.length > 1 ? "those steps" : "it"} out, or ask them. A step that only looks destructive can say destructive:false.`,
-        "not-dispatched"
-      )
-    return runSteps(this, list)
+    const { runBatch } = await import("./batch.js")
+    return runBatch(this, steps, options)
   }
   events(options: { after?: number; limit?: number } = {}) {
     return this.call("events", { target: this.target, ...options })
@@ -1097,100 +987,6 @@ export class ControlLocator {
   toJSON() {
     return { target: this.handle.target, selector: this.selector }
   }
-}
-
-/** What the target shows where a step's change was expected: that role's rows in scope, or the page's first rows. */
-async function seenInstead(handle: ControlHandle, expect: JsonValue): Promise<string> {
-  const wanted = expectationSchema.safeParse(regexNames(expect))
-  try {
-    const view = wanted.success
-      ? await handle.observe({ within: wanted.data.within, match: { role: wanted.data.role }, max: 12 })
-      : await handle.observe({ max: 24 })
-    const text = view[PRESENT]()
-    const within = wanted.success ? (wanted.data.within ?? []) : []
-    if (wanted.success && !view.nodes.length) return `no ${wanted.data.role}${within.length ? ` in ${within.map(scopeLabel).join(" › ")}` : ""}`
-    return text.length > 1500 ? `${text.slice(0, 1500)}…` : text
-  } catch (error) {
-    return `(the target couldn't be read: ${error instanceof Error ? error.message : String(error)})`
-  }
-}
-
-/** The steps a failure leaves behind, in words: which were sent, which weren't. */
-function stepsLeft(done: number, total: number, failed: number): string {
-  const ran = done === 0 ? "No step before it was sent" : done === 1 ? "Step 1 was sent" : `Steps 1–${done} were sent`
-  const rest = failed + 1 < total ? (total - failed - 1 > 1 ? `; steps ${failed + 2}–${total} weren't` : `; step ${total} wasn't`) : ""
-  return `${ran}${rest}.`
-}
-
-async function runSteps(handle: ControlHandle, list: CheckedStep[]): Promise<BatchReport> {
-  const reports: BatchStepReport[] = []
-  const send = (step: CheckedStep): Promise<ExecutionReceipt> => {
-    const said = step.say ? { say: step.say } : {}
-    const at = step.at
-    const element = at && "role" in at ? handle.locator(at) : undefined
-    const point = at && !("role" in at) ? at : undefined
-    switch (step.do) {
-      case "click": {
-        const pointer = { ...(step.button && { button: step.button }), ...(step.count && { count: step.count }), ...said }
-        return element ? element.click(pointer) : handle.click(point!, pointer)
-      }
-      case "setValue": return element!.setValue(step.text, said)
-      case "pressKey": {
-        const press = { ...(step.modifiers && { modifiers: step.modifiers }), ...said }
-        return element ? element.pressKey(step.key, press) : handle.pressKey(step.key, press)
-      }
-      case "scroll": {
-        const delta = { ...(step.deltaX !== undefined && { deltaX: step.deltaX }), ...(step.deltaY !== undefined && { deltaY: step.deltaY }), ...said }
-        return element ? element.scroll(delta) : handle.scroll({ ...delta, ...(point && { at: point }) })
-      }
-      case "selectOption": return element!.selectOption(step.option, said)
-    }
-  }
-  for (const [index, step] of list.entries()) {
-    const label = stepLabel(step)
-    const which = `Step ${index + 1} of ${list.length} (${label})`
-    let receipt: ExecutionReceipt
-    try {
-      receipt = await send(step)
-    } catch (error) {
-      // Each step is sent once. A failure keeps its own code and outcome; an
-      // error that isn't a fault may have come after the input went out, so
-      // it reads as unknown, and nothing is sent again either way.
-      const fault = controlFaultData(error)
-      const outcome = fault?.outcome ?? "unknown"
-      const said = (error instanceof Error ? error.message : String(error)).trim()
-      const message = /[.!?]$/.test(said) ? said : `${said}.`
-      throw new ControlFault(
-        fault?.code ?? "step-failed",
-        outcome === "unknown"
-          ? `${which} may or may not have happened: ${message} ${stepsLeft(index, list.length, index)} Nothing was sent again; observe the target before deciding what to do next.`
-          : `${which} wasn't sent: ${message} ${stepsLeft(index, list.length, index)}`,
-        outcome
-      )
-    }
-    const report: BatchStepReport = { step: index + 1, did: label, receipt }
-    if (step.expect !== undefined) {
-      const timeoutMs = step.timeoutMs ?? 5000
-      try {
-        const page = pageConditionSchema.safeParse(step.expect)
-        const met = handle instanceof TabHandle && page.success
-          ? await handle.waitFor(page.data, { timeoutMs: Math.max(100, timeoutMs) })
-          : await handle.expect(expectationSchema.parse(regexNames(step.expect)), { timeoutMs })
-        report.saw = PresentationSchema.safeParse(met).data ?? JSON.stringify(step.expect)
-      } catch (error) {
-        const why = controlFaultData(error)?.code === "assertion-failed" ? `didn't appear within ${timeoutMs} ms` : `couldn't be checked (${error instanceof Error ? error.message.slice(0, 300) : String(error)})`
-        throw new ControlFault(
-          "step-unmet",
-          `${which} was sent, but the change it expected, ${JSON.stringify(step.expect)}, ${why}. The target shows instead:\n${await seenInstead(handle, step.expect)}\n${stepsLeft(index + 1, list.length, index)}`,
-          "rejected"
-        )
-      }
-    }
-    reports.push(report)
-  }
-  const result: BatchReport = { status: "completed", steps: reports }
-  return presented(result, () =>
-    reports.map((step) => `${step.step}. ${step.did}${step.saw ? ` · ${step.saw}` : ""}`).join("\n"))
 }
 
 export class WindowHandle extends ControlHandle {
