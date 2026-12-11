@@ -6,7 +6,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 
 | Harness | Checked on | Version | Places confirmed by |
 | --- | --- | --- | --- |
-| Claude Code | 2026-12-06 | 2.1.337 | its own listing (MCP) |
+| Claude Code | 2026-12-10 | 2.1.341 | its own listing (MCP) |
 | Codex | 2026-12-04 | 0.174.0 | its own listing (skills) |
 | Cursor | 2026-12-08 | SDK 1.5.6 | its own listing (skills, MCP) |
 | OpenCode | 2026-12-08 | 2.4.6 | its own listing (skills, MCP) |
