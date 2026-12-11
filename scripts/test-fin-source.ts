@@ -9,7 +9,6 @@ import { Git } from "@mako/git"
 import type { Json } from "@mako/protocol"
 import { captureFinSource, checkedFinSource, FinSourceError, instructionEdits, sealFinSource, verifyFinSource } from "@mako/host/conversations/fin-source"
 import { finProjectFolders } from "@mako/host/contracts/fin-source"
-import { accountCloudFins } from "@mako/host/conversations/index"
 import { agentWords, briefText } from "@mako/host/contracts/children"
 import { ORCHESTRATION_VERSION, type AgentsPlaceInput } from "@mako/host/contracts/agents"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
@@ -269,7 +268,7 @@ try {
       const tips = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await run(join(root, "worktrees", name), "rev-parse", "HEAD")] as const)))
       await writeFile(join(project, "web", "audit.png"), "someone else's")
       await assert.rejects(captureFinSource(git, project), (error: Error) => error instanceof FinSourceError && error.reason === "dirty" && error.repository === "web", "with no workspace a dirty sibling still refuses it")
-      const onBranch = await captureFinSource(git, project, { branch })
+      const onBranch = await captureFinSource(git, project, branch)
       assert.equal(onBranch.commit, tips.api!.trim())
       assert.deepEqual(onBranch.repository, { url: urls.api, branch })
       assert.deepEqual(onBranch.project?.others.map(other => [other.path, other.repository.url, other.repository.branch, other.commit]), [["web", urls.web, branch, tips.web!.trim()]], "each repository at its branch's pushed tip")
@@ -277,39 +276,20 @@ try {
       assert.notEqual(onBranch.sha256, pushed.sha256)
       // Work on the branch itself is work the Fin would need: refused, naming the repository, never dropped.
       await writeFile(join(root, "worktrees", "web", "draft"), "not committed")
-      await assert.rejects(captureFinSource(git, project, { branch }), (error: Error) => error instanceof FinSourceError && error.reason === "dirty" && error.repository === "web", "the branch's own checkout with uncommitted work refuses it")
+      await assert.rejects(captureFinSource(git, project, branch), (error: Error) => error instanceof FinSourceError && error.reason === "dirty" && error.repository === "web", "the branch's own checkout with uncommitted work refuses it")
       await rm(join(root, "worktrees", "web", "draft"))
       await commitIn(join(root, "worktrees", "web"), "ahead of its remote")
-      await assert.rejects(captureFinSource(git, project, { branch }), (error: Error) => error instanceof FinSourceError && error.reason === "unpublished" && error.repository === "web", "the branch with commits its remote lacks refuses it")
+      await assert.rejects(captureFinSource(git, project, branch), (error: Error) => error instanceof FinSourceError && error.reason === "unpublished" && error.repository === "web", "the branch with commits its remote lacks refuses it")
       await run(join(root, "worktrees", "web"), "reset", "-q", "--hard", tips.web!.trim())
-      await assert.rejects(captureFinSource(git, project, { branch: "fin/never-pushed" }), (error: Error) => error instanceof FinSourceError && error.reason === "unpublished" && error.repository === "api", "a branch its remote lacks refuses it")
+      await assert.rejects(captureFinSource(git, project, "fin/never-pushed"), (error: Error) => error instanceof FinSourceError && error.reason === "unpublished" && error.repository === "api", "a branch its remote lacks refuses it")
       // Behind its remote is fine: the Fin starts further on.
       await commitIn(join(root, "worktrees", "web"), "pushed by another")
       await run(join(root, "worktrees", "web"), "push", "-q", "origin", branch)
       const ahead = (await run(join(root, "worktrees", "web"), "rev-parse", "HEAD")).trim()
       await run(join(root, "worktrees", "web"), "reset", "-q", "--hard", tips.web!.trim())
-      assert.equal((await captureFinSource(git, project, { branch })).project?.others[0]?.commit, ahead, "a local branch behind its remote starts at the remote's tip")
-      assert.equal((await captureFinSource(git, join(project, "api"), { branch })).commit, tips.api!.trim(), "and one repository's folder alone takes its branch's tip too")
-      // The host's own cloud Fins pass the start through to the capture: a branch reaches it, never dropped on the way.
-      assert.deepEqual(await accountCloudFins(git, () => undefined).capture(project, { branch }), await captureFinSource(git, project, { branch }), "the host's wiring captures at the branch")
-
-      // A base and no branch: each repository at the base's pushed tip, as a local start makes its worktree from base's
-      // commits. Uncommitted work in a checkout on the base isn't the Fin's either way, so it doesn't refuse it.
-      const fromBase = await captureFinSource(git, project, { base: "main" })
-      assert.deepEqual([fromBase.repository, fromBase.commit], [{ url: urls.api, branch: "main" }, pushed.commit])
-      assert.deepEqual(fromBase.project?.others.map(other => [other.repository.branch, other.commit]), [["main", pushed.project!.others[0]!.commit]], "each at main's pushed tip, the sibling's untracked files and all")
-      assert.equal((await captureFinSource(git, project, { base: "origin/main" })).sha256, fromBase.sha256, "origin/main names the same branch")
-      assert.equal((await captureFinSource(git, project, { base: "refs/heads/main" })).sha256, fromBase.sha256)
-      assert.deepEqual(await accountCloudFins(git, () => undefined).capture(project, { base: "main" }), fromBase, "and the host's wiring captures at the base")
-      await run(join(project, "api"), "tag", "v1")
-      await run(join(project, "api"), "push", "-q", "origin", "v1")
-      await assert.rejects(captureFinSource(git, project, { base: "v1" }), (error: Error) => error instanceof FinSourceError && error.reason === "unpublished" && error.repository === "api", "a tag is no base for a machine that clones a branch")
-      await assert.rejects(captureFinSource(git, project, { base: pushed.commit }), (error: Error) => error instanceof FinSourceError && error.reason === "unpublished", "nor is a bare commit")
-      const before = (await run(join(project, "web"), "rev-parse", "HEAD")).trim()
-      await commitIn(join(project, "web"), "on main, not pushed")
-      await assert.rejects(captureFinSource(git, project, { base: "main" }), (error: Error) => error instanceof FinSourceError && error.reason === "unpublished" && error.repository === "web", "a base with commits its remote lacks refuses it: a Fin started here would have them")
-      // The commit took the untracked file with it, and the reset takes both away.
-      await run(join(project, "web"), "reset", "-q", "--hard", before)
+      assert.equal((await captureFinSource(git, project, branch)).project?.others[0]?.commit, ahead, "a local branch behind its remote starts at the remote's tip")
+      assert.equal((await captureFinSource(git, join(project, "api"), branch)).commit, tips.api!.trim(), "and one repository's folder alone takes its branch's tip too")
+      await rm(join(project, "web", "audit.png"))
       for (const name of names) await run(join(project, name), "worktree", "remove", "--force", join(root, "worktrees", name))
     }
 
