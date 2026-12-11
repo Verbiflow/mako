@@ -271,6 +271,8 @@ export const STEPS = [
   [37, "npm run -s test:acp-background-work"],
   [1, "npm run -s test:action-recovery"],
   [2, "npm run -s test:appshot-shortcut"],
+  // The permission card's order of grants, its place beside System Settings, its words, and the window it finds.
+  [2, "npm run -s test:permission-card"],
   [6, "npm run -s test:attachment-sweep"],
   [1, "npm run -s test:automations"],
   [4, "npm run -s test:background-work"],

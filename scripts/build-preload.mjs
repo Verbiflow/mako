@@ -89,6 +89,28 @@ export const agentDriveBuildOptions = [
   },
 ]
 
+/**
+ * The permission card (`src/permission-card/page.ts`), its stylesheet and Geist's Latin face beside it, and its own
+ * sandboxed preload, which the desktop's card window loads (`electron/permission-card-electron.ts`).
+ */
+export const permissionCardBuildOptions = [
+  { ...preloadBuildOptions, entryPoints: [join(root, "electron/permission-card-preload.ts")], outfile: join(root, "dist-electron/permission-card-preload.cjs") },
+  {
+    entryPoints: [join(root, "src/permission-card/page.ts")],
+    outfile: join(root, "dist-electron/permission-card-page.js"),
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: "chrome150",
+    tsconfig: join(root, "tsconfig.app.json"),
+    loader: { ".woff2": "file" },
+    assetNames: "permission-card-[name]",
+    sourcemap: false,
+    legalComments: "none",
+    logLevel: "warning",
+  },
+]
+
 /** The body of the block `selector {…}` that starts a line of `css`, braces balanced. */
 function cssBlock(css, selector) {
   const escaped = selector.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&")
@@ -121,6 +143,8 @@ function agentDriveHtml() {
   return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; font-src file:; style-src 'unsafe-inline'"><title>Mako drive</title><style>${tokens}\n${page}</style><body><script src="agent-drive-page.js"></script>\n`
 }
 
+const PERMISSION_CARD_HTML = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src file:; font-src file:; img-src data:"><title>Mako</title><link rel="stylesheet" href="permission-card-page.css"><body><script src="permission-card-page.js"></script>\n`
+
 const AGENT_POINTER_HTML = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; img-src data:; style-src 'unsafe-inline'"><title>Mako agent pointer</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;pointer-events:none;-webkit-user-select:none}img{position:absolute;top:0;left:0;max-width:none;opacity:0}img.arrow{will-change:transform}</style><body><script src="agent-pointer-page.js"></script>\n`
 
 const LIVE_VIDEO_HTML = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:"><title>Mako live video</title><script src="live-video-page.js"></script>\n`
@@ -131,6 +155,7 @@ function writeLiveVideoPage() {
   writeFileSync(join(root, "dist-electron/agent-pointer.html"), AGENT_POINTER_HTML)
   writeFileSync(join(root, "dist-electron/agent-drive.html"), agentDriveHtml())
   copyFileSync(join(root, "node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2"), join(root, "dist-electron/agent-drive-geist.woff2"))
+  writeFileSync(join(root, "dist-electron/permission-card.html"), PERMISSION_CARD_HTML)
 }
 
 /** Build once, or keep rebuilding while `electron/` changes; returns the disposer. */
@@ -146,10 +171,10 @@ export async function buildPreload({ watch = false } = {}) {
   }
   writeLiveVideoPage()
   if (!watch) {
-    await Promise.all([build(preloadBuildOptions), build(startupOptions), ...liveVideoBuildOptions.map((options) => build(options)), build(agentPointerBuildOptions), ...agentDriveBuildOptions.map((options) => build(options))])
+    await Promise.all([build(preloadBuildOptions), build(startupOptions), ...liveVideoBuildOptions.map((options) => build(options)), build(agentPointerBuildOptions), ...agentDriveBuildOptions.map((options) => build(options)), ...permissionCardBuildOptions.map((options) => build(options))])
     return async () => {}
   }
-  const watchers = await Promise.all([preloadBuildOptions, startupOptions, ...liveVideoBuildOptions, agentPointerBuildOptions, ...agentDriveBuildOptions].map((options) => context(options)))
+  const watchers = await Promise.all([preloadBuildOptions, startupOptions, ...liveVideoBuildOptions, agentPointerBuildOptions, ...agentDriveBuildOptions, ...permissionCardBuildOptions].map((options) => context(options)))
   await Promise.all(watchers.map((watcher) => watcher.watch()))
   return () => Promise.all(watchers.map((watcher) => watcher.dispose()))
 }

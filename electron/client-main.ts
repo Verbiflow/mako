@@ -782,7 +782,7 @@ async function start() {
     socket: () => runtime.socket,
     role,
     handlers: {
-      ...machineAnswers(focusForPermission),
+      ...machineAnswers(focusForPermission, directory),
       "agent-pointer": async (pointer) => (await pointerOverlay()).show(pointer),
       "agent-drive": async (drive) => ("leave" in drive && !agentDrive ? false : (await driveOverlay()).show(drive)),
       ...pages.handlers,

@@ -32,8 +32,8 @@ the renderer by `@mako/host/contracts/notifications`:
   work, or a Thread opened on another device takes its notice back: the
   desktop retires the item and its banner, and the account sends each
   browser that shows it a withdrawal under the same tag and topic.
-- **Where the person is.** While a Mac is in use or the web app is in front,
-  that device tells them. A finished or failed turn then isn't said again on
+- **Where the person is.** While a Mac is in use and its banners would show
+  (below), or the web app is in front, that device tells them. A finished or failed turn then isn't said again on
   the phone; an unanswered ask is, once they've left.
 - **Same words.** Banner subtitles, toasts, push bodies, burst summaries
   ("3 Threads need you", from `ATTENTION_SUMMARY_FROM`) and list lines come
@@ -41,6 +41,46 @@ the renderer by `@mako/host/contracts/notifications`:
 
 The renderer still notices its own conversations' transitions from their
 live batches (below); its kinds, keys for asks and words are the shared ones.
+
+### Where asks go: what the Mac would really show
+
+"Touched recently" alone said a person at the Mac would see its banner, which
+isn't true when macOS won't show one. So a Mac says its person is at it
+(`CloudAttention`, `usage/cloud-attention.ts`) only when both hold:
+
+- they touched its keyboard, pointer or trackpad in the last two minutes
+  (`macIdleSeconds`), and
+- Mako's banners there would show (`readMacBanners`, `usage/mac-banners.ts`):
+  the packaged app's `mako-notification-status` helper reads
+  `UNNotificationSettings` (authorization, whether alerts are on, the alert
+  style), and the Focus in force is read from macOS's own record of it
+  (`~/Library/DoNotDisturb/DB/Assertions.json`, which apps get no API for).
+  Banners off, alert style None, not yet asked, or a Focus on: they won't
+  show.
+
+When they won't, the Mac tells the account it isn't attended, so the
+account sends the ask to the phone and the web app at once rather than
+holding it for a banner nobody sees. A banner state Mako can't read (a
+checkout, which has no helper; a reading that timed out) counts as showing,
+as it did before. An unreadable Focus is unknown, never off.
+
+The choice is never silent. `noticeRoute` returns where an ask goes and
+why (`NoticeRoute`: `mac` while touched, `phone` for `away`, `banners-off`
+or `focus`, `mac-only` while signed out), the host logs each change of
+reason with the settings it read, and Settings › Notifications says it in
+words under "Where asks go" (`mako:notice-route`, `notice-route-words.ts`),
+re-read on focus and each half minute. Where a setting is the reason, the
+row carries the one action that changes it: Allow banners (not asked yet),
+Open System Settings (turned off or None), or Sign in (no account). A Focus
+is the person's own choice and gets no action. `scripts/test-cloud-attention.ts`
+holds the routes: banners off sends an ask to the phone even while the
+Mac is in use; banners on and touched keeps it on the Mac; a Focus routes
+to the phone and says so.
+
+Mako's own Desktop notifications switch lives in the window's preferences,
+which the host doesn't read yet, so turning it off doesn't by itself route
+asks to the phone.
+
 
 Starting, tool calls, and attach/detach never notify: the working mark is
 enough.
@@ -139,7 +179,10 @@ Two facts were checked on macOS 26.6 rather than assumed:
   `dev.mako.app` for it, verified), packaging places it beside the Electron
   executable and lists it for signing, and
   `electron/notification-authorization.ts` reads it with a shared in-flight
-  call. Authorized with alert style "None" reads as denied.
+  call. Authorized with alert style "None" reads as denied. The host runs
+  the same helper for where asks go (above); its answer's schema and the
+  permission it maps to live in `@mako/host/contracts/notifications`, and
+  where an ask goes (`NoticeRoute`) in `@mako/host/contracts/notice-route`.
 
 Delivery is honest as well: `notify` resolves on `show` (delivered),
 `failed` (denied) or after a 1.5 s grace, so the test button's toast and the
