@@ -28,8 +28,10 @@ import { scriptedModel } from "./scripted-model.ts"
  *   it, and a fork of it, all tabs of one Thread.
  * - After (the default): the split makes each a Thread of its own. Right after it, the `+` Threads' rows read like the
  *   Thread they came from (generated titles are off here, as they are by default). Once the catalog is read the host's
- *   pass names each from its own first message; the Thread they came from keeps its name, the fork its own. A second
- *   start changes nothing, and a `+` made after the split is named apart at its turn's end.
+ *   pass names each from its own first message, the fork too, whose harness numbered it after the Thread ("… (fork
+ *   #1)"); the Thread they came from keeps its name. The fork's transcript shows none of the notice OpenCode starts a
+ *   fork with for its model (`<fork-notice>`). A second start changes nothing, and a `+` made after the split is named
+ *   apart at its turn's end.
  *
  *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-split-titles.ts --root <empty folder> [--opencode 2.2.3]
  *     [--hold] [--keep]
@@ -60,6 +62,7 @@ const SOURCE = "Renderer port review"
 /** First messages that pick the Thread up, as the person's did: each names the conversation it came from. */
 const README = `[Conversation 1: ${SOURCE}]\n\nPick this back up and add screenshots to the README. Reply with the single word SECOND.`
 const SHADERS = `[Conversation 1: ${SOURCE}]\n\nNow port the shader cache too. Reply with the single word THIRD.`
+const FORK = "Try the draw calls batched instead. Reply with the single word FOURTH."
 const LATER = `[Conversation 1: ${SOURCE}]\n\nCarry on with the texture atlas. Reply with the single word FIFTH.`
 const SAY = /Reply with the single word ([A-Z0-9]+)\./g
 const model = await scriptedModel({ aside: SOURCE, reply: (text) => ({ text: [...text.matchAll(SAY)].at(-1)?.[1] ?? "OK" }) })
@@ -177,7 +180,7 @@ async function runProof() {
   const readme = await start(README, { session: plusOne.session })
   const plusTwo = Placement.parse(await call("mako:thread-create-session", [randomUUID(), t.thread]))
   const shaders = await start(SHADERS, { session: plusTwo.session })
-  const forked = await fork(t, "Try the draw calls batched instead. Reply with the single word FOURTH.")
+  const forked = await fork(t, FORK)
   check("before: the Thread holds four conversations as tabs", (await groupOf(t.thread))?.sessions.length === 4, await groupOf(t.thread))
   const named = await shown()
   note(`before: the Thread's row reads ${JSON.stringify(named.get(t.thread))}`)
@@ -208,8 +211,8 @@ async function runProof() {
     const early = await shown()
     note(`right after the split: ${JSON.stringify([early.get(tAfter), early.get(readmeAfter), early.get(shadersAfter), early.get(forkAfter)])}`)
   }
-  const passed = await until(async () => Boolean((await ownName(readmeAfter))?.title && (await ownName(shadersAfter))?.title), 3 * 60_000)
-  check("the pass named both Threads that read like their source", passed, [await ownName(readmeAfter), await ownName(shadersAfter)])
+  const passed = await until(async () => Boolean((await ownName(readmeAfter))?.title && (await ownName(shadersAfter))?.title && (await ownName(forkAfter))?.title), 3 * 60_000)
+  check("the pass named the three Threads that read like their source", passed, [await ownName(readmeAfter), await ownName(shadersAfter), await ownName(forkAfter)])
   const after = await shown()
   note(`after the pass: ${JSON.stringify([after.get(tAfter), after.get(readmeAfter), after.get(shadersAfter), after.get(forkAfter)])}`)
   check("the README Thread reads as its own first message", after.get(readmeAfter) === standInTitle(README), after.get(readmeAfter))
@@ -220,6 +223,11 @@ async function runProof() {
   const forkName = await ownName(forkAfter)
   note(`the fork: own name ${JSON.stringify(forkName)}, its row ${JSON.stringify(after.get(forkAfter))}`)
   check("the fork reads apart from the Thread", after.get(forkAfter) !== after.get(tAfter), after.get(forkAfter))
+  check("the fork is named from its own first message, not \"(fork #1)\"", forkName?.title === standInTitle(FORK) && forkName?.source === "auto", forkName)
+  // What the window draws of it, read from OpenCode's store after the restart: the notice for its model isn't there.
+  const forkShot = JSON.stringify(await call("mako:live-snapshot", [forked.conversation]))
+  check("the fork's transcript has its exchanges", forkShot.includes("FOURTH"))
+  check("and none of OpenCode's notice for its model", !forkShot.includes("fork-notice") && !forkShot.includes("This conversation is a fork of another"))
 
   note("A second start: nothing changes")
   const before = JSON.stringify([...after.entries()].sort())
