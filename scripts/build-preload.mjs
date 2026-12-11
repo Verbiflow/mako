@@ -1,5 +1,5 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build, context } from "esbuild"
 
@@ -158,23 +158,36 @@ function writeLiveVideoPage() {
   writeFileSync(join(root, "dist-electron/permission-card.html"), PERMISSION_CARD_HTML)
 }
 
+// The detached Settings installer survives replacement of the running ASAR.
+// Its startup probe must carry its dependencies outside that bundle too,
+// and the host copies it from beside its own installer.
+const startupOptions = {
+  entryPoints: [join(root, "packages/host/src/application/local-update-startup.ts")],
+  outfile: join(root, "packages/host/dist/application/local-update-startup.mjs"),
+  bundle: true, format: "esm", platform: "node", target: "node22",
+  logLevel: "warning",
+}
+
+/** Every bundle this step builds, once or watching; `bundledOutputs` reads the same list. */
+const bundles = () => [preloadBuildOptions, startupOptions, ...liveVideoBuildOptions, agentPointerBuildOptions, ...agentDriveBuildOptions, ...permissionCardBuildOptions]
+
+/**
+ * Every file this step bundles, under `base` (the checkout by default). They sit in folders the compiler also writes
+ * to, without a `.ts` beside them there, so the compiler's prune (`prune-host-output.mjs`) reads this list and leaves
+ * them alone: a partial build must never delete what this step made.
+ */
+export function bundledOutputs(base = root) {
+  return bundles().map((options) => join(base, relative(root, options.outfile)))
+}
+
 /** Build once, or keep rebuilding while `electron/` changes; returns the disposer. */
 export async function buildPreload({ watch = false } = {}) {
-  // The detached Settings installer survives replacement of the running ASAR.
-  // Its startup probe must carry its dependencies outside that bundle too,
-  // and the host copies it from beside its own installer.
-  const startupOptions = {
-    entryPoints: [join(root, "packages/host/src/application/local-update-startup.ts")],
-    outfile: join(root, "packages/host/dist/application/local-update-startup.mjs"),
-    bundle: true, format: "esm", platform: "node", target: "node22",
-    logLevel: "warning",
-  }
   writeLiveVideoPage()
   if (!watch) {
-    await Promise.all([build(preloadBuildOptions), build(startupOptions), ...liveVideoBuildOptions.map((options) => build(options)), build(agentPointerBuildOptions), ...agentDriveBuildOptions.map((options) => build(options)), ...permissionCardBuildOptions.map((options) => build(options))])
+    await Promise.all(bundles().map((options) => build(options)))
     return async () => {}
   }
-  const watchers = await Promise.all([preloadBuildOptions, startupOptions, ...liveVideoBuildOptions, agentPointerBuildOptions, ...agentDriveBuildOptions, ...permissionCardBuildOptions].map((options) => context(options)))
+  const watchers = await Promise.all(bundles().map((options) => context(options)))
   await Promise.all(watchers.map((watcher) => watcher.watch()))
   return () => Promise.all(watchers.map((watcher) => watcher.dispose()))
 }

@@ -31,7 +31,11 @@ fallback when the extension detaches.
 ## Build hygiene and target gates
 
 `scripts/prune-host-output.mjs` removes compiler outputs whose TypeScript source
-has been deleted before host/full builds. Source maps are excluded at the root of
+has been deleted before host/full builds. It leaves every file another step bundles
+into the same folders (`bundledOutputs` in `scripts/build-preload.mjs`: the preloads and
+the overlay, live pointer and live video pages), which have no source beside them
+there, so a partial build such as `npm run build:control-runtime` never deletes them
+(`scripts/test-prune-host-output.mjs`). Source maps are excluded at the root of
 the electron-builder file configuration: filters on external staging FileSets
 alone do not exclude dependency maps. The package audit checks the actual ASAR
 and resources for the retired SDK, wrong-platform native packages, Python caches

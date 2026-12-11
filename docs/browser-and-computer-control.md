@@ -320,6 +320,11 @@ with Resume on the bar or their next message. Stop ends it for the rest of the t
 never pauses it. [Who drives a window](local-control-drive.md) has the input watch, the host's gate and the words an
 agent reads.
 
+A native screenshot's view token holds where its window was. A coordinate action with it is refused before any input,
+as `window-changed`, once the window moved, was resized, left the screen or got a sheet or dialog of its app over it;
+the refusal says what changed and to take a new screenshot. Raw `get_window_state` screenshots return the same token,
+and actions without one go as before ([the API page](local-control-api.md) has the rules and their cost).
+
 The driver's agent cursor is quieted per session. It glides an overlay
 along a Dubins path to every new target and awaits the arrival before
 acting, and `set_agent_cursor_enabled(false)` hides the overlay without
