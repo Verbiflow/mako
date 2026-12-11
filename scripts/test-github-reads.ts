@@ -252,3 +252,97 @@ console.log("GitHub ref invalidation: canonical aliases share eviction; other re
   assert.equal(asked.length, before + 1, "a read naming its repository doesn't need the folder")
   console.log("GitHub at rest: identity, ended checks and refusals held; gone folders ask nothing")
 }
+
+// Rate limits are per pool and as long as GitHub says, never the login's for an hour on a guess.
+{
+  let clock = 1_000_000_000
+  const sent: string[] = [], traced: string[] = []
+  let answer: (args: string[]) => string = () => "HTTP/2.0 200 OK\n\n{}"
+  let rateLimit: (() => string) | undefined
+  const refused = (head: string, body: string, stderr: string) => Object.assign(new Error("Command failed: gh"), { code: 1, stdout: `${head}\r\n\r\n${body}`, stderr })
+  const reads = new GitHubReads({ now: () => clock, common: async cwd => cwd, branch: async () => "fix", trace: (event, _kind, detail) => traced.push(`${event}${detail?.resource ? ` ${detail.resource}` : ""}`), run: async (_cwd, args) => {
+    const what = args[1] === "rate_limit" ? "rate_limit" : args[1] === "graphql" ? "graphql" : `core ${args[1]}`
+    sent.push(what)
+    if (what === "rate_limit") {
+      if (!rateLimit) throw new Error("no answer")
+      return rateLimit()
+    }
+    return answer(args)
+  } })
+  const graph = (n: number) => ["api", "graphql", "-f", `query=query { viewer { login${" ".repeat(n)} } }`]
+  const rest = (n: number) => ["api", `repos/fixture/project/issues/${n}`]
+  const at = (seconds: number) => Math.floor(clock / 1000) + seconds
+
+  // 08:05:57Z, replayed: `gh` couldn't read its token (a locked Keychain) and sent a GraphQL query with none. GitHub
+  // answered 403 with x-ratelimit-limit 0 and a reset an hour out, which Mako took as the login's limit for an hour.
+  answer = () => { throw refused(`HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Limit: 0\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Used: 0\r\nX-Ratelimit-Resource: graphql\r\nX-Ratelimit-Reset: ${at(3600)}`, `{"message":"API rate limit exceeded for 192.0.2.7. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)"}`, "gh: API rate limit exceeded for 192.0.2.7. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.) (HTTP 403)") }
+  await assert.rejects(reads.run("/repo", graph(1)), (error: Error) => error.name !== "GitHubRateLimitError")
+  assert.equal(reads.limitedUntil(["core", "graphql"]), undefined, "a request that carried no token says nothing of the login's limit")
+  assert.deepEqual(traced, ["request", "anonymous graphql"], "and is said apart in the log")
+  answer = () => "HTTP/2.0 200 OK\n\n{}"
+  clock += 1000
+  await reads.run("/repo", graph(2))
+  assert.equal(sent.at(-1), "graphql", "the next GraphQL call goes out")
+
+  // A spent GraphQL pool holds GraphQL calls until its reset, and nothing else.
+  const reset = at(40 * 60)
+  answer = () => { throw refused(`HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Resource: graphql\r\nX-Ratelimit-Reset: ${reset}`, `{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for user ID 7."}]}`, "gh: API rate limit exceeded for user ID 7.") }
+  await assert.rejects(reads.run("/repo", graph(3)), (error: Error & { retryAt?: number; resource?: string }) => error.name === "GitHubRateLimitError" && error.retryAt === reset * 1000 && error.resource === "graphql")
+  answer = () => "HTTP/2.0 200 OK\n\n{}"
+  const before = sent.length
+  await assert.rejects(reads.run("/repo", graph(4)), /rate limiting this login/)
+  assert.equal(sent.length, before, "a GraphQL call is refused here, without asking GitHub")
+  await reads.run("/repo", rest(1))
+  assert.equal(sent.at(-1), "core repos/fixture/project/issues/1", "REST, a pool GitHub didn't refuse, goes out")
+  assert.equal(reads.limitedUntil(["core"]), undefined)
+  assert.equal(reads.limitedUntil(["core", "graphql"]), reset * 1000)
+
+  // Asked again before a minute: no check. After it, one free GET /rate_limit; GitHub says the pool is still spent but
+  // resets sooner, and the block follows it, never later.
+  clock += 30_000
+  await assert.rejects(reads.run("/repo", graph(5)))
+  assert.equal(sent.filter(what => what === "rate_limit").length, 0)
+  clock += 30_000
+  const sooner = at(20 * 60)
+  rateLimit = () => JSON.stringify({ resources: { core: { remaining: 4990, reset: at(3600) }, graphql: { remaining: 0, reset: sooner } } })
+  await assert.rejects(reads.run("/repo", graph(6)), (error: Error & { retryAt?: number }) => error.retryAt === sooner * 1000)
+  assert.equal(sent.filter(what => what === "rate_limit").length, 1)
+  clock += 60_000
+  rateLimit = () => JSON.stringify({ resources: { graphql: { remaining: 0, reset: at(2 * 3600) } } })
+  await assert.rejects(reads.run("/repo", graph(7)), (error: Error & { retryAt?: number }) => error.retryAt === sooner * 1000, "a check never holds the pool past what GitHub said first")
+  // GitHub lifts it early (its window reset, or the answer wasn't the login's): the next call after a minute goes out.
+  clock += 60_000
+  rateLimit = () => JSON.stringify({ resources: { graphql: { remaining: 4999, reset: at(3600) } } })
+  assert.equal(await reads.run("/repo", graph(8)), "{}")
+  assert.deepEqual(sent.slice(-2), ["rate_limit", "graphql"], "lifted early, the call that asked goes out at once")
+  assert.equal(reads.limitedUntil(["graphql"]), undefined)
+  assert.ok(traced.includes("lifted graphql"))
+
+  // A secondary limit with Retry-After holds its pool exactly that long; GET /rate_limit can't see it, so it isn't asked.
+  answer = () => { throw refused("HTTP/2.0 403 Forbidden\r\nRetry-After: 300\r\nX-Ratelimit-Remaining: 4000\r\nX-Ratelimit-Resource: core", `{"message":"You have exceeded a secondary rate limit."}`, "gh: You have exceeded a secondary rate limit. (HTTP 403)") }
+  const limitedAt = clock
+  await assert.rejects(reads.run("/repo", rest(2)), (error: Error & { retryAt?: number; secondary?: boolean; resource?: string }) => error.retryAt === limitedAt + 300_000 && error.secondary === true && error.resource === "core")
+  answer = () => "HTTP/2.0 200 OK\n\n{}"
+  const checks = sent.filter(what => what === "rate_limit").length
+  clock += 299_000
+  await assert.rejects(reads.run("/repo", rest(3)), /rate limiting/)
+  assert.equal(sent.filter(what => what === "rate_limit").length, checks, "a secondary limit is never checked early")
+  assert.equal(await reads.run("/repo", graph(9)), "{}", "GraphQL wasn't refused, so it goes")
+  clock += 1000
+  assert.equal(await reads.run("/repo", rest(4)), "{}", "at Retry-After, REST goes again")
+
+  // A secondary limit with no Retry-After: a minute, then twice that if GitHub refuses again, as its documentation asks.
+  answer = () => { throw refused("HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 4000\r\nX-Ratelimit-Resource: core", `{"message":"You have exceeded a secondary rate limit."}`, "gh: You have exceeded a secondary rate limit. (HTTP 403)") }
+  let first = clock
+  await assert.rejects(reads.run("/repo", rest(5)), (error: Error & { retryAt?: number }) => error.retryAt === first + 60_000)
+  clock += 60_000
+  first = clock
+  await assert.rejects(reads.run("/repo", rest(6)), (error: Error & { retryAt?: number }) => error.retryAt === first + 120_000)
+  answer = () => "HTTP/2.0 200 OK\n\n{}"
+  clock += 120_000
+  await reads.run("/repo", rest(7))
+  answer = () => { throw refused("HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Resource: core", "{}", "gh: You have exceeded a secondary rate limit. (HTTP 403)") }
+  first = clock
+  await assert.rejects(reads.run("/repo", rest(8)), (error: Error & { retryAt?: number }) => error.retryAt === first + 60_000, "a call that went through starts the count again")
+  console.log("GitHub limits: per pool, GitHub's own deadline, a token-less answer isn't the login's, secondary Retry-After, early lift")
+}

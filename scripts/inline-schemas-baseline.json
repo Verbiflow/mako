@@ -56,7 +56,7 @@
   "packages/host/src/conversations/shared-conversations.ts": 2,
   "packages/host/src/conversations/thread-history.ts": 1,
   "packages/host/src/core.ts": 3,
-  "packages/host/src/git/github-reads.ts": 4,
+  "packages/host/src/git/github-reads.ts": 3,
   "packages/host/src/git/utility-model-store.ts": 1,
   "packages/host/src/harnesses/account-sign-ins.ts": 1,
   "packages/host/src/harnesses/acp-config.ts": 1,

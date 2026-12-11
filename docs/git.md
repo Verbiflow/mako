@@ -289,7 +289,7 @@ A worktree's row says its pull request and one word for its checks. While a
 window watches, the summaries' pass asks once a minute a repository
 (`pullsIn`), through the one reader every `gh` read of the host shares
 (`GitHubReads`: one at a time, one answer for every checkout of a repository,
-a rate limit stopping all of them). What can't have changed at rest isn't asked
+a rate limit stopping every call of the pool it spent; see below). What can't have changed at rest isn't asked
 again: who a checkout's repository is on GitHub stands half an hour
 (`REPOSITORY_FRESH_MS`), the recent list five minutes, a pull request's checks
 a minute while one runs and a quarter of an hour once every one ended
@@ -301,3 +301,44 @@ deleted) starts no `gh` at all (`GitHubFolderGone`). The host's log says
 said 14 a minute, of which about 8 were checkouts that were gone, failing in
 a millisecond, and under one a minute at rest reached GitHub.
 `test-github-idle.ts` holds a minute at rest over such a world.
+
+### Rate limits
+
+GitHub keeps a login's budget in separate pools, named in each answer's
+`x-ratelimit-resource`: REST spends `core` (searches `search` and
+`code_search`), and every `gh pr`, `gh issue` and `gh repo` command spends
+`graphql`. `GitHubReads` holds a block per login and pool (`githubResource`
+says which pool a call spends), so a spent GraphQL budget stops GraphQL calls
+and nothing else. The deadline is the one GitHub gave: `Retry-After` when it
+sends one, otherwise the spent pool's `x-ratelimit-reset`, and only when it
+says neither a minute, doubling (to sixteen) while a secondary limit keeps
+refusing, as GitHub's documentation asks. Nothing extends it.
+
+While a primary limit holds, a call of its pool checks `GET /rate_limit`,
+which costs nothing, at most once a minute (`LIMIT_CHECK_EVERY_MS`): when the
+pool has budget again the block lifts and the call goes out, and when it's
+still spent the block follows GitHub's reset, never later than it was. A
+secondary limit, and any answer with `Retry-After`, isn't checked:
+`/rate_limit` can't see one. Nobody asking means nothing is checked. Pull
+request waits ask again each minute rather than sleeping to the deadline, and
+the desk asks the host's status each minute; both are answered from the block
+without reaching GitHub between checks. The Git panel doesn't ask for its pull
+request while the status says limited: a refusal it hadn't heard of yet reads
+the status again (`githubStatus` says a block on `core` or `graphql` even
+when its readings are kept), and ref events wait.
+
+A request that reached GitHub with no token isn't this login's limit. `gh`
+sends one when it can't read its token (its token is in the login Keychain,
+and a locked Keychain gives it none); GitHub answers GraphQL with 403,
+`x-ratelimit-limit: 0` and a reset an hour out, and REST with the address's
+limit ("API rate limit exceeded for 192.0.2.7 … Authenticated requests get a
+higher rate limit"). `githubAnonymous` reads both as the failure they are, and
+the log says `github anonymous`. On 2026-12-11 at 08:05:57 one such answer,
+read as the login's limit, held every pull request until 09:05:57 while
+GitHub said the login had 4,998 of 5,000 REST and 4,935 of 5,000 GraphQL
+left, and the desk asked for the refused pull request about 100 times a
+minute. `github limited` and `github lifted` carry the pool, why, and how
+long, never a request's arguments. `test-github-reads.ts` replays that
+answer, a per-pool limit, a secondary limit with and without `Retry-After`,
+and an early lift; `test-identity-ui.tsx` and `test-pull-wait-delays.ts` hold
+the desk and the waits to them.
