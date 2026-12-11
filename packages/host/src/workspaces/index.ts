@@ -88,7 +88,7 @@ export { planAutomationStart, standingTarget, type AutomationStartInput, type Au
 export { parseAutomationFile, readAutomationFile } from "./automation-file.js"
 export { UserAutomations, type UserAutomationReading } from "./user-automations.js"
 export { FIX_CHECKS, SHIPPED_DEFAULTS, SHIPPED_GATES, shippedWidens } from "./automation-defaults.js"
-export { PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository } from "./pull-checks.js"
+export { PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository, threadNow } from "./pull-checks.js"
 export { printedLooseEnds, readLooseEnds, type LooseEnd, type LooseEndsReading } from "./loose-ends.js"
 export { ghLooseEndsGitHub } from "./loose-ends-github.js"
 export { readFriction, readCorrections } from "./agent-friction.js"
