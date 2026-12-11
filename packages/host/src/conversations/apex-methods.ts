@@ -102,7 +102,7 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
   methods.handle("mako:memory-save", (caller: AgentCaller, input: MemorySaveInput): MemorySaveResult | Promise<MemorySaveResult> =>
     machineAsPerson(caller) ? MACHINE : (input.rule ? apexes()?.ruleAct(caller, input) : input.merges?.length ? apexes()?.mergeAct(caller, input) : apexes()?.memoryAct(caller, input)) ?? UNAVAILABLE)
   // Reads only: the lessons this Thread reads, found by the query.
-  methods.handle("mako:memory-recall", (caller: AgentCaller, input: MemoryRecallInput): MemoryRecallResult => machineAsPerson(caller) ? MACHINE : apexes()?.recall(caller, input) ?? UNAVAILABLE)
+  methods.handle("mako:memory-recall", (caller: AgentCaller, input: MemoryRecallInput): Promise<MemoryRecallResult> | MemoryRecallResult => machineAsPerson(caller) ? MACHINE : apexes()?.recall(caller, input) ?? UNAVAILABLE)
 }
 
 const KeySchema = z.string().min(1).max(400)

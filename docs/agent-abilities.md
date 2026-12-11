@@ -301,7 +301,9 @@ reach their Apex and the person once.
     replaced lesson is never recalled, never noted and never counted in the 60 a scope keeps, and nothing drops it;
     forgetting the new lesson brings them back. Tidy memories (`docs/automations.md`) proposes these merges weekly
     once the person turns it on. With 60 lessons in each of three scopes, the note's memory lines went from 7,797
-    tokens to 1,587 (o200k_base). `test-memory-recall.ts` holds it.
+    tokens to 1,587 (o200k_base). None of this weighs on a host's start: recall's ranking and the lookalike grouping
+    (`contracts/memory-recall.ts`) and the merge proposals (`MemoryMerges`) load at their first use, and only what
+    writes the note loads with the host. `test-memory-recall.ts` holds it.
 18. **What will this agent load?** The composer's + popover lists, for the selected harness, the skills (native or
     listed), MCP servers, rule layers and the primer, each with its size, from the same reach functions a launch uses.
 

@@ -9,12 +9,13 @@ import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { agentAskLine, personOnlyAsk, type AgentAskWant } from "@mako/host/contracts/agent-asks"
 import { ruleParts, unnotedLine, type MemoryRecallResult, type MemorySaveResult } from "@mako/host/contracts/apexes"
 import { MemoryProposalSchema } from "@mako/host/contracts/config-kinds"
-import { MEMORY_KEPT, MEMORY_NOTED, MemorySchema, lessonsForTurn, memoryCandidates, notedMemories, recallMemories, type Memory } from "@mako/host/contracts/memory"
+import { MEMORY_KEPT, MEMORY_NOTED, MemorySchema, lessonsForTurn, notedMemories, type Memory } from "@mako/host/contracts/memory"
 import type { Actor } from "@mako/host/contracts/thread-identity"
+import { memoryCandidates, recallMemories } from "@mako/host/contracts/memory-recall"
 import { ProposalCards, type ConfigProposalsDeps } from "@mako/host/base/config-proposals"
 import { ProposalFile } from "@mako/host/base/proposal-file"
 import { Apexes, type ApexesDeps } from "@mako/host/conversations/apexes"
-import { MemoryProposals } from "@mako/host/conversations/memory-proposals"
+import { MemoryMerges } from "@mako/host/conversations/memory-merges"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { MEMORY_TIDY, SHIPPED_DEFAULTS, SHIPPED_GATES } from "@mako/host/workspaces/automation-defaults"
 import { readMemoryTidy } from "@mako/host/workspaces/memory-tidy"
@@ -117,13 +118,17 @@ try {
     now,
   }
   let service: Apexes | undefined
-  const merges = new MemoryProposals({
+  const loader = new MemoryMerges({
     kept: () => service!.keptMemories(),
     save: (input) => service!.saveMemory(input),
     titleOf: () => "Fix the login crash",
     store: new ProposalFile(join(root, "proposals", "memory.json"), MemoryProposalSchema),
     proposals: proposalDeps,
-  })
+  }, () => false)
+  assert.equal(loader.pending(), false, "before a merge is proposed or read, nothing loads it, not even the minute's expiry")
+  const merges = await loader.load()
+  assert.equal(loader.pending(), true)
+  assert.equal(await loader.load(), merges, "loaded once")
   const cards = new ProposalCards()
   cards.add("memory", { ready: () => merges.ready(), view: (proposal) => merges.view(proposal) })
   const deps: ApexesDeps = {
@@ -139,7 +144,7 @@ try {
     startLive: async () => {},
     userRoot: join(root, "user"),
     emit: () => {},
-    merges: () => merges,
+    merges: () => loader,
     now,
   }
   service = new Apexes(deps)
@@ -149,7 +154,7 @@ try {
   const standing = service.standing(conversation, new Set())["rules:folder"]!
   assert.match(standing, /\d+ more kept: memory_recall finds them by topic\./, "the Thread's note names recall")
   assert.doesNotMatch(standing, /migrations 40:/, "lesson 40 isn't in the note")
-  const recalled: MemoryRecallResult = service.recall(caller, { query: "squash database changes" })
+  const recalled: MemoryRecallResult = await service.recall(caller, { query: "squash database changes" })
   const first = accepted(recalled).memories[0]!
   assert.equal(first.topic, "migrations 40", "recall finds the lesson the note left out")
   assert.equal(first.lesson, SQUASH)
@@ -157,11 +162,11 @@ try {
   assert.equal(first.thread, "Fix the login crash", "with the Thread that saved it")
   assert.match(first.saved, /^\d{4}-\d{2}-\d{2}$/)
   assert.equal(first.inNote, undefined, "an old agent lesson is recall's alone")
-  const persons = accepted(service.recall(caller, { query: "migrations pull request" })).memories.find((memory) => memory.topic === "migrations 10")!
+  const persons = accepted(await service.recall(caller, { query: "migrations pull request" })).memories.find((memory) => memory.topic === "migrations 10")!
   assert.equal(persons.saidBy, "person")
   assert.equal(persons.quote, "migrations go in their own pull request, always", "with the person's own words")
   assert.equal(persons.inNote, true, "the person's own words are among the note's essentials, however old")
-  assert.ok("refused" in service.recall(caller, { query: "x".repeat(401) }), "a query is a few words")
+  assert.ok("refused" in await service.recall(caller, { query: "x".repeat(401) }), "a query is a few words")
   console.log("ok  memory_recall finds a lesson past the note's cap, with who said it, when, and the Thread that saved it")
 
   // A merge is proposed, never saved; approved, the older lessons are kept and marked replaced.
@@ -185,7 +190,7 @@ try {
   assert.deepEqual(kept.filter((memory) => ids.includes(memory.id)).map((memory) => memory.supersededBy), [merged.id, merged.id], "each older lesson is kept, marked replaced by the new one")
   assert.equal(merged.saidBy, "person", "the person's words stay theirs")
   assert.match(notes.at(-1)!, /approved your proposal to merge 2 lessons into "migrations"/)
-  assert.ok(!accepted(service.recall(caller, { query: "squash migrations" })).memories.some((memory) => ids.includes(memory.id)), "replaced, they leave recall")
+  assert.ok(!accepted(await service.recall(caller, { query: "squash migrations" })).memories.some((memory) => ids.includes(memory.id)), "replaced, they leave recall")
   assert.ok(service.forgetMemory(merged.id))
   assert.equal(service.keptMemories().filter((memory) => ids.includes(memory.id) && !memory.supersededBy).length, 2, "forgetting the merge brings them back")
   // One changed since it was proposed: approving applies nothing.

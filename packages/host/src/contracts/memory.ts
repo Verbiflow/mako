@@ -25,9 +25,6 @@ export const MEMORY_KEPT = 60
  * reached on demand with `memory_recall`, which the note's line for that scope names.
  */
 export const MEMORY_NOTED = 12
-/** How many lessons `memory_recall` answers when the call names no `limit`, and the most it answers. */
-export const RECALL_LIMIT = 8
-export const RECALL_MAX = 20
 /** How many older lessons one `memory_save` with `merges` may fold into its lesson. */
 export const MERGES_MAX = 12
 
@@ -63,7 +60,7 @@ export function memoryProvenance(memory: Memory): Pick<Memory, "kind" | "quote" 
 }
 
 /** Words of three letters or more, lowercased: what a topic and a turn are matched by. */
-function wordSet(text: string): Set<string> {
+export function wordSet(text: string): Set<string> {
   return new Set(text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]{2,}/gu) ?? [])
 }
 
@@ -95,89 +92,6 @@ export function unnotedCount(memories: readonly Memory[], scope: MemoryScope): n
   return Math.max(0, memories.filter((memory) => memory.scope === scope && liveMemory(memory)).length - MEMORY_NOTED)
 }
 
-/** A word as recall compares it: lowercased, and a plural's or a tense's ending taken off a longer word. */
-function stem(word: string): string {
-  if (word.length > 5 && word.endsWith("ing")) return word.slice(0, -3)
-  if (word.length > 4 && word.endsWith("ed")) return word.slice(0, -2)
-  if (word.length > 4 && word.endsWith("es")) return word.slice(0, -2)
-  if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) return word.slice(0, -1)
-  return word
-}
-
-function stems(text: string): Set<string> {
-  return new Set([...wordSet(text)].map(stem))
-}
-
-/** What `memory_recall` asks: words to match, one scope, how many. */
-export interface RecallAsk {
-  query?: string
-  scope?: MemoryScope
-  limit?: number
-}
-
-/** Scopes from the most specific: a tie goes to the lesson closer to this work. */
-const SPECIFIC = { folder: 0, "you-folder": 1, you: 2 } as const satisfies Record<MemoryScope, number>
-
-/** What recall found: the lessons, most relevant first, and how many more matched past the limit. */
-export interface Recalled {
-  found: Memory[]
-  more: number
-}
-
-/**
- * The lessons a reader keeps that best answer `ask`, most relevant first, and how many more matched. Each query word
- * weighs by how few lessons hold it, counting twice in a topic and half in the person's quote; a tie goes to the more
- * specific scope, then the last confirmed. With no words: the last confirmed. A replaced lesson is never recalled.
- */
-export function recallMemories(memories: readonly Memory[], ask: RecallAsk): Recalled {
-  const limit = Math.max(1, Math.min(Math.trunc(ask.limit ?? RECALL_LIMIT), RECALL_MAX))
-  const pool = memories.filter((memory) => liveMemory(memory) && (ask.scope === undefined || memory.scope === ask.scope))
-  const words = [...stems(ask.query ?? "")]
-  const order = (a: Memory, b: Memory) => SPECIFIC[a.scope] - SPECIFIC[b.scope] || b.confirmedAt - a.confirmedAt
-  if (!words.length) {
-    const found = [...pool].sort((a, b) => b.confirmedAt - a.confirmedAt)
-    return { found: found.slice(0, limit), more: Math.max(0, found.length - limit) }
-  }
-  const read = pool.map((memory) => ({ memory, topic: stems(memory.topic), lesson: stems(memory.lesson), quote: stems(memory.quote ?? "") }))
-  const weight = new Map(words.map((word) => [word, Math.log(1 + read.length / (1 + read.filter((each) => each.topic.has(word) || each.lesson.has(word) || each.quote.has(word)).length))]))
-  const scored = read.map((each) => ({
-    memory: each.memory,
-    score: words.reduce((sum, word) => sum + weight.get(word)! * ((each.topic.has(word) ? 2 : 0) + (each.lesson.has(word) ? 1 : 0) + (each.quote.has(word) ? 0.5 : 0)), 0),
-  })).filter((each) => each.score > 0).sort((a, b) => b.score - a.score || order(a.memory, b.memory))
-  return { found: scored.slice(0, limit).map((each) => each.memory), more: Math.max(0, scored.length - limit) }
-}
-
-/** Two lessons alike enough that one may say what the other does: how much of the smaller's words the other holds. */
-const ALIKE = 0.6
-
-/**
- * Lessons of one scope and folder that look like they say the same thing, or that one may have replaced: the same
- * topic's words, or most of one's words in the other. What a consolidation run starts from; it decides, the person
- * approves. Each group's key is its lessons' ids, so a group already looked at can be told apart from a new one.
- */
-export function memoryCandidates(memories: readonly Memory[]): { key: string; ids: string[] }[] {
-  const live = memories.filter(liveMemory)
-  const words = new Map(live.map((memory) => [memory.id, stems(`${memory.topic} ${memory.lesson}`)]))
-  const topics = new Map(live.map((memory) => [memory.id, [...stems(memory.topic)].sort().join(" ")]))
-  const alike = (a: Memory, b: Memory) => {
-    if (a.scope !== b.scope || (a.folder ?? "") !== (b.folder ?? "")) return false
-    if (topics.get(a.id) && topics.get(a.id) === topics.get(b.id)) return true
-    const one = words.get(a.id)!
-    const other = words.get(b.id)!
-    const [small, large] = one.size <= other.size ? [one, other] : [other, one]
-    return small.size > 0 && [...small].filter((word) => large.has(word)).length / small.size >= ALIKE
-  }
-  const groups: Memory[][] = []
-  for (const memory of live) {
-    const group = groups.find((each) => each.some((other) => alike(memory, other)))
-    if (group) group.push(memory)
-    else groups.push([memory])
-  }
-  return groups.filter((group) => group.length > 1).map((group) => {
-    const ids = group.map((memory) => memory.id).sort()
-    return { key: ids.join(","), ids }
-  })
-}
 
 /** A lesson's line in the note past its own words: "- ", ": ", " (confirmed 2026-12-03)" and its newline. */
 const LINE_CHARS = 28

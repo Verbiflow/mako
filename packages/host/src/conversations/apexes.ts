@@ -93,7 +93,7 @@ import {
   type RuleReading,
   type Remembered,
 } from "../contracts/apexes.js"
-import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MEMORY_SCOPES, MemorySchema, lessonsForTurn, liveMemory, memoryProvenance, notedMemories, recallMemories, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
+import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MEMORY_SCOPES, MemorySchema, lessonsForTurn, liveMemory, memoryProvenance, notedMemories, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
 import { ApexMailHeldSchema, ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
@@ -107,7 +107,7 @@ import { projectFolder } from "../contracts/worktree-paths.js"
 import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
 import type { PlaceDevice } from "./agent-places.js"
 import type { RuleProposals } from "./rule-proposals.js"
-import type { MemoryProposals } from "./memory-proposals.js"
+import type { MemoryMerges } from "./memory-merges.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { CarriedNotes } from "../workspaces/index.js"
 import { namedUuid } from "./cloud-moves.js"
@@ -168,7 +168,7 @@ export interface ApexesDeps {
   /** An agent's change to a rule layer (`memory_save` with `layer`): applied or proposed as the person's switch says. */
   rules?(): RuleProposals | undefined
   /** An agent's merge of lessons (`memory_save` with `merges`): always proposed for the person. */
-  merges?(): MemoryProposals | undefined
+  merges?(): MemoryMerges | undefined
   now?(): number
 }
 
@@ -1799,8 +1799,9 @@ export class Apexes {
   async mergeAct(caller: AgentCaller, input: MemorySaveInput): Promise<MemorySaveResult> {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
-    const merges = this.deps.merges?.()
-    if (!merges) return { refused: "unavailable", why: "This host keeps no lessons for agents to merge." }
+    const loader = this.deps.merges?.()
+    if (!loader) return { refused: "unavailable", why: "This host keeps no lessons for agents to merge." }
+    const merges = await loader.load()
     // Another folder's lessons (a consolidation run reads every folder's from a folder of its own): still a proposal.
     if (input.folder !== undefined) {
       if (input.scope === "you") return { refused: "invalid", why: "folder goes with scope folder or you-folder: scope you is everywhere already." }
@@ -1815,13 +1816,15 @@ export class Apexes {
    * `memory_recall`: the lessons this Thread reads (the person's everywhere and in its folder, the account's with them),
    * those that best answer the query first, each with where it came from and whether the note carries it already.
    */
-  recall(caller: AgentCaller, input: MemoryRecallInput): MemoryRecallResult {
+  async recall(caller: AgentCaller, input: MemoryRecallInput): Promise<MemoryRecallResult> {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
     if (input.scope !== undefined && !MEMORY_SCOPES.includes(input.scope)) return { refused: "invalid", why: "scope is you, you-folder or folder." }
     if (input.query !== undefined && input.query.length > 400) return { refused: "invalid", why: "A query is at most 400 characters: a few words of what to find." }
     const { memories } = this.reading(own.conversation).reading
     const noted = new Set(MEMORY_SCOPES.flatMap((scope) => notedMemories(memories, scope).map((memory) => memory.id)))
+    // The ranking loads at the first recall, not as the host starts (`contracts/memory-recall.ts`).
+    const { recallMemories } = await import("../contracts/memory-recall.js")
     const { found, more } = recallMemories(memories, { ...(input.query !== undefined && { query: input.query }), ...(input.scope && { scope: input.scope }), ...(input.limit !== undefined && { limit: input.limit }) })
     const day = (at: number) => new Date(at).toISOString().slice(0, 10)
     const recalled = found.map((memory): RecalledMemory => {

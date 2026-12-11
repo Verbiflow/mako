@@ -2,7 +2,8 @@ import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import { MemorySchema, memoryCandidates, type Memory, type MemoryScope } from "../contracts/memory.js"
+import { MemorySchema, type Memory, type MemoryScope } from "../contracts/memory.js"
+import { memoryCandidates } from "../contracts/memory-recall.js"
 
 /**
  * What Tidy memories' gate reads (`mako diagnostics memories`): the person's lessons on this device, from

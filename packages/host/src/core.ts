@@ -105,7 +105,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, MemoryProposals, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
+import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
@@ -332,7 +332,7 @@ interface LateParts {
   skillTool?: SkillTool
   mcpProposals?: McpProposals
   ruleProposals?: RuleProposals
-  memoryProposals?: MemoryProposals
+  memoryMerges?: MemoryMerges
   hookTool?: HookTool
   mcpTool?: McpTool
   mcpOAuth?: McpOAuth
@@ -1840,7 +1840,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const opened = await openConversations({
     sessionProof: (session) => shell.sessionProofs?.prove(session),
     ruleProposals: () => late.ruleProposals,
-    memoryProposals: () => late.memoryProposals,
+    memoryMerges: () => late.memoryMerges,
     heldRedaction: () => variableValues.redaction(),
     harnessProcesses: () => children.processes(),
     history: () => late.history,
@@ -2657,16 +2657,21 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   late.ruleProposals = ruleProposals
   proposalCards.add("rule", { ready: () => ruleProposals.ready(), view: (proposal) => ruleProposals.view(proposal) })
-  const memoryProposals = new MemoryProposals({
+  const memoryFile = join(environment.dataRoot, "proposals", "memory.json")
+  const memoryMerges = new MemoryMerges({
     kept: () => late.conversations?.apexes?.keptMemories() ?? [],
     save: (input) => late.conversations?.apexes?.saveMemory(input) ?? { refused: "unavailable", why: "This host's Apexes aren't open." },
     titleOf: (id) => live.listedOne(id)?.threadTitle,
     harnessOf: (id) => live.session(id)?.harness,
-    store: new ProposalFile(join(environment.dataRoot, "proposals", "memory.json"), MemoryProposalSchema),
+    store: new ProposalFile(memoryFile, MemoryProposalSchema),
     proposals: proposalDeps,
+  }, () => existsSync(memoryFile))
+  late.memoryMerges = memoryMerges
+  proposalCards.add("memory", {
+    ready: async () => (await memoryMerges.load()).ready(),
+    view: async (proposal) => (await memoryMerges.load()).view(proposal),
+    pending: () => memoryMerges.pending(),
   })
-  late.memoryProposals = memoryProposals
-  proposalCards.add("memory", { ready: () => memoryProposals.ready(), view: (proposal) => memoryProposals.view(proposal) })
   const hookTool = new HookTool({
     conversationOf: (session) => threads.store?.conversationsOf(session).at(-1),
     cwdOf: (id) => live.session(id)?.cwd,
