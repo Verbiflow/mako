@@ -690,7 +690,7 @@ function requiredNames(output: string, field: "rules" | "protection"): string[] 
  * host, made where the host is composed.
  */
 export class RequiredChecks {
-  private readonly kept = new Map<string, { until: number; value: Promise<BranchRules> }>()
+  private readonly kept = new Map<string, { until: number; value: Promise<string[] | undefined> }>()
   private readonly runner: GitHubRunner
   private readonly now: () => number
 
@@ -699,68 +699,33 @@ export class RequiredChecks {
     this.now = now
   }
 
-  async read(cwd: string, repository: string, branch: string): Promise<string[] | undefined> {
-    return (await this.rules(cwd, repository, branch)).names
-  }
-
-  /** Whether the branch lands through GitHub's merge queue (a ruleset's `merge_queue` rule), from the same reading. */
-  async queue(cwd: string, repository: string, branch: string): Promise<boolean> {
-    return (await this.rules(cwd, repository, branch)).queue
-  }
-
-  private rules(cwd: string, repository: string, branch: string): Promise<BranchRules> {
+  read(cwd: string, repository: string, branch: string): Promise<string[] | undefined> {
     const key = `${repository.toLowerCase()}@${branch}`
     const kept = this.kept.get(key)
     if (kept && kept.until > this.now()) return kept.value
     const value = this.fetch(cwd, repository, branch)
     const entry = { until: this.now() + REQUIRED_FRESH_MS, value }
     this.kept.set(key, entry)
-    void value.then((read) => { if (read.names === undefined) entry.until = this.now() + REQUIRED_RETRY_MS })
+    void value.then((names) => { if (names === undefined) entry.until = this.now() + REQUIRED_RETRY_MS })
     return value
   }
 
-  private async fetch(cwd: string, repository: string, branch: string): Promise<BranchRules> {
+  private async fetch(cwd: string, repository: string, branch: string): Promise<string[] | undefined> {
     const path = encodeURIComponent(branch)
-    const read = async (api: string) => {
+    const read = async (api: string, field: "rules" | "protection") => {
       try {
-        return await this.runner(cwd, ["api", api])
+        return requiredNames(await this.runner(cwd, ["api", api]), field)
       } catch {
         return undefined
       }
     }
-    const [rulesText, protectionText] = await Promise.all([
-      read(`repos/${repository}/rules/branches/${path}`),
-      read(`repos/${repository}/branches/${path}/protection/required_status_checks`),
+    const [rules, protection] = await Promise.all([
+      read(`repos/${repository}/rules/branches/${path}`, "rules"),
+      read(`repos/${repository}/branches/${path}/protection/required_status_checks`, "protection"),
     ])
-    const parsed = (text: string | undefined, field: "rules" | "protection") => {
-      try {
-        return text === undefined ? undefined : requiredNames(text, field)
-      } catch {
-        return undefined
-      }
-    }
-    const rules = parsed(rulesText, "rules")
-    const protection = parsed(protectionText, "protection")
-    const queue = rulesText !== undefined && rulesHaveQueue(rulesText)
     // An unprotected branch answers 404 for its protection: what the rulesets say is all there is.
-    if (rules === undefined && protection === undefined) return { queue }
-    return { names: [...new Set([...(rules ?? []), ...(protection ?? [])])], queue }
-  }
-}
-
-/** What `RequiredChecks` keeps of a branch: its required checks by name (undefined when unreadable) and whether it has a merge queue. */
-interface BranchRules {
-  names?: string[]
-  queue: boolean
-}
-
-/** Whether a branch's ruleset rules (`repos/{repo}/rules/branches/{branch}`) hold a `merge_queue` rule. */
-function rulesHaveQueue(output: string): boolean {
-  try {
-    const rules = BranchRulesSchema.safeParse(JSON.parse(output))
-    return rules.success && rules.data.some((rule) => rule.type === "merge_queue")
-  } catch {
-    return false
+    if (rules === undefined && protection === undefined) return undefined
+    return [...new Set([...(rules ?? []), ...(protection ?? [])])]
   }
 }
 
@@ -801,9 +766,6 @@ export async function readPull(target: PullTarget, runner: GitHubRunner = gh, re
   const base = stringValue(value.baseRefName)
   const repository = target.repository ?? pullRefRepository(url)
   const requires = required && base && repository ? await required.read(target.cwd, repository, base) : undefined
-  const mergeQueue = state === "OPEN" && required && base && repository && await required.queue(target.cwd, repository, base)
-    ? await readQueueEntry(target.cwd, repository, Number(target.number), runner)
-    : undefined
   const started = checks.flatMap(check => {
     const at = timeOf(check.startedAt)
     return at !== undefined && at > 0 ? [at] : []
@@ -815,7 +777,6 @@ export async function readPull(target: PullTarget, runner: GitHubRunner = gh, re
     ...(started.length && { headAt: Math.min(...started) }),
     ...(author && { author }),
     ...(requires && { required: requires }),
-    ...(mergeQueue && { mergeQueue }),
     checks: checks.map((raw) => {
       const check = toCheck(raw)
       const at = timeOf(raw.completedAt ?? raw.startedAt)
@@ -827,39 +788,6 @@ export async function readPull(target: PullTarget, runner: GitHubRunner = gh, re
       const at = timeOf(raw.submittedAt)
       return { ...toReviews([raw])[0]!, ...(at !== undefined && { at }) }
     }),
-  }
-}
-
-const QUEUE_ENTRY_QUERY = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { isInMergeQueue timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } } } } } }"
-
-const QueueEntrySchema = z.lazy(() => z.object({
-  data: z.object({
-    repository: z.object({
-      pullRequest: z.object({
-        isInMergeQueue: z.boolean(),
-        timelineItems: z.object({ nodes: z.array(z.looseObject({ createdAt: z.string().optional(), reason: z.string().nullish() }).nullable()) }),
-      }),
-    }),
-  }),
-}))
-
-/**
- * Whether an open pull request is in its base's merge queue, and the queue's last removal of it (when and why), over
- * GraphQL: `gh pr view` has neither. Undefined when GitHub can't say, and the reading goes on without it.
- */
-async function readQueueEntry(cwd: string, repository: string, number: number, runner: GitHubRunner): Promise<PullReading["mergeQueue"]> {
-  const [owner, name] = repository.split("/")
-  if (!owner || !name || !Number.isSafeInteger(number)) return undefined
-  try {
-    const read = QueueEntrySchema.safeParse(JSON.parse(await runner(cwd, ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`, "-f", `query=${QUEUE_ENTRY_QUERY}`])))
-    if (!read.success) return undefined
-    const pull = read.data.data.repository.pullRequest
-    const last = pull.timelineItems.nodes.at(-1)
-    const at = timeOf(last?.createdAt)
-    return { queued: pull.isInMergeQueue, ...(at !== undefined && { removed: { at, ...(last?.reason && { reason: last.reason }) } }) }
-  } catch (cause) {
-    if (cause instanceof GitHubRateLimitError) throw cause
-    return undefined
   }
 }
 
@@ -1114,33 +1042,16 @@ export async function mergePull(cwd: string, number: number, method: MergeMethod
  */
 export async function mergeQueueRequired(cwd: string, repository: string, branch: string, runner: GitHubRunner = gh): Promise<boolean> {
   try {
-    return rulesHaveQueue(await runner(cwd, ["api", `repos/${repository}/rules/branches/${encodeURIComponent(branch)}`]))
+    const rules: JsonValue = JSON.parse(await runner(cwd, ["api", `repos/${repository}/rules/branches/${encodeURIComponent(branch)}`]))
+    return Array.isArray(rules) && rules.some((rule) => isJsonObject(rule) && rule.type === "merge_queue")
   } catch {
     return false
   }
 }
 
-const ENQUEUE_MUTATION = "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head }) { mergeQueueEntry { position } } }"
-
-const EnqueuedSchema = z.lazy(() => z.object({ data: z.object({ enqueuePullRequest: z.object({ mergeQueueEntry: z.looseObject({ position: z.number().int().positive().optional() }).nullish() }) }) }))
-/** The pull request `queuePull` pins: its node id and the head its checks passed on. */
-const QueueTargetSchema = z.lazy(() => z.object({ id: z.string().min(1), headRefOid: z.string().regex(/^[a-f0-9]{40,64}$/) }))
-
-/**
- * Adds the pull request to its base's merge queue, pinned to the head its checks passed on, and says its place in line.
- * GraphQL's `enqueuePullRequest`, not `gh pr merge`, which joins through auto-merge and fails on a repository that doesn't
- * allow auto-merge. No method: the queue's own setting decides.
- */
-export async function queuePull(cwd: string, number: number, env?: Readonly<Record<string, string>>): Promise<{ position?: number }> {
-  const view = await gh(cwd, ["pr", "view", String(number), "--json", "id,headRefOid"], env).catch((cause) => { throw ghFailure(cause) })
-  const pull = QueueTargetSchema.safeParse(JSON.parse(view))
-  if (!pull.success) throw new Error(`GitHub didn't say which commit #${number} is at, so it wasn't queued. Call pull_request_merge again.`)
-  const output = await gh(cwd, ["api", "graphql", "-f", `id=${pull.data.id}`, "-f", `head=${pull.data.headRefOid}`, "-f", `query=${ENQUEUE_MUTATION}`], env).catch((cause) => { throw ghFailure(cause) })
-  let answer: unknown
-  try { answer = JSON.parse(output) } catch { return {} }
-  const parsed = EnqueuedSchema.safeParse(answer)
-  const position = parsed.success ? parsed.data.data.enqueuePullRequest.mergeQueueEntry?.position : undefined
-  return position === undefined ? {} : { position }
+/** Adds the pull request to its base's merge queue: no method, which the queue's own setting decides. */
+export async function queuePull(cwd: string, number: number, env?: Readonly<Record<string, string>>): Promise<void> {
+  await gh(cwd, ["pr", "merge", String(number)], env).catch((cause) => { throw ghFailure(cause) })
 }
 
 /** The ways the repository lets a pull request merge, in the order Mako offers them. */

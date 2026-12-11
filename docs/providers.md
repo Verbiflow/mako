@@ -239,13 +239,7 @@ base on this device (`LandLeases`, `landing`, held at most `LAND_HOLD_MS`):
 another lander waits ("Waits to land: Backend is landing #431"), and after
 another Thread's land a branch that doesn't hold it is sent to bring the base
 in first; a base whose rules use GitHub's merge queue gets it queued instead
-(`mergeQueueRequired`, `queuePull`: GraphQL `enqueuePullRequest`, pinned to the
-head its checks passed on, which needs no auto-merge setting), and the person's
-own merge from the Git sidebar is queued the same way. The tool says its place
-in line; a wait on it until merge (`pullOutcome`) ends when it merges, or when
-the queue takes it out without merging (`dequeued`, read over GraphQL only for a
-base with a queue: `RequiredChecks.queue`, `readPull`'s `mergeQueue`), saying
-the queue's reason. The lease is the account's once this
+(`mergeQueueRequired`, `queuePull`). The lease is the account's once this
 host's link agreed version 37 (`AccountLandLeases`, `@mako/protocol/land-lease`,
 `LAND_LEASE_PATH` on a device's sign-in, `machineLandLeasePath` on a machine's
 credential): one per repository and base across every device and machine, the

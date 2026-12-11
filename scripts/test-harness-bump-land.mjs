@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { decide, isBump, plan, queued, redMarker, RED_LABEL, regenerate, requiredFor, summaryRow } from "./harness-bump-land.mjs"
+import { decide, isBump, plan, redMarker, RED_LABEL, requiredFor, summaryRow } from "./harness-bump-land.mjs"
 
 /** The lander's decisions on planted pull requests and checks: what lands, what stays red, what waits. */
 
@@ -107,24 +107,3 @@ console.log("PASS: a green bump that conflicts with main isn't merged")
 assert.match(summaryRow(pull(), red), /\| \[#7\]\(.+\) \| Move codex to 0\.175\.0 \| red \| failed: gate \(24\) \(failure\) \|/)
 assert.match(summaryRow(pull(), decide({ ...green(), statuses: [] })), /not yet reported: harness-bump\/drift, harness-bump\/macos/)
 console.log("PASS: the summary names each red bump's failures and what a waiting one waits on")
-
-// On a base with GitHub's merge queue a green bump joins the queue at its head, and one already queued is left to it;
-// a red one is labelled as anywhere. With no queue nothing changes.
-const greenPlan = plan(pull(), decide(green()), { labels: [RED_LABEL], comments: [] })
-assert.deepEqual(queued(greenPlan, { queue: false, inQueue: false }), greenPlan, "no queue: it merges as before")
-assert.deepEqual(queued(greenPlan, { queue: true, inQueue: false }), [{ kind: "unlabel" }, { kind: "enqueue", sha: "a".repeat(40) }])
-assert.deepEqual(queued(greenPlan, { queue: true, inQueue: true }), [{ kind: "unlabel" }], "already queued: nothing more")
-const redPlan = plan(pull(), decide({ ...green(), checkRuns: [run("pr-gate", "failure")] }), { labels: [], comments: [] })
-assert.deepEqual(queued(redPlan, { queue: true, inQueue: false }), redPlan, "a red bump is labelled and commented on, queue or not")
-console.log("PASS: a green bump joins main's merge queue at its head, once")
-
-// Regenerating the other bumps: at once after a merge; with a queue, once a queued bump has landed and left the rest
-// conflicting, once per main commit.
-const main = "m".repeat(40)
-assert.equal(regenerate({ merged: 1, queue: false, inQueue: 0, conflicts: 0 }), true)
-assert.equal(regenerate({ merged: 0, queue: false, inQueue: 0, conflicts: 2, lastRunOn: "x", main }), false, "no queue: conflicts wait for the daily run, as before")
-assert.equal(regenerate({ merged: 0, queue: true, inQueue: 1, conflicts: 2, lastRunOn: "x", main }), false, "a queued bump lands first")
-assert.equal(regenerate({ merged: 0, queue: true, inQueue: 0, conflicts: 2, lastRunOn: "x", main }), true)
-assert.equal(regenerate({ merged: 0, queue: true, inQueue: 0, conflicts: 2, lastRunOn: main, main }), false, "the bump run already ran on this main")
-assert.equal(regenerate({ merged: 0, queue: true, inQueue: 0, conflicts: 0, lastRunOn: "x", main }), false)
-console.log("PASS: the other bumps are regenerated after a queued bump lands, once per main commit")
