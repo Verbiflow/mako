@@ -59,8 +59,9 @@ export function computerPermissions(app: GrantedApp, readings: PrivacyReadings |
   }
 }
 
-function privacyPane(pane: "Privacy_Accessibility" | "Privacy_ScreenCapture"): string {
-  return `x-apple.systempreferences:com.apple.preference.security?${pane}`
+/** The System Settings pane that holds a grant, which the desktop's permission card stands beside (`permission-card.ts`). */
+export function privacyPaneUrl(step: "accessibility" | "screen-recording"): string {
+  return `x-apple.systempreferences:com.apple.preference.security?${step === "accessibility" ? "Privacy_Accessibility" : "Privacy_ScreenCapture"}`
 }
 
 /**
@@ -120,25 +121,25 @@ async function requestScreenRecording(): Promise<void> {
 export async function requestComputerPermissions(
   app: GrantedApp,
   readings: PrivacyReadings,
-  { focus, openUrl }: { focus(): void; openUrl(url: string): Promise<void> }
+  { focus, openUrl, bundleId }: { focus(): void; openUrl(url: string): Promise<void>; /** The running app's own; the release's when unread. */ bundleId?: string }
 ): Promise<MakoComputerPermissions> {
   if (!onMac()) return computerPermissions(app, readings, linuxDesktop())
   focus()
   if (!readings.accessibility(false)) {
-    await resetMakoGrant(app, "Accessibility")
+    await resetMakoGrant(app, "Accessibility", bundleId)
     readings.accessibility(true)
     await new Promise((resolve) => setTimeout(resolve, 500))
     const permissions = computerPermissions(app, readings, linuxDesktop())
     if (!permissions.accessibility)
-      await openUrl(privacyPane("Privacy_Accessibility"))
+      await openUrl(privacyPaneUrl("accessibility"))
     return permissions
   }
   if (readings.screen() !== "granted") {
-    await resetMakoGrant(app, "ScreenCapture")
+    await resetMakoGrant(app, "ScreenCapture", bundleId)
     await requestScreenRecording()
     const permissions = computerPermissions(app, readings, linuxDesktop())
     if (permissions.screenRecording !== "granted")
-      await openUrl(privacyPane("Privacy_ScreenCapture"))
+      await openUrl(privacyPaneUrl("screen-recording"))
     return permissions
   }
   return computerPermissions(app, readings, linuxDesktop())
