@@ -1,4 +1,5 @@
 import { loopbackEndpoint } from "./contracts/control-preview-frames.js"
+import { LivePointer, type LivePointerSample } from "./live-pointer.js"
 import { BrowserCapture, transportTap, type BrowserFrame, type CaptureSize, type ScreencastSink } from "./browser-capture.js"
 import { BrowserFocus } from "./browser-focus.js"
 import { BrowserRecordings } from "./browser-recording.js"
@@ -59,6 +60,10 @@ const targetsResult = z.lazy(() => z.object({ targetInfos: z.array(targetInfo) }
 /** A `Target.targetCreated` event's params: read for every target the browser makes, so its schema is made once. */
 const targetCreated = z.lazy(() => z.object({ targetInfo }))
 const sessionResult = z.lazy(() => z.object({ sessionId: z.string() }))
+const layoutViewport = z.lazy(() => {
+  const box = z.object({ clientWidth: z.number().positive(), clientHeight: z.number().positive() })
+  return z.object({ cssVisualViewport: box.optional(), cssLayoutViewport: box.optional() })
+})
 /**
  * Chrome's and the extension's words for a debugger session that no longer
  * exists while its tab may live on, as when Chromium detaches an extension
@@ -1509,6 +1514,55 @@ export class BrowserService {
       return
     }
     await capture.untap(stream)
+  }
+
+  /**
+   * The agent's pointer on this tab for a live view: `listener` hears where it goes before each mouse event is sent,
+   * and the event waits for the move (`LivePointer`). Only while a viewer watches, so an unwatched agent is never
+   * held. Returns what stops it.
+   */
+  async previewPointer(owner: string, target: BrowserTarget, authorize: () => void, listener: (sample: LivePointerSample) => void): Promise<() => void> {
+    authorize()
+    const binding = this.binding(owner, target)
+    let measured: { width: number; height: number } | undefined
+    let measuredAt = 0
+    let measuring = false
+    // The page's size: from the stream when it runs, else the page's own metrics, read again now and then off the
+    // input's path.
+    const measure = () => {
+      if (measuring || Date.now() - measuredAt < 2_000) return
+      measuring = true
+      void binding.connection
+        .send("Page.getLayoutMetrics", {}, AbortSignal.timeout(2_000), binding.sessionId)
+        .then((metrics) => {
+          const viewport = layoutViewport.safeParse(metrics)
+          if (viewport.success) {
+            const box = viewport.data.cssVisualViewport ?? viewport.data.cssLayoutViewport
+            if (box) measured = { width: box.clientWidth, height: box.clientHeight }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          measuring = false
+          measuredAt = Date.now()
+        })
+    }
+    measure()
+    const pointer = new LivePointer(
+      () => {
+        measure()
+        return binding.capture.viewport() ?? measured
+      },
+      (sample) => {
+        try {
+          authorize()
+        } catch {
+          return
+        }
+        listener(sample)
+      }
+    )
+    return binding.connection.gateInput(binding.sessionId, pointer.gate)
   }
 
   /** A preview's viewers now draw another size. */

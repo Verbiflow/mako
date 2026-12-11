@@ -22,8 +22,9 @@ import { randomUUID } from "node:crypto"
 import { performance } from "node:perf_hooks"
 import { heavy } from "./heavy-packages.js"
 import { imageSize } from "image-size"
-import { RecordingRenderer, type RecordingOverlay } from "./recording-render.js"
+import { RecordingRenderer, poseKey, roundPose, type RecordingOverlay } from "./recording-render.js"
 import {
+  HINT_LOOKAHEAD_MS,
   MOTION_LOOKAHEAD_MS,
   PRESS_MS,
   PRESS_SQUASH_MS,
@@ -98,7 +99,8 @@ function differs(thumbnail: Buffer, reference: Buffer) {
 
 /** What changes the picture's overlay from one slot to the next; equal keys draw the same pixels. */
 function overlayKey(overlay: RecordingOverlay, at: number) {
-  const pointer = overlay.pointer ? `${Math.round(overlay.pointer.x * 4)},${Math.round(overlay.pointer.y * 4)},${Math.round((overlay.opacity ?? 1) * 8)}` : ""
+  const pose = overlay.pose ? roundPose(overlay.pose) : undefined
+  const pointer = pose ? `${Math.round(pose.x * 4)},${Math.round(pose.y * 4)},${poseKey(pose)}` : ""
   const age = overlay.press ? at - overlay.press.at : -1
   const press = overlay.press ? `${Math.floor((age / PRESS_MS) * 16)},${age < PRESS_SQUASH_MS}` : ""
   const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 200)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
@@ -113,11 +115,12 @@ interface ShownOverlay {
 
 /**
  * What counts as activity for idle trimming: the pointer moving, a new click, a new or longer key hint, a zoom. A
- * ripple fading or a hint going away is the tail of an action, not a new one: `shown` is the last click and hint
- * drawn, so their going away changes nothing here.
+ * ripple fading, a hint going away or the pointer settling after a click is the tail of an action, not a new one:
+ * `shown` is the last click and hint drawn, so their going away changes nothing here.
  */
 function activityKey(overlay: RecordingOverlay, shown: ShownOverlay) {
-  const pointer = overlay.pointer ? `${Math.round(overlay.pointer.x * 4)},${Math.round(overlay.pointer.y * 4)},${Math.round((overlay.opacity ?? 1) * 8)}` : ""
+  const pose = overlay.pose
+  const pointer = pose ? `${Math.round(pose.x * 4)},${Math.round(pose.y * 4)},${Math.round(pose.opacity * 8)}` : ""
   const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 200)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
   return `${pointer}|${overlay.press?.at ?? shown.pressAt ?? ""}|${overlay.caption ?? shown.caption}|${zoom}`
 }
@@ -755,26 +758,21 @@ export class ControlRecording {
   }
   /** The pointer, click, key hint and zoom drawn over `frame` at `at`. */
   private overlayAt(at: number, frame: Frame, pointers: readonly Pointer[] = this.pointers, zoom = this.options.zoom): RecordingOverlay {
-    const width = frame.viewportWidth ?? frame.width,
-      height = frame.viewportHeight ?? frame.height
-    const motion = pointerAt(pointers, at, { x: width / 2, y: height / 2 }, Math.hypot(width, height))
+    const view = { width: frame.viewportWidth ?? frame.width, height: frame.viewportHeight ?? frame.height }
+    const motion = pointerAt(pointers, at, view)
     const overlay: RecordingOverlay = {}
-    if (motion.pointer) {
-      overlay.pointer = motion.pointer
-      if (motion.opacity < 1) overlay.opacity = motion.opacity
-    }
+    if (motion.pose) overlay.pose = motion.pose
     if (motion.press) overlay.press = motion.press
     const caption = this.options.keys ? captionAt(this.keys, at) : undefined
     if (caption) overlay.caption = caption
-    const zoomed = zoom ? zoomAt(pointers, at, motion) : undefined
+    const zoomed = zoom ? zoomAt(pointers, at, motion, view) : undefined
     if (zoomed) overlay.zoom = zoomed
     return overlay
   }
   /** When the overlay next starts to move, from `after` on. */
   private nextMotion(after: number, frame: Frame) {
-    const width = frame.viewportWidth ?? frame.width,
-      height = frame.viewportHeight ?? frame.height
-    return nextMotionAt(this.pointers, this.options.keys ? this.keys : [], after, { x: width / 2, y: height / 2 }, Math.hypot(width, height), this.options.zoom)
+    const view = { width: frame.viewportWidth ?? frame.width, height: frame.viewportHeight ?? frame.height }
+    return nextMotionAt(this.pointers, this.options.keys ? this.keys : [], after, view, this.options.zoom)
   }
   /**
    * Whether a picture is a change worth showing in a trimmed recording. A blinking caret or a turning spinner alters a
@@ -835,7 +833,8 @@ export class ControlRecording {
   private async encodeLive() {
     const encoder = this.encoder!
     const interval = 1000 / this.options.fps
-    const lookahead = this.options.cursor || this.options.keys ? MOTION_LOOKAHEAD_MS : 0
+    // The pointer's glides are drawn before the input they show; a zoom's lead-in shortly before, key hints after.
+    const lookahead = this.options.cursor ? MOTION_LOOKAHEAD_MS : this.options.keys || this.options.zoom ? HINT_LOOKAHEAD_MS : 0
     let current: QueuedImage | undefined
     const shown: ShownOverlay = { caption: "" }
     let previousState = "",
