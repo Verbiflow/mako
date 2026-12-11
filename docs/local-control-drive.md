@@ -55,13 +55,15 @@ is refused there, before the driver hears it, as `person-paused` with outcome `n
 
 > Paused by the person: they clicked in the window you were driving, so Mako paused your computer use and sent
 > nothing. This is not an error, and nothing is broken or needs retrying. Stop using the computer for this turn and
-> tell them what you were doing and what is left. It resumes when they press Resume on the bar under the window, or
-> with their next message.
+> tell them what you were doing and what is left; you can go on when they reply.
 
 It is never read as a crash or a false stop: the turn goes on, the driver session and its snapshots stay, the desk's
 preview card marks no failed action, and nothing is replayed. Reads still go: the person taking over doesn't stop an
-agent from looking. It resumes when the person presses Resume, or with the Thread's next turn, which their next
-message starts (the host drops a drive when its turn's grant ends, as the pointer's leaves).
+agent from looking. It resumes when the person presses Resume while the turn still runs, or with the Thread's next
+turn, which their next message starts (the host drops a drive when its turn's grant ends, as the pointer's leaves, so
+the bar and its Resume leave with the turn). The refusal never sends the person to the bar: the agent's next input
+usually comes before they could press it, the agent then ends its turn, and the bar leaves with it, so the agent's
+words say only that it goes on when they reply.
 
 ## Stop
 

@@ -33,7 +33,7 @@ export function driveRefusal(answer: NativeDriveAnswer): ControlFault | undefine
       "person-paused",
       `Paused by the person: they ${TOOK_OVER[answer.input]}, so Mako paused your computer use and sent nothing. This is ` +
         "not an error, and nothing is broken or needs retrying. Stop using the computer for this turn and tell them what " +
-        "you were doing and what is left. It resumes when they press Resume on the bar under the window, or with their next message.",
+        "you were doing and what is left; you can go on when they reply.",
       "not-dispatched"
     )
   if (answer.state === "stopped")
