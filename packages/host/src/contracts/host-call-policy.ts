@@ -220,6 +220,8 @@ const reads = [
   /** A viewer's next packets of a simulator's screen: a repeat answered with the first answer loses nothing it can't redraw from the next key frame. */
   "mako:simulators-watch",
   "mako:live-context-breakdown",
+  /** What the model saw in a turn, read from the harness's record; changes nothing. */
+  "mako:model-trace",
   "mako:live-read",
   "mako:live-attach",
   "mako:live-locate",

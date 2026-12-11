@@ -597,6 +597,9 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<LiveSnapshot | null>("mako:live-snapshot", id),
     liveContextBreakdown: (id: string) =>
       invokeTrustedHost<ContextBreakdown | null>("mako:live-context-breakdown", id),
+    /** What the model saw in a turn; answered only to this computer's desk. */
+    modelTrace: (target: import("./model-trace.js").ModelTraceTarget, turn: import("./model-trace.js").ModelTraceTurn) =>
+      invokeTrustedHost<import("./model-trace.js").ModelTraceAnswer>("mako:model-trace", target, turn),
     liveSuggest: (id: string) =>
       invokeTrustedHost<import("./prompt-suggestions.js").PromptSuggestion | null>("mako:live-suggest", id),
     liveRead: (id: string, input: LiveHistoryRead) =>

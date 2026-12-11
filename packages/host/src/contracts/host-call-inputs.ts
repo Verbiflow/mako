@@ -4142,6 +4142,15 @@ const inputs = {
   "mako:model-connection-remove": () => z.tuple([z.string()]),
   "mako:model-connection-test": () => z.tuple([z.string()]),
   "mako:model-connections": () => z.tuple([]),
+  "mako:model-trace": () =>
+    z.tuple([
+      z.union([z.object({ live: z.string() }), z.object({ path: z.string() })]),
+      z.object({
+        ids: z.array(z.string()),
+        at: z.number().optional(),
+        words: z.string().optional(),
+      }),
+    ]),
   "mako:move-answer": () =>
     z.tuple([z.object({ move: z.string(), waitMs: z.number().optional() })]),
   "mako:move-arrive": () =>
@@ -5917,6 +5926,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:model-connection-remove", "harnesses"],
   ["mako:model-connection-test", "harnesses"],
   ["mako:model-connections", "harnesses"],
+  ["mako:model-trace", "conversations"],
   ["mako:move-answer", "conversations"],
   ["mako:move-arrive", "conversations"],
   ["mako:move-depart", "conversations"],

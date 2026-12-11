@@ -4,6 +4,8 @@ import type { GlobalInstructionFile } from "../contracts/cloud-global-instructio
 import type { CloudStartPlan } from "../contracts/cloud-start.js"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import { redactHeld } from "../base/variable-values.js"
+import { ModelTraceTargetSchema, ModelTraceTurnSchema, type ModelTraceTarget, type ModelTraceTurn } from "../contracts/model-trace.js"
+import { readModelTrace } from "./model-trace.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
@@ -1307,6 +1309,15 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-files-grep", (id: string, query: string, options?: FileGrepOptions) => folderIndex(id).grep(query, options))
   methods.handle("mako:live-snapshot", (id: string) => live.refreshedSnapshot(id))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))
+  // What the model saw in a turn: this computer's desk alone may ask (`LOCAL_ONLY` in `transport/callers.ts`).
+  methods.handle("mako:model-trace", (target: ModelTraceTarget, turn: ModelTraceTurn) =>
+    readModelTrace(ModelTraceTargetSchema.parse(target), ModelTraceTurnSchema.parse(turn), {
+      live: (id) => live.session(id) ?? undefined,
+      saved: (path) => threads.catalog.ref(path),
+      capability: (harness) => live.modelTrace(harness),
+      hide: (value) => redactHeld(value, deps.heldRedaction?.()),
+    })
+  )
   // A window showing the Thread asks once its turn settles; one turn is asked about once, whoever asks.
   methods.handle("mako:live-suggest", (id: string) => conversations.suggestions?.ask(id) ?? null)
   methods.handle("mako:live-read", (id: string, input: LiveHistoryRead) =>

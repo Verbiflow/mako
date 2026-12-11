@@ -83,6 +83,8 @@ import type { SavedContinuation } from "@mako/host/contracts/turn-continuation"
 import { EventNotes } from "./event-notes"
 import { EventLine } from "./event-line"
 import { ShowOriginal } from "./show-original"
+import { ModelTraceButton, ModelTraceRegion } from "./model-trace"
+import { useModelTrace } from "./use-model-trace"
 import { causeWords, eventWords, limitFailure, type EventWords } from "@/lib/transcript-events"
 import { actions, shallowEqual, useSession } from "@/state/session"
 import { threads, useThreads } from "@/state/threads"
@@ -1374,10 +1376,12 @@ function Footer({ exchange, streaming, interrupted }: { exchange: ExchangeData; 
  const { copied, copy } = useCopy(text, undefined, () => completeLiveAnswer(liveId, exchange))
  const last = exchange.response.at(-1)
  const compact = useContext(CompactPresentationContext)?.reply
+ const trace = useModelTrace(exchange.prompt)
  if (!text && !last?.timestamp && !interrupted) return null
  if (compact) return <CompactFooter exchange={exchange} text={text} streaming={streaming} interrupted={interrupted} reply={compact} />
 
  return (
+ <>
  <div className="mt-1.5 flex min-h-6 items-center gap-2.5 text-label text-muted-foreground">
  {interrupted && !streaming ? <Stopped stop={interrupted} /> : null}
  {/* The answer's time and model are the finished answer's: a running turn's newest step is not its answer. */}
@@ -1408,8 +1412,11 @@ function Footer({ exchange, streaming, interrupted }: { exchange: ExchangeData; 
  ) : null}
  {!streaming && !interrupted ? <ForkButton exchange={exchange} /> : null}
  {!streaming ? <ShowOriginal origins={exchange.response.map((message) => message.origin)} /> : null}
+ {!streaming ? <ModelTraceButton trace={trace} /> : null}
  {last ? <Slot name="transcript.turn.trailing" message={last} /> : null}
  </div>
+ {!streaming ? <ModelTraceRegion trace={trace} /> : null}
+ </>
  )
 }
 
