@@ -909,7 +909,8 @@ and at most 1280×800 device pixels (an enlarged preview, a panel) and the
 machine's one-minute load is under half its cores, kept until it passes three
 quarters; 30 for a card, above 1280×800, or on a busy machine. A change
 restarts the capture at its rate, at most once every five seconds, since each
-costs the viewers a key frame. No client changes: the box they already send
+costs the viewers a key frame. A change those five seconds hold back is made
+the moment they end. No client changes: the box they already send
 says how closely they look.
 
 Measured on a staging cloud machine (2 vCPU Xeon at 2.6 GHz, no GPU) with
