@@ -59,7 +59,12 @@ try {
   assert.match(agentAskWords(asks[0]!, "Codex").description, /every Thread, on Mako's list/)
   const card = await cards.read("mcp", added.id)
   assert.deepEqual(card?.secrets, ["Authorization"], "the card names the values it needs")
-  assert.ok(card?.lines.some((line) => line.kind === "add" && line.text === "http: https://mcp.linear.app/mcp"))
+  assert.deepEqual(card?.form.fields, [
+    { label: "Connects to", after: "https://mcp.linear.app/mcp", code: true },
+    { label: "Over", after: "HTTP" },
+    { label: "For", after: "Every Thread" },
+    { label: "Turned on", after: "Yes" },
+  ], "the card shows the server as settings, never as a file's lines")
   assert.ok(!JSON.stringify(card).includes("Bearer"), "no value is on the card")
   assert.equal(await list.server("linear"), undefined, "nothing written before the person decides")
   assert.equal((await cards.decide("mcp", added.id, true))?.status, "approved")
@@ -75,6 +80,7 @@ try {
   assert.deepEqual((await list.definitions(join(root, "site"))).map((each) => each.definition.name).sort(), ["linear", "sitemap"])
   assert.deepEqual((await list.definitions(join(root, "app"))).map((each) => each.definition.name), ["linear"], "another project's server isn't there")
   const edit = await offerServer("m3", { change: "update", scope: "you", name: "linear", before: linear, after: { ...linear, url: "https://mcp.linear.app/v2" }, base: serverFingerprint(linear)! })
+  assert.deepEqual((await cards.read("mcp", edit.id))?.form.fields.find((field) => field.label === "Connects to"), { label: "Connects to", before: "https://mcp.linear.app/mcp", after: "https://mcp.linear.app/v2", code: true }, "a change keeps what it was beside what it would be")
   await list.change({ action: "enable", name: "linear", enabled: false })
   assert.equal((await cards.decide("mcp", edit.id, true))?.status, "stale", "the person switched it off since")
   assert.equal((await list.server("linear"))?.enabled, false, "their change stands")
@@ -88,7 +94,6 @@ try {
     write: (layer, text, folder) => (layers.set(`${layer}:${folder ?? ""}`, text), { chars: text.length }),
     editRules: () => editRules,
     secret: (text) => CREDENTIAL_TEXT.test(text),
-    diff: diffLines,
     store: new ProposalFile(join(root, "proposals", "rule.json"), RuleProposalSchema),
     proposals: deps,
   })
@@ -101,7 +106,8 @@ try {
   const ruleCard = await cards.read("rule", lint.proposal)
   assert.equal(ruleCard?.scope, "project")
   assert.equal(ruleCard?.why, "\"always run lint before committing here\"", "the person's own words are its reason")
-  assert.deepEqual(ruleCard?.lines.map((line) => `${line.kind} ${line.text}`), ["context Keep pull requests under 400 lines.", "add Run npm run lint before every commit."])
+  assert.deepEqual(ruleCard?.form, { fields: [], prose: { unit: "rule", before: ["Keep pull requests under 400 lines."], after: ["Keep pull requests under 400 lines.", "Run npm run lint before every commit."] } }, "the card reads the layer's rules before and after")
+  assert.equal(ruleCard?.project, "/work/app", "and names the folder's project")
   await cards.decide("rule", lint.proposal, true)
   assert.equal(layers.get("folder:/work/app"), "Keep pull requests under 400 lines.\nRun npm run lint before every commit.")
   assert.match(notes.at(-1)!, /approved your proposal to change the rules for this folder/)
@@ -110,6 +116,7 @@ try {
   assert.ok("refused" in await save({ scope: "you-folder", lesson: "Mine.", clientKey: "r4" }, null), "a Thread with no folder has no folder rules")
   const swap = await save({ scope: "folder", lesson: "Keep pull requests under 300 lines.", replaces: "Keep pull requests under 400 lines.", clientKey: "r5" })
   assert.ok("outcome" in swap && swap.outcome === "proposed")
+  assert.deepEqual((await cards.read("rule", swap.proposal))?.form.prose?.after, ["Keep pull requests under 300 lines.", "Run npm run lint before every commit."], "a list's dash and blank lines aren't rules")
   layers.set("folder:/work/app", "Changed by hand.")
   assert.equal((await cards.decide("rule", swap.proposal, true))?.status, "stale", "the person's edit since stands")
   editRules = true
@@ -122,7 +129,7 @@ try {
   assert.ok("outcome" in elsewhere && elsewhere.outcome === "proposed", "another folder's rule waits for the person, switch on or not")
   assert.equal(layers.get("folder:/work/notes"), undefined)
   assert.equal((await cards.read("rule", elsewhere.proposal))?.path, "/work/notes", "its card names the folder it's for")
-  console.log("ok  a rule layer: proposed with the person's words, its lines' change shown, applied once approved; stale after an edit; at once with the switch, never for another folder")
+  console.log("ok  a rule layer: proposed with the person's words, its rules before and after on its card, applied once approved; stale after an edit; at once with the switch, never for another folder")
 
   // ── A hook ──
   // A harness's settings files as native authoring reads them: their hooks by id, a file's revision the hash of its text.
@@ -195,7 +202,8 @@ try {
   assert.equal(agentAskLine(asks.at(-1)!), "Wants to add the hook PreToolUse in Claude Code")
   const hookCard = await cards.read("hook", lintHook.proposal)
   assert.equal(hookCard?.path, PATHS.project)
-  assert.ok(hookCard?.lines.some((line) => line.kind === "add" && line.text.includes("npm run lint")), "the card shows the file's change")
+  assert.deepEqual(hookCard?.form.fields, [{ label: "Event", after: "PreToolUse" }, { label: "Matches", after: "Bash" }, { label: "Runs", after: "npm run lint", code: true }], "the card shows the hook as settings, never the file's lines")
+  assert.equal(hookCard?.project, "/work/app")
   assert.equal(hooksOf(PATHS.project).length, 0, "nothing written before the person decides")
   assert.equal((await cards.decide("hook", lintHook.proposal, true))?.status, "approved")
   assert.deepEqual(hooksOf(PATHS.project), [{ id: "h1", event: "PreToolUse", run: "npm run lint", matcher: "Bash" }])
@@ -212,7 +220,7 @@ try {
   assert.equal((await cards.decide("hook", mine.proposal, false, "ask"))?.status, "declined")
   assert.match(notes.at(-1)!, /declined your proposal to add the hook Stop/)
   assert.equal(files.has(PATHS.user), false)
-  console.log("ok  a hook: previewed as Settings previews it, proposed with that diff, applied against its revision; stale when the file moved; declined from its ask")
+  console.log("ok  a hook: previewed as Settings previews it, shown as settings, applied against its revision; stale when the file moved; declined from its ask")
 
   // ── Together ──
   // With the switch on, an agent's third removal in ten minutes of any kind still waits for the person: here a skill's
@@ -223,6 +231,7 @@ try {
   assert.ok("outcome" in first && first.outcome === "done")
   const third = await hook({ action: "remove", id: "h9", clientKey: "x3" })
   assert.ok("outcome" in third && third.outcome === "proposed", "the third removal across kinds is held")
+  assert.deepEqual((await cards.read("hook", third.proposal))?.form.fields, [{ label: "Event", before: "Stop" }, { label: "Matches", before: "Everything" }, { label: "Runs", before: "echo hand", code: true }], "a removal's card shows the hook it takes out")
   now += 11 * 60_000
   const later = await hook({ action: "remove", id: "h9", clientKey: "x4" })
   assert.ok("outcome" in later && later.outcome === "done", "ten minutes on, the switch applies again")
