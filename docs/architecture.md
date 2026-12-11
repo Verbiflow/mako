@@ -442,7 +442,7 @@ over the 300 commits before it landed it would have stopped 16 changes, 10 of th
 The video helper's stdin commands (`mako-video`, `native/video-composite/composite.h`) aren't one of the five. A
 helper ships inside the same build as the host that drives it (the Mac app's `Contents/MacOS`, the Linux image), but
 a host can still meet a helper from another build (`MAKO_VIDEO_HELPER`, a helper on PATH), so a command a helper may
-not know is negotiated, never assumed: the host asks `mako-video features` once per helper path and sends composed
+not know is negotiated, never assumed: the host asks `mako-video features` as each recording starts and sends composed
 recording pictures (`'S'`, `'X'`, `'F'` formats 3 and 4) only to a helper that answers `"composite"` at the host's
 `RECORDING_COMPOSITE_VERSION`. Any other helper, an older one that prints its usage, or one whose answer can't be read
 gets rendered pictures as before (`scripts/test-video-helper-protocol.ts`, `scripts/test-recording-composite.ts`). A

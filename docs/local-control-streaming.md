@@ -1172,7 +1172,7 @@ differs by the same amount, so it's the JPEG decoders' inverse DCT, which rounds
 VideoToolbox and libjpeg. The blend adds at most a level where libvips truncates in floating point and the helper
 rounds.
 
-**Negotiated.** The host asks `mako-video features` once per helper and composes only with one that answers
+**Negotiated.** The host asks `mako-video features` as a recording starts and composes only with one that answers
 `"composite":1`. The Windows helper, an older helper and one whose answer can't be read get rendered pictures as
 before (`scripts/test-video-helper-protocol.ts`, `scripts/test-recording-composite.ts`).
 

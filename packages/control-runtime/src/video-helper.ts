@@ -1,3 +1,4 @@
+import { z } from "zod"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { existsSync, mkdirSync } from "node:fs"
 import { homedir } from "node:os"
@@ -102,25 +103,21 @@ const PICTURE = { jpeg: 0, rgb: 1, rgba: 2 } as const
  */
 export const RECORDING_COMPOSITE_VERSION = 1
 
-const features = new Map<string, Promise<Record<string, unknown>>>()
+/** What `mako-video features` says, as far as this host reads it: the recording picture version it composes, if any. */
+const HelperFeatures = z.lazy(() => z.object({ composite: z.number().optional() }))
 
 /**
- * What a helper says it can do (`mako-video features`, a JSON object), asked once per helper file. A helper too old
- * to say, or one that fails to answer, offers nothing beyond capture and encoding.
+ * What a helper says it can do (`mako-video features`, a JSON object on its last line), asked as a recording starts. A
+ * helper too old to say, or one that fails to answer, offers nothing beyond capture and encoding.
  */
-export function videoHelperFeatures(executable: string): Promise<Record<string, unknown>> {
-  let known = features.get(executable)
-  if (!known) {
-    const [file, prefix] = /\.[cm]?js$/.test(executable) ? [process.execPath, [executable]] : [executable, []]
-    known = command(file, [...prefix, "features"], { timeout: 5_000, windowsHide: true })
-      .then(({ stdout }) => {
-        const said: unknown = JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}")
-        return said && typeof said === "object" && !Array.isArray(said) ? (said as Record<string, unknown>) : {}
-      })
-      .catch(() => ({}))
-    features.set(executable, known)
+export async function videoHelperFeatures(executable: string): Promise<z.infer<typeof HelperFeatures>> {
+  const [file, prefix] = /\.[cm]?js$/.test(executable) ? [process.execPath, [executable]] : [executable, []]
+  try {
+    const { stdout } = await command(file, [...prefix, "features"], { timeout: 5_000, windowsHide: true })
+    return HelperFeatures.safeParse(JSON.parse(stdout.trim().split("\n").at(-1) ?? "")).data ?? {}
+  } catch {
+    return {}
   }
-  return known
 }
 
 /** Whether a helper composes recording pictures itself, at the version this host sends. */

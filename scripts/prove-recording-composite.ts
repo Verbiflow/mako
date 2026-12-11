@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import sharp from "sharp"
+import { z } from "zod"
 import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 import { RECORDING_BACKGROUND, RecordingRenderer, type RecordingOverlay } from "../packages/control-runtime/src/recording-render.js"
 import { HelperSprites, premultiply } from "../packages/control-runtime/src/recording-encoder-process.js"
@@ -69,6 +70,23 @@ function draw() {
 draw()
 </script>`
 
+/** A DevTools message: a reply to a command, or an event. */
+const CdpMessage = z.lazy(() => z.object({
+  id: z.number().optional(),
+  error: z.object({ message: z.string() }).optional(),
+  result: z.json().optional(),
+  method: z.string().optional(),
+  sessionId: z.string().optional(),
+  params: z.json().optional(),
+}))
+const ScreencastFrame = z.lazy(() => z.object({
+  data: z.string(),
+  sessionId: z.number(),
+  metadata: z.object({ deviceWidth: z.number(), deviceHeight: z.number(), pageScaleFactor: z.number(), offsetTop: z.number() }),
+}))
+type CdpParams = { [key: string]: string | number | boolean | CdpParams }
+type CdpMessage = z.infer<typeof CdpMessage>
+
 interface Captured {
   jpeg: Buffer
   width: number
@@ -105,22 +123,23 @@ async function capture(viewport: { width: number; height: number; scale: number 
       socket.onerror = fail
     })
     let id = 0
-    const waiting = new Map<number, (value: { result?: Record<string, unknown>; error?: unknown }) => void>()
+    const waiting = new Map<number, (reply: CdpMessage) => void>()
     const frames: Captured[] = []
     let sessionId = ""
     let enough!: () => void
     const done = new Promise<void>((resolve) => (enough = resolve))
-    const send = (method: string, params: Record<string, unknown> = {}, session?: string) =>
-      new Promise<Record<string, unknown>>((resolve, reject) => {
+    const send = (method: string, params: CdpParams = {}, session?: string) =>
+      new Promise<CdpMessage["result"]>((resolve, reject) => {
         const message = ++id
-        waiting.set(message, (reply) => (reply.error ? reject(new Error(`${method}: ${JSON.stringify(reply.error)}`)) : resolve(reply.result ?? {})))
-        socket.send(JSON.stringify({ id: message, method, params, ...(session ? { sessionId: session } : {}) }))
+        waiting.set(message, (reply) => (reply.error ? reject(new Error(`${method}: ${reply.error.message}`)) : resolve(reply.result)))
+        // A command to the browser goes without a session; one to a page names its session.
+        socket.send(JSON.stringify(session ? { id: message, method, params, sessionId: session } : { id: message, method, params }))
       })
     socket.onmessage = (event) => {
-      const message = JSON.parse(String(event.data))
+      const message = CdpMessage.parse(JSON.parse(String(event.data)))
       if (message.id) waiting.get(message.id)?.(message)
       if (message.method === "Page.screencastFrame" && message.sessionId === sessionId) {
-        const { data, metadata, sessionId: ack } = message.params
+        const { data, metadata, sessionId: ack } = ScreencastFrame.parse(message.params)
         send("Page.screencastFrameAck", { sessionId: ack }, sessionId).catch(() => {})
         // The first frames can come before the page's first draw at the emulated size.
         if (metadata.deviceWidth === viewport.width && frames.length < count + 20)
@@ -130,8 +149,8 @@ async function capture(viewport: { width: number; height: number; scale: number 
     }
     const page = join(scratch, "page.html")
     writeFileSync(page, PAGE)
-    const { targetId } = (await send("Target.createTarget", { url: `file://${page}` })) as { targetId: string }
-    sessionId = ((await send("Target.attachToTarget", { targetId, flatten: true })) as { sessionId: string }).sessionId
+    const { targetId } = z.object({ targetId: z.string() }).parse(await send("Target.createTarget", { url: `file://${page}` }))
+    sessionId = z.object({ sessionId: z.string() }).parse(await send("Target.attachToTarget", { targetId, flatten: true })).sessionId
     await send("Emulation.setDeviceMetricsOverride", { width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.scale, mobile: false }, sessionId)
     await send("Page.enable", {}, sessionId)
     // As the product asks for a recording's frames (browser-capture.ts): JPEG at 90, at most the largest consumer.
@@ -225,7 +244,21 @@ function timeline(view: { width: number; height: number }) {
 }
 
 const renderer = new RecordingRenderer()
-const summary: Record<string, unknown> = { helper: helperPath, platform: `${process.platform}-${process.arch}`, sharp: sharp.versions.sharp, vips: sharp.versions.vips, cases: {} }
+interface CaseResult {
+  frames: number
+  max: number
+  mean: number
+  psnr: number
+  differingValues: number
+  values: number
+}
+interface ScenarioResult {
+  jpeg: string
+  video: string
+  spritesSent: number
+  results: Map<string, CaseResult>
+}
+const cases = new Map<string, ScenarioResult>()
 const lines = ["| Scenario | Case | Frames | Max | Mean | PSNR dB | Differing values |", "| --- | --- | --- | --- | --- | --- | --- |"]
 // A recording is the viewport's CSS size; Chrome sends JPEGs up to the largest consumer's size, so at a device pixel ratio
 // of 2 the page can arrive larger than the video and every picture is scaled down.
@@ -309,13 +342,20 @@ async function prove(name: string, frames: Captured[], viewport: { width: number
   drawer.send("F", againBody(++sequence, 3000))
   await drawer.next()
   drawer.close()
-  const results: Record<string, unknown> = {}
+  const results = new Map<string, CaseResult>()
   for (const [label, total] of totals) {
-    const entry = { frames: total.frames, max: total.max, mean: Number((total.mean / total.values).toFixed(4)), psnr: Number(psnr(total).toFixed(1)), differingValues: total.differing, values: total.values }
-    results[label] = entry
+    const entry: CaseResult = { frames: total.frames, max: total.max, mean: Number((total.mean / total.values).toFixed(4)), psnr: Number(psnr(total).toFixed(1)), differingValues: total.differing, values: total.values }
+    results.set(label, entry)
     lines.push(`| ${name} (JPEG ${frames[0]!.width}×${frames[0]!.height} → ${width}×${height}) | ${label} | ${entry.frames} | ${entry.max} | ${entry.mean} | ${entry.psnr} | ${entry.differingValues} of ${entry.values} |`)
   }
-  ;(summary.cases as Record<string, unknown>)[name] = { jpeg: `${frames[0]!.width}x${frames[0]!.height}`, video: `${width}x${height}`, spritesSent: sprites.sent, results }
+  cases.set(name, { jpeg: `${frames[0]!.width}x${frames[0]!.height}`, video: `${width}x${height}`, spritesSent: sprites.sent, results })
+}
+const summary = {
+  helper: helperPath,
+  platform: `${process.platform}-${process.arch}`,
+  sharp: sharp.versions.sharp,
+  vips: sharp.versions.vips,
+  cases: Object.fromEntries([...cases].map(([name, scenario]) => [name, { ...scenario, results: Object.fromEntries(scenario.results) }])),
 }
 writeFileSync(join(out, "summary.json"), JSON.stringify(summary, null, 2))
 writeFileSync(join(out, "summary.md"), `${lines.join("\n")}\n`)
