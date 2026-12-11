@@ -32,7 +32,7 @@ export function useModelTrace(exchange: string, prompt: ChatMessage | undefined)
   const id = useId()
   // The exchange and its prompt, not the transcript's source: a saved transcript turns live as it opens.
   const key = prompt && (source.liveId || source.threadPath) ? `${exchange}\n${prompt.id}` : undefined
-  const open = useSyncExternalStore(subscribe, () => key !== undefined && openTurns.has(key))
+  const open = useSyncExternalStore(subscribe, () => key !== undefined && openTurns.has(key), () => false)
   const setOpen = useCallback((next: boolean) => {
     if (key) setTurnOpen(key, next)
   }, [key])

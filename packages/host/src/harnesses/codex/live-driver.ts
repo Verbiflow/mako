@@ -13,7 +13,7 @@ import { fileResumeEvidence } from "../native-continuation.js"
 import { readCodexTurn } from "./turn-outcome.js"
 import { NO_NATIVE_EXCLUSION } from "../../contracts/execution-context.js"
 import { codexLayer } from "./layer.js"
-import { CODEX_MODEL_TRACE_UNKNOWABLE, CODEX_MODEL_TRACE_VIA, readCodexModelTrace } from "./model-trace.js"
+import { CODEX_MODEL_TRACE_UNKNOWABLE, CODEX_MODEL_TRACE_VIA } from "./model-trace-words.js"
 
 export const CODEX_NATIVE_IDENTITY = { kind: "reported", via: "app-server account/read" } as const
 
@@ -68,7 +68,7 @@ export function createCodexLiveDriver(probe: ProviderProcessProbe, context: Pick
       files: { kind: "text", via: "The staged file's name, type and path, appended to the prompt's words." },
     },
     contextBreakdown: { kind: "unavailable", reason: "The app-server reports token totals and the context window, not what fills it." },
-    modelTrace: { kind: "recorded", via: CODEX_MODEL_TRACE_VIA, unknowable: CODEX_MODEL_TRACE_UNKNOWABLE, read: readCodexModelTrace },
+    modelTrace: { kind: "recorded", via: CODEX_MODEL_TRACE_VIA, unknowable: CODEX_MODEL_TRACE_UNKNOWABLE, read: async (path) => (await import("./model-trace.js")).readCodexModelTrace(path) },
     modeSwitching: { kind: "native", via: "Each mode is an approval policy and sandbox, sent with each turn." },
     backgroundStop: { kind: "ends-on-stop", how: "Stop terminates exact native terminal IDs before interruption and checks again after settlement, including child threads. Stopped turn IDs retain a bounded guard for commands reported after interruption; failed native termination disconnects instead of claiming cleanup. Checked on Codex 0.159.3: foreground child exit and same-session follow-up. Closing ends terminals and subagents before the app-server exits." },
     startPrefetch: {

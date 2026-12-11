@@ -10,13 +10,6 @@ import { detail, eachRecord, maybe, timeOf, usageOf } from "../trace-records.js"
  * and effort; `token_usage_record` each response's usage; `compacted` what replaced the history.
  */
 
-export const CODEX_MODEL_TRACE_UNKNOWABLE = [
-  "A compaction's summary: Codex compacts on OpenAI's side and keeps the summary encrypted, so only what it kept word for word can be counted.",
-  "The tools' descriptions and schemas: the rollout names each tool, not what the model was told of it.",
-] as const
-
-export const CODEX_MODEL_TRACE_VIA = "Codex's rollout: `session_meta`'s base instructions, its `response_item` developer, tool and user items, `turn_context`, `token_usage_record` and `compacted`."
-
 const MAKO_ENTRY = /^<(mako_\d+)>/
 /** Middle cuts Codex makes in a long output or context entry, saying how many tokens it took out. */
 const CUT = /…(\d+) tokens truncated…/

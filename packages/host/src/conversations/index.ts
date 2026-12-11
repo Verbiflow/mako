@@ -5,7 +5,6 @@ import type { CloudStartPlan } from "../contracts/cloud-start.js"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import { redactHeld } from "../base/variable-values.js"
 import { ModelTraceTargetSchema, ModelTraceTurnSchema, type ModelTraceTarget, type ModelTraceTurn } from "../contracts/model-trace.js"
-import { readModelTrace } from "./model-trace.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
@@ -1310,8 +1309,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-snapshot", (id: string) => live.refreshedSnapshot(id))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))
   // What the model saw in a turn: this computer's desk alone may ask (`LOCAL_ONLY` in `transport/callers.ts`).
-  methods.handle("mako:model-trace", (target: ModelTraceTarget, turn: ModelTraceTurn) =>
-    readModelTrace(ModelTraceTargetSchema.parse(target), ModelTraceTurnSchema.parse(turn), {
+  // Its readers load on the first trace asked for: few ask, and every start would carry them.
+  methods.handle("mako:model-trace", async (target: ModelTraceTarget, turn: ModelTraceTurn) =>
+    (await import("./model-trace.js")).readModelTrace(ModelTraceTargetSchema.parse(target), ModelTraceTurnSchema.parse(turn), {
       live: (id) => live.session(id) ?? undefined,
       saved: (path) => threads.catalog.ref(path),
       capability: (harness) => live.modelTrace(harness),

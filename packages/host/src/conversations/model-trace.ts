@@ -1,5 +1,5 @@
 import type { ModelTraceAnswer, ModelTraceTarget, ModelTraceTurn } from "../contracts/model-trace.js"
-import { finishTrace, pickTurn, type ModelTraceCapability } from "../harnesses/index.js"
+import { loadModelTrace, type ModelTraceCapability } from "../harnesses/index.js"
 
 /** What reading a turn's trace needs of the host: where a session is, and what its harness can read. */
 export interface ModelTraceSources {
@@ -25,7 +25,7 @@ export async function readModelTrace(target: ModelTraceTarget, turn: ModelTraceT
   if (capability.kind !== "recorded") return { kind: "unavailable", reason: capability.reason, unknowable: [...capability.unknowable] }
   const path = found.nativePath
   if (!path) return { kind: "unavailable", reason: "The harness hasn't written this session's record yet.", unknowable: [...capability.unknowable] }
-  const recorded = await capability.read(path)
+  const [recorded, { finishTrace, pickTurn }] = await Promise.all([capability.read(path), loadModelTrace()])
   const picked = pickTurn(recorded.turns, turn)
   const unknowable = [...capability.unknowable, ...recorded.unknowable ?? []]
   if (!picked) return { kind: "unavailable", reason: "This turn isn't in the harness's record yet, or the record no longer holds it.", unknowable }
