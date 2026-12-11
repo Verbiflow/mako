@@ -41,11 +41,13 @@ import type { Rollup } from "./children.js"
 /**
  * The name a start gives its new Thread, kept as the Thread's own (`ThreadStore.keepThreadTitle`): a title someone
  * chose, on a start that makes a Thread. Not a first prompt cut short (`placeholderTitle`), nor a resume, a `+` tab's
- * Session, a reopened native session's history or a Fin, whose name is the one its Apex started it under.
+ * Session or a reopened native session's history. A Fin keeps the title its Apex gave it (`AgentsStartInput.title`),
+ * which its row says after a restart as before; one given none starts under its name, and isn't named by it.
  */
 export function startNamesThread(options: Pick<LiveStartOptions, "title" | "placeholderTitle" | "resume" | "session" | "threadPath" | "parent">): string | undefined {
   const title = options.title?.trim()
-  if (!title || options.placeholderTitle || options.resume !== undefined || options.session !== undefined || options.threadPath !== undefined || options.parent) return undefined
+  if (!title || options.placeholderTitle || options.resume !== undefined || options.session !== undefined || options.threadPath !== undefined) return undefined
+  if (options.parent && title === options.parent.name) return undefined
   return title
 }
 

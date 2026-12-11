@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import sharp from "sharp"
 import { ControlRecording } from "../packages/control-runtime/src/control-recording.js"
 import { readMp4 } from "../packages/control-runtime/src/mp4.js"
+import { GLIDE_MAX_MS } from "../packages/control-runtime/src/recording-motion.js"
 
 const directory = await mkdtemp(join(tmpdir(), "mako-recording-test-"))
 const target = {
@@ -86,8 +87,8 @@ assert.deepEqual(result.dimensions, { width: 1600, height: 1000 })
 assert.deepEqual(timeline.frames.map((f: {width:number;height:number;viewportWidth:number;viewportHeight:number}) => [f.width,f.height,f.viewportWidth,f.viewportHeight]), [[480,300,1600,1000],[1600,1000,1600,1000]])
 assert.equal(timeline.pointer.length, 2)
 // Inspect decoded video, not just the event journal. Pointer coordinates are in
-// the reported viewport even when the first JPEG has fewer pixels. Events must
-// not be painted retroactively into earlier output frames.
+// the reported viewport even when the first JPEG has fewer pixels. The pointer
+// glides into each target and lands as input does; before its glide there is none.
 const snapshot = async (at: number) => {
   const { stdout } = await promisify(execFile)("ffmpeg", [
     "-v", "error", "-i", result.video!, "-vf", "fps=60", "-ss", String(at / 1000),
@@ -105,7 +106,7 @@ const hasCursor = (pixels: Buffer, x: number, y: number) => {
     }
   return bright > 10
 }
-assert.equal(hasCursor(await snapshot(Math.max(0, timeline.pointer[0].at - 40)), 100, 100), false)
+assert.equal(hasCursor(await snapshot(Math.max(0, timeline.pointer[0].at - GLIDE_MAX_MS - 40)), 100, 100), false)
 const firstPointer = await snapshot(timeline.pointer[0].at + 40)
 assert.equal(hasCursor(firstPointer, 100, 100), true, "Cursor uses viewport coordinates, not small JPEG coordinates")
 assert.equal(hasCursor(firstPointer, 30, 30), false)
