@@ -15,18 +15,8 @@ export const MEMORY_QUOTE_CHARS = 400
 /** What a kept item is: a lesson (how to work), or a decision (what was settled). */
 export const MEMORY_KINDS = ["lesson", "decision"] as const
 export type MemoryKind = (typeof MEMORY_KINDS)[number]
-/**
- * Lessons kept in one scope (one folder's, for a folder's); a save past it drops the one confirmed longest ago. One a
- * newer one replaced (`supersededBy`) isn't counted and never dropped: it's kept for where the newer came from.
- */
+/** Lessons kept in one scope (one folder's, for a folder's); a save past it drops the one confirmed longest ago. */
 export const MEMORY_KEPT = 60
-/**
- * Lessons of one scope the note carries every turn (`notedMemories`): the essentials. The rest are kept as ever and
- * reached on demand with `memory_recall`, which the note's line for that scope names.
- */
-export const MEMORY_NOTED = 12
-/** How many older lessons one `memory_save` with `merges` may fold into its lesson. */
-export const MERGES_MAX = 12
 
 export const MemorySchema = z.lazy(() => z.object({
   id: z.string().min(1).max(80),
@@ -60,59 +50,29 @@ export function memoryProvenance(memory: Memory): Pick<Memory, "kind" | "quote" 
 }
 
 /** Words of three letters or more, lowercased: what a topic and a turn are matched by. */
-export function wordSet(text: string): Set<string> {
+function wordSet(text: string): Set<string> {
   return new Set(text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]{2,}/gu) ?? [])
 }
-
-/**
- * How much a lesson the person said in their own words, or a decision, counts for over the most recently confirmed
- * when the note picks its essentials: as if confirmed this much later.
- */
-const ESSENTIAL_BONUS_MS = 30 * 24 * 3_600_000
-
-/** Whether a lesson is read at all: one another replaced (`supersededBy`) never is. */
-export function liveMemory(memory: Memory): boolean {
-  return !memory.supersededBy
-}
-
-/**
- * The lessons of `scope` the note carries, the last confirmed first: the person's own words and decisions ahead of an
- * agent's lessons of the same month, at most `MEMORY_NOTED`. The same lessons every turn until one is saved, so the
- * note's line for the scope isn't sent again for nothing.
- */
-export function notedMemories(memories: readonly Memory[], scope: MemoryScope): Memory[] {
-  const rank = (memory: Memory) => memory.confirmedAt + (memory.saidBy === "person" || memory.kind === "decision" ? ESSENTIAL_BONUS_MS : 0)
-  const live = memories.filter((memory) => memory.scope === scope && liveMemory(memory))
-  const chosen = new Set(live.sort((a, b) => rank(b) - rank(a)).slice(0, MEMORY_NOTED))
-  return live.filter((memory) => chosen.has(memory)).sort((a, b) => b.confirmedAt - a.confirmedAt)
-}
-
-/** How many of a scope's lessons the note leaves to `memory_recall`. */
-export function unnotedCount(memories: readonly Memory[], scope: MemoryScope): number {
-  return Math.max(0, memories.filter((memory) => memory.scope === scope && liveMemory(memory)).length - MEMORY_NOTED)
-}
-
 
 /** A lesson's line in the note past its own words: "- ", ": ", " (confirmed 2026-12-03)" and its newline. */
 const LINE_CHARS = 28
 
 /**
- * Past the rules' budget, the turn's words choose which of the note's lessons a reader takes (`Apexes.standing`): those
- * whose topics the words name stay, and the rest go, the most general scope first and the least recently confirmed
- * first, until `excess` characters of the note are gone, before `ruleParts` cuts any layer's own words. Answers the ids
- * left out this turn, which the note counts with the lessons `memory_recall` reaches. Within the budget, none.
+ * Past the rules' budget, the turn's words choose which lessons a reader takes (`Apexes.standing`): those whose topics
+ * the words name stay, and the rest go, the most general scope first and the least recently confirmed first, until
+ * `excess` characters of the note are gone, before `ruleParts` cuts any layer's own words. Within the budget, all.
  */
-export function lessonsForTurn(memories: readonly Memory[], words: string, excess: number): Set<string> {
-  const dropped = new Set<string>()
-  if (excess <= 0) return dropped
+export function lessonsForTurn(memories: readonly Memory[], words: string, excess: number): Memory[] {
+  if (excess <= 0) return [...memories]
   const turn = wordSet(words)
   const named = (memory: Memory) => [...wordSet(memory.topic)].some((word) => turn.has(word))
+  const dropped = new Set<Memory>()
   let left = excess
   for (const scope of MEMORY_SCOPES)
-    for (const memory of notedMemories(memories, scope).filter((each) => !named(each)).sort((a, b) => a.confirmedAt - b.confirmedAt)) {
-      if (left <= 0) return dropped
-      dropped.add(memory.id)
+    for (const memory of memories.filter((each) => each.scope === scope && !each.supersededBy && !named(each)).sort((a, b) => a.confirmedAt - b.confirmedAt)) {
+      if (left <= 0) return memories.filter((each) => !dropped.has(each))
+      dropped.add(memory)
       left -= memory.topic.length + memory.lesson.length + LINE_CHARS
     }
-  return dropped
+  return memories.filter((each) => !dropped.has(each))
 }

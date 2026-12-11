@@ -244,7 +244,7 @@ export type TurnWaitResult =
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
-  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:appearance-get" | "mako:appearance-set" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:automations-run" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:memory-recall" | "mako:skill-act" | "mako:hook-act" | "mako:mcp-act"
+  channel: "mako:threads-move" | "mako:threads-act" | "mako:settings-act" | "mako:appearance-get" | "mako:appearance-set" | "mako:harnesses-act" | "mako:machines-act" | "mako:automations-act" | "mako:automations-run" | "mako:turn-wait" | "mako:apex-act" | "mako:memory-save" | "mako:skill-act" | "mako:hook-act" | "mako:mcp-act"
   replay: HostCallReplay
   /** Inputs the MCP door leaves out: an agent moves its own Thread. */
   filled: readonly "conversation"[]
@@ -292,10 +292,10 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Rename, Archive or Restore this Thread, or file it under an Apex, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops. file makes this Thread one of that Apex's Fins, history and all; unfile takes a filed Thread back out.",
+    description: "Rename, Archive or Restore this Thread, or file it under an Apex, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops. file makes this Thread one of that Apex's Fins, history and all; unfile takes a filed Thread back out. status and unread mark it in the list, at once.",
     fields: {
       action: "rename, archive, restore, file, unfile, status or unread.",
-      status: "status: backlog, in-progress, in-review, done or none. status and unread mark it in the list, at once.",
+      status: "status: backlog, in-progress, in-review, done or none.",
       title: "rename: the new title.",
       apex: "file: the Apex by name or handle; apex list names them.",
       clientKey: "Your own key for this: a repeat with it is the same action.",
@@ -509,36 +509,19 @@ export const MEMORY_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "memory_save",
-    description: "Keep a lesson so the person never says it twice: when they correct you or say how they want something; every Thread in its scope reads it.",
+    description: "Keep a lesson so the person never says it twice: when they correct you or say how they want something. Every Thread in its scope reads it; saving a topic again replaces it, confirmed today.",
     fields: {
       scope: "you (everywhere), you-folder (you, in this folder) or folder (every Thread here).",
-      topic: "A few words to file it under: saving a topic again replaces it, confirmed today.",
+      topic: "A few words to file it under.",
       lesson: "A sentence or two.",
       kind: "lesson (the default) or decision, for what was settled.",
       quote: "The person's own words it comes from, when they said it.",
       replaces: "The topic of an older one in this scope it replaces: that one is no longer read. With rule: the rule line it replaces.",
       rule: "true: the lesson is a standing rule of its scope (\"always run lint before committing here\": folder), read whole by every Thread there. The person approves it.",
       folder: "With rule and scope folder or you-folder: another folder's absolute path, where the Threads that show the lesson work, instead of this Thread's. Always the person's to approve.",
-      merges: "Ids (memory_recall gives them) of older lessons this one merges, dedupes or replaces: the person approves it; each is kept, marked replaced.",
       clientKey: "Your own key: a repeat is the same save.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-}
-
-export const MEMORY_RECALL_TOOL: ThreadToolDefinition = {
-  channel: "mako:memory-recall",
-  replay: "read",
-  filled: ["conversation"],
-  mcp: {
-    name: "memory_recall",
-    description: "Find kept lessons by topic, with who said each and when; the note has only each scope's newest.",
-    fields: {
-      query: "A few words of what to find; absent, the newest.",
-      scope: "you, you-folder or folder only.",
-      limit: "How many: 8 by default, 20 at most.",
-    },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 }
 
@@ -548,7 +531,7 @@ export const SKILL_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "skill",
-    description: "Skills every harness can use: list and read them, and create, edit or remove one.",
+    description: "Skills every harness can use: list, read, and create, edit or remove this Thread's, the project's or the person's (the person approves those two).",
     fields: {
       action: "list: the skills this Thread reaches, and whether your harness loads each itself; read: one's instructions, to follow it; create, edit, remove: this Thread's at once, the project's or the person's once the person approves (you hear their decision).",
       name: "The skill's name: lowercase words joined by hyphens.",
@@ -568,7 +551,7 @@ export const HOOK_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "hook",
-    description: "A harness's hooks: the commands it runs on its events.",
+    description: "A harness's hooks, the commands it runs on its events: list, add, edit or remove (the person approves).",
     fields: {
       action: "list: your harness's hooks and its events; add, edit, remove: one in the project's files or the person's settings, once the person approves (you hear their decision).",
       harness: "Whose hooks: yours when absent.",
@@ -590,7 +573,7 @@ export const MCP_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "mcp",
-    description: "Add any MCP server here, a hosted one too (\"add the Linear MCP server\"): every harness gets it through Mako. Use this, not your harness's own mcp add, plugins or config.",
+    description: "Add any MCP server here, a hosted one too (\"add the Linear MCP server\"): every harness gets it through Mako. Use this, not your harness's own mcp add, plugins or config. list, add, edit, remove; the person approves the project's and theirs.",
     fields: {
       action: "list: the servers this Thread reaches, and the values each waits on; add, edit, remove: this Thread's at once, the project's or the person's once the person approves (you hear their decision).",
       name: "The server's name, lowercase.",
@@ -607,7 +590,7 @@ export const MCP_TOOL: ThreadToolDefinition = {
 }
 
 /** Every tool on a `mako` server that acts for the person through one host call. */
-export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, APPEARANCE_GET_TOOL, APPEARANCE_SET_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, AUTOMATION_RUN_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, MEMORY_RECALL_TOOL, SKILL_TOOL, HOOK_TOOL, MCP_TOOL]
+export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, THREAD_ACT_TOOL, SETTINGS_TOOL, APPEARANCE_GET_TOOL, APPEARANCE_SET_TOOL, HARNESS_TOOL, MACHINE_TOOL, AUTOMATION_TOOL, AUTOMATION_RUN_TOOL, WAIT_TOOL, APEX_TOOL, MEMORY_TOOL, SKILL_TOOL, HOOK_TOOL, MCP_TOOL]
 
 /** What a wait's answer tells an agent to do next. */
 export const AFTER_WAIT = {

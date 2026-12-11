@@ -92,8 +92,6 @@ export { PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository, threadNow }
 export { printedLooseEnds, readLooseEnds, type LooseEnd, type LooseEndsReading } from "./loose-ends.js"
 export { ghLooseEndsGitHub } from "./loose-ends-github.js"
 export { readFriction, readCorrections } from "./agent-friction.js"
-export type { MemoryTidyReading } from "./memory-tidy.js"
-import type { MemoryTidyReading } from "./memory-tidy.js"
 export { checkoutConversations } from "./checkout-conversations.js"
 export { WorkspaceClients } from "./clients.js"
 export { applyMoveCheckpoint, captureMoveCheckpoint, MoveCheckpointError, readBlobs, verifyMoveCheckpoint, type CapturedBefore, type CaptureScreen, type CheckpointTrees, type ScreenedBlob } from "./move-checkpoint.js"
@@ -242,11 +240,6 @@ export interface WorkspacesDeps {
   probes?: ProcessReader
   /** Brings a Thread's variables into this host's memory before its processes start (`ProjectVariables.prepare`). */
   variables?: (checkout: string, thread: ThreadId) => Promise<Record<string, string>>
-}
-
-/** Tidy memories' gate (`memory-tidy.ts`): loaded at its first run, not as the host starts. */
-export async function readMemoryTidy(userRoot: string): Promise<MemoryTidyReading> {
-  return (await import("./memory-tidy.js")).readMemoryTidy(userRoot)
 }
 
 export function openWorkspaces(deps: WorkspacesDeps): Workspaces {

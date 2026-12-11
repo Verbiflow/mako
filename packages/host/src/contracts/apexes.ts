@@ -4,7 +4,7 @@ import { APEX_WORD, FIN_WORD, SHIVER_WORD } from "./agents.js"
 import { askWords, childGroup, childStateOf, finLine, openAsk } from "./children.js"
 import type { NativeAgent } from "./native-agents.js"
 import type { RoleRules } from "./fin-tuning.js"
-import { notedMemories, unnotedCount, type Memory, type MemoryKind, type MemoryScope } from "./memory.js"
+import type { Memory, MemoryKind, MemoryScope } from "./memory.js"
 import type { ProposedLayer } from "./config-kinds.js"
 
 /**
@@ -161,7 +161,7 @@ export type AskedCall = z.infer<typeof AskedCallSchema>
  * person approved the refused call, so its retry under the same key (with `proceed` or `after`) isn't asked again.
  */
 export function asksNobody(tool: string, call: AskedCall, retries?: readonly string[]): boolean {
-  if (tool === "memory_save" || tool === "memory_recall" || WITHIN_THE_TREE.has(tool)) return true
+  if (tool === "memory_save" || WITHIN_THE_TREE.has(tool)) return true
   if (tool === "agents_start") return call.clientKey !== undefined && retries?.includes(call.clientKey) === true
   // A message is agents talking, to a Fin or another Apex alike, bounded by its own limits: no access mode asks for it.
   if (tool === "agents_send") return call.to !== undefined
@@ -221,8 +221,6 @@ export interface RuleReading {
   folder?: string
   folderName?: string
   memories: readonly Memory[]
-  /** Lessons the turn's words left out of the note past the budget (`lessonsForTurn`): counted with those recall reaches. */
-  unread?: ReadonlySet<string>
   apex?: { name: string; rules?: string; finRules?: string }
   /** For a Fin that leads Fins of its own, read as an Apex: the one it's a Fin of, whose Fin rules it follows too. */
   above?: { name: string; finRules?: string }
@@ -245,21 +243,12 @@ const LABEL = (layer: RuleLayer, folder: string, apex: string): string => ({
   "apex-fins": `${apex}'s ${FIN_WORD}s`,
 })[layer]
 
-/** What the note says past a scope's essentials: how many more it keeps, and the tool that reaches them. */
-export function unnotedLine(count: number): string {
-  return `- ${count} more kept: memory_recall finds them by topic.`
-}
-
-/**
- * A scope's lessons as the note carries them, the last confirmed first: its essentials (`notedMemories`), then how many
- * more `memory_recall` reaches. One another replaced (`supersededBy`) is never read.
- */
-function memoryLines(memories: readonly Memory[], scope: MemoryScope, unread: ReadonlySet<string> | undefined) {
-  const essentials = notedMemories(memories, scope)
-  const noted = unread?.size ? essentials.filter((memory) => !unread.has(memory.id)) : essentials
-  const more = unnotedCount(memories, scope) + essentials.length - noted.length
-  const lines = noted.map((memory) => `- ${memory.topic}: ${memory.lesson} (${memory.kind === "decision" ? "decided" : "confirmed"} ${new Date(memory.confirmedAt).toISOString().slice(0, 10)})`)
-  return { lines: more ? [...lines, unnotedLine(more)] : lines, noted: noted.length }
+/** A scope's lessons, the last confirmed first; one another replaced (`supersededBy`) is never read. */
+function memoryLines(memories: readonly Memory[], scope: MemoryScope): string[] {
+  return memories
+    .filter((memory) => memory.scope === scope && !memory.supersededBy)
+    .sort((a, b) => b.confirmedAt - a.confirmedAt)
+    .map((memory) => `- ${memory.topic}: ${memory.lesson} (${memory.kind === "decision" ? "decided" : "confirmed"} ${new Date(memory.confirmedAt).toISOString().slice(0, 10)})`)
 }
 
 /**
@@ -272,9 +261,9 @@ export function ruleParts(reading: RuleReading, budget = RULES_BUDGET_CHARS): Ru
   const apex = reading.apex?.name ?? APEX_WORD
   const wanted: { layer: RuleLayer; text: string; memories: number; owner: string }[] = []
   const add = (layer: RuleLayer, rules: string | undefined, scope?: MemoryScope, owner = apex) => {
-    const lessons = scope ? memoryLines(reading.memories, scope, reading.unread) : { lines: [], noted: 0 }
-    const text = [rules?.trim(), lessons.lines.length ? `Remembered:\n${lessons.lines.join("\n")}` : undefined].filter(Boolean).join("\n\n")
-    wanted.push({ layer, text, memories: lessons.noted, owner })
+    const lessons = scope ? memoryLines(reading.memories, scope) : []
+    const text = [rules?.trim(), lessons.length ? `Remembered:\n${lessons.join("\n")}` : undefined].filter(Boolean).join("\n\n")
+    wanted.push({ layer, text, memories: lessons.length, owner })
   }
   add("you", reading.you, "you")
   add("you-folder", reading.youFolder, "you-folder")
@@ -1093,11 +1082,6 @@ export interface MemorySaveInput {
    * person approves, whatever their switch says.
    */
   folder?: string
-  /**
-   * Ids of kept lessons (as `memory_recall` gives them) this lesson merges, dedupes or replaces: a proposal the person
-   * approves (`MemoryProposals`), never saved at once. Approved, each is kept, marked replaced by it (`supersededBy`).
-   */
-  merges?: string[]
   conversation?: string
   clientKey: string
 }
@@ -1107,42 +1091,6 @@ export type MemorySaveResult =
   | LessonSaveResult
   | { outcome: "ruled"; scope: ProposedLayer; chars: number; next: string }
   | { outcome: "proposed"; proposal: string; status: "pending"; expiresAt: string; next: string }
-  | ApexRefused
-
-/** `memory_recall`: the person's lessons this Thread reads, found by what they're about. */
-export interface MemoryRecallInput {
-  /** Words of what to find; absent, the last confirmed. */
-  query?: string
-  /** One scope only. */
-  scope?: MemoryScope
-  /** How many, 8 by default, 20 at most. */
-  limit?: number
-  conversation?: string
-}
-
-/** One lesson as recall answers it, with where it came from. */
-export interface RecalledMemory {
-  id: string
-  scope: MemoryScope
-  topic: string
-  lesson: string
-  kind?: MemoryKind
-  /** The person, in `quote`, or an agent drawing it from the work. */
-  saidBy?: "person" | "agent"
-  quote?: string
-  /** The day it was saved and last confirmed. */
-  saved: string
-  confirmed: string
-  /** The Thread whose agent saved it, by its title. */
-  thread?: string
-  /** It came with the person's account from another device: it can't be merged here. */
-  account?: true
-  /** Mako's note carries it every turn already. */
-  inNote?: true
-}
-
-export type MemoryRecallResult =
-  | { outcome: "recalled"; memories: RecalledMemory[]; more?: number; next?: string }
   | ApexRefused
 
 /** What each answer tells an agent to do next. */

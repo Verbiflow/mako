@@ -2363,7 +2363,6 @@ const inputs = {
         z.literal("mcp"),
         z.literal("hook"),
         z.literal("skill"),
-        z.literal("memory"),
       ]),
       z.string(),
     ]),
@@ -2374,7 +2373,6 @@ const inputs = {
         z.literal("mcp"),
         z.literal("hook"),
         z.literal("skill"),
-        z.literal("memory"),
       ]),
       z.string(),
       z.boolean(),
@@ -4090,22 +4088,6 @@ const inputs = {
         supersededBy: z.string().optional(),
       }),
     ]),
-  "mako:memory-recall": () =>
-    z.tuple([
-      sharedInput1(),
-      z.object({
-        query: z.string().optional(),
-        scope: z
-          .union([
-            z.literal("folder"),
-            z.literal("you"),
-            z.literal("you-folder"),
-          ])
-          .optional(),
-        limit: z.number().optional(),
-        conversation: z.string().optional(),
-      }),
-    ]),
   "mako:memory-save": () =>
     z.tuple([
       sharedInput1(),
@@ -4122,7 +4104,6 @@ const inputs = {
         replaces: z.string().optional(),
         rule: z.boolean().optional(),
         folder: z.string().optional(),
-        merges: z.array(z.string()).optional(),
         conversation: z.string().optional(),
         clientKey: z.string(),
       }),
@@ -5937,7 +5918,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:measure-update-again", "application"],
   ["mako:memory-forget", "conversations"],
   ["mako:memory-put", "conversations"],
-  ["mako:memory-recall", "conversations"],
   ["mako:memory-save", "conversations"],
   ["mako:merge-pull", "git"],
   ["mako:model-connection-add", "harnesses"],

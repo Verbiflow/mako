@@ -20,8 +20,6 @@ import {
   type ApexSuggestions,
   type MemorySaveInput,
   type MemorySaveResult,
-  type MemoryRecallInput,
-  type MemoryRecallResult,
   type Remembered,
   type RuleLayer,
 } from "../contracts/apexes.js"
@@ -44,8 +42,8 @@ const ItemSchema = z.number().int().nonnegative()
 const ReaderSchema = z.enum(["apex", "fin"])
 
 /**
- * Deliberate Apexes for every window and device (`mako:apex-*`), and the tools an agent calls (`apex`, `memory_save`,
- * `memory_recall`), each the same operation of `Apexes`.
+ * Deliberate Apexes for every window and device (`mako:apex-*`), and the two tools an agent calls (`apex`,
+ * `memory_save`), each the same operation of `Apexes`.
  */
 export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | undefined, router: () => ApexRouter | undefined = () => undefined, belonging: () => ApexBelonging | undefined = () => undefined): void {
   const machineAsPerson = (caller: AgentCaller) => caller.kind === "person" && machineCall()
@@ -99,10 +97,7 @@ export function declareApexMethods(methods: MethodTable, apexes: () => Apexes | 
   methods.handle("mako:memory-put", (memory: Memory): boolean => apexes()?.putMemory(memory) ?? false)
   // The tools, the caller named by the door.
   methods.handle("mako:apex-act", async (caller: AgentCaller, input: ApexActInput): Promise<ApexActResult> => machineAsPerson(caller) ? MACHINE : (await apexes()?.act(caller, input)) ?? UNAVAILABLE)
-  methods.handle("mako:memory-save", (caller: AgentCaller, input: MemorySaveInput): MemorySaveResult | Promise<MemorySaveResult> =>
-    machineAsPerson(caller) ? MACHINE : (input.rule ? apexes()?.ruleAct(caller, input) : input.merges?.length ? apexes()?.mergeAct(caller, input) : apexes()?.memoryAct(caller, input)) ?? UNAVAILABLE)
-  // Reads only: the lessons this Thread reads, found by the query.
-  methods.handle("mako:memory-recall", (caller: AgentCaller, input: MemoryRecallInput): Promise<MemoryRecallResult> | MemoryRecallResult => machineAsPerson(caller) ? MACHINE : apexes()?.recall(caller, input) ?? UNAVAILABLE)
+  methods.handle("mako:memory-save", (caller: AgentCaller, input: MemorySaveInput): MemorySaveResult | Promise<MemorySaveResult> => machineAsPerson(caller) ? MACHINE : (input.rule ? apexes()?.ruleAct(caller, input) : apexes()?.memoryAct(caller, input)) ?? UNAVAILABLE)
 }
 
 const KeySchema = z.string().min(1).max(400)

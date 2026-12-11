@@ -152,34 +152,32 @@ try {
   assert.match(lines["rules:you"]!, /none now/, "a layer read before and now empty says so once")
   assert.equal(lines["rules:you-folder"], undefined, "a layer never read and empty adds nothing")
 
-  // Past the budget the turn's words choose among the note's lessons (`lessonsForTurn`): those whose topics it names
-  // stay, the rest go first, the most general scope's and the least recently confirmed first, before any layer's own
-  // words are cut. A replaced lesson is never read.
+  // Past the budget the turn's words choose (`lessonsForTurn`): lessons whose topics it names stay, the rest go first, the
+  // most general scope's and the least recently confirmed first, before any layer's own words are cut. A replaced lesson
+  // is never read.
   const lesson = (id: string, scope: Memory["scope"], topic: string, confirmedAt: number, extra: Partial<Memory> = {}): Memory => ({ id, scope, ...(scope !== "you" && { folder: "/x" }), topic, lesson: "y".repeat(500), savedAt: 1, confirmedAt, ...extra })
   const many = [
-    ...Array.from({ length: 11 }, (_, n) => lesson(`you-${n}`, "you", `habit ${n}`, 1_000 + n)),
+    ...Array.from({ length: 30 }, (_, n) => lesson(`you-${n}`, "you", `habit ${n}`, 1_000 + n)),
     lesson("deploy", "you", "deploy staging", 10),
     ...Array.from({ length: 10 }, (_, n) => lesson(`folder-${n}`, "folder", `folder habit ${n}`, 2_000 + n)),
     lesson("old", "folder", "release notes", 5, { supersededBy: "new" }),
     lesson("new", "folder", "changelog", 6, { kind: "decision" }),
   ]
-  const wordy = "z".repeat(9_000)
-  const unchosen = ruleParts({ you: wordy, memories: many, folderName: "x", as: "thread" })
+  const unchosen = ruleParts({ memories: many, folderName: "x", as: "thread" })
   assert.equal(unchosen.find((part) => part.layer === "you")!.fit, "cut", "with no words, the most general is cut as before")
   const excess = unchosen.reduce((sum, part) => sum + part.chars, 0) - RULES_BUDGET_CHARS
-  const unread = lessonsForTurn(many, "Please deploy to staging today", excess)
-  const chosen = ruleParts({ you: wordy, memories: many, unread, folderName: "x", as: "thread" })
+  const kept = lessonsForTurn(many, "Please deploy to staging today", excess)
+  const chosen = ruleParts({ memories: kept, folderName: "x", as: "thread" })
   const youPart = chosen.find((part) => part.layer === "you")!
   assert.equal(youPart.fit, undefined, "lessons the turn doesn't name went instead of a cut")
   assert.match(youPart.text, /- deploy staging: /, "the oldest lesson stays, since the turn names it")
-  assert.ok(youPart.memories < 12, "the rest of the general layer's lessons went")
-  assert.match(youPart.text, /more kept: memory_recall finds them by topic\./, "and the note says recall reaches them")
+  assert.ok(youPart.memories < 31, "the rest of the general layer's lessons went")
   const folderPart = chosen.find((part) => part.layer === "folder")!
   assert.equal(folderPart.memories, 11, "the more specific layer keeps every lesson while the general one has room to give")
   assert.match(folderPart.text, /- changelog: y+ \(decided 1970-01-01\)/, "a decision says it was decided")
   assert.doesNotMatch(folderPart.text, /release notes/, "a replaced lesson is never read")
   assert.ok(chosen.reduce((sum, part) => sum + part.sent, 0) <= RULES_BUDGET_CHARS)
-  assert.equal(lessonsForTurn(many, "x", 0).size, 0, "within the budget, the words change nothing")
+  assert.equal(lessonsForTurn(many, "x", 0).length, many.length, "within the budget, the words change nothing")
 
   // ── Gaps in a plan: Fins it says nothing of ──
   const gapFins = [fin("t1", "widget", { kind: "working" }), fin("t2", "api", { kind: "ended", outcome: "done" }, 5_000), fin("t3", "old", { kind: "ended", outcome: "done" }, 10)]

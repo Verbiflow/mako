@@ -62,6 +62,7 @@ import { readAutomationFile, writeAutomationFile, type AutomationFileReading } f
 import { shippedWidens } from "./automation-defaults.js"
 import type { UserAutomationReading } from "./user-automations.js"
 import type { AutomationStore } from "./automation-store.js"
+import { AUTOMATION_TEMPLATES } from "./automation-templates.js"
 import { ConfigProposals } from "../base/config-proposals.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -409,7 +410,7 @@ export class Automations {
    */
   async #userFile(): Promise<UserAutomationReading> {
     const user = this.#deps.user
-    if (!user) return { exists: false, definitions: [], legacy: false, kept: [], skipped: [], shipped: new Set(), edited: new Set(), seen: new Set(), intros: new Map(), startOff: new Set() }
+    if (!user) return { exists: false, definitions: [], legacy: false, kept: [], skipped: [], shipped: new Set(), edited: new Set(), seen: new Set(), intros: new Map() }
     const reading = await user.read()
     const store = this.#deps.store
     const fresh: string[] = []
@@ -418,11 +419,9 @@ export class Automations {
       const local = store.local(USER_AUTOMATIONS, definition.id)
       const now = this.#now()
       if (!reading.seen.has(definition.id)) {
-        // One that starts off is approved as shipped and left off: the person's switch turns it on with no review.
-        if (reading.startOff.has(definition.id)) store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: false })
-        else store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) })
+        store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) })
         fresh.push(definition.id)
-        hostLog("automations", reading.startOff.has(definition.id) ? "a shipped default approved, off" : "a shipped default turned on", { automation: definition.id })
+        hostLog("automations", "a shipped default turned on", { automation: definition.id })
         continue
       }
       if (isApproved(local, automationFingerprint(definition))) continue
@@ -524,9 +523,8 @@ export class Automations {
     return ids.flatMap((each) => store.runs(project, each)).sort((a, b) => b.at - a.at).slice(0, Math.max(1, Math.min(limit, 500)))
   }
 
-  /** The starting points Automations offers: read when it lists them, not as the host starts. */
-  async templates(): Promise<AutomationTemplate[]> {
-    return (await import("./automation-templates.js")).AUTOMATION_TEMPLATES
+  templates(): AutomationTemplate[] {
+    return AUTOMATION_TEMPLATES
   }
 
   /** The run a Thread is, by its conversation, however old: for its "Run of <name>" line. */

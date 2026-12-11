@@ -259,8 +259,6 @@ export interface ProposalCardKind<P extends ProposalCore> {
   ready(): Promise<ConfigProposals<P>>
   /** What its card shows. */
   view(proposal: P): Promise<ConfigProposalView> | ConfigProposalView
-  /** Whether it may hold a pending one; false skips its expiry, for a kind that loads at its first use. */
-  pending?(): boolean
 }
 
 export type CardKind = Exclude<ProposalKind, "automation">
@@ -286,9 +284,7 @@ export class ProposalCards {
         const proposals = await kind.ready()
         return proposals.proposal(id) ? kind.view(await proposals.decide(id, approve, via)) : null
       },
-      expire: async (now) => {
-        if (kind.pending?.() !== false) await (await kind.ready()).expire(now)
-      },
+      expire: async (now) => (await kind.ready()).expire(now),
     })
   }
 
