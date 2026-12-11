@@ -87,6 +87,8 @@ export async function browserFixture() {
     userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/156.0.0.0 Safari/537.36",
   }
   let delayed: (() => void) | undefined
+  const heldWaits: Array<() => void> = []
+  const waitFailures: string[] = []
   let holdStop = false
   let delayedStop: (() => void) | undefined
   let recordingFrame: string | undefined
@@ -215,7 +217,14 @@ export async function browserFixture() {
             reply({ result: { value: 2 } })
           else if (expression.includes("window.scrollX"))
             reply({ result: { value: { x: page.scroll.x, y: page.scroll.y } } })
-          else if (expression.includes("wantSelector"))
+          else if (expression.includes("MutationObserver")) {
+            // A page-side wait answers once the selector appears, as a real page's mutation would; until then it is
+            // held, as on a page whose timers never run, and the session must end it at its deadline.
+            const failure = waitFailures.shift()
+            if (failure !== undefined) fail(failure)
+            else if (page.selectorPresent) reply({ result: { value: { met: true, ms: 0 } } })
+            else heldWaits.push(() => reply({ result: { value: { met: true, ms: 0 } } }))
+          } else if (expression.includes("wantSelector"))
             reply({ result: { value: { met: page.selectorPresent, ms: 0 } } })
           else if (command.params.contextId !== undefined)
             reply({
@@ -542,6 +551,15 @@ export async function browserFixture() {
           finish(error)
         },
       }
+    },
+    /** The awaited selector appears: every page-side wait still held answers that it is met. */
+    revealSelector() {
+      page.selectorPresent = true
+      for (const answer of heldWaits.splice(0)) answer()
+    },
+    /** The next page-side wait fails with this protocol error, such as a navigation destroying its context. */
+    failNextWait(message: string) {
+      waitFailures.push(message)
     },
     setRecordingFrame: (frame: string) => { recordingFrame = frame },
     holdNextRecordingStop: () => { holdStop = true },
