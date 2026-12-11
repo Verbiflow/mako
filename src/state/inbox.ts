@@ -287,11 +287,6 @@ function buildModel(acp: AcpState, threads: ThreadsState, setup: SetupStateOf, d
     if (conversation.kind !== "live" || conversation.parent || conversation.session.connection !== "connected") continue
     for (const ask of conversation.control?.asks ?? []) asks.push(agentAskItem(conversation, ask))
     if (conversation.control?.asks?.length && conversation.threadPath) coveredPaths.add(conversation.threadPath)
-    // Not read into this window yet, its listing line says what it asked (`askedListing`): opening it shows the ask whole.
-    if (!conversation.hydrated && conversation.elsewhere === undefined && conversation.waitingOn) {
-      asks.push({ kind: "waiting", key: `asked:${conversation.key}`, title: liveTitle(conversation), harness: conversation.harness, question: conversation.waitingOn, since: conversation.updatedAt, open: { kind: "conversation", key: conversation.key } })
-      if (conversation.threadPath) coveredPaths.add(conversation.threadPath)
-    }
   }
   const apexTitle = (thread: string) => {
     const apex = conversations.find((conversation) => conversation.threadId === thread && conversation.kind === "live")

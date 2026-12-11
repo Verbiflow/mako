@@ -90,7 +90,6 @@ export { UserAutomations, type UserAutomationReading } from "./user-automations.
 export { FIX_CHECKS, SHIPPED_DEFAULTS, SHIPPED_GATES, shippedWidens } from "./automation-defaults.js"
 export { PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository } from "./pull-checks.js"
 export { printedLooseEnds, readLooseEnds, type LooseEnd, type LooseEndsReading } from "./loose-ends.js"
-export { ghLooseEndsGitHub } from "./loose-ends-github.js"
 export { readFriction, readCorrections } from "./agent-friction.js"
 export { checkoutConversations } from "./checkout-conversations.js"
 export { WorkspaceClients } from "./clients.js"

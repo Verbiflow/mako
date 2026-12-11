@@ -260,18 +260,6 @@ console.log(
   "Proposed plans: SDK permission capture, revisions, canonical conversion, copy/export, limits, journal and non-overwriting workspace save passed"
 )
 
-// In plan mode Claude asks for every tool that isn't read-only, Mako's own included: a call of Mako's that asks nobody
-// under any access (`asksNobody`) is allowed, so a run nobody watches doesn't wait on its memory_save; another isn't.
-{
-  const asked: LiveDriverEvent[] = []
-  const planning = new ClaudePermissions("fixture", (event) => asked.push(event), undefined, undefined, () => "plan")
-  const lesson = { scope: "folder", topic: "pnpm", lesson: "Always pnpm here.", rule: true }
-  assert.deepEqual(await planning.tool("mcp__mako__memory_save", lesson, { signal, requestId: "save", toolUseID: "save" }), { behavior: "allow", updatedInput: lesson })
-  assert.equal(asked.filter((event) => event.type === "live-permission").length, 0, "nobody is asked")
-  void planning.tool("mcp__mako__agents_start", { brief: {} }, { signal, requestId: "start", toolUseID: "start" })
-  void planning.tool("mcp__other__memory_save", lesson, { signal, requestId: "other", toolUseID: "other" })
-  assert.deepEqual(asked.flatMap((event) => (event.type === "live-permission" ? [event.request.id] : [])), ["start", "other"], "starting a Fin, or another server's tool of the same name, still asks")
-}
 assert.equal(proposedPlanTitle("# Plan: Split the rail store\n\n1. Do it"), "Split the rail store", "the UI already says it is a plan")
 assert.equal(proposedPlanTitle("# Plan — Ship\n"), "Ship")
 assert.equal(proposedPlanTitle("# Planning the release\n"), "Planning the release")

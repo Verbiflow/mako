@@ -1,5 +1,4 @@
 import { FolderHoldSchema } from "../contracts/folder-hold.js"
-import { askedWaiting, type AgentAsk } from "../contracts/agent-asks.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
 import { checkpointCountersAvailable, type WalPrimer, type WalCheckpoint } from "./wal-primer.js"
 import type { JournalDormancy, Sleeper } from "./journal-dormancy.js"
@@ -43,7 +42,7 @@ import { ToolGrowthSchema, changedEntryStart, continues, growTool, type ToolGrow
 import { RunSnapshotsSchema } from "../contracts/workspace-snapshots.js"
 import { RequestChangesSchema } from "../contracts/turn-changes.js"
 import { TurnUndoneSchema } from "../contracts/turn-review.js"
-import { ACCOUNT_SWITCH_WAITS, INTERRUPTION_REASONS, JOINED_MAX, MAX_INTERRUPTED_CALLS, savedReason, type LiveRequest, type LiveSnapshot, type LiveSummary } from "../contracts/live-conversations.js"
+import { ACCOUNT_SWITCH_WAITS, INTERRUPTION_REASONS, JOINED_MAX, MAX_INTERRUPTED_CALLS, savedReason, type LiveRequest, type LiveSnapshot } from "../contracts/live-conversations.js"
 import { cutLast, type CutFacts } from "../contracts/turn-continuation.js"
 import { BILLING_UNITS } from "../contracts/usage-ledger.js"
 import { ActorSchema } from "../contracts/thread-identity.js"
@@ -202,7 +201,6 @@ export const LiveRequestSchema = z.object({
   createdAt: z.number().nonnegative().optional(),
   admissionOrder: z.number().int().positive().optional(),
   notification: z.literal(true).optional(),
-  quiet: z.literal(true).optional(),
   expects: z.literal("answer").optional(),
   joined: z.array(z.object({ id: z.string().max(200), at: z.number() })).max(JOINED_MAX).optional(),
   joinedInto: z.string().max(200).optional(),
@@ -641,8 +639,7 @@ export type MakoLogEntry = Omit<z.infer<typeof LogRowSchema>, "value"> & MakoLog
  * Kept in their own tables, or by this host only; `revision` is in `progress`, which every flush moves; `wakeAt` is
  * read from `requests`, and `promptedAt` from `prompted`, which each commit of the requests keeps. `elsewhere`, `elsewhereKind`, `placedOn`, `via`, `order`,
  * `waitingOn`, `waitingFor`, `attention`, `threadTitle`, `quietSince`, `cloudContinue`, `movedAt`, `rail` and `copy` are a cloud
- * router's word on a conversation it relays or reads from the account's copy, never a journal's; a journal's own
- * conversation says `waitingOn` and `waitingFor` from its control's asks (`askedListing`), read, never stored. `parent` is its
+ * router's word on a conversation it relays or reads from the account's copy, never a journal's. `parent` is its
  * Thread's edge, read from the Thread store whenever it's listed, and `children` its children's count, read from them.
  */
 type UnstoredMetadata = "hasCompactionRecovery" | "hasSignInHold" | "folderHold" | "parent" | "children" | "fins" | "blocks" | "requests" | "harnessTurns" | "spentThrough" | "base" | "revision" | "activityAt" | "nativeActivity" | "side" | "turnWait" | "suggestion" | "historyFailure" | "elsewhere" | "elsewhereKind" | "placedOn" | "via" | "waitingOn" | "waitingFor" | "attention" | "threadTitle" | "quietSince" | "quietWhy" | "cloudContinue" | "movedAt" | "rail" | "copy" | "wakeAt" | "promptedAt" | "order"
@@ -693,15 +690,6 @@ function metadataRow(db: DatabaseSync): string | null {
   return JSON.stringify(parsed)
 }
 
-/**
- * What a conversation's agent asked the person through Mako's tools, on its listing line (`askedWaiting`): a window
- * that hasn't read the conversation in has only this line to list the ask in its Inbox.
- */
-export function askedListing(asks: readonly AgentAsk[] | undefined): Pick<LiveSummary, "waitingOn" | "waitingFor"> {
-  const waiting = askedWaiting(asks)
-  return waiting ? { waitingOn: waiting.line, waitingFor: waiting.for } : {}
-}
-
 /** What a journal's metadata row says about the conversation, without its content. */
 export function journalSummary(metadata: string) {
   const { session, revision, threadPath, createdAt, control } =
@@ -720,7 +708,6 @@ export function journalSummary(metadata: string) {
       : undefined,
     threadSession: control?.session,
     hasSessionQuestions: Boolean(control?.questions?.length),
-    ...askedListing(control?.asks),
     ...compactionPending(control?.compactionRecovery) && { hasCompactionRecovery: true },
     nativeBindings: control?.bindings ?? [{ provider: session.harness, nativeId: session.nativeId }],
     nativePaths: control?.bindings.flatMap((binding) =>

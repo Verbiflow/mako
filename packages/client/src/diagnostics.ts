@@ -6,19 +6,15 @@ import { readToolRefusals, refusalTallyText, tallyToolRefusals } from "@mako/hos
 import { appDataFolder, runtimeDataRoot } from "@mako/host/transport/service"
 import { readCorrections, readFriction, type CorrectionsReading, type FrictionReading } from "@mako/host/workspaces/agent-friction"
 import { looseEndsText, printedLooseEnds, readLooseEnds, type PrintedLooseEnds } from "@mako/host/workspaces/loose-ends"
-import { ghLooseEndsGitHub } from "@mako/host/workspaces/loose-ends-github"
 
 export const DIAGNOSTICS_HELP = `  mako diagnostics refusals [--since <n>h|<n>d] [--json]
                     The mako tool calls agents had refused or failed (the mako server's and this command's), by tool
                     and why, with how many were made again straight after and how many of those then went. From the
                     host's tool-refusals.jsonl; no argument's value is kept. --since defaults to 24h.
-  mako diagnostics loose-ends [--offline] [--json]
+  mako diagnostics loose-ends [--json]
                     Work left behind on this device: quiet Threads with unsaved worktree changes, Fins that ended
                     failed or blocked, asks a day old, last turns that failed, pull requests with failing checks, and
-                    merged worktrees still here; and, from GitHub through gh, the Threads' pull requests with review
-                    comments waiting on an answer, changes requested or merge conflicts, within a day's budget and
-                    conditionally, so an unchanged pull request costs nothing. --offline asks GitHub nothing. Exits 1
-                    when there are none.
+                    merged worktrees still here. Read only, from what Mako keeps; exits 1 when there are none.
   mako diagnostics corrections [--since <n>h|<n>d] [--json]
                     The times the person corrected an agent: a steer in a turn's first minutes, or a message after a
                     turn starting no, don't, I said, again or wrong. --since defaults to 7d.
@@ -38,7 +34,7 @@ const WEEK = 7 * 24 * 3_600_000
 
 /** `mako diagnostics <read>`: what this computer's host kept, read from its files; the host needn't be running. */
 export async function diagnosticsMain(argv: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { since: { type: "string" }, json: { type: "boolean" }, offline: { type: "boolean" }, help: { type: "boolean", short: "h" } } })
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { since: { type: "string" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" } } })
   const [, read] = positionals
   if (values.help || read === undefined) return void process.stdout.write(`${DIAGNOSTICS_HELP}\n`)
   const until = Date.now()
@@ -52,7 +48,7 @@ export async function diagnosticsMain(argv: string[]): Promise<void> {
       return print(tallies, refusalTallyText(tallies))
     }
     case "loose-ends": {
-      const reading = await readLooseEnds({ userRoot: userRootFor({ dataRoot, appData, home: homedir() }), dataRoot, now: until, ...(!values.offline && { github: ghLooseEndsGitHub() }) })
+      const reading = await readLooseEnds({ userRoot: userRootFor({ dataRoot, appData, home: homedir() }), dataRoot, now: until })
       print(printedLooseEnds(reading), looseEndsText(reading))
       // A gate's exit 1: nothing to look at.
       if (!reading.items.length) process.exitCode = 1

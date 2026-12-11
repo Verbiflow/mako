@@ -702,27 +702,6 @@ export function arrivedSince(exchanges: readonly Exchange[], left: LeftAt): numb
   return exchanges.length - 1 - at + Math.max(0, turn.response.length + turn.system.length - left.held)
 }
 
-/** The requests an automation's quiet run folded out of the transcript (`LiveRequest.quiet`). */
-export function quietRequests(requests: ReadonlyArray<{ id: string; quiet?: true }>): ReadonlySet<string> {
-  const quiet = new Set<string>()
-  for (const request of requests) if (request.quiet) quiet.add(request.id)
-  return quiet
-}
-
-/**
- * The exchanges the person reads: less each whose turn ran only as an automation's quiet run in a Thread that isn't its
- * own (a standing Thread's), which the host folded (`foldQuiet`). The projection keeps them, so the history's paging,
- * residency and recovery count the conversation as the harness holds it; only what's drawn leaves them out.
- */
-export function withoutQuietRuns(exchanges: Exchange[], quiet: ReadonlySet<string>): Exchange[] {
-  if (!quiet.size) return exchanges
-  const kept = exchanges.filter((exchange) => {
-    const requests = exchangeRequests(exchange)
-    return !(requests.length && requests.every((id) => quiet.has(id)))
-  })
-  return kept.length === exchanges.length ? exchanges : kept
-}
-
 /** The local automatic wait already says this limit; keep the native marker in history, outside the live projection. */
 export function withoutWaitingLimitNotes(exchanges: Exchange[], waiting: ReadonlySet<string>): Exchange[] {
   if (!waiting.size) return exchanges

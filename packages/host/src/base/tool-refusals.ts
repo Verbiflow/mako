@@ -7,8 +7,7 @@ import { z } from "zod"
  * Each refused or failed call of a `mako` tool, kept as one line of `tool-refusals.jsonl` beside the host log, so what
  * confuses agents is counted from real Threads rather than guessed at (`mako diagnostics refusals` tallies it; the
  * repository's daily confusion report reads the tally). A line names the tool, why it failed, the harness and how many
- * times in a row this conversation's call of that tool had failed already, and the conversation's id, so a reader can
- * leave out an automation's own runs (`readFriction`). Never an argument's value: a refusal's
+ * times in a row this conversation's call of that tool had failed already. Never an argument's value: a refusal's
  * words quote what the agent passed, so they stay in its transcript and out of this file.
  */
 export const TOOL_REFUSALS_FILE = "tool-refusals.jsonl"
@@ -47,8 +46,6 @@ export interface ToolRefusalLine {
   tool: string
   code: string
   harness?: string
-  /** The conversation that called, when one did. */
-  conversation?: string
   /** How many calls of this tool in a row had failed before this one in its conversation: 0 for the first. */
   repeat: number
   /** A call that went after `repeat` failures in a row, the last for `code`: the refusal's words were enough. */
@@ -115,7 +112,7 @@ export class ToolRefusals {
     const key = call.conversation === undefined ? undefined : `${call.conversation}\0${call.tool}`
     const held = key === undefined ? undefined : this.#streaks.get(key)
     const streak = held && now - held.at <= STREAK_MS ? held : undefined
-    const base = { at: new Date(now).toISOString(), door: call.door, tool: call.tool, ...(call.harness && WORD.test(call.harness) && { harness: call.harness }), ...(call.conversation && WORD.test(call.conversation) && { conversation: call.conversation }) }
+    const base = { at: new Date(now).toISOString(), door: call.door, tool: call.tool, ...(call.harness && WORD.test(call.harness) && { harness: call.harness }) }
     if (call.code === undefined) {
       if (key === undefined || !held) return
       this.#streaks.delete(key)
@@ -193,7 +190,6 @@ const LineSchema = z.lazy(() => z.object({
   tool: z.string(),
   code: z.string(),
   harness: z.string().optional(),
-  conversation: z.string().optional(),
   repeat: z.number(),
   recovered: z.literal(true).optional(),
 }))
