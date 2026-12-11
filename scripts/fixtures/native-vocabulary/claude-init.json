@@ -1,7 +1,7 @@
 {
   "harness": "claude",
-  "version": "2.1.341",
-  "on": "2026-12-10",
+  "version": "2.1.337",
+  "on": "2026-12-06",
   "via": "the Agent SDK's claude -p --output-format stream-json, stopped at system/init",
   "tools": [
     "Bash",
@@ -59,8 +59,6 @@
     "ui_pane_widget_v1",
     "reload_plugins_refuse_if_busy_v1",
     "get_usage_detached_v1",
-    "rewind_replaces_restart_v1",
-    "draft_activity_no_model_request_v1",
     "lifecycle_idle_v1",
     "comment_images_v1"
   ]
