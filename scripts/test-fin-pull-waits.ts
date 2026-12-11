@@ -236,6 +236,48 @@ console.log('words: "Mako: PR acme/app#371 checks settled: 2 failed (lint, e2e).
   assert.deepEqual(pullOutcome(ran, "checks", SINCE), { kind: "settled", passed: 3, failed: ["pr-gate"] }, "once each required check ran, it settles")
   assert.deepEqual(pullOutcome({ ...read803!, checks: [check("lint", "failed")] }, "checks", SINCE), { kind: "failed", check: "lint", running: 0 }, "a failure is news even while what's required never started")
 }
+// A base with GitHub's merge queue: a wait for the merge ends when the queue takes the pull request out without merging
+// it, saying why, and not on an old removal or one it went back in after. Read over GraphQL only for such a base.
+{
+  const removedAt = "2026-12-10T22:30:00Z"
+  const at = Date.parse(removedAt)
+  const asked: string[][] = []
+  const queueRules = JSON.stringify([{ type: "merge_queue", parameters: {} }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: "pr-gate" }] } }])
+  let inQueue = false
+  const gh = async (_cwd: string, args: string[]) => {
+    asked.push(args)
+    if (args[0] === "pr") return JSON.stringify({ state: "OPEN", url: URL, baseRefName: "main", statusCheckRollup: [] })
+    if (args[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: inQueue, timelineItems: { nodes: [{ createdAt: removedAt, reason: "Merge group checks failed" }] } } } } })
+    if (args[1] === "repos/acme/app/rules/branches/main") return queueRules
+    throw new Error("gh: HTTP 404: Branch not protected")
+  }
+  const required = new RequiredChecks(gh, () => at)
+  const out = await readPull({ repository: "acme/app", number: 371, cwd: "/work" }, gh, required)
+  assert.deepEqual(out.mergeQueue, { queued: false, removed: { at, reason: "Merge group checks failed" } })
+  assert.deepEqual(out.required, ["pr-gate"])
+  assert.equal(await required.queue("/work", "acme/app", "main"), true)
+  assert.deepEqual(pullOutcome(out, "merge", at - 60_000), { kind: "dequeued", at, reason: "Merge group checks failed" }, "taken out after the wait began")
+  assert.deepEqual(pullOutcome(out, "merge", at + 5 * 60_000), { kind: "dequeued", at, reason: "Merge group checks failed" }, "taken out just before the report: queued, then dropped at once")
+  assert.deepEqual(pullOutcome(out, undefined, at - 60_000)?.kind, "dequeued", "a wait for anything ends too")
+  assert.equal(pullOutcome(out, "merge", at + 60 * 60_000), undefined, "an old removal, from before this wait's merge, isn't news")
+  assert.equal(pullOutcome(out, "checks", at - 60_000), undefined, "a wait for checks waits for checks")
+  inQueue = true
+  const back = await readPull({ repository: "acme/app", number: 371, cwd: "/work" }, gh, required)
+  assert.equal(pullOutcome(back, "merge", at - 60_000), undefined, "queued again: still waiting")
+  assert.equal(pullOutcome({ ...out, state: "merged" }, "merge", at - 60_000)?.kind, "merged")
+  const note = pullWakeNote("acme/app#371", URL, { kind: "dequeued", at, reason: "Merge group checks failed" })
+  assert.equal(note, `Mako: PR acme/app#371 left the merge queue without merging: Merge group checks failed. ${URL}`)
+  assert.deepEqual(pullWakeWords(note), { line: "Mako: PR acme/app#371 left the merge queue without merging: Merge group checks failed.", url: URL })
+  assert.deepEqual(pullWakeWords("Mako: PR #371 left the merge queue without merging."), { line: "Mako: PR #371 left the merge queue without merging." })
+  const plainGh = async (_cwd: string, args: string[]) => {
+    if (args[1] === "graphql") throw new Error("a base without a queue asks no GraphQL")
+    if (args[0] === "pr") return JSON.stringify({ state: "OPEN", url: URL, baseRefName: "main", statusCheckRollup: [] })
+    return JSON.stringify([{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "pr-gate" }] } }])
+  }
+  const plain = await readPull({ repository: "acme/app", number: 371, cwd: "/work" }, plainGh, new RequiredChecks(plainGh, () => at))
+  assert.equal(plain.mergeQueue, undefined, "no queue: nothing read, nothing said")
+  console.log("PASS: a merge queue's removal ends a wait for the merge, saying why")
+}
 // A head whose checks never start (#803, 2026-11-15: its CI never ran) ends its Fin's wait once, never holding it for hours.
 {
   const head = "d".repeat(40)
