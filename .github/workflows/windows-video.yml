@@ -11,6 +11,7 @@ on:
       - .github/workflows/windows-video.yml
       - native/video-windows/**
       - native/video-linux/**
+      - native/video-composite/**
       - packages/control-runtime/src/video-helper.ts
       - packages/control-runtime/src/recording-encoder-process.ts
       - packages/control-runtime/src/mp4.ts
