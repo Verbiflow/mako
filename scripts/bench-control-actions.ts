@@ -144,6 +144,8 @@ window.count = 0;
 </main>`
 const nextPage = `<!doctype html><title>Bench next</title><link rel="stylesheet" href="/style.css">
 <main><h1>Next</h1><img src="/pixel.png" width="10" height="10" alt="pixel"><p>Loaded.</p></main>`
+// The only files the scene loads from the three.js build, so a request never names a path of its own.
+const threeFiles = new Map(["three.module.js", "three.core.js"].map((name) => [`/three/${name}`, name]))
 const scenePage = `<!doctype html><title>Bench scene</title><style>html,body{margin:0;overflow:hidden;background:#000}</style>
 <button id="poke" style="position:fixed;left:8px;top:8px;z-index:1">Poke</button>
 <script type="module">
@@ -178,8 +180,8 @@ const server = createServer((request, response) => {
   else if (path === "/style.css") send("text/css", "h1{color:#345}", 20)
   else if (path === "/pixel.png") send("image/png", pixel, 20)
   else if (path === "/scene") send("text/html", scenePage)
-  else if (path.startsWith("/three/") && flags.three && /^[\w.-]+\.js$/.test(path.slice(7)))
-    void readFile(join(flags.three, path.slice(7))).then(
+  else if (flags.three && threeFiles.has(path))
+    void readFile(join(flags.three, threeFiles.get(path) ?? "")).then(
       (body) => send("text/javascript", body),
       () => {
         response.writeHead(404)
