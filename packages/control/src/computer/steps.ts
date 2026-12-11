@@ -457,12 +457,17 @@ export function computerHelpers(
       let ended: "seen" | "quiet" | "wait" = "seen"
       while (!failed && unmet()) {
         const now = clock.now()
-        if (settled && now >= deadline) {
+        // A call without a wait or postcondition ends only on quiet, and
+        // only from a read taken after the driver answered: a driver slower
+        // than the default wait must not end it on a read from before its
+        // answer, nor report a wait the caller never gave.
+        if (quietBy !== undefined) {
+          if (settled && readAfterAnswer && now >= quietBy) {
+            ended = "quiet"
+            break
+          }
+        } else if (settled && now >= deadline) {
           ended = "wait"
-          break
-        }
-        if (quietBy !== undefined && settled && readAfterAnswer && now >= quietBy) {
-          ended = "quiet"
           break
         }
         // The driver's answer wakes the next read early; once it has

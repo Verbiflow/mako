@@ -1810,13 +1810,12 @@ return {guard:receipt.guard.status,events:events.events.map(e=>e.kind),blocked};
           await pause(5)
           const id = `s${(++snapshot).toString(16).padStart(8, "0")}`
           value = changed() ? (normalize ? normalize(written) : written) : value
-          return {
-            elements: [
-              { element_token: `${id}:0`, role: "AXButton", label: "Go" },
-              ...(changed() ? [{ element_token: `${id}:1`, role: "AXStaticText", label: "Done", value: "Done" }] : []),
-              { element_token: `${id}:2`, role: "AXTextField", label: "Name", value, value_exact: true },
-            ],
-          }
+          const elements: JsonValue[] = [
+            { element_token: `${id}:0`, role: "AXButton", label: "Go" },
+            ...(changed() ? [{ element_token: `${id}:1`, role: "AXStaticText", label: "Done", value: "Done" }] : []),
+            { element_token: `${id}:2`, role: "AXTextField", label: "Name", value, value_exact: true },
+          ]
+          return { elements }
         },
         click: dispatch,
         set_value: async (args: Record<string, JsonValue> = {}) => {
@@ -1860,6 +1859,12 @@ return {guard:receipt.guard.status,events:events.events.map(e=>e.kind),blocked};
   assert.equal(slow.verification?.ended, "quiet")
   assert.ok(slow.ms >= 1_300 && slow.ms < 1_400, `A slow driver answer wakes a read at once, and quiet needs that read: ${slow.ms} ms`)
   assert.ok(slowAnswer.readsAfterAnswer() >= 1, "Quiet is declared only from a read taken after the driver answered")
+
+  const slowerThanWait = settleWindow(null, 3_000)
+  const slowest = await stepOn(slowerThanWait, click())
+  assert.deepEqual([slowest.verification?.status, slowest.verification?.ended], ["unchanged", "quiet"], "A driver slower than the default wait still ends on quiet, never on a wait the caller didn't give")
+  assert.ok(slowest.ms >= 3_000 && slowest.ms < 3_100, `It ends at the first read after the driver answered: ${slowest.ms} ms`)
+  assert.ok(slowerThanWait.readsAfterAnswer() >= 1, "That read came after the driver answered")
 
   const waited = await stepOn(settleWindow(null), click({ settle: 10, wait: 2_000 }))
   assert.deepEqual([waited.verification?.status, waited.verification?.ended], ["unchanged", "wait"])

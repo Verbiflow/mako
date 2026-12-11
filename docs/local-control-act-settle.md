@@ -18,7 +18,8 @@ however early it came.
   the accessibility signal the step can use.
 - **Quiet ends an action with no visible effect.** When the caller gives neither `wait` nor a postcondition, `act`
   stops one second after dispatch if the window hasn't changed, provided it has read the window at least once after
-  the driver answered. `fill` without `wait` stops once the window has stayed the same for a second without showing
+  the driver answered. It has no other end: a driver slower than 2.5 s to answer is waited for, and the step ends
+  `quiet` at the first read after its answer, never on a wait the caller didn't give. `fill` without `wait` stops once the window has stayed the same for a second without showing
   the text (500 ms missed a field that showed it 560 ms after the write). Either way the receipt's `verification.ended` says `quiet`.
 - **An explicit `wait` and a postcondition behave as before.** They are watched to their deadline (the postcondition's
   default is still 2.5 s). The last read now falls on the deadline instead of up to one grid step after it.
@@ -66,7 +67,8 @@ answers in 10 ms:
 A single fixed delay can land just after a grid read, as 300 and 600 ms did for the old grid. `--sweep` sets a change
 at every 40 ms from 40 to 960 ms. Across those delays the old grid saw an `act` change 139 ms late on average (at most
 265), and the new schedule sees it 80 ms late (at most 210). For `fill` the averages are 91 and 82 ms (at most 168 and
-203: the old grid read every 150 ms, the new one at most every 200).
+203: the old grid read every 150 ms, the new one at most every 200). A later run on the same Mac gave 139 and 77 ms for
+`act`, and 84 and 87 ms for `fill`: `fill` sees a change about as late as before; what it gains is the quiet end.
 
 With a 150 ms window read, an `act` with no visible change went from 2,623 to 1,065 ms and a `fill` never shown from
 1,677 to 1,314. With a driver that takes a second to answer, an `act` with no visible change went from 2,790 to
