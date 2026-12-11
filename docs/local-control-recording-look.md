@@ -24,6 +24,47 @@ The live browser encoder trails capture by `MOTION_LOOKAHEAD_MS` (500 ms) so it 
 the glide into it. The retained history stays two seconds of capture, lookahead included. A native window's pointer
 is drawn after stop from the driver's journal, so it always knows what comes next.
 
+## The live pointer in an app's window
+
+While an agent drives an app's window, the same pointer is drawn live, before each input, in two places: over the
+window on the person's own screen, and over the window's picture in the desk's preview card. Both use the shared
+artwork and motion (`@mako/control-runtime/pointer`), so the screen, the card and a recording agree.
+
+**How the input waits.** Before a driver `click`, `double_click`, `right_click`, `scroll` or `drag`, the agent's control
+session works out where it lands from the driver's latest read of the window (`native-pointer.ts`): pixel
+coordinates scale from the driver's picture to the window's points, and an element token lands on the middle of its
+element's frame. It then asks the host (`POST /computer-pointer`), whose `NativePointers` runs the browser's
+`LivePointer` gate for the Thread's window: it announces the move, and answers once the pointer has arrived, 110–220
+ms by distance. A drag glides to its start and presses; its end is drawn over the driver's own drag and isn't waited
+for. A zoomed picture's pixels, a token from a snapshot never read and any point outside the window move no pointer.
+Nothing waits when nobody watches, and the session never waits more than 600 ms or on a failure.
+
+**Who watches.** The card watches while the desk reads the Thread's preview. The person watches their own screen,
+through the desktop app they opened, unless the screen is locked or they have been idle two minutes. On the screen
+the pointer is drawn only where the person can see the input land: the session reads the window server's list of
+on-screen windows (`list_windows({on_screen_only: true})`, 6–18 ms) and the point must be in the window, the window on
+this Space, and no app window in front of it over the point. Otherwise the agent works in a window behind another and
+a pointer over the window in front would say it acts there, so the screen shows none, and a pointer already shown
+leaves.
+
+**The overlay.** `electron/agent-pointer-electron.ts` makes one window per display the pointer goes to: transparent,
+frameless, click-through (`setIgnoreMouseEvents`), a non-activating panel that is never focusable and is only ever
+shown inactive, above menus and full-screen apps on every Space. It is content-protected, so screenshots, the agent's
+window captures, recordings (which draw their own pointer) and screen sharing never show it. Its page
+(`src/agent-pointer/page.ts`, built beside the live video page) runs `pointerAt` in animation frames only while
+something moves: a glide, a ripple, a fade, or 30 steps a second while the agent thinks. Still, it schedules nothing.
+When a Thread's turn ends (its grant stops authorizing) or it has made no move for 45 s, its pointer fades out, and
+the overlay hides once it has nothing left to draw.
+
+**Telling it from the person's mouse.** The agent's input is background input posted to the window: the system
+cursor never moves. The person's pointer is the system's; the agent's is Mako's arrow with the sea-coloured halo, and
+it is drawn only over the window the agent acts in.
+
+**What it costs.** Measured on an Apple silicon Mac against a scratch Electron window and the real driver, through the
+host's control service (`scripts/test-native-pointer.ts` prints the latency on every run): nobody watching, a pointer
+action pays the request's loopback round trip, 1–3 ms (median), and the on-screen window list, 6–18 ms; watched, it
+waits for the glide, 110–220 ms by distance, and 2–5 ms besides.
+
 ## Keys
 
 `keys` (default on) shows what the agent typed and the keys it pressed in a pill at the bottom middle: text as

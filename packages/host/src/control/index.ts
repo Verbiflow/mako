@@ -25,6 +25,7 @@ import { accountCall, GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import type { JsonObject } from "../contracts/json.js"
 import { Appshots } from "./appshots.js"
 import { DesktopChannel } from "./desktop-channel.js"
+import { NativePointers } from "./native-pointers.js"
 import { desktopLiveEncoder, desktopPreviewCapture } from "./desktop-video.js"
 import { machineCaptureExtension } from "./machine-video.js"
 import { AgentViewsApp } from "./agent-views.js"
@@ -389,6 +390,14 @@ export function openControl(
       }),
     },
   }, (pointer) => emit({ type: "control-pointer", pointer }))
+  // The agent's pointer in apps' windows: on the desk's card while it is watched, and on the person's own screen
+  // through the desktop app they opened, which draws it over the window.
+  const nativePointers = new NativePointers({
+    watching: (conversationId) => previews.watching(conversationId),
+    desk: (pointer) => emit({ type: "control-pointer", pointer }),
+    screen: (pointer) =>
+      desktop.attached()?.role === "desktop" && desktop.answers("agent-pointer") ? desktop.ask("agent-pointer", pointer) : Promise.resolve(false),
+  })
   const elementPicks = new ElementPicks(browser, previews, onMac() ? "mac" : "other")
   // A task's computer use goes through the embedded driver where Mako runs one: a Mac's, a Windows desktop's or a
   // Linux desktop's.
@@ -482,7 +491,7 @@ export function openControl(
     computerPermissions: readComputerPermissions,
     desktopGrants,
     async startService(authorize, devices) {
-      service = await startControlService(browser, authorize, previews, devices)
+      service = await startControlService(browser, authorize, previews, devices, nativePointers)
       return service
     },
     stop() {

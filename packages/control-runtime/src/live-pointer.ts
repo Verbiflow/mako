@@ -32,6 +32,17 @@ export class LivePointer {
     private readonly now: () => number = Date.now
   ) {}
 
+  /** The pointer is at `point` from `at` on: a drag the driver performs itself ends there. */
+  movedTo(point: { x: number; y: number }, at: number) {
+    this.last = { x: point.x, y: point.y }
+    this.freeAt = Math.max(this.freeAt, at)
+  }
+
+  /** Nobody waited for the moves so far, so the next one needn't queue behind them. */
+  release() {
+    this.freeAt = 0
+  }
+
   readonly gate: InputGate = (event) => {
     const view = this.view()
     if (!view) return

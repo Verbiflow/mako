@@ -4,8 +4,10 @@ import { z } from "zod"
 import { configuredListenPort } from "../base/listen-port.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { ControlPreviews } from "./previews.js"
+import type { NativePointers } from "./native-pointers.js"
 import {
   ComputerObservationSchema,
+  NativePointRequestSchema,
   ControlImageSchema,
   BrowserTargetSchema,
   BrowserCommandSchema,
@@ -49,7 +51,9 @@ export async function startControlService(
   browser: BrowserService,
   authorize: (conversationId: string, bindingId: string) => void,
   previews?: ControlPreviews,
-  devices?: DeviceRoutes
+  devices?: DeviceRoutes,
+  /** The agent's pointer in apps' windows, which a native action waits for while someone watches. */
+  nativePointers?: NativePointers
 ) {
   const scopes = new Map<string, Scope>()
   const latestControlToken = new Map<string, string>()
@@ -83,6 +87,7 @@ export async function startControlService(
           "/browser",
           "/browser/release-owner",
           "/computer-observation",
+          "/computer-pointer",
           "/devices",
           "/device",
         ].includes(request.url ?? "") ||
@@ -125,6 +130,15 @@ export async function startControlService(
             const asked = DeviceBodySchema.parse(JSON.parse(text))
             return devices.device(scope.conversationId, asked.device, asked.command, abort.signal)
           })()
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, value }))
+        return
+      }
+      if (request.url === "/computer-pointer") {
+        const point = NativePointRequestSchema.parse(JSON.parse(await body(request, 16 * 1024)))
+        assertScope(token, scope)
+        const value = nativePointers
+          ? await nativePointers.point(scope.conversationId, point, () => assertScope(token, scope))
+          : { heldMs: 0 }
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, value }))
         return
       }
@@ -290,6 +304,7 @@ export async function startControlService(
       const hasReplacement = refreshLatest(bindingId)
       if (removedLatest && !hasReplacement) {
         previews?.revoked(conversationId, bindingId)
+        nativePointers?.leave(conversationId)
         await browser.releaseOwner(bindingId)
       }
     },
@@ -302,6 +317,7 @@ export async function startControlService(
       server.closeAllConnections()
       server.close()
       previews?.close()
+      nativePointers?.close()
       browser.close()
     },
   }
