@@ -1,5 +1,7 @@
 import { useEffect, type ReactNode } from "react"
-import { ListCard, SettingRow, Toggle } from "@/components/ui/kit"
+import { ListCard, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
+import { hasMenuBar } from "@/state/application"
+import { setPref, usePrefs } from "@/state/prefs"
 import { providers, useProviders } from "@/state/providers"
 import { EditorSection } from "./editor-section"
 import { PrivacySection } from "./privacy-section"
@@ -23,30 +25,55 @@ export function GeneralSection() {
       <Part title="Privacy">
         <PrivacySection />
       </Part>
-      <KeepSyncing />
+      <WhenClosed />
     </div>
   )
 }
 
 /**
- * Whether the sessions daemon starts at login, so the sidebar's sessions are current when Mako opens. On by default;
- * drawn only where the host can change it (a Mac, sharing the person's data).
+ * What Quit does, and what runs while Mako is closed. "When I quit" is a Mac's: Mako stays in the menu bar with its
+ * agents at work (`electron/menu-bar.ts`), or quits completely, the host too. Keeping sessions in sync is drawn only
+ * where the host can change it (a Mac, sharing the person's data).
  */
-function KeepSyncing() {
+function WhenClosed() {
   const loginStart = useProviders((state) => state.daemonLogin)
+  const whenQuit = usePrefs((prefs) => prefs.whenQuit)
   useEffect(() => {
     void providers.loadStatus()
   }, [])
-  if (loginStart === null) return null
+  const menuBar = hasMenuBar()
+  if (loginStart === null && !menuBar) return null
   return (
     <Part title="When Mako is closed">
       <ListCard>
-        <SettingRow
-          title="Keep sessions in sync"
-          description="A small background process keeps your agents' sessions read, so Mako opens straight onto them. Off, Mako reads them each time it opens."
-        >
-          <Toggle label="Keep syncing when closed" on={loginStart} onChange={() => void providers.setDaemonLogin(!loginStart)} />
-        </SettingRow>
+        {menuBar ? (
+          <SettingRow
+            title="When I quit"
+            description={
+              whenQuit === "menu-bar"
+                ? "Mako closes its windows and stays in the menu bar, so agents keep working. Open it or quit it completely from there."
+                : "Mako and its agents stop. Turns at work pause and go on when you open Mako again."
+            }
+          >
+            <Segmented
+              label="When I quit"
+              value={whenQuit}
+              options={[
+                { value: "menu-bar", label: "Keep in menu bar" },
+                { value: "quit", label: "Quit completely" },
+              ]}
+              onChange={(value) => setPref("whenQuit", value)}
+            />
+          </SettingRow>
+        ) : null}
+        {loginStart === null ? null : (
+          <SettingRow
+            title="Keep sessions in sync"
+            description="A small background process keeps your agents' sessions read, so Mako opens straight onto them. Off, Mako reads them each time it opens."
+          >
+            <Toggle label="Keep syncing when closed" on={loginStart} onChange={() => void providers.setDaemonLogin(!loginStart)} />
+          </SettingRow>
+        )}
       </ListCard>
     </Part>
   )

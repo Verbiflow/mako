@@ -28,6 +28,10 @@ export interface LiveWork {
   lifecycleWork(): LifecycleWork[]
   /** Ends these conversations, or all of them, so the host can leave. */
   closeForExit(ids?: string[]): Promise<void>
+  /** Whether Mako's exit now would cut this conversation's running turn and the next start go on with it by itself. */
+  continuesAfterExit(id: string): boolean
+  /** Continues the turns an exit cut short, as a starting host does: here, after an install that didn't happen. */
+  continueRestarted(): void
 }
 
 /** Queued replies to native sessions; none starts once the host is stopping. */
@@ -136,7 +140,8 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
     },
   })
   dependencies.admission.follow(() => lifecycle.blocked)
-  // An automatic update installs through the same wait as Install once agents finish, so it never stops a turn.
+  // An automatic update installs through the same wait as Install once agents finish, so it never stops a turn; past its
+  // safe point it hands running turns to the next start instead, as Stop agents and install does.
   updates.useLifecycle({
     // Its own build is work an install waits for, but not the person's: a turn during it is.
     working: () => work().some((item) => item.id !== "local-build"),
@@ -149,6 +154,22 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
       if (state.operation.kind !== "error") return {}
       // The failure is the automatic update's to retry and the log's to keep, never a notice left for the person.
       await lifecycle.command({ kind: "cancel" })
+      return { failed: state.operation.message }
+    },
+    // Only live conversations whose running turn the next start continues by itself: a headless run, a queued reply, a
+    // workspace operation, a permission waiting on the person or a Thread whose person turned continuing off holds it.
+    handsOff: () => {
+      const items = work()
+      if (items.some((item) => item.id.includes(":") || !item.stoppable || item.status !== "running" || !dependencies.live.continuesAfterExit(item.id))) return null
+      return items.length
+    },
+    installHandingOff: async () => {
+      const reviewed = lifecycle.snapshot()
+      const state = await lifecycle.command({ kind: "stop", action: "install", revision: reviewed.revision })
+      if (state.operation.kind !== "error") return {}
+      await lifecycle.command({ kind: "cancel" })
+      // Its turns were paused for an install that didn't happen: they go on here, as the next start would have.
+      dependencies.live.continueRestarted()
       return { failed: state.operation.message }
     },
   })

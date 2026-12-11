@@ -5,6 +5,9 @@ import { handOff } from "@/state/handoff"
 import { prefsStore, setPref } from "@/state/prefs"
 import type { LifecycleAction, LifecycleCommand, LifecycleState, UpdateBuildFrom, UpdateInstallation } from "@mako/host/contracts/app-lifecycle"
 import { openSettings } from "@/lib/open-settings"
+import { toast } from "sonner"
+import { ACTION_TOAST_MS } from "@/lib/toast-duration"
+import { shortRevision } from "@mako/host/contracts/update-source-text"
 
 export const applicationStore = createStore<{
   lifecycle: LifecycleState | null
@@ -20,6 +23,44 @@ export const applicationStore = createStore<{
   error: null,
 })
 export const useApplication = createHook(applicationStore)
+
+/** The automatic install a window last said, shared by every window of this desk so it's said once. */
+const SAID_INSTALL = "mako:auto-update-said"
+
+/**
+ * Mako installed its own update, perhaps pausing agents' turns at a safe point for the new build to continue
+ * (`AutoUpdateState.installed`): one quiet line says so once, in the first window that hears it, and leaves by itself.
+ */
+export function sayAutomaticInstall(installation: UpdateInstallation | null): void {
+  const installed = installation?.auto?.installed
+  if (!installed) return
+  const key = `${installed.revision}@${installed.at}`
+  const storage = globalThis.localStorage
+  if (!storage || storage.getItem(SAID_INSTALL) === key) return
+  storage.setItem(SAID_INSTALL, key)
+  toast.success(`Mako updated itself to ${shortRevision(installed.revision)}`, {
+    id: SAID_INSTALL,
+    duration: ACTION_TOAST_MS,
+    ...installed.handedOff > 0 && { description: `${installed.handedOff === 1 ? "The turn that was working went" : `The ${installed.handedOff} turns that were working went`} on after it.` },
+  })
+}
+
+/** A Mac's desktop, where Quit can leave Mako in the menu bar (`electron/menu-bar.ts`). */
+export function hasMenuBar(): boolean {
+  return hasBridge() && (globalThis.navigator?.platform ?? "").startsWith("Mac")
+}
+
+/**
+ * Leaves as the person chose for Quit (Settings › General, "When I quit"): the windows close and Mako stays in the menu
+ * bar with its agents, or, chosen to quit completely, the host stops too. With no work left, quitting completely is
+ * the lifecycle's own quit, which saves every window's draft and ends the host; work the person chose to keep running
+ * always closes to the menu bar.
+ */
+async function leave(keepAgents: boolean): Promise<void> {
+  assertDraftsSaved()
+  if (!keepAgents && hasMenuBar() && prefsStore.get().whenQuit === "quit") await command({ kind: "wait", action: "quit" })
+  else await getMako().quitClient()
+}
 
 /** How long the quit sheet shows every Thread in the cloud before it closes. */
 const HANDED_OFF_PAUSE_MS = 700
@@ -58,6 +99,7 @@ export const application = {
         getMako().installationState(),
       ])
       applicationStore.set({ lifecycle, installation })
+      sayAutomaticInstall(installation)
     } catch (error) {
       applicationStore.set({
         error:
@@ -86,8 +128,7 @@ export const application = {
       ) {
         const remembered = action === "quit" && lifecycle.operation.kind === "idle" ? prefsStore.get().quitWithAgents : "ask"
         if (remembered === "keep") {
-          assertDraftsSaved()
-          await getMako().quitClient()
+          await leave(true)
           return
         }
         applicationStore.set({ dialog: action })
@@ -101,8 +142,7 @@ export const application = {
       }
       try {
         if (action === "quit") {
-          assertDraftsSaved()
-          await getMako().quitClient()
+          await leave(false)
           applicationStore.set({ dialog: null })
         } else await command({ kind: "wait", action })
       } catch (error) {
@@ -118,8 +158,7 @@ export const application = {
   keepRunning(remember = false): Promise<void> {
     if (remember) setPref("quitWithAgents", "keep")
     return perform(async () => {
-      assertDraftsSaved()
-      await getMako().quitClient()
+      await leave(true)
       applicationStore.set({ dialog: null })
     })
   },
@@ -139,8 +178,8 @@ export const application = {
       if (stayed.length || (lifecycle?.work.length ?? 0) > 0) return
       // Long enough to read that each went, short enough not to wait on it.
       await new Promise((resolve) => setTimeout(resolve, HANDED_OFF_PAUSE_MS))
-      assertDraftsSaved()
-      await getMako().quitClient()
+      // The host starts each released Thread in the cloud once the window closes, so it stays: the menu bar's.
+      await leave(true)
       applicationStore.set({ dialog: null })
       handOff.reset()
     })

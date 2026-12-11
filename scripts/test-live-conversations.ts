@@ -2845,6 +2845,55 @@ async function quitCutTurnStaysMakos() {
   console.log("PASS: a turn Mako's exit cut short reads as its own after the restart, though its harness wrote its record on the way out")
 }
 
+/**
+ * A safe-point install hands off only turns the next start continues by itself (`continuesAfterExit`, read by
+ * `AutoUpdateLifecycle.handsOff`): an ordinary Thread's running turn while the person keeps continuing on, never one
+ * with continuing off, and never a conversation with no turn running.
+ */
+async function continuesAfterExitIsTheNextStartsRule() {
+  const root = mkdtempSync(join(tmpdir(), "mako-live-continues-"))
+  const id = randomUUID()
+  const emitters: Array<(event: LiveDriverEvent) => void> = []
+  const session = (bindingId: string, patch: Partial<LiveSessionState> = {}): LiveSessionState => ({
+    id: bindingId, nativeId: "native-continues", nativePath: join(root, "native-continues"), harness: "test-provider", cwd: root,
+    status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [], ...patch,
+  })
+  const driver: ProviderLiveDriver = {
+    ...fixtureCapabilities,
+    resume: fixtureResume(),
+    provider: "test-provider",
+    available: () => true,
+    start: async (_cwd, options) => {
+      if (options.emit) emitters.push(options.emit)
+      return session(options.conversationId)
+    },
+    prompt: async (bindingId, _text, _attachments, _settings, dispatch) => {
+      dispatch.report({ kind: "submitted", source: "transport-call" })
+      emitters.at(-1)?.({ type: "live-session", session: session(bindingId, { status: "running" }) })
+      dispatch.report({ kind: "accepted", source: "native-echo" })
+    },
+    permission: async () => {},
+    cancel: async () => {},
+    close: async () => {},
+    setMode: async () => {},
+  }
+  const owner = new LiveConversations({ appPath: root, root: join(root, "journals"), driver: () => driver, history: async () => null, emit: () => {} })
+  try {
+    await owner.start("test-provider", root, { conversationId: id })
+    assert.equal(owner.continuesAfterExit(id), false, "no turn running: nothing to hand off")
+    owner.submit(id, randomUUID(), "working")
+    await waitFor(() => owner.snapshot(id)?.requests[0]?.status === "dispatching", "the turn was not dispatched")
+    assert.equal(owner.continuesAfterExit(id), true, "a running turn the next start continues")
+    owner.setConversationSettings({ continueAfterRestart: false })
+    assert.equal(owner.continuesAfterExit(id), false, "an ordinary Thread with continuing off would be left stopped")
+    assert.equal(owner.continuesAfterExit(randomUUID()), false, "a conversation it doesn't hold")
+  } finally {
+    await owner.stop()
+    rmSync(root, { recursive: true, force: true })
+  }
+  console.log("PASS: a safe-point install hands off only a running turn the next start continues by itself")
+}
+
 /** What the fixture driver does when the host cancels or closes it, set per case. */
 interface DriverHooks {
   cancel?: () => void
@@ -3305,6 +3354,7 @@ await compactsAfterHibernation()
 await turnEndBatchSaysItsWorkEnded()
 await resumesAfterQuitInFirstTurn()
 await quitCutTurnStaysMakos()
+await continuesAfterExitIsTheNextStartsRule()
 await backgroundWorkKeepsProviderResident()
 await boundsWarmProviders()
 await prewarmOverlapsTyping()
