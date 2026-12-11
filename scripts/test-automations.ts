@@ -538,11 +538,11 @@ await test("daily cap, commit trigger, runWhen, and a definition changed under i
   assert.equal(runsOf(world, folder, "on-commit")[0]?.occurrence, "commit-ccc", "a changed definition doesn't run")
 })
 
-await test("a proposal: agent proposes, pending, the person approves, applied off; decline; stale; expiry; the agent hears", async () => {
+await test("a proposal: agent proposes, pending, the person approves, applied off as its agent asked; decline; stale; expiry; the agent hears", async () => {
   const folder = await project([{ id: "existing", name: "Existing", prompt: brief, triggers: [{ kind: "manual" }] }])
   const world = makeWorld(join(scratch, "proposal-state"), [folder])
   const agent = { kind: "agent" as const, session: "conv-agent" }
-  const proposed = await world.tool.act(agent, { action: "create", definition: { id: "weekly", name: "Weekly", prompt: { objective: "Update dependencies." }, triggers: [{ kind: "schedule", cron: "0 6 * * 1" }] }, why: "You asked for weekly updates.", clientKey: "p1" })
+  const proposed = await world.tool.act(agent, { action: "create", definition: { id: "weekly", name: "Weekly", prompt: { objective: "Update dependencies." }, triggers: [{ kind: "schedule", cron: "0 6 * * 1" }] }, why: "You asked for weekly updates.", startOff: true, clientKey: "p1" })
   assert.ok("outcome" in proposed && proposed.outcome === "proposed", JSON.stringify(proposed))
   assert.equal(proposed.status, "pending")
   assert.deepEqual(diffFields(proposed.diff), ["name", "prompt", "triggers", "start", "limits", "thread", "result"])
@@ -551,6 +551,8 @@ await test("a proposal: agent proposes, pending, the person approves, applied of
   assert.equal((await world.automations.reading(folder)).automations.length, 1, "nothing changed yet")
   const [ask] = world.asks.get("conv-agent") ?? []
   assert.ok(ask?.want.kind === "proposal" && ask.want.of === "automation" && ask.want.proposal === proposed.proposal, "an ask carries it to the Inbox")
+  assert.ok("startOff" in ask.want && ask.want.startOff, "its ask says it stays off")
+  assert.match(agentAskWords(ask.want, "Claude").detail ?? "", /off until you turn it on/)
   assert.deepEqual(AgentAskWantSchema.parse({ kind: "automation-proposal", proposal: "p", change: "update", id: "weekly", name: "Weekly", cwd: folder }), { kind: "proposal", proposal: "p", of: "automation", change: "update", target: "weekly", name: "Weekly", cwd: folder }, "an ask kept before proposals had kinds reads as one")
   assert.equal(world.asks.get("conv-agent")?.length, 1)
   assert.equal(personOnlyAsk(ask.want), true, "only the person answers it")
@@ -562,10 +564,13 @@ await test("a proposal: agent proposes, pending, the person approves, applied of
   await world.automations.decide(proposed.proposal, true)
   const after = await world.automations.reading(folder)
   assert.deepEqual(after.automations.map((each) => each.definition.id), ["existing", "weekly"])
-  assert.equal(after.automations[1]!.local.enabled, false, "a created automation stays off")
+  assert.equal(after.automations[1]!.local.enabled, false, "a create proposed off stays off")
+  assert.equal(after.automations[1]!.local.nextRunAt, undefined)
+  assert.ok(isApproved(after.automations[1]!.local, after.automations[1]!.fingerprint), "approved, so turning it on later needs no second review")
   assert.equal(after.proposals[0]?.status, "approved")
+  assert.equal(after.proposals[0]?.startOff, true)
   assert.equal(world.asks.get("conv-agent")?.length, 0)
-  assert.match(world.told.at(-1)!.text, /^Mako: the person approved your proposal to create the automation weekly/)
+  assert.match(world.told.at(-1)!.text, /^Mako: the person approved your proposal to create the automation weekly.*it stays off, as you proposed/)
   // Enable is a proposal too; the person declines it from its card.
   const enable = await world.tool.act(agent, { action: "enable", id: "weekly", clientKey: "p2" })
   assert.ok("outcome" in enable && enable.outcome === "proposed")
@@ -927,7 +932,7 @@ await test("Review 2, 6: an offer of one never approved is declined, never run",
   assert.match(declined[0] ?? "", /isn't one the person approved/)
 })
 
-await test("Review 3, 2: a create starts off and afresh whatever its reused id left here; an id that leaves its file keeps nothing", async () => {
+await test("Review 3, 2: a create starts afresh, and on, whatever its reused id left here; an id that leaves its file keeps nothing", async () => {
   const kept = { id: "x", name: "X", prompt: brief, triggers: [{ kind: "schedule" as const, cron: "0 * * * *" }] }
   const other = { id: "y", name: "Y", prompt: brief, triggers: [{ kind: "manual" as const }] }
   const folder = await project([kept, other])
@@ -940,7 +945,8 @@ await test("Review 3, 2: a create starts off and afresh whatever its reused id l
   assert.ok("id" in created)
   await world.automations.decide(created.id, true)
   const x = await viewOf(world, folder, "x")
-  assert.equal(x.local.enabled, false, "off, as its card said")
+  assert.equal(x.local.enabled, true, "on, as its card said")
+  assert.equal(x.local.failures, 0, "afresh")
   assert.ok(isApproved(x.local, x.fingerprint), "approved as created")
   // An id that leaves its file on a tick keeps nothing of what it was.
   await rewrite(folder, [{ ...kept, prompt: { objective: "Push to main." } }])
@@ -952,6 +958,109 @@ await test("Review 3, 2: a create starts off and afresh whatever its reused id l
   assert.equal(y.local.enabled, false)
   assert.equal(y.local.approvedDefinition, undefined, "back in the file, it's unapproved and off")
   assert.equal(world.starts.length, runs)
+})
+
+await test("approving a create turns it on, scheduled from that moment as the switch does; one proposed off stays off; startOff is a create's alone", async () => {
+  const folder = await project([{ id: "old", name: "Old", prompt: brief, triggers: [{ kind: "manual" }] }])
+  const world = makeWorld(join(scratch, "create-on-state"), [folder])
+  const agent = { kind: "agent" as const, session: "conv-on" }
+  const proposed = await world.tool.act(agent, { action: "create", definition: { id: "daily", name: "Daily", prompt: brief, triggers: [{ kind: "schedule", cron: "30 9 * * *" }] }, why: "Every morning.", clientKey: "c1" })
+  assert.ok("outcome" in proposed && proposed.outcome === "proposed", JSON.stringify(proposed))
+  const [ask] = world.asks.get("conv-on") ?? []
+  assert.ok(ask?.want.kind === "proposal")
+  assert.ok(!("startOff" in ask.want), "its ask says it turns on")
+  assert.match(agentAskWords(ask.want, "Claude").detail ?? "", /and turns it on/)
+  world.clock.now = utc("2026-11-19T07:00:00Z")
+  await world.automations.decide(proposed.proposal, true)
+  const daily = await viewOf(world, folder, "daily")
+  assert.equal(daily.local.enabled, true, "on: approving the create was the person's yes")
+  assert.ok(isApproved(daily.local, daily.fingerprint))
+  assert.equal(daily.standing, "on")
+  assert.equal(daily.local.enabledAt, world.clock.now)
+  assert.equal(daily.local.scheduledThrough, world.clock.now)
+  assert.equal(iso(daily.local.nextRunAt), "2026-11-19T09:30:00.000Z", "its next run is set, as turning it on sets it")
+  assert.match(world.told.at(-1)!.text, /approved your proposal to create the automation daily.*and on: it runs as its triggers say/)
+  // An enable for it now is refused: it's on already, so no second card.
+  const again = await world.automations.propose({ conversation: "conv-on" }, { project: folder, change: "enable", id: "daily", clientKey: "e1" })
+  assert.ok("refused" in again && /on already/.test(again.why))
+  // It runs at its time, with nothing more from the person.
+  world.clock.now = utc("2026-11-19T09:30:00Z")
+  await world.automations.tick(world.clock.now)
+  assert.deepEqual(statuses(world, folder, "daily"), ["fired"])
+  // A create proposed off: written and approved, off, unscheduled.
+  const off = await world.automations.propose({ conversation: "conv-on" }, { project: folder, change: "create", definition: { id: "later", name: "Later", prompt: brief, triggers: [{ kind: "schedule", cron: "0 * * * *" }] }, startOff: true, clientKey: "c2" })
+  assert.ok("id" in off && off.startOff === true)
+  await world.automations.decide(off.id, true)
+  const later = await viewOf(world, folder, "later")
+  assert.equal(later.local.enabled, false)
+  assert.equal(later.local.nextRunAt, undefined)
+  assert.ok(isApproved(later.local, later.fingerprint))
+  // Only a create can ask to stay off.
+  const update = await world.automations.propose({ conversation: "conv-on" }, { project: folder, change: "update", id: "old", definition: { name: "Older" }, startOff: true, clientKey: "u1" })
+  assert.ok("refused" in update && /startOff is for a create/.test(update.why))
+})
+
+await test("a pending enable for one that's on already, as its card showed, settles itself: on the switch, on another enable's approval, and on a host's start", async () => {
+  const plain = { id: "s", name: "S", prompt: brief, triggers: [{ kind: "schedule" as const, cron: "0 * * * *" }] }
+  const folder = await project([plain, { id: "u", name: "U", prompt: brief, triggers: [{ kind: "manual" as const }] }])
+  const state = join(scratch, "settle-state")
+  const world = makeWorld(state, [folder])
+  // The person turns it on by its switch while an agent's enable waits: that enable settles, its card goes, its agent hears.
+  const pending = await world.automations.propose({ conversation: "conv-s" }, { project: folder, change: "enable", id: "s", clientKey: "e1" })
+  assert.ok("id" in pending && pending.status === "pending")
+  assert.equal(world.asks.get("conv-s")?.length, 1)
+  await turnOn(world, folder, "s")
+  const settled = world.automations.proposal(pending.id)
+  assert.equal(settled?.status, "approved", "settled: what it asked for holds")
+  assert.match(settled?.note ?? "", /is on already/)
+  assert.equal(world.asks.get("conv-s")?.length, 0, "its ask is cleared")
+  const heard = world.told.filter((each) => each.conversation === "conv-s")
+  assert.equal(heard.length, 1, "its agent hears once")
+  assert.match(heard[0]!.text, /^Mako: your proposal to enable the automation s .* is settled: S \(s\) is on already/)
+  // Two agents' enables for one automation: approving one settles the other, and each agent hears once.
+  const first = await world.automations.propose({ conversation: "conv-a" }, { project: folder, change: "enable", id: "u", clientKey: "e" })
+  const second = await world.automations.propose({ conversation: "conv-b" }, { project: folder, change: "enable", id: "u", clientKey: "e" })
+  assert.ok("id" in first && "id" in second)
+  await world.automations.decide(first.id, true)
+  assert.equal(world.automations.proposal(first.id)?.status, "approved")
+  assert.equal(world.automations.proposal(first.id)?.note, undefined, "the one approved is the person's approval")
+  assert.equal(world.automations.proposal(second.id)?.status, "approved")
+  assert.match(world.automations.proposal(second.id)?.note ?? "", /on already/)
+  assert.deepEqual(world.told.filter((each) => each.conversation === "conv-a").map((each) => /the person approved/.test(each.text)), [true])
+  assert.deepEqual(world.told.filter((each) => each.conversation === "conv-b").map((each) => /is settled/.test(each.text)), [true])
+  assert.equal((world.asks.get("conv-a")?.length ?? 0) + (world.asks.get("conv-b")?.length ?? 0), 0)
+  // One that's on but changed since (its approval isn't what the enable shows) waits for the person.
+  const changedFolder = await project([plain])
+  const changedWorld = makeWorld(join(scratch, "settle-changed-state"), [changedFolder])
+  await turnOn(changedWorld, changedFolder, "s")
+  await rewrite(changedFolder, [{ ...plain, prompt: { objective: "Something else." } }])
+  const needs = await changedWorld.automations.propose({ conversation: "conv-c" }, { project: changedFolder, change: "enable", id: "s", clientKey: "e" })
+  assert.ok("id" in needs)
+  await changedWorld.automations.reading(changedFolder)
+  assert.equal(changedWorld.automations.proposal(needs.id)?.status, "pending", "its card still shows a change to approve")
+})
+
+await test("a host that starts with an enable pending for one that's on already, from an older build, settles it", async () => {
+  const plain = AutomationDefinitionSchema.parse({ id: "h", name: "H", prompt: brief, triggers: [{ kind: "schedule", cron: "0 * * * *" }] })
+  const { to: _to, ...shown } = plain
+  const json = JSON.parse(JSON.stringify(shown))
+  const folder = await project([json])
+  const state = join(scratch, "settle-start-state")
+  await mkdir(state, { recursive: true })
+  const at = utc("2026-11-19T05:00:00Z")
+  const fingerprint = automationFingerprint(plain)
+  const proposal = { id: "p-old", project: folder, automation: "h", change: "enable", after: json, base: fingerprint, by: { conversation: "conv-old" }, ask: "ask-old", at, expiresAt: at + PROPOSAL_TTL_MS, status: "pending" }
+  const offProposal = { ...proposal, id: "p-off", automation: "o", by: { conversation: "conv-off" }, ask: "ask-off", after: { ...json, id: "o", name: "O" } }
+  await writeFile(join(state, "state.json"), JSON.stringify({ version: 1, proposals: [proposal, offProposal], projects: { [folder]: { automations: { h: { local: { enabled: true, failures: 0, approved: fingerprint, approvedDefinition: json, enabledAt: at }, runs: [] } } } } }))
+  await writeFile(join(folder, ".mako", "automations.json"), JSON.stringify({ version: 2, automations: [json, { ...json, id: "o", name: "O" }] }))
+  const world = makeWorld(state, [folder])
+  await world.automations.start()
+  assert.equal(world.automations.proposal("p-old")?.status, "approved", "settled as the host starts")
+  assert.match(world.automations.proposal("p-old")?.note ?? "", /H \(h\) is on already/)
+  assert.deepEqual(world.told.map((each) => each.conversation), ["conv-old"], "its agent hears once; the off one's doesn't")
+  assert.equal(world.automations.proposal("p-off")?.status, "pending", "one that's off still waits for the person")
+  const kept = JSON.parse(await readFile(join(state, "state.json"), "utf8")).proposals.find((each: { id: string }) => each.id === "p-old")
+  assert.equal(kept?.status, "approved", "written, so a later start doesn't tell it again")
 })
 
 await test("Review 3, 3: an agent's run_now follows the one rule: a fingerprint kept without its definition is no approval", async () => {

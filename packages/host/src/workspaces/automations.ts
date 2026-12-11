@@ -313,7 +313,11 @@ export class Automations {
   readonly #turns = new Map<string, Promise<unknown>>()
   #stopScheduler: (() => void) | undefined
   #started: Promise<void> | undefined
+  /** What this Mac kept is read and the schedule started: `start` waits on nothing more. */
+  #loaded = false
   readonly #proposals: ConfigProposals<AutomationProposal>
+  /** Proposals being applied now: their own decision settles them, never `#settleOnAlready`. */
+  readonly #applying = new Set<string>()
 
   constructor(deps: AutomationsDeps) {
     this.#deps = deps
@@ -341,14 +345,26 @@ export class Automations {
     return this.#deps.now?.() ?? Date.now()
   }
 
-  /** Reads what this Mac kept, takes up what an older build or a stopped host left, and starts the schedule. */
+  /**
+   * Reads what this Mac kept, takes up what an older build or a stopped host left, and starts the schedule. Once what
+   * it kept is read, a call from within its own start (settling a proposal reads the project again) goes straight on.
+   */
   start(): Promise<void> {
     this.#started ??= (async () => {
       await this.#deps.store.load()
       await this.#recover()
       this.#stopScheduler = this.#deps.scheduler.start((now) => this.tick(now))
+      this.#loaded = true
+      // An enable left pending for one that's on already (turned on before this build settled them) settles now.
+      for (const project of new Set(this.#deps.store.proposals().map((proposal) => proposal.project))) {
+        try {
+          await this.#settleOnAlready(project)
+        } catch (error) {
+          hostWarn("automations", "a project's pending proposals couldn't be settled", { project, error: error instanceof Error ? error.message : String(error) })
+        }
+      }
     })()
-    return this.#started
+    return this.#loaded ? Promise.resolve() : this.#started
   }
 
   /** A window opened `project`: it's served from now, and its reading goes to every window. */
@@ -708,6 +724,7 @@ export class Automations {
   }
 
   async #changed(project: string): Promise<AutomationProjectReading> {
+    await this.#settleOnAlready(project)
     await this.#deps.store.save()
     const reading = await this.reading(project)
     this.#deps.emit({ type: "automations-changed", reading })
@@ -1396,7 +1413,7 @@ export class Automations {
    * An agent's create, update, delete or enable: saved pending, carried to the person by an ask in the agent's Thread,
    * and answered at once. A repeat of the same call (`clientKey`) is the same proposal.
    */
-  async propose(by: AutomationProposer, input: { project: string; change: ProposalChange; id?: string; definition?: JsonValue; why?: string; clientKey: string }): Promise<AutomationProposal | { refused: "no-automation" | "invalid"; why: string }> {
+  async propose(by: AutomationProposer, input: { project: string; change: ProposalChange; id?: string; definition?: JsonValue; why?: string; startOff?: boolean; clientKey: string }): Promise<AutomationProposal | { refused: "no-automation" | "invalid"; why: string }> {
     await this.start()
     const proposalId = this.#proposals.id(by.conversation, input.clientKey)
     const kept = this.#proposals.proposal(proposalId)
@@ -1406,6 +1423,7 @@ export class Automations {
     if (input.definition !== undefined && !given) return { refused: "invalid", why: "definition is an object: {id, name, prompt, start, triggers, gate, limits, result}." }
     const id = input.id ?? IdTextSchema.safeParse(given?.id).data
     if (!id) return { refused: "invalid", why: "Name the automation: id, or definition.id for create." }
+    if (input.startOff && change !== "create") return { refused: "invalid", why: "startOff is for a create: an automation that exists stays as it is, on or off." }
     const current = await this.#definition(project, id)
     let after: AutomationDefinition | undefined
     if (change === "create" || change === "update") {
@@ -1440,12 +1458,13 @@ export class Automations {
       ...(after && { after: definitionJson(after) }),
       ...(current && { base: automationFingerprint(current) }),
       ...(input.why?.trim() && { why: input.why.trim().slice(0, 2000) }),
+      ...(change === "create" && input.startOff === true && { startOff: true as const }),
       by,
       at: now,
       expiresAt: now + PROPOSAL_TTL_MS,
       status: "pending",
     }
-    return this.#proposals.raise(proposal, { kind: "proposal", proposal: proposalId, of: "automation", change, target: id, ...(name && { name: name.slice(0, 120) }), cwd: project })
+    return this.#proposals.raise(proposal, { kind: "proposal", proposal: proposalId, of: "automation", change, target: id, ...(name && { name: name.slice(0, 120) }), cwd: project, ...(proposal.startOff && { startOff: true as const }) })
   }
 
   proposal(id: string): AutomationProposal | undefined {
@@ -1461,7 +1480,33 @@ export class Automations {
     return this.#proposals.decide(id, approve, via)
   }
 
+  /**
+   * A pending enable for an automation that's on already, approved as its card showed it (the person turned it on, or
+   * approved its create, or another enable): settled, nothing more applied, its agent told it's on. Not the one being
+   * applied now, which its decision settles.
+   */
+  async #settleOnAlready(project: string): Promise<void> {
+    if (this.#deps.relaysProposals) return
+    const store = this.#deps.store
+    for (const proposal of store.proposals(project)) {
+      if (proposal.status !== "pending" || proposal.change !== "enable" || this.#applying.has(proposal.id)) continue
+      const shown = AutomationDefinitionSchema.safeParse(proposal.after).data
+      const local = store.local(project, proposal.automation)
+      if (!shown || !local.enabled || local.paused || !isApproved(local, automationFingerprint(shown))) continue
+      await this.#proposals.done(proposal.id, `${shown.name} (${proposal.automation}) is on already, approved as your proposal showed it, so nothing more was needed. Don't propose it again.`)
+    }
+  }
+
   async #apply(proposal: AutomationProposal): Promise<void> {
+    this.#applying.add(proposal.id)
+    try {
+      await this.#applyNow(proposal)
+    } finally {
+      this.#applying.delete(proposal.id)
+    }
+  }
+
+  async #applyNow(proposal: AutomationProposal): Promise<void> {
     const { project, automation } = proposal
     if (proposal.change === "delete") {
       await this.remove(project, automation)
@@ -1479,10 +1524,15 @@ export class Automations {
       return at < 0 ? [...definitions, after] : definitions.map((each) => (each.id === automation ? after : each))
     })
     // A create or update the person approved is the definition they approved: its card showed all of it, or its change
-    // from what they'd approved. A create starts afresh and off, as its card says, whatever an id it reuses left here;
-    // an update that's on stays on with it.
+    // from what they'd approved. A create starts afresh whatever an id it reuses left here, and on, as its card says
+    // (approving it is the person's yes to it running), unless its agent asked to leave it off; an update that's on
+    // stays on with it.
     if (proposal.change === "create") {
-      this.#deps.store.setLocal(project, automation, approve({ enabled: false, failures: 0 }, after))
+      const now = this.#now()
+      this.#deps.store.setLocal(project, automation, proposal.startOff
+        ? approve({ enabled: false, failures: 0 }, after)
+        : { ...approve({ enabled: true, failures: 0 }, after), enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(after, now) })
+      hostLog("automations", proposal.startOff ? "a create was approved, off as proposed" : "a create was approved and turned on", { automation })
       return
     }
     const local = this.#deps.store.local(project, automation)
@@ -1530,7 +1580,7 @@ export class Automations {
         const base = remote.change === "enable" ? (current && automationFingerprint(current)) : (remote.base ?? beforeFingerprint(remote.before))
         store.putProposal({
           id: remote.id, project, automation: remote.automation, change: remote.change,
-          ...(shown && { before: definitionJson(shown) }), ...(after !== undefined && { after }), ...(base && { base }), ...(remote.why && { why: remote.why.slice(0, 2000) }),
+          ...(shown && { before: definitionJson(shown) }), ...(after !== undefined && { after }), ...(base && { base }), ...(remote.why && { why: remote.why.slice(0, 2000) }), ...(remote.change === "create" && remote.startOff && { startOff: true as const }),
           by: remote.by, at: this.#now(), expiresAt: this.#now() + PROPOSAL_TTL_MS, status: "pending", from: { thread },
         })
         hostLog("automations", "a cloud run's proposal came to this Mac", { proposal: remote.id, change: remote.change, automation: remote.automation })
@@ -1680,7 +1730,9 @@ export function decisionNote(proposal: AutomationProposal): string {
   const what = `your proposal to ${proposal.change} the automation ${proposal.automation} (${proposal.id})`
   switch (proposal.status) {
     case "approved":
-      return `Mako: the person approved ${what}. It's applied${proposal.change === "create" || proposal.change === "update" ? "; a new automation stays off until they turn it on" : ""}.`
+      // Approved with a note: it held already (turned on another way), so nothing more was applied.
+      if (proposal.note) return `Mako: ${what} is settled: ${proposal.note}`
+      return `Mako: the person approved ${what}. It's applied${proposal.change === "create" ? (proposal.startOff ? "; it stays off, as you proposed, until they turn it on" : " and on: it runs as its triggers say") : ""}.`
     case "declined":
       return `Mako: the person declined ${what}. Nothing changed.`
     case "expired":
