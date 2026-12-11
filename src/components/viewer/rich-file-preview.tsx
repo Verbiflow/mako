@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState, type SyntheticEvent } from "react"
 import { Prose } from "@/components/transcript/markdown"
 import { resolveMarkdownMedia } from "@/lib/markdown-media"
 import {
@@ -17,6 +17,8 @@ import { naturalSize } from "./media-tile-layout"
 import { useDevicePixelRatio } from "./use-device-pixel-ratio"
 import { PreviewFailure } from "./preview-failure"
 import { usePreviewFailure } from "./preview-recovery"
+import { usePinchToOpen } from "./use-pinch-to-open"
+import { ZoomImage, type ZoomControls, type ZoomState } from "./zoom-surface"
 
 /**
  * Shared expanded body for composer, reply cards and the file workbench. A picture, video, sound or document that
@@ -166,38 +168,61 @@ function FileMediaPreview({
   onExpand?: () => void
 }) {
   const { failed, fail } = usePreviewFailure()
-  const [actualSize, setActualSize] = useState(false)
   const [loaded, setLoaded] = useState<{ width: number; height: number }>()
+  const [zoom, setZoom] = useState<ZoomState>({ zoomed: false, scale: 1, actual: false })
+  const controls = useRef<ZoomControls>(null)
   const ratio = useDevicePixelRatio()
   const pixels = size ?? loaded
   const natural = naturalSize(pixels?.width, pixels?.height, ratio)
+  const pinch = usePinchToOpen(expanded ? undefined : onExpand)
   if (failed) return <PreviewFailure what={format === "image" ? "picture" : format === "audio" ? "audio file" : "video"} />
-  if (format === "image")
+  const record = (event: SyntheticEvent<HTMLImageElement>) => {
+    const image = event.currentTarget
+    if (!size && image.naturalWidth) setLoaded({ width: image.naturalWidth, height: image.naturalHeight })
+  }
+  // Fit shrinks a larger picture to the box and leaves a smaller one at its own pixels, never drawing it past them.
+  const fitted = (height: string) => ({ maxWidth: natural ? `min(100%, ${natural.width}px)` : "100%", maxHeight: natural ? `min(${height}, ${natural.height}px)` : height })
+  if (format === "image" && expanded)
     return (
-      <div className={`bg-shell/40 ${expanded ? "flex h-full min-h-0 flex-col" : ""}`}>
-        {expanded ? <div className="flex shrink-0 items-center gap-1 px-4 py-2 text-label">
-          {([false, true] as const).map((actual) => <button key={String(actual)} type="button" aria-pressed={actualSize === actual} onClick={() => setActualSize(actual)} className={`pressable px-2 py-1 ${actualSize === actual ? "bg-fill-selected text-foreground" : "text-muted-foreground hover:bg-fill-hover"}`}>
-            {actual ? "Actual size" : "Fit"}
-          </button>)}
-        </div> : null}
-        <button type="button" aria-label={expanded ? `View ${name} ${actualSize ? "fitted" : "at actual size"}` : `Enlarge ${name}`} onClick={expanded ? () => setActualSize(!actualSize) : onExpand} disabled={!expanded && !onExpand} className={`pressable flex w-full overflow-auto ${expanded ? "min-h-0 flex-1" : "max-h-[32rem] cursor-zoom-in"} ${actualSize ? "cursor-zoom-out" : ""}`}>
-          {/* Fit shrinks a larger picture to the box and leaves a smaller one at its own pixels; only Actual size draws them one to one, whatever the box. */}
-          <img
-          loading="lazy"
-          decoding="async"
+      <div className="flex h-full min-h-0 flex-col bg-shell/40">
+        <div className="flex shrink-0 items-center gap-1 px-4 py-2 text-label">
+          {([["Fit", !zoom.zoomed], ["Actual size", zoom.actual]] as const).map(([label, pressed]) => (
+            <button key={label} type="button" aria-pressed={pressed} onClick={() => (label === "Fit" ? controls.current?.fit() : controls.current?.actualSize())} className={`pressable px-2 py-1 ${pressed ? "bg-fill-selected text-foreground" : "text-muted-foreground hover:bg-fill-hover"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {/* Pinch, scroll, drag, double-click and ⌘+ ⌘− ⌘0 zoom and pan it in place (`ZoomImage`); Actual size draws its pixels one to one. */}
+        <ZoomImage
+          ref={controls}
           src={url}
           alt={name}
-          data-image-fit={actualSize ? "actual" : "fit"}
-          onLoad={(event) => {
-            const image = event.currentTarget
-            if (!size && image.naturalWidth) setLoaded({ width: image.naturalWidth, height: image.naturalHeight })
-          }}
+          natural={pixels}
+          onZoom={setZoom}
+          onLoad={record}
           onError={fail}
-          style={actualSize
-            ? natural && { width: natural.width, height: natural.height }
-            : { maxWidth: natural ? `min(100%, ${natural.width}px)` : "100%", maxHeight: natural ? `min(${expanded ? "100%" : "32rem"}, ${natural.height}px)` : expanded ? "100%" : "32rem" }}
-          className={actualSize ? "asset-surface m-auto block max-w-none shrink-0" : "asset-surface m-auto block min-h-0 min-w-0 object-contain"}
+          className="flex min-h-0 w-full flex-1"
+          imageClassName="asset-surface m-auto block min-h-0 min-w-0 object-contain"
+          imageStyle={fitted("100%")}
+          imageData={{ "data-image-fit": zoom.actual && zoom.zoomed ? "actual" : zoom.zoomed ? "zoomed" : "fit" }}
         />
+      </div>
+    )
+  if (format === "image")
+    return (
+      <div className="bg-shell/40">
+        <button ref={pinch} type="button" aria-label={`Enlarge ${name}`} onClick={onExpand} disabled={!onExpand} className="pressable flex max-h-[32rem] w-full cursor-zoom-in overflow-hidden">
+          <img
+            loading="lazy"
+            decoding="async"
+            src={url}
+            alt={name}
+            data-image-fit="fit"
+            onLoad={record}
+            onError={fail}
+            style={fitted("32rem")}
+            className="asset-surface m-auto block min-h-0 min-w-0 object-contain"
+          />
         </button>
       </div>
     )
