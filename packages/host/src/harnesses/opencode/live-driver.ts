@@ -2,7 +2,7 @@ import { OpenCodeShellOutput } from "./shell-output.js"
 import type { ProviderFailureEvidence } from "../../contracts/provider-failure-evidence.js"
 import { providerCall, failureEvidenceOf, providerExitEvidence } from "../../contracts/provider-failure.js"
 import { MEMORY_KILL } from "../provider-process.js"
-import { configureOpenCodeCalls, openCodePluginFiles } from "./call-plugin.js"
+import { configureOpenCodeCalls, openCodePluginFiles, openCodeRequestsFolder } from "./call-plugin.js"
 import { openCodePersonCodeRuns } from "./person-code.js"
 import { OpenCodeCallBounds } from "./call-bounds.js"
 import { randomBytes, randomUUID } from "node:crypto"
@@ -739,7 +739,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       await configureOpenCodePrimer(env, instructionText(layer) ?? SHOW_MEDIA_LINE, layer.projectFiles.paths)
       const tools = options.conversationTools
       const gated = Boolean(options.nativeCalls && tools?.makoUrl)
-      const pluginFolder = await configureOpenCodeCalls(env, options.conversationId, gated && tools?.makoUrl ? { url: tools.makoUrl.replace(/\/mako$/, "/calls"), token: tools.token } : undefined)
+      const pluginFolder = await configureOpenCodeCalls(env, options.conversationId, gated && tools?.makoUrl ? { url: tools.makoUrl.replace(/\/mako$/, "/calls"), token: tools.token } : undefined, openCodeRequestsFolder())
       applyLayerEnvironment(env, options)
       const installation = await trace.step("runtime-discovery", () => resolveOpenCodeInstallation(env, versions))
       const nativePath = options.resume ? await trace.step("session-resume", () => verifyOpenCodeSession(stores, options.resume!, options.threadPath, env)) : undefined
