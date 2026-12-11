@@ -87,13 +87,12 @@ import {
   type MemorySaveResult,
   type MemoryRecallInput,
   type MemoryRecallResult,
-  type RecalledMemory,
   type LessonSaveResult,
   type RuleLayer,
   type RuleReading,
   type Remembered,
 } from "../contracts/apexes.js"
-import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MEMORY_SCOPES, MemorySchema, lessonsForTurn, liveMemory, memoryProvenance, notedMemories, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
+import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MemorySchema, lessonsForTurn, liveMemory, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
 import { ApexMailHeldSchema, ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
@@ -1795,48 +1794,23 @@ export class Apexes {
     return rules.act(own.conversation, input.folder, input, { propose: true })
   }
 
-  /** `memory_save` with `merges`: one lesson in place of older ones this Thread reads, proposed for the person. */
+  /** `memory_save` with `merges`: one lesson in place of older ones, proposed for the person (`MemoryProposals`). */
   async mergeAct(caller: AgentCaller, input: MemorySaveInput): Promise<MemorySaveResult> {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
-    const loader = this.deps.merges?.()
-    if (!loader) return { refused: "unavailable", why: "This host keeps no lessons for agents to merge." }
-    const merges = await loader.load()
-    // Another folder's lessons (a consolidation run reads every folder's from a folder of its own): still a proposal.
-    if (input.folder !== undefined) {
-      if (input.scope === "you") return { refused: "invalid", why: "folder goes with scope folder or you-folder: scope you is everywhere already." }
-      if (!isAbsolute(input.folder) || !existsSync(input.folder) || !statSync(input.folder).isDirectory()) return { refused: "invalid", why: `folder must be an absolute path of an existing folder: ${input.folder} isn't.` }
-      return merges.act(own.conversation, { thread: own.thread, folder: input.folder, reads: this.memories(this.layers(), input.folder) }, input)
-    }
+    const merges = await this.deps.merges?.()?.load()
+    if (!merges) return { refused: "unavailable", why: "This host keeps no lessons for agents to merge." }
     const { reading, folder } = this.reading(own.conversation)
-    return merges.act(own.conversation, { thread: own.thread, ...(folder && { folder }), reads: reading.memories }, input)
+    return merges.act(own.conversation, { thread: own.thread, ...(folder && { folder }), reads: (other) => (other === undefined ? reading.memories : this.memories(this.layers(), other)) }, input)
   }
 
-  /**
-   * `memory_recall`: the lessons this Thread reads (the person's everywhere and in its folder, the account's with them),
-   * those that best answer the query first, each with where it came from and whether the note carries it already.
-   */
+  /** `memory_recall`: what this Thread reads, best answer first, each with where it came from (`recallAnswer`). */
   async recall(caller: AgentCaller, input: MemoryRecallInput): Promise<MemoryRecallResult> {
     const own = this.callerThread(caller, input.conversation)
     if ("refused" in own) return own
-    if (input.scope !== undefined && !MEMORY_SCOPES.includes(input.scope)) return { refused: "invalid", why: "scope is you, you-folder or folder." }
-    if (input.query !== undefined && input.query.length > 400) return { refused: "invalid", why: "A query is at most 400 characters: a few words of what to find." }
-    const { memories } = this.reading(own.conversation).reading
-    const noted = new Set(MEMORY_SCOPES.flatMap((scope) => notedMemories(memories, scope).map((memory) => memory.id)))
-    // The ranking loads at the first recall, not as the host starts (`contracts/memory-recall.ts`).
-    const { recallMemories } = await import("../contracts/memory-recall.js")
-    const { found, more } = recallMemories(memories, { ...(input.query !== undefined && { query: input.query }), ...(input.scope && { scope: input.scope }), ...(input.limit !== undefined && { limit: input.limit }) })
-    const day = (at: number) => new Date(at).toISOString().slice(0, 10)
-    const recalled = found.map((memory): RecalledMemory => {
-      const thread = memory.by ? this.titleOf(memory.by) : undefined
-      return {
-        id: memory.id, scope: memory.scope, topic: memory.topic, lesson: memory.lesson,
-        ...(memory.kind && { kind: memory.kind }), ...(memory.saidBy && { saidBy: memory.saidBy }), ...(memory.quote && { quote: memory.quote }),
-        saved: day(memory.savedAt), confirmed: day(memory.confirmedAt), ...(thread && { thread }),
-        ...(memory.id.startsWith("account-") && { account: true as const }), ...(noted.has(memory.id) && { inNote: true as const }),
-      }
-    })
-    return { outcome: "recalled", memories: recalled, ...(more && { more }), ...(!recalled.length && { next: input.query ? "Nothing kept matches those words: try others, or no query for the newest." : "Nothing is kept for this Thread yet." }) }
+    // Recall loads at its first call, not as the host starts.
+    const { recallAnswer } = await import("../contracts/memory-recall.js")
+    return recallAnswer(this.reading(own.conversation).reading.memories, input, (id) => this.titleOf(id))
   }
 
   memoryAct(caller: AgentCaller, input: MemorySaveInput): LessonSaveResult {

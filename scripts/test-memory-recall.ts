@@ -8,7 +8,6 @@ import { z } from "zod"
 import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { agentAskLine, personOnlyAsk, type AgentAskWant } from "@mako/host/contracts/agent-asks"
 import { ruleParts, unnotedLine, type MemoryRecallResult, type MemorySaveResult } from "@mako/host/contracts/apexes"
-import { MemoryProposalSchema } from "@mako/host/contracts/config-kinds"
 import { MEMORY_KEPT, MEMORY_NOTED, MemorySchema, lessonsForTurn, notedMemories, type Memory } from "@mako/host/contracts/memory"
 import type { Actor } from "@mako/host/contracts/thread-identity"
 import { memoryCandidates, recallMemories } from "@mako/host/contracts/memory-recall"
@@ -122,9 +121,8 @@ try {
     kept: () => service!.keptMemories(),
     save: (input) => service!.saveMemory(input),
     titleOf: () => "Fix the login crash",
-    store: new ProposalFile(join(root, "proposals", "memory.json"), MemoryProposalSchema),
     proposals: proposalDeps,
-  }, () => false)
+  }, join(root, "proposals", "memory.json"))
   assert.equal(loader.pending(), false, "before a merge is proposed or read, nothing loads it, not even the minute's expiry")
   const merges = await loader.load()
   assert.equal(loader.pending(), true)

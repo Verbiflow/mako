@@ -8,7 +8,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
 import { projectKey, trustKey } from "@mako/protocol/account-rules"
 import { SkillProposalSchema } from "./contracts/skill-tool.js"
-import { HookProposalSchema, McpProposalSchema, MemoryProposalSchema, RuleProposalSchema } from "./contracts/config-kinds.js"
+import { HookProposalSchema, McpProposalSchema, RuleProposalSchema } from "./contracts/config-kinds.js"
 import { ProposalCards, RemovalHold, type ConfigProposalsDeps } from "./base/config-proposals.js"
 import { skillsBlock, unloadedSkills } from "./contracts/skill-reach.js"
 import { machineUsagePath } from "@mako/protocol/account-usage"
@@ -2657,15 +2657,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   late.ruleProposals = ruleProposals
   proposalCards.add("rule", { ready: () => ruleProposals.ready(), view: (proposal) => ruleProposals.view(proposal) })
-  const memoryFile = join(environment.dataRoot, "proposals", "memory.json")
   const memoryMerges = new MemoryMerges({
     kept: () => late.conversations?.apexes?.keptMemories() ?? [],
     save: (input) => late.conversations?.apexes?.saveMemory(input) ?? { refused: "unavailable", why: "This host's Apexes aren't open." },
     titleOf: (id) => live.listedOne(id)?.threadTitle,
     harnessOf: (id) => live.session(id)?.harness,
-    store: new ProposalFile(memoryFile, MemoryProposalSchema),
     proposals: proposalDeps,
-  }, () => existsSync(memoryFile))
+  }, join(environment.dataRoot, "proposals", "memory.json"))
   late.memoryMerges = memoryMerges
   proposalCards.add("memory", {
     ready: async () => (await memoryMerges.load()).ready(),

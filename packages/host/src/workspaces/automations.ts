@@ -62,7 +62,6 @@ import { readAutomationFile, writeAutomationFile, type AutomationFileReading } f
 import { shippedWidens } from "./automation-defaults.js"
 import type { UserAutomationReading } from "./user-automations.js"
 import type { AutomationStore } from "./automation-store.js"
-import { AUTOMATION_TEMPLATES } from "./automation-templates.js"
 import { ConfigProposals } from "../base/config-proposals.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -525,8 +524,9 @@ export class Automations {
     return ids.flatMap((each) => store.runs(project, each)).sort((a, b) => b.at - a.at).slice(0, Math.max(1, Math.min(limit, 500)))
   }
 
-  templates(): AutomationTemplate[] {
-    return AUTOMATION_TEMPLATES
+  /** The starting points Automations offers: read when it lists them, not as the host starts. */
+  async templates(): Promise<AutomationTemplate[]> {
+    return (await import("./automation-templates.js")).AUTOMATION_TEMPLATES
   }
 
   /** The run a Thread is, by its conversation, however old: for its "Run of <name>" line. */

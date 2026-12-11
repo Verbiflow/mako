@@ -1,4 +1,5 @@
-import { liveMemory, wordSet, type Memory, type MemoryScope } from "./memory.js"
+import type { MemoryRecallInput, MemoryRecallResult, RecalledMemory } from "./apexes.js"
+import { liveMemory, MEMORY_SCOPES, notedMemories, wordSet, type Memory, type MemoryScope } from "./memory.js"
 
 /**
  * Finding kept lessons by their words: `memory_recall`'s ranking, and the lookalikes a Tidy memories run starts from.
@@ -92,4 +93,26 @@ export function memoryCandidates(memories: readonly Memory[]): { key: string; id
     const ids = group.map((memory) => memory.id).sort()
     return { key: ids.join(","), ids }
   })
+}
+
+/**
+ * `memory_recall`'s answer from the lessons a Thread reads (the person's everywhere and in its folder, the account's
+ * with them): those that best answer the query first, each with where it came from and whether the note carries it.
+ */
+export function recallAnswer(memories: readonly Memory[], input: MemoryRecallInput, titleOf: (thread: string) => string | undefined): MemoryRecallResult {
+  if (input.scope !== undefined && !MEMORY_SCOPES.includes(input.scope)) return { refused: "invalid", why: "scope is you, you-folder or folder." }
+  if (input.query !== undefined && input.query.length > 400) return { refused: "invalid", why: "A query is at most 400 characters: a few words of what to find." }
+  const noted = new Set(MEMORY_SCOPES.flatMap((scope) => notedMemories(memories, scope).map((memory) => memory.id)))
+  const { found, more } = recallMemories(memories, { ...(input.query !== undefined && { query: input.query }), ...(input.scope && { scope: input.scope }), ...(input.limit !== undefined && { limit: input.limit }) })
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10)
+  const recalled = found.map((memory): RecalledMemory => {
+    const thread = memory.by ? titleOf(memory.by) : undefined
+    return {
+      id: memory.id, scope: memory.scope, topic: memory.topic, lesson: memory.lesson,
+      ...(memory.kind && { kind: memory.kind }), ...(memory.saidBy && { saidBy: memory.saidBy }), ...(memory.quote && { quote: memory.quote }),
+      saved: day(memory.savedAt), confirmed: day(memory.confirmedAt), ...(thread && { thread }),
+      ...(memory.id.startsWith("account-") && { account: true as const }), ...(noted.has(memory.id) && { inNote: true as const }),
+    }
+  })
+  return { outcome: "recalled", memories: recalled, ...(more && { more }), ...(!recalled.length && { next: input.query ? "Nothing kept matches those words: try others, or no query for the newest." : "Nothing is kept for this Thread yet." }) }
 }

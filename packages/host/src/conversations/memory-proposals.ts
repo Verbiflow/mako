@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto"
+import { existsSync, statSync } from "node:fs"
+import { isAbsolute } from "node:path"
 import { ConfigProposals, PROPOSED_NEXT, type ConfigProposalsDeps, type ProposalStore } from "../base/config-proposals.js"
 import type { ApexRefused, MemorySaveInput, MemorySaveResult } from "../contracts/apexes.js"
-import type { MemoryProposal } from "../contracts/config-kinds.js"
+import { MemoryProposalSchema, type MemoryProposal } from "../contracts/memory-proposal.js"
+import { ProposalFile } from "../base/proposal-file.js"
 import type { ConfigProposalView } from "../contracts/config-proposals.js"
 import { MERGES_MAX, liveMemory, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
 
@@ -90,7 +93,19 @@ export class MemoryProposals {
    * `memory_save` with `merges`: the lesson and the older ones it folds in, proposed for the person. Each named lesson
    * must be one this Thread reads, kept on this device and not replaced already.
    */
-  async act(conversation: string, at: { thread?: string; folder?: string; reads: readonly Memory[] }, input: MemorySaveInput): Promise<MemorySaveResult> {
+  /**
+   * `reads`: the lessons the Thread reads, or another folder's with `folder` (a consolidation run reads every folder's
+   * from a folder of its own). Either way it's a proposal.
+   */
+  async act(conversation: string, at: { thread?: string; folder?: string; reads(folder?: string): readonly Memory[] }, input: MemorySaveInput): Promise<MemorySaveResult> {
+    if (input.folder !== undefined) {
+      if (input.scope === "you") return { refused: "invalid", why: "folder goes with scope folder or you-folder: scope you is everywhere already." }
+      if (!isAbsolute(input.folder) || !existsSync(input.folder) || !statSync(input.folder).isDirectory()) return { refused: "invalid", why: `folder must be an absolute path of an existing folder: ${input.folder} isn't.` }
+    }
+    return this.#act(conversation, { ...(at.thread && { thread: at.thread }), ...((input.folder ?? at.folder) && { folder: input.folder ?? at.folder }), reads: at.reads(input.folder) }, input)
+  }
+
+  async #act(conversation: string, at: { thread?: string; folder?: string; reads: readonly Memory[] }, input: MemorySaveInput): Promise<MemorySaveResult> {
     await this.#deps.store.load()
     const ids = [...new Set(input.merges ?? [])]
     if (!ids.length || ids.length > MERGES_MAX) return { refused: "invalid", why: `merges names 1 to ${MERGES_MAX} lessons by the ids memory_recall gives them.` }
@@ -132,4 +147,9 @@ export class MemoryProposals {
       form: { fields: [], prose: { unit: "rule", before: proposal.merges.map(line), after: [line(proposal)] } },
     }
   }
+}
+
+/** Merge proposals kept in `file` (`<dataRoot>/proposals/memory.json`). */
+export function openMemoryProposals(deps: Omit<MemoryProposalsDeps, "store">, file: string): MemoryProposals {
+  return new MemoryProposals({ ...deps, store: new ProposalFile(file, MemoryProposalSchema) })
 }
