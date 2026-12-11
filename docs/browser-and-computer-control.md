@@ -418,6 +418,22 @@ An unchanged semantic observation refreshes its refs to the newest backend
 node ids. If the exact target disappears after an action dispatch, the outcome
 is `target-closed`/`unknown`; no other tab is selected and nothing is retried.
 
+A screenshot gives at most one image pixel per CSS pixel (fewer under `maxSide` or the 16-megapixel budget), in the
+format asked for, with the device pixel ratio and a clip in CSS pixels beside it. An area inside the view is taken
+from an unclipped capture of the whole view, never a CDP clip, because a clip resizes Chromium's capture surface:
+a screencast someone is watching gets frames of the clip's size, and a visible window would show them too. When the
+caller wants a JPEG of the whole view and the view is already at one pixel per CSS pixel (a device pixel ratio of
+1 and no classic scrollbar to leave out), Chromium encodes that JPEG at the requested quality and nothing else
+touches it. Every other shot (a PNG, a region or element, a resize for a higher ratio or `maxSide`, a scrollbar
+crop) starts from a lossless PNG of the view that sharp crops, resizes and encodes. The direct JPEG is checked
+against the crop and resize the sharp path would make and is taken again losslessly if either would change it, so
+both paths return the same format, size and fields. Skipping the PNG saved about 11 ms of a 48 ms screenshot at
+the median on a Mac (`scripts/bench-control-actions.ts`, headless Chrome at a ratio of 1). Chromium and sharp both
+encode with libjpeg-turbo, and the two JPEGs decoded to identical pixels. A Linux page that scrolls has a 15 px
+classic scrollbar and keeps the PNG path: cropping a JPEG from Chromium measured 3 ms slower than the PNG path in a
+2-CPU container and lost 2 dB. A higher ratio also keeps the PNG path, since only a clip would let Chromium do the
+resize. The page metrics and the window's size and ratio are read concurrently before the capture.
+
 A Chromium that Mako starts on a profile of its own never reaches the operating
 system's keychain. This covers the machine's browser, a cloud worker's, the
 artifact poster's, and every test and benchmark browser.

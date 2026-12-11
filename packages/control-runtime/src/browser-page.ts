@@ -57,7 +57,16 @@ export async function screenshotGeometry(
   },
   signal: AbortSignal
 ) {
-  const metrics = await pageMetrics(connection, sessionId, signal)
+  // Both reads are independent, so they share one round trip's wait.
+  const [metrics, evaluated] = await Promise.all([
+    pageMetrics(connection, sessionId, signal),
+    connection.send(
+      "Runtime.evaluate",
+      { expression: "({density: window.devicePixelRatio, width: window.innerWidth, height: window.innerHeight})", returnByValue: true },
+      signal,
+      sessionId
+    ),
+  ])
   const visible = metrics.cssVisualViewport
   const content = metrics.cssContentSize
   if (
@@ -95,14 +104,7 @@ export async function screenshotGeometry(
           }
   const capturedViewport = z
     .object({ result: z.object({ value: z.object({ density: z.number().positive().max(16), width: z.number().positive(), height: z.number().positive() }) }) })
-    .parse(
-      await connection.send(
-        "Runtime.evaluate",
-        { expression: "({density: window.devicePixelRatio, width: window.innerWidth, height: window.innerHeight})", returnByValue: true },
-        signal,
-        sessionId
-      )
-    ).result.value
+    .parse(evaluated).result.value
   const density = capturedViewport.density
   const longest = Math.max(area.width, area.height)
   const scale = Math.min(

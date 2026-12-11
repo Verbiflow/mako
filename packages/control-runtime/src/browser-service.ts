@@ -1340,12 +1340,20 @@ export class BrowserService {
         options.fullPage || Boolean(box || region),
       clip: geometry.clip,
     })))
-    let result = inViewport
-      ? ScreenshotSchema.parse(await send({
-          format: "png", optimizeForSpeed: true, captureBeyondViewport: false,
-        }))
-      : await clipped()
-    if (inViewport) {
+    if (!inViewport) return { result: await clipped(), geometry }
+    // Image pixels per CSS pixel the caller gets: at most one, less under maxSide or the pixel budget.
+    const wanted = area.scale * geometry.devicePixelRatio
+    // When the whole view at one image pixel per device pixel is what was asked for, Chromium encodes the final JPEG
+    // itself: no lossless PNG to encode, decode, crop and encode again, which cost a frame or more of each screenshot.
+    // Anything else (a PNG, a crop, a scrollbar to leave out, a resize) starts from a lossless view and goes through
+    // sharp below. The JPEG is checked against the crop and resize that path would make, and only used if they'd do
+    // nothing, so what the caller gets has the same format, size and clip either way.
+    let encoded = format === "jpeg" && !box && !region && Math.abs(geometry.devicePixelRatio - wanted) < 0.005 &&
+      Math.abs(geometry.captureWidth - visible.clientWidth) < 0.5 && Math.abs(geometry.captureHeight - visible.clientHeight) < 0.5
+    let result = ScreenshotSchema.parse(await send(encoded
+      ? { format: "jpeg", quality, optimizeForSpeed: true, captureBeyondViewport: false }
+      : { format: "png", optimizeForSpeed: true, captureBeyondViewport: false }))
+    for (;;) {
       const pixels = Buffer.from(result.data, "base64")
       const size = imageSize(pixels)
       if (size.width * size.height > 16_000_000)
@@ -1356,24 +1364,28 @@ export class BrowserService {
       // Chromium can return the view with fewer pixels than its CSS size says
       // (seen on a 1971-px background tab); a crop would shrink what was asked
       // for. The clipped capture pauses any screencast around it instead.
-      const wanted = area.scale * geometry.devicePixelRatio
-      if (Math.min(sx, sy) < wanted * 0.995) result = await clipped()
-      else {
-        const left = Math.floor((area.x - visible.pageX) * sx), top = Math.floor((area.y - visible.pageY) * sy)
-        const right = Math.min(size.width, Math.ceil((area.x + area.width - visible.pageX) * sx))
-        const bottom = Math.min(size.height, Math.ceil((area.y + area.height - visible.pageY) * sy))
-        const sharp = await heavy.sharp.load("browser screenshot area")
-        let image = sharp(pixels, { limitInputPixels: 16_000_000 }).extract({ left, top, width: right - left, height: bottom - top }).resize({
-          width: Math.max(1, Math.round(area.width * wanted)),
-          height: Math.max(1, Math.round(area.height * wanted)),
-          fit: "inside", withoutEnlargement: true,
-        })
-        image = format === "png" ? image.png() : image.jpeg({ quality })
-        result.data = (await image.toBuffer()).toString("base64")
-        geometry.clip = { ...area, x: visible.pageX + left / sx, y: visible.pageY + top / sy, width: (right - left) / sx, height: (bottom - top) / sy }
+      if (Math.min(sx, sy) < wanted * 0.995) return { result: await clipped(), geometry }
+      const left = Math.floor((area.x - visible.pageX) * sx), top = Math.floor((area.y - visible.pageY) * sy)
+      const right = Math.min(size.width, Math.ceil((area.x + area.width - visible.pageX) * sx))
+      const bottom = Math.min(size.height, Math.ceil((area.y + area.height - visible.pageY) * sy))
+      const width = Math.max(1, Math.round(area.width * wanted)), height = Math.max(1, Math.round(area.height * wanted))
+      geometry.clip = { ...area, x: visible.pageX + left / sx, y: visible.pageY + top / sy, width: (right - left) / sx, height: (bottom - top) / sy }
+      if (encoded) {
+        // sharp's fit "inside" without enlargement leaves an image no larger than the target as it is.
+        if (left === 0 && top === 0 && right === size.width && bottom === size.height && size.width <= width && size.height <= height)
+          return { result, geometry }
+        encoded = false
+        result = ScreenshotSchema.parse(await send({ format: "png", optimizeForSpeed: true, captureBeyondViewport: false }))
+        continue
       }
+      const sharp = await heavy.sharp.load("browser screenshot area")
+      let image = sharp(pixels, { limitInputPixels: 16_000_000 }).extract({ left, top, width: right - left, height: bottom - top }).resize({
+        width, height, fit: "inside", withoutEnlargement: true,
+      })
+      image = format === "png" ? image.png() : image.jpeg({ quality })
+      result.data = (await image.toBuffer()).toString("base64")
+      return { result, geometry }
     }
-    return { result, geometry }
   }
 
   /**
