@@ -82,6 +82,9 @@ try {
   assert.equal(agentAskLine(asks[0]!.want), "Wants to add the skill release")
   assert.ok(asks[0]!.want.kind === "proposal" && asks[0]!.want.cwd === project, "its card names the project")
   assert.equal(existsSync(join(project, ".agents", "skills", "release")), false, "nothing written yet")
+  const card = skills.view((await skills.ready()).proposal(proposed.proposal)!)
+  assert.deepEqual(card.form, { fields: [{ label: "Name", after: "release" }, { label: "Description", after: "Use to cut a release." }], prose: { unit: "paragraph", before: [], after: ["Tag, then push."] } }, "its card reads SKILL.md as a form, never its lines")
+  assert.equal(card.project, project, "and names the project")
   const decided = await (await skills.ready()).decide(proposed.proposal, true)
   assert.equal(decided.status, "approved")
   assert.match(await readFile(join(project, ".agents", "skills", "release", "SKILL.md"), "utf8"), /name: release\ndescription: "Use to cut a release."\n---\n\nTag, then push.\n/)
@@ -91,6 +94,7 @@ try {
   // Stale: the skill changed after an edit was proposed, so approving applies nothing.
   const edit = await act({ action: "edit", scope: "project", name: "release", description: "Use to cut a release.", body: "Tag, push, announce.", clientKey: "p2" })
   assert.ok("outcome" in edit && edit.outcome === "proposed")
+  assert.deepEqual(skills.view((await skills.ready()).proposal(edit.proposal)!).form.prose, { unit: "paragraph", before: ["Tag, then push."], after: ["Tag, push, announce."] }, "an edit's card has both sides to mark")
   await writeFile(join(project, ".agents", "skills", "release", "SKILL.md"), "---\nname: release\ndescription: Changed by hand.\n---\n\nHand.\n")
   assert.equal((await (await skills.ready()).decide(edit.proposal, true)).status, "stale")
   assert.match(await readFile(join(project, ".agents", "skills", "release", "SKILL.md"), "utf8"), /Hand\./, "the person's edit stands")

@@ -134,7 +134,8 @@ written at once; the project's (`.agents/skills` in the Thread's checkout) and
 the person's (`~/.agents/skills`, which follows the account and is spread to
 Claude and Antigravity at once) are config proposals (`ConfigProposals`, kind
 `skill`, kept in `<dataRoot>/proposals/skill.json`), approved on their Inbox
-card, which shows SKILL.md's change line by line. With the person's "Agents
+card, which shows SKILL.md as a form: its name and description as fields, its
+instructions as paragraphs. With the person's "Agents
 may add skills" (`agents.addTools`, which follows the account) they apply at
 once, but an agent's third removal in ten minutes still waits for the person.
 A skill whose text looks like a key is refused; a removed one goes to Mako's
@@ -152,14 +153,23 @@ applied only while the file is still that revision). A server on Mako's list may
 be a project's (`McpListServer.project`: its GitHub repository's key, else its
 repository's common folder here, `folderProject`), which reaches only Threads
 there. One Inbox card shows every kind but automations' (`ConfigProposalCard`,
-`mako:config-proposal`, `ProposalCards`): where it applies, the agent's reason,
-the change line by line, and a server's values by name only. Each kind has its
+`mako:config-proposal`, `ProposalCards`): where it applies, by the project's
+name with its folder (shortened with `~`) in the tooltip; the agent's reason; the
+change as a form, never a file's lines; and a server's values by name only. The
+host sends each kind's `ProposalForm` (settings by label, prose as rules or
+paragraphs, both sides whole) and `proposal-form.ts` marks it in place with the
+automation form's pieces (#2170): a rule reads as prose in the interface's font
+("Adds a rule: …"), a changed one with the rule it replaces struck and quiet
+under it, a removed one struck, the rules it leaves folded under it; a server's
+or a hook's settings are labelled fields, its command or address the only inline
+code. A monospace `+` line diff was the rejected look: proposals read like a
+form. Each kind has its
 own "Agents may …" switch at its point of use (`agents.addServers` in MCP
 servers, `agents.editRules` in Memory, `agents.editHooks` in Hooks and commands,
 beside `agents.addTools` in Skills), off by default and following the account;
 a run of removals of any kind (`RemovalHold`, shared with `skill`) waits for the
 person whatever they say. `scripts/test-config-proposals.ts` covers the kinds,
-`test:automations-ui` their cards.
+`test:proposal-form` how a card reads each, `test:automations-ui` their cards.
 Settings › Rules & skills (`history-section.tsx`, `BackupHistory` in
 `tools/backup-history.ts`, `mako:backups`, `mako:backup-restore`) lists what
 those backups and native config's (`<dataRoot>/backups/native-config`,
