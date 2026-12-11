@@ -470,40 +470,50 @@ for (const flow of flows) {
 }
 
 let sceneResult: { renderer: string; idleFps: number; actingFps?: number; pausedFps?: number } | undefined
+// The step the scene phase is on, so a software renderer too slow to answer within a cell's 30 s names where it stopped.
+let sceneStep = "load"
 if (flags.three) {
-  // Each phase counts the frames the page drew over two seconds, read on the page's own counter.
-  const frames = async () => Number(lastLine(await js(`const n = await state.tab.evaluate("window.sceneFrames"); return n`)))
-  await js(`await state.tab.navigate(${JSON.stringify(`${origin}/scene`)}); await state.tab.waitFor({selector:"canvas"}); return "ok"`)
-  await new Promise((resolve) => originalSetTimeout(resolve, 2_500))
-  const renderer = lastLine(await js(`const r = await state.tab.evaluate("window.glRenderer"); return r`))
-  const phase = async (during: () => Promise<void>) => {
-    const before = await frames()
-    const started = performance.now()
-    await during()
-    return round(((await frames()) - before) / ((performance.now() - started) / 1000))
+  try {
+    // Each phase counts the frames the page drew over two seconds, read on the page's own counter.
+    const frames = async () => Number(lastLine(await js(`const n = await state.tab.evaluate("window.sceneFrames"); return n`)))
+    await js(`await state.tab.navigate(${JSON.stringify(`${origin}/scene`)}); await state.tab.waitFor({selector:"canvas"}); return "ok"`)
+    await new Promise((resolve) => originalSetTimeout(resolve, 2_500))
+    sceneStep = "renderer"
+    const renderer = lastLine(await js(`const r = await state.tab.evaluate("window.glRenderer"); return r`))
+    const phase = async (during: () => Promise<void>) => {
+      const before = await frames()
+      const started = performance.now()
+      await during()
+      return round(((await frames()) - before) / ((performance.now() - started) / 1000))
+    }
+    const idle = () => new Promise<void>((resolve) => originalSetTimeout(resolve, 2_000))
+    sceneStep = "idle"
+    const idleFps = await phase(idle)
+    // Under software GL the scene draws a frame every few seconds, and every screenshot waits for one, so the acting
+    // phase would measure the renderer rather than the agent. Below 5 fps the scene result is the idle rate alone.
+    if (idleFps < 5) sceneResult = { renderer, idleFps }
+    else {
+      sceneStep = "acting"
+      // An agent working on the page: a click every 200 ms for two seconds, each after a small screenshot.
+      const actingFps = await phase(async () => {
+        const until = performance.now() + 2_000
+        while (performance.now() < until) {
+          await js(`await state.tab.click({x:20,y:20,view:(await state.tab.screenshot({maxSide:256})).view}); return "ok"`)
+          await new Promise((resolve) => originalSetTimeout(resolve, 200))
+        }
+      })
+      await idle()
+      sceneResult = { renderer, idleFps, actingFps, pausedFps: await phase(idle) }
+    }
+    console.log(
+      sceneResult.actingFps === undefined
+        ? `three.js scene (${renderer}): ${idleFps} fps idle, too slow to measure while the agent acts`
+        : `three.js scene (${renderer}): ${idleFps} fps idle, ${sceneResult.actingFps} fps while the agent acts, ${sceneResult.pausedFps} fps two seconds after it pauses`,
+    )
+  } catch (error) {
+    if (!(error instanceof Error)) throw error
+    console.log(`three.js scene: not measured, the ${sceneStep} step got no answer (${error.message.split("\n")[0]})`)
   }
-  const idle = () => new Promise<void>((resolve) => originalSetTimeout(resolve, 2_000))
-  const idleFps = await phase(idle)
-  // Under software GL the scene draws a frame every few seconds, and every screenshot waits for one, so the acting
-  // phase would measure the renderer rather than the agent. Below 5 fps the scene result is the idle rate alone.
-  if (idleFps < 5) sceneResult = { renderer, idleFps }
-  else {
-    // An agent working on the page: a click every 200 ms for two seconds, each after a small screenshot.
-    const actingFps = await phase(async () => {
-      const until = performance.now() + 2_000
-      while (performance.now() < until) {
-        await js(`await state.tab.click({x:20,y:20,view:(await state.tab.screenshot({maxSide:256})).view}); return "ok"`)
-        await new Promise((resolve) => originalSetTimeout(resolve, 200))
-      }
-    })
-    await idle()
-    sceneResult = { renderer, idleFps, actingFps, pausedFps: await phase(idle) }
-  }
-  console.log(
-    sceneResult.actingFps === undefined
-      ? `three.js scene (${renderer}): ${idleFps} fps idle, too slow to measure while the agent acts`
-      : `three.js scene (${renderer}): ${idleFps} fps idle, ${sceneResult.actingFps} fps while the agent acts, ${sceneResult.pausedFps} fps two seconds after it pauses`,
-  )
 }
 
 const environment = {

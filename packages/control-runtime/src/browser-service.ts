@@ -59,7 +59,6 @@ const targetsResult = z.lazy(() => z.object({ targetInfos: z.array(targetInfo) }
 /** A `Target.targetCreated` event's params: read for every target the browser makes, so its schema is made once. */
 const targetCreated = z.lazy(() => z.object({ targetInfo }))
 const sessionResult = z.lazy(() => z.object({ sessionId: z.string() }))
-const browserVersion = z.lazy(() => z.object({ userAgent: z.string() }))
 /**
  * Chrome's and the extension's words for a debugger session that no longer
  * exists while its tab may live on, as when Chromium detaches an extension
@@ -68,6 +67,8 @@ const browserVersion = z.lazy(() => z.object({ userAgent: z.string() }))
 const SESSION_GONE = ["Session with given id not found", "Detached while handling command", EXTENSION_SESSION_GONE]
 const sessionGone = (message: string) => SESSION_GONE.some((words) => message.includes(words))
 const TARGET_GONE = /No target with given id|Target closed/i
+/** `Browser.getVersion`: its user agent says whether the browser is headless. */
+const browserVersion = z.lazy(() => z.object({ userAgent: z.string() }))
 const pointResult = z.lazy(() => z.object({
   result: z.object({
     value: z.union([
