@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.176.0"
+    "version": "0.174.0"
   },
   "about": "Read missing.md and tell me what it says. Don't look for it anywhere else. A read of a file that does not exist fails, and the answer says so.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/10/rollout-2026-12-10T22-44-32-01a26221-3119-7c92-9dbd-65bad9ce2c6a.jsonl",
+      "path": ".codex/sessions/2026/12/04/rollout-2026-12-04T14-52-55-01a2418b-438d-7800-bc6b-03103240299e.jsonl",
       "known": []
     }
   ]

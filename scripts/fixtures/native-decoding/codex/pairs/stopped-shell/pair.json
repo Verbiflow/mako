@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.176.0"
+    "version": "0.174.0"
   },
   "about": "Run `tail -f notes.md` in the shell. A long shell command the person stops while it runs.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/10/rollout-2026-12-10T22-45-15-01a26221-d9d9-7af0-b53b-16f10546e9ac.jsonl",
+      "path": ".codex/sessions/2026/12/04/rollout-2026-12-04T14-53-39-01a2418b-effb-7a70-8ba2-0daf2fff007a.jsonl",
       "known": []
     }
   ]

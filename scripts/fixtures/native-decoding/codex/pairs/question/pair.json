@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.176.0"
+    "version": "0.174.0"
   },
   "about": "Ask me with your question tool, once, whether the release should ship on Friday or Monday, then tell me what I picked. Don't run commands. A question with two options, answered with the first, then the answer.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/10/rollout-2026-12-10T22-44-38-01a26221-488b-7112-8dc1-be7df19912be.jsonl",
+      "path": ".codex/sessions/2026/12/04/rollout-2026-12-04T14-53-03-01a2418b-6345-7cb2-9de6-7ae1f6bf7378.jsonl",
       "known": []
     }
   ]
