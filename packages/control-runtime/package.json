@@ -23,7 +23,8 @@
     "./cli": "./dist/control-cli.js",
     "./mcp": "./dist/control-mcp.js",
     "./heavy-packages": "./dist/heavy-packages.js",
-    "./processes": "./dist/processes.js"
+    "./processes": "./dist/processes.js",
+    "./chromium-flags": "./dist/chromium-flags.js"
   },
   "bin": {
     "mako-control": "dist/control-cli.js"

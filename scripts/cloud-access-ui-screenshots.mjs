@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 // Settings › Integrations from `scripts/cloud-access-check.html` (src/dev/cloud-access-check.tsx), in Settings' own
 // panes: the account's clouds with a test passed, AWS's guided setup in its views and narrowed to a project, a refusal
@@ -40,6 +41,7 @@ try {
         "--hide-scrollbars",
         "--allow-file-access-from-files",
         `--user-data-dir=${join(work, "profile")}`,
+        ...ownProfileChromiumFlags(),
         `--window-size=${width},${height}`,
         "--virtual-time-budget=10000",
         ...flags,

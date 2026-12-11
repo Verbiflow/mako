@@ -33,6 +33,7 @@ import { ControlPreviews } from "@mako/host/control/previews"
 import { sweepAbandonedLaunches } from "../packages/control-runtime/src/launch-folders.js"
 import { BrowserCommandSchema, BrowserTargetSchema } from "../packages/control-runtime/src/contracts/browser-control.js"
 import { browserFixture } from "./browser-control-fixture.js"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 const { values: flags } = parseArgs({ options: { out: { type: "string" }, runs: { type: "string" } } })
 const RUNS = Number(flags.runs ?? 25)
@@ -68,7 +69,7 @@ const page = `<title>Bench</title><main>
 const root = await mkdtemp(join(tmpdir(), "mako-bench-local-control-"))
 const chromium = spawn(
   executable,
-  ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(root, "profile")}`, "--no-first-run", "--no-default-browser-check", "about:blank"],
+  ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(root, "profile")}`, ...ownProfileChromiumFlags(), "--no-first-run", "--no-default-browser-check", "about:blank"],
   { stdio: ["ignore", "ignore", "pipe"] }
 )
 const endpoint = await new Promise<string>((done, fail) => {

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { BrowserService } from "@mako/control-runtime/browser"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 import { MACHINE_BROWSER_ID, MachineBrowser, writeMachineCaptureExtension } from "@mako/control-runtime/desktop"
 
 /**
@@ -53,6 +54,12 @@ assert.ok(first!.args.includes("--headless"))
 assert.ok(first!.args.includes(`--user-data-dir=${profile}`))
 assert.ok(first!.args.includes("--remote-debugging-port=0"))
 assert.ok(!first!.args.includes("--no-sandbox"), "the sandbox stays on unless the machine can't give it")
+// Its own profile never reaches the operating system's keychain: a dialog for "Chromium Safe Storage" stalls its
+// navigations until the person answers it.
+assert.deepEqual(ownProfileChromiumFlags("darwin"), ["--use-mock-keychain"])
+assert.deepEqual(ownProfileChromiumFlags("linux"), ["--password-store=basic"])
+assert.deepEqual(ownProfileChromiumFlags("win32"), [])
+for (const flag of ownProfileChromiumFlags()) assert.ok(first!.args.includes(flag), `a headless launch passes ${flag}`)
 assert.ok(!existsSync(join(profile, "DevToolsActivePort")), "a killed Chromium's port file is never read")
 assert.equal(browser.status()[0]!.connection.status, "connected")
 
@@ -99,7 +106,7 @@ const headedFlags = (await launches()).at(-1)!.args
 assert.equal(headed.definition.foreground, true, "its tabs open in front on the agents' display")
 assert.equal(machine.definition.foreground, undefined, "a headless one's open behind, as asked")
 assert.ok(!headedFlags.includes("--headless"), `a headed launch isn't headless: ${headedFlags.join(" ")}`)
-for (const flag of ["--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling", "--enable-unsafe-swiftshader", "--start-maximized", "--window-position=0,0"])
+for (const flag of ["--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling", "--enable-unsafe-swiftshader", "--start-maximized", "--window-position=0,0", ...ownProfileChromiumFlags()])
   assert.ok(headedFlags.includes(flag), `the headed launch has ${flag}: ${headedFlags.join(" ")}`)
 assert.ok(!first!.args.includes("--start-maximized") && !first!.args.includes("--disable-renderer-backgrounding"), "a headless launch has no window flags")
 headed.close()

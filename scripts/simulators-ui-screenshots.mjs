@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 // Settings › Integrations from `scripts/simulators-check.html` (src/dev/simulators-check.tsx), light and dark, at every
 // step a Mac meets: only the Command Line Tools, waiting for Xcode, too little disk, Xcode to finish (and its password
@@ -52,6 +53,7 @@ try {
         "--hide-scrollbars",
         "--allow-file-access-from-files",
         `--user-data-dir=${join(work, "profile")}`,
+        ...ownProfileChromiumFlags(),
         `--window-size=${size}`,
         "--virtual-time-budget=10000",
         ...flags,

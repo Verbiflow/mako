@@ -150,6 +150,7 @@ const scenePage = `<!doctype html><title>Bench scene</title><style>html,body{mar
 <button id="poke" style="position:fixed;left:8px;top:8px;z-index:1">Poke</button>
 <script type="module">
 import * as THREE from "/three/three.module.js";
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight); document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene(); const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100); camera.position.z = 30;
@@ -206,6 +207,7 @@ const chromium = spawn(
     "--headless=new",
     "--remote-debugging-port=0",
     `--user-data-dir=${join(root, "profile")}`,
+    ...ownProfileChromiumFlags(),
     "--no-first-run",
     "--no-default-browser-check",
     "--window-size=1280,800",
