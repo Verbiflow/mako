@@ -3,18 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import { ControlPreviewImage } from "./control-preview-image"
 import { controlPreviewStream } from "@/state/control-preview"
 
-export function NativeControlPreview({
-  id,
-  poster,
-  className = "block max-h-64 w-full object-contain",
-  onSize,
-}: {
-  id: string
-  poster?: NonNullable<ControlPreview["frame"]>
-  className?: string
-  /** The window's video size, once it plays and whenever the window resizes: the card takes its shape from it. */
-  onSize?: (size: { width: number; height: number }) => void
-}) {
+export function NativeControlPreview({ id, poster, className = "block max-h-64 w-full object-contain" }: { id: string; poster?: NonNullable<ControlPreview["frame"]>; className?: string }) {
   const video = useRef<HTMLVideoElement>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -85,10 +74,6 @@ export function NativeControlPreview({
       playsInline
       aria-label="Live application window"
       className={className}
-      onResize={(event) => {
-        const { videoWidth: width, videoHeight: height } = event.currentTarget
-        if (width && height) onSize?.({ width, height })
-      }}
     />
   )
 }
