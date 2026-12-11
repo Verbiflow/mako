@@ -616,8 +616,6 @@ async function audit() {
               fps: 60,
               maxSide: 1920,
               maxDurationMs: durationMs + 30_000,
-              // The marker check reads pixels at fixed places in the saved video; zoom, on by default, crops them away.
-              zoom: false,
             },
           })
         : undefined
