@@ -79,15 +79,25 @@ export function ControlPreviewPointer({ id, live }: { id: string; live: boolean 
     let shownRipple = ""
     let lastDraw = 0
     const rippleUrls = new Map<string, string>()
+    // A page's first blur compiles its filter, which held one frame for about 200 ms in measurement: the pointer then
+    // jumped on its first glide. Draw the hidden pointer blurred and all but transparent for two frames first.
+    let warming = 2
+    pointer.src = svgUrl(pointerSvg({ height: 26, accent: accent(container) }))
+    pointer.style.filter = "blur(1px)"
     const hide = () => {
-      pointer.style.opacity = "0"
+      pointer.style.opacity = warming > 0 ? "0.01" : "0"
       click.style.opacity = "0"
     }
     const draw = (time: number) => {
       frame = undefined
+      if (warming > 0) warming--
       const trail = controlPointerTrail(id)
       const picture = media(container)
-      if (!trail || !picture) return hide()
+      if (!trail || !picture) {
+        hide()
+        if (warming > 0) schedule()
+        return
+      }
       const now = Date.now()
       const view = { width: trail.width, height: trail.height }
       const box = contentBox(picture, trail.width / trail.height)

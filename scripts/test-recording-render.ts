@@ -1,6 +1,21 @@
 import assert from "node:assert/strict"
 import sharp from "sharp"
-import { RecordingRenderer, type RecordingOverlay } from "../packages/control-runtime/src/recording-render.js"
+import { RecordingOverlaySchema, RecordingRenderer, type RecordingOverlay } from "../packages/control-runtime/src/recording-render.js"
+import { pointerAt } from "../packages/control-runtime/src/pointer-motion.js"
+
+// Every pose the motion makes crosses to the video worker, which refuses a command it can't parse and so ends the
+// recording: moves every way round, including straight away from the rest heading, must all parse.
+{
+  const view = { width: 1280, height: 720 }
+  const around = Array.from({ length: 16 }, (_, index) => {
+    const angle = (index / 16) * 2 * Math.PI
+    return { at: 1000 * (index + 1), x: 640 + Math.cos(angle) * 500, y: 360 + Math.sin(angle) * 300, pressed: index % 3 === 0 }
+  })
+  for (let at = 0; at <= 17_000; at += 7) {
+    const { pose } = pointerAt(around, at, view, { working: true })
+    if (pose) assert.ok(RecordingOverlaySchema.safeParse({ pose }).success, `The worker takes the pose at ${at}: ${JSON.stringify(pose)}`)
+  }
+}
 
 const renderer = new RecordingRenderer()
 /** The pointer at rest on a point, as `pointerAt` poses it between moves. */

@@ -227,7 +227,8 @@ function PreviewCard({
             />
           )
         )}
-        {activity?.kind === "browser" ? <ControlPreviewPointer id={id} live={!paused} /> : null}
+        {/* Every kind: a tab's pointer comes from its input, an app window's from the driver's clicks. */}
+        {activity ? <ControlPreviewPointer id={id} live={!paused} /> : null}
         {zoomed ? null : (
           <button
             type="button"

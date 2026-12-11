@@ -13,21 +13,35 @@ a CSS `matrix()` about the tip, and a recording maps the still sprite's pixels t
 cannot drift apart.
 
 - A glide follows a cubic Bézier arc. Eight bends are scored and the one that stays in the picture, bows about 12%
-  of the distance and prefers bowing upward wins; a hop under a tenth of the diagonal goes straight. Progress along
-  the arc is an underdamped spring (damping 0.8, about 1% overshoot), so the pointer settles instead of stopping dead.
-- In a recording a glide takes 150–350 ms, growing with the square root of the distance as a share of the picture's
-  diagonal; live it takes 110–220 ms, because live input waits for it (below).
-- The pointer leans into its travel (at most 16°) and stretches along it (at most 1.12×) at speed, squashes for
-  140 ms as the button goes down, and each click ripples: a soft disc under a ring that widens and fades over 520 ms.
-- It appears with a 160 ms fade, blur and grow, and leaves the same way over 240 ms. Before the first input there is
-  no pointer; the first glide starts from the middle of the picture.
+  of the distance and prefers bowing upward wins; a hop under a tenth of the diagonal goes straight.
+- Progress along the arc is a minimum-jerk curve on a clock that runs a little fast early: the pointer gathers speed
+  from rest, peaks at about 2.1 times its average speed a little before halfway and settles softly. The first version
+  used a spring released from rest, which peaked at 2.95 times its average 15% in: the pointer jumped off its start.
+- A glide takes 280–650 ms, growing with the square root of the distance as a share of the picture's diagonal, live
+  and in video alike. The first version took 150–350 ms (110–220 ms live), so a long move covered up to 136 pixels a
+  frame at 60 fps and read as laggy jumps. Now the largest step is about 55 pixels a frame, measured by tracking
+  the pointer in decoded video, and `scripts/test-recording-motion.ts` holds a long move under an eighteenth of the
+  diagonal a frame. Live input waits for the glide, so this is also what watching costs an agent per move.
+- In flight the arrowhead turns its tip to face its travel, like something flying: it turns in over the first fifth
+  of the move and back to its rest heading (`POINTER_REST_HEADING`, up and to the left) over the last third, so it
+  lands pointing as a pointer does. The turn is measured through the move's chord, so a move straight away from the
+  rest heading never flips direction between frames; a short hop only tilts, at most 40°. It stretches along its
+  travel (at most 1.12×) at speed, squashes for 140 ms as the button goes down, and each click ripples: a soft disc
+  under a ring that widens and fades over 520 ms.
+- It appears with a 160 ms fade, blur and grow, and leaves the same way over 240 ms; once it has left there is no
+  pose, so the live view stops drawing. Before the first input there is no pointer; the first glide starts from the
+  middle of the picture.
 - After a click it stays on its target for 120 ms before leaving, shortening the next glide (to 50 ms at least) when
   the next input follows closely. A drag with the button held never glides back in time.
 - While the agent is working and the pointer has rested 1.2 s, it drifts in a small figure-eight, so a thinking agent
   does not look frozen. The live view steps that drift at 30 fps and drops it for reduced motion.
-- The artwork is Mako's own: a dark arrow with a white rim, an accent glow in two layers (a wide soft halo and a
-  crisp edge, so it reads on white and on dark pages) and a contact shadow. Its height follows the picture, at least
-  4.2% of its height and 30 page pixels. The glow is the theme accent (`--sea` live, `POINTER_ACCENT` in video).
+- The artwork is Mako's own: a tail-less arrowhead with swept wings and a notched base, a dark body with a thin white
+  rim, and an accent glow in two layers (a tight bright edge and a wide soft halo, so it reads on white and on dark
+  pages). Its frame is square and centred on the tip, so a turn never carries the glow outside it. Its length follows
+  the picture, at least 3.6% of its height and 26 page pixels. The glow is the theme accent (`--sea` live,
+  `POINTER_ACCENT` in video).
+- The pointer layer is drawn per output frame from the motion, never per captured page frame: a page that changes a
+  few times a second still shows the pointer gliding at the display's rate live and at the encoder's rate in video.
 
 ### Recordings
 
@@ -46,7 +60,9 @@ tab's pointer input (`ControlPreviews.point` → `BrowserService.previewPointer`
 (`BrowserConnection.gateInput`, `live-pointer.ts`), so the click lands where the person sees the pointer land. Order
 is kept, and drag steps, presses and releases in place and moves under 2 px pass at once. Nobody watching means no
 gate and no added time. The desk draws the pointer over the picture (`control-preview-pointer.tsx`) with the same
-motion, mapped through the picture's `object-fit` box, and lets it leave when the agent stops.
+motion, mapped through the picture's `object-fit` box, and lets it leave when the agent stops. A page's first CSS blur compiles its
+filter, which held one frame for about 200 ms in measurement and made the first glide jump, so the hidden pointer is
+drawn blurred and all but transparent for its first two frames.
 
 ## Keys
 
@@ -90,9 +106,10 @@ last picture with the pointer, and names it in the receipt's `poster`.
 ## Prior art
 
 Codex's desktop app (checked in its 26.1204 bundle) draws its agent's pointer live over its in-app browser: an
-arrowhead sprite with a coloured glow, moved by springs along a cubic Bézier chosen from about twenty candidate arcs,
-with short moves taken straight, and the agent's input waits for the pointer to arrive. Mako took the lessons (spring
-motion on scored arcs, a pointer that reads at video size, input that waits only while it is watched) with its own
+arrowhead sprite with a coloured glow that turns to its path's tangent, moved by springs along a cubic Bézier chosen
+from about twenty candidate arcs over about 0.3–0.75 s, with short moves taken straight, and the agent's input waits
+for the pointer to arrive. Mako took the lessons (eased motion on scored arcs long enough to read, an arrowhead that
+flies along its path, a pointer that reads at video size, input that waits only while it is watched) with its own
 artwork, and draws the same pointer into its recordings.
 
 `scripts/test-recording-motion.ts` checks the motion rules, `scripts/test-live-pointer.ts` the live gate, `scripts/test-recording-render.ts` what is drawn, and

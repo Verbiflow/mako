@@ -15,7 +15,8 @@ const pose = z.lazy(() => z.object({
   opacity: z.number().min(0).max(1),
   blur: z.number().min(0).max(8),
   scale: z.number().min(0).max(2),
-  lean: z.number().min(-90).max(90),
+  // In flight the arrowhead turns all the way to face its travel, so any heading is a pose.
+  lean: z.number().min(-200).max(200),
   stretch: z.number().min(0.5).max(2),
   travel: z.number().min(-360).max(360),
   driftX: z.number().min(-8).max(8),
