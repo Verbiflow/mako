@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
@@ -19,6 +20,8 @@ const root = await mkdtemp(join(tmpdir(), "mako-native-shutdown-"))
 const memory = new SessionMemory(join(root, "memory.sqlite"), { pid: process.pid, startedAt: Date.now(), label: "shutdown fixture" })
 const unregister: (() => void)[] = []
 const releases: string[] = []
+/** Claims released while their child still ran: none may be, at any moment of the shutdown. */
+const releasedLive: string[] = []
 const directories: string[] = []
 const pending: Promise<void>[] = []
 const gates: (() => void)[] = []
@@ -33,6 +36,12 @@ async function until(predicate: () => boolean | Promise<boolean>): Promise<void>
     assert.ok(performance.now() < deadline, "Owned work did not reach its expected boundary")
     await delay(5)
   }
+}
+/** Whether the fixture child a running ref started is still alive (its pid is the `ready` file it wrote). */
+function childAlive(ref: ThreadRef): boolean {
+  let pid: number
+  try { pid = Number(readFileSync(join(dirname(ref.path), "ready"), "utf8")) } catch { return false }
+  try { process.kill(pid, 0); return true } catch { return false }
 }
 const runs = new NativeRuns(providerHost, () => {}, {
   assessResume: async ref => {
@@ -50,6 +59,7 @@ const runs = new NativeRuns(providerHost, () => {}, {
       }
       memory.release(ref.harness, ref.nativeId, token)
       releases.push(ref.path)
+      if (childAlive(ref)) releasedLive.push(ref.path)
     }
   },
 })
@@ -108,14 +118,27 @@ try {
     }
   }
   assert.equal(claimed, families.length)
-  const drain = runs.stop(100)
-  const failedDrain = assert.rejects(drain, /ownership was retained/)
+  // The drain times out while every child still runs. Its timeout is 1 ms, shorter than any step of the runner's own
+  // stop (process-runner's stopGroup re-checks a group every 20 ms and sends SIGKILL 100 ms after SIGTERM), and what it
+  // left is read as it rejects, before any later timer or child's close can run. Read after the children's `stopping`
+  // files instead, a starved runner (CI's 2-vCPU gate) had already killed them by then and released their claims.
+  const drain = runs.stop(1)
+  let leftAtTimeout: { releases: number; work: number } | undefined
+  const failedDrain = assert.rejects(drain.catch((error: unknown) => {
+    leftAtTimeout = { releases: releases.length, work: runs.lifecycleWork().length }
+    throw error
+  }), /ownership was retained/)
   assert.equal(runs.stop(100), drain, "Concurrent shutdown callers join the exact drain")
   await assert.rejects(runs.resume({ ...refs[0]!, path: join(root, "late") }, "late resume"), /shutting down/)
-  await Promise.all(directories.map(directory => until(async () => { try { await readFile(join(directory, "stopping")); return true } catch { return false } })))
   await failedDrain
-  assert.equal(releases.length, 0, "SIGTERM and drain timeout cannot release a live child claim")
-  assert.equal(runs.lifecycleWork().length, families.length * 5)
+  assert.equal(leftAtTimeout?.releases, 0, "SIGTERM and drain timeout cannot release a live child claim")
+  assert.equal(leftAtTimeout?.work, families.length * 5, "A timed-out drain leaves every owned run and preparation visible")
+  // Every child heard SIGTERM, or was already gone: one a loaded runner hadn't scheduled within the runner's 100 ms got
+  // its SIGKILL before it could write that it heard it.
+  const running = refs.filter(ref => ref.nativeId === "running" || ref.nativeId === "release-retry")
+  await Promise.all(running.map(ref => until(async () => {
+    try { await readFile(join(dirname(ref.path), "stopping")); return true } catch { return !childAlive(ref) }
+  })))
   for (const release of gates) release()
   await Promise.all(pending)
   assert.equal(built, families.length * 3, "Late command construction may finish; admission still forbids its spawn")
@@ -133,6 +156,7 @@ try {
   assert.equal(runs.lifecycleWork().length, 0)
   await runs.stop()
   assert.equal(releases.length, families.length, "Repeated settled shutdown cannot release twice")
+  assert.deepEqual(releasedLive, [], "No claim was released while its child still ran")
   console.log(`Native shutdown: ${families.length} shared families; uncaptured children, delayed close, timeout retention, late preparation fences and exact failed-release retry verified`)
 } finally {
   for (const release of gates) release()
