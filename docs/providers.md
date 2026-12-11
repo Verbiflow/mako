@@ -300,7 +300,7 @@ time, against a gateway the driver names in `MAKO_PROOF_CLOUDS` whose
 the host's process group and removes its folders): opened, a start keeps
 its row (with its launch digest, `cloudFinInputSha256`, and its folder's
 committed source, or with `workspace.branch` that branch's pushed tip in each
-repository, as `docs/cloud-experience.md` says) before the account reserves it,
+repository, else with `workspace.base` base's, as `docs/cloud-experience.md` says) before the account reserves it,
 under the Thread this device lists for its lead (`listedThreadOf`, so a Fin
 starts one as its lead does), and makes it into its own
 cloud Thread (`cloudFinThread(op)`), then is placed there through

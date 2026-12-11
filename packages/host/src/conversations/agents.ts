@@ -222,7 +222,7 @@ import { TurnWaits } from "./turn-waits.js"
 import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMet, turnWaitMovedNote, type ShiverFin, type TurnWait, type TurnWaitItem, type TurnWaitLine } from "../contracts/turn-waits.js"
 import { AFTER_WAIT, type TurnWaitInput, type TurnWaitResult } from "../contracts/thread-tools.js"
 import { AgentPlaces, placeName, type AwayRefused, type NoticePost, type OutboxNotice, type PlacedAsk, type PlaceLink, type ResolvedPlace, type TreeAccount } from "./agent-places.js"
-import { checkedFinSource } from "./fin-source.js"
+import { baseBranch, checkedFinSource, type FinSourceStart } from "./fin-source.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/fin-source.js"
 import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
@@ -471,10 +471,11 @@ export interface CloudFins {
   /** The harnesses the cloud's machines run, as the cloud says. */
   harnesses(): Promise<readonly string[]>
   /**
-   * The Fin's folder as a committed, pushed source (`captureFinSource`), or with `branch`, the workspace branch it's
-   * asked to start on, that branch's pushed tip in each of the folder's repositories; throws, saying why, when it isn't one.
+   * The Fin's folder as a committed, pushed source (`captureFinSource`), or with `start`, the pushed tip of the
+   * workspace branch it's asked to work on, or with none of its base, in each of the folder's repositories; throws,
+   * saying why, when it isn't one.
    */
-  capture(folder: string, branch?: string): Promise<CommittedFinSource>
+  capture(folder: string, start: FinSourceStart | undefined): Promise<CommittedFinSource>
   reserve(start: CloudFinStart): Promise<CloudFinAnswer>
   start(place: CloudFinPlace): Promise<CloudFinPlaced>
   cancel(start: CloudFinStart): Promise<CloudFinAnswer>
@@ -2847,11 +2848,13 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (!cwd) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} in the cloud starts from its project's committed, pushed source, and this Thread has no folder to take it from. Pass cwd, or leave place out to start it here.`)
       const folder = cwd
       const made = await this.cloudAway(op, apex, asked, tier, harness, target.thread, folder).catch((error) => ({ refused: errorMessage({ error }) }))
-      const branch = asked.workspace?.branch
+      const { branch, base } = asked.workspace ?? {}
       if ("refused" in made)
         return this.refuse(op, "place-unavailable", branch
           ? `A ${FIN_WORD} in the cloud on the branch ${branch} starts from that branch's pushed tip in each repository of ${folder}, and it has none: ${made.refused}. Push ${branch} in each, with anything uncommitted or unpushed on it here, or leave place out to start it here.`
-          : `A ${FIN_WORD} in the cloud starts from this project's committed, pushed source, and ${folder} isn't one: ${made.refused}. Commit and push it, pass workspace with a branch pushed in each repository, or leave place out to start it here.`)
+          : base
+            ? `A ${FIN_WORD} in the cloud from the base ${base} starts from the pushed tip of the branch ${baseBranch(base)} in each repository of ${folder}, and it has none: ${made.refused}. Its machine clones a branch, so a tag or a commit can't be its base: name a branch pushed in each repository, push what ${baseBranch(base)} has here, or leave place out to start it here.`
+            : `A ${FIN_WORD} in the cloud starts from this project's committed, pushed source, and ${folder} isn't one: ${made.refused}. Commit and push it, pass workspace with a branch pushed in each repository, or leave place out to start it here.`)
       cloudAway = made
     }
     const origin = remote ?? cloudAway?.repository.url
@@ -3058,7 +3061,8 @@ export class Agents implements AgentOperations, ConversationChildren {
    * and the start the account knows it by, its launch digest covering everything it launches.
    */
   private async cloudAway(op: string, apex: Apex, input: AgentsStartInput, tier: AccessTier, harness: string, thread: string, folder: string): Promise<CloudAway> {
-    const source = await this.deps.cloudFins!.capture(folder, input.workspace?.branch)
+    const workspace = input.workspace
+    const source = await this.deps.cloudFins!.capture(folder, workspace?.branch ? { branch: workspace.branch } : workspace?.base ? { base: workspace.base } : undefined)
     // A project folder's: its machine makes this folder's own path, with each repository at its place in it.
     let base = folder
     while (base.length > 1 && base.endsWith("/")) base = base.slice(0, -1)

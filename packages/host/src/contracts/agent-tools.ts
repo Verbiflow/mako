@@ -1006,7 +1006,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         fast: "Only when the person asked: true for the fast lane.",
         access: "plan, chat, ask, edits, auto, full or deny, at most yours (the default).",
         place: "here, device:<name> or cloud (\"in the cloud\", \"keep it going while my Mac sleeps\"; only on a harness that runs there: agents_status room.cloud). Absent: where there's room, said in the answer.",
-        workspace: "Its own worktree on branch, made from base if new. Absent: your folder and branch, for reading or one writer.",
+        workspace: "Its own worktree on branch, made from base if new. Absent: your folder and branch, for reading or one writer. In the cloud: it starts at branch's pushed tip in each repository (push it first), or with no branch at base's, a pushed branch; absent, at your folder's committed, pushed source.",
         title: "A few words the person sees for it.",
         role: `worker (default), reviewer, verifier, researcher, or lead: a ${FIN_WORD} that starts its own.`,
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",
