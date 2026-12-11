@@ -1,5 +1,3 @@
-import { z } from "zod"
-
 /**
  * What tells the person a Session needs them, as every surface says it (`@mako/protocol/attention`): the five kinds,
  * the rule a Session's change is one of them by, and the one wording. The desktop, the web app and the account's Web
@@ -64,38 +62,3 @@ export type NotificationPermission =
   | "default"
   | "unsigned"
   | "unsupported"
-
-/** The packaged Mac app's notification settings helper (`usage/mac-banners.ts`). */
-export const BANNER_HELPER = "mako-notification-status"
-export const BannerReadoutSchema = z.lazy(() => z.object({
-  authorization: z.enum(["authorized", "provisional", "ephemeral", "denied", "not-determined", "timeout", "unknown"]),
-  alert: z.enum(["enabled", "disabled", "not-supported", "unknown"]),
-  alertStyle: z.enum(["none", "banner", "alert", "unknown"]).optional(),
-}))
-export type BannerReadout = z.infer<typeof BannerReadoutSchema>
-
-/** Authorized with alert style "None" shows nothing: denied. */
-export function permissionFromReadout(readout: BannerReadout): NotificationPermission | null {
-  switch (readout.authorization) {
-    case "authorized":
-    case "provisional":
-    case "ephemeral":
-      return readout.alert === "disabled" || readout.alertStyle === "none" ? "denied" : "granted"
-    case "denied":
-      return "denied"
-    case "not-determined":
-      return "default"
-    case "timeout":
-    case "unknown":
-      return null
-  }
-}
-
-export function parseBannerReadout(text: string): BannerReadout | undefined {
-  try {
-    const parsed = BannerReadoutSchema.safeParse(JSON.parse(text))
-    return parsed.success ? parsed.data : undefined
-  } catch {
-    return undefined
-  }
-}

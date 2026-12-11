@@ -16,10 +16,6 @@ export function ComputerUse() {
   const state = useMcp((value) => value)
   useEffect(() => {
     void mcp.load()
-    // The grants are given in System Settings, beside the permission card: read them again on coming back.
-    const again = () => void mcp.refreshPermissions()
-    window.addEventListener("focus", again)
-    return () => window.removeEventListener("focus", again)
   }, [])
   return (
     <>

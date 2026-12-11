@@ -17,7 +17,6 @@ import type { JsonValue } from "../contracts/json.js"
 import type { Advertisement, ClientSessionOverSockets, Payload } from "@mako/protocol"
 import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
-import type { MacBanners } from "../contracts/notice-route.js"
 import { FileAccountEventCursors, memoryAccountEventCursors } from "./account-event-cursor.js"
 import type { UsageDigest } from "@mako/protocol/account-usage"
 import type { MachineTime, ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
@@ -410,7 +409,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   media,
   removed,
   liveVersions,
-  banners,
   deviceTrust,
   directRoutes,
   runLogs,
@@ -444,8 +442,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   sessions?: SessionPublishing
   /** This Mac's signed files and nothing else (`readSignedFile`): what a phone's transcript draws its media from. */
   signedFiles?: (request: Request) => Promise<Response>
-  /** Mako's banner settings on this Mac (`readMacBanners`): a Mac whose banners won't show isn't one its person is at. */
-  banners?: () => Promise<MacBanners | undefined>
   /** The host's recurring work: the account's word on whether the person is at this Mac runs there. */
   jobs: Pick<HostJobs, "every">
   /** On while a client watches: the account's cloud Fin limits are read for what windows show only then. */
@@ -653,14 +649,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
 
   // While its person is at this Mac, the account holds their notices: the Mac's own banner is the one they see.
   const attention = attendable(machine, onMac())
-    ? new CloudAttention({ idle: macIdleSeconds, ...(banners && { banners }), say: (attending) => cloud.attend(attending), signedIn: () => status === "signed-in", log: (message, fields) => hostLog("cloud", message, fields) })
+    ? new CloudAttention({ idle: macIdleSeconds, say: (attending) => cloud.attend(attending), signedIn: () => status === "signed-in", log: (message, fields) => hostLog("cloud", message, fields) })
     : undefined
   jobs.every("read the account's cloud Fin limits", CLOUD_FIN_LIMITS_MS, () => cloud.cloudFinLimits(CLOUD_FIN_LIMITS_MS).then(() => {}, () => {}), { firstAfterMs: 0, ...(watched && { needs: [watched] }) })
   attention?.start(jobs, watched)
 
-  // Where an ask that needs the person goes from this Mac now, and why, for Settings › Notifications to say. Null where
-  // the host never says its person is at it (a screenless host, Linux, Windows): its asks go as the account decides.
-  methods.handle("mako:notice-route", () => attention?.route() ?? null)
   methods.handle("mako:account-usage-places", () => cloud.accountUsage())
   methods.handle("mako:cloud-account", () => cloud.ready())
   // Another device asks, through the gateway, how else this one is reached (`@mako/protocol/direct-routes`).

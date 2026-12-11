@@ -769,7 +769,7 @@ async function start() {
     socket: () => runtime.socket,
     role,
     handlers: {
-      ...machineAnswers(focusForPermission, directory),
+      ...machineAnswers(focusForPermission),
       "agent-pointer": async (pointer) => (await pointerOverlay()).show(pointer),
       ...pages.handlers,
       ...video.handlers,

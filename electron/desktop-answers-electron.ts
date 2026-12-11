@@ -6,7 +6,6 @@ import { deskPageForWindow } from "./desk-browser-window.js"
 import { askDeviceGrant } from "./device-grant-prompt.js"
 import type { DesktopHandlers } from "./desktop-link.js"
 import { electronWindowCapturer } from "./window-capture-electron.js"
-import type { PermissionGuide } from "./permission-card-electron.js"
 
 export interface DeskPageAnswersInput {
   /** A hidden window on the desk for agents to drive, already loading its preview. */
@@ -75,22 +74,15 @@ export function deskPageAnswers({ agentView, frame }: DeskPageAnswersInput): Des
 const permissionReaders = () => Promise.all([import("@mako/host/control/computer-permissions"), import("@mako/control-runtime/desktop")])
 
 /** What only the desktop app the person opened can answer about their Mac: Mako.app's grants and the windows on its screen. */
-export function machineAnswers(focus: () => void, directory?: string): DesktopHandlers {
+export function machineAnswers(focus: () => void): DesktopHandlers {
   const granted = { packaged: app.isPackaged, appRoot: app.getAppPath() }
-  let guide: Promise<PermissionGuide> | undefined
-  // On a Mac, asking for the grants shows the card beside System Settings (`permission-card-electron.ts`).
-  const permissionGuide = (directory: string) => (guide ??= import("./permission-card-electron.js").then((card) => card.appPermissionGuide(directory, granted)))
   return {
     "computer-permissions": async () => {
       const [{ computerPermissions }, { linuxDesktop }] = await permissionReaders()
       return computerPermissions(granted, electronPrivacy, linuxDesktop())
     },
     "computer-permissions-request": async () => {
-      const [{ computerPermissions, requestComputerPermissions }, { linuxDesktop }] = await permissionReaders()
-      if (process.platform === "darwin" && directory) {
-        await (await permissionGuide(directory)).guide()
-        return computerPermissions(granted, electronPrivacy, linuxDesktop())
-      }
+      const [{ requestComputerPermissions }] = await permissionReaders()
       return requestComputerPermissions(granted, electronPrivacy, { focus, openUrl: (url) => shell.openExternal(url) })
     },
     "window-thumbnails": () => electronWindowCapturer.windows(),

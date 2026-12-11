@@ -59,9 +59,8 @@ export function computerPermissions(app: GrantedApp, readings: PrivacyReadings |
   }
 }
 
-/** The System Settings pane that holds a grant, which the desktop's permission card stands beside (`permission-card.ts`). */
-export function privacyPaneUrl(step: "accessibility" | "screen-recording"): string {
-  return `x-apple.systempreferences:com.apple.preference.security?${step === "accessibility" ? "Privacy_Accessibility" : "Privacy_ScreenCapture"}`
+function privacyPane(pane: "Privacy_Accessibility" | "Privacy_ScreenCapture"): string {
+  return `x-apple.systempreferences:com.apple.preference.security?${pane}`
 }
 
 /**
@@ -131,7 +130,7 @@ export async function requestComputerPermissions(
     await new Promise((resolve) => setTimeout(resolve, 500))
     const permissions = computerPermissions(app, readings, linuxDesktop())
     if (!permissions.accessibility)
-      await openUrl(privacyPaneUrl("accessibility"))
+      await openUrl(privacyPane("Privacy_Accessibility"))
     return permissions
   }
   if (readings.screen() !== "granted") {
@@ -139,7 +138,7 @@ export async function requestComputerPermissions(
     await requestScreenRecording()
     const permissions = computerPermissions(app, readings, linuxDesktop())
     if (permissions.screenRecording !== "granted")
-      await openUrl(privacyPaneUrl("screen-recording"))
+      await openUrl(privacyPane("Privacy_ScreenCapture"))
     return permissions
   }
   return computerPermissions(app, readings, linuxDesktop())

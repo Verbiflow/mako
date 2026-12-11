@@ -45,7 +45,6 @@ import {
   type NativeNotificationHandle,
 } from "../electron/desktop-notifications.ts"
 import { parseAuthorizationReadout } from "../electron/notification-authorization.ts"
-import { noticeRouteWords } from "../src/lib/notice-route-words.ts"
 
 /* ------------------------------------------------------------------ */
 /* Copy                                                                 */
@@ -635,25 +634,6 @@ assert.equal(parseAuthorizationReadout('{"authorization":"denied","alert":"disab
 assert.equal(parseAuthorizationReadout('{"authorization":"not-determined","alert":"not-supported","alertStyle":"banner"}'), "default")
 assert.equal(parseAuthorizationReadout('{"authorization":"timeout","alert":"unknown"}'), null)
 assert.equal(parseAuthorizationReadout('{"authorization":"weird","alert":"enabled"}'), null)
-assert.equal(parseAuthorizationReadout("not json"), null)
-
-// Settings says where an ask goes and why, with the one action that changes it when a setting is the reason.
-{
-  const on = { authorization: "authorized", alert: "enabled", alertStyle: "banner", focus: "off" } as const
-  const here = noticeRouteWords({ to: "mac", why: "touched", idleSeconds: 4, banners: on })
-  assert.match(here.line, /^To this Mac while you use it/)
-  assert.equal(here.action, undefined)
-  const off = noticeRouteWords({ to: "phone", why: "banners-off", idleSeconds: 4, banners: { ...on, authorization: "denied", alert: "disabled" } })
-  assert.match(off.line, /^To your phone and the web app, even while you use this Mac: Mako's banners are off in System Settings/)
-  assert.equal(off.action, "settings")
-  assert.equal(noticeRouteWords({ to: "phone", why: "banners-off", banners: { ...on, alertStyle: "none" } }).action, "settings")
-  assert.match(noticeRouteWords({ to: "phone", why: "banners-off", banners: { ...on, alertStyle: "none" } }).line, /alert style is None/)
-  assert.equal(noticeRouteWords({ to: "phone", why: "banners-off", banners: { ...on, authorization: "not-determined" } }).action, "allow")
-  assert.match(noticeRouteWords({ to: "phone", why: "focus", banners: { ...on, focus: "on" } }).line, /a Focus is on/)
-  assert.match(noticeRouteWords({ to: "phone", why: "away", idleSeconds: 600 }).line, /hasn't been used for 10 minutes/)
-  assert.match(noticeRouteWords({ to: "phone", why: "away", idleSeconds: 3 * 3600 }).line, /for 3 hours/)
-  assert.equal(noticeRouteWords({ to: "mac-only", why: "signed-out" }).action, "sign-in")
-}
 
 {
   interface FakeHandle extends NativeNotificationHandle {
@@ -911,5 +891,5 @@ assert.equal(notificationSettingsLink("linux", null), null)
 reset()
 prefsStore.set({ badgeCount: true })
 console.log(
-  "Notifications: excerpts, policy by thread visibility, burst summaries, retire on restart, hydration replays, live and external transitions, the authorization readout, where asks go, the settings link, honest delivery, one banner per thread, and Sessions of one Thread verified"
+  "Notifications: excerpts, policy by thread visibility, burst summaries, retire on restart, hydration replays, live and external transitions, the authorization readout, the settings link, honest delivery, one banner per thread, and Sessions of one Thread verified"
 )

@@ -448,7 +448,6 @@ export const HOST_CHANNELS = [
   "mako:native-submit",
   "mako:navigate-tree",
   "mako:new-session",
-  "mako:notice-route",
   "mako:notification-permission",
   "mako:notify",
   "mako:notify-dismiss",

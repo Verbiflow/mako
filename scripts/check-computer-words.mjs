@@ -23,10 +23,6 @@ const MAC_ONLY = [
   "packages/host/src/contracts/simulators.ts",
   "src/components/settings/simulators-section.tsx",
   "packages/protocol/src/borrow-words.ts",
-  // Where asks go turns on a Mac's banner settings, which only a Mac's host reads (`mako:notice-route`).
-  "src/lib/notice-route-words.ts",
-  // The card that guides macOS's Accessibility and Screen Recording grants beside System Settings.
-  "electron/permission-card.ts",
 ]
 /**
  * Still in the Mac's words, to be done: the phone and browser client names a computer somewhere else, one of several

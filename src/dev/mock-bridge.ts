@@ -2477,8 +2477,6 @@ export function installMockBridge() {
       return "reset"
     },
     accountUsagePlaces: async () => mockAccountUsage(Date.now()),
-    // A Mac in use whose banners show: asks stay here.
-    noticeRoute: async () => ({ to: "mac" as const, why: "touched" as const, idleSeconds: 4, banners: { authorization: "authorized" as const, alert: "enabled" as const, alertStyle: "banner" as const, focus: "off" as const } }),
     ...mockCloudMachine(emit),
     accountCooldowns: async (harness: string, name: string) => mockCooldowns.get(`${harness}:${name}`) ?? [],
     usageShown: async () => undefined,

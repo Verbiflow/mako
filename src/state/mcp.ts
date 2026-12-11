@@ -133,13 +133,6 @@ export const mcp = {
     }
   },
 
-  /** Mako's grants as macOS says them now; quietly, as a refresh keeps the last reading on a failure. */
-  async refreshPermissions() {
-    if (!hasBridge()) return
-    const permissions = await getMako().computerPermissions().catch(() => undefined)
-    if (permissions) mcpStore.set({ permissions })
-  },
-
   async requestComputerPermissions() {
     if (!hasBridge()) return
     try {

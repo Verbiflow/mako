@@ -4459,7 +4459,6 @@ const inputs = {
     ]),
   "mako:navigate-tree": () => z.tuple([z.string()]),
   "mako:new-session": () => z.tuple([]),
-  "mako:notice-route": () => z.tuple([]),
   "mako:notification-permission": () => z.tuple([]),
   "mako:notify": () =>
     z.tuple([
@@ -5939,7 +5938,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:native-submit", "conversations"],
   ["mako:navigate-tree", "workspaces"],
   ["mako:new-session", "workspaces"],
-  ["mako:notice-route", "usage"],
   ["mako:open-in-editor", "workspaces"],
   ["mako:open-session", "workspaces"],
   ["mako:open-tab", "workspaces"],
