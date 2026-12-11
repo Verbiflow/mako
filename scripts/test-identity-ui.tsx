@@ -227,42 +227,6 @@ try {
   mock.timers.tick(1_000)
   await flush()
   assert.equal(statusReads, 5, "the replaced deadline cannot invalidate a healthy status")
-
-  // A pull request refused for a limit the status didn't know yet: the status is read again, says the limit, and ref
-  // events while it holds ask for nothing (the desk sent 100 refused calls a minute, 2026-12-11). The host lifting the
-  // limit early is heard within a minute, long before GitHub's reset.
-  {
-    const root = "/fixture/storm"
-    let statusReads = 0, pullReads = 0
-    let reply: GitHubStatus = gh
-    Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
-      githubStatus: async () => { statusReads++; return reply },
-      userAvatar: async () => undefined,
-      pullRequest: async () => {
-        pullReads++
-        if (reply === gh && pullReads === 1) {
-          reply = { ...gh, limited: { until: Date.now() + 60 * 60_000 } }
-          throw new Error("GitHub is rate limiting this login until 09:05:57.000 UTC on 2026-12-11.")
-        }
-        return null
-      },
-    } } })
-    showRepository(root)
-    githubStore.set({ status: undefined, statusRoot: undefined, root: undefined })
-    await github.refresh(root, "fix")
-    assert.equal(pullReads, 1)
-    assert.equal(statusReads, 2, "the refusal reads the status again, once")
-    assert.ok(githubStore.get().status?.limited)
-    for (let event = 0; event < 100; event++) await github.refresh(root, "fix")
-    assert.equal(pullReads, 1, "a hundred ref events while the limit holds ask for no pull request")
-    assert.equal(statusReads, 2, "nor for the status")
-    reply = gh
-    mock.timers.tick(60_000)
-    await flush()
-    await flush()
-    assert.equal(statusReads, 3, "a minute on, the host is asked whether the limit still holds")
-    assert.equal(pullReads, 2, "and the pull request is read as soon as it doesn't")
-  }
 } finally {
   mock.timers.reset()
   sessionStore.set({ git: originalGit })

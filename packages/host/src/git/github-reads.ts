@@ -78,7 +78,7 @@ const MAX_READS = 512
 export const VALIDATOR_CHARS = 8 * 1024 * 1024
 
 type Runner = (cwd: string, args: string[], env: Readonly<Record<string, string>> | undefined, now: () => number) => Promise<string>
-interface Entry { until: number; value: Promise<string>; repository?: true; repositoryFailed?: true; limited?: true }
+interface Entry { until: number; value: Promise<string>; repository?: true; repositoryFailed?: true }
 interface Deps {
   run: Runner
   common(cwd: string): Promise<string>
@@ -87,50 +87,16 @@ interface Deps {
   exists?(cwd: string): Promise<boolean>
   now(): number
   /** Fixed labels and counters only: never arguments, query text, output, authentication or repository names. */
-  trace?(event: "request" | "cached" | "limited" | "lifted" | "anonymous" | "unchanged", kind: string, detail?: Readonly<Record<string, string | number>>): void
+  trace?(event: "request" | "cached" | "limited" | "unchanged", kind: string): void
 }
 
-/**
- * The rate-limit pool a `gh` call spends, as GitHub names it in `x-ratelimit-resource`: REST spends `core` (`search`
- * and `code_search` for its searches), and every `gh pr`, `gh issue` and `gh repo` command is GraphQL. Undefined for
- * `api rate_limit`, which spends nothing. GitHub keeps each pool apart, so a spent one stops only the calls that spend it.
- */
-export function githubResource(args: readonly string[]): string | undefined {
-  if (args[0] === "api") {
-    // The endpoint, not a flag's value (`-H "Accept: …"`, `-X GET`).
-    const path = args.slice(1).find(arg => /^\/?[a-z_]+(\/|$)/.test(arg))?.replace(/^\//, "") ?? ""
-    if (path === "rate_limit") return undefined
-    if (path === "graphql") return "graphql"
-    if (path.startsWith("search/code")) return "code_search"
-    return path.startsWith("search/") ? "search" : "core"
-  }
-  // `repo view --json` is read over REST (`repositoryArgs` in github.ts); runs, workflows and releases are REST too.
-  if (args[0] === "repo" && args[1] === "view" && args.includes("--json")) return "core"
-  return ["run", "workflow", "release", "cache", "secret", "variable", "gist", "ssh-key", "gpg-key"].includes(args[0] ?? "") ? "core" : "graphql"
-}
-
-/** How often a block GitHub can be asked about is checked against `GET /rate_limit`, which costs nothing of the limit. */
-export const LIMIT_CHECK_EVERY_MS = 60_000
-/** The longest a secondary limit with no `Retry-After` waits after GitHub refused it again and again. */
-const SECONDARY_MOST_MS = 16 * 60_000
-const RateLimits = z.lazy(() => z.object({ resources: z.record(z.string(), z.object({ remaining: z.number(), reset: z.number() })) }))
-interface Block { until: number; secondary: boolean; checkedAt: number; strikes: number }
-
-/**
- * A transport refusal carries the original deadline through cached reads and tool preflights. `resource` is the pool
- * GitHub said was spent. `secondary`: a limit `GET /rate_limit` can't see (a secondary limit, or any answer with
- * `Retry-After`), so it lasts as long as GitHub said.
- */
+/** A transport refusal carries the original deadline through cached reads and tool preflights. */
 export class GitHubRateLimitError extends Error {
   readonly retryAt: number
-  readonly resource: string
-  readonly secondary: boolean
-  constructor(retryAt: number, resource = "core", secondary = false) {
+  constructor(retryAt: number) {
     super(githubRateLimitWords(retryAt))
     this.name = "GitHubRateLimitError"
     this.retryAt = retryAt
-    this.resource = resource
-    this.secondary = secondary
   }
 }
 
@@ -163,48 +129,18 @@ export class GitHubCliMissing extends Error {
   }
 }
 
-/**
- * What GitHub answers a request that reached it with no token, as `gh` sends when its token can't be read (a locked
- * macOS Keychain): GraphQL says 403 with `x-ratelimit-limit: 0` and a reset an hour out, REST limits the address.
- * Neither is this login's limit. Read as one, a locked Keychain at 08:05 held every pull request for an hour
- * (2026-12-11) while the login had 4,998 of 5,000 left.
- */
-/** What a failed `gh` left: its standard error, and with `--include`, GitHub's response on standard output. */
-const GhFailure = z.lazy(() => z.object({ stderr: z.string().optional(), stdout: z.string().optional() }))
-const ANONYMOUS = /Authenticated requests get a higher rate limit|rate limit exceeded for [\d.:a-f]+[.\s]/i
-
-/** Whether a failure is GitHub answering a request that carried no token. */
-export function githubAnonymous(cause: unknown): boolean {
-  const failure = GhFailure.safeParse(cause)
-  if (!failure.success) return false
-  const response = httpResponse(failure.data.stdout ?? "")
-  return response.headers.get("x-ratelimit-limit") === "0" || ANONYMOUS.test(`${failure.data.stderr ?? ""}\n${response.body}`)
-}
-
-/**
- * Normalise only rate-limit facts; arbitrary gh output is never a user-facing error. The deadline is GitHub's own:
- * `Retry-After` when it sends one, the spent pool's `x-ratelimit-reset` for a primary limit, and only when it says
- * neither, `fallbackMs` (a minute, longer for a secondary limit GitHub keeps refusing, as its documentation asks).
- * `resource`: the pool the request spends, for an answer that doesn't name it.
- */
-export function githubRateLimit(cause: unknown, now: number, resource = "core", fallbackMs = 60_000): GitHubRateLimitError | undefined {
+/** Normalise only rate-limit facts; arbitrary gh output is never a user-facing error. */
+export function githubRateLimit(cause: unknown, now: number, backoffMs = 60_000): GitHubRateLimitError | undefined {
   if (cause instanceof GitHubRateLimitError) return cause
-  const failure = GhFailure.safeParse(cause)
+  const failure = z.object({ stderr: z.string().optional(), stdout: z.string().optional() }).safeParse(cause)
   const stderr = failure.success ? failure.data.stderr ?? "" : ""
-  const response = httpResponse(failure.success ? failure.data.stdout ?? "" : "")
-  const { headers } = response
-  if (githubAnonymous(cause)) return undefined
-  const said = `${stderr}\n${response.body}`
+  const stdout = failure.success ? failure.data.stdout ?? "" : ""
+  const headers = httpResponse(stdout).headers
+  if (!/secondary rate|rate limit|abuse detection|HTTP 429/i.test(stderr) && headers.get("retry-after") === undefined && headers.get("x-ratelimit-remaining") !== "0") return undefined
   const retryAfter = headers.get("retry-after")
-  const secondary = /secondary rate|abuse detection/i.test(said) || response.status === 429 || /HTTP 429/.test(stderr)
-  const spent = headers.get("x-ratelimit-remaining") === "0"
-  if (!secondary && !spent && retryAfter === undefined && !/rate limit/i.test(stderr)) return undefined
-  const pool = headers.get("x-ratelimit-resource") ?? resource
-  const retry = retryAfter === undefined ? NaN : /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - now
-  if (Number.isFinite(retry)) return new GitHubRateLimitError(now + Math.max(retry, 1000), pool, true)
-  const reset = Number(headers.get("x-ratelimit-reset")) * 1000
-  if (spent && !secondary && Number.isFinite(reset) && reset > 0) return new GitHubRateLimitError(Math.max(reset, now + 1000), pool, false)
-  return new GitHubRateLimitError(now + fallbackMs, pool, secondary)
+  const retry = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter ?? "") - now
+  const reset = headers.get("x-ratelimit-remaining") === "0" ? Number(headers.get("x-ratelimit-reset")) * 1000 - now : 0
+  return new GitHubRateLimitError(now + Math.max(backoffMs, Number.isFinite(retry) ? retry : 0, Number.isFinite(reset) ? reset : 0))
 }
 
 /** The login's transport is serial even across repositories; a limit stops admission, including queued work. */
@@ -219,18 +155,16 @@ export class GitHubReads {
   private readonly validators = new Map<string, { etag: string; body: string }>()
   private validatorChars = 0
   private tail: Promise<unknown> = Promise.resolve()
-  /**
-   * What GitHub refused, by login and pool (`authOf:resource`): a spent `graphql` holds GraphQL calls and nothing
-   * else. Kept past its deadline until a call of that pool goes through, to count a secondary limit's repeats.
-   */
-  private readonly blocks = new Map<string, Block>()
+  private blockedUntil = 0
+  private failures = 0
 
   private readonly deps: Deps
 
   constructor(deps: Deps) { this.deps = deps }
 
   async run(cwd: string, args: string[], env?: Readonly<Record<string, string>>, expectedHead?: string): Promise<string> {
-    const auth = authOf(env)
+    // An App's override never shares the person's readings. Hashes stay in memory, never in logs.
+    const auth = createHash("sha256").update(JSON.stringify([process.env.GH_HOST, process.env.GH_REPO, process.env.GH_CONFIG_DIR, process.env.HOME, process.env.GH_TOKEN, process.env.GITHUB_TOKEN, process.env.GH_ENTERPRISE_TOKEN, process.env.GITHUB_ENTERPRISE_TOKEN, env])).digest("hex")
     const explicit = args.indexOf("--repo")
     const common = await this.scope(cwd)
     const scope = explicit >= 0 ? args[explicit + 1]! : common
@@ -285,20 +219,6 @@ export class GitHubReads {
     // No mutation is cached, joined or retried. A write might have succeeded despite a lost response, so forget reads even then.
     try { return await this.send(cwd, args, env) }
     finally { this.forget() }
-  }
-
-  /**
-   * Until when GitHub holds any of `resources` for this login (`env` as a call would pass it), or undefined when it
-   * holds none. Reads no more than what was last heard; a call of the pool checks GitHub again.
-   */
-  limitedUntil(resources: readonly string[] = ["core", "graphql"], env?: Readonly<Record<string, string>>): number | undefined {
-    const auth = authOf(env), now = this.deps.now()
-    let until: number | undefined
-    for (const resource of resources) {
-      const block = this.blocks.get(`${auth}:${resource}`)
-      if (block && block.until > now) until = Math.max(until ?? 0, block.until)
-    }
-    return until
   }
 
   /** Explicit writes re-read successful preflights and invalidate the pushed head; outage backoff is never reset. */
@@ -388,11 +308,6 @@ export class GitHubReads {
       const stderr = CommandFailure.safeParse(cause)
       entry.until = cause instanceof GitHubRepositoryLookupError ? cause.retryAt : this.deps.now() + (stderr.success && REFUSED_HERE.test(stderr.data.stderr) ? REFUSED_HERE_MS : FRESH_MS)
       if (cause instanceof GitHubRepositoryLookupError) entry.repositoryFailed = true
-      // A refusal for a limit goes when the limit does: GitHub lifting it early is heard by the next call.
-      if (cause instanceof GitHubRateLimitError) {
-        entry.until = Math.min(entry.until, cause.retryAt)
-        entry.limited = true
-      }
       throw cause
     })
     this.entries.set(key, entry)
@@ -417,61 +332,27 @@ export class GitHubReads {
   }
 
   private send(cwd: string, args: string[], env?: Readonly<Record<string, string>>): Promise<string> {
-    const resource = githubResource(args)
-    const auth = authOf(env)
     const request = this.tail.catch(() => {}).then(async () => {
-      if (resource) await this.admit(`${auth}:${resource}`, resource, cwd, env)
+      if (this.deps.now() < this.blockedUntil) throw new GitHubRateLimitError(this.blockedUntil)
       this.deps.trace?.("request", args[0]!)
       try {
         const output = await this.deps.run(cwd, args, env, () => this.deps.now())
-        if (resource && (this.blocks.get(`${auth}:${resource}`)?.until ?? Infinity) <= this.deps.now()) this.blocks.delete(`${auth}:${resource}`)
+        if (this.deps.now() > this.blockedUntil + 15 * 60_000) this.failures = 0
         return output
       } catch (cause) {
-        const strikes = resource ? this.blocks.get(`${auth}:${resource}`)?.strikes ?? 0 : 0
-        const limited = githubRateLimit(cause, this.deps.now(), resource ?? "core", Math.min(60_000 * 2 ** strikes, SECONDARY_MOST_MS))
-        if (limited && resource) {
-          const key = `${auth}:${limited.resource}`
-          const prior = this.blocks.get(key)
-          this.blocks.set(key, { until: limited.retryAt, secondary: limited.secondary, checkedAt: this.deps.now(), strikes: limited.secondary ? (prior?.strikes ?? 0) + 1 : 0 })
-          this.deps.trace?.("limited", args[0]!, { resource: limited.resource, why: limited.secondary ? "secondary" : "primary", forMs: limited.retryAt - this.deps.now() })
+        const limited = githubRateLimit(cause, this.deps.now(), 60_000 * 2 ** Math.min(this.failures, 6))
+        if (limited) {
+          this.failures++
+          this.blockedUntil = Math.max(this.blockedUntil, limited.retryAt)
+          this.deps.trace?.("limited", args[0]!)
           throw limited
         }
-        if (githubAnonymous(cause)) this.deps.trace?.("anonymous", args[0]!, { resource: resource ?? "none" })
         throw cause
       }
     })
     this.tail = request
     return request
   }
-
-  /**
-   * Lets a call of `resource` go, or refuses it with GitHub's deadline. A primary limit is checked against
-   * `GET /rate_limit` (free) at most every `LIMIT_CHECK_EVERY_MS`, and only when a call wants the pool: GitHub's
-   * window may have reset, or the block may have come from an answer that wasn't the login's, and either lifts it.
-   * The check never moves the deadline past what GitHub says.
-   */
-  private async admit(key: string, resource: string, cwd: string, env?: Readonly<Record<string, string>>): Promise<void> {
-    const block = this.blocks.get(key)
-    if (!block || block.until <= this.deps.now()) return
-    if (!block.secondary && this.deps.now() - block.checkedAt >= LIMIT_CHECK_EVERY_MS) {
-      block.checkedAt = this.deps.now()
-      const pool = await this.deps.run(cwd, ["api", "rate_limit"], env, () => this.deps.now())
-        .then(output => RateLimits.parse(JSON.parse(output)).resources[resource], () => undefined)
-      if (pool && pool.remaining > 0) {
-        this.blocks.delete(key)
-        for (const [old, entry] of this.entries) if (entry.limited) this.entries.delete(old)
-        this.deps.trace?.("lifted", "api", { resource, earlyMs: block.until - this.deps.now() })
-        return
-      }
-      if (pool && pool.reset * 1000 > this.deps.now()) block.until = Math.min(block.until, pool.reset * 1000)
-    }
-    if (block.until > this.deps.now()) throw new GitHubRateLimitError(block.until, resource, block.secondary)
-  }
-}
-
-/** Which login a call is made as: an App's override never shares the person's readings or limits. Hashes stay in memory, never in logs. */
-function authOf(env?: Readonly<Record<string, string>>): string {
-  return createHash("sha256").update(JSON.stringify([process.env.GH_HOST, process.env.GH_REPO, process.env.GH_CONFIG_DIR, process.env.HOME, process.env.GH_TOKEN, process.env.GITHUB_TOKEN, process.env.GH_ENTERPRISE_TOKEN, process.env.GITHUB_ENTERPRISE_TOKEN, env])).digest("hex")
 }
 
 /** `gh api --include`'s HTTP status and headers, kept out of every consumer's JSON. */

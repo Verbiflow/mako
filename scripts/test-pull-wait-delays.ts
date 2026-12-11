@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { followHostLog } from "@mako/host/base/host-log"
 import { PULL_WATCH_MAX_MS, PullWatch, type PullWait } from "@mako/host/conversations/pull-watch"
 import { PullReadError, readPull } from "@mako/host/git/index"
-import { GitHubRateLimitError, GitHubRepositoryLookupError, LIMIT_CHECK_EVERY_MS } from "@mako/host/git/github-reads"
+import { GitHubRateLimitError, GitHubRepositoryLookupError } from "@mako/host/git/github-reads"
 import { AgentsWorld } from "./lib/agents-world"
 
 const since = 1_000_000
@@ -86,12 +86,10 @@ for (const earlierFailure of [false, true]) {
   })
   if (earlierFailure) { await watch.tick(); now += 2 * 60_000 }
   limited = true; await watch.tick()
-  assert.equal(watch.due(wait.target.key), now + LIMIT_CHECK_EVERY_MS, "a primary limit is asked about again in a minute, in case GitHub lifts it early")
+  assert.equal(watch.due(wait.target.key), until, "backoff uses the shared reader's exact deadline")
   const before = calls
-  now += 30_000; await watch.tick()
-  assert.equal(calls, before, "no read is made sooner than that")
   now = until - 1; await watch.tick()
-  assert.equal(watch.due(wait.target.key), until, "never past the reader's deadline")
+  assert.equal(calls, before, "no read is made during the block")
   assert.equal(notes.length, 0, "twenty minutes of rate limiting never produces unreadable")
   limited = false; now = until; await watch.tick()
   assert.equal(notes.length, 0, "backoff cannot extend an earlier request-failure interval")

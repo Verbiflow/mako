@@ -3,7 +3,7 @@ import { hostFetch, hostStopping, type HostStopping } from "../base/host-stoppin
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { GitHubCliMissing, GitHubReads, GitHubRateLimitError, GitHubRepositoryLookupError, githubRateLimit, githubResource } from "./github-reads.js"
+import { GitHubCliMissing, GitHubReads, GitHubRateLimitError, GitHubRepositoryLookupError, githubRateLimit } from "./github-reads.js"
 import { hostLog } from "../base/host-log.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { findExecutable } from "../base/executable.js"
@@ -72,7 +72,7 @@ async function directGh(cwd: string, args: string[], env?: Readonly<Record<strin
     })
   } catch (cause) {
     if (!repository) throw cause
-    const limited = githubRateLimit(cause, now(), "core")
+    const limited = githubRateLimit(cause, now())
     if (limited) throw limited
     // Only gh's local remote-discovery refusal proves missing setup. HTTP/GraphQL/parse/timeout failures do not.
     const failure = CommandFailure.safeParse(cause)
@@ -95,7 +95,7 @@ function repositoryArgs(args: string[], now: () => number): string[] {
 const readers = new WeakMap<HostStopping, GitHubReads>()
 function gh(cwd: string, args: string[], env?: Readonly<Record<string, string>>, expectedHead?: string): Promise<string> {
   const host = hostStopping()
-  if (!host) return directGh(cwd, args, env).catch(cause => { throw githubRateLimit(cause, Date.now(), githubResource(args) ?? "core") ?? cause })
+  if (!host) return directGh(cwd, args, env).catch(cause => { throw githubRateLimit(cause, Date.now()) ?? cause })
   host.signal.throwIfAborted()
   let reader = readers.get(host)
   if (!reader) {
@@ -105,20 +105,11 @@ function gh(cwd: string, args: string[], env?: Readonly<Record<string, string>>,
       branch: async cwd => (await run("git", ["symbolic-ref", "--short", "HEAD"], { cwd, timeout: TIMEOUT })).stdout.trim(),
       exists: cwd => stat(cwd).then(() => true, () => false),
       now: Date.now,
-      trace: (event, kind, detail) => { if (event !== "cached") hostLog("github", event, { kind, ...detail }) },
+      trace: (event, kind) => { if (event !== "cached") hostLog("github", event, { kind }) },
     })
     readers.set(host, reader)
   }
   return reader.run(cwd, args, env, expectedHead)
-}
-
-/**
- * Until when GitHub holds the pools a pull request needs (REST `core` and `graphql`) for the person's login on this
- * host, or undefined. What was last heard, never a request.
- */
-export function githubLimitedUntil(resources?: readonly string[]): number | undefined {
-  const host = hostStopping()
-  return host ? readers.get(host)?.limitedUntil(resources) : undefined
 }
 
 /** A write needs a fresh preflight; forgetting readings cannot bypass the login's rate-limit gate. */
@@ -294,9 +285,6 @@ export async function githubStatus(cwd: string): Promise<GitHubStatus> {
       parseGitHubRepository
     )
 
-    // Kept readings can say who and where while GitHub holds a pool a pull request spends: said as the limit it is,
-    // so the desk waits for its deadline instead of asking for the pull request and being refused.
-    const until = githubLimitedUntil()
     return {
       installed: true,
       authenticated: true,
@@ -304,7 +292,6 @@ export async function githubStatus(cwd: string): Promise<GitHubStatus> {
       userId: who?.id,
       repo: repo?.nameWithOwner,
       defaultBranch: repo?.defaultBranch,
-      ...(until !== undefined && { limited: { until } }),
     }
   } catch (cause) {
     if (cause instanceof GitHubRepositoryLookupError) return {

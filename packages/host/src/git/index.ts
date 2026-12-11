@@ -28,7 +28,7 @@ export { WorkspaceGit, previewDiffs, treeDiff, treeFiles } from "./workspace-git
 export { hostGit } from "./host-git.js"
 export { CommitAttribution, type CommitAttributionSettings } from "./commit-attribution.js"
 export { PullRequestCredit } from "./pull-request-credit.js"
-export { GitHubRateLimitError, LIMIT_CHECK_EVERY_MS } from "./github-reads.js"
+export { GitHubRateLimitError } from "./github-reads.js"
 export { discoverRepositories, projectRepositories } from "./repository-discovery.js"
 export { checkoutStatuses, type CheckoutStatuses } from "./checkout-status.js"
 export { editPull, forgetGitHubReads, githubApi, openPullsFrom, githubStatus, listBranchPulls, listPullHeads, readPull, PullReadError, RequiredChecks, type GitHubRunner, type PullTarget } from "./github.js"
