@@ -32,7 +32,7 @@ interface PreviewEntry {
   clients: Map<string, string>
   /** The box each watcher draws the frame into, in device pixels. */
   boxes: Map<string, PreviewBox>
-  /** The watchers' combined box last passed to the stream, as `widthxheight`; `full` when a watcher gave none. */
+  /** The last requested sizes of the host capture and the independent frame server cast. */
   demand?: string
   /** Coalesces a viewer's resize drag into one screencast restart. */
   resizeTimer?: NodeJS.Timeout
@@ -605,12 +605,15 @@ export class ControlPreviews {
   }
 
   /** The largest box any live watcher draws into; none when one of them gave no box. */
-  private demand(entry: PreviewEntry): PreviewBox | undefined {
+  private demand(entry: PreviewEntry, forCast = false): PreviewBox | undefined {
     let width = 0,
       height = 0
     for (const [id, until] of entry.watchers) {
       if (until < Date.now()) continue
       const box = entry.boxes.get(id)
+      // A one-shot read without a box needs full pixels from this host. Only a window following the stream
+      // (a held read) needs the frame server to send full pixels before it measures its canvas.
+      if (forCast && !box && !entry.held.has(id)) continue
       if (!box) return undefined
       width = Math.max(width, box.width)
       height = Math.max(height, box.height)
@@ -630,15 +633,14 @@ export class ControlPreviews {
 
   /** The stream learns its viewers draw another size; the tab's capture decides whether that needs other frames. */
   private resize(entry: PreviewEntry) {
-    const demand = this.demand(entry)
-    const key = demand ? `${demand.width}x${demand.height}` : "full"
+    const key = JSON.stringify([this.demand(entry), this.demand(entry, true)])
     if (key === entry.demand) return
     entry.demand = key
     clearTimeout(entry.resizeTimer)
     if (!(entry.stopStream || entry.starting) || !entry.target) return
     entry.resizeTimer = setTimeout(() => {
       // The frame server's own screencast of the tab follows its viewers too.
-      if (entry.tap) this.frames?.resize?.(entry.tap.stream, this.demand(entry))
+      if (entry.tap) this.frames?.resize?.(entry.tap.stream, this.demand(entry, true))
       this.refit(entry)
     }, 150)
     entry.resizeTimer.unref()
@@ -851,7 +853,7 @@ export class ControlPreviews {
     let casts = false
     const cast = casting && ((source: CastSource) => {
       casts = true
-      return casting.call(frames, opened.stream, source, () => this.demand(entry), () => {
+      return casting.call(frames, opened.stream, source, () => this.demand(entry, true), () => {
         if (entry.tap?.stream === opened.stream) this.untap(entry)
       })
     })

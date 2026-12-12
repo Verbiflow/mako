@@ -10,6 +10,11 @@ const diagnoses: { sentAt: number; method: string; sessionId?: string }[] = []
 let answersDiagnosis = true
 server.on("connection", (socket) => socket.on("message", (data) => {
   const { id, method, params, sessionId } = JSON.parse(data.toString())
+  if (method === "Accessibility.getFullAXTree") {
+    socket.send(`{"id":${id},"result":{"nodes":[{"value":1e400}]}}`)
+    socket.send(`{"id":${id},"result":{"nodes":[{"nodeId":"7","__proto__":{"name":"wrong"},"meta":[true,null,0]}]}}`)
+    return
+  }
   calls++
   if (method === "Mako.stallDiagnosis") {
     diagnoses.push({ ...params, sessionId })
@@ -28,6 +33,9 @@ try {
       (error: Error) => error instanceof BrowserFault && error.detail.outcome === outcome)
   }
   assert.equal(calls, 2, "uncertain input is never replayed")
+  assert.deepEqual(await connection.send("Accessibility.getFullAXTree", {}, AbortSignal.timeout(1000)),
+    { nodes: [{ nodeId: "7", meta: [true, null, 0] }] },
+    "An overflowing number invalidates a frame and prototype keys are still omitted from nested objects")
   await assert.rejects(connection.send("Runtime.evaluate", {}, AbortSignal.timeout(20)),
     (error: Error) => error instanceof BrowserFault && error.detail.code === "cancelled" && error.detail.message.includes("Runtime.evaluate"),
     "a request never answered says which it was")
