@@ -371,7 +371,7 @@ export const GLASS = {
   light: { ink: 0.11, lightness: 0.866, faintBoost: 0.11 },
   sea: 0.066,
   land: 0.056,
-  reading: 0.54,
+  reading: 0.66,
   selected: 0.16,
 } as const
 

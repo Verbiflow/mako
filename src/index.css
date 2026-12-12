@@ -2815,7 +2815,14 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
 /* Glass softens the detail immediately behind a dense column of names. */
 [data-window-shell]:has(> .window-backdrop) [data-rail] {
-  background: color-mix(in oklab, var(--shell) 18%, transparent);
+  background: linear-gradient(
+    color-mix(in oklab, var(--shell) 18%, transparent) 20%,
+    color-mix(in oklab, var(--shell) 54%, transparent) 46%
+  );
+}
+/* Dates and bylines sit directly over the drawing. Use the palette's checked text ink. */
+[data-window-shell]:has(> .window-backdrop) :is(.rail-scroll, [data-transcript-viewport]) {
+  --faint: var(--muted-foreground);
 }
 [data-window-shell]:has(> .window-backdrop) [data-rail-footer] {
   background: color-mix(in oklab, var(--shell) 36%, transparent);
@@ -2957,7 +2964,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   opacity: 0.5;
 }
 
-/* The lighter ink used for dates and bylines needs a little more contrast on light glass. */
+/* The remaining hints need a little more contrast on light glass. */
 :root.light {
   --glass-faint: color-mix(in oklab, var(--foreground) 11%, var(--faint));
 }
@@ -2974,7 +2981,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 [data-window-shell]:has(> .window-backdrop) .workbench-pane[data-chat] .agent-surface,
 [data-window-shell]:has(> .window-backdrop) [data-thread-screen] > [data-slide-anchor="center"] {
-  background-color: color-mix(in oklab, var(--surface) 54%, transparent);
+  background-color: color-mix(in oklab, var(--surface) 66%, transparent);
 }
 [data-window-shell]:has(> .window-backdrop) .workbench-pane[data-chat] .agent-surface:has(> .ocean-scene) {
   background-color: var(--surface);

@@ -15,14 +15,14 @@ export function appMarkLabel(state: AppMark["state"], port: number | undefined):
 
 /**
  * A row's title tone: the open one full and medium; one that needs the person, or holds an answer not yet read or a
- * Mark as unread, full; a Done one faded; the rest quieter. The title fades at its trailing edge (`rail-fade`) instead
+ * Mark as unread, full; a Done one muted; the rest quieter. The title fades at its trailing edge (`rail-fade`) instead
  * of ending on an ellipsis.
  */
 export function titleTone(lit: boolean, status: ThreadStatus, marks: { work?: WorkStatus | null; unread?: boolean } = {}): string {
   if (lit) return "font-medium text-foreground"
   if (status.kind === "needs-permission" || (status.kind === "review" && status.unread) || marks.unread) return "text-foreground"
-  if (marks.work === "done") return "text-foreground/45"
-  return "text-foreground/72"
+  if (marks.work === "done") return "text-muted-foreground"
+  return "text-foreground/80"
 }
 
 /** What Mako started a Thread for, in its row's tip: the host's record names the project. */

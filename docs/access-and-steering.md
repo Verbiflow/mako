@@ -201,7 +201,7 @@ auto. There are no sliders and no tokens for the person; an agent's own palette
 shows as a card.
 
 Glass lays one still picture under the title bar, the two rails and the conversation.
-The reading pane adds 54% of its surface colour over the picture. Files, code blocks,
+The reading pane adds 66% of its surface colour over the picture. Files, code blocks,
 the composer and other raised surfaces keep their own backgrounds. An empty Thread
 keeps its separate scene and motion settings. Solid leaves the rails and conversation
 opaque. Reduce transparency starts the desk on Solid unless the person has chosen
@@ -214,7 +214,8 @@ and the other backgrounds combine static gradients with the current lines in
 `ocean-current.svg`. There is no live blur or background animation behind messages.
 `glassHolds` checks the shell, each ink, the reading tint over each, and the selected
 row in both modes. It requires 4.5 to 1 for text and muted text and 3 to 1 for hints.
-The light theme deepens the ink of dates and bylines on Glass.
+The left rail adds more shell colour where the waves cross the list. Dates in the list
+and bylines in the conversation use the palette’s muted text colour on Glass.
 
 An agent reads and changes it with the in-Thread `mako` server's
 `appearance_get` and `appearance_set` (`AppearanceTool`), offered to Threads and

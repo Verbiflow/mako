@@ -161,7 +161,11 @@ async function checkWindows() {
   for (const selector of ["[data-workbench]", ".workbench-pane[data-chat]", "[data-slide-chrome]", "[data-live-conversation]", ".companion-panel"]) {
     assert.equal(await colour(selector), clear, `${selector} lets the artwork through`)
   }
-  assert.match(await colour(".agent-surface"), /\/ 0\.54\)/, "the reading surface dims the artwork")
+  assert.match(await colour(".agent-surface"), /\/ 0\.66\)/, "the reading surface dims the artwork")
+  for (const selector of ["[data-rail-scroller]", "[data-transcript-viewport]"]) {
+    const ink = (token) => evaluate(second, `getComputedStyle(document.querySelector('${selector}')).getPropertyValue('--${token}').trim()`)
+    assert.equal(await ink("faint"), await ink("muted-foreground"), `${selector} uses text contrast over the artwork`)
+  }
   assert.match(await evaluate(second, "getComputedStyle(document.querySelector('.window-backdrop'), '::after').maskImage"), /mako-ocean-engraving\.webp/, "the full engraving")
   const edge = (pseudo) => `getComputedStyle(document.querySelector('[data-rail-scroller]'), '::${pseudo}').visibility`
   const scroll = (top) => evaluate(second, `document.querySelector('[data-rail-scroller]').scrollTop = ${top}`)
