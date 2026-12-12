@@ -1297,3 +1297,24 @@ capture lets it go, whatever the first probe saw. On a still desk page the
 reference frame is a fresh full read, not one kept from before the input. A
 directly reached tab's viewer is judged on a frame published after the
 full-size read ends, and only once the canvas has drawn it.
+
+### Full reads alongside a direct tab on December 11
+
+A full-size read sent both screencasts to full resolution. This meant a 640×400 card received 1728×1080 JPEGs
+from the frame server, even though the reader took its picture from the host. Decoding at three eighths of
+1728×1080 gives 648×405. Scaling that to 640×400 blurred the text in the audit fixture (29.6 dB against a
+high-quality reduction of the retained frame).
+
+`ControlPreviews` now sizes the two streams independently. The host still sends the requested full picture.
+The frame server follows the measured windows while a full read is active, including when they resize. An
+unmeasured window waiting for the next frame keeps full resolution. If the cast ends, the host takes over
+with the combined demand as before. Recordings, screenshots and the extension's shared capture are unchanged.
+
+Run `scripts/audit-control-preview.mjs` with `--shared-host --direct=<scratch debugging port> --full-reader
+--viewport=1728x1080 --dpr=2` to keep a full reader beside the card. The audit counts the frame socket's packet
+bytes separately from the host replies. It checks the composited sequence on either side of releasing the
+reader and compares the canvas to both its own retained picture and the full capture. On an Apple silicon Mac
+the card received 640×400 pictures. The displayed pixels matched the retained JPEG exactly and measured
+39.9 dB against the full capture. A pair of loaded runs transferred 46,655,970 bytes in 279 packets before
+and 12,193,640 bytes in 289 packets after. Both missed the audit's frame-rate floor. These are transfer
+and pixel measurements only.
