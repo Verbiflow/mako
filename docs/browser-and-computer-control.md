@@ -720,6 +720,14 @@ in the transcript's top-right corner (`ControlPreviewOverlay`, the `transcript.o
 - **What draws over the picture.** The agent's pointer (`ControlPreviewPointer`) is the last child of the media box,
   `div[data-control-preview-media]`: every child of that box is laid over the whole box, so a point in the picture's
   pixels maps by the box's size, and it rides the enlarge and shrink with the picture.
+- **When JPEGs arrive out of order.** Chrome can finish an older picture after a newer one. The shared tab capture
+  and the frame server acknowledge every frame and discard older pictures before they replace the newest one, even
+  while it waits to be published. Equal timestamps pass. A missing CDP time uses arrival time without advancing the
+  comparison, except on the extension tap where the native host already supplies an arrival time. Each screencast
+  start or new producer starts a fresh comparison. A local clock step back resets it immediately. On an independent
+  browser clock, three ordered timestamps below the newest count as a reset, ignoring stragglers between them.
+  A burst of late pictures in that order is indistinguishable from a reset. The Node diagnostics channel `mako:screencast-order`
+  reports the incoming and newest times and whether the comparison reset for each reversal.
 
 `src/dev/control-preview-check.tsx` (served as `scripts/control-preview-browser.html` by `npm run dev:fixtures`, and
 run in Electron by `scripts/test-control-preview-e2e.mjs`) holds its behaviour; `scripts/control-preview-gallery.html`
