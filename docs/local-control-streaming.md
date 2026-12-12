@@ -1083,6 +1083,20 @@ difference 0.76, in each of three runs, where the frame kept from before scored
 22.5 dB. The rate is unchanged: 59.2 and 59.1 fps idle (gaps p95 21 and 20 ms),
 59.1 fps with the host's thread held 80% of the time (gaps p95 23 ms).
 
+## Which picture survives a pause
+
+The host keeps a last view only for the same source. A browser preview follows
+the binding, browser, tab, connection generation and lease. A native preview
+follows the process and window IDs. When the source changes, even under the
+same label, the host clears the frame, drops unfinished thumbnails and wakes
+held readers. If the new stream has no frame after the 500 ms wait, the read
+returns an empty frame. An observation can carry the new source's first image,
+so the host checks the source before it starts making that thumbnail.
+
+A status update without a bound tab or window leaves the current picture and
+its label together. The host cannot distinguish two native windows if both
+their IDs and their label are reused without an intervening change.
+
 ## December 10: the Mac helper's memory, its pipeline and its first frame
 
 The control media baseline (`docs/public-audits/2026-12-10/control-perf/media-baseline.md`) found three things wrong

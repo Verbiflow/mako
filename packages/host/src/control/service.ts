@@ -172,7 +172,7 @@ export async function startControlService(
             status: observation.status,
           },
           observation.image,
-          observation.window !== undefined
+          observation.window ? { window: observation.window } : false
         )
         if (observation.window)
           previews?.computerTarget(
@@ -210,7 +210,7 @@ export async function startControlService(
           operation: command.action,
           target,
           status: "running",
-        }, undefined, "target" in command)
+        }, undefined, "target" in command ? { tab: command.target, owner: scope.bindingId } : false)
       const value = await browser
         .execute(scope.bindingId, command, abort.signal, () => {
           assertScope(token, scope)
@@ -242,7 +242,7 @@ export async function startControlService(
           command.action === "screenshot"
             ? ControlImageSchema.safeParse(value).data
             : undefined,
-          bound !== undefined
+          bound ? { tab: bound, owner: scope.bindingId } : false
         )
         if (command.action === "close" && "target" in command)
           previews?.closed(scope.conversationId, command.target)
