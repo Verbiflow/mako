@@ -712,8 +712,7 @@ in the transcript's top-right corner (`ControlPreviewOverlay`, the `transcript.o
   with `ImageDecoder` off the main thread and draws into the canvas. At the card the two cost the same; enlarged, the
   JPEG path's pictures are some 20 ms older, and that time is spent in Chrome's screencast, not the viewer's decode.
   While the frame server casts a tab, the host's own screencast of it stays a thumbnail, so Chrome encodes one stream
-  at the viewers' size. A separate full-size read expands only the host capture. A window that follows the cast
-  and has yet to measure its box still receives full frames. See [the measurements](local-control-streaming.md).
+  at the viewers' size rather than two. `docs/local-control-streaming.md` (December 11) has the measurements.
 - **Who and how, as small marks.** Top left, the fin every Thread wears (`LiveMark` with its harness's badge): working
   while the Thread's turn runs, still between turns, listed over when the turn failed; a negative dot when the last
   action failed; "Last view" when the picture is the one from before the turn ended. The operation's name is the

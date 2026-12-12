@@ -150,7 +150,6 @@ if (process.versions.electron) {
     // A page that changes only when input acknowledges: what the viewer costs while the tab sits still.
     MAKO_PREVIEW_STILL: process.argv.includes("--still") ? "1" : "0",
     MAKO_PREVIEW_ENLARGE: process.argv.includes("--enlarge") ? "1" : "0",
-    MAKO_PREVIEW_FULL_READER: process.argv.includes("--full-reader") ? "1" : "0",
     MAKO_PREVIEW_TRACE: process.argv.includes("--trace") ? "1" : "0",
     MAKO_PREVIEW_AUDIT_URL: `${server.resolvedUrls.local[0]}scripts/control-preview-performance.html?viewers=${viewers}&width=${viewerSize.split("x")[0]}&height=${Number(viewerSize.split("x")[1]) / (process.argv.includes("--enlarge") ? 1 : 2)}`,
   }
@@ -199,8 +198,6 @@ async function audit() {
   assert.ok(!extension || shared, "Extension acceptance requires --shared-host")
   const directPort = process.env.MAKO_PREVIEW_DIRECT
   assert.ok(!directPort || (shared && !extension && !installed && /^\d+$/.test(directPort)), "Direct acceptance takes --direct=<debugging port> with --shared-host")
-  const fullReader = process.env.MAKO_PREVIEW_FULL_READER === "1"
-  assert.ok(!fullReader || directPort, "--full-reader exercises the independent direct cast; supply --shared-host and --direct")
   const direct = directPort ? "chromium:audit-direct" : undefined
   /** The tab is a real browser's, not the desk's: an installed extension's or a directly reached Chrome's. */
   const remote = extension || direct
@@ -290,7 +287,7 @@ async function audit() {
     focusSamples
   let previews
   const loadProcesses = []
-  let framesRead = 0, framePackets = 0, frameBytes = 0, frameErrors = 0
+  let framesRead = 0
   let notifications = 0,
     reads = 0,
     bytes = 0
@@ -400,17 +397,7 @@ async function audit() {
       const frames = shared && !installed ? previewFramesSocket(socket) : undefined
       if (!frames) return "ended"
       framesRead++
-      try {
-        const packet = await requestPreviewFrame(frames, stream, key, after)
-        if (packet instanceof Uint8Array) {
-          framePackets++
-          frameBytes += packet.byteLength
-        }
-        return packet
-      } catch {
-        frameErrors++
-        return "ended"
-      }
+      return requestPreviewFrame(frames, stream, key, after).catch(() => "ended")
     })
     // As the desktop that made a desk page captures it for a window (`client-main.ts`): on the host's word only.
     let paintedLocally = false
@@ -622,9 +609,6 @@ async function audit() {
     }, "production preview image")
     // Startup is not what is measured; under load it may take longer than the
     // steady state it precedes.
-    // A boxless reader takes the host capture while the card draws the frame server's independent cast.
-    const readFull = () => invokeRuntimePreview(socket, client, ["preview-audit", true, "fidelity"])
-    if (fullReader) await readFull()
     const startupAt = performance.now()
     await delay(2000)
     const enough = still ? 0 : 10
@@ -671,7 +655,7 @@ async function audit() {
     reads = 0
     bytes = 0
     notifications = 0
-    framesRead = framePackets = frameBytes = frameErrors = 0
+    framesRead = 0
     wireBytes = 0
     decodedBytes = 0
     const hostCpuBefore = shared && !installed
@@ -693,7 +677,6 @@ async function audit() {
     }
     if (Number(process.env.MAKO_PREVIEW_BROWSER_PID)) resourceRoots.wholeBrowser = Number(process.env.MAKO_PREVIEW_BROWSER_PID)
     const sampleMemory = async () => {
-      if (fullReader) await readFull()
       const host = shared && !installed
         ? await invokeRuntime(socket, client, "mako:audit-cpu", [])
         : undefined
@@ -830,8 +813,6 @@ async function audit() {
     const transfer = {
       reads,
       framesRead,
-      // The tapped frame socket bypasses the preview RPC and its wire-byte counter.
-      framePackets, frameBytes, frameErrors,
       bytes,
       notifications,
       wireBytes,
@@ -939,18 +920,10 @@ async function audit() {
     const rateClearedAfterStillMs = performance.now() - stillAt
     // Scaled frames are judged against the full capture they came from, not
     // only against themselves.
-    let capture, duringRead
-    // A cast that stays at its viewer's size need not repaint when another reader joins or leaves. Change a
-    // marker and restore it, waiting for each sequence in the composited pixels before comparing the pictures.
-    const verifyFresh = async () => {
-      for (const sequence of [(finalSequence + 1) % 65536, finalSequence]) {
-        await source.webContents.executeJavaScript(`fixture.sequence=${sequence};paint()`)
-        await until(() => lastSequence === sequence, "the viewer shows the fresh marker")
-      }
-    }
+    let capture
     // A still desk page's retained frame can predate the input its painting window showed; a fresh full read is the
     // reference.
-    if (fullReader || (still && !remote) || mainStages.reads.some((read) => read.box)) {
+    if ((still && !remote) || mainStages.reads.some((read) => read.box)) {
       const conversation = installed ? process.env.MAKO_PREVIEW_CONVERSATION : "preview-audit"
       const read = (watching) => shared
         ? invokeRuntimePreview(socket, client, [conversation, watching, "fidelity"])
@@ -968,20 +941,13 @@ async function audit() {
         if (still && (full?.publishedAt ?? 0) < readFrom) return false
         return bytes ? nativeImage.createFromBuffer(Buffer.from(bytes)).getSize().width >= Math.min(pageWidth, 1920) : false
       }, "a read without a box restarts the capture at full size", 3_000)
-      assert.ok(full && !full.id.includes(":"), "A read without a box returns the full capture")
-      capture = full.image.data ?? Buffer.from(full.image.bytes).toString("base64")
-      if (fullReader) {
-        await verifyFresh()
-        duringRead = await viewer.webContents.executeJavaScript(`previewAudit.fidelity(${JSON.stringify(capture)})`)
-        assert.ok(duringRead.length && duringRead.every(image => image.frameId.includes("#")), "Every viewer paints the direct cast")
-        await writeFile(join(root, "viewer-during-read.png"), (await viewer.webContents.capturePage()).toPNG())
-      }
       await read(false)
-      if (direct) {
-        const released = Date.now()
-        await verifyFresh()
+      const released = Date.now()
+      assert.ok(full && !full.id.includes(":"), "A read without a box returns the full capture")
+      // The frame server's cast of a directly reached tab returns to the viewers' size after the resize debounce too:
+      // judge the viewer on a frame from after that.
+      if (direct)
         await until(() => viewer.webContents.executeJavaScript(`previewAudit.retainedFits(${released})`), "the viewer holds a frame of its own size again")
-      }
       // Releasing the full read shrinks the screencast back after the resize
       // debounce; judge the viewer only once it shows a frame from that stream.
       // A window painting the desk page itself needs no frames once the full read ends: the capture stops, not shrinks.
@@ -995,6 +961,7 @@ async function audit() {
           "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
         )
       }
+      capture = full.image.data ?? Buffer.from(full.image.bytes).toString("base64")
     }
     // A canvas judged against the retained frame must have drawn it: the boxless read above can leave a frame of the
     // restored size stored while the decode of the one before is still on the canvas.
@@ -1015,7 +982,7 @@ async function audit() {
         ? 2
         : 1
     )
-    for (const image of [...(duringRead ?? []), ...fidelity]) {
+    for (const image of fidelity) {
       // A sizing host scales the capture to the viewers' displayed pixels and
       // names that size in the frame id.
       const scaled = image.frameId.split(":")[1]
@@ -1037,7 +1004,8 @@ async function audit() {
           "A painted desk page keeps the viewport aspect ratio"
         )
       } else if (image.frameId.includes("#")) {
-        // The frame server sends the screencast at the window's size, independently of full reads.
+        // From the frame server, as the tab sent it: the boxless read above made it full size, and the window's
+        // decoder scales it, since nothing on the way rescales.
         assert.ok(
           Math.abs(image.sourceWidth * pageHeight - image.sourceHeight * pageWidth) <= pageWidth,
           "A frame from the frame server keeps the viewport aspect ratio"
@@ -1242,7 +1210,6 @@ async function audit() {
       ),
       oracle,
       fidelity,
-      duringRead,
       consumers,
       frontmostBefore,
       frontmostSamples: focusSamples
@@ -1288,8 +1255,6 @@ async function audit() {
         `Ordinary load rarely shows a reduced rate: ${JSON.stringify(animation.shownRate)}`)
     }
     if (durationMs >= 30_000) assert.ok(animation.gapsMs.max < 500, "Preview must not freeze for half a second")
-    assert.equal(transfer.frameErrors, 0, "Every frame read completed")
-    if (fullReader) assert.ok(transfer.framePackets > 0, "The direct cast delivered pictures during the full read")
     if (report.recordedMarkers) {
       assert.equal(report.recordedMarkers.invalidFrames, 0, "Recorded marker integrity")
       assert.ok(report.recordedMarkers.longestHoldMs < 500, "Recorded motion must not freeze for half a second")

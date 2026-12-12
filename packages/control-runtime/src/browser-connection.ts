@@ -3,28 +3,14 @@ import type WebSocket from "ws"
 import { z } from "zod"
 import { BrowserFault } from "./contracts/browser-control.js"
 import { heavy } from "./heavy-packages.js"
-import type { JsonObject, JsonValue } from "./json.js"
+import type { JsonObject } from "./json.js"
 
-// The socket just parsed this JSON. Walking a large accessibility tree through z.json() clones every node
-// before the observation schema reads it. Validate the parsed tree in place, keeping the same finite numbers
-// and omission of prototype keys. Only use this on fresh JSON.parse output owned by this connection.
-function validTree(value: JsonValue): boolean {
-  // JSON.parse accepts overflowing exponents (1e400) as infinities.
-  if (!(value instanceof Object)) return value !== Infinity && value !== -Infinity
-  if (Array.isArray(value)) return value.every(validTree)
-  for (const key of Object.keys(value)) {
-    if (!validTree(value[key]!)) return false
-    if (key === "__proto__") delete value[key]
-  }
-  return true
-}
-const parsed = z.lazy(() => z.custom<JsonValue>((value) => value !== undefined).refine(validTree))
-const object = z.lazy(() => z.record(z.string(), parsed))
+const object = z.lazy(() => z.record(z.string(), z.json()))
 const messageSchema = z.lazy(() => z.object({
   id: z.number().int().optional(),
   sessionId: z.string().optional(),
   method: z.string().optional(),
-  params: parsed.optional(),
+  params: z.json().optional(),
   result: object.optional(),
   error: z.object({ code: z.number(), message: z.string() }).optional(),
 }))
@@ -151,14 +137,14 @@ export class BrowserConnection {
           value.result ?? {}
         )
       } else if (value.method) {
-        const params = value.params
+        const params = object.safeParse(value.params)
         const event = {
           cursor: ++this.eventSequence,
           sessionId: value.sessionId,
           method: value.method,
-          params: params instanceof Object && !Array.isArray(params)
-            ? params
-            : { value: params ?? null },
+          params: params.success
+            ? params.data
+            : { value: value.params ?? null },
         }
         for (const listener of this.listeners) listener(event)
       }
