@@ -1,4 +1,4 @@
-import { dialog, type BrowserWindow } from "electron"
+import type { BrowserWindow } from "electron"
 import type { CrashReports } from "@mako/host/base/crash"
 import { hostLog, hostWarn } from "@mako/host/base/host-log"
 
@@ -16,6 +16,7 @@ export function watchRendererHealth(
   let lastRecovery = -Infinity
   let timer: ReturnType<typeof setTimeout> | undefined
   let deciding = false
+  let hang: symbol | undefined
   const available = () => !window.isDestroyed() && !contents.isDestroyed() && !options.closing()
   const reload = () => {
     if (!available()) return
@@ -24,6 +25,7 @@ export function watchRendererHealth(
     contents.reload()
   }
   contents.on("render-process-gone", (_event, details) => {
+    hang = undefined
     if (details.reason === "clean-exit") return
     crashes.record("renderer-gone", new Error(`renderer exited: ${details.reason} (exit ${details.exitCode})`), source)
     clearTimeout(timer)
@@ -34,17 +36,11 @@ export function watchRendererHealth(
     }
     // An immediate second crash needs a deliberate retry, not a reload loop.
     deciding = true
-    const retry = options.retry ?? (async () => {
-      const result = await dialog.showMessageBox(window, {
-        type: "error",
-        message: "This window crashed again",
-        detail: `Mako stopped reloading this window. Reloading does not restart your agents. Local reports are in ${crashes.directory}.`,
-        buttons: ["Keep window open", "Reload window"],
-        defaultId: 0,
-        cancelId: 0,
-      })
-      return result.response === 1
-    })
+    const retry = async () => {
+      const { confirmReload } = await import("./renderer-diagnostics.js")
+      if (!available()) return false
+      return options.retry ? options.retry() : confirmReload(window, crashes.directory)
+    }
     void retry().then((again) => { if (again) reload() }).catch((error) => {
       crashes.record("main-rejection", error, `${source} recovery`)
     }).finally(() => { deciding = false })
@@ -59,10 +55,20 @@ export function watchRendererHealth(
     hostLog("renderer", "loaded", { window: window.id, pid: contents.getOSProcessId() })
   })
   window.on("unresponsive", () => {
+    if (!available() || hang) return
+    const current = Symbol()
+    hang = current
+    const pid = contents.getOSProcessId()
     crashes.breadcrumb(`${source} unresponsive`)
-    hostWarn("renderer", "unresponsive", { window: window.id, pid: contents.getOSProcessId() })
+    hostWarn("renderer", "unresponsive", { window: window.id, pid })
+    void import("./renderer-diagnostics.js")
+      .then(({ logHang }) => logHang(window, pid, () => available() && hang === current))
+      .catch(() => undefined)
   })
-  window.on("responsive", () => hostLog("renderer", "responsive", { window: window.id }))
+  window.on("responsive", () => {
+    hang = undefined
+    hostLog("renderer", "responsive", { window: window.id })
+  })
   // The window's own warnings and errors land beside the host's lines, so a window stuck asking for something is seen
   // from its side too. Each message is said at most once a minute.
   const said = new Map<string, number>()
