@@ -26,7 +26,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-43b2e639-3af2-434b-9467-5fdbbe11457e",
+   "ask": "approval-4ec25413-31a0-45bc-b8cd-799c45d6c1da",
    "kind": "approval",
    "title": "Run ask_question",
    "options": [
@@ -54,7 +54,7 @@
    "waiting": {
     "on": "answer",
     "detail": "Run ask_question",
-    "ask": "approval-43b2e639-3af2-434b-9467-5fdbbe11457e"
+    "ask": "approval-4ec25413-31a0-45bc-b8cd-799c45d6c1da"
    }
   },
   {
@@ -64,7 +64,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "43b2e639-3af2-434b-9467-5fdbbe11457e",
+   "tool": "4ec25413-31a0-45bc-b8cd-799c45d6c1da",
    "name": "ask_question",
    "kind": "question",
    "title": "Run ask_question",
@@ -77,7 +77,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-43b2e639-3af2-434b-9467-5fdbbe11457e",
+   "ask": "approval-4ec25413-31a0-45bc-b8cd-799c45d6c1da",
    "outcome": "answered"
   },
   {
@@ -96,7 +96,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "43b2e639-3af2-434b-9467-5fdbbe11457e",
+   "tool": "4ec25413-31a0-45bc-b8cd-799c45d6c1da",
    "name": "ask_question",
    "kind": "question",
    "title": "Run ask_question",
@@ -135,8 +135,8 @@
   },
   {
    "v": 1,
-   "seq": 21,
-   "at": "2026-12-07T12:00:20.000Z",
+   "seq": 22,
+   "at": "2026-12-07T12:00:21.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.completed",
@@ -145,8 +145,8 @@
   },
   {
    "v": 1,
-   "seq": 21,
-   "at": "2026-12-07T12:00:20.000Z",
+   "seq": 22,
+   "at": "2026-12-07T12:00:21.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.completed",
@@ -165,8 +165,8 @@
   },
   {
    "v": 1,
-   "seq": 21,
-   "at": "2026-12-07T12:00:20.000Z",
+   "seq": 22,
+   "at": "2026-12-07T12:00:21.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.result",
@@ -179,8 +179,8 @@
   },
   {
    "v": 1,
-   "seq": 21,
-   "at": "2026-12-07T12:00:20.000Z",
+   "seq": 22,
+   "at": "2026-12-07T12:00:21.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",
