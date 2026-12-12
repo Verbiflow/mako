@@ -351,29 +351,35 @@ async function check() {
           // check continuity independently of how many frames the test runner can draw.
           const jump = "document.querySelector('[data-transcript-jump]')"
           await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
+          await until(`${jump}.inert && !${jump}.getAnimations().length`, "the previous jump to finish leaving")
           await evaluate(`(() => {
             const node = ${jump}
-            node.addEventListener('transitionrun', function arriving(e) {
-              if (e.propertyName !== 'transform') return
-              node.removeEventListener('transitionrun', arriving)
+            const motion = window.__jumpMotion = {}
+            // Observe each change before the next paint. Even on a slow frame the transition hasn't run past us.
+            const observer = new MutationObserver(() => {
+              const leaving = node.inert
+              if (leaving) observer.disconnect()
               const glide = node.getAnimations().find(a => a.transitionProperty === 'transform')
-              glide.pause()
-              glide.currentTime = glide.effect.getTiming().duration / 2
-              window.__jumpMotion = new DOMMatrix(getComputedStyle(node).transform).m42
+              if (glide && !leaving) {
+                glide.pause()
+                glide.currentTime = glide.effect.getTiming().duration / 2
+              }
+              // Chromium can scale the raw transition keyframes by the display scale. Read both positions
+              // from the element in CSS pixels, as the exit starts and while the entrance is paused.
+              motion[leaving ? 'reversed' : 'halfway'] = glide ? new DOMMatrix(getComputedStyle(node).transform).m42 : null
             })
+            observer.observe(node, { attributes: true, attributeFilter: ['inert'] })
           })()`)
           await wheel(at.x, at.y, -600)
-          await until("window.__jumpMotion !== undefined", "the jump entering")
-          const halfway = await evaluate("window.__jumpMotion")
+          await until("window.__jumpMotion.halfway !== undefined", "the jump entering")
+          const halfway = await evaluate("window.__jumpMotion.halfway")
           assert.ok(halfway > 0 && halfway < 4, `jump arrives from below: ${halfway}`)
-          const reversed = await evaluate(`(async () => {
-            const node = ${jump}
-            node.querySelector('button').click()
-            await new Promise(requestAnimationFrame)
-            const glide = node.getAnimations().find(a => a.transitionProperty === 'transform')
-            return new DOMMatrix(glide.effect.getKeyframes()[0].transform).m42
-          })()`)
-          assert.ok(Math.abs(reversed - halfway) < 0.1, `jump turns around where it was drawn: ${halfway} → ${reversed}`)
+          await click("[data-transcript-jump] > button")
+          await until("window.__jumpMotion.reversed !== undefined", "the jump leaving")
+          const reversed = await evaluate("window.__jumpMotion.reversed")
+          assert.ok(reversed !== null && Math.abs(reversed - halfway) < 0.1, `jump turns around where it was drawn: ${halfway} → ${reversed}`)
+          await until(`!${jump}.getAnimations().length`, "the reversed jump to finish leaving")
+          assert.equal(await evaluate(`new DOMMatrix(getComputedStyle(${jump}).transform).m42`), 4, "the jump returns below its resting place")
           await settled()
           assert.ok((await reading()).away <= 1, "interrupting the jump's arrival still lands on the newest turn")
           await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
