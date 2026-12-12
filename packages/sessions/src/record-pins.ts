@@ -23,7 +23,7 @@ export const MAKO_PINS = [
   { package: "@cursor/sdk", version: "1.5.4", since: "2026-12-05T14:47:22-08:00", commit: "5b9e2067" },
   { package: "@cursor/sdk", version: "1.5.5", since: "2026-12-06T17:53:01-08:00", commit: "8b7e96e5" },
   { package: "@cursor/sdk", version: "1.5.6", since: "2026-12-09T00:38:59-08:00", commit: "6878029c" },
-  { package: "@cursor/sdk", version: "1.5.7", since: "2026-12-11T04:05:49Z", commit: "9aa363e9" },
+  { package: "@cursor/sdk", version: "1.5.7", since: "2026-12-10T22:47:03Z", commit: "b5f955e2" },
 ] as const satisfies readonly MakoPin[]
 
 export interface MakoPin {
