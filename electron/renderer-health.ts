@@ -1,4 +1,4 @@
-import { dialog, type BrowserWindow } from "electron"
+import type { BrowserWindow } from "electron"
 import type { CrashReports } from "@mako/host/base/crash"
 import { hostLog, hostWarn } from "@mako/host/base/host-log"
 
@@ -36,17 +36,11 @@ export function watchRendererHealth(
     }
     // An immediate second crash needs a deliberate retry, not a reload loop.
     deciding = true
-    const retry = options.retry ?? (async () => {
-      const result = await dialog.showMessageBox(window, {
-        type: "error",
-        message: "This window crashed again",
-        detail: `Mako stopped reloading this window. Reloading does not restart your agents. Local reports are in ${crashes.directory}.`,
-        buttons: ["Keep window open", "Reload window"],
-        defaultId: 0,
-        cancelId: 0,
-      })
-      return result.response === 1
-    })
+    const retry = async () => {
+      const { confirmReload } = await import("./renderer-diagnostics.js")
+      if (!available()) return false
+      return options.retry ? options.retry() : confirmReload(window, crashes.directory)
+    }
     void retry().then((again) => { if (again) reload() }).catch((error) => {
       crashes.record("main-rejection", error, `${source} recovery`)
     }).finally(() => { deciding = false })
@@ -60,21 +54,16 @@ export function watchRendererHealth(
     crashes.breadcrumb(`${source} loaded`)
     hostLog("renderer", "loaded", { window: window.id, pid: contents.getOSProcessId() })
   })
-  window.on("unresponsive", async () => {
+  window.on("unresponsive", () => {
     if (!available() || hang) return
     const current = Symbol()
     hang = current
     const pid = contents.getOSProcessId()
     crashes.breadcrumb(`${source} unresponsive`)
     hostWarn("renderer", "unresponsive", { window: window.id, pid })
-    try {
-      const { deskStack } = await import("./renderer-stack.js")
-      if (!available() || hang !== current) return
-      const frames = await deskStack(contents.mainFrame)
-      if (frames && available() && hang === current) hostWarn("renderer", "hang stack", { window: window.id, pid, frames })
-    } catch {
-      // A frame can disappear before main can even read it.
-    }
+    void import("./renderer-diagnostics.js")
+      .then(({ logHang }) => logHang(window, pid, () => available() && hang === current))
+      .catch(() => undefined)
   })
   window.on("responsive", () => {
     hang = undefined

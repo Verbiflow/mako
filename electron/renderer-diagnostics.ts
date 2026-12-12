@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-import type { WebFrameMain } from "electron"
+import { dialog, type BrowserWindow, type WebFrameMain } from "electron"
+import { hostWarn } from "@mako/host/base/host-log"
 import { isDeskDocument } from "./desk-scheme.js"
 
 /** Only generated bundle coordinates leave this module. Even a function name can come from a document. */
@@ -36,4 +37,23 @@ export async function deskStack(frame: Frame): Promise<string | undefined> {
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** A frame can disappear or recover while this module loads or while Electron collects its stack. */
+export async function logHang(window: BrowserWindow, pid: number, current: () => boolean): Promise<void> {
+  if (!current()) return
+  const frames = await deskStack(window.webContents.mainFrame)
+  if (frames && current()) hostWarn("renderer", "hang stack", { window: window.id, pid, frames })
+}
+
+export async function confirmReload(window: BrowserWindow, directory: string): Promise<boolean> {
+  const result = await dialog.showMessageBox(window, {
+    type: "error",
+    message: "This window crashed again",
+    detail: `Mako stopped reloading this window. Reloading does not restart your agents. Local reports are in ${directory}.`,
+    buttons: ["Keep window open", "Reload window"],
+    defaultId: 0,
+    cancelId: 0,
+  })
+  return result.response === 1
 }

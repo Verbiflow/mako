@@ -50,7 +50,9 @@ with machine load. Both settings used the same cache by the third launch.
 Only the bundled desk document opts into JavaScript stack collection via
 `Document-Policy`. Electron 43 needs no process switch. On `unresponsive`
 the desktop logs the warning immediately, then asks the main frame for
-its current stack. An idle frame can leave that request unanswered.
+its current stack. The stack reader and repeat-crash dialog load on demand
+from `renderer-diagnostics.ts` so neither adds to the first window's startup.
+An idle frame can leave that request unanswered.
 Main stops waiting after 500 ms and keeps at most one outstanding request
 per frame. Recovery or a lost frame discards the sample.
 
