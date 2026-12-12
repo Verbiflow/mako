@@ -2,9 +2,9 @@
   "link": {
     "versions": {
       "PROTOCOL_VERSION": 1,
-      "LINK_VERSION": 39
+      "LINK_VERSION": 40
     },
-    "sha256": "4aad7e55c06726423992711bc36f0785d714b91bb2fffda49afd687511d6ed37",
+    "sha256": "c82fbfad24f816daa5ff6656099e7d916ac2782eb6266aebbf2a15aff96ea609",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -407,14 +407,22 @@
       "device-control:DEVICE_CALLER_TIERS[6]": "d2a00b488ac37424",
       "device-control:DEVICE_CONTROL_BYTES": "fc058adbca4e3377",
       "device-control:DEVICE_CONTROL_OP": "782b724da91bbaa0",
+      "device-control:DEVICE_OPERATIONS_HEADER": "4d460a5cfd1d8ecf",
+      "device-control:DEVICE_OPERATION_MS": "619d6a33617fad34",
+      "device-control:DEVICE_RECEIPTS_PER_TURN": "e29c9c180c6279b0",
       "device-control:DEVICE_TRANSFER_BATCH_BYTES": "761a941bccfaa75d",
       "device-control:DeviceCallerSchema": "503ce6d1a5430bce",
       "device-control:DeviceControlAnswerSchema": "99b916576e21eb61",
       "device-control:DeviceControlCallSchema": "5c397f881edca36e",
       "device-control:DeviceControlRefusalSchema": "53b5ea89253beb34",
+      "device-control:DeviceEffectSchema": "d04b5871c2d55e17",
+      "device-control:DeviceOperationIdSchema": "b2529fc32ca7d7cd",
+      "device-control:DeviceReceiptSchema": "8160bc10599d60dc",
+      "device-control:DeviceTicketSchema": "5eb901c0a935f863",
       "device-control:MACHINE_DEVICES_LISTED": "a68b412c4282555f",
-      "device-control:MachineDeviceSchema": "eced350826d76459",
-      "device-control:MachineDevicesAnswerSchema": "a35bfae96ee52cb7",
+      "device-control:MachineDeviceSchema": "cc55a4c5fa9cfd3f",
+      "device-control:MachineDevicesAnswerSchema": "f084c150ce1280ac",
+      "device-control:TicketedCommandSchema": "657746149351c1c8",
       "device-runs:API_RUN_BOUND_PATH": "03560a03faa2665e",
       "device-runs:API_RUN_HANDED_PATH": "bf004adad3b9489c",
       "device-runs:API_RUN_LOG_GENERATION": "6b86b273ff34fce1",
@@ -744,14 +752,14 @@
       "saves:DISK_FULL_BYTES": "510f683005588fb4",
       "saves:DISK_LOW_BYTES": "39f8d58187887b48",
       "saves:DiskSchema": "6204f652c8f1e55b",
-      "saves:KeptSaveSchema": "5886e34e2dff7fb8",
+      "saves:KeptSaveSchema": "0fdce2055f3f0e6b",
       "saves:MACHINE_NOTICE_PREFIX": "22484b49e58348c3",
       "saves:MACHINE_SAVE_EVERY_MS": "891937cb335016e9",
       "saves:MACHINE_SAVE_MAX_BYTES": "54faea9b3eeffce2",
-      "saves:MachineSaveSchema": "7dc4ab1a2edf0318",
+      "saves:MachineSaveSchema": "51e556c484f31a8c",
       "saves:SaveProblemKindSchema": "09736b8e0a0d844f",
       "saves:SaveProblemSchema": "fdb6efe3c769df4b",
-      "saves:SavedConversationSchema": "e55bfdf0c8d2f16d",
+      "saves:SavedConversationSchema": "3bbbfe9300c25039",
       "saves:ThreadMachineNoticeSchema": "f7a3e905537cd206",
       "setup-builds:SETUP_BUILDS_KEPT": "4a44dc15364204a8",
       "setup-builds:SETUP_BUILD_LOG_MAX": "d196d59bf4f8f8d2",
@@ -931,13 +939,14 @@
       "version:COMPACT_LIVE_VERSION": "3fdba35f04dc8c46",
       "version:CONTINUE_VERSION": "b17ef6d19c7a5b1e",
       "version:DEVICE_CONTROL_LINK_VERSION": "aea92132c4cbeb26",
+      "version:DEVICE_OPERATIONS_LINK_VERSION": "d59eced1ded07f84",
       "version:EPHEMERAL_LIVE_VERSION": "670671cd97404156",
       "version:FINS_VERSION": "9400f1b21cb527d7",
       "version:FIN_STATES_VERSION": "f5ca38f748a1d6ea",
       "version:FORKS_VERSION": "4523540f1504cd17",
       "version:GRANTS_PUSH_LINK_VERSION": "c6f3ac57944a5314",
       "version:LEND_LINK_VERSION": "c2356069e9d1e79c",
-      "version:LINK_VERSION": "0b918943df0962bc",
+      "version:LINK_VERSION": "d59eced1ded07f84",
       "version:LISTING_VERSION": "4b227777d4dd1fc6",
       "version:LOST_TURN_LINK_VERSION": "0b918943df0962bc",
       "version:MEDIA_VERSION": "4e07408562bedb8b",
@@ -957,7 +966,7 @@
       "version:SESSIONS_VERSION": "ef2d127de37b942b",
       "version:SESSION_ORDER_VERSION": "785f3ec7eb32f30b",
       "version:SSH_VERSION": "e629fa6598d73276",
-      "version:SUPPORTED_VERSIONS.max": "0b918943df0962bc",
+      "version:SUPPORTED_VERSIONS.max": "d59eced1ded07f84",
       "version:SUPPORTED_VERSIONS.min": "6b86b273ff34fce1",
       "version:THREAD_MARKS_VERSION": "35135aaa6cc23891",
       "version:TREE_NOTICES_LINK_VERSION": "624b60c58c9d8bfb",
@@ -984,20 +993,7 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "7f0a30e5f911f99f483a6740964132ced9e499cd593b3fc3ec1c935cb97f3555",
-        "reason": "Shares gain an audience (link, named people, a team's not open yet), a PATCH to change it, and the owner's look; a listing without an audience reads as the link's, and answers are read leniently. Held by packages/protocol/test/shares.mjs."
-      },
-      {
-        "sha256": "498f8f0762722b56226370a5db44cc18b747db0f24e594a2f58acc5326b978c5",
-        "reason": "Automations' placement order is additive. A registration keeps whenAway as its old word (whenAwayWord) beside the new optional away, device and waitGraceMs, which an older account's object schema drops. A run's placeName and placedBecause are optional; missed reaches only a reader that asks /runs with v=2 (AUTOMATIONS_RUNS_VERSION), and runForReader writes it as skipped for every older Mac, claim answers included. packages/protocol/test/automations-placement.mjs and scripts/test-automations-cloud.ts prove both."
-      },
-      {
-        "sha256": "4aad7e55c06726423992711bc36f0785d714b91bb2fffda49afd687511d6ed37",
-        "reason": "A registration's triggers gain pull-checks, sent only for Fix failing checks under the person's own key. Older builds never send or read it. A newer build registering with an older account is refused and retried, and until it's registered it watches only its own pull requests as before (PullChecks reads the account only once cloudRegistered). An older account answers 404 for the pulls routes, which reads as none. Held by scripts/test-pull-checks.ts (not linked) and scripts/test-automations-cloud.ts (registered under the person's key)."
-      }
-    ]
+    "compatibleChanges": []
   },
   "public-api": {
     "versions": {
