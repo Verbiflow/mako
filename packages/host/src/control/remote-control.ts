@@ -1,9 +1,12 @@
+import { setTimeout as delay } from "node:timers/promises"
+import { untilStopped } from "../base/host-stopping.js"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { z } from "zod"
-import { DEVICE_TRANSFER_BATCH_BYTES } from "@mako/protocol/device-control"
-import { callDigest, capabilityOf, DeviceCallAuthSchema, type CarriedAuth } from "@mako/protocol/device-trust"
+import type { DeviceOperations } from "./device-operations.js"
+import { DEVICE_OPERATION_MS, DEVICE_TRANSFER_BATCH_BYTES, DeviceEffectSchema, DeviceOperationIdSchema, TicketedCommandSchema, type DeviceTicket } from "@mako/protocol/device-control"
+import { callDigest, capabilityOf, DeviceCallAuthSchema, type CarriedAuth, type Grant } from "@mako/protocol/device-trust"
 import { deviceFamily, deviceHealth } from "../contracts/account-devices.js"
 import { ACCESS_TIER_NAMES, type AccessTier } from "../contracts/access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -61,7 +64,7 @@ function answeredWords(device: string, state: "allowed" | "denied" | "gone"): st
 const REMOTE_IDLE_MS = 10 * 60_000
 
 /** Control actions that only look: served whatever the caller's access. The rest act. */
-const LOOKS = new Set(["status", "help", "capabilities", "targets", "observe", "events", "capture", "appshot", "approval"])
+const LOOKS = new Set(["status", "help", "capabilities", "targets", "observe", "events", "capture", "appshot", "approval", "device-receipt"])
 
 /**
  * The steps of what a call already started here: a command's reads, input and stop, a transfer's pages, pieces and
@@ -74,6 +77,10 @@ const STEPS = new Set(["exec-read", "exec-write", "exec-stop", "xfer-page", "xfe
 export function remoteKind(action: string, command: JsonObject): "look" | "step" | "act" {
   if (action === "files") return command.op === "get" ? "look" : "act"
   return LOOKS.has(action) ? "look" : STEPS.has(action) ? "step" : "act"
+}
+
+function deviceEffect(command: JsonObject): boolean {
+  return DeviceEffectSchema.safeParse(command.action).success && (command.action !== "files" || command.op === "put")
 }
 
 /** Why a call that acts goes no further without the person, from a Thread below full access on a device that can't ask. */
@@ -109,6 +116,7 @@ function inline(path: string): InlineFile {
 
 const InlineFileSchema = z.lazy(() => z.object({ name: z.string(), bytes: z.number(), data: z.string() }))
 const FileMovedSchema = z.lazy(() => z.object({ path: z.string(), bytes: z.number() }))
+const WakeTargetSchema = z.lazy(() => z.uuid())
 const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 
 /** Every forwarded command names its action, as a program's call does. */
@@ -139,6 +147,8 @@ export interface RemoteHostParts {
   store?: TransferStore
   /** The person's switch for Threads elsewhere, and the audit of what they did here (`DeviceAccess`). */
   access?: DeviceAccess
+  operations?: DeviceOperations
+  wakePeer?(device: string): Promise<void>
   /**
    * Each call's grant, checked under the person's protection mode, and each call of a Thread below full access that
    * acts, asked of the person (`DeviceTrustHost`); without it such a call is refused.
@@ -146,6 +156,8 @@ export interface RemoteHostParts {
   trust?: {
     check(call: TrustCheck): Promise<TrustOutcome>
     approve(call: ApprovalCall): Promise<ApprovalOutcome>
+    operationAllowed?(grant: Grant): boolean
+    operationIdentity?(): Promise<{ env: string; account: string; device: string } | undefined>
     asked(id: string): "waiting" | "allowed" | "denied" | "gone"
   }
 }
@@ -159,7 +171,7 @@ const XferPutSchema = z.lazy(() => z.object({ action: z.literal("xfer-put"), pie
 const XferCommitSchema = z.lazy(() => z.object({ action: z.literal("xfer-commit"), id: z.string().min(1).max(64) }).strict())
 
 /** The actions this device's host answers itself, never a control session: commands, transfers, connections. */
-const HOST_ACTIONS = new Set(["approval", "files", "exec", "exec-read", "exec-write", "exec-stop", "xfer-manifest", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "xfer-commit", "net-open", "net-read", "net-write", "net-close", "secret-cookies", "secret-credential"])
+const HOST_ACTIONS = new Set(["wake-peer", "approval", "files", "exec", "exec-read", "exec-write", "exec-stop", "xfer-manifest", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "xfer-commit", "net-open", "net-read", "net-write", "net-close", "secret-cookies", "secret-credential"])
 
 /**
  * The actions whose every call is written down. The rest are the steps of one the audit already has (a command's
@@ -198,6 +210,7 @@ function asked(command: JsonObject): string | undefined {
   const said = AskedSchema.safeParse(command).data
   if (!said) return undefined
   switch (said.action) {
+    case "wake-peer": return "Wake another device on this network"
     case "exec": return said.cmd && maskSecrets(said.cmd)
     case "files": return `${said.op ?? ""} ${said.path ?? ""}`.trim().slice(0, 300)
     case "xfer-manifest": return `read ${said.path ?? ""}`.slice(0, 300)
@@ -238,8 +251,14 @@ export class RemoteControlHost {
    * (`cloud:<id>`): refused while the person's switch is off or the Thread's access doesn't reach it, otherwise run,
    * and written down either way.
    */
-  async run(via: string, caller: RemoteCaller, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+  async run(via: string, caller: RemoteCaller, wire: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+    const enclosed = wire.action === "device-call" ? TicketedCommandSchema.parse(wire) : undefined
+    const command = enclosed?.command ?? wire
     const action = ActionSchema.parse(command).action
+    const ticket = enclosed?.ticket
+    const opening = action === "xfer-plan" || action === "xfer-manifest"
+    if (ticket && !opening && !deviceEffect(command)) throw new Error("This call cannot carry a device ticket.")
+    if (ticket && ticket.expires <= Date.now()) throw new Error("The device call expired before it started.")
     const began = performance.now()
     const from: DeviceAuditEntry["from"] = via.startsWith("cloud:") ? "cloud" : "device"
     let trusted: TrustOutcome | undefined
@@ -281,9 +300,9 @@ export class RemoteControlHost {
       audit("refused", { why: "not its own" })
       throw new Error(`That ${action.replace(/-.*/, "")} isn't one ${caller.label} started here.`)
     }
-    const needs = capabilityOf(action, command)
+    const needs = action === "device-receipt" ? undefined : capabilityOf(action, command)
     let digest: Promise<string> | undefined
-    const digestOf = () => (digest ??= remoteCallDigest(caller, command))
+    const digestOf = () => (digest ??= remoteCallDigest(caller, wire))
     // Below full access, the person allows each call that acts here, as it is: once its grant and request checked out.
     const perCall = kind === "act" && caller.tier !== "full"
     const reason = ReasonSchema.safeParse(command.reason).data
@@ -301,7 +320,7 @@ export class RemoteControlHost {
         thread: caller.thread,
         label: caller.label,
         carried: { ...(caller.auth && { auth: caller.auth }), ...(caller.hybrid && { hybrid: caller.hybrid }) },
-        action,
+        action: enclosed ? "device-call" : action,
         needs,
         digest: digestOf,
         ...(perCall && { perCall }),
@@ -316,7 +335,7 @@ export class RemoteControlHost {
         via, thread: caller.thread, label: caller.label, needs: needs ?? "computer",
         call: { action: action === "files" ? "files-put" : action, what: asked(command) ?? action, ...cwdOf(command), reason: reason ?? "No reason given." },
         // A forward opens one connection there at a time, each the same call: allowed once, the forward goes on.
-        ...(action === "net-open" ? { same: `net-open ${asked(command)}`, lasting: true } : { same: await digestOf() }),
+        ...(action === "net-open" ? { same: `net-open ${asked(command)}`, lasting: true } : { same: ticket ? await remoteCallDigest(caller, { command, ...(ticket.key && { key: ticket.key }) }) : await digestOf() }),
       })
       if (!decided.run) {
         approval = decided.waiting ? "waiting" : "denied"
@@ -330,7 +349,10 @@ export class RemoteControlHost {
     this.#touch(binding)
     try {
       const runs = withoutReason(command)
-      const value = HOST_ACTIONS.has(action) ? await this.#hostAction(binding, action, runs, signal) : await this.#session(binding, runs, signal)
+      const execute = () => HOST_ACTIONS.has(action) ? this.#hostAction(binding, action, runs, signal) : this.#session(binding, runs, signal)
+      const value = ticket || action === "device-receipt"
+        ? await this.#operation(via, caller, action, runs, ticket, opening, signal, execute, trusted?.run && trusted.trust !== "would-refuse" ? trusted.grant : undefined)
+        : await execute()
       audit("done", { ...(action === "xfer-commit" && { what: this.#planned.get(String(command.id)) }), ...sizeOf(action, value) })
       if (action === "xfer-commit") {
         this.#planned.delete(String(command.id))
@@ -338,9 +360,27 @@ export class RemoteControlHost {
       }
       return value
     } catch (error) {
-      audit("failed", { why: error instanceof Error ? error.message : String(error) })
+      audit("failed", { why: ticket ? "device operation failed" : error instanceof Error ? error.message : String(error) })
       throw error
     }
+  }
+
+  async #operation(via: string, caller: RemoteCaller, action: string, command: JsonObject, ticket: DeviceTicket | undefined, opening: boolean, signal: AbortSignal, execute: () => Promise<JsonValue>, grant?: Grant): Promise<JsonValue> {
+    const operations = this.#parts.operations
+    const facts = await this.#parts.trust?.operationIdentity?.()
+    if (!operations || !facts || (ticket && ticket.device !== facts.device)) throw new Error("Cannot verify the device for this operation.")
+    const identity = await callDigest([facts.env, facts.account, facts.device, via, caller.thread])
+    if (!ticket) {
+      return { state: await operations.receipt(identity, DeviceEffectSchema.parse(command.effect), DeviceOperationIdSchema.parse(command.id)) }
+    }
+    const plan = action === "xfer-commit" ? this.#parts.store?.takePlan(XferCommitSchema.parse(command).id) : undefined
+    const digest = await callDigest(plan?.content ?? command)
+    // A local approval may have taken minutes. Check the switch, grant and deadline again before claiming.
+    if ((await this.#parts.access?.setting())?.elsewhere === false) throw new Error("This device stopped taking calls from elsewhere.")
+    if (grant && this.#parts.trust?.operationAllowed?.(grant) === false) throw new Error("The device grant expired or was revoked.")
+    signal.throwIfAborted()
+    if (ticket.expires <= Date.now()) throw new Error("The device call expired before it started.")
+    return opening ? execute() : operations.run(identity, action, ticket, digest, plan?.write ?? execute)
   }
 
   async #session(binding: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
@@ -363,6 +403,11 @@ export class RemoteControlHost {
 
   async #hostAction(binding: string, action: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
     switch (action) {
+      case "wake-peer": {
+        if (!this.#parts.wakePeer) throw new Error("This device cannot send a wake.")
+        await this.#parts.wakePeer(WakeTargetSchema.parse(command.device))
+        return { sent: true }
+      }
       case "approval": {
         const ask = ApprovalLookSchema.parse(command).ask
         return { ask, state: this.#parts.trust?.asked(ask) ?? "gone" }
@@ -456,6 +501,7 @@ export class RemoteControlHost {
   close(): void {
     for (const timer of this.#idle.values()) clearTimeout(timer)
     this.#idle.clear()
+    this.#parts.operations?.close()
     this.#jobs.close()
     this.#tunnels.close()
   }
@@ -496,6 +542,8 @@ export interface AccountDevice {
   link?: { up: boolean; at: string; quiet: boolean }
   /** Whether its person turned on "Accept API runs" for it (`CloudDevice.apiRuns`), from a cloud that says it. */
   apiRuns?: boolean
+  operations?: boolean
+  wakePeer?: string
 }
 
 /**
@@ -513,6 +561,8 @@ export interface RemoteControlDeps {
   call(device: AccountDevice, channel: "mako:control-remote", args: readonly JsonValue[], signal: AbortSignal): Promise<JsonValue>
   /** The calling conversation's Thread, as its person reads it, and its access. */
   caller(conversationId: string): RemoteCaller | undefined
+  activeRequest?(conversationId: string): string | null
+  wake?(device: string, conversationId: string): Promise<void>
   /**
    * Why the calling Thread may not reach `device` because it's a public API run's tree, read fresh: a device its key
    * doesn't name, or one that doesn't accept API runs. Undefined where it may, and for every other Thread.
@@ -622,9 +672,17 @@ export interface ListedDevice {
   name: string
   kind: string
   online: boolean
+  operations?: boolean
+  wakeable?: boolean
   you?: true
   lastSeen?: string
 }
+
+type Delivery = { key?: string; expires?: number; request?: string }
+const DeviceOptions = z.lazy(() => z.object({
+  key: z.string().min(1).max(200).optional(),
+  waitFor: z.number().int().positive().max(DEVICE_OPERATION_MS).optional(),
+}))
 
 const ago = (ms: number) => ms < 3_600_000 ? `${Math.max(1, Math.round(ms / 60_000))}m` : ms < 86_400_000 ? `${Math.round(ms / 3_600_000)}h` : `${Math.round(ms / 86_400_000)}d`
 
@@ -672,6 +730,7 @@ export class RemoteControl {
         name: device.id === current ? "here" : device.name,
         kind: deviceFamily(device.kind ?? "desktop") === "machine" ? (device.platform ?? "machine") : (device.platform ?? "mac"),
         online: device.id === current || health.state === "online",
+        ...(device.operations !== undefined && { operations: device.operations, wakeable: !!device.wakePeer }),
         ...(device.id === current && { you: true as const }),
         ...(device.id !== current && health.state !== "online" && Number.isFinite(seen) && { lastSeen: ago(now - seen) }),
       }
@@ -839,7 +898,20 @@ export class RemoteControl {
     return true
   }
 
-  async call(conversationId: string, name: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+  async call(conversationId: string, name: string, input: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+    signal.throwIfAborted()
+    const eligible = input.action === "exec" || input.action === "push" || input.action === "pull" || input.action === "net-open" || (input.action === "files" && input.op === "put")
+    if (input.action === "device-call" || input.action === "wake-peer") throw new Error("This is a host operation.")
+    const { key, waitFor } = eligible ? DeviceOptions.parse(input) : {}
+    if (input.action === "pull" && key) throw new Error("A pull has no device write to key.")
+    const request = this.#deps.activeRequest?.(conversationId) ?? undefined
+    const delivery: Delivery = { key, request, expires: waitFor && this.#now() + waitFor }
+    const command = eligible ? Object.fromEntries(Object.entries(structuredClone(input)).filter(([field]) => field !== "key" && field !== "waitFor")) : input
+    const within = waitFor ? AbortSignal.any([signal, AbortSignal.timeout(waitFor)]) : signal
+    return this.#call(conversationId, name, command, signal, within, delivery)
+  }
+
+  async #call(conversationId: string, name: string, command: JsonObject, signal: AbortSignal, within: AbortSignal, delivery: Delivery): Promise<JsonValue> {
     const caller = this.#deps.caller(conversationId)
     if (!caller) throw new Error("Only a Thread here reaches your other devices.")
     if (command.action === "forwards" || command.action === "unforward") return this.forwards(conversationId, command)
@@ -851,24 +923,50 @@ export class RemoteControl {
     const now = this.#now()
     const named = ({ devices, current }: { devices: readonly AccountDevice[]; current: string }) => devices.find((each) => each.id !== current && each.name.toLowerCase() === name.toLowerCase())
     // The kept list serves a device it names as online; any other answer is the account's word now.
-    let listed = this.#kept && now - this.#kept.at < DEVICES_FRESH_MS ? await this.#kept.listed.catch(() => undefined) : undefined
+    let listed = !delivery.expires && this.#kept && now - this.#kept.at < DEVICES_FRESH_MS ? await this.#kept.listed.catch(() => undefined) : undefined
     const keptDevice = listed && named(listed)
-    if (!listed || !keptDevice || this.#health(keptDevice, false, now).state !== "online") listed = await this.#fresh()
+    if (!listed || !keptDevice || this.#health(keptDevice, false, now).state !== "online") listed = await untilStopped(this.#fresh(), within)
     const { devices, current } = listed
-    const device = named(listed)
+    let device = named(listed)
     if (name === "here" || devices.find((each) => each.id === current)?.name.toLowerCase() === name.toLowerCase()) throw new Error(`${name} is this device: use control itself.`)
     if (!device) throw new Error(`No device named ${name} on your account. control.devices() lists them: ${devices.filter((each) => each.id !== current).map((each) => each.name).join(", ") || "none but this one"}.`)
     // An API run's tree reaches only devices its key names that accept API runs, whatever its access.
-    const bound = await this.#deps.apiRunRefusal?.(conversationId, device)
+    const bound = await untilStopped(Promise.resolve(this.#deps.apiRunRefusal?.(conversationId, device)), within)
+    within.throwIfAborted()
     if (bound) throw new Error(bound)
-    const health = this.#health(device, false, now)
+    const offline = (target: AccountDevice) => target.link?.up === false || this.#health(target, false, this.#now()).state !== "online"
+    if (delivery.expires && offline(device)) {
+      const target = device.id
+      const peer = devices.find((each) => each.id === device?.wakePeer)
+      // Wake at most once. A missed packet is harmless. No command waits on a peer or in the account.
+      if (this.#deps.wake) void this.#deps.wake(target, conversationId).catch(() => undefined)
+      else if (peer?.operations && !await untilStopped(Promise.resolve(this.#deps.apiRunRefusal?.(conversationId, peer)), within))
+        void this.#send(conversationId, peer, caller, { action: "wake-peer", device: target, reason: "Wake the device this Thread is waiting for." }, within).catch(() => undefined)
+      try {
+        while (offline(device)) {
+          const remaining = delivery.expires - this.#now()
+          if (remaining <= 0) throw new Error("The device wait expired.")
+          await delay(Math.min(1_000, Math.max(50, remaining / 4)), undefined, { signal: within })
+          const fresh = await untilStopped(this.#fresh(), within)
+          const next = named(fresh)
+          if (!next || next.id !== target) throw new Error("That device changed or left the account. Nothing ran.")
+          device = next
+        }
+      } catch (error) {
+        if (within.aborted && !signal.aborted) throw new Error("The device wait expired. Nothing ran.", { cause: error })
+        throw error
+      }
+    }
+    const health = this.#health(device, false, this.#now())
     if (health.state !== "online") {
       const seen = health.state === "quiet" ? health.since : Date.parse(device.lastSeenAt ?? "")
       throw new Error(`${device.name} is offline${Number.isFinite(seen) ? ` (last seen ${ago(now - seen)} ago)` : ""}; it can't be woken remotely. Choose another device, or start a Fin for it with place: device:${device.name}, which waits for it.`)
     }
-    const send = (asked: JsonObject, within = signal) => this.#send(conversationId, device, caller, asked, within)
+    within.throwIfAborted()
+    const ready = device
+    const send = (asked: JsonObject, active = signal) => this.#send(conversationId, ready, caller, asked, active, delivery)
     switch (command.action) {
-      case "files": return this.#files(conversationId, device, caller, command, signal)
+      case "files": return this.#files(conversationId, device, caller, command, signal, delivery)
       case "pull": {
         const asked = PullSchema.parse(command)
         return this.#transfer(conversationId, `pull ${asked.path}`, (within, progress) => this.#pull(conversationId, asked, (each) => send(each, within), progress))
@@ -899,7 +997,7 @@ export class RemoteControl {
         return this.#forwards.open(conversationId, device.name, { host: asked.host ?? "127.0.0.1", port: asked.port }, asked.listen, (each) => send(each.action === "net-open" && asked.reason ? { ...each, reason: asked.reason } : each, new AbortController().signal))
       }
     }
-    const value = await this.#send(conversationId, device, caller, command, signal)
+    const value = await send(command)
     this.#heard(conversationId, device.name, command, value)
     return this.#landed(conversationId, device.name, value)
   }
@@ -942,15 +1040,41 @@ export class RemoteControl {
    * One operation to `device`, held to `REMOTE_CONTROL_MS` and to the caller's own cancel, its failures in the device's
    * words: the link's own say "this cloud Thread", which a device isn't.
    */
-  async #send(conversationId: string, device: AccountDevice, caller: RemoteCaller, asked: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+  async #send(conversationId: string, device: AccountDevice, caller: RemoteCaller, asked: JsonObject, signal: AbortSignal, delivery: Delivery = {}): Promise<JsonValue> {
     // A reason is for the person's card below full access; at full access nothing asks, and a device before reasons
     // would refuse a command that carries one.
-    const command = caller.tier === "full" ? withoutReason(asked) : asked
+    const plain = caller.tier === "full" ? withoutReason(asked) : asked
+    const opening = asked.action === "xfer-plan" || asked.action === "xfer-manifest"
+    const effect = deviceEffect(plain)
+    const protect = (opening && delivery.expires) || (effect && (device.operations || delivery.key || delivery.expires))
+    let command = plain
+    const admission = delivery.expires && protect
+      ? AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, delivery.expires - this.#now()))]) : signal
+    if (protect) {
+      if (device.operations === false) throw new Error("Update Mako on that device before using a key or waiting for it.")
+      const bound = await untilStopped(Promise.resolve(this.#deps.apiRunRefusal?.(conversationId, device)), admission)
+      if (bound) throw new Error(bound)
+      const id = await callDigest(["operation", randomUUID()])
+      const ticket: DeviceTicket = {
+        id, device: device.id,
+        ...(delivery.key && effect && { key: await callDigest(["key", caller.thread, device.id, delivery.key]) }),
+        expires: delivery.expires ?? this.#now() + REMOTE_CONTROL_MS,
+        ...(delivery.request && effect && { turn: { conversation: conversationId, request: delivery.request } }),
+      }
+      command = { action: "device-call", ticket, command: plain }
+    }
     // What the device checks the call's grant by: signed here, for this one call, never kept.
-    const auth = await this.#deps.authorize?.(conversationId, device, caller, command)
+    const auth = await untilStopped(Promise.resolve(this.#deps.authorize?.(conversationId, device, caller, command)), admission)
+    admission.throwIfAborted()
+    if (protect) {
+      const current = this.#deps.caller(conversationId)
+      if (current?.thread !== caller.thread || current.tier !== caller.tier || (delivery.expires && delivery.request && delivery.request !== this.#deps.activeRequest?.(conversationId)))
+        throw new Error("The Thread or its access changed. Nothing ran.")
+      if (delivery.expires && delivery.expires <= this.#now()) throw new Error("The device wait expired. Nothing ran.")
+    }
     const args: readonly JsonValue[] = [auth ? { ...caller, ...auth } : caller, command]
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(REMOTE_CONTROL_MS)])
-    const unconfirmed = `whether it ran there isn't known: look (observe, status) before repeating it.`
+    const unconfirmed = delivery.key ? "the outcome is unknown. Use only the same key and request to recover it. Never start it again with another key." : `whether it ran there isn't known: look (observe, status) before repeating it.`
     let stop: (() => void) | undefined
     const stopped = new Promise<never>((_, fail) => {
       const abort = () => fail(new Error(signal.aborted ? `Cancelled before ${device.name} answered; ${unconfirmed}` : `${device.name} didn't answer within ${REMOTE_CONTROL_MS / 1000} s; ${unconfirmed}`))
@@ -971,7 +1095,7 @@ export class RemoteControl {
     }
   }
 
-  async #files(conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+  async #files(conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject, signal: AbortSignal, delivery: Delivery): Promise<JsonValue> {
     const here = this.#deps.dataDir(conversationId)
     if (!here) throw new Error("This Thread has no data folder here to bring files into.")
     if (command.op === "get") {
@@ -984,7 +1108,7 @@ export class RemoteControl {
     const local = String(command.local)
     const source = isAbsolute(local) ? local : join(here, local)
     const file = inline(source)
-    return FileMovedSchema.parse(await this.#send(conversationId, device, caller, { action: "files", op: "put", path: String(command.path), name: file.name, data: file.data }, signal))
+    return FileMovedSchema.parse(await this.#send(conversationId, device, caller, { action: "files", op: "put", path: String(command.path), name: file.name, data: file.data }, signal, delivery))
   }
 
   /** What came back inline (a recording's video and timeline) is written into this Thread's data folder, its path there. */

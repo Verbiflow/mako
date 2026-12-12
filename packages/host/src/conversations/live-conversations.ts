@@ -1,3 +1,4 @@
+import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
 import { withinFolder } from "../base/real-folders.js"
 import { answersAnotherThread } from "./thread-replies.js"
@@ -2308,7 +2309,7 @@ export class LiveConversations {
   }
 
   /** Continues a turn cut short, as Mako, now; see `LiveAutoContinue.continueNow`. `brief`: the Fin's brief it carries again. */
-  continueTurn(id: string, input: { requestId: string; reason: InterruptionReason; continues: string; stopped?: readonly string[]; stayed?: boolean; actor: Actor; brief?: string; since?: number }): LiveSnapshot {
+  continueTurn(id: string, input: { requestId: string; reason: InterruptionReason; continues: string; operations?: DeviceReceipt[]; stopped?: readonly string[]; stayed?: boolean; actor: Actor; brief?: string; since?: number }): LiveSnapshot {
     this.autoContinue.continueNow(id, input)
     return this.records.require(id).snapshot
   }

@@ -77,8 +77,36 @@ full-access caller sends no reason, so a device before reasons reads its calls
 as ever. `shell` is a shell command,
 `files.get`/`files.put` move a file into or out of the calling Thread's data
 folder, and a finished recording's video comes back there inline (at most
-`REMOTE_FILE_BYTES`). An offline device answers at once and nothing is sent
-(`test-remote-control.ts`).
+`REMOTE_FILE_BYTES`). By default an offline device answers at once. A call to `run`, `start`, `pull`,
+`push` or `files.put` can set `waitFor` in milliseconds, up to one day. The
+calling program's own timeout or cancellation ends its wait sooner. Only
+the caller holds the command. It asks for a wake once where possible, waits
+for the same device ID, checks access again and signs the operation then.
+The device checks the deadline after approval. A transfer starts with its
+plan or manifest. A push must also reach its commit before the deadline.
+Cancellation after dispatch can leave an unknown outcome.
+
+With link 40 a machine asks for `operations` and `wakeable` in device lists.
+These say which devices understand receipts and which have a peer that can
+try a wake. The peer still checks the call and resolves the target itself.
+Pass a distinct non-secret `key` for each side effect, for example
+`d.run({cmd, key: "publish-42", waitFor: 15000})` or
+`d.push(local, path, {key: "copy-42"})`. A key also works with `start` and
+`files.put`. A forward opens a separate connection per socket. Each open
+gets its own operation ID on supported devices.
+
+The device commits a claim before acting, scoped to cloud, account, device,
+caller, Thread and action. It checks the request digest on every duplicate,
+including the destination and actual manifest for a push. A matching call
+passes through the same access checks and can join a running call or recover
+the sealed initial reply for 24 hours. The reply to a long command is a job
+handle. Jobs and sockets cannot survive a device restart. If the result is
+too large to keep or its seal cannot be opened, the key remains spent.
+A crash after a claim leaves the outcome unknown and the call cannot run again.
+A replacement machine asks for device receipts on the saved turn and looks
+up uncertain ones by ID. It never sends the original command during recovery.
+An answered call confirms the device returned a reply, which can still be
+a running job. See `test-device-operations.ts` and `test-machine-saves.ts`.
 
 A cloud Thread uses the person's devices the same way (`@mako/protocol/device-control`,
 link version 38): its machine has no device's sign-in, so on its credential it

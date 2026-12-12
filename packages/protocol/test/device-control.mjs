@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { DEVICE_CONTROL_BYTES, DEVICE_CONTROL_OP, DeviceControlCallSchema, deviceControlFits, deviceControlOperation, deviceControlReply, machineDeviceControlPath, machineDevicesPath } from "../dist/device-control.js"
+import { MachineDeviceSchema, DeviceReceiptSchema, TicketedCommandSchema, DEVICE_CONTROL_BYTES, DEVICE_CONTROL_OP, DeviceControlCallSchema, deviceControlFits, deviceControlOperation, deviceControlReply, machineDeviceControlPath, machineDevicesPath } from "../dist/device-control.js"
 import { Payload } from "../dist/payload.js"
 import { problem } from "../dist/envelope.js"
 import { DEVICE_CONTROL_LINK_VERSION, PROTOCOL_VERSION } from "../dist/version.js"
@@ -45,4 +45,26 @@ describe("a cloud Thread's operation on a device, relayed by the account", () =>
     assert.deepEqual(denied, { ok: false, reason: "failed", why: "Mac refused it (denied): The person didn't allow it." })
     assert.equal(deviceControlReply({ v: 1, id: "op-1", ok: false, problem: problem("restarting", "The host restarted while running the call", "c", "unknown", { status: 503 }) }).reason, "lost")
   })
+})
+
+test("a delivery ID is independent of the key, and a saved receipt cannot carry a command or its result", () => {
+  const device = "00000000-0000-4000-8000-000000000001"
+  const id = "a".repeat(43)
+  const ticket = { id, device, expires: 123, key: "b".repeat(43), turn: { conversation: device, request: "r1" } }
+  const command = { action: "exec", cmd: "true" }
+  const wire = { action: "device-call", ticket, command }
+  assert.deepEqual(TicketedCommandSchema.parse(wire), wire)
+  for (const change of [{ key: "" }, { expires: -1 }, { id: "bad" }, { turn: {} }])
+    assert.equal(TicketedCommandSchema.safeParse({ ...wire, ticket: { ...ticket, ...change } }).success, false)
+  const receipt = { device, id, action: "exec", state: "unknown" }
+  assert.deepEqual(DeviceReceiptSchema.parse(receipt), receipt)
+  for (const change of [{ command }, { output: "" }, { key: ticket.key }, { action: "exec something" }])
+    assert.equal(DeviceReceiptSchema.safeParse({ ...receipt, ...change }).success, false)
+})
+
+test("a machine can read an older device list, and requires explicit consent for API runs", () => {
+  const item = { id: "test", name: "studio", kind: "desktop" }
+  assert.deepEqual(MachineDeviceSchema.parse(item), item)
+  assert.equal(MachineDeviceSchema.parse({ ...item, apiRuns: true, operations: true }).apiRuns, true)
+  assert.equal(MachineDeviceSchema.safeParse({ ...item, apiRuns: "true" }).success, false)
 })

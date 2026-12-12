@@ -10,7 +10,7 @@ import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import { DeviceAccess } from "@mako/host/control/device-access"
 import { cutFile, TransferStore } from "@mako/host/control/device-transfer"
-import { machineDeviceReach } from "@mako/host/control/machine-devices"
+import { machineDeviceReach, reconcileDeviceCalls } from "@mako/host/control/machine-devices"
 import { RemoteControl, RemoteControlHost, type RemoteSessions } from "@mako/host/control/remote-control"
 
 /**
@@ -77,6 +77,7 @@ try {
 
   // ── The account: the Mac's devices, and each operation relayed to the Mac as the account's call for one cloud Thread.
   let relayed = 0
+  const lookups: string[] = []
   const account = createServer((request, response) => {
     const answer = (status: number, value: JsonValue | DeviceControlAnswer) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value))
     if (request.headers.authorization !== "Bearer machine-credential") return answer(401, { title: "no" })
@@ -88,6 +89,11 @@ try {
       request.on("end", () => {
         relayed += 1
         const call = DeviceControlCallSchema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")))
+        if (call.command.action === "device-receipt") {
+          lookups.push(String(call.command.id))
+          if (lookups.length === 1) return answer(200, { ok: true, value: { state: "answered" } })
+          return answer(200, { ok: false, reason: "lost" })
+        }
         mac.run("cloud:cloud-thread-1", call.caller, Answer.parse(call.command), AbortSignal.timeout(60_000)).then(
           (value: JsonValue) => answer(200, { ok: true, value } satisfies DeviceControlAnswer),
           (error: Error) => answer(200, { ok: false, reason: "failed", why: error.message } satisfies DeviceControlAnswer),
@@ -265,6 +271,14 @@ try {
   }
   console.log("the SDK: run follows a command's output; pull, push and forward are a device's")
 
+  const receipts = ["a", "b", "c"].map((letter) => ({
+    id: letter.repeat(43), device: "mac-id", action: "exec" as const, state: letter === "c" ? "answered" as const : "unknown" as const,
+  }))
+  const beforeRestore = relayed
+  const reconciled = await reconcileDeviceCalls({ gatewayUrl: `http://127.0.0.1:${accountPort}`, machine: "m-1", credential: "machine-credential" }, "thread-1", receipts)
+  assert.equal(relayed, beforeRestore + 2)
+  assert.deepEqual(lookups.sort(), ["a".repeat(43), "b".repeat(43)])
+  assert.equal(reconciled.filter((each) => each.state === "answered").length, 2, "a missing answer remains unknown")
   console.log(`${relayed} operations relayed through the account`)
   mac.close()
   machine.close()

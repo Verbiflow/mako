@@ -246,11 +246,21 @@ export class TransferStore {
   }
 
   async commit(id: string): Promise<{ files: number; bytes: number; removed: number }> {
-    const plan = this.#plan(id)
+    return this.takePlan(id).write()
+  }
+
+  /** Detach the plan before hashing it. Late pages cannot change the bytes a keyed commit will write. */
+  takePlan(id: string) {
+    const { dest, entries, replace } = this.#plan(id)
     this.#plans.delete(id)
-    const written = await this.assemble(plan.dest, plan.entries, plan.replace)
-    this.trimSoon()
-    return written
+    return {
+      content: { dest, entries, replace },
+      write: async () => {
+        const written = await this.assemble(dest, entries, replace)
+        this.trimSoon()
+        return written
+      },
+    }
   }
 
   #plan(id: string): Plan {
