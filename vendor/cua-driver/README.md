@@ -3,22 +3,13 @@
 ## Current source release
 
 `release.json` pins upstream 0.28.2 and the complete `release.patch` for
-`0.28.2+mako.33`. +33 applies `0010-mac-window-frame.patch` to +32.
-+32 is +31 with `0009-kde-desktop.patch` and the version.
+`0.28.2+mako.32`. +32 is +31 with `0009-kde-desktop.patch` and the version.
 +31 is +30 with `0008-windows-daemon-proof.patch` and the version. +30 is +29 with `0007-linux-no-ffmpeg.patch` and the
 version. +29 is +28 with `0005-windows-driver.patch` and the version
 (the patch was written beside 0006 as +27 and landed after it, so it is the
 later release despite its number). +28 is +26 with `0006-linux-desktop.patch`
 and the version. +26 is +25 with `0004-stable-wayland-seat-pointer.patch` and
 the version.
-
-### 0010. Mac window pictures
-
-ScreenCaptureKit returns checked RGBA pixels. A pointer action reads the
-fresh frame's dimensions directly. A screenshot reduces the pixels to its
-delivery size before encoding PNG. The shell fallback can use the same
-row-wise Lanczos3 filter. [Measurements and checks](../../docs/local-control-mac-window-frame.md)
-cover the two backends separately.
 
 ### 0009: KDE, and a busy GNOME Shell
 

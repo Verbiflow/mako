@@ -1355,7 +1355,7 @@ export function createControlSession(
     name: string,
     inputArguments: ComputerArguments,
     signal: AbortSignal,
-    invocation: { beforeDispatch?: (args: ComputerArguments) => void; viewOwner?: "sdk" | "driver" } = {}
+    beforeDispatch?: (args: ComputerArguments) => void
   ) => {
     const available = await tools()
     const connection = client
@@ -1502,7 +1502,7 @@ export function createControlSession(
         )
     }
     const startedAt = Date.now()
-    invocation.beforeDispatch?.(driverArgs)
+    beforeDispatch?.(driverArgs)
     let reply: Awaited<ReturnType<ComputerDriverClient["callTool"]>>
     try {
       reply = driverArgs.session === session
@@ -1554,9 +1554,8 @@ export function createControlSession(
     })
     const inline = result.content?.find((block) => block.type === "image")
     const file = captureFileSchema.safeParse(result.structuredContent).data
-    // SDK screenshots and Appshots issue their own view after processing the picture. Only a raw
-    // get_window_state needs a place read and a token here.
-    if (invocation.viewOwner !== "sdk" && tool.name === "get_window_state" && !result.isError && (inline || file) && result.structuredContent) {
+    // A screenshot's coordinates come with a view token that holds where its window was (`window-place.ts`).
+    if (tool.name === "get_window_state" && !result.isError && (inline || file) && result.structuredContent) {
       const windowId = positiveInteger.safeParse(args.window_id).data
       const place = pid !== undefined && windowId !== undefined ? await currentPlace(pid, windowId, signal).catch(() => undefined) : undefined
       if (pid !== undefined && windowId !== undefined && place) {
@@ -2291,7 +2290,7 @@ export function createControlSession(
     const invokeTool = driverInvoker(checkPlace)
     const base = { pid: target.pid, window_id: target.window_id }
     const native = (name: string, args: ComputerArguments) =>
-      invokeTool(name, args, signal, { beforeDispatch: onDispatch })
+      invokeTool(name, args, signal, onDispatch)
     if (operation.kind === "set-text")
       return controlData(
         await native("set_value", {
@@ -2754,7 +2753,7 @@ export function createControlSession(
         const result = launchPage
           ? await launchWithPageRoute(args, signal, beforeDispatch)
           : controlData(
-              await invokeTool(request.name, args, signal, { beforeDispatch })
+              await invokeTool(request.name, args, signal, beforeDispatch)
             )
         if (signal.aborted)
           throw new ControlFault(
@@ -2951,7 +2950,7 @@ export function createControlSession(
     if (captureOptions.screenshot_out_file)
       driverOptions.screenshot_out_file = captureOptions.screenshot_out_file
     const value = controlData(
-      await invokeTool("get_window_state", driverOptions, signal, { viewOwner: "sdk" })
+      await invokeTool("get_window_state", driverOptions, signal)
     )
     const content = z
       .object({ content: z.array(z.json()).default([]) })
@@ -3020,7 +3019,7 @@ export function createControlSession(
     const key = controlTargetKey(target)
     invalidateControlTarget(key)
     const read: AppshotRead = async (name, args) => {
-      const reply = await invokeTool(name, args, signal, { viewOwner: "sdk" })
+      const reply = await invokeTool(name, args, signal)
       controlData(reply)
       const structured = z.record(z.string(), z.json()).safeParse(reply.structuredContent)
       return {

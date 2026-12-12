@@ -106,7 +106,6 @@ if (process.platform === "darwin") {
                     title: "Fixture",
                     kind: "document",
                     is_on_screen: true,
-                    bounds: picture.window_bounds,
                   },
                 ],
               }
@@ -135,8 +134,6 @@ if (process.platform === "darwin") {
         )
       )
     assert.equal(shot.screenshot_scale, (2 * 320) / 1001)
-    const placeReads = () => calls.filter((call) => call.name === "list_windows" && call.args.pid === 42).length
-    assert.equal(placeReads(), 1, "only the SDK view reads the screenshot's place")
     const capturesBefore = calls.filter(
       (call) => call.name === "get_window_state"
     ).length
@@ -161,7 +158,6 @@ if (process.platform === "darwin") {
       at: { x: 160, y: 112, view: shot.view },
     }
     await session.call({ action: "dispatch", target, operation }, signal)
-    assert.equal(placeReads(), 3, "input still checks capabilities and the window’s current place")
     const forwarded = calls.find((call) => call.name === "click")!.args
     assert.equal(forwarded.x, 500.5)
     assert.equal(forwarded.y, 350.5)
@@ -172,11 +168,9 @@ if (process.platform === "darwin") {
     assert.equal(calls.filter((call) => call.name === "click").length, 1)
     // An Appshot is the person's capture through the same engine: its
     // outline, and a picture that is the window's latest screenshot.
-    const beforeAppshot = placeReads()
     const appshot = z
       .object({ kind: z.literal("appshot"), view: z.string(), text: z.string(), elements: z.number(), window: z.object({ app: z.string(), title: z.string() }) })
       .parse(await session.call({ action: "appshot", target }, signal))
-    assert.equal(placeReads() - beforeAppshot, 1, "only the SDK view reads the Appshot's place")
     assert.match(appshot.text, /\n\nWindow "Fixture" \[0,0,1001,701\]\n {2}Button "Save" \[20,20,100,40\]$/)
     assert.deepEqual([appshot.window.app, appshot.window.title, appshot.elements], ["Fixture App", "Fixture", 2])
     assert.equal(calls.filter((call) => call.name === "list_windows" && call.args.on_screen_only).length, 0, "a known window costs no window list")
