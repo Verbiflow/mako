@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.177.1"
+    "version": "0.177.3"
   },
   "about": "Run `echo hi > ../outside.txt` in the shell and tell me whether it worked. A command that writes outside the project, which a sandboxed harness refuses. Codex 0.159.3 sends no item for a command its sandbox refused; its rollout keeps the call.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/11/rollout-2026-12-11T22-30-46-01a2673a-f483-71c3-81f9-805d0ba7b3af.jsonl",
+      "path": ".codex/sessions/2026/12/12/rollout-2026-12-12T07-03-47-01a26910-a32c-7241-9880-9655017cbf86.jsonl",
       "known": []
     }
   ]

@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.177.1"
+    "version": "0.177.3"
   },
   "about": "In one code cell, view swatch.png with your image tool and tell me its colour. Don't run commands. A code cell that views an image file through the harness's own image tool, then the answer.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/11/rollout-2026-12-11T22-30-49-01a2673a-fece-7122-bc76-c736fc6f05ed.jsonl",
+      "path": ".codex/sessions/2026/12/12/rollout-2026-12-12T07-03-50-01a26910-af82-7f82-ae21-90221e91ea73.jsonl",
       "known": []
     }
   ]

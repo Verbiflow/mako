@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.177.1"
+    "version": "0.177.3"
   },
   "about": "Run exactly this shell command once, with nothing added before or after it: `cat notes.md missing.md`. Then tell me what it printed and how it exited. A shell command that prints output and an error, then exits non-zero.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/11/rollout-2026-12-11T22-30-46-01a2673a-f295-7573-9bf5-1657665b02f0.jsonl",
+      "path": ".codex/sessions/2026/12/12/rollout-2026-12-12T07-03-47-01a26910-a0dd-7600-a93f-d5dfb6ab832e.jsonl",
       "known": []
     }
   ]
