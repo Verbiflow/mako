@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
-import { fetch as fetchWith } from "undici"
+import { heavy } from "../base/heavy-packages.js"
 import { z } from "zod"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { Git } from "@mako/git"
@@ -335,6 +335,7 @@ function pullAhead(deps: Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ah
 
 /** The sessions the Thread's records hold in the cloud. */
 async function remoteSessions(link: RecordsLink): Promise<ReceivingSession[]> {
+  const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const response = await fetchWith(`${link.base}/sessions`, { headers: { authorization: link.authorization }, signal: stoppingSignal(AbortSignal.timeout(30_000)) })
   if (!response.ok) throw new Error(`The Thread's sessions couldn't be listed (GET /sessions answered ${response.status})`)
   return z.object({ sessions: RecordSessionSchema.array() }).parse(await response.json()).sessions.map(({ harness, nativeId }) => ({ harness, nativeId }))
@@ -385,6 +386,7 @@ export type MoveStage = { checkpointMs: number; recordsMs: number; staged: Array
 /** Reads the move's checkpoint from the cloud into `file`. */
 async function readCheckpoint(link: RecordsLink, sha256: string, file: string): Promise<void> {
   const sent = crypto.randomUUID()
+  const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const response = await fetchWith(`${link.base}/checkpoints/${sha256}`, { headers: { authorization: link.authorization, [CORRELATION_HEADER]: sent }, signal: stoppingSignal(AbortSignal.timeout(10 * 60_000)) })
   if (!response.ok || !response.body) {
     // The gateway's own words and correlation ID, so a refusal leads to its log line.

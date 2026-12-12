@@ -41,7 +41,7 @@ import { OwnerAnswerSchema, OwnerAskSchema, QuietAnswerSchema, QuietNoteSchema, 
 import { ThreadTakingSchema, type ThreadTaking } from "@mako/protocol/thread-taking"
 import { MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveHandOverRequestSchema, MoveHandOverStateSchema, ReturnReleaseRequestSchema, ReturnStateSchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest, type MoveHandOverState, type ReturnDeparture, type ReturnState } from "@mako/protocol/moves"
 import type { RecordsLink } from "@mako/sessions/record-sync"
-import { Agent, fetch as fetchWith, type Response as CloudResponse } from "undici"
+import type { Agent, Response as CloudResponse } from "undici"
 import { z } from "zod"
 import { ArtifactSchema, BORROW_PATHS, PROJECTLESS_READER, BorrowAnswerSchema, GrantSchema, type Artifact, LeaseEventSchema, LeaseSchema, SourceAnswerSchema, SourceAskSchema, type BorrowAnswer, type Grant, type Lease, type Progress, type SourceAnswer, type Stream } from "@mako/protocol/borrow"
 import type { BorrowSnapshot } from "../contracts/setup.js"
@@ -558,7 +558,7 @@ export class CloudAccounts {
    * sleeps, so a pooled connection the network dropped meanwhile still looks fresh, and a call put on it waits out
    * TCP's retransmissions (seconds) before it's refused and retried on a new one.
    */
-  #pool = new Agent()
+  #pool?: Agent
   /** How far each call got, for the log line of one that fails or is slow. */
   readonly #traces = new RequestTraces(CORRELATION_HEADER)
   #closed = false
@@ -2192,8 +2192,8 @@ export class CloudAccounts {
     }
     if (this.#state.status !== "signed-in" || this.#closed) return
     const stale = this.#pool
-    this.#pool = new Agent()
-    void stale.destroy().catch(() => undefined)
+    this.#pool = undefined
+    void stale?.destroy().catch(() => undefined)
     this.#accountLink?.wake()
     this.#runtimeLink?.wake()
     for (const session of this.#sessions) session.wake()
@@ -2247,7 +2247,7 @@ export class CloudAccounts {
     if (this.#finishing) clearTimeout(this.#finishing)
     if (this.#signIn) this.#endSignIn()
     this.#disconnect()
-    void this.#pool.close().catch(() => undefined)
+    void this.#pool?.close().catch(() => undefined)
     const checkpointWrite = this.#writes
     let timer: ReturnType<typeof setTimeout>
     const deadline = new Promise<void>((resolve) => {
@@ -2619,6 +2619,9 @@ export class CloudAccounts {
     const trace = this.#traces.follow(correlationId)
     let response: CloudResponse
     try {
+      const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
+      if (this.#closed) throw new CloudAccountError("The account connection is closed.")
+      this.#pool ??= new Agent()
       response = await fetchWith(url, { ...init, signal: stoppingSignal(init.signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher: this.#pool })
     } catch (error) {
       // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.

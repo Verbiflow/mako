@@ -1,7 +1,7 @@
 import { createReadStream, existsSync } from "node:fs"
 import { lstat, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { fetch as fetchWith } from "undici"
+import { heavy } from "../base/heavy-packages.js"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import type { ThreadFileHistory } from "@mako/protocol"
@@ -221,6 +221,7 @@ async function packUp(deps: MoveDepartureDeps, input: MoveDepartureInput, link: 
 /** A bundle sent up beside the Thread's records unless the cloud has it, by its hash. */
 async function sendBundle(link: RecordsLink, ref: MoveCarryRef, file: string, what: string): Promise<void> {
   const url = `${link.base}/checkpoints/${ref.sha256}`
+  const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const kept = await fetchWith(url, { method: "HEAD", headers: { authorization: link.authorization }, signal: AbortSignal.timeout(30_000) })
   if (kept.status === 404) {
     const put = await fetchWith(url, {

@@ -202,6 +202,10 @@ machine's changes, kept there so Commit commits exactly what it says.
 when the machine is asleep, waking or awake. When the machine answers again, the desk also retries a pending
 read of the visible conversation or its changes that failed while waiting for it.
 
+The host loads its HTTP client on the first cloud request, checkpoint transfer or handoff. A host
+that stays local needs no connection pool. A wake discards pooled connections so the next request
+cannot reuse a connection lost during sleep.
+
 A gateway can answer heartbeats while one read waits for a wake that never answers. The host gives the read one
 minute across all attempts, including connection setup. At that point the socket forgets just that waiter. Other
 calls and subscriptions continue, and a late reply cannot answer a fresh read. If the reader closes its
