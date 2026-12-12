@@ -65,13 +65,14 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
   // or none of its conversations started).
   // The checkout and, where the save took one, the rest as a move carries it (other repositories, outside files, file
   // history): the save's checkpoint governs the first repository, the carry the others.
-  const checkout: Restored["checkout"] = save.checkpoint
-    ? (await applyArrivalCheckout(deps.arrival, { move, folder, checkpoint: save.checkpoint, ...save.carry && { carry: save.carry }, ...handoff?.success && { handoff: handoff.data }, restoring: true }, records)).checkout
-    : "none"
+  const applied = save.checkpoint
+    ? await applyArrivalCheckout(deps.arrival, { move, folder, checkpoint: save.checkpoint, ...save.carry && { carry: save.carry }, ...handoff?.success && { handoff: handoff.data }, restoring: true }, records)
+    : undefined
+  const checkout: Restored["checkout"] = applied?.checkout ?? "none"
   const arriving: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff"> = { folder, sessions }
   // Under the restore's move: a repeat takes the Thread once.
   if (handoff?.success) arriving.handoff = { ...handoff.data, move }
-  if (sessions.length) await openArrivedSessions(deps.arrival, arriving, records)
+  if (sessions.length) await openArrivedSessions(deps.arrival, { ...arriving, tree: applied?.tree }, records)
   let continued = 0
   for (const conversation of save.conversations) {
     if (!conversation.turn) continue

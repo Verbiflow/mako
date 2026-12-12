@@ -58,7 +58,7 @@ import { WorkStatusSchema, type ThreadMarkChange, type ThreadMarkEntry } from ".
 import type { IssueLinkHow, IssueReading, IssueThread, ThreadIssueLink } from "../contracts/thread-issues.js"
 import { ApexProfileSchema, RetiredFinsSchema, type ApexProfile, type RetiredFins } from "../contracts/apexes.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../contracts/thread-environments.js"
-import { AskAsideSchema, FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type AskAside, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
+import { AskAsideSchema, FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type AskAside, type FinDeparture, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
 import { handTree, isApex, keepPlaceSources, keepPreSplitCopy, liveSession, placeBesideFin, placeBesideFins, retireStaleCheckIns, SPLIT_TABLES, splitApex, splitThreads, type Statements } from "./thread-split.js"
@@ -4112,11 +4112,19 @@ export class ThreadStore {
    * journal is quiet and its provider is closed. Replaying the operation
    * returns the same handoff.
    */
-  release(input: { operationId: string; move: MoveId; actor: Actor }): Handoff {
+  release(input: { operationId: string; move: MoveId; actor: Actor; fins?: FinDeparture }): Handoff {
     return this.write(() => this.receipt(input.operationId, "release-move", { move: input.move }, input.actor, () => {
       const move = this.leavingMove(input.move)
       const thread = this.thread(ThreadIdSchema.parse(move.thread_id))
       if (!thread) throw new Error("That Thread no longer exists")
+      for (const route of input.fins?.() ?? []) {
+        const row = this.sql("SELECT record FROM thread_parents WHERE child_thread = ?").get(route.child)
+        const edge = row && ThreadParentSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
+        if (!edge || edge.parent !== thread.id || edge.op !== route.op || edge.closedAt !== undefined || edge.remote || edge.placed)
+          throw new Error("The Thread’s Fins changed during the move. Try moving it again.")
+        const next = ThreadParentSchema.parse({ ...edge, remote: route.remote })
+        this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), edge.child)
+      }
       const moving = new Set(this.moveJournals(move.id).map((entry) => entry.session))
       if (thread.sessions.length !== moving.size || thread.sessions.some((session) => !moving.has(session)))
         throw new Error("This Thread's Sessions changed while it was moving; cancel the move and start again")
@@ -4144,10 +4152,13 @@ export class ThreadStore {
    * claimed at most once: claiming it again returns the first receipt, and a
    * move this store refused is never claimed.
    */
-  claim(input: { operationId: string; handoff: Handoff; actor: Actor }): ClaimReceipt {
+  claim(input: { following?: { parent: string; op: string; from: string; groupMove: string }; operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void }): ClaimReceipt {
     const handoff = HandoffSchema.parse(input.handoff)
     if (!sameOwner(handoff.target, this.self)) throw new Error("This handoff is addressed to another environment")
-    return this.takeHandoff(input.operationId, handoff, input.actor)
+    return this.takeHandoff(input.operationId, handoff, input.actor, () => {
+      if (input.following) this.acceptFin(handoff.thread.id, input.following)
+      input.adopt?.()
+    })
   }
 
   /**
@@ -4158,13 +4169,29 @@ export class ThreadStore {
    * machine for (only the Thread's device reaches the machine, through the gateway); the store, made before the
    * machine knew its Thread, runs as itself. Taken once per move: asked again, the first answer.
    */
-  takeArrival(input: { operationId: string; handoff: Handoff; actor: Actor }): ClaimReceipt {
+  takeArrival(input: { operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void }): ClaimReceipt {
     const handoff = HandoffSchema.parse(input.handoff)
     if (handoff.target.kind !== "cloud") throw new Error("This handoff is addressed to a device, not a cloud machine")
-    return this.takeHandoff(input.operationId, handoff, input.actor)
+    return this.takeHandoff(input.operationId, handoff, input.actor, input.adopt)
   }
 
-  private takeHandoff(operationId: string, handoff: Handoff, actor: Actor): ClaimReceipt {
+  /** Join the child only under the exact routed start that arrived with its parent. */
+  private acceptFin(child: string, following: { parent: string; op: string; from: string; groupMove: string }): void {
+    const edge = this.edges().of(child)
+    const target = edge?.placed?.target
+    const parent = this.arrivalAnswer(MoveIdSchema.parse(following.groupMove))
+    const owner = edge && this.execution(edge.parentSession)
+    if (!edge?.placed?.routed || edge.parent !== following.parent || edge.op !== following.op ||
+        edge.closedAt !== undefined || edge.placed.stop || target?.kind !== "device" || target.device !== following.from ||
+        parent?.kind !== "claimed" || owner?.state !== "here" ||
+        !parent.receipt.sessions.some(({ id, generation }) => id === edge.parentSession && generation === owner.generation) ||
+        this.openReportAsks(child).length || this.pendingActionThreads().has(child))
+      throw new Error("The parent or its Fin changed during the move. The Fin stays on its device.")
+    const local = ThreadParentSchema.parse({ ...edge, placed: undefined, asked: { ...edge.asked, place: undefined } })
+    this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(local), child)
+  }
+
+  private takeHandoff(operationId: string, handoff: Handoff, actor: Actor, adopt?: () => void): ClaimReceipt {
     return this.write(() => {
       const known = this.moveRow(handoff.move)
       if (known?.phase === "arrived" && known.outcome) return ClaimReceiptSchema.parse(JSON.parse(known.outcome))
@@ -4181,12 +4208,14 @@ export class ThreadStore {
             throw new Error("This handoff is older than what this store knows about its Sessions")
         }
         this.acceptThread(handoff, actor)
+        this.rejoinFins(handoff.thread.id)
         const receipt = ClaimReceiptSchema.parse({
           move: handoff.move,
           owner: this.self,
           sessions: handoff.sessions.map((session) => ({ id: session.id, generation: session.generation + 1 })),
         })
         for (const session of receipt.sessions) this.setExecution(session.id, this.self, session.generation, null, actor)
+        adopt?.()
         this.recordArrival(handoff, "arrived", JSON.stringify(receipt), actor)
         return receipt
       }, ClaimReceiptSchema)
@@ -4243,6 +4272,31 @@ export class ThreadStore {
     }, MovedSchema))
   }
 
+  /** Refusal and return restore the same local edges, including reports made during transit. */
+  private rejoinFins(parent: string): void {
+    for (const row of this.sql("SELECT record FROM thread_parents WHERE parent_thread = ?").all(parent)) {
+      const edge = ThreadParentSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
+      if (!edge.remote?.source || !this.thread(edge.child)?.sessions.every((session) => this.executionState(session).state === "here")) continue
+      this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify({ ...edge, remote: undefined }), edge.child)
+    }
+  }
+
+  /** A returning parent can bring a new, acknowledged route to a Fin that followed it away. */
+  keepReturningFin(edge: ThreadParent): ThreadParent {
+    return this.write(() => {
+      const previous = this.edges().of(edge.child)
+      if (!previous?.remote?.source || previous.closedAt !== undefined || previous.op !== edge.op ||
+          previous.parent !== edge.parent || previous.parentSession !== edge.parentSession ||
+          !edge.placed?.recorded || !edge.placed.routed || edge.placed.target.kind !== "device" ||
+          this.executionState(edge.parentSession).state !== "here" ||
+          !this.thread(edge.child)?.sessions.every((session) => this.executionState(session).state === "elsewhere"))
+        throw new Error("The returning Thread could not confirm its Fin’s location.")
+      const next = ThreadParentSchema.parse({ ...previous, placed: edge.placed, remote: undefined, asked: edge.asked })
+      this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), edge.child)
+      return next
+    })
+  }
+
   /** The destination refused the Thread for good; it runs here again. */
   reclaim(input: { operationId: string; refusal: Refusal; actor: Actor }): void {
     const refusal = RefusalSchema.parse(input.refusal)
@@ -4252,6 +4306,7 @@ export class ThreadStore {
       if (move.phase === "arrived") throw new Error("This Thread's destination already claimed it")
       if (!sameOwner(refusal.by, handoff.target)) throw new Error("This refusal is from an environment the Thread was not sent to")
       for (const session of handoff.sessions) this.setExecution(session.id, this.self, session.generation + 1, null, input.actor)
+      this.rejoinFins(handoff.thread.id)
       this.setMovePhase(move.id, "reclaimed", { outcome: JSON.stringify(refusal) })
       return { move: move.id }
     }, MovedSchema))

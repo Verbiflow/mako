@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto"
 import { createReadStream, existsSync } from "node:fs"
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Git, RunOptions } from "@mako/git"
+import { mapLimit } from "@mako/protocol/map-limit"
 import { MOVE_CHECKPOINT_MAX_BYTES, MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
 import { copyGitIndex } from "./index-copy.js"
 
@@ -91,11 +92,12 @@ export function commitIn(git: Git, store: PrivateStore, tree: string, head: stri
  */
 export async function writeCheckpoint(git: Git, checkout: string, store: PrivateStore, folder: string, commits: { head: string; index: string; work: string; branch?: string }, maxBytes: number, background = false): Promise<{ checkpoint: MoveCheckpoint; file: string }> {
   const { carry, env } = store
-  for (const [ref, value] of [[REFS.head, commits.head], [REFS.index, commits.index], [REFS.work, commits.work]] as const)
-    await run(git, { cwd: carry, args: ["update-ref", ref, value], env, background })
+  const parts = ["head", "index", "work"] as const
+  const input = parts.map((key) => "update " + REFS[key] + " " + commits[key] + "\n").join("")
+  await run(git, { cwd: carry, args: ["update-ref", "--stdin"], input, env, background })
   const remote = (await run(git, { cwd: checkout, args: ["for-each-ref", "--format=%(objectname)", "refs/remotes"], background })).split("\n").filter(Boolean)
   const file = join(folder, "checkpoint.bundle")
-  const revisions = [REFS.head, REFS.index, REFS.work, ...[...new Set(remote)].map((tip) => `^${tip}`)].join("\n") + "\n"
+  const revisions = [...Object.values(REFS), ...[...new Set(remote)].map((tip) => `^${tip}`)].join("\n") + "\n"
   await run(git, { cwd: carry, args: ["bundle", "create", "--quiet", file, "--stdin"], input: revisions, env, background })
   const bytes = (await stat(file)).size
   if (bytes > maxBytes) {
@@ -117,12 +119,16 @@ export async function writeCheckpoint(git: Git, checkout: string, store: Private
 async function addIgnoredOf(git: Git, checkout: string, like: MoveCheckpoint, env: Record<string, string>): Promise<void> {
   const carried = await git.run({ cwd: checkout, args: ["diff", "--name-only", "--no-renames", "-z", "--diff-filter=AM", like.head, like.work], env, timeoutMs: TIMEOUT_MS, codes: [0, 128] })
   if (carried.code !== 0) return
+  if (carried.truncated) throw new Error("Git truncated the checkpoint path list")
   const paths = carried.stdout.toString("utf8").split("\0").filter(Boolean)
   if (!paths.length) return
   const ignored = await git.run({ cwd: checkout, args: ["check-ignore", "-z", "--stdin"], input: `${paths.join("\0")}\0`, env, timeoutMs: TIMEOUT_MS, codes: [0, 1] })
-  const hidden = ignored.stdout.toString("utf8").split("\0").filter((path) => path && existsSync(join(checkout, path)))
+  if (ignored.truncated) throw new Error("Git truncated the checkpoint path list")
+  const candidates = ignored.stdout.toString("utf8").split("\0").filter(Boolean)
+  const present = await mapLimit(candidates, 32, async (path) => lstat(join(checkout, path)).then(() => true, () => false))
+  const hidden = candidates.filter((_, index) => present[index])
   if (!hidden.length) return
-  await run(git, { cwd: checkout, args: ["add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${hidden.join("\0")}\0`, env })
+  await run(git, { cwd: checkout, args: ["add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${hidden.join("\0")}\0`, env: { ...env, GIT_LITERAL_PATHSPECS: "1" } })
 }
 
 /** A blob of the files' tree that isn't HEAD's, by path and object ID, for a capture's `screen`. */
@@ -130,43 +136,48 @@ export type ScreenedBlob = { path: string; blob: string }
 
 /**
  * What a capture asks of its caller before it writes anything: `skip`, pathspecs never staged in the files' tree
- * (`:(exclude,glob)**\/node_modules/**`), which Git then never reads or hashes; `screen`, handed each blob the files'
+ * (`:(exclude,glob)**\/node_modules/**`), which Git then never reads or hashes; `screen`, handed each blob either
  * tree adds or changes over HEAD and a reader of their contents up to a size, answers the paths that stay out after all.
  */
 export type CaptureScreen = {
   skip?: readonly string[]
-  screen?: (blobs: readonly ScreenedBlob[], read: (blobs: readonly string[], maxBytes: number) => Promise<Map<string, Buffer>>) => Promise<readonly string[]>
+  screen?: (blobs: readonly ScreenedBlob[], read: (blobs: readonly string[], maxBytes: number) => AsyncIterable<[string, Buffer]>) => Promise<readonly string[]>
 }
 
-/**
- * The contents of `blobs` no larger than `maxBytes`, by object ID, in two Git calls: their sizes, then the ones under
- * the cap. One that isn't a blob, or is past the cap, isn't in the answer.
- */
-export async function readBlobs(git: Git, cwd: string, env: Record<string, string> | undefined, blobs: readonly string[], maxBytes: number): Promise<Map<string, Buffer>> {
-  const read = new Map<string, Buffer>()
-  if (!blobs.length) return read
-  const sized = await git.run({ cwd, args: ["cat-file", "--batch-check"], input: `${blobs.join("\n")}\n`, ...env && { env }, timeoutMs: TIMEOUT_MS, read: true })
-  const small: string[] = []
-  let total = 0
-  for (const line of sized.stdout.toString("utf8").split("\n")) {
-    const [id, type, size] = line.split(" ")
-    if (id && type === "blob" && Number(size) <= maxBytes) {
-      small.push(id)
-      total += Number(size)
+/** Size first, then at most one file limit of payload at a time. Never treat an incomplete read
+ * or a blob too large to check as a clean scan. Read in request order and verify the framing. */
+export async function* readBlobs(git: Git, cwd: string, env: Record<string, string> | undefined, blobs: readonly string[], maxBytes: number): AsyncGenerator<[string, Buffer]> {
+  const cat = async (mode: string, ids: readonly string[], limit: number) => {
+    const result = await git.run({ cwd, args: ["cat-file", mode], input: ids.join("\n") + "\n", env, timeoutMs: TIMEOUT_MS, read: true, maxBytes: limit })
+    if (result.truncated) throw new Error("Git truncated the checkpoint scan")
+    return result.stdout
+  }
+  for (let start = 0; start < blobs.length; start += 4096) {
+    const ids = blobs.slice(start, start + 4096)
+    const rows = (await cat("--batch-check", ids, ids.length * 128)).toString("utf8").split("\n")
+    const sizes = ids.map((id, i) => {
+      const [name, type, length] = rows[i]?.split(" ") ?? []
+      const size = Number(length)
+      if (name !== id || type !== "blob" || !Number.isSafeInteger(size) || size < 0) throw new Error("Git could not read a checkpoint file")
+      if (size > maxBytes) throw new Error("A checkpoint file is too large to check for secrets")
+      return size
+    })
+    for (let first = 0; first < ids.length;) {
+      let end = first, bytes = 0
+      while (end < ids.length && bytes + sizes[end]! <= maxBytes) bytes += sizes[end++]!
+      const out = await cat("--batch", ids.slice(first, end), bytes + (end - first) * 128)
+      let offset = 0
+      for (let i = first; i < end; i++) {
+        const id = ids[i]!, size = sizes[i]!
+        const newline = out.indexOf(10, offset)
+        if (newline < 0 || out.toString("utf8", offset, newline) !== id + " blob " + size || out[newline + 1 + size] !== 10)
+          throw new Error("Git returned an incomplete checkpoint file")
+        yield [id, out.subarray(newline + 1, newline + 1 + size)]
+        offset = newline + size + 2
+      }
+      first = end
     }
   }
-  if (!small.length) return read
-  const out = (await git.run({ cwd, args: ["cat-file", "--batch"], input: `${small.join("\n")}\n`, ...env && { env }, timeoutMs: TIMEOUT_MS, read: true, maxBytes: total + small.length * 128 })).stdout
-  // `--batch` answers "<id> blob <size>\n<bytes>\n" for each, in order.
-  for (let at = 0; at < out.length; ) {
-    const end = out.indexOf(0x0a, at)
-    if (end < 0) break
-    const [id, , size] = out.subarray(at, end).toString("utf8").split(" ")
-    const bytes = Number(size)
-    read.set(id!, out.subarray(end + 1, end + 1 + bytes))
-    at = end + 1 + bytes + 1
-  }
-  return read
 }
 
 /**
@@ -183,45 +194,46 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
   const scratch = await mkdtemp(join(folder, "capture-"))
   try {
     const store = await privateStore(git, checkout, scratch)
-    const { index } = store
+    // Take the live index once. Copy it before write-tree refreshes its timestamp so Git still
+    // detects same-size edits made in the second the original was written.
+    const index = join(scratch, "index"), work = join(scratch, "work")
+    if (existsSync(store.index)) await copyGitIndex(store.index, index)
+    else await run(git, { cwd: checkout, args: ["read-tree", head], env: { ...store.env, GIT_INDEX_FILE: index } })
+    await copyGitIndex(index, work)
     const tree = async (indexFile: string, stage: boolean): Promise<string> => {
       const at = { ...store.env, GIT_INDEX_FILE: indexFile }
-      // A checkout with no index yet reads as HEAD.
-      if (existsSync(index)) await copyGitIndex(index, indexFile)
-      else await run(git, { cwd: checkout, args: ["read-tree", head], env: at })
       if (stage) {
         await run(git, { cwd: checkout, args: ["add", "--all", "--", ".", ...screening.skip ?? []], env: at })
         if (like) await addIgnoredOf(git, checkout, like, at)
         // Ignored files only this checkout holds, carried too where the caller names them (a cold Thread's worktree
         // going to the account): what isn't made again goes with it, whatever Git ignores.
         if (ignored.length) await run(git, { cwd: checkout, args: ["add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${ignored.join("\0")}\0`, env: at })
-        // Paths that stay on this device whatever Git says of them (a cloud checkpoint's secrets and large files), held at
-        // HEAD's version, or out, in the files' tree.
-        if (leave.length) await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${leave.join("\0")}\0`, env: at })
-        // What the person staged in a skipped folder doesn't go either.
-        if (screening.skip?.length) await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${screening.skip.map((each) => each.replace(":(exclude,", ":(")).join("\0")}\0`, env: at })
       }
+      // Both trees go in the bundle. What stays local must be absent from both, even when staged.
+      if (leave.length) await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${leave.join("\0")}\0`, env: { ...at, GIT_LITERAL_PATHSPECS: "1" } })
+      if (screening.skip?.length) await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${screening.skip.map((each) => each.replace(":(exclude,", ":(")).join("\0")}\0`, env: at })
       const written = await git.run({ cwd: checkout, args: ["-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "write-tree"], env: at, timeoutMs: TIMEOUT_MS, codes: [0, 128] })
       if (written.code !== 0) throw new MoveCheckpointError("conflicts", "This checkout has conflicts to resolve first: Git can't record an index with unmerged files.")
       return written.stdout.toString("utf8").trim()
     }
-    const trees = { index: await tree(join(scratch, "index"), false), work: await tree(join(scratch, "work"), true) }
-    // The files' tree, screened: each blob it adds or changes over HEAD is the caller's to keep out, from the copied
-    // index the tree was written from, so nothing of the checkout is read again.
+    const trees = { index: await tree(index, false), work: await tree(work, true) }
+    // A staged file can differ from both HEAD and the worktree. Screen both immutable versions.
     let screened: readonly string[] = []
     if (screening.screen) {
-      const added = await run(git, { cwd: checkout, args: ["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=AMT", head, trees.work], env: store.env })
-      const fields = added.split("\0")
       const blobs: ScreenedBlob[] = []
-      for (let i = 0; i + 1 < fields.length; i += 2) {
-        const [, mode, , blob] = fields[i]!.split(" ")
-        if (mode?.startsWith("100") && blob) blobs.push({ path: fields[i + 1]!, blob })
+      for (const tree of new Set([trees.work, trees.index])) {
+        const added = await run(git, { cwd: checkout, args: ["diff-tree", "-r", "-z", "--no-renames", "--diff-filter=AMT", head, tree], env: store.env })
+        const fields = added.split("\0")
+        for (let i = 0; i + 1 < fields.length; i += 2) {
+          const [, mode, , blob] = fields[i]!.split(" ")
+          if (mode?.startsWith("100") && blob) blobs.push({ path: fields[i + 1]!, blob })
+        }
       }
-      screened = blobs.length ? await screening.screen(blobs, (ids, max) => readBlobs(git, checkout, store.env, ids, max)) : []
-      if (screened.length) {
-        const at = { ...store.env, GIT_INDEX_FILE: join(scratch, "work") }
-        await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${screened.join("\0")}\0`, env: { ...at, GIT_LITERAL_PATHSPECS: "1" } })
-        trees.work = await run(git, { cwd: checkout, args: ["write-tree"], env: at })
+      if (blobs.length) screened = [...new Set(await screening.screen(blobs, (ids, max) => readBlobs(git, checkout, store.env, ids, max)))]
+      if (screened.length) for (const part of ["index", "work"] as const) {
+        const at = { ...store.env, GIT_INDEX_FILE: join(scratch, part), GIT_LITERAL_PATHSPECS: "1" }
+        await run(git, { cwd: checkout, args: ["reset", "--quiet", head, "--pathspec-from-file=-", "--pathspec-file-nul"], input: screened.join("\0") + "\0", env: at })
+        trees[part] = await run(git, { cwd: checkout, args: ["write-tree"], env: at })
       }
     }
     // Nothing changed since `previous`: its checkpoint stands, and no commits, refs or bundle are made again (no `file`).
@@ -268,7 +280,8 @@ export async function applyMoveCheckpoint(git: Git, checkout: string, file: stri
     await run(git, { cwd: checkout, args: ["read-tree", "--reset", checkpoint.index] })
     if (checkpoint.branch) await trackPushed(git, checkout, checkpoint.branch)
   } finally {
-    for (const ref of Object.keys(REFS)) await run(git, { cwd: checkout, args: ["update-ref", "-d", `${ARRIVED}/${ref}`] }).catch(() => undefined)
+    const input = Object.keys(REFS).map((ref) => "delete " + ARRIVED + "/" + ref + "\n").join("")
+    await run(git, { cwd: checkout, args: ["update-ref", "--stdin"], input }).catch(() => undefined)
   }
   await verifyMoveCheckpoint(git, checkout, checkpoint)
 }

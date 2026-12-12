@@ -91,7 +91,7 @@ export interface Resident {
   folderRemake?: { path: string; why: string; project?: string }
   closing?: boolean
   closeOperation?: Promise<void>
-  checkpointing?: boolean
+  checkpointing?: Set<Promise<void>>
   /**
    * A checkpoint is reading the workspace's live files, before its read is fixed (`LiveCheckpoints.reading`): the part of
    * `checkpointing` that what the person sends into a running turn waits for.
@@ -172,6 +172,10 @@ export interface Resident {
    * wider one the session is leaving.
    */
   modeChanging?: number
+  /** Drivers may await a session lease before they can interrupt it. No successor may start in that interval. */
+  cancelling?: number
+  /** Changes even when the next dispatch ends before an earlier Stop gets its answer. */
+  lastDispatch?: string
   /** One coalesced resume for every prompt that arrives while hibernated. */
   waking?: Promise<void>
   /** At most one automatic account reopen for an input proven unsent. */
@@ -606,7 +610,8 @@ export interface LiveAccess {
   /** Keeps a new conversation, its journal already written. */
   add(resident: Resident): void
   control(resident: Resident): ConversationControl
-  flush(resident: Resident): void
+  /** A checkpoint can release its move hold after the journal commits and before readers see the batch. */
+  flush(resident: Resident, committed?: () => void): void
   /**
    * Its work may have moved without a write (a checkpoint released, a start or a close settled, a driver let go): the
    * account's row of it hears so (`Dependencies.workMoved`) when its work's status did move.

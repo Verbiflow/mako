@@ -9,13 +9,14 @@ import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import { decodeOperation, ThreadFileHistorySchema } from "@mako/protocol"
 import { MoveCarrySchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest } from "@mako/protocol/moves"
+import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
 import { CloudMoves, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import type { TakenReady } from "@mako/host/conversations/cloud-readiness"
@@ -26,14 +27,15 @@ import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runtime-value"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
-import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
+import { LiveAssets } from "@mako/host/conversations/live-assets"
+import type { WaitingPrompt } from "@mako/host/conversations/move-messages"
 
 /** A conversation's own work in these tests: a turn running (its request), messages waiting, and what a handoff did with them. */
 type Work = {
   running?: string
   /** Work the agent left running in the background after the turn `left`: what a handoff stops and names. */
   background?: { left: string; stopped: string[] }
-  waiting: Array<{ id: string; text: string; attachments: PromptAttachment[] }>
+  waiting: WaitingPrompt[]
   paused: string[]
   continuedHere: Array<{ conversationId: string; continues: string; requestId: string; stopped?: string[]; stayed?: true }>
   carried: string[]
@@ -75,7 +77,7 @@ class Gateway {
   readonly handOvers = new Map<string, Promise<void>>()
   unreachable = 0
   /** What the machine answers when it's ready: one that takes a carry says so (`{ folder, carry: true }`). */
-  readyAnswer: { folder: string; carry: true; promptActor?: true; account?: true } | undefined
+  readyAnswer: { folder: string; carry: true; tree?: true; promptActor?: true; promptHold?: true; account?: true; missingSignIns?: string[] } | undefined
   answered(move: string, answer: MoveAnswer): MoveAnswer {
     const first = this.answers.get(move) ?? answer
     this.answers.set(move, first)
@@ -309,12 +311,14 @@ try {
   }
   // The whole way: ahead, released, arrived with what was sent after, claimed, confirmed, resumed under its own id.
   {
-    const s = setup("moved")
+    let synced = false
+    const s = setup("moved", { make: (base) => ({ ...base, syncMcp: async () => { synced = true } }) })
     const id = move()
     const moving = s.moves.move(s.conversation, id)
     while (!s.steps.length) await new Promise((resolve) => setTimeout(resolve, 2))
     assert.ok(s.moves.leaving(s.thread), "while it moves, the Thread is leaving: nothing keeps it ready meanwhile")
     const outcome = await moving
+    assert.ok(synced, "the source follows the account before handing over")
     assert.ok(!s.moves.leaving(s.thread), "moved, it isn't leaving any more")
     assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
     assert.deepEqual(s.steps.map((step) => step.kind), ["packing", "handing-over", "resuming", "moved"])
@@ -495,6 +499,38 @@ try {
     assert.equal(late.gateway.answers.get(lateMove)?.kind, "refused")
     assert.deepEqual(state(late), { state: "here", owner: late.threads.self, generation: 1 })
 
+    // A move with local Fins must prove both ends of its route before pausing a running turn.
+    for (const route of ["old", "unsupported", "ready"] as const) {
+      let asks = 0
+      let released = false
+      const moving = setup(`local-fins-${route}`, { make: (base) => ({
+        ...base,
+        tree: (_thread, planning) => planning ? {} : { fins },
+        carriesTree: () => true,
+        carriedTree: () => released ? { fins: [{ child: "confirmed" }] } : undefined,
+        prepareTree: async () => {
+          asks++
+          if (route === "unsupported") throw new Error("No route")
+          return () => { released = true; return [] }
+        },
+      }) })
+      moving.work.running = "running"
+      moving.gateway.readyAnswer = { folder: moving.checkout, carry: true, promptActor: true, ...(route !== "old" && { tree: true }) }
+      assert.deepEqual(await moving.moves.harnessCheck(moving.conversation), { kind: "moves", fins: 2 })
+      assert.equal(asks, 0, "a preview does not register any routes")
+      const id = move()
+      const result = await moving.moves.move(moving.conversation, id, { why: "asked" })
+      assert.equal(asks, route === "old" ? 0 : 1)
+      if (route === "ready") {
+        assert.equal(result.kind, "moved")
+        assert.equal(CarryPlanSchema.parse(plan(moving, id)).carry?.manifest.tree, true, "the final capture includes the newly registered routes")
+      } else {
+        assert.equal(result.kind, "kept-here")
+        assert.equal(moving.work.running, "running")
+        assert.equal(released, false)
+      }
+    }
+
     // With its tree (link 36): an Apex whose open Fins all report through the account moves with them, its carry
     // taking their records; one on this Mac still keeps it, said with how many would go; and a cloud that can't take a
     // tree keeps it as before.
@@ -598,6 +634,70 @@ try {
     assert.ok(!s.gateway.calls.some((call) => call.channel === "mako:move-arrive"))
   }
 
+  // The source stayed here before release. Recovery can still interrupt retiring the unused destination.
+  for (const unconfirmed of [false, true]) {
+    const answer = Promise.withResolvers<never>()
+    let refusals = 0
+    const s = setup(`cleanup-held-${unconfirmed}`, { make: base => ({
+      ...base,
+      account: () => ({ ...base.account()!, refuseMove: async () => {
+        refusals++
+        return answer.promise
+      } }),
+      moves: { ...base.moves, settledBlockers: async (_thread, wait) => wait?.pauseBy !== undefined ? ["saving"] : [] },
+    }) })
+    const id = move()
+    const turn = randomUUID()
+    s.work.running = turn
+    const outcome = await s.moves.move(s.conversation, id, { why: "quit" })
+    assert.equal(outcome.kind, "kept-here", "cleanup cannot hold up a local continuation")
+    assert.equal(plan(s, id).cleanupPending, true)
+    assert.deepEqual(s.work.continuedHere.map(item => item.continues), [turn])
+    await s.moves.settle()
+    assert.equal(refusals, 1, "settling while cleanup runs cannot start another refusal")
+    answer.reject(new CloudRecoveryError(unconfirmed))
+    const deadline = Date.now() + 5_000
+    while (plan(s, id).cleanupPending && Date.now() < deadline) await new Promise(resolve => setImmediate(resolve))
+    assert.equal(plan(s, id).cleanupPending, undefined, "a recovery answer retires automatic cleanup")
+    assert.equal(plan(s, id).recovery, undefined, "the source never released")
+    const fresh = s.fresh()
+    await fresh.settle()
+    assert.deepEqual(await fresh.move(s.conversation, id), outcome)
+    assert.equal(refusals, 1)
+    assert.equal(state(s)?.state, "here")
+    assert.equal(s.work.continuedHere.length, 1)
+  }
+
+  // A failed pause keeps ownership. Cleanup can be offline even when the host is ready to resume.
+  {
+    let offline = true
+    let attempts = 0
+    const s = setup("offline-cleanup", { make: (base) => ({
+      ...base,
+      account: () => ({ ...base.account()!, refuseMove: async (...args) => {
+        attempts++
+        if (offline) throw new Error("offline")
+        return base.account()!.refuseMove(...args)
+      } }),
+      moves: { ...base.moves, settledBlockers: async (_thread, wait) => wait?.pauseBy !== undefined ? ["still saving"] : [] },
+    }) })
+    const turn = randomUUID()
+    s.work.running = turn
+    const id = move()
+    const outcome = await s.moves.move(s.conversation, id, { why: "quit" })
+    assert.equal(outcome.kind, "kept-here")
+    assert.equal(attempts, 1)
+    assert.equal(state(s)?.state, "here")
+    assert.deepEqual(s.work.continuedHere.map((item) => item.continues), [turn])
+    offline = false
+    await s.fresh().settle()
+    assert.equal(s.gateway.answers.get(id)?.kind, "refused", "a new host retires the unused destination")
+    assert.equal(attempts, 2)
+    assert.deepEqual(await s.moves.move(s.conversation, id), outcome)
+    assert.equal(s.work.continuedHere.length, 1, "cleanup and a replay never run the turn twice")
+    assert.equal(s.gateway.handOvers.size, 0)
+  }
+
   // A harness that can't start on the machine: the arrival fails before the claim, so the cloud refuses and this Mac
   // takes the Thread back, rather than a cloud Thread that can't run.
   {
@@ -623,15 +723,32 @@ try {
     assert.ok(!s.gateway.calls.some((call) => call.channel === "mako:move-arrive"))
   }
 
+  // A hold before release changes nothing here and does not ask the held destination for a refusal.
+  {
+    const s = setup("held-ready")
+    s.gateway.ready = new CloudRecoveryError(true)
+    const id = move()
+    assert.equal((await s.moves.move(s.conversation, id)).kind, "kept-here")
+    assert.equal(plan(s, id).cleanupPending, undefined)
+    await s.fresh().settle()
+    assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
+    assert.equal(s.gateway.answers.size, 0)
+    assert.equal(s.gateway.handOvers.size, 0)
+  }
+
   // An arrival that fails: refused at the gateway, taken back here.
   {
     const s = setup("refused")
+    const waiting = { id: randomUUID(), text: "after the move", attachments: [] }
+    s.work.waiting.push(waiting)
     s.gateway.arrival = new Error("the machine's clone isn't there")
     const id = move()
     const outcome = await s.moves.move(s.conversation, id)
     assert.deepEqual(outcome, { kind: "kept-here", reason: "the machine's clone isn't there" })
     assert.equal(s.gateway.answers.get(id)?.kind, "refused")
     assert.deepEqual([state(s)?.state, state(s)?.generation], ["here", 3], "taken back two owner changes on")
+    assert.deepEqual(s.work.waiting, [waiting], "a hand-over refused before claim takes no queued work")
+    assert.deepEqual(s.work.carried, [])
     assert.ok(!s.gateway.calls.some((call) => call.channel === "mako:live-start"))
   }
 
@@ -644,6 +761,112 @@ try {
     assert.equal(outcome.kind, "moved")
     assert.equal(state(s)?.state, "elsewhere")
     assert.ok(!s.gateway.calls.some((call) => call.channel === "mako:move-arrive"), "a claimed move isn't sent again")
+  }
+
+  // A reply can cross moves on the first read too. Neither a refusal nor a claim for another move
+  // authorizes a change of owner, and a restart cannot turn the mismatch into another handover.
+  for (const kind of ["refused", "claimed"] as const) {
+    const s = setup(`wrong-first-${kind}`)
+    const id = move()
+    s.gateway.answers.set(id, kind === "refused"
+      ? { kind, move: move(), at: 1, reason: "some other move stayed" }
+      : { kind, move: move(), at: 1, sessions: [{ id: s.session, generation: 3 }] })
+    const outcome = await s.moves.move(s.conversation, id)
+    assert.equal(outcome.kind, "unsettled")
+    assert.equal(state(s)?.state, "in-transit")
+    assert.equal(plan(s, id).recovery, "unknown")
+    const fresh = s.fresh()
+    await fresh.settle()
+    assert.deepEqual(await fresh.move(s.conversation, id), outcome)
+    assert.equal(s.gateway.handOvers.size, 0)
+    assert.equal(state(s)?.state, "in-transit")
+    s.gateway.answers.delete(id)
+    s.gateway.answered(id, { kind: "refused", move: id, at: 1, reason: "this move stayed" })
+    assert.equal((await fresh.move(s.conversation, id)).kind, "kept-here")
+    assert.equal(state(s)?.state, "here")
+  }
+
+  // Once the owner asks for recovery, no restart, 404 or failed check can decide ownership for it.
+  for (const at of ["answer", "hand-over", "poll", "refusal"] as const) {
+    const calls: string[] = []
+    const unknown = at === "hand-over" || at === "refusal"
+    const hold = new CloudRecoveryError(unknown)
+    let failure: Error | undefined = hold
+    const s = setup(`held-${at}`, { make: (base) => {
+      const account = base.account()!
+      return { ...base, account: () => ({
+        ...account,
+        moveAnswer: async (thread, id, wait) => {
+          calls.push(wait ? "poll" : "answer")
+          if (failure && (calls.length > 1 || at === "answer")) throw failure
+          return account.moveAnswer(thread, id, wait)
+        },
+        handOverMove: async (_thread, id, request) => {
+          calls.push("hand-over")
+          if (at === "refusal") throw new Error("hand-over failed")
+          if (at === "hand-over") throw hold
+          return { move: id, phase: "arriving", step: 0, of: request.operations.length, since: clock, attempt: 1 }
+        },
+        refuseMove: async () => {
+          calls.push("refusal")
+          throw hold
+        },
+      }) }
+    } })
+    const id = move()
+    const outcome = await s.moves.move(s.conversation, id)
+    assert.equal(outcome.kind, "unsettled")
+    assert.match(outcome.kind === "unsettled" ? outcome.reason : "", /Contact Mako support/)
+    const expected = ["answer"]
+    if (at !== "answer") expected.push("hand-over")
+    if (at === "poll" || at === "refusal") expected.push(at)
+    assert.deepEqual(calls, expected)
+    assert.equal(plan(s, id).recovery, unknown ? "unknown" : "not-applied")
+    const restarted = s.fresh()
+    await restarted.settle()
+    assert.deepEqual(calls, expected)
+    assert.deepEqual(s.steps.at(-1), outcome)
+    assert.deepEqual([...restarted.heldMoves()], [{ move: id, conversationId: s.conversation, step: outcome }])
+    for (const next of [hold, new Error("offline"), undefined]) {
+      failure = next
+      const checks = await Promise.all([restarted.move(s.conversation, id), restarted.move(s.conversation, id)])
+      assert.deepEqual(checks, [outcome, outcome])
+      expected.push("answer")
+      assert.deepEqual(calls, expected)
+      assert.equal(state(s)?.state, "in-transit")
+      assert.equal(state(s)?.generation, 2)
+      await restarted.settle()
+      assert.deepEqual(calls, expected)
+    }
+    s.gateway.answers.set(id, { kind: "refused", move: move(), at: 1, reason: "a different move" })
+    assert.deepEqual(await restarted.move(s.conversation, id), outcome)
+    assert.equal(state(s)?.state, "in-transit")
+    expected.push("answer")
+    s.gateway.answers.delete(id)
+    const refused = at === "refusal"
+    s.gateway.answered(id, refused ? { kind: "refused", move: id, at: 1, reason: "declined" } : { kind: "claimed", move: id, at: 1, sessions: [{ id: s.session, generation: 3 }] })
+    const settled = await restarted.move(s.conversation, id)
+    assert.equal(settled.kind, refused ? "kept-here" : "moved")
+    assert.equal(state(s)?.state, refused ? "here" : "elsewhere")
+    assert.equal(plan(s, id).recovery, undefined)
+    assert.deepEqual([...restarted.heldMoves()], [])
+    await s.fresh().settle()
+    assert.deepEqual(calls, [...expected, "answer"])
+  }
+
+  // An ordinary lost status read keeps waiting on the existing hand-over.
+  {
+    let polls = 0
+    const s = setup("temporary", { make: (base) => ({ ...base, account: () => ({
+      ...base.account()!,
+      moveAnswer: async (thread, id, wait) => {
+        if (wait && ++polls === 1) throw new Error("temporary outage")
+        return base.account()!.moveAnswer(thread, id, wait)
+      },
+    }) }) })
+    assert.equal((await s.moves.move(s.conversation, move())).kind, "moved")
+    assert.equal(polls, 2)
+    assert.equal(s.gateway.handOvers.size, 1)
   }
 
   // An answer this Mac can't hear: the Thread runs nowhere, and the next host settles it as the cloud answered.
@@ -659,6 +882,32 @@ try {
     s.gateway.handOverDown = undefined
     await s.moves.settle()
     assert.equal(plan(s, id).phase, "started", "the next try finds no answer, hands it over, and the cloud claims it")
+    assert.equal(state(s)?.state, "elsewhere")
+  }
+
+  // The database committed the release before the move file caught up. Recover its existing receipt.
+  {
+    let first = true
+    const s = setup("release-interrupted", { make: (base) => ({
+      ...base, moves: { ...base.moves, release: async (input) => {
+        const receipt = await base.moves.release(input)
+        if (first) {
+          first = false
+          throw new Error("interrupted after commit")
+        }
+        return receipt
+      } },
+    }) })
+    s.work.running = randomUUID()
+    const id = move()
+    assert.equal((await s.moves.move(s.conversation, id, { why: "asked" })).kind, "unsettled")
+    assert.equal(plan(s, id).phase, "preparing")
+    assert.equal(state(s)?.state, "in-transit")
+    assert.equal(s.work.continuedHere.length, 0)
+    const made = s.gateway.made.length
+    await s.fresh().settle()
+    assert.equal(s.gateway.made.length, made, "no second preparation")
+    assert.equal(s.work.paused.length, 1)
     assert.equal(state(s)?.state, "elsewhere")
   }
 
@@ -689,12 +938,18 @@ try {
   // released and claimed, and in the cloud the turn continued as Mako's and the waiting message sent, carried from here.
   {
     const s = setup("handoff")
+    s.gateway.readyAnswer = { folder: s.checkout, carry: true, promptHold: true }
     const turn = randomUUID()
     s.work.running = turn
     s.busy.reasons.push("a tab is running a turn")
     const pasted = join(s.folder, "pasted.txt")
     writeFileSync(pasted, "a file the waiting message names\n")
-    const waiting = { id: randomUUID(), text: "and then run the tests", attachments: [{ name: "pasted.txt", mimeType: "text/plain", path: pasted }] }
+    const assets = new LiveAssets(join(s.folder, "assets"))
+    const staged = [{ name: "pasted.txt", mimeType: "text/plain", path: pasted }]
+    const request = randomUUID()
+    await assets.hold(request, staged)
+    const waiting = { id: request, text: "and then run the tests", displayText: "run tests", tuning: { model: "selected" }, hold: { at: Date.now() + 90_000, after: turn }, assets, attachments: assets.retainPrompt(staged, request) }
+    writeFileSync(pasted, "new contents after admission")
     s.work.waiting.push(waiting)
     const id = move()
     const outcome = await s.moves.move(s.conversation, id, { why: "asked" })
@@ -709,6 +964,7 @@ try {
     const [conversation, requestId, text, attachments] = ArgsSchema.parse(sent?.args)
     assert.deepEqual([conversation, requestId, text], [s.conversation, waiting.id, waiting.text], "the waiting message goes under its own id")
     assert.equal(z.array(z.object({ data: z.string() }).loose()).parse(attachments)[0]?.data, Buffer.from("a file the waiting message names\n").toString("base64"), "with the bytes of the file it names")
+    assert.deepEqual(ArgsSchema.parse(sent?.args).slice(4), [waiting.tuning, undefined, { displayText: waiting.displayText, hold: waiting.hold }])
     assert.ok(channels.indexOf("mako:live-continue-turn") < channels.indexOf("mako:live-prompt"), "the turn first, then what waited behind it")
     assert.deepEqual(s.work.carried, [waiting.id], "marked here as gone with the Thread")
     assert.equal(state(s)?.state, "elsewhere")
@@ -717,12 +973,73 @@ try {
     assert.equal(s.gateway.calls.filter((call) => call.channel === "mako:live-continue-turn").length, 1)
   }
 
+  for (const failure of ["changed", "missing", "oversized"]) {
+    const s = setup("attachment-" + failure)
+    const assets = new LiveAssets(join(s.folder, "assets"))
+    const input = [{ name: "note.txt", mimeType: "text/plain", data: Buffer.from("first").toString("base64") }]
+    const [file] = assets.retainPrompt(input)
+    assert.ok(file?.path)
+    if (failure === "missing") rmSync(file.path)
+    if (failure === "changed") writeFileSync(file.path, "other")
+    if (failure === "oversized") truncateSync(file.path, 21 * 1024 * 1024)
+    const prompt = { id: randomUUID(), text: "after", assets, attachments: [{ ...file, data: undefined }] }
+    s.work.waiting.push(prompt)
+    const turn = randomUUID()
+    s.work.running = turn
+    s.busy.reasons.push("a tab is running a turn")
+    const before = state(s)?.generation
+    const answer = await s.moves.move(s.conversation, move(), { why: "asked" })
+    assert.equal(answer.kind, "kept-here", failure)
+    assert.equal(s.work.running, turn, "an unavailable attachment never interrupts the turn")
+    assert.equal(state(s)?.generation, before, "never released")
+    assert.deepEqual(s.work.waiting, [prompt])
+    assert.equal(s.gateway.handOvers.size, 0)
+  }
+
+  // Two builds speaking the same link can differ on whether a prompt carries its hold.
+  for (const kind of ["paused", "scheduled", "display", "late", "plain"]) {
+    const turn = randomUUID()
+    const prompt: WaitingPrompt = { id: randomUUID(), text: "later", attachments: [] }
+    if (kind === "paused") prompt.hold = "stop"
+    if (kind === "scheduled") prompt.hold = { at: Date.now() + 90_000, after: turn }
+    if (kind === "display") prompt.displayText = "display"
+    const s = setup("older-" + kind, { make: base => ({ ...base, live: { ...base.live,
+      handOff: async id => {
+        const paused = await base.live.handOff(id)
+        if (kind === "late") prompt.displayText = "edited during pause"
+        if (kind === "plain") prompt.hold = "mako"
+        return paused
+      },
+    } }) })
+    s.gateway.readyAnswer = { folder: s.checkout, carry: true, promptActor: true }
+    s.work.running = turn
+    s.busy.reasons.push("a tab is running a turn")
+    s.work.waiting.push(prompt)
+    const answer = await s.moves.move(s.conversation, move(), { why: "asked" })
+    if (kind === "plain") {
+      assert.equal(answer.kind, "moved")
+      const call = s.gateway.calls.find(call => call.channel === "mako:live-prompt")
+      assert.deepEqual(ArgsSchema.parse(call?.args).slice(0, 4), [s.conversation, prompt.id, prompt.text, []])
+      assert.equal(ArgsSchema.parse(call?.args).length, 5)
+      continue
+    }
+    assert.equal(answer.kind, "kept-here")
+    assert.equal(state(s)?.state, "here")
+    assert.deepEqual(s.work.waiting, [prompt])
+    assert.equal(s.gateway.handOvers.size, 0)
+    if (kind === "late") assert.equal(s.work.continuedHere[0]?.continues, turn)
+    else {
+      assert.equal(s.work.running, turn)
+      assert.deepEqual(s.work.paused, [])
+    }
+  }
+
   // A Thread pinned to one of the harness's accounts goes on that account in the cloud: its start there names it, which
   // is the pin Mako Cloud keeps, and what the machine asks for by name. One that isn't pinned names none.
   {
     const pinning = (base: CloudMovesOptions): CloudMovesOptions => ({ ...base, live: { ...base.live, pinnedAccount: (_conversationId, harness) => (harness === "codex" ? "work" : undefined) } })
     const pinned = setup("pinned-account", { make: pinning })
-    pinned.gateway.readyAnswer = { folder: pinned.checkout, carry: true, promptActor: true, account: true }
+    pinned.gateway.readyAnswer = { folder: pinned.checkout, carry: true, promptActor: true, account: true, missingSignIns: ["codex"] }
     const outcome = await pinned.moves.move(pinned.conversation, move(), { why: "asked" })
     assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
     const start = pinned.gateway.calls.find((call) => call.channel === "mako:live-start")
@@ -733,9 +1050,56 @@ try {
     assert.equal(Arrival.parse(ArgsSchema.parse(arrive?.args)[0]).sessions[0]?.open?.account, "work", "and so does its open there, on a machine that takes one")
     const older = setup("pinned-account-older", { make: pinning })
     older.gateway.readyAnswer = { folder: older.checkout, carry: true, promptActor: true }
-    assert.equal((await older.moves.move(older.conversation, move(), { why: "asked" })).kind, "moved")
-    const olderArrive = older.gateway.calls.find((call) => call.channel === "mako:move-arrive")
-    assert.equal("account" in (Arrival.parse(ArgsSchema.parse(olderArrive?.args)[0]).sessions[0]?.open ?? {}), false, "never to a machine whose open refuses what it doesn't know")
+    older.work.running = randomUUID()
+    assert.equal((await older.moves.move(older.conversation, move(), { why: "asked" })).kind, "kept-here")
+    assert.deepEqual(older.work.paused, [], "no pause for a destination that cannot preserve a pin")
+    assert.ok(!older.gateway.calls.some((call) => call.channel === "mako:move-arrive"))
+    const offline = setup("offline-mcp", { make: (base) => ({ ...base, syncMcp: async () => { throw new Error("offline") } }) })
+    offline.work.running = randomUUID()
+    const stayed = await offline.moves.move(offline.conversation, move(), { why: "asked" })
+    assert.equal(stayed.kind, "kept-here")
+    assert.match(stayed.reason, /MCP/)
+    assert.deepEqual(offline.work.paused, [])
+    for (const main of [false, true]) {
+      const failed = setup(`offline-carry-${main}`, { make: (base) => ({
+        ...base,
+        ...main && { checkout: () => undefined, ownBranch: async (id) => id },
+        carried: async () => { throw new Error("private detail") },
+      }) })
+      failed.work.running = randomUUID()
+      const kept = await failed.moves.move(failed.conversation, move(), { why: "asked" })
+      assert.equal(kept.kind, "kept-here")
+      assert.match(kept.reason, /Projects & Git/)
+      assert.doesNotMatch(kept.reason, /private detail/)
+      assert.deepEqual(failed.work.paused, [])
+      assert.ok(!failed.gateway.calls.some((call) => call.channel === "mako:move-ready"))
+    }
+    // A new Fin can appear while the account checks the approved files, even in the main checkout.
+    let verified = false
+    const duringCarry = setup("fin-during-carry", { make: (base) => ({
+      ...base,
+      checkout: () => undefined,
+      ownBranch: async () => assert.fail("the Fin keeps the parent in its checkout"),
+      carried: async (_folder, _why, url) => {
+        assert.equal(url, "https://github.com/octocat/Hello-World")
+        verified = true
+      },
+      tree: () => verified ? { fins: [{ state: { kind: "starting" } }] } : {},
+    }) })
+    duringCarry.work.running = randomUUID()
+    const stayedWithFin = await duringCarry.moves.move(duringCarry.conversation, move(), { why: "asked" })
+    assert.ok(verified)
+    assert.equal(stayedWithFin.kind, "kept-here")
+    assert.match(stayedWithFin.reason, /running Fins/)
+    assert.deepEqual(duringCarry.work.paused, [])
+    assert.equal(duringCarry.gateway.made.length, 0)
+    const missing = setup("missing-sign-in")
+    missing.gateway.readyAnswer = { folder: missing.checkout, carry: true, account: true, missingSignIns: ["codex"] }
+    missing.work.running = randomUUID()
+    const refusal = await missing.moves.move(missing.conversation, move(), { why: "asked" })
+    assert.equal(refusal.kind, "kept-here")
+    assert.match(refusal.reason, /Devices & sync/)
+    assert.deepEqual(missing.work.paused, [], "a missing default login leaves the running turn alone")
     const plain = setup("unpinned-account")
     assert.equal((await plain.moves.move(plain.conversation, move(), { why: "asked" })).kind, "moved")
     const unpinned = plain.gateway.calls.find((call) => call.channel === "mako:live-start")

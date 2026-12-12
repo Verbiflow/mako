@@ -11,6 +11,8 @@ import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
 import { heavy } from "../base/heavy-packages.js"
+import { CloudRecoveryError } from "../contracts/host-connection.js"
+import { isRecoveryProblem } from "../contracts/host-operations.js"
 import { stoppingSignal } from "../base/host-stopping.js"
 import { fileSpan } from "../base/file-span.js"
 import { X509Certificate, createHash, randomBytes, randomUUID } from "node:crypto"
@@ -49,6 +51,7 @@ import {
   type ClientSessionOverSockets,
   type ConnectionCredential,
   type EventFrame,
+  ProblemSchema as GatewayProblemSchema,
   type Problem,
   clientSessionOverSockets,
   type RuntimeLink,
@@ -1979,7 +1982,8 @@ export class CloudAccounts {
   }
 
   /** Whether a move to the cloud carries an Apex's tree, as far as this Mac knows: its runtime's link last agreed `APEX_TREE_MOVE_LINK_VERSION`. */
-  carriesTree(): boolean {
+  carriesTree(control = false): boolean {
+    if (control) return (this.#agreed ?? 0) >= APEX_CLOUD_CONTROL_LINK_VERSION
     return (this.#agreed ?? 0) >= APEX_TREE_MOVE_LINK_VERSION
   }
 
@@ -2589,7 +2593,14 @@ export class CloudAccounts {
       if (this.#token?.token === token) this.#token = undefined
       return this.#call(route, method, path, body, true, answers, correlationId)
     }
-    if (!response.ok && answers !== "any" && !answers.includes(response.status)) throw new CloudAccountError(await problemOf(response, "The Mako cloud refused that."))
+    if (!response.ok && answers !== "any" && !answers.includes(response.status)) {
+      const document = await response.json().catch(() => undefined)
+      if (response.status === 409 && (route === "moves.answer" || route === "moves.hand-over" || route === "moves.refuse")) {
+        const problem = GatewayProblemSchema.safeParse(document).data
+        if (problem && isRecoveryProblem(problem)) throw new CloudRecoveryError(problem.outcome === "unknown", problem.conversationId)
+      }
+      throw new CloudAccountError(problemWords(ProblemSchema.safeParse(document).data, "The Mako cloud refused that."))
+    }
     return response
   }
 

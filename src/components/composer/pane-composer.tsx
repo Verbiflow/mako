@@ -88,7 +88,6 @@ export function PaneComposer() {
             <ComposerActionButton
               action={running ? (draft.trim() ? "queue" : "stop") : "send"}
               ready={draft.trim().length > 0}
-              stopping={false}
               onSend={noop}
               onStop={noop}
             />

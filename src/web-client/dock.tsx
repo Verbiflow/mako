@@ -1,3 +1,4 @@
+import { useCloudHold } from "@/state/cloud-recovery"
 import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useAccountList } from "./account-list"
 import { PartOfApexLine } from "@/components/apexes/part-of-apex"
@@ -116,6 +117,7 @@ export interface SendElsewhere {
 }
 
 export function WebDock({ conversation, harness, target, draftKey, away, jump, reconnect, elsewhere, sendsTo }: DockProps) {
+  const held = useCloudHold(conversation)
   const ask = useAsk()
   // Its own ask goes first. While the Shiver card is drawn, a Fin's ask lives there; the dock keeps only this Thread's own asks, plus one line when the card has scrolled away.
   const threadId = useAcp((state) => state.conversations[conversation]?.threadId)
@@ -179,7 +181,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   return (
     <div className="web-dock shrink-0" data-asking={ask ? ask.kind : fin ? "fin" : undefined}>
       <div aria-hidden className="web-dock-fade" />
-      <StatusCapsule conversation={conversation} cloudThread={target.cloudThread} asking={Boolean(ask ?? fin)} away={away} jump={jump} reconnect={reconnect} />
+      {!held && <StatusCapsule conversation={conversation} cloudThread={target.cloudThread} asking={Boolean(ask ?? fin)} away={away} jump={jump} reconnect={reconnect} />}
       {/* Answered, an ask leaves into the composer and the transcript comes down into its room (`exit.tsx`). */}
       <ExitScene scene={conversation}>
         {ask ? (
@@ -202,7 +204,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             <li key={message.id} className="web-unsent">
               <p className="min-w-0 flex-1 truncate text-ui">{message.text}</p>
               <span className="shrink-0 text-label text-negative">Not sent</span>
-              <button type="button" className="web-quiet-button web-unsent-action" onClick={() => void retryUnsent(target, message.id)}>
+              <button type="button" className="web-quiet-button web-unsent-action" disabled={!!held} onClick={() => void retryUnsent(target, message.id)}>
                 Retry
               </button>
               <button type="button" aria-label="Discard this message" className="web-icon-button size-9" onClick={() => dropUnsent(message.id)}>
@@ -224,7 +226,8 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             key={draftKey}
             draftKey={draftKey}
             placeholder={placeholder}
-            running={running}
+            sendable={!held}
+            running={running && !held}
             stopping={canceling}
             onStop={() => void acp.cancel()}
             stopFor={conversation}

@@ -1,3 +1,5 @@
+import { cloudHold, cloudRecovery, releaseCloud } from "./cloud-recovery"
+import { isHostReadTimeout } from "@/lib/quiet-retry"
 import { reconcileRoster } from "@/lib/native-roster"
 import { acknowledgeComposerSettings } from "@/state/composer-settings"
 import { playFeedback } from "@/state/feedback"
@@ -15,6 +17,7 @@ import { windowShown } from "@/lib/window-shown"
 import { reloadSelection } from "@/lib/reload-selection"
 import { toast } from "sonner"
 import { settleMessage } from "@/state/message-outbox"
+import { createHook, createStore } from "@/state/store"
 import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails } from "@/state/live-history"
 import { isHistoryExpired, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
@@ -173,7 +176,13 @@ export async function readBackLive(id: string): Promise<LiveSnapshot | null> {
 // Invalid/oversized snapshots cannot be repaired by refetching on every token.
 // Activation and reconnect retry them. Transient outages may recover on a later
 // batch even if the independent event stream stayed connected throughout.
-const failed = new Map<string, { description: string; reconnecting: boolean }>()
+const failures = createStore({ byId: new Map<string, { description: string; transient: boolean }>() })
+export const useLiveFailures = createHook(failures)
+
+export function retryLiveRead(id: string): void {
+  if (failures.get().byId.get(id)?.transient) void hydrateLive(id)
+}
+
 /**
  * The revision from which every batch merged into the window in order. A view read at or after it holds the window's
  * history below the window as the window does: a batch that touched that history was buffered for a snapshot instead.
@@ -186,7 +195,11 @@ const mergedSince = new Map<string, number>()
 const stuck = new Map<string, { batch: HeardLiveBatch; tries: number }>()
 
 function restoredLive(id: string): void {
-  if (failed.delete(id)) toast.dismiss(`live-restore:${id}`)
+  if (!failures.get().byId.has(id)) return
+  const byId = new Map(failures.get().byId)
+  byId.delete(id)
+  failures.set({ byId })
+  toast.dismiss(`live-restore:${id}`)
 }
 
 /**
@@ -296,7 +309,8 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
   }
   const pendingPrompts = existing?.pendingPrompts?.filter(
     (prompt) => !snapshot.requests.some((request) => request.id === prompt.id) &&
-      !snapshot.control?.transfers.some((transfer) => transfer.input.id === prompt.id)
+      !snapshot.control?.transfers.some((transfer) => transfer.input.id === prompt.id) &&
+      !snapshot.control?.actions?.some(action => action.input.id === prompt.id && steerTaken(action))
   )
   const observedChange = existing?.kind === "live" && sameEpoch(existing, snapshot) &&
     pending.get(id)?.some(batch => sameEpoch(batch, snapshot) && batch.revision > (existing.revision ?? 0) && batch.revision <= snapshot.revision)
@@ -364,7 +378,8 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     ),
     hiddenUserPrompt: null,
     sending: false,
-    canceling: false,
+    stop: existing?.kind === "live" ? existing.stop : undefined,
+    canceling: existing?.kind === "live" && existing.canceling,
     failureSeen: carriedFailureSeen(
       existing?.kind === "live" ? existing : undefined,
       snapshot.session
@@ -456,17 +471,36 @@ export async function recaptureLive(id: string, isCurrent: () => boolean = () =>
     (snapshot) => applyLiveSnapshot(snapshot, undefined, covers))
 }
 
-export async function hydrateLive(id: string, quiet = false): Promise<boolean> {
-  if (!hasBridge()) return false
+/** A read already in flight may predate the Stop. A status check must see a fresh answer. */
+export async function refreshAfterStop(id: string): Promise<boolean> {
+  const previous = fetching.get(id)
+  if (previous) await previous
+  return hydrateLive(id)
+}
+
+/** Only an explicit status check can lift a hold. Never release a queued write as part of the check. */
+export async function checkCloudStatus(id: string): Promise<void> {
+  const held = cloudRecovery(id)
+  if (!held) return
+  // An earlier read could have left before the hold. A newer refusal always wins over this check.
+  const previous = fetching.get(id)
+  if (previous) await previous
+  if (cloudRecovery(id) === held && await hydrateLive(id, true, true) && cloudRecovery(id) === held)
+    releaseCloud(id)
+}
+
+export async function hydrateLive(id: string, quiet = false, checkHold = false): Promise<boolean> {
+  if (!hasBridge() || (!checkHold && cloudHold(id))) return false
   const existing = fetching.get(id)
   if (existing) return existing
+  if (failures.get().byId.get(id)?.transient) restoredLive(id)
   let restored = false
   const covers = windowStart(acpStore.get().conversations[id])
   // The current host's word, asked for because a reply couldn't be placed: taken, whatever its start.
   const fresh = freshReads.delete(id)
   const since = readsSince()
   const read = readGoesOut(id)
-  const fetch = readLiveSnapshot(id, true)
+  const fetch = (checkHold ? readLiveSnapshot(id, "check") : readLiveSnapshot(id, true))
     .then((snapshot) => {
       restored = true
       // Its canonical answer may name another conversation. Weigh that conversation's retirement before settling
@@ -489,18 +523,24 @@ export async function hydrateLive(id: string, quiet = false): Promise<boolean> {
         pending.delete(id)
         restoredLive(id)
       }
-      return snapshot !== null
+      return snapshot !== null && (!checkHold || !("kind" in snapshot) && snapshot.session.id === id)
     })
     .catch((error) => {
       const description = error instanceof Error ? error.message : String(error)
-      const previous = failed.get(id)
-      // Transport outages belong to the shared reconnect/owner state. They
-      // are not a new conversation failure on every refresh or in every tab.
-      const reconnecting = error instanceof Error && isHostReconnectingError(error)
-      if (!quiet && !reconnecting && previous?.description !== description)
+      if (read.unlisted) return false
+      if (cloudHold(id)) {
+        restoredLive(id)
+        return false
+      }
+      const previous = failures.get().byId.get(id)
+      // A single read can time out while the event stream keeps going. Keep the transcript and let the next
+      // batch, a wake or the reader ask again. A failure in another pane never takes over this one.
+      const transient = error instanceof Error && (isHostReadTimeout(error) || isHostReconnectingError(error))
+      if (transient && read.moved && acpStore.get().conversations[id]?.hydrated && !pending.has(id)) return false
+      if (!quiet && !transient && previous?.description !== description)
         toast.error("Conversation could not refresh", { id: `live-restore:${id}`, description })
       // A quiet probe must not consume the user's first visible error.
-      failed.set(id, { description: quiet && !reconnecting ? previous?.description ?? "" : description, reconnecting })
+      failures.set({ byId: new Map(failures.get().byId).set(id, { description: quiet && !transient ? previous?.description ?? "" : description, transient }) })
       return false
     })
     .finally(() => {
@@ -515,8 +555,17 @@ export async function hydrateLive(id: string, quiet = false): Promise<boolean> {
         const held = stuck.get(id)
         const tries = waiting && held?.batch === waiting ? held.tries + 1 : 0
         if (waiting) stuck.set(id, { batch: waiting, tries })
-        if (tries === 5) console.warn(`Conversation ${id} keeps waiting on batch ${waiting?.revision} (epoch ${waiting?.epoch ?? "none"}), which the host's snapshots never reach`)
-        const again = () => void hydrateLive(id)
+        if (tries >= 5) {
+          // A stale owner may answer indefinitely behind the very same batch. A new event, explicit retry or a
+          // reconnect can advance it. Polling the same snapshot forever cannot.
+          stuck.delete(id)
+          failures.set({ byId: new Map(failures.get().byId).set(id, { description: "Waiting for newer conversation history", transient: true }) })
+          return
+        }
+        const again = () => {
+          if (waiting && stuck.get(id)?.batch !== waiting) return
+          if (acpStore.get().conversations[id]) void hydrateLive(id)
+        }
         if (tries === 0) queueMicrotask(again)
         else setTimeout(again, Math.min(8_000, 125 * 2 ** tries))
       }
@@ -763,8 +812,8 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
     // A bounded buffer is only an optimization. The host snapshot remains authoritative.
     const buffered = pending.get(batch.id) ?? []
     pending.set(batch.id, [...buffered.slice(-127), heard])
-    const failure = failed.get(batch.id)
-    if (!failure || failure.reconnecting) void hydrateLive(batch.id)
+    const failure = failures.get().byId.get(batch.id)
+    if (!failure || failure.transient) void hydrateLive(batch.id)
     return
   }
   if (batch.revision <= (current.revision ?? 0)) return
@@ -779,7 +828,8 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
   const pendingPrompts = changedRequests || batch.control
     ? current.pendingPrompts?.filter(
         (prompt) => !requests?.some((request) => request.id === prompt.id) &&
-          !(batch.control ?? current.control)?.transfers.some((transfer) => transfer.input.id === prompt.id)
+          !(batch.control ?? current.control)?.transfers.some((transfer) => transfer.input.id === prompt.id) &&
+          !(batch.control ?? current.control)?.actions?.some(action => action.input.id === prompt.id && steerTaken(action))
       )
     : current.pendingPrompts
   // Nothing a projection reads moved: it stands as it is, shown or not.
@@ -844,7 +894,6 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
         : (batch.threadPath ?? undefined),
     sending: changesSession(batch) || (pendingPrompts?.length ?? 0) < (current.pendingPrompts?.length ?? 0)
       ? false : current.sending,
-    canceling: session.status === "running" ? current.canceling : false,
     permission: batch.permissions
       ? (batch.permissions[0] ?? null)
       : current.permission,
@@ -899,6 +948,7 @@ export function unlistLive(ids: readonly string[]): void {
   for (const id of ids) {
     receiveLive(id, { from: "said", unlisted: true }, () => {
       pending.delete(id)
+      restoredLive(id)
       mergedSince.delete(id)
       stuck.delete(id)
       removeAcpConversation(id)

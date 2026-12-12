@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url"
 import { toast } from "sonner"
 import { z } from "zod"
 import type { LiveAction, LiveActionInput, LiveSnapshot } from "@/lib/types"
-import { HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { CloudRecoveryError, HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
 /**
@@ -55,9 +55,11 @@ const { acpStore, updateAcpConversation } = await import("../src/state/acp-state
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
-const { applyLiveSnapshot } = await import("../src/state/live-recovery")
-const { restorePendingMessages, sendTo, sendWaitingNow, steerTo } = await import("../src/state/acp-queue")
-const { pendingMessages } = await import("../src/state/message-outbox")
+const { applyLiveSnapshot, checkCloudStatus } = await import("../src/state/live-recovery")
+const { cloudMovesStore } = await import("../src/state/cloud-moves")
+const { continueTurn, restorePendingMessages, sendTo, sendWaitingNow, steerTo } = await import("../src/state/acp-queue")
+const { cloudHold, releaseCloud } = await import("../src/state/cloud-recovery")
+const { pendingMessages, settleMessage } = await import("../src/state/message-outbox")
 const { hostConnectionStore } = await import("../src/state/host-connection")
 const { promptDelivery } = await import("../src/state/prompt-delivery")
 installMockBridge()
@@ -167,6 +169,21 @@ async function until(test: () => boolean, ms = 10_000): Promise<void> {
 
 if (!reloaded) {
   try {
+    // Idle at both addresses while the move owns continuation. Neither tab can add a prompt.
+    reset()
+    const oldMoves = cloudMovesStore.get().moves
+    const target = crypto.randomUUID()
+    const paused = snapshot()
+    paused.requests = [{ id: turn, text: "moving", status: "interrupted", attachments: [], interruption: { reason: "handed-off", at: 1 } }]
+    applyLiveSnapshot(paused)
+    applyLiveSnapshot({ ...paused, session: { ...paused.session, id: target } })
+    cloudMovesStore.set({ moves: { ...oldMoves, [crypto.randomUUID()]: { direction: "outbound", origin: conversation, target } } })
+    assert.equal(await continueTurn(conversation, "handed-off"), false)
+    assert.equal(await continueTurn(target, "handed-off"), false)
+    assert.deepEqual(outbox(), [])
+    assert.equal(host.asked, 0)
+    cloudMovesStore.set({ moves: oldMoves })
+
     // 1. Mako is away: three messages are taken at once, each shown waiting and kept, and nothing is asked of the host.
     reset()
     hostConnectionStore.set({ kind: "disconnected", message: "Reconnecting", since: Date.now(), stage: "quiet" })
@@ -220,7 +237,14 @@ if (!reloaded) {
     assert.equal(await sendTo(conversation, "lost answer", [], lost), true)
     assert.equal(waiting(lost), "Waiting for Mako, which hasn't answered yet")
     host.answerLost = false
+    const receipt = host.took
+    host.took = []
     mock.method(bridge, "liveSnapshot", async () => snapshot())
+    await sendWaitingNow(conversation)
+    await restorePendingMessages()
+    assert.equal(host.asked, 1, "even a snapshot that omitted a delivered message cannot authorize a resend")
+    assert.deepEqual(outbox(), [lost])
+    host.took = receipt
     await sendWaitingNow(conversation)
     await sendWaitingNow(conversation)
     assert.deepEqual(host.took.map((each) => each.id), [lost], "taken once")
@@ -230,7 +254,7 @@ if (!reloaded) {
     const asked = host.asked
     await Promise.all([sendTo(conversation, "twice", [], twice), sendTo(conversation, "twice", [], twice)])
     assert.equal(host.asked - asked, 1)
-    console.log("Durable outbox: a lost answer waits and is asked again under its ID; duplicate tries reach the host once")
+    console.log("Durable outbox: a lost answer waits for its receipt; duplicate tries reach the host once")
 
     // 5. Mid-turn steers: shown as steering at once; a host busy with the previous steer is asked again, not refused.
     reset(true)
@@ -260,6 +284,59 @@ if (!reloaded) {
     assert.deepEqual(host.took.at(-1), { how: "prompt", id: late, text: "after all that" })
     console.log("Durable outbox: steers — shown at once, a busy host asked again, an away one waits as a steer, a turn that ended takes it next")
 
+    // A held owner calls for an explicit recovery. Neither a reconnect nor a fresh renderer can start it.
+    for (const unconfirmed of [false, true]) {
+      reset(true)
+      const id = crypto.randomUUID()
+      host.refusals.push(new CloudRecoveryError(unconfirmed))
+      assert.equal(await steerTo(conversation, "keep these words", [], id), unconfirmed, "restore an unsent draft, retain an uncertain one")
+      assert.equal(cloudHold(conversation), unconfirmed ? "unknown" : "not-applied")
+      assert.equal(host.asked, 1, "the steer never falls through to a prompt")
+      assert.deepEqual(outbox(), unconfirmed ? [id] : [])
+      const fork = crypto.randomUUID()
+      const moves = cloudMovesStore.get().moves
+      cloudMovesStore.set({ moves: { ...moves, [crypto.randomUUID()]: { direction: "outbound", origin: conversation, target: fork } } })
+      host.running = false
+      applyLiveSnapshot(snapshot())
+      assert.equal(await continueTurn(conversation, "handed-off"), false, "the move owns the original pause")
+      assert.equal(await continueTurn(fork, "handed-off"), false, "the fork cannot continue the same turn")
+      await sendWaitingNow(conversation)
+      await restorePendingMessages()
+      assert.equal(host.asked, 1)
+      assert.deepEqual(outbox(), unconfirmed ? [id] : [])
+      cloudMovesStore.set({ moves })
+      const result = spawnSync(process.execPath, [createRequire(import.meta.url).resolve("tsx/cli"), "--tsconfig", "tsconfig.app.json", fileURLToPath(import.meta.url), "--reload", directory, id, "held"], { encoding: "utf8" })
+      assert.equal(result.status, 0, result.stderr || result.stdout)
+      releaseCloud(conversation)
+      settleMessage(id)
+    }
+    console.log("Held owner: drafts survive definite refusals and unknown messages only check receipts, including after reload")
+
+    reset()
+    host.refusals.push(new CloudRecoveryError(false))
+    assert.deepEqual(await Promise.all([sendTo(conversation, "first"), sendTo(conversation, "next")]), [false, false])
+    assert.equal(host.asked, 1, "a hold also stops the message already waiting in the lane")
+    assert.deepEqual(outbox(), [])
+    releaseCloud(conversation)
+
+    // A refusal that arrives during recovery has no composer to restore. Keep those words until the person acts.
+    const deferred = crypto.randomUUID()
+    hostConnectionStore.set({ kind: "disconnected", message: "Reconnecting", since: Date.now(), stage: "quiet" })
+    await sendTo(conversation, "remember this", [], deferred)
+    hostConnectionStore.set({ kind: "connected" })
+    host.refusals.push(new CloudRecoveryError(false))
+    await sendWaitingNow(conversation)
+    assert.equal(host.asked, 2)
+    assert.ok(pending().find(prompt => prompt.id === deferred)?.refused)
+    await checkCloudStatus(conversation)
+    assert.equal(cloudHold(conversation), undefined)
+    await restorePendingMessages()
+    assert.equal(host.asked, 2, "a successful status check and reload must not release a terminal refusal")
+    assert.deepEqual(outbox(), [deferred])
+    await sendWaitingNow(conversation, deferred)
+    assert.deepEqual(host.took, [{ how: "prompt", id: deferred, text: "remember this" }])
+    console.log("A hold stops the lane and keeps an earlier offline draft until explicitly sent")
+
     // 6. The page restarts mid-delivery: the reloaded page sends what the outbox kept once, and nothing the host already took.
     reset()
     hostConnectionStore.set({ kind: "disconnected", message: "Reconnecting", since: Date.now(), stage: "quiet" })
@@ -280,6 +357,17 @@ if (!reloaded) {
   const before = kept()
   try {
     reset()
+    if (process.argv[5] === "held") {
+      const read = mock.method(bridge, "liveSnapshot", async () => snapshot())
+      assert.ok(cloudHold(conversation))
+      await restorePendingMessages()
+      await sendWaitingNow(conversation)
+      assert.equal(read.mock.callCount(), 0)
+      assert.equal(host.asked, 0)
+      assert.equal(await sendTo(conversation, "new draft"), false)
+      assert.equal(host.asked, 0)
+      process.exit(0)
+    }
     if (took) {
       host.took = [{ how: "prompt", id, text: "survives a restart" }]
       applyLiveSnapshot(snapshot())

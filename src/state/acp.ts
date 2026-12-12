@@ -1,3 +1,4 @@
+import { stopLive, stopTask } from "./live-stop"
 import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
 import type { WorktreeStart } from "@mako/host/contracts/thread-worktrees"
@@ -859,56 +860,13 @@ export const acp = {
    * Stops one conversation's turn, whichever conversation has focus: the composer stops the focused one, and a
    * surface inside a transcript (the live preview card) stops the one it belongs to.
    */
-  async cancelConversation(key: string): Promise<boolean> {
-    const current = acpStore.get().conversations[key]
-    if (current?.kind !== "live" || !hasBridge()) return false
-    updateLive(current.key, (conversation) => ({
-      ...conversation,
-      canceling: true,
-    }))
-    try {
-      await getMako().liveCancel(current.key)
-      return true
-    } catch (error) {
-      updateLive(current.key, (conversation) => ({
-        ...conversation,
-        canceling: false,
-      }))
-      toast.error(error instanceof Error ? error.message : String(error))
-      return false
-    }
-  },
+  cancelConversation: (key: string) => stopLive(key, false),
 
-  /**
-   * Stops what a session still runs after its turn ended: the provider's own
-   * Stop, which ends its background work (each driver's `backgroundStop`).
-   */
-  async stopBackground(key: string): Promise<boolean> {
-    if (!hasBridge()) return false
-    updateLive(key, (conversation) => ({ ...conversation, canceling: true }))
-    try {
-      await getMako().liveCancel(key)
-      return true
-    } catch (error) {
-      toast.error("The background work could not be stopped", { description: error instanceof Error ? error.message : String(error) })
-      return false
-    } finally {
-      updateLive(key, (conversation) => ({ ...conversation, canceling: false }))
-    }
-  },
+  /** Stop all work the provider still runs between turns. */
+  stopBackground: (key: string) => stopLive(key, true),
 
   /** Stops one background task its provider can stop alone; the rest keeps running. */
-  async stopAgent(key: string, nativeId: string): Promise<boolean> {
-    if (!hasBridge()) return false
-    try {
-      const stopped = await getMako().liveStopAgent(key, nativeId)
-      if (!stopped) toast("That task already ended. Nothing else was stopped.")
-      return stopped
-    } catch (error) {
-      toast.error("The task could not be stopped", { description: error instanceof Error ? error.message : String(error) })
-      return false
-    }
-  },
+  stopAgent: stopTask,
 
   async answerQuestion(questionId: string, answers: Record<string, string[]> | null): Promise<void> {
     const current = activeLiveAcp(acpStore.get())

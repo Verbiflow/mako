@@ -62,6 +62,11 @@ export class DeviceAccess {
     return this.#setting
   }
 
+  /** A synchronous check for the release transaction, after setting() has loaded the switch. */
+  elsewhere(): boolean {
+    return this.#setting?.elsewhere === true
+  }
+
   async protection(): Promise<"off" | "observe" | "enforce"> {
     return (await this.setting()).protection ?? DEFAULT_PROTECTION
   }

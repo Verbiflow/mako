@@ -6,7 +6,7 @@ import type { startControlService } from "./service.js"
 export const CONTROL_SLEEP_MS = 30 * 60_000
 
 interface Dependencies<Grant> {
-  sessions: Pick<ControlSessions, "get" | "startOptional" | "stop">
+  sessions: Pick<ControlSessions, "get" | "startOptional" | "stop" | "suspend" | "resume">
   /** The conversation MCP servers, once they listen: a provider's grant to them. */
   grants: () => { mint(bindingId: string, conversationId: string): Grant; revoke(bindingId: string, conversationId: string): void } | undefined
   /** Agents' browser access, once the conversations exist to authorize it. */
@@ -15,7 +15,7 @@ interface Dependencies<Grant> {
    * Agents' browser access for a session that is starting to be used, where it isn't there from the launch: a host
    * that loads control at its first use mints a binding's access then, not as its agent launches.
    */
-  browserAtFirstUse?: () => Promise<Pick<Awaited<ReturnType<typeof startControlService>>, "mint">>
+  browserAtFirstUse?: () => Promise<Pick<Awaited<ReturnType<typeof startControlService>>, "mint" | "revoke">>
   /** The JSONL file that gets a line for each of the conversation's Local Control requests. */
   journal: (conversationId: string) => string
   /** A message for the person; each distinct one is told once per host. */
@@ -45,15 +45,26 @@ export class ControlResidency<Grant extends object> {
     if (!minted) return undefined
     this.wake(bindingId)
     const kept = sessions.get(bindingId)
-    if (kept) return { ...minted, control: kept }
+    if (kept) {
+      sessions.resume(bindingId)
+      return { ...minted, control: kept }
+    }
     const atFirstUse = this.dependencies.browserAtFirstUse
-    const access = atFirstUse ? async () => (await atFirstUse()).mint(conversationId, bindingId) : browser()?.mint(conversationId, bindingId)
-    const started = await sessions.startOptional(bindingId, access, async (reason) => {
-      await browser()?.revoke(conversationId, bindingId)
+    let owner: ReturnType<typeof browser>
+    const access = async (signal: AbortSignal) => {
+      signal.throwIfAborted()
+      const service = atFirstUse ? await atFirstUse() : browser()
+      signal.throwIfAborted()
+      owner = service
+      return service?.mint(conversationId, bindingId)
+    }
+    const started = await sessions.startOptional(bindingId, access, (reason) => {
+      this.wake(bindingId)
+      const cleanup = owner?.revoke(conversationId, bindingId)
       if (reason === "failed") notice("Local Control stopped unexpectedly. Its browser access has ended; start a new task before continuing control.")
+      return cleanup
     }, this.dependencies.journal(conversationId))
     if ("launch" in started) return { ...minted, control: started.launch }
-    await browser()?.revoke(conversationId, bindingId)
     if (!this.told.has(started.unavailable)) {
       this.told.add(started.unavailable)
       notice(started.unavailable)
@@ -64,15 +75,15 @@ export class ControlResidency<Grant extends object> {
   /** The provider stopped for good: its grant and session end. */
   async revoke(bindingId: string, conversationId: string): Promise<void> {
     this.dependencies.grants()?.revoke(bindingId, conversationId)
-    await this.stop(bindingId, conversationId)
+    await this.stop(bindingId)
   }
 
   /** The provider hibernated: its grant ends and its session waits. */
   async suspend(bindingId: string, conversationId: string): Promise<void> {
     this.dependencies.grants()?.revoke(bindingId, conversationId)
-    if (!this.dependencies.sessions.get(bindingId)) return this.stop(bindingId, conversationId)
+    if (!this.dependencies.sessions.suspend(bindingId)) return this.stop(bindingId)
     this.wake(bindingId)
-    const timer = setTimeout(() => void this.stop(bindingId, conversationId), this.dependencies.sleepMs ?? CONTROL_SLEEP_MS)
+    const timer = setTimeout(() => void this.stop(bindingId), this.dependencies.sleepMs ?? CONTROL_SLEEP_MS)
     timer.unref()
     this.sleeping.set(bindingId, timer)
   }
@@ -87,9 +98,8 @@ export class ControlResidency<Grant extends object> {
     this.sleeping.delete(bindingId)
   }
 
-  private async stop(bindingId: string, conversationId: string) {
+  private async stop(bindingId: string) {
     this.wake(bindingId)
-    await this.dependencies.browser()?.revoke(conversationId, bindingId)
     await this.dependencies.sessions.stop(bindingId)
   }
 }

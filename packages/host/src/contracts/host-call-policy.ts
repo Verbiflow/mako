@@ -507,12 +507,8 @@ const replays = [
   "mako:agents-switch-account",
   /** The way back is one move named by its reset: once back, a repeat finds nothing to do. */
   "mako:agents-go-back",
-  /** Cancelling a turn that has already stopped stops nothing. */
-  "mako:live-cancel",
   /** Stop waiting names the wait: one that already ended, or a newer one, is left as it is. */
   "mako:live-wait-stop",
-  /** Stopping a background task that has already ended stops nothing. */
-  "mako:live-stop-agent",
   /** Closing a closed conversation is a no-op. */
   "mako:live-close",
   /** Waking a conversation that is awake or already waking does nothing more. */
@@ -769,6 +765,10 @@ const replays = [
 
 export const readOnlyHostCalls: ReadonlySet<string> = new Set<string>(reads)
 export const replayableHostCalls: ReadonlySet<string> = new Set<string>(replays)
+
+/** The outbox follows these writes by receipt. Even a repeat under the original ID may reach a restored
+ * owner that no longer has the first receipt. Only a known refusal permits a second dispatch. */
+export const receiptOnlyOnLoss = new Set(["mako:live-prompt", "mako:live-continue-turn", "mako:live-continue", "mako:live-action", "mako:live-start"])
 
 export function hostCallReplay(channel: string): HostCallReplay {
   if (readOnlyHostCalls.has(channel)) return "read"

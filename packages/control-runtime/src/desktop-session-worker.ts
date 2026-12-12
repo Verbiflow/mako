@@ -124,10 +124,15 @@ process.on("message", (raw, handle) => {
       void stop()
     })
     own.listen(relay.pipe, () => {
+      if (stopping) {
+        own.close()
+        return
+      }
       void restrictPipes([relay.pipe])
       try {
         bind(data.config, data.descriptor, data.directory, own)
       } catch {
+        own.close()
         if (process.connected) process.send?.({ kind: "failed" }, () => {})
         process.exitCode = 1
         void stop()
@@ -139,6 +144,7 @@ process.on("message", (raw, handle) => {
   try {
     bind(data.config, data.descriptor, data.directory, handle)
   } catch {
+    handle.close()
     if (process.connected) process.send?.({ kind: "failed" }, () => {})
     process.exitCode = 1
     void stop()
@@ -154,7 +160,7 @@ process.once("SIGINT", () => {
   void stop()
 })
 void controlSessionBuild().then(
-  (build) => process.send?.({ kind: "loaded", build }),
+  (build) => { if (!stopping && process.connected) process.send?.({ kind: "loaded", build }) },
   () => {
     process.exitCode = 1
     void stop()

@@ -52,6 +52,7 @@ import { FinOfApexContext, OpenChildContext, childSession, placedSessionOf } fro
 import { PhoneFinCount } from "./apex-fins"
 import { transcriptChunk } from "./chunks"
 import { useOpenConversation } from "./open-conversation"
+import { useCloudHold } from "@/state/cloud-recovery"
 import { useThreadWatched } from "./thread-watched"
 import { TranscriptLoading } from "./transcript-loading"
 import { CodeLine, CodeSlowLine } from "./code-unavailable"
@@ -199,7 +200,8 @@ export function ThreadBody({ thread, session, desk = false, openedBy = "person",
     return followed?.continued === true && followed.end?.kind !== "failed"
   }) || listedMove(thread)?.continued === true
   const owner = ownerOf(session)
-  const live = !thread.archived && !session.quietSince && !moving
+  const held = useCloudHold(session.row.conversation)
+  const live = !thread.archived && !session.quietSince && !moving && !held
   const noCopy = useCopyMissing((state) => (session.quietSince ? state.missing.get(session.row.conversation) : undefined))
   // Opened here, as the screen mounts, while the transcript's code below may still be on its way: the read doesn't wait for it.
   useOpenConversation(session, !thread.archived && !noCopy)
@@ -232,14 +234,14 @@ export function ThreadBody({ thread, session, desk = false, openedBy = "person",
       ) : (
         <div className="flex min-h-0 flex-1 flex-col" onClickCapture={openLinks}>
           {moving ? <ThreadMove thread={thread} session={session} /> : null}
-          {noCopy || continuing ? null : <ThreadTrouble session={session} />}
+          {held || noCopy || continuing ? null : <ThreadTrouble session={session} />}
           {/* One place whether or not a copy is held, so the copy's answer doesn't close its sheet. */}
           {offered}
           {noCopy ? (
             <QuietSession key={session.row.session} session={session} />
           ) : (
             <>
-              {moving || session.quietSince ? null : <ServerCards session={session} />}
+              {held || moving || session.quietSince ? null : <ServerCards session={session} />}
               <MoveDividersContext value>
                 {transcript ? (
                   <transcript.default key={session.row.conversation} session={session} desk={desk} thread={thread} openedBy={openedBy} onSession={onSession} />

@@ -9,12 +9,12 @@ import { z } from "zod"
 import { JsonSchema, OperationEnvelopeSchema, OperationNameSchema, decodeReply, encodeReply, type Actor, type ClientSession, type Json, type ServedRuntime } from "@mako/protocol"
 import { createFakeGateway, type GatewayLogLine } from "@mako/protocol/fake-gateway"
 import { hostCallSchema, hostChannels } from "@mako/host/contracts/host-call-inputs"
-import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
+import { hostCallReplay, receiptOnlyOnLoss } from "@mako/host/contracts/host-call-policy"
 import { CLIENT_CALLS, gatewayCalls, HOST_SCREEN_CALLS, isClientCall, isHostScreenCall, socketCalls } from "@mako/host/contracts/client-calls"
-import { HOST_CALL_UNCONFIRMED_MESSAGE, HOST_RECONNECTING_MESSAGE, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { AdmissionRefusedError, CloudRecoveryError, HOST_CALL_UNCONFIRMED_MESSAGE, HOST_RECONNECTING_MESSAGE, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { FixtureDeskRefusedError } from "@mako/host/contracts/fixture-desk-policy"
 import { fromHostOperation, hostCallInput, hostFailure, hostOperationName, hostOperations, hostReplyValue, hostSuccess, toHostOperation, toRuntimeFailure, type HostChannel } from "@mako/host/contracts/host-operations"
-import { runtimeFailure, type RuntimeFailure } from "@mako/host/contracts/runtime"
+import { runtimeFailure, runtimeFailureError, type RuntimeFailure } from "@mako/host/contracts/runtime"
 import { decodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runtime-value"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
@@ -68,6 +68,7 @@ const answered = socketCalls(hostChannels)
     { ok: false, error: "nothing to commit" },
     { ok: false, error: "" },
     { ok: false, error: "x".repeat(15_999) },
+    runtimeFailure(new AdmissionRefusedError("Declined before admission")),
     runtimeFailure(new RuntimeDisconnectedError(true)),
     runtimeFailure(new RuntimeDisconnectedError(false)),
     runtimeFailure(new RuntimeDisconnectedError(true, "conversation-1")),
@@ -78,6 +79,13 @@ const answered = socketCalls(hostChannels)
     const carried = crossed(hostFailure(randomUUID(), "c-1", failure))
     assert.ok(!carried.ok)
     assert.deepEqual(JSON.parse(JSON.stringify(toRuntimeFailure(carried))), JSON.parse(JSON.stringify(failure)), JSON.stringify(failure).slice(0, 200))
+  }
+  // Equal words prove that only the rejecting admission rule can promise nothing went through.
+  for (const cause of [new AdmissionRefusedError("Declined"), new Error("Declined")]) {
+    const answer = crossed(hostFailure(randomUUID(), "c-1", runtimeFailure(cause)))
+    assert.ok(!answer.ok)
+    assert.equal(answer.problem.outcome, cause instanceof AdmissionRefusedError ? "not-applied" : "unknown")
+    assert.equal(runtimeFailureError(toRuntimeFailure(answer)) instanceof AdmissionRefusedError, cause instanceof AdmissionRefusedError)
   }
   const owner = hostFailure(randomUUID(), "c-1", runtimeFailure(new RuntimeDisconnectedError(false, "conversation-1")))
   assert.equal(!owner.ok && owner.problem.outcome, "not-applied", "a refused owner never ran the call")
@@ -160,6 +168,26 @@ try {
       try { return { value: JSON.parse(JSON.stringify((await method()) ?? null)) } }
       catch (error) { return { error: error instanceof Error ? `${error.name}: ${error.message}` : "thrown" } }
     }
+    const cancel = "mako:live-cancel-request"
+    assert.ok(GATEWAY_ALLOWED.has(cancel))
+    assert.equal(hostCallReplay(cancel), "never")
+    assert.equal(hostCallSchema(cancel).safeParse(["conversation"]).success, false)
+    behaviours.set(cancel, async () => true)
+    for (const bridge of [viaSocket, viaGateway]) {
+      const before = received.length
+      assert.equal(await bridge.liveCancelRequest("conversation", "request"), true)
+      assert.equal(received.length, before + 1, "one targeted call without a prior read")
+      assert.deepEqual(received.at(-1)?.args, ["conversation", "request"])
+      assert.equal(await bridge.liveCancelRequest("conversation", null), true)
+      assert.deepEqual(received.at(-1)?.args, ["conversation", null])
+      assert.equal(await bridge.liveCancelRequest("conversation", "  "), false)
+      assert.equal(received.length, before + 2, "a blank request is not an idle Stop")
+    }
+    behaviours.delete(cancel)
+    const legacyCalls: string[] = []
+    const legacy = bridgeOver(async () => { throw new Error("Unknown Mako host method") }, legacyCalls)
+    await assert.rejects(legacy.liveCancelRequest("conversation", "request"), /Unknown Mako host method/)
+    assert.deepEqual(legacyCalls, [cancel], "a mixed build cannot fall back to an unguarded Stop")
     let methods = 0
     let screen = 0
     let kept = 0
@@ -185,7 +213,12 @@ try {
         kept++
         continue
       }
-      assert.deepEqual(gatewayOutcome, socketOutcome, `${name} answers the same`)
+      // These zero-argument calls deliberately fail schema validation. A remote handler reports failed/unknown,
+      // so a delivery client cannot assume the request was refused from the text of the error alone.
+      if (socketOutcome.error && socketChannels.some(channel => receiptOnlyOnLoss.has(channel) || channel === "mako:live-cancel" || channel === "mako:live-cancel-request" || channel === "mako:live-stop-agent")) {
+        assert.match(socketOutcome.error, /Invalid input/)
+        assert.equal(gatewayOutcome.error, `RuntimeDisconnectedError: ${HOST_CALL_UNCONFIRMED_MESSAGE}`)
+      } else assert.deepEqual(gatewayOutcome, socketOutcome, `${name} answers the same`)
       methods++
     }
     assert.equal(screen, HOST_SCREEN_CALLS.length, "every host-screen call has a bridge method")
@@ -200,12 +233,20 @@ try {
       ["a handler's own error", new Error("nothing to commit")],
       ["a refused owner", new RuntimeDisconnectedError(false, "conversation-1")],
       ["an owner lost mid-call", new RuntimeDisconnectedError(true, "conversation-1")],
+      ["a held owner that received nothing", new CloudRecoveryError(false, "conversation-1")],
+      ["a held owner after a possible send", new CloudRecoveryError(true, "conversation-1")],
       ["a fixture refusal", new FixtureDeskRefusedError("A fixture desk only reads")],
     ]
     for (const [what, error] of failures) {
       behaviours.set("mako:git-commit", async () => { throw error })
       const bySocket = await rejection(overSocket("mako:git-commit", ["message"]))
       const byGateway = await rejection(overGateway("mako:git-commit", ["message"]))
+      if (error instanceof CloudRecoveryError) {
+        for (const failure of [bySocket, byGateway]) {
+          assert.ok(failure instanceof CloudRecoveryError)
+          assert.equal(failure.unconfirmed, error.unconfirmed)
+        }
+      }
       assert.deepEqual(describe(byGateway), describe(bySocket), what)
     }
     behaviours.delete("mako:git-commit")
@@ -239,7 +280,7 @@ try {
       behaviours.delete(channel)
       return { outcome, lost, runs: received.length - before }
     }
-    for (const [channel, args] of [["mako:git-status", []], ["mako:live-prompt", ["conversation", randomUUID(), "hello"]]] as const) {
+    for (const [channel, args] of [["mako:git-status", []], ["mako:live-transfer", hostCallSchema("mako:live-transfer").def.items.map(item => sample(item, "minimal", true))]] as const) {
       const { outcome, lost, runs } = await dropMidCall(channel, args)
       assert.deepEqual(outcome, { value: "second attempt" }, `${channel} is repeated once the runtime is back`)
       assert.equal(lost, 1)
@@ -251,7 +292,7 @@ try {
     assert.equal(commit.runs, 1, "a commit whose answer was lost is never repeated")
     assert.equal(commit.lost, 0, "nor does it wait for a runtime to repeat it on")
     const repeats = gatewayLog.filter((line) => line.event === "operation" && line.attempt === 2)
-    assert.deepEqual(repeats.map((line) => [line.op, line.outcome, line.answeredBy]), [["host.git-status", "ok", "runtime"], ["host.live-prompt", "ok", "runtime"]])
+    assert.deepEqual(repeats.map((line) => [line.op, line.outcome, line.answeredBy]), [["host.git-status", "ok", "runtime"], ["host.live-transfer", "ok", "runtime"]])
     for (const repeat of repeats)
       assert.ok(gatewayLog.some((line) => line.operationId === repeat.operationId && line.correlationId === repeat.correlationId && line.attempt === 1), `${repeat.op} is repeated as the same operation`)
 
@@ -260,6 +301,17 @@ try {
     assert.ok(offline instanceof RuntimeDisconnectedError && !offline.unconfirmed, "a call no runtime received is known not to have run")
     assert.equal(offline.message, HOST_RECONNECTING_MESSAGE)
     served = await serveHostThroughGateway(await gateway.connectRuntime(), laptop)
+
+    for (const [channel, args] of [
+      ["mako:live-prompt", ["conversation", randomUUID(), "hello"]],
+      ["mako:live-continue-turn", ["conversation", randomUUID(), { reason: "handed-off", continues: randomUUID() }]],
+    ] as const) {
+      const delivery = await dropMidCall(channel, args)
+      assert.ok("error" in delivery.outcome && delivery.outcome.error instanceof RuntimeDisconnectedError && delivery.outcome.error.unconfirmed)
+      assert.equal(delivery.runs, 1)
+      assert.equal(delivery.lost, 0, "an unknown delivery only checks its receipt")
+      served = await serveHostThroughGateway(await gateway.connectRuntime(), laptop)
+    }
 
     const session = await gateway.connectClient(desktop)
     let drops = 0
@@ -274,7 +326,7 @@ try {
     assert.ok(unsent instanceof RuntimeDisconnectedError && unsent.unconfirmed, "a commit whose link dropped may have reached the gateway")
     drops = 1
     assert.deepEqual(decodeRuntimeValue(await invokeWithRecovery("mako:git-status", overDropping.call("mako:git-status", []), { dropped: async () => true })), { channel: "mako:git-status", args: [] })
-    console.log("Runtime loss: a read and a prompt are repeated as the same operation once the runtime is back; a commit whose runtime or link dropped is reported unconfirmed and never repeated; a call nobody received is known not to have run")
+    console.log("Runtime loss: a read and a transfer repeat after reconnect. A prompt or a commit whose runtime or link dropped is reported unconfirmed and never repeated; a call nobody received is known not to have run")
   }
 
   // 7. One call is findable by its correlation ID at every hop.

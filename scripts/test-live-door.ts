@@ -271,10 +271,25 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   const id = "start-receipt", epoch = "g1.startreceipt.a"
   const receipt: LiveSnapshot = { ...snapshot(id, epoch, 1), requests: [{ id: "start-request", text: "Go", attachments: [], createdAt: 1, status: "completed" }] }
   recovery.applyLiveSnapshot(receipt)
+  const entries = new Map<string, string>()
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    get length() { return entries.size },
+    key: (index: number) => [...entries.keys()][index] ?? null,
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => entries.set(key, value),
+    removeItem: (key: string) => entries.delete(key),
+  } })
+  const { beginDelivery, deliveryState, saveMessage } = await import("../src/state/message-outbox")
+  const command: Extract<import("../src/state/message-outbox").OutboxCommand, { kind: "start" }> = {
+    kind: "start", draftKey: "start-receipt", args: ["codex", "/fixture", {
+      conversationId: id, initialRequest: { id: "start-request", text: "Go", attachments: [] },
+    }],
+  }
+  saveMessage(command)
+  assert.equal(await beginDelivery("start-request"), true)
+  assert.equal(deliveryState("start-request"), "checking")
   let settled = false
-  const restoring = restorePendingStart({ kind: "start", draftKey: "start-receipt", args: ["codex", "/fixture", {
-    conversationId: id, initialRequest: { id: "start-request", text: "Go", attachments: [] },
-  }] }).then(() => { settled = true })
+  const restoring = restorePendingStart(command).then(() => { settled = true })
   await settle()
   assert.equal(reads.length, 1, "the durable start's receipt is being read")
   recovery.applyLiveBatch(batch(id, epoch, 2))
@@ -284,6 +299,9 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   assert.equal(reads.length, 0, "no replay or second receipt read")
   assert.equal(held(id)?.revision, 2, "the newer batch still stands")
   await restoring
+  assert.equal(deliveryState("start-request"), undefined, "the receipt retired the saved command")
+  await restorePendingStart(command)
+  assert.equal(reads.length, 0, "a retired command no longer starts recovery")
 }
 assert.deepEqual(door.strays, [], "nothing went around the door")
 assert.deepEqual(bypassed(), [], "and nothing read around the window's one read")

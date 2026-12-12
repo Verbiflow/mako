@@ -714,11 +714,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // which starts the machine's desktop then and holds it to the Thread's Desktop switch (`Control.wantNative`).
   const cloudMachine = config.machineAgentFd !== undefined
   const controlSessions = new ControlSessions(
-    async (bindingId) => (cloudMachine ? undefined : (await control.load("an agent's first computer or browser call")).grantDriver(bindingId)),
+    async (bindingId, signal) => (cloudMachine ? undefined : (await control.load("an agent's first computer or browser call")).grantDriver(bindingId, signal)),
     undefined,
     undefined,
     (bindingId) => control.current()?.revokeDriver(bindingId),
-    cloudMachine ? async (bindingId) => (await control.load("an agent's first computer use")).wantNative(bindingId) : undefined
+    cloudMachine ? async (bindingId, signal) => (await control.load("an agent's first computer use")).wantNative(bindingId, signal) : undefined
   )
   const simulatorTools = new SimulatorTools(simulatorAgent, borrowedSimulators !== undefined)
   // A Linux machine whose launcher runs its host from a layout updates itself, and installs once its turns end.
@@ -1354,6 +1354,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   /** One look of the skills' account follow: what a new skill of the person's needs to reach every harness (`SkillTool`). */
   let followSkills: (() => Promise<void>) | undefined
+  let followMcpList: (() => Promise<void>) | undefined
   // The MCP servers that carry no secret follow the account: what this Mac has goes up, what it lacks is installed in
   // each harness that takes MCP writes. Never on a cloud machine, whose harnesses come from its image.
   // A cloud machine serves the servers on its person's account list as a Mac does, read-only: definitions only, their
@@ -1376,7 +1377,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       const listAccount = new McpListAccount({
         list: listed,
         read: () => preferences.value("mcp.list") ?? {},
-        write: async (list) => void (await preferences.set("mcp.list", list)),
+        write: (list) => preferences.setAndConfirm("mcp.list", list),
         file: join(environment.userRoot, "mcp-list-account.json"),
       })
       // A look soon after the list changes here, and the ten-minute look with the rest.
@@ -1385,6 +1386,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         listChanged.set(false)
         await listAccount.follow()
       }
+      followMcpList = () => listAccount.followForMove()
       listed.changed = () => listChanged.set(true)
       shell.jobs.every("follow the account's MCP list soon", 5_000, followList, { needs: [listChanged] })
       shell.jobs.every("follow the account's MCP list", 10 * 60_000, followList, { firstAfterMs: 100_000 })
@@ -1705,7 +1707,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
             throw error
           }
         },
-        carried: async (folder, why) => void (await Promise.all([carriedFiles?.sync(folder, why), globalInstructions?.sync(why)])),
+        carried: async (folder, why, repository) => {
+          const [revision] = await Promise.all([carriedFiles?.revision(folder, why, repository), globalInstructions?.sync(why)])
+          return revision
+        },
         // Every tab showing that conversation's folder reads its Git again, on the machine.
         changed: (conversationId) => {
           for (const tab of workspaceClients.everyTab()) tab.elsewhereChanged(conversationId)
@@ -1890,6 +1895,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(deviceTrust && { relayedTrust: (call: ApexFinCall, label: string) => relayedTrust(deviceTrust, call, label, accountCall() ?? call.caller.thread) }),
     // This device's own calls on its Fins elsewhere, signed under the grant that device gave.
     ...(deviceTrust && {
+      treeConsent: { load: async () => { await deviceTrust.access.setting() }, allowed: () => deviceTrust.access.elsewhere() },
       deviceSigner: (device: string, call: { thread: string; apex?: string; action: string; digest: string }) => deviceTrust.trust.callerAuth(device, call),
     }),
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
@@ -2181,12 +2187,24 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     account: () => late.cloud,
     threads: () => threads.store ?? undefined,
     moves: live.moves,
-    tree: (thread) => late.conversations?.agents?.treePlace(thread) ?? {},
+    tree: (thread, planning) => late.conversations?.agents?.treePlace(thread, planning) ?? {},
+    movableFins: (thread) => late.conversations?.agents?.movableFins(thread) ?? [],
+    checkMovingFin: (parent, child, op, device, following) => {
+      const agents = late.conversations?.agents
+      if (!agents) throw new Error("Reconnect this device to move the Fins.")
+      agents.checkMovingFin(parent, child, op, device, following)
+    },
+    prepareTree: async (thread, destination) => {
+      const agents = late.conversations?.agents
+      if (!agents) throw new Error("Reconnect this device to move the Thread with its Fins.")
+      return agents.prepareTree(thread, destination)
+    },
+    resumeTree: (thread) => late.conversations?.agents?.resumeTree(thread),
     // A move waits a moment for the account to record the Fins its Thread just started elsewhere.
     treeSettled: async (thread) => late.conversations?.agents?.treeSettled(thread),
     // An Apex's Fins that report through the account go with it, once the cloud's machines take a tree (link 36).
     carriesTree: () => late.cloud?.carriesTree?.() === true,
-    carriedTree: (thread) => late.conversations?.agents?.carriedTree(thread),
+    carriedTree: (thread) => redactHeld(late.conversations?.agents?.carriedTree(thread), variableValues.redaction()),
     session: (id) => live.session(id),
     checkout: (id) => workspaces.worktrees?.threadCheckout(id),
     // A Thread in the main checkout goes onto its own branch first, as the person's "Move to its own branch" does, its
@@ -2242,7 +2260,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     newCloudThread: () => `t-${randomBytes(8).toString("hex")}`,
     ready: { take: (thread, folder, repository) => readinessOnce?.take(thread, folder, repository) ?? Promise.resolve(undefined) },
-    carried: async (folder, why) => void (await carriedFiles?.sync(folder, why)),
+    carried: async (folder, why, repository) => {
+      await carriedFiles?.revision(folder, why, repository)
+    },
+    syncMcp: async () => {
+      await followMcpList?.()
+      await preferences.syncForMove()
+    },
     ...harnessSkewLog && { skew: (moving: readonly string[]) => harnessSkewLog.note(moving) },
     interchangeable: (harness) => harnesses.updates.restoreRuntime(harness).interchangeable,
   })
@@ -2322,6 +2346,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (!attribution) return false
       await attribution.carryThreadHistory(history)
       return true
+    },
+    carryTree: (thread, tree) => {
+      late.conversations?.agents?.adoptTree(tree, thread)
+      late.conversations?.agents?.resumeTree(thread)
     },
     carryNotes: (thread, notes) => late.conversations?.apexes?.adoptNotes(thread, notes),
     worktrees: cloudWorktrees,
@@ -3564,7 +3592,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await load()
     }
     const { openControl, declareControlMethods } = await import("./control/index.js")
-    const opened = openControl({ ...config, sessions: controlSessions, simulatorTools, ...(deviceTrust && { deviceTrust, deviceAnswers: secrets.deviceAnswers }), ...(deviceWake && { wakePeer: async (device: string) => void await deviceWake.send(device) }), ...(cloudMachine && shell.machineDesktop && { desktopOnDemand: shell.machineDesktop }) }, machine, shell.jobs, emit, () => late.updates?.desktopChanged(), simulatorAgent, {
+    const opened = openControl({ ...config, sessions: controlSessions, simulatorTools,
+      ...(mcpProxy && !cloudMachine && !fixtureDesk && { deviceMcp: mcpProxy.deviceTools() }),
+      ...(deviceTrust && { deviceTrust, deviceAnswers: secrets.deviceAnswers }), ...(deviceWake && { wakePeer: async (device: string) => void await deviceWake.send(device) }), ...(cloudMachine && shell.machineDesktop && { desktopOnDemand: shell.machineDesktop }) }, machine, shell.jobs, emit, () => late.updates?.desktopChanged(), simulatorAgent, {
       leaseOf: (via, thread) => late.lending?.leaseOf(via, thread, "ios-simulator")?.id,
       used: (lease, verb) => late.lending?.used(lease, verb),
       artifact: async (lease, file, name) => {
@@ -3924,6 +3954,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     workspace: () => workspaceClients.homePath(),
     workspaceProblem: () => machineWorkspace.problem,
     workspaceSettled: () => machineWorkspace.settled(),
+    refreshMcp: () => preferences.syncForMove(),
     // On a slot, a lost machine's save names the clone of the slot that ran it.
     ...(process.env.MAKO_MACHINE_SLOT === "1" && { savedFolder: (folder: string) => sameClone(folder, workspaceClients.homePath()) }),
     receive: (link, sessions, installed) => catalog.receiveRecords(link, sessions, installed, { keepOutdated: true }),
@@ -3931,10 +3962,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     installed: (harness) => installedReading(harnesses.updates.restoreRuntime(harness)),
     learnSpan: (harness, span) => harnesses.updates.learnSpan(harness, span),
     open: (session) => openArriving(live, (harness, folder, tuning) => harnesses.profiles.resolveLaunch(harness, folder, tuning), session),
-    take: (handoff) => {
+    take: (handoff, adopt) => {
       const store = threads.store
       if (!store) throw new Error("This machine's Thread store isn't open.")
-      store.takeArrival({ operationId: namedUuid(`mako move\0${handoff.move}\0arrive`), handoff, actor: store.person() })
+      store.takeArrival({ operationId: namedUuid(`mako move\0${handoff.move}\0arrive`), handoff, adopt, actor: store.person() })
     },
     // The launch settings a session's start resolves (a harness's model catalog, which OpenCode reads by starting a
     // whole server): read now, in the folder, with the session's own settings, so the hand-over's start finds them.
@@ -3953,7 +3984,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await attribution.carryThreadHistory(history)
       return true
     },
-    carryTree: (tree) => late.conversations?.agents?.adoptTree(tree) ?? 0,
+    carryTree: (tree, parent) => late.conversations?.agents?.adoptTree(tree, parent) ?? 0,
     carryNotes: (thread, notes) => late.conversations?.apexes?.adoptNotes(thread, notes),
     ...(carryHome && { carryHome }),
     clone: (repository) => cloneRepository(git, repository),
@@ -3966,6 +3997,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const deviceArrivalsLaunching = new Map<string, Promise<void>>()
   const deviceArrivals = config.machineAgentFd !== undefined || fixtureDesk ? undefined : new DeviceArrivals({
     folder: join(environment.dataRoot, "moves", "devices"),
+    ...(deviceTrust && { finAccess: { load: async () => { await deviceTrust.access.setting() }, allowed: () => deviceTrust.access.elsewhere() } }),
     git,
     threads: () => threads.store ?? undefined,
     arrival: async ({ from, folder, take }) => {
@@ -3979,6 +4011,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         workspace: () => folder,
         workspaceProblem: () => undefined,
         workspaceSettled: async () => ({ path: folder }),
+        refreshMcp: async () => {
+          await preferences.syncForMove()
+          await followMcpList?.()
+        },
         receive: (records, sessions, installed) => catalog.receiveRecords(records, sessions, installed, { keepOutdated: true }),
         stage: (records, sessions) => catalog.stageRecords(records, sessions),
         installed: (harness) => installedReading(harnesses.updates.restoreRuntime(harness)),
@@ -4000,7 +4036,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           await attribution.carryThreadHistory(history)
           return true
         },
-        carryTree: (tree) => late.conversations?.agents?.adoptTree(tree) ?? 0,
+        carryTree: (tree, parent) => late.conversations?.agents?.adoptTree(tree, parent) ?? 0,
         carryNotes: (thread, notes) => late.conversations?.apexes?.adoptNotes(thread, notes),
         clone: (repository) => cloneRepository(git, repository),
       }
@@ -4042,6 +4078,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   /** The Thread's files outside its folder that this machine's journal ties to it, with strong evidence: what a carry takes. */
   const threadOutside = (thread: ThreadId) => late.attribution?.outside(thread).filter((entry) => entry.evidence === "strong").map(({ path, access, secret }) => ({ path, access, secret })) ?? []
   const threadHistory = (thread: ThreadId) => late.attribution?.threadHistory(thread)
+  const threadTree = (thread: ThreadId) => redactHeld(late.conversations?.agents?.carriedTree(thread), variableValues.redaction())
   /** The Thread's notes files on this machine, which go back with it. */
   const threadNotes = (thread: ThreadId) => redactHeld(late.conversations?.apexes?.carriedNotes(thread), variableValues.redaction())
   /** On a cloud machine: its tracker, which saves the Thread as it changes and restores a lost machine's save. */
@@ -4065,7 +4102,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     store: () => threads.store ?? undefined,
     sendRecords: (link, paths) => catalog.sendRecords(link, paths),
     arrival,
-    carry: { git, scratch: join(environment.dataRoot, "moves"), outside: threadOutside, history: threadHistory, notes: threadNotes },
+    carry: { git, scratch: join(environment.dataRoot, "moves"), outside: threadOutside, history: threadHistory, tree: threadTree, notes: threadNotes },
   })
   // Mako's own writes to the checkout (a person's edit through Files, a Git action): saved as a tool call's are.
   late.machineTracker = machineTracker
@@ -4185,6 +4222,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         scratch: join(environment.dataRoot, "moves"),
         outside: threadOutside,
         history: threadHistory,
+        tree: threadTree,
         notes: threadNotes,
       },
     }),
@@ -4485,7 +4523,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (channel === "mako:thread-move" && cloudMoves) {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move`'s schema before routing it.
         const [conversationId, move, handOff, to] = args as [string, string, ThreadHandOff | undefined, MoveTarget | undefined]
-        late.agentAsks?.retire(conversationId, "move")
+        if (!to?.withFins) late.agentAsks?.retire(conversationId, "move")
         return { handled: true, value: encodeRuntimeValue(await cloudMoves.move(conversationId, move, handOff, to ? { to } : {})) }
       }
       if (cloudHandOffs) {
@@ -4522,7 +4560,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           else await late.checkpoints?.forgetAll()
           return { handled: true, value: encodeRuntimeValue(true) }
         }
-        if (channel === "mako:handoff-away-held") return { handled: true, value: encodeRuntimeValue(heldConversations(late.awayNotes?.held() ?? [])) }
+        if (channel === "mako:handoff-away-held") {
+          // A window opening after startup missed the steps that restored these holds. Only that window needs them.
+          for (const held of cloudMoves?.heldMoves() ?? []) web()?.event({ type: "thread-move-step", ...held }, hostClient())
+          return { handled: true, value: encodeRuntimeValue(heldConversations(late.awayNotes?.held() ?? [])) }
+        }
         if (channel === "mako:handoff-run-here") {
           // SAFETY: the dispatcher parsed this call's arguments with `mako:handoff-run-here`'s schema before routing it.
           const [conversationId] = args as [string]

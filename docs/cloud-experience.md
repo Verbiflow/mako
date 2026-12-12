@@ -199,7 +199,49 @@ machine's changes, kept there so Commit commits exactly what it says.
 ## 4. Machine controls in the Local/Cloud chip
 
 **Today.** The chip's popover for a cloud Thread says "Where this thread runs" and offers Bring back. The host knows
-the machine's state (`cloud-machine` event: asleep, waking, awake) and the renderer uses it only to redraw the app.
+when the machine is asleep, waking or awake. When the machine answers again, the desk also retries a pending
+read of the visible conversation or its changes that failed while waiting for it.
+
+A gateway can answer heartbeats while one read waits for a wake that never answers. The host gives the read one
+minute across all attempts, including connection setup. At that point the socket forgets just that waiter. Other
+calls and subscriptions continue, and a late reply cannot answer a fresh read. If the reader closes its
+subscription or session before the socket opens, cleanup leaves a failed opening to the connection's
+existing error handler. This changes no wire fields.
+Giving up on a reply never establishes whether the operation ran.
+
+The host can repeat an active read once within this budget. A passive look makes one attempt. Overlapping Git
+status, pull request and live reads share a pending answer only for the same owner, request, history format and wake
+permission. A write, a batch, a wake or a different connection ends sharing. Focus renewals and releases each reach
+the gateway as passive calls. They neither wake a machine nor start a conversation capture.
+
+An unavailable device can use its saved copy only after a definite refusal. A cloud disconnect stays a cloud
+disconnect even if it names a conversation. The host preserves the existing conversation and delivery fields when
+forwarding it. Desktop main returns a structured failure to its own preload so Electron cannot add an exception
+class to the words a person reads. A failed read never suggests a lost action.
+
+Stop targets the dispatch visible when pressed. The desk joins presses for the same turn
+or background work and sends Stop once. A definite refusal offers **Try Stop again**. A lost reply or acknowledged
+request offers **Check status**, which only reads. The owner determines when the turn ends. A later turn has
+independent controls even if the previous Stop has yet to answer.
+
+A cloud owner held for explicit recovery answers `owner-unavailable` with status 409. This ends a read or a
+write immediately, including a passive lookup. Status 503 still means a temporary outage. The desk and browser
+keep the conversation and draft available, remember the hold across reloads and stop automatic reads, sends and
+typing wakes for that conversation. **Check status** asks for a fresh snapshot. A successful read lets work
+resume, but only a receipt can confirm an earlier action. A failed check leaves the hold in place.
+
+A move can also meet a recovery hold when the gateway answers a hand-over, a refusal or a status read.
+After release the source keeps the move in transit and stores the hold with its plan. Both outcomes stop
+automatic checks, including after restart. Even an unapplied request says nothing about who now owns the
+Thread. The move notice asks the person to contact Mako support. **Check status** reads that move once,
+without repeating the hand-over or asking for a refusal. Only a matching claim or refusal settles ownership.
+A reply for another move leaves the Thread in transit even on the first read after release.
+Before release the Thread stays here. A hold ends automatic cleanup of an unused destination, even if
+cleanup was already running. A lost reply leaves one cleanup request to retry after restart.
+
+Opening a cloud folder leaves the initial Git read to the desk. If the read times out, Changes and History offer
+**Refresh changes**. The conversation offers **Try again** in its own pane. Both keep any content already shown.
+Git answers and retries belong to the tab and opening that requested them, even when two machines use the same path.
 
 The popover gains a machine section, in this order:
 
@@ -468,6 +510,13 @@ the bundle on (under a second for a few MB), opens each Session, and sends what 
 output, against 15 to 26 s for a clone.
 
 ## Privacy
+
+Automatic checkpoints screen both the staged and working versions of a file.
+When either looks sensitive, both copies stay here. Git supplies up to 8 MiB
+of content at a time. A missing, truncated or oversized blob that still
+needs screening stops that capture. The uploader checks the project and
+device switches again before sending a bundle or publishing its record.
+Only a confirmed record makes a bundle reusable.
 
 - **What leaves**: tracked changes, untracked files Git doesn't ignore up to 8 MiB each, and unpushed commits.
 - **What never leaves**: anything Git ignores (`.env`, `node_modules`, builds); files named like secrets even when

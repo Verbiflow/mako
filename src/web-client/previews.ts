@@ -4,6 +4,7 @@ import { pageRefetch } from "@/state/view-refetch"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
 import { createHook, createStore } from "@/state/store"
 import type { WebClient } from "./client"
+import { holdCloud } from "@/state/cloud-recovery"
 import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { GatewayError } from "./gateway"
 import { useForm, type WebForm } from "./route"
@@ -111,12 +112,13 @@ const ASLEEP_REASON = "Its cloud machine is asleep. Running the app wakes it."
  * own look, kept up while the Thread shows, which never wakes a cloud machine nor keeps it running: one asleep is said
  * to be, and nothing of its app runs meanwhile. Without it, the person asked (opening the app), which wakes it.
  */
-export async function readApp(client: AppReader, owner: Owner, folder: string, how: { passive?: boolean; current?: () => boolean } = {}): Promise<ThreadApp | undefined> {
+export async function readApp(client: AppReader, owner: Owner, folder: string, how: { passive?: boolean; current?: () => boolean; conversation?: string } = {}): Promise<ThreadApp | undefined> {
   const key = appKey(owner, folder)
   let app: ThreadApp
   try {
     app = { ...serversOf(await ownerCall<ThreadAppView>(client.gateway, client.deviceId, owner, "mako:thread-app", [folder], { passive: how.passive === true })), at: Date.now() }
   } catch (error) {
+    if (how.conversation && (!how.current || how.current()) && holdCloud(how.conversation, { error })) return undefined
     app = appReadFailure(key, how.passive && owner.kind === "cloud" && error instanceof RuntimeDisconnectedError && !error.unconfirmed
       ? { kind: "asleep" }
       : { kind: "failed", message: error instanceof Error ? error.message : String(error) })

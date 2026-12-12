@@ -1,3 +1,5 @@
+import { cloudHold, holdCloud } from "./cloud-recovery"
+import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { getMako } from "@/lib/bridge"
 import { acpStore, replaceAcpConversation } from "@/state/acp-state"
 import { receiveLive, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut } from "@/state/live-door"
@@ -14,7 +16,13 @@ import { originalReading, type OriginalReading } from "@/state/thread-viewing"
 
 /** Reassemble one explicitly requested value, validating part identity/order.
  * JSON is produced by the same typed host contract as the ordinary bridge. */
-export async function readLiveValue<T>(id: string, input: LiveHistoryRead): Promise<T> {
+export async function readLiveValue<T>(id: string, input: LiveHistoryRead, check = false): Promise<T> {
+  if (!check && cloudHold(id)) throw new CloudRecoveryError(false, id)
+  try { return await readParts<T>(id, input) }
+  catch (error) { throw holdCloud(id, { error }) ?? error }
+}
+
+async function readParts<T>(id: string, input: LiveHistoryRead): Promise<T> {
   const bridge = getMako()
   let chunk = await bridge.liveRead(id, input)
   const record = chunk.record
@@ -67,24 +75,26 @@ export async function readLiveValue<T>(id: string, input: LiveHistoryRead): Prom
  * range before it painted anything. The place is read once its newest page is on screen (`loadEarlierLive`, which a
  * transcript restoring a place asks), with `from` saying how far back.
  */
-export function readLiveSnapshot(id: string): Promise<LiveSnapshot | null>
+export function readLiveSnapshot(id: string, conditional?: false | "check"): Promise<LiveSnapshot | null>
 export function readLiveSnapshot(id: string, conditional: true): Promise<LiveHistorySnapshot>
 export function readLiveSnapshot(id: string, conditional: false, from: LiveHistoryCursor): Promise<LiveSnapshot | null>
-export async function readLiveSnapshot(id: string, conditional = false, from?: LiveHistoryCursor): Promise<LiveHistorySnapshot> {
+export async function readLiveSnapshot(id: string, conditional: boolean | "check" = false, from?: LiveHistoryCursor): Promise<LiveHistorySnapshot> {
   const bridge = getMako()
   if (Object.hasOwn(bridge, "liveRead")) {
     const held = acpStore.get().conversations[id]
     try { return await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch: held?.epoch,
-      ifCurrent: conditional && !from && held?.hydrated && held.history && held.revision !== undefined
+      ifCurrent: conditional === true && !from && held?.hydrated && held.history && held.revision !== undefined
         ? { token: held.history.token, revision: held.revision } : undefined,
-      from: from ?? (held?.history ? { blocks: held.history.blockStart, base: held.base?.start ?? 0 } : undefined) }) }
+      from: from ?? (held?.history ? { blocks: held.history.blockStart, base: held.base?.start ?? 0 } : undefined) }, conditional === "check") }
     catch (error) {
       // Existing hosts keep their old read API. A data/transport failure is
       // never a reason to silently retry an unbounded read.
       if (!(error instanceof Error) || !/Unknown Mako host method|requires a newer shared host/.test(error.message)) throw error
     }
   }
-  return bridge.liveSnapshot(id)
+  if (conditional !== "check" && cloudHold(id)) throw new CloudRecoveryError(false, id)
+  try { return await bridge.liveSnapshot(id) }
+  catch (error) { throw holdCloud(id, { error }) ?? error }
 }
 
 const loading = new Map<string, Promise<void>>()

@@ -1,3 +1,4 @@
+import type { DeviceMcpAct, DeviceMcpRow } from "./device-mcp.js"
 import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
 import type { BackupEntry, BackupRestore } from "./backup-history.js"
 import type { DeviceAccessView } from "./device-access.js"
@@ -635,6 +636,12 @@ export function createMakoBridge(transport: BridgeTransport) {
     liveSetMode: (id: string, modeId: string) =>
       invokeTrustedHost<void>("mako:live-mode", id, modeId),
     liveCancel: (id: string) => invokeTrustedHost<void>("mako:live-cancel", id),
+    /** Stop exactly this dispatch, or explicitly idle work. Never fall back to a conversation-wide Stop. */
+    liveCancelRequest: async (id: string, requestId: string | null) => {
+      // A missing tuple member would otherwise travel through JSON as an explicit null.
+      if (requestId !== null && !requestId?.trim()) return false
+      return await invokeTrustedHost<boolean>("mako:live-cancel-request", id, requestId) === true
+    },
     liveStopAgent: (id: string, nativeId: string) => invokeTrustedHost<boolean>("mako:live-stop-agent", id, nativeId),
     /** Pause all: every turn on this host stops and every message waits, until Resume. How many conversations it touched. */
     pauseAll: () => invokeTrustedHost<number>("mako:pause-all"),
@@ -777,6 +784,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     deviceApiRunsSet: (device: string, accept: boolean) => invokeTrustedHost<{ accept: boolean }>("mako:device-api-runs-set", device, accept),
     deviceThreadsSet: (device: string, on: boolean) => invokeTrustedHost<{ on: boolean; byDefault: boolean } | null>("mako:device-threads-set", device, on),
     /** Whether Threads elsewhere may use this device, and what they did here (Settings › Devices). */
+    deviceMcp: (act: DeviceMcpAct) => invokeTrustedHost<DeviceMcpRow[]>("mako:device-mcp", act),
     deviceAccess: () => invokeTrustedHost<DeviceAccessView>("mako:device-access"),
     deviceAccessSet: (elsewhere: boolean) => invokeTrustedHost<DeviceAccessView>("mako:device-access-set", elsewhere),
     deviceTrust: () => invokeTrustedHost<DeviceTrustView>("mako:device-trust"),
@@ -809,7 +817,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudBrowserSessionsEnd: () => invokeTrustedHost<number>("mako:cloud-browser-sessions-end"),
     cloudSignOut: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-out"),
     /* Whether this Mac's harness sign-ins are shared with the account's cloud machines; `cloud-sign-ins` events follow it. */
-    cloudSignIns: () => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins"),
+    cloudSignIns: (mode?: "current") => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins", ...(mode ? [mode] : [])),
     cloudSignInsShare: (sharing: boolean) => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins-share", sharing),
     /* Signs this Mac's harness in with the sign-in the account already has from another device. */
     cloudSignInsTake: (harness: CloudSignInHarness) => invokeTrustedHost<CloudSignInsState>("mako:cloud-sign-ins-take", harness),
@@ -1496,4 +1504,6 @@ export function createMakoBridge(transport: BridgeTransport) {
   return api
 }
 
-export type MakoBridge = ReturnType<typeof createMakoBridge>
+type CurrentBridge = ReturnType<typeof createMakoBridge>
+/** A window may still be running an earlier preload. Missing guarded Stop never authorizes an unguarded one. */
+export type MakoBridge = Omit<CurrentBridge, "liveCancelRequest"> & Partial<Pick<CurrentBridge, "liveCancelRequest">>

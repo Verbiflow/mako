@@ -10,12 +10,12 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { fromHostOperation } from "../contracts/host-operations.js"
 import type { JsonValue } from "../contracts/json.js"
-import { HandoffSchema, MoveIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal } from "../contracts/thread-execution.js"
-import type { Actor, ThreadId } from "../contracts/thread-identity.js"
+import { HandoffSchema, MoveIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type SessionExecution } from "../contracts/thread-execution.js"
+import type { Actor, SessionId, ThreadId } from "../contracts/thread-identity.js"
 import { worktreeCheckout } from "../contracts/thread-worktrees.js"
 import { reattachWorktree } from "../workspaces/index.js"
 import { namedUuid } from "./cloud-moves.js"
-import { arriveMove, MoveArrivalInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveReadyInput, type MoveStage, type MoveStageInput } from "./move-arrival.js"
+import { arriveMove, FollowingFinSchema, MoveArrivalInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveReadyInput, type MoveStage, type MoveStageInput } from "./move-arrival.js"
 
 /**
  * A Thread arriving from another of the account's devices (docs/device-network.md): this device takes it the way a
@@ -54,6 +54,7 @@ const ArrivalRecordSchema = z.lazy(() => z.object({
   move: MoveIdSchema,
   from: z.uuid(),
   thread: z.uuid(),
+  following: FollowingFinSchema.optional(),
   /** The device's folder for the Thread, which every call names: its project folder, for a project of several repositories. */
   asked: z.string(),
   /** This device's folder for it: the worktree the Thread runs in here, or the folder mirroring its project. */
@@ -92,13 +93,16 @@ const ANSWER_LOOK_MS = 200
 const OPERATION_TRIES = 4
 
 export type DeviceArrivalsDeps = {
+  /** Loaded during preparation, checked again in the claim, including after restart. */
+  finAccess?: { load(): Promise<void>; allowed(): boolean }
   /** Where each move's record is kept: `<data root>/moves/devices`. */
   folder: string
   git: Git
   threads(): {
     readonly self: ExecutionOwner
     person(): Actor
-    claim(input: { operationId: string; handoff: Handoff; actor: Actor }): ClaimReceipt
+    execution(session: SessionId): SessionExecution | undefined
+    claim(input: { following?: { parent: string; op: string; from: string; groupMove: string }; operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void }): ClaimReceipt
     refuse(input: { operationId: string; handoff: Handoff; reason: string; actor: Actor }): Refusal
     arrivalAnswer(move: MoveId): { kind: "claimed"; receipt: ClaimReceipt } | { kind: "refused"; refusal: Refusal } | undefined
     worktrees(): ReadonlyArray<{ path: string; thread: string; repoRoot: string; project: string }>
@@ -108,7 +112,7 @@ export type DeviceArrivalsDeps = {
    * What an arrival here needs (`MoveArrivalDeps`), for a move from `from`: its records read from that device's
    * originals, its folder the Thread's worktree here, its store's claim this one's (`take`).
    */
-  arrival(input: { from: string; folder: string; take(handoff: Handoff): void }): Promise<MoveArrivalDeps>
+  arrival(input: { from: string; folder: string; take: MoveArrivalDeps["take"] }): Promise<MoveArrivalDeps>
   /** This device's checkout of a repository (`PlacedCheckouts.find`): one it has, else a clone. */
   checkout(remote: string): Promise<{ folder: string } | { refused: string }>
   /**
@@ -132,6 +136,8 @@ export type DeviceArrivalsDeps = {
   now?(): number
 }
 
+type ArrivalStore = NonNullable<ReturnType<DeviceArrivalsDeps["threads"]>>
+
 export class DeviceArrivals {
   readonly #deps: DeviceArrivalsDeps
   /** Hand-overs running in this host, by move. */
@@ -149,9 +155,13 @@ export class DeviceArrivals {
   }
 
   /** Step 1: the Thread's worktree here, found or made, and what an arrival reads ahead; refuses with the fix. */
-  async ready(input: MoveReadyInput): Promise<{ folder: string; carry?: true; promptActor: true; account: true; owner: ExecutionOwner }> {
+  async ready(input: MoveReadyInput): Promise<{ folder: string; carry?: true; promptActor: true; promptHold: true; account: true; owner: ExecutionOwner; following?: true }> {
     const from = input.from
     if (!from) throw new Error("A move to a device names the device it comes from.")
+    if (from.following) {
+      await this.#deps.finAccess?.load()
+      if (!this.#deps.finAccess?.allowed()) throw new Error("This device is not accepting Fin worktrees. Choose another device.")
+    }
     const threads = this.#store()
     const name = await this.#deps.name()
     const readings = new Map<string, Awaited<ReturnType<DeviceArrivalsDeps["harness"]>>>()
@@ -164,7 +174,9 @@ export class DeviceArrivals {
     }
     if (input.repositories?.length && !from.project) throw new Error("A move of several repositories names its project folder, and this one didn't: update Mako on the device it comes from.")
     const known = await this.#read(from.move)
-    const record: ArrivalRecord = known ?? await this.#prepare(from, input, threads)
+    if (known && (known.thread !== from.thread || known.from !== from.device || known.following?.op !== from.following?.op || known.following?.parent !== from.following?.parent || known.following?.groupMove !== from.following?.groupMove))
+      throw new Error("This move was prepared for another Thread or delegation.")
+    const record: ArrivalRecord = known ?? { ...await this.#prepare(from, input, threads), following: from.following }
     if (!known) await this.#write(record)
     if (record.here !== record.asked) {
       for (const harness of input.harnesses ?? []) {
@@ -176,7 +188,7 @@ export class DeviceArrivals {
     // Its other repositories are made here already, each a worktree of this device's checkout: nothing more is cloned.
     const ready = await readyForMove(deps, { ...input, folder: workspaceOf(record), repositories: [] })
     hostLog("moves", "this device got ready for a Thread from another", { move: record.move, from: record.from, folder: record.here, reused: known !== undefined, ...record.project && { repositories: record.project.members.length } })
-    return { ...ready, owner: threads.self }
+    return { ...ready, owner: threads.self, ...record.following && { following: true } }
   }
 
   /** Step 2: what went ahead laid over the Thread's worktree here. */
@@ -199,7 +211,7 @@ export class DeviceArrivals {
         record.handOver = { request: input.request, phase: "arriving", done: [], since: this.#now() }
         await this.#write(record)
       }
-      this.#run(record.move)
+      if (record.handOver.phase === "arriving" || record.handOver.phase === "running") void this.#run(record.move)
       return stateOf(record, record.handOver)
     })
   }
@@ -237,16 +249,18 @@ export class DeviceArrivals {
 
   /** Every hand-over a stopped host left under way, run on from where it stood. */
   async resume(): Promise<void> {
+    const resumed: Promise<void>[] = []
     const names = await readdir(this.#deps.folder).catch(() => [])
     for (const name of names) {
       if (!name.endsWith(".json")) continue
       const record = await this.#read(name.slice(0, -".json".length)).catch(() => undefined)
-      if (record?.handOver && (record.handOver.phase === "arriving" || record.handOver.phase === "running")) this.#run(record.move)
+      if (record?.handOver && (record.handOver.phase === "arriving" || record.handOver.phase === "running")) resumed.push(this.#run(record.move))
     }
+    await Promise.all(resumed)
   }
 
   /** The Thread's worktree here: the one this device had for it, or one made in its checkout of the repository. */
-  async #prepare(from: NonNullable<MoveReadyInput["from"]>, input: MoveReadyInput, threads: NonNullable<ReturnType<DeviceArrivalsDeps["threads"]>>): Promise<ArrivalRecord> {
+  async #prepare(from: NonNullable<MoveReadyInput["from"]>, input: MoveReadyInput, threads: ArrivalStore): Promise<ArrivalRecord> {
     if (from.project) return this.#prepareProject(from, from.project, input, threads)
     const asked = input.folder
     const base = { move: MoveIdSchema.parse(from.move), from: from.device, thread: from.thread, asked }
@@ -270,7 +284,7 @@ export class DeviceArrivals {
    * worktree at the place it has inside, made in this device's checkout of the whole project. One the Thread left here
    * is taken back whole.
    */
-  async #prepareProject(from: NonNullable<MoveReadyInput["from"]>, { folder: project, name }: { folder: string; name: string }, input: MoveReadyInput, threads: NonNullable<ReturnType<DeviceArrivalsDeps["threads"]>>): Promise<ArrivalRecord> {
+  async #prepareProject(from: NonNullable<MoveReadyInput["from"]>, { folder: project, name }: { folder: string; name: string }, input: MoveReadyInput, threads: ArrivalStore): Promise<ArrivalRecord> {
     const base = { move: MoveIdSchema.parse(from.move), from: from.device, thread: from.thread, asked: project }
     const members = [{ path: input.folder, remote: from.repository.url }, ...(input.repositories ?? []).map((repository) => ({ path: repository.path, remote: repository.url }))].map((member) => {
       const inside = relative(project, member.path)
@@ -304,31 +318,50 @@ export class DeviceArrivals {
 
   async #arrivalDeps(record: ArrivalRecord): Promise<MoveArrivalDeps> {
     const threads = this.#store()
+    if (record.following) await this.#deps.finAccess?.load()
     const deps = await this.#deps.arrival({
       from: record.from,
       folder: workspaceOf(record),
-      take: (handoff) => {
-        threads.claim({ operationId: namedUuid(`mako device move\0${handoff.move}\0claim`), handoff, actor: threads.person() })
+      take: async (handoff, adopt) => {
+        if (record.thread !== handoff.thread.id) throw new Error("This handoff names another Thread.")
+        const attach = await this.#prepareWorktree(record, handoff.thread.id, threads)
+        if (record.following && !this.#deps.finAccess?.allowed()) throw new Error("Device access changed before the Fin arrived.")
+        threads.claim({
+          ...record.following && { following: { ...record.following, from: record.from } },
+          operationId: namedUuid(`mako device move\0${handoff.move}\0claim`), handoff, actor: threads.person(),
+          adopt: () => {
+            adopt?.()
+            attach()
+          },
+        })
       },
     })
     // What the carry names at the device's paths (its other repositories, its project folder's files) lands at this
     // device's: the same place inside the Thread's folder here.
-    return { ...deps, here: (path) => mapFolder(record, path) }
+    const receive: MoveArrivalDeps["receive"] = async (...args) => {
+      const records = await deps.receive(...args)
+      if (record.following && records.some((entry) => entry.restored.kind === "outdated"))
+        throw new Error("The Fin needs a newer harness to resume its native Session on this device.")
+      return records
+    }
+    return { ...deps, receive, here: (path) => mapFolder(record, path) }
   }
 
   /** Runs the move's hand-over, once at a time in this host. */
-  #run(move: string): void {
-    if (this.#running.has(move)) return
+  #run(move: string): Promise<void> {
+    const running = this.#running.get(move)
+    if (running) return running
     const work = this.#carry(move)
       .catch((error: Error) => hostWarn("moves", "a hand-over from another device stopped", { move, error: error.message }))
       .finally(() => this.#running.delete(move))
     this.#running.set(move, work)
+    return work
   }
 
   async #carry(move: string): Promise<void> {
     const record = await this.#read(move)
     const handOver = record?.handOver
-    if (!record || !handOver) return
+    if (!record || !handOver || (handOver.phase !== "arriving" && handOver.phase !== "running")) return
     const threads = this.#store()
     const calls = handOver.request.operations.map((text) => {
       const operation = decodeOperation(text)
@@ -345,6 +378,12 @@ export class DeviceArrivals {
       Object.assign(handOver, change)
       await this.#write(record)
     }
+    // A receipt proves who took this move, even after the Thread moved on or came back in a later generation.
+    const current = () => handoff.sessions.every((session) => {
+      const execution = threads.execution(session.id)
+      return execution?.state === "here" && execution.generation === session.generation + 1
+    })
+    const superseded = () => said({ phase: "failed", lastError: "This device no longer runs the Sessions from that move." })
     if (handOver.phase === "arriving") {
       const before = await this.#answerOf(handoff.move)
       if (before?.kind === "refused") return said({ phase: "refused", lastError: before.reason })
@@ -365,8 +404,8 @@ export class DeviceArrivals {
       }
       const answer = await this.#answerOf(handoff.move)
       if (answer?.kind !== "claimed") return said({ phase: "refused", lastError: answer?.reason ?? "It wasn't claimed." })
+      if (!current()) return superseded()
       await this.#deps.arrived(conversations)
-      this.#keepWorktree(record, handoff)
       await said({ phase: "running", done: [...handOver.done, arrival.id] })
       hostLog("moves", "a Thread from another device arrived and was claimed here", { move, from: record.from, sessions: handoff.sessions.length })
     }
@@ -375,6 +414,7 @@ export class DeviceArrivals {
       const args = call.channel === "mako:live-start" ? mapStart(record, call.args) : call.args
       let tried = 0
       for (;;) {
+        if (!current()) return superseded()
         try {
           await this.#deps.invoke(call.channel, args)
           break
@@ -395,36 +435,35 @@ export class DeviceArrivals {
   }
 
   /**
-   * The worktree here kept as the Thread's, as a worktree Mako made for it is, unless it's kept already. A project's
-   * each repository's, under the project's checkout here, so the Thread's checkout reads as the project folder here
-   * (`worktreeCheckout`), and a move on from here carries all of them.
+   * Read Git before claiming, then attach inside the claim transaction. The sender can see the receipt even
+   * before the first session opens, and a move straight on from here needs every repository by then.
    */
-  #keepWorktree(record: ArrivalRecord, handoff: Handoff): void {
-    const threads = this.#store()
-    const project = record.project
-    void (async () => {
-      const git = this.#deps.git
-      const read = async (path: string) => {
-        const [base, branch] = await Promise.all([
-          git.output(path, ["rev-parse", "HEAD"]).then((text) => text.trim()),
-          git.output(path, ["symbolic-ref", "-q", "--short", "HEAD"]).then((text) => text.trim(), () => ""),
-        ])
-        return { base, branch }
+  async #prepareWorktree(record: ArrivalRecord, thread: ThreadId, threads: ArrivalStore): Promise<() => void> {
+    const root = record.project?.root ?? record.repoRoot
+    const members = record.project?.members ?? [{ path: record.here, repoRoot: record.repoRoot }]
+    const kept = () => {
+      const rows = threads.worktrees().filter((row) => row.thread === thread)
+      return rows.length === members.length && members.every((member) => rows.some((row) =>
+        row.path === member.path && row.repoRoot === member.repoRoot && (!record.project || row.project === root)))
+    }
+    const git = this.#deps.git
+    const read = async ({ path, repoRoot }: typeof members[number]) => {
+      const [base, branch] = await Promise.all([
+        git.output(path, ["rev-parse", "HEAD"]).then((text) => text.trim()),
+        git.output(path, ["symbolic-ref", "-q", "--short", "HEAD"]).then((text) => text.trim(), () => ""),
+      ])
+      return { path, repoRoot, base, branch }
+    }
+    const rows = kept() ? [] : await Promise.all(members.map(read))
+    return () => {
+      const first = rows[0]
+      if (first) {
+        const repositories = record.project ? rows.map(({ path, repoRoot, base }) => ({ path, repoRoot, base })) : []
+        threads.attachWorktree({ path: record.here, thread, repoRoot: root, project: root, branch: first.branch, base: first.base }, repositories)
       }
-      if (!project) {
-        if (threads.worktrees().some((worktree) => worktree.path === record.here)) return
-        const { base, branch } = await read(record.here)
-        threads.attachWorktree({ path: record.here, thread: handoff.thread.id, repoRoot: record.repoRoot, project: record.repoRoot, branch, base })
-        return
-      }
-      // A project folder of several, kept as a start in one keeps it: one row for the folder mirroring the project,
-      // and each repository's worktree inside it.
-      if (threads.worktrees().some((worktree) => project.members.some((member) => member.path === worktree.path))) return
-      const members = await Promise.all(project.members.map(async (member) => ({ ...member, ...await read(member.path) })))
-      const [first] = members
-      if (!first) return
-      threads.attachWorktree({ path: record.here, thread: handoff.thread.id, repoRoot: project.root, project: project.root, branch: first.branch, base: first.base }, members.map(({ path, repoRoot, base }) => ({ path, repoRoot, base })))
-    })().catch((error: Error) => hostWarn("moves", "an arriving Thread's worktree wasn't kept as its own", { move: record.move, error: error.message }))
+      // A returning Thread keeps its original checkout. An insert ignored for another owner isn't a return.
+      if (!kept()) throw new Error("The arriving Thread could not keep its whole checkout on this device.")
+    }
   }
 
   async #answerOf(move: MoveId): Promise<MoveAnswer | undefined> {
@@ -434,7 +473,7 @@ export class DeviceArrivals {
     return { kind: "refused", move, at: this.#now(), reason: answer.refusal.reason }
   }
 
-  #store(): NonNullable<ReturnType<DeviceArrivalsDeps["threads"]>> {
+  #store(): ArrivalStore {
     const threads = this.#deps.threads()
     if (!threads) throw new Error("This device's Thread store isn't open.")
     return threads

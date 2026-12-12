@@ -1,10 +1,11 @@
+import { useCloudHold } from "@/state/cloud-recovery"
 import { memo, useContext } from "react"
 import { HourglassIcon } from "lucide-react"
 import { acp, useAcp } from "@/state/acp"
 import { stage } from "@/state/stage"
 import { scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { backgroundWorkText } from "@mako/host/contracts/background-work"
-import { conversationWork } from "@/state/acp-state"
+import { conversationWork, stopLabel } from "@/state/acp-state"
 import { readableStep } from "@mako/host/contracts/children"
 import { WorkGlyph } from "@/components/inspector/work-glyph"
 import { Elapsed } from "@/components/inspector/elapsed"
@@ -17,7 +18,7 @@ interface Waiting {
   text: string
   named: readonly NativeAgent[]
   unnamed: number
-  stopping: boolean
+  stopping?: string
 }
 
 /** Entries compare by identity, which `reconcileRoster` keeps while unchanged, so another conversation's batch wakes nothing here. */
@@ -44,9 +45,10 @@ export function BackgroundWorkLine() {
     const live = scopedLiveAcp(state, scope)
     const found = live ? conversationWork(state, live) : null
     return found && live
-      ? { key: live.key, text: backgroundWorkText(found), named: found.named, unnamed: found.unnamed, stopping: live.canceling }
+      ? { key: live.key, text: backgroundWorkText(found), named: found.named, unnamed: found.unnamed, stopping: stopLabel(live) }
       : null
   }, sameWork)
+  const held = useCloudHold(work?.key)
   if (!work) return null
   return (
     <div role="status" data-background-work className="flex min-w-0 flex-col gap-1 py-1 text-ui text-muted-foreground animate-in fade-in-0 duration-200 ease-[var(--ease-out)]">
@@ -65,12 +67,12 @@ export function BackgroundWorkLine() {
           </button>
           <button
             type="button"
-            disabled={work.stopping}
+            disabled={!!held || !!work.stopping}
             title="Stop ends every background task of this session"
             onClick={() => void acp.stopBackground(work.key)}
             className="pressable px-1.5 py-0.5 text-label text-faint hover:bg-fill-hover hover:text-foreground disabled:opacity-40"
           >
-            {work.stopping ? "Stopping" : "Stop all"}
+            {held ? "Needs recovery" : work.stopping ?? "Stop all"}
           </button>
         </span>
       </div>

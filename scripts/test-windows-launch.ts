@@ -1,3 +1,4 @@
+import { shellCommand } from "@mako/host/base/shell-command"
 /**
  * How the host finds and starts programs and ends their trees, on every platform it runs on, with Windows' own cases
  * where the runner is Windows: PATHEXT and any-case `Path` (`base/executable.ts`), npm `.cmd` shims run as Node on
@@ -58,13 +59,17 @@ try {
   assert.throws(() => windowsLaunch("grok.cmd", [], {}, "node"), BatchLaunchError, "a bare batch file is refused")
   for (const word of ["two\nlines", "carriage\rreturn", "nul\0byte"])
     assert.throws(() => windowsLaunch("C:\\tools\\grok.cmd", ["fine", word], { ComSpec: "C:\\Windows\\System32\\cmd.exe" }, "node"), BatchLaunchError, `${JSON.stringify(word)} is refused`)
+  const command = '"C:\\Program Files\\tool.exe" "one & two!"'
+  const shell = shellCommand(command, true)
+  assert.equal(shell.windowsVerbatimArguments, true)
+  assert.deepEqual(shell.args, ["/d", "/v:off", "/s", "/c", `"${command}"`])
   const batch = windowsLaunch("C:\\tools\\grok.cmd", ["a"], { ComSpec: "cmd.exe" }, "node")
   assert.deepEqual(batch.args.slice(0, 4), ["/d", "/v:off", "/s", "/c"])
   assert.match(batch.file, /^[A-Za-z]:\\.*cmd\.exe$/i, "a relative ComSpec is never run: the system's cmd.exe by its whole path")
   console.log("ok   command names, npm shims and cmd.exe quoting")
 
   if (windows) {
-    const bin = join(scratch, "bin")
+    const bin = join(scratch, "program files")
     await mkdir(join(bin, "node_modules", "echo"), { recursive: true })
     // A script that prints the words it was given, as JSON: what each launch below must hand it unchanged.
     const echo = join(bin, "node_modules", "echo", "echo.mjs")

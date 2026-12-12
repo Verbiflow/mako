@@ -86,6 +86,10 @@ The device checks the deadline after approval. A transfer starts with its
 plan or manifest. A push must also reach its commit before the deadline.
 Cancellation after dispatch can leave an unknown outcome.
 
+The desktop loads a spare Local Control worker only while one session uses the computer and another session
+is listening for its first call. When either group empties, the pool retires its spare. An unused spare also
+expires after ten quiet minutes. Closing the pool waits for retiring workers to exit.
+
 With link 40 a machine asks for `operations` and `wakeable` in device lists.
 These say which devices understand receipts and which have a peer that can
 try a wake. The peer still checks the call and resolves the target itself.

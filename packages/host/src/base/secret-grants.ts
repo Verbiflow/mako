@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import type { Borrower, Grant, Kind, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
 import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "./local-borrowing.js"
-import { DEVICE_ACCOUNT, SECRET_KINDS, secretGrantId, type Lent, type SecretKind, type SecretListing, type SecretRecord, type Secrets, type SecretWrite } from "./secrets.js"
+import { DEVICE_ACCOUNT, SECRET_KINDS, secretGrantId, type Lent, type SecretKind, type SecretListing, type SecretRecord, type Secrets, type SecretWrite, type SecretCondition } from "./secrets.js"
 
 /**
  * The host's secrets as borrowing's vault on this device: every saved record stands as a grant of the device's own
@@ -76,9 +76,9 @@ export class GrantedSecrets implements Secrets {
     return record
   }
 
-  async delete(kind: SecretKind, name: string): Promise<void> {
+  async delete(kind: SecretKind, name: string, condition?: SecretCondition): Promise<void> {
     await this.seed()
-    await this.#inner.delete(kind, name)
+    await this.#inner.delete(kind, name, condition)
     await this.#end(kind, name)
   }
 

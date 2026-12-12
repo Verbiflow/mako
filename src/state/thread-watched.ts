@@ -1,3 +1,4 @@
+import { cloudHold, holdCloud } from "./cloud-recovery"
 import { THREAD_WATCHED_MS } from "@mako/host/contracts/children"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -14,10 +15,10 @@ export function bindThreadWatched(): () => void {
   let told: string | undefined
   let renewing: ReturnType<typeof setInterval> | undefined
   const tell = (conversation: string, watched: boolean) => {
-    if (!hasBridge()) return
+    if (!hasBridge() || (watched && cloudHold(conversation))) return
     // An older preload has no such call.
     const bridge: Partial<Pick<MakoBridge, "threadWatched">> = getMako()
-    void bridge.threadWatched?.(conversation, watched).catch(() => undefined)
+    void bridge.threadWatched?.(conversation, watched).catch(error => { if (watched) holdCloud(conversation, { error }) })
   }
   const sync = () => {
     const focused = document.visibilityState === "visible" && document.hasFocus()

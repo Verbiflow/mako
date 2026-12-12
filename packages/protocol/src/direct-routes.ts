@@ -254,14 +254,14 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
 
   return {
     ...gateway,
-    async call(operation: Operation): Promise<Reply> {
-      if (operation.target.kind !== "runtime") return gateway.call(operation)
+    async call(operation: Operation, signal?: AbortSignal): Promise<Reply> {
+      if (operation.target.kind !== "runtime") return gateway.call(operation, signal)
       const direct = directOf(operation.target.runtimeId)
       // A repeat goes the way its first try went while that way is up: the gateway answers its own repeats once, and a
       // device joins a repeat of what it ran directly. Only a direct try's repeat ever changes way, to the gateway.
       const via = direct && sticky.get(operation.id) !== "gateway" ? "direct" : "gateway"
       remember(operation.id, via)
-      return via === "direct" ? direct!.call(operation) : gateway.call(operation)
+      return via === "direct" ? direct!.call(operation, signal) : gateway.call(operation, signal)
     },
     subscribe(request: Subscribe): Subscription {
       const conversation = streamConversation(request.stream)

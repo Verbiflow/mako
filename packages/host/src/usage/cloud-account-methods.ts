@@ -263,7 +263,7 @@ export interface CloudAccount {
   /** A notice of a Fin this Mac runs, posted to the account for its Apex's Session (`CloudAccounts.postTreeNotice`); `unserved` from a gateway with no path for it. */
   postTreeNotice?(notice: JsonValue): Promise<{ answer: TreeNoticeAnswer; retryAfterMs?: number } | "unserved">
   /** Whether a move to the cloud carries an Apex's tree, as this Mac's runtime link last agreed (`CloudAccounts.carriesTree`). */
-  carriesTree?(): boolean
+  carriesTree?(control?: boolean): boolean
   /** Whether the account holds mail between Apexes, as this Mac's runtime link last agreed (`CloudAccounts.holdsApexMail`). */
   holdsApexMail?(): boolean
   /** A message from one of this Mac's Apexes to another's Session (`CloudAccounts.postApexMail`); `unserved` from a gateway with no path for it. */
@@ -296,12 +296,14 @@ export interface CloudAccount {
   writePreferences?(preferences: Preferences): Promise<PreferencesAnswer | null>
   /** A project's carried files in the account's secret store, by its repository: listed, put and removed, never read. */
   carriedFiles?: {
+    accountId?(): string | undefined
     list(repository: string): Promise<CloudCarriedFile[]>
     put(repository: string, file: { path: string; data: Buffer; names: string[] }): Promise<CloudCarriedFile>
     remove(repository: string, path?: string): Promise<string[]>
   }
   /** A project's environment variables in the account (`@mako/protocol/variables`): listed by name, written, removed; values only to a Mac turned on for the project. */
   variables?: {
+    accountId?(): string | undefined
     list(repository: string | undefined, thread?: string): Promise<VariablesAnswer | undefined>
     put(put: VariablePut): Promise<VariableListing>
     remove(name: string, scope: VariableScope, where: { repository?: string; thread?: string }): Promise<boolean>
@@ -352,6 +354,7 @@ export interface CloudAccount {
 
 /** The account's store of shared sign-ins in Mako Cloud, through this Mac's device sign-in. */
 export interface HarnessSignInStore {
+  scope?(): string | undefined
   /** Why nothing can be sent now, or undefined when it can. */
   blocked(): Promise<CloudSignInsState["blocked"]>
   list(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[] }>
@@ -478,6 +481,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const sync = harnessSignIns?.({
     dataRoot,
     store: {
+      scope: () => standing,
       blocked: () => cloud.signInsBlocked(),
       list: () => cloud.signIns(),
       put: (signIn) => cloud.saveSignIn(signIn),
@@ -542,8 +546,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       emit({ type: "cloud-account", account })
       // A grant, a revoke, a sign-in or a sign-out changes what the sign-ins may do; read them again then,
       // or Settings keeps saying "no cloud" after the grant until something else asks.
-      const next = account.state.status === "signed-in" ? `${account.state.account.id}:${account.state.account.entitlements.join(",")}` : account.state.status
-      if (standing !== undefined && next !== standing) {
+      const next = account.state.status === "signed-in" ? `${account.state.account.id}:${account.state.device.id}:${account.state.account.entitlements.join(",")}` : account.state.status
+      const changed = standing !== undefined && next !== standing
+      standing = next
+      if (changed) {
         void sync?.check()
         for (const listener of threadListeners) listener("account-changed")
         for (const listener of recipeListeners) listener()
@@ -553,7 +559,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         accessChoices?.again()
         preferences?.again()
       }
-      standing = next
     },
     log: (message, fields) => hostLog("cloud", message, fields),
     ...(waitingForAccount && { waitingForAccount }),
@@ -719,7 +724,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
 
   sync?.start()
   const unsharable = () => Promise.reject(new Error(localWords("This Mac can't share sign-ins with Mako Cloud.")))
-  methods.handle("mako:cloud-sign-ins", () => sync?.state() ?? unsharable())
+  // A move picker only reads the last report. Opening it must never trigger a sign-in sync or adoption.
+  methods.handle("mako:cloud-sign-ins", (mode?: "current") => sync ? mode === "current" ? sync.current() : sync.state() : unsharable())
   methods.handle("mako:cloud-sign-ins-share", (sharing: boolean) => sync?.share(sharing) ?? unsharable())
   methods.handle("mako:cloud-sign-ins-take", (harness: string) => sync?.take(CloudSignInHarnessSchema.parse(harness)) ?? unsharable())
   return {
@@ -825,7 +831,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     apiRunBound: (ask) => cloud.apiRunBound(ask),
     apiRunHanded: (handed) => cloud.apiRunHanded(handed),
     holdsApexMail: () => cloud.holdsApexMail(),
-    carriesTree: () => cloud.carriesTree(),
+    carriesTree: (control) => cloud.carriesTree(control),
     postApexMail: (mail) => cloud.postApexMail(mail),
     holdsLandLeases: () => cloud.holdsLandLeases(),
     landLease: (ask) => cloud.landLease(ask),
@@ -838,11 +844,13 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     preferences: () => cloud.preferences(),
     writePreferences: (preferences) => cloud.writePreferences(preferences),
     carriedFiles: {
+      accountId: () => cloud.accountId(),
       list: (repository) => cloud.carriedFiles(repository),
       put: (repository, file) => cloud.putCarriedFile(repository, file),
       remove: (repository, path) => cloud.removeCarriedFiles(repository, path),
     },
     variables: {
+      accountId: () => cloud.accountId(),
       list: (repository, thread) => cloud.variables(repository, thread),
       put: (put) => cloud.putVariable(put),
       remove: (name, scope, where) => cloud.removeVariable(name, scope, where),

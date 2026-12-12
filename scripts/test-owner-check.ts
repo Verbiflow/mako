@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -13,6 +13,8 @@ import type { MoveAnswer } from "@mako/protocol/moves"
 import type { ListedSession, SessionListings } from "@mako/protocol/thread-listing"
 import { followHostLog } from "@mako/host/base/host-log"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
+import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
+import { AdmissionRefusedError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
@@ -20,6 +22,7 @@ import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runt
 import { describeOwnerChecks, SyncRecorder } from "@mako/host/contracts/sync-readings"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { CloudMoves } from "@mako/host/conversations/cloud-moves"
+import { promptArgs } from "@mako/host/conversations/move-messages"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { MoveIdSchema } from "@mako/host/contracts/thread-execution"
 import { SessionIdSchema } from "@mako/host/contracts/thread-identity"
@@ -139,7 +142,7 @@ function gate<Value>() {
  * A Mac with one Session at rest, its first turn done, whose account list was heard; then the Mac is away and wakes,
  * its list read waiting on `list`.
  */
-async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 }, options: { away?: AwayNotes; gaveUp?: () => void } = {}) {
+async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 }, options: { away?: AwayNotes; gaveUp?: () => void; conversation?: string; receive?: (args: readonly unknown[]) => Promise<void> } = {}) {
   const folder = join(root, name)
   const threads = new ThreadStore(join(folder, "threads.sqlite"))
   let owner: LiveConversations | undefined
@@ -159,7 +162,7 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
     ownerCheck: ownerHold({ account: () => router, moves: () => moves, session: (conversationId) => threads.journalPlacement(conversationId)?.session, away: (session) => options.away?.holds(session) }),
   }
   owner = new LiveConversations(dependencies)
-  const id = randomUUID()
+  const id = options.conversation ?? randomUUID()
   const seed = randomUUID()
   await self().start("codex", CWD, { conversationId: id, initialRequest: { id: seed, text: "seed", attachments: [] } })
   await until(() => self().snapshot(id)?.requests.find((request) => request.id === seed)?.status === "completed", "the first turn completes")
@@ -255,6 +258,7 @@ async function world(name: string, ownerCheckMs = { check: 10_000, most: 30_000 
       callThread: async (threadId, channel, args): Promise<EncodedValue> => {
         assert.equal(threadId, cloudThread)
         machine.push({ channel, args: [...args] })
+        if (channel === "mako:live-prompt") await options.receive?.(args)
         return encodeRuntimeValue(null)
       },
     },
@@ -331,6 +335,75 @@ function scenario(name: string, run: () => Promise<void>): void {
 after(async () => {
   await git.close()
   rmSync(root, { recursive: true, force: true })
+})
+
+scenario("only the bytes retained at admission travel after a restart", async () => {
+  const source = await world("files-here")
+  const path = join(root, "transfer-note.txt")
+  const attachments = [{ path, name: "note.txt", mimeType: "text/plain" }]
+  const wake = { at: Date.now() + 90_000, after: randomUUID() }
+  const failed = randomUUID()
+  await source.owner.holdAttachments(failed, attachments)
+  writeFileSync(path, "appeared later")
+  assert.throws(() => source.owner.submit(source.id, failed, "failed", attachments, undefined, undefined, undefined, undefined, { wake }), AdmissionRefusedError)
+  assert.equal(source.request(failed), undefined, "a failed admission cannot become queued work")
+  const id = randomUUID()
+  writeFileSync(path, "admitted")
+  await source.owner.holdAttachments(id, attachments)
+  source.owner.submit(source.id, id, "message", attachments, undefined, undefined, undefined, undefined, { wake })
+  const edited = randomUUID()
+  const key = randomUUID()
+  source.owner.submit(source.id, edited, "before", [], undefined, undefined, undefined, undefined, { pause: "stop" })
+  writeFileSync(path, "edited")
+  await source.owner.holdAttachments(key, attachments)
+  source.owner.editQueued(source.id, { requestId: edited, expectedText: "before", change: { kind: "edit", text: "after", attachments } }, key)
+  writeFileSync(path, "replaced")
+  const reopened = source.crash()
+  const [prompt, edit] = reopened.waitingPrompts(source.id)
+  assert.ok(edit?.id === edited && edit.hold === "stop")
+  const changed = hostCallSchema("mako:live-prompt").parse(await promptArgs(source.id, edit))
+  assert.equal(changed[3]?.[0]?.data, Buffer.from("edited").toString("base64"))
+  assert.ok(prompt && prompt.id === id)
+  const args = hostCallSchema("mako:live-prompt").parse(await promptArgs(source.id, prompt))
+  const [, request, text, files] = args
+  assert.deepEqual(files, [{ name: "note.txt", mimeType: "text/plain", size: 8, data: Buffer.from("admitted").toString("base64") }])
+  const arrival = await world("files-there", undefined, { conversation: source.id })
+  await arrival.owner.holdAttachments(request, files)
+  arrival.owner.submit(arrival.id, request, text, files, undefined, undefined, undefined, undefined, { wake })
+  const received = arrival.request(id)?.attachments[0]?.path
+  assert.ok(received && received !== prompt.attachments[0]?.path)
+  assert.equal(readFileSync(received, "utf8"), "admitted")
+  assert.equal(arrival.request(id)?.status, "held")
+})
+
+scenario("a replacement owner missing both receipts receives neither message again", async () => {
+  const conversation = randomUUID()
+  const first = await world("original-owner", undefined, { conversation })
+  const replacement = await world("replacement-owner", undefined, { conversation })
+  let destination = first
+  const acknowledged = randomUUID()
+  const lost = randomUUID()
+  const source = await world("lost-receipt", undefined, { conversation, receive: async (args) => {
+    const [id, request, text] = hostCallSchema("mako:live-prompt").parse(args)
+    destination.owner.submit(id, request, text)
+    await until(() => destination.request(request)?.status === "completed", "the machine completed this turn")
+    if (destination === first && request === lost) throw new RuntimeDisconnectedError(true)
+  } })
+  const list = gate<SessionListings>()
+  source.answer(() => list.promise)
+  source.router.wake()
+  source.owner.submit(conversation, acknowledged, "first delivery")
+  source.owner.submit(conversation, lost, "lost reply")
+  list.open({ sessions: [source.row({ continued: source.listed(source.op) })], seq: 2 })
+  await until(() => source.ended.has(source.op), "the first join ended")
+  destination = replacement
+  source.crash()
+  await source.moves.settle()
+  const heard = (machine: typeof first) => machine.fx.prompts.map(prompt => prompt.text).filter(text => text !== "seed")
+  assert.deepEqual(heard(first), ["first delivery", "lost reply"])
+  assert.deepEqual(heard(replacement), [])
+  assert.deepEqual(source.machine.map(call => call.args[1]), [acknowledged, lost])
+  assert.equal(source.threads.execution(source.placed.session)?.state, "elsewhere")
 })
 
 // 1. The exact race: back from sleep, the person types before the list; the list says the Session continued in the
@@ -589,6 +662,8 @@ for (const kept of [true, false]) scenario(kept ? "a crashed turn of a Thread th
 // a message typed as it's back goes to the cloud, once.
 scenario("a live Mac back mid-turn stops the turn the cloud took, joins, and runs nothing twice", async () => {
   const w = await world("live-mid-turn")
+  const later = randomUUID()
+  const wake = { at: Date.now() + 90_000, after: randomUUID() }
   w.fx.hang = true
   const held = randomUUID()
   w.owner.submit(w.id, held, "run the tests", [])
@@ -598,6 +673,7 @@ scenario("a live Mac back mid-turn stops the turn the cloud took, joins, and run
   w.router.wake()
   const typed = randomUUID()
   w.owner.submit(w.id, typed, "typed as it came back", [])
+  w.owner.submit(w.id, later, "scheduled", [], undefined, undefined, "later", undefined, { wake })
   await delay(50)
   assert.equal(w.request(typed)?.status, "queued", "it waits for the account")
   list.open({ sessions: [w.row({ continued: w.listed(w.op) })], seq: 2 })
@@ -605,8 +681,9 @@ scenario("a live Mac back mid-turn stops the turn the cloud took, joins, and run
   assert.equal(w.threads.execution(w.placed.session)?.state, "elsewhere", "the Session runs in the cloud")
   assert.ok(!["dispatching", "queued"].includes(w.request(held)?.status ?? ""), `the turn stopped here (${w.request(held)?.status}, ${w.request(held)?.interruption?.reason})`)
   const sent = w.machine.filter((call) => call.channel === "mako:live-prompt")
-  assert.equal(sent.length, 1, "the message typed as it came back went to the cloud, once")
-  assert.deepEqual(sent[0]!.args.slice(0, 3), [w.id, typed, "typed as it came back"])
+  assert.equal(sent.length, 2)
+  assert.deepEqual(sent[0]!.args, [w.id, typed, "typed as it came back", [], undefined], "the move's own pause is released")
+  assert.deepEqual(sent[1]!.args, [w.id, later, "scheduled", [], undefined, undefined, { displayText: "later", hold: wake }])
   await delay(100)
   assert.equal(w.fx.prompts.filter((prompt) => prompt.text === "run the tests").length, 1, "the turn ran here once, and never again")
   assert.ok(!w.fx.prompts.some((prompt) => prompt.text === "typed as it came back"), "and nothing typed since ran here")

@@ -1,6 +1,7 @@
 import { ReportActionTargetSchema, ReportDispositionSchema, type ReportAction } from "../contracts/report-actions.js"
 import { GlobalInstructionFilesSchema, type GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import { harnessCloudRefusal, cloudUnavailableLine, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
+import { mapLimit } from "@mako/protocol/map-limit"
 import type { ThreadRef } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import { SessionSettingsSchema, type SessionModel, type SessionSettings } from "@mako/sessions/settings"
@@ -113,6 +114,8 @@ import {
   awaitedAnew,
   othersOnly,
   type Report,
+  type FinDeparture,
+  RemoteParentSchema,
   type ThreadParent,
   ThreadParentSchema,
   type TreeBudget,
@@ -844,6 +847,8 @@ interface AfterStand {
   held?: { name: string; outcome: "failed" | "stopped"; reason?: string; session?: string }
 }
 
+const CarriedQuestionsSchema = z.lazy(() => z.object({ questions: z.array(ReportSchema) }))
+
 /** Whose a queued start is: the Apex that asked, by Session, Thread and conversation. */
 const QueuedByApexSchema = z.lazy(() => z.object({
   session: z.string(),
@@ -1114,7 +1119,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** A placed start's lead's harness and model where it runs (`AgentsPlaceInput.lead`), for its Fin's model here. */
   private readonly leadTunings = new WeakMap<ApexCaller, LeadTuning>()
   /** By child: records of a moved Apex's Fins that came with it, waiting for its Thread to be in this store (`adoptTree`). */
-  private readonly treeArriving = new Map<string, ThreadParent>()
+  private readonly treeArriving = new Map<string, { edge: ThreadParent; questions: Report[] }>()
   /** Mail this host's Apexes send other hosts' Apexes, kept until the account answers each (`ApexMailOutbox`). */
   private readonly mailbox: ApexMailOutbox | undefined
   /** The digests being steered into a running turn, by the steer's ID: Mako's own input, known by where it came from, never its words. */
@@ -1838,7 +1843,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * Apex's Thread is archived here, every Session of it: nothing leads it any more, and it's the person's to drive as
    * any Thread. An Apex by the Fins its roster says, each as it stands, a start still held among them.
    */
-  treePlace(thread: string): TreePlace {
+  treePlace(thread: string, planning = false): TreePlace {
     const store = this.store()
     if (!store) return {}
     const edge = store.edges().of(thread)
@@ -1850,7 +1855,16 @@ export class Agents implements AgentOperations, ConversationChildren {
       return { apex: { ...(title && { title }) } }
     }
     // A Fin elsewhere that the account keeps a record of, or one in the cloud, reports wherever its Apex runs.
-    return { fins: [...store.edges().children(thread).map((child) => ({ state: this.stateOf(child), ...(reportsThroughAccount(child) && { reports: "account" as const }) })), ...this.queuedOf(thread).map(() => ({ state: { kind: "queued" } }))] }
+    // A preview may omit candidates. It never says they already report through the account.
+    const children = store.edges().children(thread)
+    const starting = [...this.starts.values()].some((start) => start.thread === thread && !children.some((child) => child.op === start.op))
+    return { fins: [
+      ...(starting ? [{ state: { kind: "starting" } }] : []),
+      ...children.filter((child) => !planning || !this.canRoute(child)).map((child) => ({
+        state: this.stateOf(child), ...(reportsThroughAccount(child) && { reports: "account" as const }),
+      })),
+      ...this.queuedOf(thread).map(() => ({ state: { kind: "queued" } })),
+    ] }
   }
 
   /**
@@ -1864,6 +1878,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   async treeSettled(thread: string): Promise<void> {
     const store = this.store()
     if (!store || !this.deps.tree?.open()) return
+    if (this.localFins(thread).length) await this.deps.tree.loadConsent?.()
     const pending = store.edges().children(thread).flatMap((edge) => {
       if (!edge.placed || edge.placed.recorded || edge.closedAt !== undefined) return []
       this.recordPlaced(edge.child, "now")
@@ -1882,14 +1897,132 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
   }
 
+  /** Only the starts on this device are selectable. Recheck every ID before moving any work. */
+  movableFins(thread: string) {
+    return this.localFins(thread).flatMap((edge) => {
+      const conversation = this.conversationOf(edge.child)
+      if (!conversation || !this.canRoute(edge)) return []
+      return [{ child: edge.child, conversation, name: edge.name, op: edge.op }]
+    })
+  }
+
+  /** A child may follow only the parent whose exact start is already at the selected destination. */
+  checkMovingFin(parent: string, child: string, op: string, device: string, following: boolean): void {
+    const store = this.store()
+    const edge = store?.edges().of(child)
+    const source = this.deps.tree?.source?.()
+    const changed = "The selection or device access changed. Check the Thread and its Fins before moving them again."
+    if (!store || !edge || !source || edge.parent !== parent || edge.op !== op || edge.closedAt !== undefined || edge.placed || edge.run || edge.origin !== "started" || this.stopped) throw new Error(changed)
+    if (following) {
+      if (edge.remote?.source?.account !== source || edge.remote.device !== device || store.execution(edge.parentSession)?.state !== "elsewhere" ||
+          !childAccess(this.placedCeiling(), edge.remote.access)) throw new Error(changed)
+    } else if (!this.canRoute(edge)) throw new Error(changed)
+    if (store.edges().children(child).some((entry) => entry.closedAt === undefined) || this.queuedOf(child).length || [...this.starts.values()].some((start) => start.thread === child))
+      throw new Error(`${edge.name} leads other Fins. Move only the parent while they work.`)
+    const work = new Set(following ? [child] : [parent, child])
+    const pending = store.pendingActionThreads()
+    if (store.armedTurnWaits().some((wait) => work.has(wait.thread)) || [...work].some((id) => pending.has(id)) ||
+        store.openReportAsks(child).length || store.undeliveredReports().some(({ report }) => report.child === child && !quietProgress(report)))
+      throw new Error(`Finish the wait or answer the pending report for ${edge.name} before moving its work.`)
+    for (const id of work) {
+      for (const conversation of this.conversationsOfThread(id)) {
+        const live = this.deps.live
+        const held = live.held(conversation) ?? live.snapshot(conversation)
+        if (!held || live.switching(conversation) || held.permissions.length || live.waitingOn(conversation) || live.pendingAsk(conversation) ||
+            held.requests.some((request) => request.status === "queued" || request.status === "held") ||
+            pendingWake({ ...held.session, status: "ready" }, held.nativeAgents, this.now()))
+          throw new Error(`Finish approvals, queued messages and background work before moving ${edge.name} with its parent.`)
+      }
+    }
+  }
+
+  /** Only starts whose running child and parent Session we own can acquire an account route. */
+  private localFins(thread: string): ThreadParent[] {
+    const store = this.store()
+    if (!store) return []
+    return store.edges().children(thread).filter((edge) => !edge.remote && !edge.placed && edge.closedAt === undefined)
+  }
+
+  private canRoute(edge: ThreadParent): boolean {
+    const store = this.store()
+    const tree = this.deps.tree
+    if (edge.remote || edge.placed || edge.closedAt !== undefined) return false
+    if (!store || !tree?.source?.() || !tree.open() || !tree.carries?.() || !this.deps.away || edge.origin !== "started" || edge.run) return false
+    if (!edge.op.startsWith(`start:${edge.parentSession}:`) || store.sessionPlacement(edge.parentSession)?.thread !== edge.parent) return false
+    const child = store.thread(edge.child)
+    return !!child?.sessions.length && child.sessions.every((session) => store.execution(session)?.state === "here")
+  }
+
+  /**
+   * Only an explicit departure, after the destination said it takes a tree. The account checks ownership of
+   * every parent Session. Until all acknowledgements arrive, the children still report locally. The last check
+   * and the switch of routes run in the transaction that gives up execution, including for a nonresident parent.
+   */
+  async prepareTree(thread: string, destination: string): Promise<FinDeparture> {
+    const local = this.localFins(thread)
+    const tree = this.deps.tree
+    const account = tree?.source?.()
+    const ceiling = this.placedCeiling()
+    const tiers = new Map(local.map((edge) => [edge.op, this.tierOf(this.apexOfEdge(edge))]))
+    const changed = "The Thread’s Fins changed during the move. Try moving it again."
+    const valid = () => {
+      if (this.stopped || this.queuedOf(thread).length || [...this.starts.values()].some((start) => start.thread === thread)) throw new Error(changed)
+      const current = this.localFins(thread)
+      if (current.length !== local.length || current.some((edge, index) => edge.op !== local[index]?.op || edge.child !== local[index]?.child || !this.canRoute(edge))) throw new Error(changed)
+      if (current.length && (tree?.source?.() !== account || this.placedCeiling() !== ceiling ||
+        current.some((edge) => tiers.get(edge.op) !== this.tierOf(this.apexOfEdge(edge))))) throw new Error(changed)
+      const pending = current.length ? this.store()?.pendingActionThreads() : undefined
+      if (pending && (pending.has(thread) || current.some((fin) => pending.has(fin.child)))) throw new Error("Resolve this Thread’s pending Fin actions before moving it.")
+    }
+    valid()
+    if (!local.length) return () => { valid(); return [] }
+    if (!account || !tree || !this.deps.away) throw new Error(changed)
+    const [device, devices] = await Promise.all([this.deps.away.self(), this.deps.away.devices()])
+    const name = devices.find((each) => each.id === device)?.name
+    if (!device || !name || device === destination) throw new Error("Reconnect this device to Mako before moving the Thread with its Fins.")
+    const source = { device, name: name.slice(0, 120), account }
+    valid()
+    const routes = await mapLimit(local, 8, async (edge) => {
+      if (tree.source?.() !== account) throw new Error(changed)
+      const record = TreeEdgeSchema.parse({ op: edge.op, apex: { thread, session: edge.parentSession }, child: edge.child, place: { kind: "device", device } })
+      const answer = await tree.edge({ ask: "keep", edge: record }).catch(() => undefined)
+      if (!answer || answer === "unserved" || !answer.ok)
+        throw new Error("Mako couldn’t confirm delivery of the Fins’ reports. Reconnect this device and try moving the Thread again.")
+      return { child: edge.child, op: edge.op, remote: RemoteParentSchema.parse({ device: destination, access: childAccess(ceiling, tiers.get(edge.op)) ?? ceiling, account: true, source }) }
+    })
+    valid()
+    return () => { valid(); return routes }
+  }
+
+  /** Flush only this parent's unanswered notices once its release has a definite outcome. */
+  resumeTree(thread: string): void {
+    const store = this.store()
+    if (!store?.edges().children(thread).length) return
+    for (const { report, wake } of store.undeliveredReports()) {
+      const edge = store.edges().of(report.child)
+      if (edge?.parent === thread && !quietProgress(report)) this.noticeOf(edge, report, wake, "off-the-call")
+    }
+  }
+
   /**
    * The records of the open Fins `thread` leads that report through the account, which a move of it carries
    * (`MoveTree`): kept where it arrives, so their reports, which the account brings to wherever it runs, are taken.
    */
   carriedTree(thread: string): MoveTree | undefined {
     const store = this.store()
-    const fins = store?.edges().children(thread).filter((edge) => !edge.closedAt && reportsThroughAccount(edge)) ?? []
-    return fins.length ? { fins: fins.map((edge) => ThreadParentSchema.parse(edge)) } : undefined
+    if (!store) return undefined
+    const fins = store.edges().children(thread).flatMap((edge) => {
+      if (edge.closedAt !== undefined) return []
+      const source = edge.remote?.source
+      if (!source && !reportsThroughAccount(edge)) return []
+      const session = source && store.thread(edge.child)?.sessions.at(-1)
+      const placed = source ? { target: { kind: "device", device: source.device, name: source.name }, recorded: true, routed: true, session, conversation: this.conversationOf(edge.child), working: this.occupies(edge) } : edge.placed
+      const record = ThreadParentSchema.parse(source ? { ...edge, asked: { ...edge.asked, place: `device:${source.name}` }, remote: undefined, placed } : edge)
+      // A question heard before release travels as history. A later one waits in the source outbox.
+      const questions = store.openReportAsks(edge.child).filter((report) => store.reportDeliveredAt(report.id) !== undefined)
+      return [{ ...record, ...(questions.length && { questions }) }]
+    })
+    return fins.length ? { fins } : undefined
   }
 
   /**
@@ -1907,32 +2040,53 @@ export class Agents implements AgentOperations, ConversationChildren {
    * is in this store, which it may not be yet as its checkout arrives; until then they wait here and are kept as the
    * Thread comes, at the latest as a notice of one of them is taken. How many were kept now.
    */
-  adoptTree(tree: MoveTree): number {
+  adoptTree(tree: MoveTree, parent?: string): number {
     for (const raw of tree.fins) {
       const edge = ThreadParentSchema.safeParse(raw).data
-      if (edge?.placed && edge.closedAt === undefined) this.treeArriving.set(edge.child, edge)
+      if (!edge?.placed || edge.remote || edge.closedAt !== undefined || (parent && edge.parent !== parent)) {
+        if (parent) throw new Error("A carried Fin does not belong to this Thread.")
+        continue
+      }
+      const questions = CarriedQuestionsSchema.safeParse(raw).data?.questions ?? []
+      this.treeArriving.set(edge.child, { edge, questions })
     }
-    return this.adoptArriving()
+    return this.adoptArriving(parent)
   }
 
-  private adoptArriving(): number {
+  private adoptArriving(claiming?: string): number {
     const store = this.store()
     if (!store?.writable || !this.treeArriving.size) return 0
     let kept = 0
-    for (const [child, edge] of this.treeArriving) {
+    for (const [child, { edge, questions }] of this.treeArriving) {
       if (!store.thread(ThreadIdSchema.parse(edge.parent))) continue
       this.treeArriving.delete(child)
       try {
         // A Fin that runs here, its Apex come to it: the tree is whole on this device, and its Fin reports as one
         // started here. What it reported that no device took yet goes to the Apex here now.
-        const reunited = store.edges().of(child)?.remote ? store.keepReunited(child, edge.op, edge.parent) : undefined
+        const previous = store.edges().of(child)
+        // A returning parent rejoins its own children only in the transaction that claims execution.
+        if (previous?.remote?.source && !claiming) continue
+        const reunited = previous?.remote && !previous.remote.source ? store.keepReunited(child, edge.op, edge.parent) : undefined
         if (reunited) {
           hostLog("agents", "a moved Apex's Fin here is its own again", { child, parent: edge.parent })
           for (const { report, wake } of store.undeliveredReports())
             if (report.child === child && report.status !== "progress") this.noticeOf(reunited, report, wake, "off-the-call")
-        } else store.keepEdge(edge)
+        } else {
+          const placed = previous?.remote?.source ? store.keepReturningFin(edge) : store.keepEdge(edge)
+          if (placed.op !== edge.op || placed.parent !== edge.parent || placed.child !== child)
+            throw new Error("The carried Fin conflicts with one already here.")
+          if (placed.placed) {
+            for (const report of questions) {
+              if (report.child !== child || !report.question || report.followUp) continue
+              // Already heard. Restoring history must not wake the parent or meet a wait again.
+              if ("stale" in store.keepReport(report)) throw new Error("The carried question belongs to an older owner.")
+              store.markReportsDelivered([report.id], this.now())
+            }
+          }
+        }
         kept += 1
       } catch (error) {
+        if (claiming === edge.parent) throw error
         hostWarn("agents", "a carried Fin's record wasn't kept", { child, parent: edge.parent, error: errorMessage({ error }) })
       }
     }
@@ -3485,6 +3639,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const began = this.now()
     const visit = (parent: string, under?: string) => {
       for (const edge of store.edges().children(parent)) {
+        if (apex.away && !this.visibleToParent(apex, edge)) continue
         const facts = input.scope === "all" || input.ended ? undefined : this.unlisted(edge, began, actions)
         if (facts) dropped.push({ child: edge.child, facts })
         else strips.push(this.strip(edge, under, actions))
@@ -3775,7 +3930,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       return { child: held.placeholder.child, name: held.placeholder.name, state, text: `Queued, not started yet: ${queuedWords(state)}. It has nothing to read until it starts.` }
     }
     const limit = Math.max(200, Math.min(input.maxChars ?? READ_CHARS, 64_000))
-    if (edge.placed && (input.report !== undefined || input.afterAsk !== undefined || input.afterAction !== undefined)) return { refused: "unsupported", why: "Exact report reads and question paging for placed Fins need verified receiver capability. Read the specific report on the Fin's owning device." }
+    if (edge.placed && !edge.placed.routed && (input.report !== undefined || input.afterAsk !== undefined || input.afterAction !== undefined)) return { refused: "unsupported", why: "Exact report reads and question paging for placed Fins need verified receiver capability. Read the specific report on the Fin's owning device." }
     const reports = this.store()!.reportsOf(edge.child)
     const selected = input.report !== undefined ? reports.find((report) => report.id === input.report) : undefined
     if (input.report !== undefined && (!selected || input.view === "transcript")) return { refused: "conflict", why: "report must name this Fin's stored report and uses the report view." }
@@ -4585,7 +4740,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const op = `answer:${apex.session}:${input.clientKey}`
     const kept = this.answers.get(op)
     if (kept) return { ...kept, deduped: true }
-    if (edge.placed && (input.ask !== undefined || this.pendingReports(edge).length > 1)) return { refused: "unsupported", why: "Exact report-ask selection for a placed Fin needs a verified receiver capability; this host does not negotiate it. Answer that specific ID on the Fin's owning device." }
+    if (edge.placed && !edge.placed.routed && (input.ask !== undefined || this.pendingReports(edge).length > 1)) return { refused: "unsupported", why: "Exact report-ask selection for a placed Fin needs a verified receiver capability; this host does not negotiate it. Answer that specific ID on the Fin's owning device." }
     // A Fin placed elsewhere is answered by its device, which holds its question and the claim on it.
     const touched = edge.placed ? await this.touchPlaced<AgentsAnswered>(apex, edge, "mako:agents-answer", { ...input, to: edge.child }, "answer") : undefined
     if (!touched && input.person !== true) this.toldBy(apex, edge, true)
@@ -4602,6 +4757,10 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (answered.refused === "access") this.answerCounts.refused += 1
       hostLog("agents", "answer refused", { op, child: edge.child, refused: answered.refused, ms })
       return { refused: answered.refused, why: answered.why }
+    }
+    if (edge.placed?.routed && answered.answered === "report" && answered.ask && answered.child === edge.child) {
+      const report = this.pendingReports(edge).find((item) => item.id === answered.ask)
+      if (report) this.setAside(edge, [report], "message", { by: "lead", after: op })
     }
     this.answers.set(op, answered)
     if (!answered.deduped) this.answerCounts[answered.answered === "person" ? "passed" : "apex"] += 1
@@ -4662,6 +4821,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const began = performance.now()
     const placed = this.store()?.journalPlacement(conversation)
     if (!placed) return { refused: "unavailable", why: "That conversation isn't a Thread here." }
+    if (this.store()?.execution(placed.session)?.state !== "here")
+      return { refused: "conflict", why: "Answer where this Thread now runs." }
     // A limit's notice answers nothing: it goes no further than the person having seen it.
     if (isLimitAsk(input.ask)) {
       const root = this.rootOf(placed.thread)
@@ -5960,6 +6121,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.mailbox?.flush()
     if (!store || !this.places || this.stopped) return
     this.places.linked()
+    if (store.edges().all.some((edge) => edge.remote?.source)) void this.deps.tree?.loadConsent?.().then(() => this.places?.linked())
     this.retryStops()
     const placed = store.edges().all.filter((edge) => edge.placed)
     for (const edge of placed) this.recordPlaced(edge.child, "now")
@@ -7819,8 +7981,11 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** `notice:{child}:{reportId}` to the Apex's owner: this host, which has the Apex's conversation; a report its spawn asked not to hear goes nowhere but its strip. */
   private noticeOf(edge: ThreadParent, report: Report, wake?: string, read: "in-order" | "off-the-call" = "in-order"): void {
+    // The report may have awaited file evidence across the transaction that moved its parent.
+    edge = this.store()?.edges().of(edge.child) ?? edge
     const notice = this.noticeFor(edge, report, wake)
     if (!notice) return
+    if (edge.remote?.source && this.store()?.execution(edge.parentSession)?.state !== "elsewhere") return
     // Its Apex is on another device: the report waits in the store, unheard, until that device's host takes it.
     if (edge.remote) {
       if (this.places) this.places.queued(edge.remote.device)
@@ -7884,7 +8049,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const refused = waiting.length ? store.refusedNotices() : undefined
     return waiting.flatMap(({ report }) => {
       const edge = edges.of(report.child)
-      return edge?.remote && report.status !== "progress" && !refused?.has(report.id) && this.noticeFor(edge, report) ? [{ edge, report }] : []
+      if (edge?.remote?.source && store.execution(edge.parentSession)?.state !== "elsewhere") return []
+      return edge?.remote && !quietProgress(report) && !refused?.has(report.id) && this.noticeFor(edge, report) ? [{ edge, report }] : []
     })
   }
 
@@ -8486,7 +8652,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const released = held && !holds
     // Its Apex is on another device, and it stands otherwise than that device last heard, with nothing new to report
     // (its turn ended after a report it made itself, or someone here sent it on): its last report says so again.
-    if (edge.remote && holds !== held && this.standingSaid.get(edge.child) !== holds) this.restate(edge)
+    if (edge.remote && (!edge.remote.source || this.store()?.execution(edge.parentSession)?.state === "elsewhere") && holds !== held && this.standingSaid.get(edge.child) !== holds) this.restate(edge)
     const kept = this.entries.get(edge.child)
     // Against what its Apex's conversations last heard (`told`), never what's held, which a reader since may have made.
     const before = this.told.get(edge.child) ?? kept
@@ -9166,6 +9332,23 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   // ── Who and where ──
 
+  /** A routed Fin still belongs to the same Session, under the same device grant. */
+  private visibleToParent(apex: Apex, edge: ThreadParent): boolean {
+    if (!apex.away) return true
+    if (edge.remote?.source) {
+      const store = this.store()
+      if (!store?.thread(edge.child)?.sessions.every((session) => store.execution(session)?.state === "here")) return false
+      const execution = store.execution(edge.parentSession)
+      if (this.deps.tree?.source?.() !== edge.remote.source.account || edge.parentSession !== apex.session || execution?.state !== "elsewhere") return false
+      // A direct move names the account device separately from its store. After a cloud take, movedOn
+      // records the account device itself, at a newer generation than the machine that ran the parent.
+      if (edge.remote.device.startsWith("t-") && execution.owner.kind === "device")
+        return !apex.away.relayed && execution.owner.device === apex.away.device
+      return edge.remote.device === apex.away.device
+    }
+    return apex.away.relayed ? edge.parentSession === apex.session : edge.remote?.device === apex.away.device
+  }
+
   private apexOf(caller: AgentCaller): Apex | AgentRefused {
     const store = this.store()
     if (!store) return { refused: "unavailable", why: `${FIN_WORD}s need the Thread store, which didn't open.` }
@@ -9177,6 +9360,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const session = SessionIdSchema.safeParse(caller.session)
     const placed = session.success ? store.sessionPlacement(session.data) : undefined
     if (!placed) return { refused: "no-parent", why: "No Thread has that Session." }
+    if (store.execution(placed.session)?.state !== "here")
+      return { refused: "conflict", why: "This Thread is moving. Manage its Fins where the Thread arrives." }
     const conversation = this.conversationOfSession(placed.session)
     return { session: placed.session, thread: placed.thread, ...(conversation && { conversation }) }
   }
@@ -9263,7 +9448,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** One of this Apex's operations on a Fin it placed, answered by the Fin's device (`AgentPlaces.ask`). */
   private async askPlace<Answer extends object>(apex: Apex, edge: ThreadParent, channel: string, input: PlacedAsk, what: string, forwards?: string, epoch?: number, passive = false): Promise<Answer | AwayRefused> {
-    const caller = await this.callerOf(apex, forwards, epoch)
+    const caller = await this.callerOf(edge.placed?.routed ? { ...apex, session: edge.parentSession } : apex, forwards, epoch)
     if ("refused" in caller) return caller
     if (!this.places || !edge.placed) return { refused: "unavailable", why: `${edge.name} isn't placed anywhere this device can reach.` }
     return this.places.ask<Answer>(edge.placed.target, channel, caller, input, what, passive, edge.child)
@@ -9345,7 +9530,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const look = (parent: string, depth: number): ThreadParent | undefined => {
       // An Apex on another device has only the Fins that device placed here; one in the cloud, relayed by the account,
       // those its Session placed, wherever it ran then.
-      const children = store.edges().children(parent).filter((edge) => !apex.away || depth > 0 || (apex.away.relayed ? edge.parentSession === apex.session : edge.remote?.device === apex.away.device))
+      const children = store.edges().children(parent).filter((edge) => depth > 0 || this.visibleToParent(apex, edge))
       const found = children.find((edge) => edge.child === ref || edge.name === name)
       if (found || !deep || depth > 64) return found
       for (const edge of children) {

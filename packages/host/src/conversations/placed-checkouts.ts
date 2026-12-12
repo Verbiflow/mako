@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename, rm, stat } from "node:fs/promises"
+import { mkdir, readdir, realpath, rename, rm, stat } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import type { Git } from "@mako/git"
 import { errorMessage } from "../base/error-message.js"
@@ -100,9 +100,13 @@ export class PlacedCheckouts {
       (entries) => entries.filter((entry) => entry.isDirectory() && !entry.name.includes(".cloning-")).map((entry) => join(this.deps.projects, entry.name)),
       () => [])
     for (const folder of [...folders, ...this.deps.known()]) {
+      // Git resolves a symlink above the project. A retry should reuse that clone, but never a linked
+      // worktree or a repository outside the project in place of a member.
+      const project = await realpath(folder).catch(() => undefined)
+      if (!project) continue
       const holds = await Promise.all(members.map(async (member) => {
         const root = await this.mainCheckout(join(folder, member.path))
-        if (root !== join(folder, member.path)) return false
+        if (root !== join(project, member.path)) return false
         const origin = await this.deps.git.output(root, ["remote", "get-url", "origin"]).then((text) => text.trim(), () => "")
         return origin !== "" && remoteKey(origin) === remoteKey(member.remote)
       }))

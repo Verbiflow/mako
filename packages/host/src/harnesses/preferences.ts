@@ -115,6 +115,14 @@ export class PreferenceStore {
     return this.values()
   }
 
+  /** Wait for the write that change already queued. A pending local value is no receipt from the account. */
+  async setAndConfirm<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name>): Promise<boolean> {
+    this.change(name, value)
+    const edit = this.#read().unsent[name]
+    await this.#syncing
+    return edit !== undefined && sameEntry(edit, this.#read().held[name])
+  }
+
   /**
    * The person's own edit of `name`, made now: stamped at the later of this clock and just after the edit in effect, so
    * an edit made after seeing a value always wins over it, whatever this device's clock says. Sent in the background.
@@ -198,26 +206,34 @@ export class PreferenceStore {
    */
   sync(): Promise<void> {
     const run = this.#syncing.then(() => this.#sync()).catch((error: Error) => {
-      this.#deps.log?.("the account's preferences couldn't be read or written; kept here until the next sync", { error: error.message })
+      this.#deps.log?.("the account's preferences couldn't be read or written; kept here until the next sync", { error: this.#read().unsent["mcp.list"] ? "MCP list pending" : error.message })
     })
     this.#syncing = run
     return run
   }
 
-  async #sync(): Promise<void> {
+  /** Background sync can keep working offline. A move needs a positive answer before warming the destination. */
+  syncForMove(): Promise<void> {
+    const run = this.#syncing.then(() => this.#sync(true))
+    this.#syncing = run.catch(() => undefined)
+    return run
+  }
+
+  async #sync(required = false): Promise<void> {
     const account = await this.#deps.account()
-    if (!account) return
-    const sending = this.#read().unsent
-    if (Object.keys(sending).length) {
-      const answer = await account.write(sending)
-      if (answer === undefined) return
-      // The answer is the account's whole set after the write: an edit it took, or holds a later one than, is no
-      // longer sent (`heard`), and one made here meanwhile still is.
-      this.heard(answer, true)
+    const { unsent, account: before } = this.#read()
+    const answer = Object.keys(unsent).length ? await account?.write(unsent) : await account?.read()
+    if (!answer) {
+      if (required) throw new Error("The account didn’t answer the move’s preferences check.")
       return
     }
-    const answer = await account.read()
-    if (answer !== undefined) this.heard(answer, true)
+    const current = this.#read().account
+    if (current !== before && current !== answer.account) {
+      if (required) throw new Error("The account changed during the move’s preferences check.")
+      return
+    }
+    this.heard(answer, true)
+    if (required && this.#read().unsent["mcp.list"]) throw new Error("MCP definitions changed during the move’s preferences check.")
   }
 
   /** An edit of `name` to `value` made at `at`, where it's later than the one in effect. */

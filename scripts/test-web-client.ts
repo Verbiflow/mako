@@ -74,8 +74,10 @@ import { continueChoice, startContinue, webContinues } from "../src/web-client/c
 import { continueRefusalShown } from "@mako/host/contracts/cloud-continues"
 import { appKey, appShownAs, appsStore, loopbackTarget, readApp, serversOf, withPath } from "../src/web-client/previews"
 import { cloudReach } from "../src/web-client/trouble-state"
-import { OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { CloudRecoveryError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { WebConversations } from "../src/web-client/conversations"
+import { cloudHold } from "../src/state/cloud-recovery"
 import { gatewayHostCalls } from "@mako/host/contracts/gateway-host-calls"
 import { JsonSchema, Payload, problem, type ClientSession, type Json, type Operation, type Reply } from "@mako/protocol"
 import { connectStep, macConnection } from "../src/web-client/mac-connection"
@@ -700,6 +702,31 @@ test("a sent message says how its delivery stands, and never Delivered on a gues
     return delivery && DELIVERY_WORDS[delivery]
   }
   assert.deepEqual(["running", "behind", "answered", "on-its-way", "lost", "waking", "unknown"].map(said), ["Delivered", "Queued", undefined, "Sending…", "Not confirmed", "Waking…", undefined])
+})
+
+test("the web bridge preserves both hold outcomes and typing cannot wake the held Thread again", async t => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const held = row(504, {})
+  const web = new WebConversations({ gateway, deviceId: uuid(1), row: () => held })
+  let outcome: "unknown" | "not-applied" = "not-applied"
+  const calls = t.mock.method(gateway.session, "call", async (operation: Operation) => ({
+    v: operation.v, id: operation.id, ok: false as const,
+    problem: problem("owner-unavailable", "An arbitrary title", operation.correlationId, outcome, { status: 409 }),
+  }))
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: web.bridge } })
+  try {
+    for (outcome of ["not-applied", "unknown"] as const) {
+      await assert.rejects(web.bridge.liveCancel(held.conversation), (error: Error) =>
+        error instanceof CloudRecoveryError && error.unconfirmed === (outcome === "unknown"))
+    }
+    await wakeThread(held.thread, held.conversation)
+    assert.equal(cloudHold(held.conversation), "held")
+    for (let i = 0; i < 32; i++) await wakeThread(held.thread, held.conversation)
+    assert.equal(calls.mock.callCount(), 3)
+  } finally {
+    gateway.close()
+    Reflect.deleteProperty(globalThis, "window")
+  }
 })
 
 test("a cloud Thread's machine wakes once for every key and message, and is said to wake only when it takes a while", async () => {
@@ -1331,6 +1358,23 @@ test("a move whose answer the network lost is not confirmed, asked again under t
   }, async () => stepHeard({ conversation: "c1", move: "m2", way: "cloud", step: { kind: "moved", conversations: ["c1"] }, thread, mac }))
   assert.equal(movesStore.get().moves.get(thread)?.end?.kind, "done")
   assert.deepEqual(calls, [0], "nothing is asked once its end is heard")
+
+  // The move's owner requires recovery. Neither a lost reply nor a pending retry can overwrite its step.
+  for (const timing of ["during", "after"]) {
+    const move = `held-${timing}`
+    const step = { kind: "unsettled" as const, reason: "Contact Mako support to recover this move." }
+    putMove({ ...ask, move, step: "asking", stepAt: Date.now(), handOff: false, ours: true })
+    const held = () => stepHeard({ conversation: "c1", move, way: "cloud", step, thread, mac })
+    let attempts = 0
+    await followAnswer({ ...ask, move }, async () => {
+      attempts++
+      if (timing === "during") held()
+      if (attempts > 1) return { kind: "done" }
+      throw new RuntimeDisconnectedError(true)
+    }, async () => held())
+    assert.equal(attempts, 1)
+    assert.deepEqual(movesStore.get().moves.get(thread)?.end, step)
+  }
 
   // Asked of a Mac that's off: nothing started, said as it is.
   movesStore.set({ moves: new Map() })

@@ -22,6 +22,7 @@ import { decodeRuntimeValue, encodeRuntimeValue } from "@mako/host/contracts/run
 import { previewFramesSocket, runtimeEventRouting } from "@mako/host/contracts/runtime"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import { interruptedAnswer } from "@mako/host/contracts/host-connection"
 import { invokeWithRecovery } from "@mako/host/contracts/host-call-recovery"
 import { HostLiveness, type HostProbe } from "@mako/host/contracts/host-liveness"
 import { HOST_OUTAGE_MESSAGE } from "@mako/host/contracts/host-connection"
@@ -35,8 +36,7 @@ import { electronNativeCrashes } from "./crash-electron.js"
 import { hostLog, hostWarn, installHostLog, logsRoot } from "@mako/host/base/host-log"
 import { watchRendererHealth } from "./renderer-health.js"
 import { buildMetadataAt } from "@mako/host/base/build-identity"
-import { userRootFor } from "@mako/host/base/host-environment"
-import { dataKeyPath } from "@mako/host/base/host-secrets"
+import { dataKeyPath, userRootFor } from "@mako/host/base/host-environment"
 import { SecretKeyLink } from "./secret-key-link.js"
 import { desktopWrappingKeys, electronSafeStorage } from "./secure-storage-electron.js"
 import { DesktopLink } from "./desktop-link.js"
@@ -52,7 +52,7 @@ import { installDevEval } from "./dev-eval.js"
 import { AppshotShortcutHolder } from "./appshot-shortcut-electron.js"
 import type { MenuBar } from "./menu-bar.js"
 import { LifecycleStateSchema } from "@mako/host/contracts/app-lifecycle"
-import { AppshotFeedbackWindows } from "./appshot-feedback-electron.js"
+import type { AppshotFeedbackWindows } from "./appshot-feedback-electron.js"
 import type { WindowCovers } from "./window-cover-electron.js"
 
 const directory = dirname(fileURLToPath(import.meta.url))
@@ -159,15 +159,17 @@ const lastWindow = () =>
  * window the person last used is where the capture goes. That window does
  * the capture through the host and says what happened (`appshot-feedback`).
  */
-const appshotFeedback = new AppshotFeedbackWindows(() => {
+// Load the feedback windows only for a shortcut hint or a capture.
+let feedbackWindows: Promise<AppshotFeedbackWindows> | undefined
+const appshotFeedback = () => feedbackWindows ??= import("./appshot-feedback-electron.js").then(({ AppshotFeedbackWindows }) => new AppshotFeedbackWindows(() => {
   const window = lastWindow()
   if (window) surfaceWindow(window)
-})
+}))
 const appshotShortcut = new AppshotShortcutHolder(
   (front) => {
     const window = lastWindow()
     if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) {
-      appshotFeedback.show({ id: randomUUID(), phase: "failed", app: "this window", title: "", message: "Open a Mako window, then press the shortcut again." })
+      void appshotFeedback().then(windows => windows.show({ id: randomUUID(), phase: "failed", app: "this window", title: "", message: "Open a Mako window, then press the shortcut again." }))
       return
     }
     sendEvent(window.webContents, { type: "appshot-shortcut", exclude: [process.pid], ...(front !== null && front !== process.pid && { front }) })
@@ -177,7 +179,7 @@ const appshotShortcut = new AppshotShortcutHolder(
     onWatch: (watch) => {
       for (const window of personWindows()) sendEvent(window.webContents, { type: "appshot-shortcut-watch", watch })
     },
-    onHint: (hint) => appshotFeedback.hint(hint),
+    onHint: (hint) => void appshotFeedback().then(windows => windows.hint(hint)),
     store: join(uiRoot, "appshot-shortcut.json"),
   },
 )
@@ -432,7 +434,7 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
     if (window) surfaceWindow(window)
   },
   "mako:appshot-shortcut": (_event, shortcut) => appshotShortcut.set(role === "desktop" ? shortcut : null),
-  "mako:appshot-feedback": (_event, feedback) => { appshotFeedback.show(feedback) },
+  "mako:appshot-feedback": async (_event, feedback) => { (await appshotFeedback()).show(feedback) },
   // The person pressed Try now on a lost link: no reload, the client's own reconnect, now; it settles with that try.
   "mako:reconnect-host": (event) => clients.get(event.sender.id)?.reconnectNow(),
   // Restart Mako, when the host stays lost: drafts saved as a quit saves them, a host that answers nothing ended
@@ -964,7 +966,8 @@ async function serveWindows() {
         return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, raw), client.link)
       const correlationId = randomUUID()
       const early = channel === "mako:boot" ? takeEarlyBoot(client) : undefined
-      const encoded = (early && await early.catch(() => undefined)) ?? await invokeWithRecovery(channel, (attempt) => invokeRuntimeEncoded(runtime.socket, client.id, channel, raw, attempt, { history: true, correlationId }), client.link)
+      const encoded = (early && await early.catch(() => undefined)) ?? await invokeWithRecovery(channel, (attempt) => invokeRuntimeEncoded(runtime.socket, client.id, channel, raw, attempt, { history: true, correlationId }), client.link).catch(interruptedAnswer)
+      if (encoded instanceof Object) return encoded
       if (channel === "mako:boot") {
         if (pendingCommand) { sendEvent(event.sender, { type: "app-command", command: pendingCommand }); pendingCommand = null }
         if (pendingProject) { sendEvent(event.sender, { type: "app-open-project", path: pendingProject }); pendingProject = null }
@@ -993,7 +996,7 @@ app.on("before-quit", (event) => {
   menuBar?.dispose()
   desktopNotifier.dispose()
   appshotShortcut.dispose()
-  appshotFeedback.dispose()
+  void feedbackWindows?.then(windows => windows.dispose())
   secretKeys?.dispose()
   updates?.dispose()
   desktopLink?.dispose()

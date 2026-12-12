@@ -129,13 +129,28 @@ Three rules sit on top of the table:
 - **A thread that starts again retires its unseen items.** The answer you
   did not read is the one you just replied to. An answered permission retires
   only the `ask`.
-- **Bursts are one banner.** Desktop banners wait 600 ms; four or more in
-  that window become "4 answers ready" with the names in the body. Fewer
+- **Bursts are one banner.** Desktop banners wait 600 ms. Three or more in
+  that window become one summary with the names in the body. Fewer
   stay individual, and the platform replaces an earlier banner for the same
   thread instead of stacking.
 
 Failures are never toasted by the centre: the run's own error toast already
 says what broke. They still badge and still banner when you are away.
+
+### Which Thread name appears
+
+The desk reads the name again before handing a banner to the platform,
+including each name in a burst summary. An in-app card follows renames
+while it is visible. The desk uses the rail's window override or stored
+Thread name, then the owner's listed name, the Session title or the
+harness's session label. A rename leaves the outcome key and the Session
+that a click opens alone. A Fin's ask on its Apex keeps the Apex's title
+and names the Fin in the body.
+
+A banner already handed to macOS or the browser keeps the name it had
+when sent. Mako won't post another alert to change that text. Web Push
+uses the latest name the account has received when it sends a notice.
+A push already on its way can still show the earlier name.
 
 ### What you see
 

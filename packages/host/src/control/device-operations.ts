@@ -38,6 +38,7 @@ export class DeviceOperations {
         scope TEXT PRIMARY KEY, digest TEXT NOT NULL, keyed INTEGER NOT NULL,
         until INTEGER NOT NULL, answered INTEGER NOT NULL DEFAULT 0, sealed TEXT
       );
+      CREATE TABLE IF NOT EXISTS mcp_shares (id TEXT PRIMARY KEY, owner TEXT NOT NULL, scope TEXT UNIQUE NOT NULL, sealed TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, scope TEXT NOT NULL, until INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS receipt_expiry ON receipts(until);
       CREATE INDEX IF NOT EXISTS expiry ON operations(until) WHERE keyed=0 OR sealed IS NOT NULL;`)
@@ -48,6 +49,33 @@ export class DeviceOperations {
   close(): void {
     this.#opened?.close()
     this.#opened = undefined
+  }
+
+  /** Sharing and withdrawal use the same local encryption and cross-host visibility as answers. */
+  async shares(owner: string, scope?: string) {
+    const rows = this.#db().prepare("SELECT id,scope,sealed FROM mcp_shares WHERE owner=? AND (? IS NULL OR scope=?)").all(owner, scope ?? null, scope ?? null)
+    return Promise.all(rows.map(async (row) => {
+      const id = String(row.id)
+      const value = await this.#sealer?.open(String(row.sealed), `device-share/v1/${owner}/${row.scope}/${id}`)
+      if (!value) throw new Error("Could not open the device’s MCP shares.")
+      return { id, scope: String(row.scope), value }
+    }))
+  }
+
+  async share(owner: string, scope: string, id: string, value: string): Promise<void> {
+    if (this.#sealer?.format !== "aes-256-gcm") throw new Error("This device needs secure storage to share tools.")
+    const sealed = await this.#sealer.seal(value, `device-share/v1/${owner}/${scope}/${id}`)
+    const added = this.#db().prepare("INSERT OR IGNORE INTO mcp_shares SELECT ?,?,?,? WHERE (SELECT count(*) FROM mcp_shares WHERE owner=?)<64")
+      .run(id, owner, scope, sealed, owner)
+    if (!added.changes) throw new Error("Refresh the list and remove an existing share first.")
+  }
+
+  hasShare(id: string): boolean {
+    return !!this.#db().prepare("SELECT 1 FROM mcp_shares WHERE id=?").get(id)
+  }
+
+  withdraw(owner: string, id: string): void {
+    this.#db().prepare("DELETE FROM mcp_shares WHERE owner=? AND id=?").run(owner, id)
   }
 
   async receipt(identity: string, action: string, id: string): Promise<"answered" | "unknown"> {

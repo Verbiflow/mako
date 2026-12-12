@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -20,6 +20,7 @@ import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
 import { worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
 import { PlaceReachInputSchema } from "@mako/host/contracts/device-move-check"
+import { ThreadParentSchema } from "@mako/host/contracts/agents"
 import { ThreadStore } from "@mako/host/threads/store"
 
 /**
@@ -56,6 +57,12 @@ type Device = {
   name: string
   store: ThreadStore
   arrivals: DeviceArrivals
+  handed?: z.infer<typeof DeviceHandOverInputSchema>
+  readHead?: (path: string) => Promise<void>
+  failOpen?: boolean
+  failAttach?: boolean
+  onArrived?: () => void
+  restart: () => DeviceArrivals
   /** Each call its host took from another device, by channel. */
   took: string[]
   /** What the hand-over ran here after the arrival, through this host's own methods. */
@@ -66,6 +73,13 @@ type Device = {
   followed: string[]
   /** Set to make the next arrival fail here before its claim: its records can't be read. */
   failArrival?: string
+  acceptsFins?: boolean
+  oldReceiver?: boolean
+  staleParent?: string
+  staging?: boolean
+  failNative?: string
+  loseConfirm?: string
+  pauses?: string[]
   /**
    * The newest Codex that wrote what arrives here, when this device's own build is older and outside the span its Mako
    * measured: the records arrive kept, not written into Codex's store (`receiveRecords`' `keepOutdated`).
@@ -109,14 +123,25 @@ const localRemote = (url: string) => (url === repository.url ? remote : url === 
 const devices = new Map<string, Device>()
 const device = (name: string): Device => {
   const id = randomUUID()
-  const store = new ThreadStore(join(root, `${name}.sqlite`), { now, realPath: (path) => path })
-  const made: Omit<Device, "arrivals"> = {
+  const store = new class extends ThreadStore {
+    override attachWorktree(...args: Parameters<ThreadStore["attachWorktree"]>): void {
+      super.attachWorktree(...args)
+      if (made.failAttach) throw new Error("Interrupted after writing checkout rows")
+    }
+  }(join(root, `${name}.sqlite`), { now, realPath: (path) => path })
+  const made: Omit<Device, "arrivals" | "restart"> = {
     id, name, store, took: [], invoked: [], opened: [], followed: [], installed: new Set(["codex"]), signedOut: new Set(), moves: 2, sessions: new Map(),
     checkouts: new PlacedCheckouts({ git, projects: join(root, name, "projects"), known: () => [] }),
   }
-  const arrivals = new DeviceArrivals({
+  const restart = () => new DeviceArrivals({
     folder: join(root, name, "moves", "devices"),
-    git,
+    finAccess: { load: async () => {}, allowed: () => made.acceptsFins !== false },
+    git: new class extends Git {
+      override async output(cwd: string, args: readonly string[], background = false) {
+        if (args.join(" ") === "rev-parse HEAD") await made.readHead?.(cwd)
+        return super.output(cwd, args, background)
+      }
+    }(),
     threads: () => store,
     arrival: async ({ from, folder, take }): Promise<MoveArrivalDeps> => ({
       git,
@@ -126,6 +151,7 @@ const device = (name: string): Device => {
       workspaceSettled: async () => ({ path: folder }),
       warm: async () => {},
       receive: async (_link, sessions) => {
+        if (made.failNative && sessions.some((session) => session.nativeId === made.failNative)) throw new Error("Could not restore this Fin")
         if (made.failArrival) throw new Error(made.failArrival)
         const pulled = { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 }
         const wrote = made.newerWriter
@@ -137,9 +163,11 @@ const device = (name: string): Device => {
       installed: () => null,
       open: async (session) => {
         made.opened.push(`${session.harness} ${session.nativeId} in ${session.folder}${session.transcript ? ", from Mako's transcript" : ""}`)
+        if (made.failOpen) throw new Error("The harness could not start")
         made.sessions.set(session.conversationId, { harness: session.harness, nativeId: session.nativeId, nativePath: session.path, cwd: session.folder, currentMode: null })
       },
       take,
+      carryTree: (tree) => tree.fins.map((raw) => store.keepEdge(ThreadParentSchema.parse(raw))).length,
       signedIn: () => undefined,
       label: (harness) => (harness === "codex" ? "Codex" : harness),
       place: `on ${name}`,
@@ -151,11 +179,11 @@ const device = (name: string): Device => {
     arrivalFolder: (_repoRoot, folder) => join(root, name, "worktrees", folder),
     harness: async (harness) => ({ label: harness === "codex" ? "Codex" : harness, installed: made.installed.has(harness), ready: made.installed.has(harness) && !made.signedOut.has(harness), resumesElsewhere: true }),
     invoke: async (channel, args) => void made.invoked.push({ channel, args }),
-    arrived: async () => {},
+    arrived: async () => made.onArrived?.(),
     name: async () => name,
     now,
   })
-  const whole = Object.assign(made, { arrivals })
+  const whole = Object.assign(made, { arrivals: restart(), restart })
   devices.set(id, whole)
   return whole
 }
@@ -172,12 +200,30 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
   if (!target) throw new Error("That device isn't connected.")
   target.took.push(channel)
   const sent = deviceCallArgs(args)
+  if (channel === "mako:move-ready") {
+    target.onReady?.()
+    const input = MoveReadyInputSchema.parse(hostCallSchema(channel).parse(sent)[0])
+    if (input.from?.following && target.staleParent === input.from.thread) input.from.following.groupMove = randomUUID()
+    const answer = await target.arrivals.ready(input)
+    if (target.oldReceiver) delete answer.following
+    return AnswerSchema.parse(JSON.parse(JSON.stringify(answer)))
+  }
+  if (channel === "mako:move-stage") {
+    assert.ok(!target.staging, "worktrees of the same repository share the arrival refs")
+    target.staging = true
+    try {
+      return AnswerSchema.parse(await target.arrivals.stage(hostCallSchema(channel).parse(sent)[0]))
+    } finally {
+      target.staging = false
+    }
+  }
+  if (channel === "mako:move-hand-over") {
+    target.handed = DeviceHandOverInputSchema.parse(hostCallSchema(channel).parse(sent)[0])
+    return AnswerSchema.parse(await target.arrivals.handOver(target.handed))
+  }
   const answer = channel === "mako:agents-capabilities" ? { orchestration: { version: 1 }, slots: { used: 0, of: 4 }, harnesses: [...target.installed], ...target.moves && { moves: target.moves } }
     : channel === "mako:place-harnesses" ? { harnesses: ["codex", "claude"].map((harness) => ({ harness, installed: target.installed.has(harness), installable: !target.installed.has(harness), installing: false, ready: target.installed.has(harness) && !target.signedOut.has(harness), models: [], accounts: [] })) }
     : channel === "mako:place-reach" ? await target.checkouts.reach(localRemote(PlaceReachInputSchema.parse(hostCallSchema(channel).parse(sent)[0]).remote))
-    : channel === "mako:move-ready" ? (target.onReady?.(), await target.arrivals.ready(MoveReadyInputSchema.parse(hostCallSchema(channel).parse(sent)[0])))
-    : channel === "mako:move-stage" ? await target.arrivals.stage(hostCallSchema(channel).parse(sent)[0])
-    : channel === "mako:move-hand-over" ? await target.arrivals.handOver(DeviceHandOverInputSchema.parse(hostCallSchema(channel).parse(sent)[0]))
     : channel === "mako:move-answer" ? await target.arrivals.answer(hostCallSchema(channel).parse(sent)[0])
     : channel === "mako:move-refuse" ? await target.arrivals.refuse(DeviceMoveRefuseInputSchema.parse(hostCallSchema(channel).parse(sent)[0]))
     : undefined
@@ -185,11 +231,12 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
 }
 
 /** `from`'s side of a move: its own `CloudMoves`, with the account's originals and the other device's host. */
-const mover = (from: Device, checkout: (conversation: string) => string | { path: string; project?: string; worktrees: Array<{ path: string }> } | undefined, steps: ThreadMoveStep[] = []): CloudMoves => {
+const mover = (from: Device, checkout: (conversation: string) => string | { path: string; project?: string; worktrees: Array<{ path: string }> } | undefined, steps: ThreadMoveStep[] = [], hooks: Partial<CloudMovesOptions> = {}): CloudMoves => {
   const account: ReturnType<CloudMovesOptions["account"]> = {
     token: async () => "token",
     gateway: () => new URL("https://gateway.test"),
     id: async () => "acct",
+    accountId: () => "acct",
     session: () => { throw new Error("no session in this test") },
     deviceId: async () => from.id,
     createThread: async () => { throw new Error("a move to a device makes no cloud Thread") },
@@ -219,6 +266,7 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
     stop: () => undefined,
   }
   return new CloudMoves({
+    carried: async () => { throw new Error("Device moves never copy project files to the cloud") },
     folder: join(root, from.name, "cloud", "moves"),
     git,
     account: () => account,
@@ -230,7 +278,13 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
       release: async (input) => {
         return from.store.release(input)
       },
-      confirm: (input) => from.store.confirm(input),
+      confirm: (input) => {
+        if (from.loseConfirm && input.receipt.sessions.some(({ id }) => id === from.loseConfirm)) {
+          delete from.loseConfirm
+          throw new Error("Stopped after the destination claimed the Fin")
+        }
+        from.store.confirm(input)
+      },
       reclaim: (input) => from.store.reclaim(input),
     },
     session: (id) => from.sessions.get(id),
@@ -250,7 +304,11 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
       adopt: async (conversation) => void from.followed.push(`${conversation.conversationId} on ${devices.get(conversation.device)?.name}`),
     },
     live: {
-      handOff: async () => undefined,
+      handOff: async (conversation) => {
+        if (!from.pauses) return undefined
+        from.pauses.push(conversation)
+        return { requestId: randomUUID(), stopped: [] }
+      },
       continueTurn: () => undefined,
       waitingPrompts: () => [],
       carried: () => undefined,
@@ -259,13 +317,187 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
     harnessCloud: { of: () => ({ kind: "available", via: "test", verified: "test" }), label: (harness) => (harness === "codex" ? "Codex" : harness === "claude" ? "Claude Code" : harness), order: () => ["codex", "claude"] },
     step: (_conversation, _move, step) => steps.push(step),
     newCloudThread: () => "t-unused0000000000",
+    ...hooks,
   })
 }
 
 const move = (): MoveId => MoveIdSchema.parse(randomUUID())
 
+/** Stop the destination's last Git read while the owner asks for its answer and repeats the hand-over. */
+async function heldCheckout<T>(target: Device, id: MoveId, path: string, run: () => Promise<T>): Promise<T> {
+  const reading = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const starts = target.invoked.length
+  const opens = target.opened.length
+  target.readHead = async (cwd) => {
+    if (cwd !== path) return
+    reading.resolve()
+    await release.promise
+  }
+  const moving = run()
+  try {
+    await Promise.race([reading.promise, moving.then(() => assert.fail("The move finished before reading the checkout"))])
+    assert.equal(await target.arrivals.answer({ move: id }), null, "no early claim while a repository is missing")
+    assert.ok(target.handed && target.handed.move === id)
+    const status = await target.arrivals.handOver(target.handed)
+    assert.equal(status.phase, "arriving")
+    assert.equal(status.step, 0)
+    assert.equal(target.opened.length, opens)
+    assert.equal(target.invoked.length, starts)
+  } finally {
+    release.resolve()
+    target.readHead = undefined
+    await moving
+  }
+  return moving
+}
+
+async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
+  const source = device(`from-${scenario}`)
+  const destination = device(`to-${scenario}`)
+  const start = (name: string) => {
+    const conversation = randomUUID()
+    const nativeId = `n-${name}`
+    const path = `/codex/${nativeId}.jsonl`
+    const placed = source.store.registerJournal({ conversationId: conversation, createdAt: now(), harness: "codex", bindings: [{ provider: "codex", nativeId, path }] }, source.store.person())
+    const cwd = join(root, source.name, "worktrees", name)
+    sh(root, "clone", "--quiet", remote, cwd)
+    sh(cwd, "checkout", "--quiet", "-b", `mako/${name}`)
+    writeFileSync(join(cwd, "a.txt"), name)
+    source.sessions.set(conversation, { harness: "codex", nativeId, nativePath: path, cwd, currentMode: "access:full" })
+    return { ...placed, name, conversation }
+  }
+  const parent = start("parent")
+  const fins = ["one", "two", "three"].map((name) => {
+    const fin = start(name)
+    const op = `start:${parent.session}:${name}`
+    source.store.keepEdge({ parent: parent.thread, parentSession: parent.session, child: fin.thread, op, name, role: "worker", origin: "started", asked: { brief: { objective: name } }, createdAt: now(), startedBy: { kind: "agent", session: parent.session } })
+    return { ...fin, child: fin.thread, op }
+  })
+  const to = { device: destination.id, name: destination.name, withFins: fins.map((fin) => fin.thread) }
+  source.pauses = []
+  let refused = ""
+  // The account and active providers are exercised in test-fins-device-notices. Here use the same acknowledged
+  // routes with the real checkpoint, device dispatcher, handover journal and both stores.
+  const hooks: Partial<CloudMovesOptions> = {
+    movableFins: () => fins,
+    checkMovingFin: (_parent, child, _op, target, following) => {
+      assert.equal(target, destination.id)
+      if (child === refused) throw new Error("A Fin has a pending approval")
+      assert.equal(source.store.execution(parent.session)?.state === "elsewhere", following)
+    },
+    tree: (thread, planning) => thread === parent.thread ? { fins: planning ? [] : fins.map(() => ({ state: { kind: "working" } })) } : { apex: {} },
+    prepareTree: async () => () => fins.map(({ child, op }) => ({ child, op, remote: { account: true, device: destination.id, access: "ask", source: { account: "fixture", device: source.id, name: source.name } } })),
+    carriesTree: () => true,
+    carriedTree: (thread) => {
+      if (thread !== parent.thread || !source.store.edges().children(thread)[0]?.remote) return undefined
+      return { fins: source.store.edges().children(thread).map(({ remote: _remote, ...edge }) => ({ ...edge, placed: { recorded: true, routed: true, working: true, target: { kind: "device", device: source.id, name: source.name } } })) }
+    },
+  }
+  const moving = () => mover(source, (id) => source.sessions.get(id)?.cwd, [], hooks)
+  if (scenario === "all") {
+    const stale = await moving().move(parent.conversation, move(), { why: "asked" }, { to: { ...to, withFins: [fins[0]!.thread, randomUUID()] } })
+    assert.ok(stale.kind === "kept-here" && /selection/.test(stale.reason))
+    assert.equal(destination.took.includes("mako:move-ready"), false, "a stale selection never moves a smaller group")
+    refused = fins[2]!.thread
+    const denied = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
+    assert.equal(denied.kind, "kept-here")
+    assert.deepEqual(source.pauses, [], "one ineligible member prevents every pause")
+    assert.ok([parent, ...fins].every(({ session }) => source.store.execution(session)?.state === "here"))
+    refused = ""
+    destination.acceptsFins = false
+    const deniedThere = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
+    assert.equal(deniedThere.kind, "kept-here")
+    assert.deepEqual(source.pauses, [], "the receiving device can refuse before any turns pause")
+    destination.acceptsFins = true
+    destination.oldReceiver = true
+    const old = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
+    assert.ok(old.kind === "kept-here" && /Update Mako/.test(old.reason))
+    assert.deepEqual(source.pauses, [], "a receiver without the acknowledgement cannot take a group")
+    delete destination.oldReceiver
+    const work = source.sessions.get(fins[1]!.conversation)!
+    let ready = 0
+    destination.onReady = () => { if (++ready === 2) work.currentMode = "access:ask" }
+    const reduced = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
+    assert.ok(reduced.kind === "kept-here" && /permissions changed/.test(reduced.reason), JSON.stringify(reduced))
+    assert.deepEqual(source.pauses, [], "changing the grant while another worktree stages keeps every turn running")
+    work.currentMode = "access:full"
+    delete destination.onReady
+  }
+  if (scenario === "partial") destination.failNative = "n-two"
+  if (scenario === "lost") source.loseConfirm = fins[1]!.session
+  if (scenario === "subset") {
+    to.withFins = [fins[0]!.thread, fins[1]!.thread]
+    destination.staleParent = fins[1]!.thread
+  }
+  const id = move()
+  const began = performance.now()
+  const result = await moving().move(parent.conversation, id, { why: "asked" }, { to })
+  const elapsed = Math.round(performance.now() - began)
+  assert.ok(result.kind === "moved", JSON.stringify(result))
+  const expected = {
+    all: ["destination", "destination", "destination"],
+    partial: ["destination", "source", "destination"],
+    lost: ["destination", "unconfirmed", "source"],
+    subset: ["destination", "source"],
+  }
+  assert.deepEqual(result.fins?.map(({ at }) => at), expected[scenario], JSON.stringify(result))
+  if (scenario === "subset") {
+    assert.match(result.fins?.[1]?.reason ?? "", /parent or its Fin changed/)
+    assert.ok(!source.pauses.includes(fins[2]!.conversation), "the unselected child was never interrupted")
+  }
+  const updates: ThreadMoveStep[] = []
+  const again = mover(source, (id) => source.sessions.get(id)?.cwd, updates, hooks)
+  await again.settle()
+  if (scenario === "lost") assert.ok(updates.some((step) => step.kind === "moved" && step.fins?.[1]?.at === "destination" && step.deviceName === destination.name))
+  const repeated = await again.move(parent.conversation, id, { why: "asked" }, { to })
+  assert.ok(repeated.kind === "moved")
+  assert.deepEqual(repeated.fins?.map(({ at }) => at), scenario === "lost" ? ["destination", "destination", "source"] : result.fins?.map(({ at }) => at))
+  const went = [parent, ...fins.filter((_, index) => repeated.fins?.[index]?.at === "destination")]
+  assert.equal(new Set(source.pauses).size, source.pauses.length)
+  for (const item of [parent, ...fins]) {
+    const away = went.includes(item)
+    assert.equal(source.store.execution(item.session)?.state, away ? "elsewhere" : "here")
+    assert.equal(destination.store.execution(item.session)?.state, away ? "here" : undefined)
+    if (item !== parent) {
+      const edge = destination.store.edges().of(item.thread)
+      assert.equal(edge?.parent, parent.thread)
+      assert.equal(!!edge?.placed, !away, "a refused or unstarted Fin keeps its real route")
+    }
+    if (away) assert.equal(readFileSync(join(root, destination.name, "worktrees", item.name, "a.txt"), "utf8"), item.name)
+  }
+  if (scenario === "partial") {
+    const back = move()
+    const actor = destination.store.person()
+    destination.store.beginMove({ move: back, actor, thread: parent.thread, target: source.store.self })
+    const handoff = destination.store.release({ move: back, actor, operationId: randomUUID() })
+    const receipt = source.store.claim({ handoff, actor: source.store.person(), operationId: randomUUID(), adopt: () => {
+      for (const fin of [fins[0]!, fins[2]!]) {
+        assert.ok(source.store.edges().of(fin.thread)?.remote, "a returning parent cannot make an absent child local")
+        const edge = destination.store.edges().of(fin.thread)!
+        source.store.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "device", device: destination.id, name: destination.name } } })
+      }
+    } })
+    destination.store.confirm({ receipt, actor, operationId: randomUUID() })
+    assert.ok(source.store.edges().of(fins[0]!.thread)?.placed?.routed)
+    assert.equal(source.store.edges().of(fins[1]!.thread)?.remote, undefined, "the child left here rejoins its parent")
+  }
+  devices.delete(source.id)
+  source.store.close()
+  await destination.arrivals.resume()
+  assert.equal(destination.invoked.filter(({ channel }) => channel === "mako:live-continue-turn").length, went.length)
+  assert.equal(destination.opened.length, went.length)
+  destination.store.close()
+  console.log(`Fin worktrees ${scenario}: ${went.length} native Sessions arrived and continued once (${elapsed} ms)`)
+}
+
 try {
+  for (const scenario of ["all", "partial", "lost", "subset"] as const) await groupMove(scenario)
   const mac = device("studio")
+  // Git reports physical checkout paths even when the device keeps its projects behind a symlink.
+  mkdirSync(join(root, "build-box"))
+  mkdirSync(join(root, "build-projects"))
+  symlinkSync(join(root, "build-projects"), join(root, "build-box", "projects"), "junction")
   const linux = device("build-box")
   // The Mac's Thread: on its own branch in a checkout of the remote, with a change it hasn't committed.
   const checkout = join(root, "studio", "Users", "ada", "worktrees", "fix")
@@ -284,7 +516,8 @@ try {
     const steps: ThreadMoveStep[] = []
     const moves = mover(mac, (id) => (id === conversation ? checkout : undefined), steps)
     const id = move()
-    const outcome = await moves.move(conversation, id, undefined, { to: { device: linux.id, name: linux.name } })
+    const outcome = await heldCheckout(linux, id, join(root, "build-box", "worktrees", "fix"),
+      () => moves.move(conversation, id, undefined, { to: { device: linux.id, name: linux.name } }))
     assert.deepEqual(outcome, { kind: "moved", cloudThread: "", device: { id: linux.id, name: "build-box" } }, JSON.stringify(outcome))
     assert.deepEqual(steps.map((step) => step.kind), ["packing", "handing-over", "resuming", "moved"])
     assert.deepEqual(linux.took.filter((channel, at, all) => all.indexOf(channel) === at), ["mako:agents-capabilities", "mako:move-ready", "mako:move-stage", "mako:move-answer", "mako:move-hand-over"], "asked what it takes, ready and staged before the release, then the answer asked, the hand-over, and the answer")
@@ -428,13 +661,38 @@ try {
     let started: Promise<{ folder: string } | { refused: string }> | undefined
     // As `mako:place-checkout` asks for a start, the moment the move asks the device to get ready.
     laptop.onReady = () => void (started = laptop.checkouts.find(remote))
-    const outcome = await mover(mac, (cid) => (cid === conversation ? checkout : undefined)).move(conversation, move(), undefined, { to: { device: laptop.id, name: laptop.name } })
+    // The claim is already visible when opening fails. Stop before marking arrival complete, then resume
+    // from the journal and the store as a new host would, without another claim, Git read or session open.
+    const id = move()
+    const stopped = Promise.withResolvers<void>()
+    laptop.failOpen = true
+    laptop.onArrived = () => {
+      stopped.resolve()
+      throw new Error("Stopped after claim")
+    }
+    const outcome = await mover(mac, (cid) => (cid === conversation ? checkout : undefined)).move(conversation, id, undefined, { to: { device: laptop.id, name: laptop.name } })
     assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
     const start = await started
     const clones = readdirSync(join(root, "laptop", "projects"))
     assert.deepEqual(clones, ["remote"], "cloned once, for the start and the move both")
     assert.deepEqual(start, { folder: join(root, "laptop", "projects", "remote") }, "the start works in that clone")
     assert.ok(laptop.store.worktrees().some((worktree) => worktree.repoRoot === join(root, "laptop", "projects", "remote")), "and the moved Thread's worktree is of it")
+    await stopped.promise
+    assert.equal(laptop.invoked.length, 0)
+    assert.equal(laptop.store.execution(placed.session)?.state, "here")
+    assert.equal((await laptop.arrivals.refuse({ move: id, from: mac.id, reason: "Too late" })).kind, "claimed")
+    const rows = laptop.store.worktrees()
+    assert.equal(rows.length, 1)
+    const restarted = laptop.restart()
+    let reads = 0
+    laptop.onArrived = undefined
+    laptop.readHead = async () => { reads++ }
+    await restarted.resume()
+    await laptop.restart().resume()
+    assert.equal(reads, 0)
+    assert.equal(laptop.opened.length, 1)
+    assert.deepEqual(laptop.invoked.map((call) => call.channel), ["mako:live-start"])
+    assert.deepEqual(laptop.store.worktrees(), rows)
   }
   // A project folder of several repositories: each repository's worktree moves at its place inside the project's, into
   // a folder of build-box's own that mirrors it, made in a checkout of the whole project there; and back.
@@ -462,8 +720,42 @@ try {
     assert.deepEqual(older, { kind: "update", reason: "build-box runs a Mako that takes a Thread of one repository only. Update Mako there, then move it again." })
     linux.moves = 2
 
-    const outcome = await mover(mac, (cid) => (cid === shop ? shopCheckout : undefined)).move(shop, move(), undefined, { to: { device: linux.id, name: linux.name } })
+    const moveShop = (id: MoveId) => mover(mac, (cid) => (cid === shop ? shopCheckout : undefined)).move(shop, id, undefined, { to: { device: linux.id, name: linux.name } })
+    const web = join(root, "build-box", "worktrees", "shop-fix", "web")
+    linux.readHead = async (path) => {
+      if (path === web) throw new Error("Could not read web HEAD")
+    }
+    const refused = move()
+    const failed = await moveShop(refused)
+    assert.ok(failed.kind === "kept-here" && failed.reason.includes("Could not read web HEAD"), JSON.stringify(failed))
+    assert.equal(mac.store.execution(shopPlaced.session)?.state, "here")
+    assert.equal(linux.store.arrivalAnswer(refused)?.kind, "refused")
+    assert.deepEqual(linux.store.worktrees().filter((row) => row.thread === shopPlaced.thread), [])
+    await linux.arrivals.resume()
+    assert.ok(linux.handed && linux.handed.move === refused)
+    assert.equal((await linux.arrivals.handOver(linux.handed)).phase, "refused")
+    linux.readHead = undefined
+    linux.failAttach = true
+    const rolledBack = move()
+    const interruptedWrite = await moveShop(rolledBack)
+    linux.failAttach = false
+    assert.ok(interruptedWrite.kind === "kept-here" && interruptedWrite.reason.includes("Interrupted after writing checkout rows"), JSON.stringify(interruptedWrite))
+    assert.equal(mac.store.execution(shopPlaced.session)?.state, "here")
+    assert.equal(linux.store.arrivalAnswer(rolledBack)?.kind, "refused")
+    assert.deepEqual(linux.store.worktrees().filter((row) => row.thread === shopPlaced.thread), [], "the claim rolls back its checkout rows too")
+
+    const id = move()
+    // The owner may see the claim and move on before the destination finishes the hand-over.
+    const starts = linux.invoked.length
+    const interrupted = Promise.withResolvers<void>()
+    linux.onArrived = () => {
+      interrupted.resolve()
+      throw new Error("Stopped before starting the project")
+    }
+    const outcome = await heldCheckout(linux, id, web, () => moveShop(id))
     assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
+    await interrupted.promise
+    linux.onArrived = undefined
     const here = join(root, "build-box", "worktrees", "shop-fix")
     assert.equal(readFileSync(join(here, "api", "a.txt"), "utf8"), "one, changed in the api\n", "the first repository's change came")
     assert.equal(readFileSync(join(here, "web", "page.html"), "utf8"), "<p>changed in the web</p>\n", "and the other's, at its place inside")
@@ -479,6 +771,12 @@ try {
     assert.equal(back.kind, "moved", JSON.stringify(back))
     assert.equal(readFileSync(join(thread, "web", "page.html"), "utf8"), "<p>changed again on build-box</p>\n", "back into the project worktree it left on the studio")
     assert.equal(mac.store.execution(shopPlaced.session)?.state, "here")
+    const restarted = linux.restart()
+    await restarted.resume()
+    assert.ok(linux.handed && linux.handed.move === id)
+    assert.equal((await restarted.handOver(linux.handed)).phase, "failed")
+    assert.equal(linux.invoked.length, starts, "an interrupted hand-over cannot start a Thread that has moved on")
+    assert.deepEqual(linux.store.worktrees().filter((row) => row.thread === shopPlaced.thread), rows)
   }
 
   console.log("device moves: ok")

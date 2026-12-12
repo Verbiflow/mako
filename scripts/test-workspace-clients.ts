@@ -36,6 +36,18 @@ try {
   assert.equal((await clients.ready("b")).activeId, second.activeId)
   assert.notEqual((await clients.ready("a")).activeId, second.activeId)
 
+  const calls: string[] = []
+  await second.active.setCwd(b, {
+    conversation: "remote",
+    where: "another computer",
+    call: async (channel) => {
+      calls.push(channel)
+      return { value: JSON.stringify({ cwd: b, files: [], ahead: 0, behind: 0 }) }
+    },
+  })
+  await second.active.gitStatus()
+  assert.deepEqual(calls, ["mako:git-status"], "opening a remote folder leaves the first read to the window")
+
   const home = join(root, "home")
   await mkdir(home)
   await assert.rejects(clients.home(join(root, "missing")), "a home that isn't there is refused")

@@ -2,6 +2,10 @@ import assert from "node:assert/strict"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { McpListServer } from "@mako/host/contracts/mcp-skills-integrations"
+import { readyForMove } from "@mako/host/conversations/move-arrival"
+import { PreferenceStore } from "@mako/host/harnesses/preferences"
+import type { Preferences } from "@mako/protocol/preferences"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { PREFERENCE_SCHEMAS, type AccountMcpList } from "@mako/host/contracts/preferences"
 import { McpList } from "@mako/host/tools/mcp-list"
@@ -91,6 +95,169 @@ try {
   assert.equal(account.linear, undefined, "a month-old removal is forgotten")
   assert.ok(JSON.parse(await readFile(join(root, "laptop", "mcp-list-account.json"), "utf8")).servers.notes, "what they agreed on is kept")
   console.log("ok  removals are forgotten after a month, and looks don't overlap")
+  await checkMove(root)
 } finally {
   await rm(root, { recursive: true, force: true })
+}
+
+function moving(folder: string, servers: McpListServer[]) {
+  const local = new McpList(join(folder, "servers.json"), memorySecrets())
+  const counts = { reads: 0, writes: 0, warm: 0 }
+  const applied: string[] = []
+  const logs: string[] = []
+  const remote = (entries: McpListServer[]): Preferences => ({
+    "mcp.list": { at: 1, op: "fixture", value: Object.fromEntries(entries.map((server) => [server.name, { server, at: 1 }])) },
+  })
+  let held = remote(servers)
+  let revision = 1
+  const answer = () => ({ account: "fixture", preferences: held, revision })
+  const account = {
+    read: async () => { counts.reads++; return answer() },
+    write: async (edits: Preferences) => {
+      counts.writes++
+      held = { ...held, ...edits }
+      revision++
+      return answer()
+    },
+  }
+  const preferences = new PreferenceStore({
+    file: join(folder, "preferences.json"), account: async () => account, announce: () => {},
+    log: (message, fields) => logs.push(message + JSON.stringify(fields)),
+  })
+  const list = {
+    servers: () => local.servers(),
+    change: async (change: Parameters<McpList["change"]>[0]) => {
+      applied.push(change.action === "put" ? change.server.name : change.name)
+      await local.change(change)
+    },
+  }
+  const mirror = new McpListAccount({
+    list,
+    file: join(folder, "agreed.json"),
+    read: () => preferences.value("mcp.list") ?? {},
+    write: (value) => preferences.setAndConfirm("mcp.list", value),
+  })
+  const arrive = () => readyForMove({
+    workspaceSettled: async () => ({ path: folder }),
+    refreshMcp: async () => {
+      await preferences.syncForMove()
+      await mirror.followForMove()
+    },
+    warm: async () => { counts.warm++ },
+  }, { folder, harnesses: ["fixture"] })
+  const depart = async () => {
+    await mirror.followForMove()
+    await preferences.syncForMove()
+  }
+  return {
+    local, list, mirror, arrive, depart, counts, applied, preferences, account, logs,
+    replace: (next: McpListServer[]) => { held = remote(next); revision++ },
+  }
+}
+
+async function checkMove(root: string) {
+  const server = { name: "fixture", transport: "http" as const, url: "https://example.com/mcp", enabled: true, secrets: [] }
+  const second = { ...server, name: "another" }
+  const device = moving(join(root, "partial"), [server, second])
+  const apply = device.list.change
+  device.list.change = async (change) => {
+    if (change.action === "put" && change.server.name === second.name) throw new Error("private fixture detail")
+    await apply(change)
+  }
+  await assert.rejects(device.arrive(), /Couldn’t refresh MCP definitions/)
+  assert.equal(device.counts.warm, 0)
+  assert.deepEqual(device.applied, [server.name])
+  assert.deepEqual(await device.mirror.follow(), { here: [], account: [] }, "background repair tolerates the same failure")
+  await assert.rejects(device.depart(), /^Error: Couldn’t refresh MCP definitions\.$/)
+  device.list.change = apply
+  await device.arrive()
+  assert.deepEqual(device.applied, [server.name, second.name], "only the missing change is retried")
+  assert.equal(device.counts.warm, 1)
+  const reads = device.counts.reads
+  await device.arrive()
+  assert.deepEqual(device.counts, { reads: reads + 1, writes: 0, warm: 2 })
+  assert.equal(device.applied.length, 2)
+  console.log("ok  a partial apply prevents warmup and a successful retry keeps the unchanged path to one read")
+
+  const overlap = moving(join(root, "overlap"), [server])
+  await overlap.preferences.syncForMove()
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const working = overlap.list.change
+  overlap.list.change = async () => {
+    entered.resolve()
+    await release.promise
+    throw new Error("private fixture detail")
+  }
+  const background = overlap.mirror.follow()
+  await entered.promise
+  const refused = assert.rejects(overlap.depart(), /^Error: Couldn’t refresh MCP definitions\.$/)
+  release.resolve()
+  await Promise.all([refused, background])
+  overlap.list.change = working
+  await overlap.arrive()
+  assert.equal(overlap.counts.warm, 1)
+
+  const stale = moving(join(root, "changed"), [server])
+  const first = stale.list.change
+  stale.list.change = async (change) => {
+    await first(change)
+    stale.replace([second])
+    await stale.preferences.syncForMove()
+  }
+  await assert.rejects(stale.arrive(), /MCP/)
+  assert.equal(stale.counts.warm, 0)
+  stale.list.change = first
+  await stale.arrive()
+  assert.deepEqual(await stale.local.servers(), [second])
+  console.log("ok  joining background repair shares failures, and a newer account list invalidates an earlier apply")
+
+  const silent = moving(join(root, "unapplied"), [server])
+  const change = silent.list.change
+  silent.list.change = async () => {}
+  await assert.rejects(silent.arrive(), /MCP/)
+  silent.list.change = change
+  await silent.arrive()
+  assert.deepEqual(await silent.local.servers(), [server], "the missed put cannot become an outgoing removal")
+  assert.equal(silent.counts.writes, 0)
+
+  const offline = moving(join(root, "offline-write"), [])
+  await offline.local.change({ action: "put", server })
+  const write = offline.account.write
+  let attempts = 0
+  offline.account.write = async () => { attempts++; throw new Error("private fixture detail") }
+  await assert.rejects(offline.arrive(), /MCP/)
+  assert.equal(offline.counts.warm, 0)
+  assert.equal(attempts, 1)
+  assert.ok(!offline.logs.join("").includes("private fixture detail"))
+  offline.account.write = write
+  await offline.arrive()
+  assert.equal(offline.counts.warm, 1)
+  assert.equal(offline.counts.writes, 1)
+  console.log("ok  a queued preference edit needs a receipt before warmup")
+
+  const full = moving(join(root, "full"), [])
+  const entries = Array.from({ length: 65 }, (_, i) => ({ ...server, name: "part-" + i }))
+  full.list.servers = async () => entries
+  await assert.rejects(full.depart(), /MCP/)
+  await assert.rejects(full.arrive(), /MCP/)
+  assert.equal(full.counts.writes, 0)
+  assert.equal(full.counts.warm, 0)
+  entries.pop()
+  await full.depart()
+  assert.equal(full.counts.writes, 1)
+  assert.equal(full.counts.reads, 2, "one for the failed arrival and one strict departure check after publishing")
+  assert.equal(Object.keys(full.preferences.value("mcp.list") ?? {}).length, 64)
+
+  const large = moving(join(root, "large"), [])
+  for (let i = 0; i < 12; i++) await large.local.change({ action: "put", server: { ...server, name: "part-" + i, url: server.url + "/" + "a".repeat(1500) } })
+  await assert.rejects(large.depart(), /MCP/)
+  await assert.rejects(large.arrive(), /MCP/)
+  assert.equal(large.counts.writes, 0)
+  assert.equal(large.counts.warm, 0)
+  assert.deepEqual(await large.mirror.follow(), { here: [], account: [] })
+  for (let i = 1; i < 12; i++) await large.local.change({ action: "remove", name: "part-" + i })
+  await large.depart()
+  assert.equal(large.counts.writes, 1)
+  console.log("ok  an oversized list cannot claim readiness or lose edits before the person reduces it")
 }

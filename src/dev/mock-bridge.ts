@@ -1202,6 +1202,41 @@ export function installMockBridge() {
   }
   let mockTelemetry = { usage: true, errors: true }
   const projects = mockProjects(emit)
+  async function cancelLive(id: string) {
+    const session = acpSessions.get(id)
+    if (!session) return
+    const next: LiveSessionState = {
+      ...session,
+      status: "ready",
+      lastStop: "canceled",
+      backgroundTasks: 0,
+    }
+    acpSessions.set(id, next)
+    const snapshot = liveSnapshots.get(id)
+    if (snapshot) {
+      const waiting = snapshot.requests.find((request) => request.status === "queued" && request.accountSwitch)
+      const requests = snapshot.requests.filter(request => request !== waiting)
+        .map(request => request.status === "dispatching" ? { ...request, status: "interrupted" as const } : request)
+      const updated = {
+        ...snapshot,
+        session: next,
+        permissions: [],
+        requests,
+        revision: snapshot.revision + 1,
+      }
+      liveSnapshots.set(id, updated)
+      emit({
+        type: "live-batch",
+        batch: { id, revision: updated.revision, session: next, permissions: [], updates: [], requests },
+      })
+      // Stopping the background work frees the session; the waiting message switches it and sends.
+      if (waiting) {
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        await window.mako!.livePrompt(id, waiting.id, waiting.text, waiting.attachments)
+      }
+    }
+  }
+
   window.mako = {
     ...mockApexes(emit),
     ...mockBelonging(),
@@ -3560,38 +3595,15 @@ export function installMockBridge() {
       emit({ type: "live-batch", batch: { id, revision: next.revision, updates: [], turnWait: null } })
       return true
     },
-    liveCancel: async (id: string) => {
-      const session = acpSessions.get(id)
-      if (!session) return
-      const next: LiveSessionState = {
-        ...session,
-        status: "ready",
-        lastStop: "canceled",
-        backgroundTasks: 0,
-      }
-      acpSessions.set(id, next)
+    liveCancel: cancelLive,
+    liveCancelRequest: async (id: string, expected: string | null) => {
       const snapshot = liveSnapshots.get(id)
-      if (snapshot) {
-        const waiting = snapshot.requests.find((request) => request.status === "queued" && request.accountSwitch)
-        const requests = snapshot.requests.filter((request) => request !== waiting)
-        const updated = {
-          ...snapshot,
-          session: next,
-          permissions: [],
-          requests,
-          revision: snapshot.revision + 1,
-        }
-        liveSnapshots.set(id, updated)
-        emit({
-          type: "live-batch",
-          batch: { id, revision: updated.revision, session: next, permissions: [], updates: [], requests },
-        })
-        // Stopping the background work frees the session; the waiting message switches it and sends.
-        if (waiting) {
-          await new Promise((resolve) => setTimeout(resolve, 600))
-          await window.mako!.livePrompt(id, waiting.id, waiting.text, waiting.attachments)
-        }
-      }
+      if (!snapshot || !acpSessions.has(id)) return false
+      const running = snapshot.requests.filter(request => request.status === "dispatching")
+      if (expected === null ? running.length > 0 || snapshot.session.status === "running" || snapshot.session.status === "starting"
+        : !expected.trim() || running.length !== 1 || running[0]?.id !== expected) return false
+      await cancelLive(id)
+      return true
     },
     livePrewarm: async () => "unchanged" as const,
     launchPrewarm: async () => {},
