@@ -1,3 +1,4 @@
+import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -140,7 +141,7 @@ export class LiveAutoContinue {
    * say (`continueTurnPrompt`). `since`: when the cut was, for the account of what moved since, beneath those words
    * (`finResumedText`). Asked again under the same `requestId`, it changes nothing.
    */
-  continueNow(id: string, input: { requestId: string; reason: InterruptionReason; continues: string; stopped?: readonly string[]; stayed?: boolean; actor: Actor; brief?: string; since?: number }): void {
+  continueNow(id: string, input: { requestId: string; reason: InterruptionReason; continues: string; operations?: DeviceReceipt[]; stopped?: readonly string[]; stayed?: boolean; actor: Actor; brief?: string; since?: number }): void {
     const resident = this.access.resident(id)
     if (!resident) throw new Error("This conversation is no longer available")
     if (resident.snapshot.requests.some((request) => request.id === input.requestId)) return
@@ -158,7 +159,7 @@ export class LiveAutoContinue {
       id: input.requestId,
       createdAt: Date.now(),
       notification: resident.snapshot.requests.find((request) => request.id === input.continues)?.notification,
-      text: brief ? `${brief.digest ? DIGEST_AGAIN : BRIEF_AGAIN}\n\n${brief.text}` : continueTurnPrompt(input.reason, "mako", input.stopped ?? resident.snapshot.requests.find((request) => request.id === input.continues)?.interruption?.stopped, { stayed: input.stayed === true }),
+      text: brief ? `${brief.digest ? DIGEST_AGAIN : BRIEF_AGAIN}\n\n${brief.text}` : continueTurnPrompt(input.reason, "mako", input.stopped ?? resident.snapshot.requests.find((request) => request.id === input.continues)?.interruption?.stopped, { stayed: input.stayed === true, operations: input.operations }),
       ...(brief && brief.digest && { displayText: "", digest: carriedDigest(brief.digest) }),
       attachments: [],
       tuning,

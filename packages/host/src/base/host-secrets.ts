@@ -5,7 +5,7 @@ import type { HostEnvironment } from "./host-environment.js"
 import { hostWarn } from "./host-log.js"
 import { processKeychain } from "./keychain.js"
 import { nodePlatform, onMac } from "./platform.js"
-import { adoptingLegacy, aesSealer, fileKey, fileSecrets, legacyFiles, memorySecrets, type LegacyFiles, type SecretKey, type SecretKind, type Secrets, SecretLocked } from "./secrets.js"
+import { adoptingLegacy, aesSealer, fileKey, fileSecrets, legacyFiles, memorySecrets, type LegacyFiles, type SecretSealer, type SecretKey, type SecretKind, type Secrets, SecretLocked } from "./secrets.js"
 import { chromiumSafeStorage, keychainReachable, type LegacySafeStorage } from "./secure-storage.js"
 import { keychainWrappingKeys, type WrappingKeys } from "./wrapping-keys.js"
 import { GrantedSecrets } from "./secret-grants.js"
@@ -58,6 +58,7 @@ export interface SecretKeyHandover {
 }
 
 export interface HostSecrets {
+  deviceAnswers: SecretSealer
   secrets: Secrets
   handover: SecretKeyHandover
 }
@@ -137,6 +138,7 @@ export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, hando
     }
   }
   return {
+    deviceAnswers: aesSealer(key, { identify: true }),
     secrets: new GrantedSecrets(adoptingLegacy(fileSecrets(join(userRoot, "secrets"), aesSealer(key)), {
       encryption: safeStorage,
       ...legacyFiles(legacy),
@@ -164,6 +166,7 @@ export interface DomainSecrets {
 
 /** A host's secrets: every domain's, and the desktop's handover of the key that opens them. */
 export interface HostSecretStore extends DomainSecrets {
+  deviceAnswers?(): SecretSealer
   /** After host calls drain, release an opened broker without opening a secret store just to stop it. */
   close?(): Promise<void>
   readonly handover: SecretKeyHandover
@@ -207,6 +210,7 @@ export function hostSecretStore({ userRoot, appName }: Pick<HostEnvironment, "us
     ...(keyFile !== undefined && { keyFile }),
   }))
   return {
+    deviceAnswers: () => host().deviceAnswers,
     secrets: openedSecrets(() => host().secrets),
     handover: {
       wanted: () => host().handover.wanted(),

@@ -1,4 +1,5 @@
-import { DeviceControlAnswerSchema, DeviceControlCallSchema, MachineDevicesAnswerSchema, deviceControlFits, machineDeviceControlPath, machineDevicesPath } from "@mako/protocol/device-control"
+import { z } from "zod"
+import { DEVICE_OPERATIONS_HEADER, type DeviceReceipt, DeviceControlAnswerSchema, DeviceControlCallSchema, MachineDevicesAnswerSchema, deviceControlFits, machineDeviceControlPath, machineDevicesPath } from "@mako/protocol/device-control"
 import { errorMessage } from "../base/error-message.js"
 import { hostStopping, untilStopped } from "../base/host-stopping.js"
 import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -27,7 +28,7 @@ async function callAccount(link: MachineAccountLink, path: string, init: { metho
   const authorization = `Bearer ${link.credential}`
   const request: RequestInit = init.method === "POST"
     ? { method: "POST", headers: { authorization, "content-type": "application/json" }, body: init.body, signal: within }
-    : { method: "GET", headers: { authorization }, signal: within }
+    : { method: "GET", headers: { authorization, [DEVICE_OPERATIONS_HEADER]: "1" }, signal: within }
   const response = await untilStopped(fetch(url, request), within)
   return { status: response.status, text: await untilStopped(response.text(), within) }
 }
@@ -55,6 +56,9 @@ export function machineDeviceReach(link: () => MachineAccountLink | null, runner
         id: device.id,
         name: device.name,
         kind: device.kind,
+        ...(device.apiRuns && { apiRuns: true }),
+        ...(device.operations !== undefined && { operations: device.operations }),
+        ...(device.wakePeer && { wakePeer: device.wakePeer }),
         ...(device.platform && { platform: device.platform }),
         ...(device.createdAt && { createdAt: device.createdAt }),
         ...(device.lastSeenAt && { lastSeenAt: device.lastSeenAt }),
@@ -95,4 +99,27 @@ export function machineDeviceReach(link: () => MachineAccountLink | null, runner
       }
     },
   }
+}
+
+const AnsweredSchema = z.lazy(() => z.object({ state: z.literal("answered") }).strict())
+
+/** A replacement machine only reads a disposition. It never receives the command that could issue it again. */
+export async function reconcileDeviceCalls(link: MachineAccountLink, thread: string, operations: DeviceReceipt[]): Promise<DeviceReceipt[]> {
+  const reach = machineDeviceReach(() => link)
+  const caller = { thread, label: "Recover device operations", tier: "ask" } as const
+  const signal = AbortSignal.timeout(8_000)
+  return Promise.all(operations.map(async (receipt): Promise<DeviceReceipt> => {
+    if (receipt.state !== "unknown") return receipt
+    const device = { id: receipt.device, name: receipt.device }
+    const command = { action: "device-receipt", effect: receipt.action, id: receipt.id }
+    try {
+      const auth = await untilStopped(Promise.resolve(reach.authorize?.("", device, caller, command)), signal)
+      signal.throwIfAborted()
+      const reply = await reach.call(device, "mako:control-remote", [{ ...caller, ...auth }, command], signal)
+      if (AnsweredSchema.safeParse(reply).success) return { ...receipt, state: "answered" }
+    } catch {
+      // Missing evidence, including a revoked grant or an offline device, always leaves the outcome unknown.
+    }
+    return receipt
+  }))
 }

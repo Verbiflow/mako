@@ -450,6 +450,15 @@ export class DeviceTrustHost {
 
   // ── Calls from elsewhere ──────────────────────────────────────────────────────────────────────────────────────────
 
+  async operationIdentity(): Promise<TrustFacts | undefined> {
+    return this.#deps.account.facts()
+  }
+
+  /** A local approval can outlast a grant, or the person can revoke it while answering. */
+  operationAllowed(grant: Grant): boolean {
+    return grant.expires > this.#now() && !this.#state.revoked.includes(grant.id)
+  }
+
   /**
    * One call from elsewhere, checked under the protection mode. The switch and the Thread's access were held before;
    * this is the grant. Only a call whose one fault is that no grant covers it asks the person, and only in `enforce`.

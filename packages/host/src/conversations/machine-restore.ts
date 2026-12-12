@@ -1,3 +1,4 @@
+import { DEVICE_OPERATIONS_HEADER, type DeviceReceipt } from "@mako/protocol/device-control"
 import { fetch as fetchWith } from "undici"
 import { KeptSaveSchema, type MachineSave } from "@mako/protocol/saves"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
@@ -22,14 +23,15 @@ import { applyArrivalCheckout, openArrivedSessions, type MoveArrivalDeps, type M
 
 export type MachineRestoreDeps = {
   arrival: MoveArrivalDeps
-  continueTurn(conversationId: string, input: { requestId: string; reason: "machine-lost"; continues: string; actor: Actor }): void
+  reconcile?(conversation: string, operations: DeviceReceipt[]): Promise<DeviceReceipt[]>
+  continueTurn(conversationId: string, input: { requestId: string; reason: "machine-lost"; continues: string; operations?: DeviceReceipt[]; actor: Actor }): void
 }
 
 export type Restored = { from: number; ms: number; conversations: number; continued: number; checkout: "applied" | "staged" | "copy" | "arrived" | "none" }
 
 /** The save the Thread's object keeps, and the generation that took it. */
 export async function readSave(link: MachineSaveLink): Promise<{ save: MachineSave; generation: number } | undefined> {
-  const response = await fetchWith(link.save.url, { headers: { authorization: link.save.authorization }, signal: AbortSignal.timeout(30_000) })
+  const response = await fetchWith(link.save.url, { headers: { authorization: link.save.authorization, [DEVICE_OPERATIONS_HEADER]: "1" }, signal: AbortSignal.timeout(30_000) })
   if (response.status === 404) return undefined
   if (!response.ok) throw new Error(`the Thread's save couldn't be read: the cloud answered ${response.status}`)
   const kept = KeptSaveSchema.parse(await response.json())
@@ -73,7 +75,10 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
   let continued = 0
   for (const conversation of save.conversations) {
     if (!conversation.turn) continue
+    const saved = conversation.turn.operations
+    const operations = saved && deps.reconcile ? await deps.reconcile(conversation.conversationId, saved).catch(() => saved) : saved
     deps.continueTurn(conversation.conversationId, {
+      ...(operations?.length && { operations }),
       requestId: namedUuid(`mako restore\0${move}\0${conversation.conversationId}\0continue`),
       reason: "machine-lost",
       continues: conversation.turn.requestId,

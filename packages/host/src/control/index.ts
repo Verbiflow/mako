@@ -1,3 +1,5 @@
+import { DeviceOperations } from "./device-operations.js"
+import type { SecretSealer } from "../base/secrets.js"
 import { existsSync, readlinkSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { BrowserService } from "@mako/control-runtime/browser"
@@ -158,6 +160,8 @@ export interface ControlConfig {
   simulatorTools?: SimulatorTools
   /** This device's switch, audit and grants for Threads elsewhere, made as the host started (`openDeviceTrust`). */
   deviceTrust?: DeviceTrustParts
+  deviceAnswers?(): SecretSealer
+  wakePeer?(device: string): Promise<void>
   /** On a cloud machine: its desktop for its agents' computer use, started by its agent if it isn't (`MachineRuntime.desktop`). */
   desktopOnDemand?: () => Promise<MachineDesktopAnswer>
 }
@@ -460,7 +464,13 @@ export function openControl(
     running: (binding) => sessions.running(binding),
     call: (binding, command, signal) => sessions.call(binding, command, signal),
     stop: (binding) => sessions.stop(binding),
-  }, () => "This device", { store: transfers, access: deviceAccess, ...(config.deviceTrust && { trust: config.deviceTrust.trust }) })
+  }, () => "This device", {
+    store: transfers, access: deviceAccess, wakePeer: config.wakePeer,
+    ...(config.deviceTrust && {
+      trust: config.deviceTrust.trust,
+      operations: new DeviceOperations(join(environment.userRoot, "devices", "operations.sqlite"), config.deviceAnswers?.()),
+    }),
+  })
   return {
     remoteHost,
     deviceAccess,

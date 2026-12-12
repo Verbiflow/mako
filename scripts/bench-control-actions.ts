@@ -20,6 +20,7 @@
  * it and throttles its timers.
  * Chromium: CHROMIUM_EXECUTABLE, else Chrome for Testing or the system Chrome binary, always with a scratch profile.
  */
+import sharp from "sharp"
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
@@ -43,6 +44,7 @@ const { values: flags } = parseArgs({
   options: { out: { type: "string" }, runs: { type: "string" }, only: { type: "string" }, visible: { type: "boolean" }, pause: { type: "string" }, three: { type: "string" } },
 })
 const RUNS = Number(flags.runs ?? 20)
+if (!Number.isSafeInteger(RUNS) || RUNS < 1) throw new Error("--runs must be a positive integer")
 const WARMUP = 3
 const PAUSE_MS = Number(flags.pause ?? 0)
 const candidates = [
@@ -55,8 +57,8 @@ const candidates = [
 ]
 const executable = candidates.find((path) => path && existsSync(path))
 if (!executable) {
-  console.log("Action benchmark skipped: no Chromium found; set CHROMIUM_EXECUTABLE")
-  process.exit(0)
+  console.log("Cannot benchmark actions: no Chromium found; set CHROMIUM_EXECUTABLE")
+  process.exit(1)
 }
 
 // ---- Instrumentation -------------------------------------------------------------------------------------------
@@ -128,6 +130,7 @@ const appPage = `<!doctype html><title>Bench app</title>
 window.__events = [];
 const mark = (type) => window.__events.push({ type, t: performance.timeOrigin + performance.now() });
 addEventListener("mousedown", () => mark("mousedown"), true);
+addEventListener("mouseup", () => mark("mouseup"), true);
 addEventListener("click", () => mark("click"), true);
 addEventListener("input", () => mark("input"), true);
 addEventListener("keydown", () => mark("keydown"), true);
@@ -249,8 +252,11 @@ const toolResult = z.object({
   isError: z.boolean().optional(),
   content: z.array(z.looseObject({ type: z.string(), text: z.string().optional() })),
 })
+async function runCell(code: string) {
+  return toolResult.parse(await client.callTool({ name: "js", arguments: { code, timeout_ms: 30_000 } }))
+}
 async function js(code: string) {
-  const result = toolResult.parse(await client.callTool({ name: "js", arguments: { code, timeout_ms: 30_000 } }))
+  const result = await runCell(code)
   const text = result.content
     .filter((block) => block.type === "text")
     .map((block) => block.text ?? "")
@@ -272,14 +278,16 @@ interface Flow {
   check: string
   /** Page event whose arrival time is reported, if the call sends input. */
   event?: string
+  pixels?: boolean
 }
 const app = `${origin}/app`
 const reset = `await state.tab.navigate(${JSON.stringify(app)}); await state.tab.evaluate("window.scrollTo(0,0)")`
 const flows: Flow[] = [
   {
     name: "observe",
-    call: "await state.tab.observe()",
-    check: "true",
+    setup: `state.label = await state.tab.evaluate("document.getElementById('inc').textContent='Fresh '+Math.random()")`,
+    call: "state.observation = await state.tab.observe()",
+    check: "state.observation.nodes.some(node => node.name === state.label && node.role === 'button' && node.ref)",
   },
   {
     name: "click by locator",
@@ -330,8 +338,14 @@ const flows: Flow[] = [
   },
   {
     name: "screenshot",
+    setup: `state.red = 255 - (state.red ?? 0); await state.tab.evaluate((red) => {
+      const patch = document.createElement("div")
+      patch.style.cssText = "position:fixed;inset:0 auto auto 0;width:64px;height:64px;background:rgb("+red+",0,0)"
+      document.body.append(patch)
+    }, state.red)`,
     call: "state.shot = await state.tab.screenshot()",
-    check: "true",
+    check: "!!state.shot.view && state.shot.data.length > 0 && state.shot.coordinates.imageWidth > 0 && state.shot.coordinates.imageHeight > 0",
+    pixels: true,
   },
   {
     name: "click then waitFor text (page answers in 150 ms)",
@@ -343,8 +357,8 @@ const flows: Flow[] = [
   {
     name: "click then observe (a typical step)",
     setup: `state.before = await state.tab.evaluate("window.__events.length=0, window.count")`,
-    call: `await state.tab.locator({role:"button",name:"Increment"}).click(); await state.tab.observe()`,
-    check: `(await state.tab.evaluate("window.count")) === state.before + 1`,
+    call: `await state.tab.locator({role:"button",name:"Increment"}).click(); state.observation = await state.tab.observe()`,
+    check: `(await state.tab.evaluate("window.count")) === state.before + 1 && state.observation.nodes.some(node => node.name === "Count " + (state.before + 1))`,
     event: "click",
   },
 ]
@@ -418,7 +432,19 @@ for (const flow of flows) {
     )
     const timers = firedTimers.filter((timer) => timer.at >= start && timer.at <= end)
     const sleeps = timers.reduce((sum, timer) => sum + timer.delay, 0)
-    const ok = lastLine(await js(`const ok = ${flow.check}; return ok`)) === "true"
+    let ok = lastLine(await js(`const ok = ${flow.check}; return ok`)) === "true"
+    if (flow.pixels) {
+      // Check the picture the agent actually got, outside the timed call. Each navigation changes the marker.
+      const shot = await runCell("emitImage(state.shot); return state.red")
+      const bytes = z.string().parse(shot.content.find((block) => block.type === "image")?.data)
+      const pixel = await sharp(Buffer.from(bytes, "base64")).extract({ left: 16, top: 16, width: 1, height: 1 }).raw().toBuffer()
+      const expected = Number(lastLine(shot.content.map((block) => block.text ?? "").join("\n").trim()))
+      ok &&= !shot.isError && Math.abs(pixel[0]! - expected) <= 4 && pixel[1]! <= 4 && pixel[2]! <= 4
+    }
+    if (flow.event === "click") {
+      const order = lastLine(await js(`return await state.tab.evaluate("window.__events.map(e=>e.type).join(',')")`))
+      ok &&= order === "mousedown,mouseup,click"
+    }
     let toEvent: number | null = null
     let afterEvent: number | null = null
     if (flow.event) {
@@ -430,7 +456,11 @@ for (const flow of flows) {
         afterEvent = hostEnd - at
       }
     }
-    if (run < 0) continue
+    if (flow.event && toEvent === null) ok = false
+    if (run < 0) {
+      if (!ok) throw new Error(`Warmup failed for ${flow.name}`)
+      continue
+    }
     for (const call of calls) methods[call.method] = (methods[call.method] ?? 0) + 1
     samples.push({
       trip: end - start,
@@ -534,7 +564,7 @@ const environment = {
   runs: RUNS,
   visible: flags.visible === true,
   pauseMs: PAUSE_MS,
-  chromiumFlags: process.env.CHROMIUM_FLAGS ?? "",
+  chromiumFlags: [...ownProfileChromiumFlags(), process.env.CHROMIUM_FLAGS].filter(Boolean).join(" "),
   pageTimer,
 }
 console.log(`\n${environment.platform}/${environment.arch}, ${environment.cpus} CPUs, load ${environment.loadavg.join(" ")}; p50/p95 ms over ${RUNS} runs each`)
@@ -547,4 +577,4 @@ await runtime.close?.()
 chromium.kill("SIGKILL")
 server.close()
 await rm(root, { recursive: true, force: true }).catch(() => {})
-process.exit(0)
+process.exit(!Object.keys(results).length || Object.values(results).some((flow) => flow.failures) || (flags.three && !sceneResult) ? 1 : 0)

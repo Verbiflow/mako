@@ -61,9 +61,12 @@ export const PROTOCOL_VERSION = 1
  * machine reads the account's devices, and the account relays its control operations to a device's host, which takes
  * them from the account for that cloud Thread alone (`device-control.ts`, `DEVICE_CONTROL_LINK_VERSION`). 39 says a machine goes on with a turn that ran as its
  * device's cloud checkpoint was taken, as a lost machine's turn goes on (`machine-lost`), when a continue carries one
- * (`LOST_TURN_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
+ * (`LOST_TURN_LINK_VERSION`). 40 adds device operation receipts (`DEVICE_OPERATIONS_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 39
+export const LINK_VERSION = 40
+
+/** A device that understands a signed operation ticket, a deadline and a receipt lookup. */
+export const DEVICE_OPERATIONS_LINK_VERSION = 40
 
 /** The first link version a runtime may send `activity` on; a gateway that agreed less never sees one. */
 export const ACTIVITY_VERSION = 2

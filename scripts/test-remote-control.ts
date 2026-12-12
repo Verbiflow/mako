@@ -1,3 +1,4 @@
+import "./test-device-operations.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -189,8 +190,10 @@ try {
     await assert.rejects(caller.call("c1", "studio", { action: "observe" }, signal), /^Error: studio is offline \(last seen 7m ago\)/)
     devices[1] = { ...devices[1]!, link: { up: true, at: new Date(now).toISOString(), quiet: false } }
     const cancel = new AbortController()
-    answer = () => new Promise(() => undefined)
+    const dispatched = Promise.withResolvers<void>()
+    answer = () => { dispatched.resolve(); return new Promise(() => undefined) }
     const hung = caller.call("c1", "studio", { action: "observe" }, cancel.signal)
+    await dispatched.promise
     cancel.abort()
     await assert.rejects(hung, /^Error: Cancelled before studio answered; whether it ran there isn't known/)
   }

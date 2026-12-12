@@ -40,6 +40,7 @@ export type MachineTrackerDeps = {
   remembered(harness: string, nativeId: string): { modeId?: string; settings?: SessionSettings } | null | undefined
   store(): TrackerStore | undefined
   sendRecords(link: RecordsLink, paths: string[]): Promise<SentRecords[]>
+  reconcile?(gateway: MachineGateway): MachineRestoreDeps["reconcile"]
   arrival: MoveArrivalDeps
   /** What the rest of the Thread is read from, as a departure reads it: the journal's outside files and file history. */
   carry?: ThreadCarryDeps
@@ -152,7 +153,7 @@ export function openMachineTracker(deps: MachineTrackerDeps): MachineTracker {
     async restore(gateway, generation) {
       // Held until it's done; a restore that fails stays held, and the runtime tries it again before it speaks.
       saves.hold()
-      const restored = await restoreSave({ arrival: deps.arrival, continueTurn: deps.live.continueTurn }, saveLink(gateway, deps.records(gateway)), gateway.machine, generation)
+      const restored = await restoreSave({ arrival: deps.arrival, reconcile: deps.reconcile?.(gateway), continueTurn: deps.live.continueTurn }, saveLink(gateway, deps.records(gateway)), gateway.machine, generation)
       if (!restored) {
         saves.released("nothing to restore")
         return undefined

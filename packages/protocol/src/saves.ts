@@ -1,3 +1,4 @@
+import { DEVICE_RECEIPTS_PER_TURN, DeviceReceiptSchema } from "./device-control.js"
 import { z } from "zod"
 import { MoveCarryRefSchema, MoveCheckpointSchema } from "./moves.js"
 
@@ -46,7 +47,7 @@ export const SavedConversationSchema = z.lazy(() => z.object({
   /** Its launch settings as its harness's own (a model, an effort), read by the host that opens it. */
   tuning: z.json().optional(),
   /** The turn that was running when the save was taken: the request it answers, and the call it was in, in a line. */
-  turn: z.object({ requestId: z.string().min(1).max(200), running: z.string().min(1).max(200).optional() }).strict().optional(),
+  turn: z.object({ operations: z.array(DeviceReceiptSchema).max(DEVICE_RECEIPTS_PER_TURN).optional(), requestId: z.string().min(1).max(200), running: z.string().min(1).max(200).optional() }).strict().optional(),
 }).strict())
 export type SavedConversation = z.infer<typeof SavedConversationSchema>
 

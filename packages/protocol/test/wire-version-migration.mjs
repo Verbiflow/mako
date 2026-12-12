@@ -26,10 +26,10 @@ describe("Session order and borrowing version migration", () => {
     assert.equal(APEX_CLOUD_CONTROL_LINK_VERSION, 37)
     assert.equal(DEVICE_CONTROL_LINK_VERSION, 38)
     assert.equal(LOST_TURN_LINK_VERSION, 39)
-    assert.equal(LINK_VERSION, 39)
+    assert.equal(LINK_VERSION, 40)
     assert.equal(PROTOCOL_VERSION, 1)
     assert.equal(SUPPORTED_VERSIONS.min, 1)
-    for (const maximum of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]) assert.equal(negotiate(SUPPORTED_VERSIONS, { min: 1, max: maximum }), maximum)
+    for (const maximum of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]) assert.equal(negotiate(SUPPORTED_VERSIONS, { min: 1, max: maximum }), maximum)
   })
   test("order survives strict row, report and wire parsing from 22, and is stripped before 22 without mutating the owner", () => {
     for (const version of [20, 21, 22, 23, 24]) {
