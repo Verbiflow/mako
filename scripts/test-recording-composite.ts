@@ -32,6 +32,7 @@ async function shim(name: string, log: string, old: boolean | "browser-only") {
   const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
   await writeFile(path, `#!/bin/sh
 if [ "$1" = features ]; then
+  echo probe >> ${quote(log + ".features")}
   ${old === "browser-only" ? `echo '{"composite":1,"reduce":1}'; exit 0` : old ? 'echo "usage: mako-video display|window <id>|frames" >&2; exit 64' : `exec ${quote(helper!)} features`}
 fi
 tee ${quote(log)} | ${quote(helper!)} "$@"
@@ -76,6 +77,7 @@ async function record(name: string, old: boolean) {
     const first = await page(960, 600, 30)
     const second = await page(960, 600, 200)
     const recording = await ControlRecording.create(target, { directory, maxDurationMs: 10_000 }, async () => {})
+    assert.equal(await readFile(log + ".features", "utf8"), "probe\n", "capabilities are known before capture starts")
     await recording.frame(first, 960, 600)
     await delay(60)
     recording.pointer({ x: 200, y: 160, pressed: false })

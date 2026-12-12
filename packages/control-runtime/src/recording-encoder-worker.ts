@@ -1,13 +1,13 @@
 /// <reference lib="es2024.arraybuffer" />
 import { parentPort, workerData } from "node:worker_threads"
 import { z } from "zod"
-import { RecordingEncoderProcess, recordingEncoder } from "./recording-encoder-process.js"
+import { RecordingEncoderProcess } from "./recording-encoder-process.js"
 import {
   RecordingRenderSchema,
   RecordingRenderer,
   type RecordingLayout,
 } from "./recording-render.js"
-import { helperComposition, helperDraws, type HelperComposition } from "./video-helper-composite.js"
+import { helperDraws, type HelperComposition } from "./video-helper-composite.js"
 
 const port = parentPort
 if (!port) throw new Error("Video encoder must run in its owned worker")
@@ -15,6 +15,7 @@ const settings = z.object({ directory: z.string() }).parse(workerData)
 const command = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("initialize"),
+    composition: z.object({ reduce: z.boolean() }).optional(),
     id: z.number().int(),
     width: z.number().int().positive(),
     height: z.number().int().positive(),
@@ -144,7 +145,7 @@ port.on("message", (input) => {
   void (async () => {
     if (value.kind === "initialize") {
       if (encoder) throw new Error("Video encoder is already initialized")
-      composition = await helperComposition(recordingEncoder())
+      composition = value.composition
       encoder = new RecordingEncoderProcess(
         settings.directory,
         value.width,

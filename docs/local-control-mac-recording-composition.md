@@ -29,6 +29,13 @@ placements without JPEGs in overlay mode. Each timestamp advances the video even
 are unchanged. Earlier helpers get full RGBA sheets. Both routes use the existing four-picture
 limit, and a missing overlay unit fails finalization. No public API or daemon wire changes.
 
+The host checks browser composition support while starting the encoder worker. Previously it started
+the helper's separate feature query when the first JPEG arrived. The page recorder waits for its first
+write, so a slow query held back the next observation. Under heavy load the pressure fixture's first
+packet lasted 567 and 500 ms, while every later packet was at most 267 ms. With the probe moved to
+startup the first packet lasted 383 ms and every later packet at most 233 ms. That fixture deliberately
+waits 300 ms after the first write, then stops the encoder for 240 ms out of every 245 ms for six seconds.
+
 ## Moving text under contention
 
 On an Apple silicon Mac, capture 180 quality-90 JPEGs of scrolling text, moving blocks and fine lines
