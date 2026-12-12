@@ -1,4 +1,4 @@
-import { controlFaultData, type ControlFaultData } from "@mako/control/control"
+import { controlFaultData, controlRecovery, type ControlFaultData, type ControlRecovery } from "@mako/control/control"
 import {
   ControlProgramError,
   PROGRAM_TIME_LIMIT_MS,
@@ -48,6 +48,7 @@ export type JsReport =
         message: string
         code?: string
         outcome?: ControlFaultData["outcome"]
+        recovery?: ControlRecovery
       }
       effects: ControlEffect[]
     }
@@ -59,7 +60,7 @@ export function failedJsReport(error: Error): JsReport {
     status: "failed",
     error: {
       message: cause.message,
-      ...(fault && { code: fault.code, outcome: fault.outcome }),
+      ...(fault && { ...fault, recovery: controlRecovery(fault) }),
     },
     effects: error instanceof ControlProgramError ? [...error.effects] : [],
   }

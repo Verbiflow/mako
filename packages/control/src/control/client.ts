@@ -499,7 +499,12 @@ export const ExecutionReceiptSchema = z.lazy(() => z.object({
   focus_change: NativeFocusChangeSchema.optional(),
   guard: z.record(z.string(), z.json()),
   result: z.json().optional(),
-}))
+}).transform((receipt) => ({
+  ...receipt,
+  ...(receipt.focus_change || receipt.guard.status === "unavailable") && {
+    recovery: { dispatch: "sent" as const, next: "observe" as const },
+  },
+})))
 export type ExecutionReceipt = z.infer<typeof ExecutionReceiptSchema>
 
 /** What was sent and how; the rest of the receipt prints only when unusual. */
@@ -509,6 +514,8 @@ function receiptText(operation: z.input<typeof ControlOperationSchema>, receipt:
   if (receipt.settling) parts.push(`settling ${receipt.settling.status} after ${receipt.settling.elapsed_ms} ms`)
   if (receipt.focus_change)
     parts.push(`focus moved from pid ${receipt.focus_change.previous_pid} to ${receipt.focus_change.current_pid ?? "none"}${receipt.focus_change.restoration_attempted ? ", restore attempted" : ""}`)
+  if (receipt.recovery)
+    parts.push("Input was sent. Observe the target before continuing. Do not repeat the action.")
   if (receipt.result !== undefined && receipt.result !== null) parts.push(`result ${JSON.stringify(receipt.result)}`)
   return parts.join(" · ")
 }
