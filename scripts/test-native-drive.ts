@@ -245,3 +245,6 @@ assert.deepEqual(barBounds({ x: -300, y: 140, width: 400, height: 300 }, { width
 assert.deepEqual(barBounds({ x: 1300, y: 140, width: 400, height: 300 }, { width: 272, height: 60 }, display), { x: 1168, y: 450, width: 272, height: 60 })
 
 console.log("native drive: inputs ask first, the person's pause and Stop refuse before the driver hears, reads go on, the turn's end resets it, and the overlay finds whose window the person took")
+
+// Run the watched cases after this suite's control service has released its port.
+await import("./test-native-glide.ts")
