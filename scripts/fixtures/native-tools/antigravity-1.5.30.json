@@ -35,8 +35,8 @@
         "run_command": {
           "form": "function",
           "description": {
-            "chars": 502,
-            "sha": "dce4c8f7991c"
+            "chars": 499,
+            "sha": "42e007021fb4"
           },
           "parameters": {
             "CommandLine": {
