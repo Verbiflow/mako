@@ -28,6 +28,11 @@ import { errorMessage } from "../base/error-message.js"
  *     Mako's own exit cuts it (`host-quit`), installs, and the new host continues them. The window says so once
  *     (`AutoUpdateState.installed`). Work that wouldn't go on by itself (a headless run, a workspace operation, a Thread
  *     whose person turned continuing off) keeps it waiting; the title bar's Restart to update stays meanwhile.
+ *   * **Or a newer one first.** A ready build keeps looking about hourly. When the upstream has moved past it (a harness
+ *     bump merged while it waited for quiet), it builds the newest upstream in its place, so what landed arrives in one
+ *     install rather than two. Never while it installs or an install is pending, never while a build runs, and the safe
+ *     point still counts from when the first of them began waiting, so a main that moves every hour can't keep a busy
+ *     Mac from installing.
  *   * **Fail.** A failed build or install is logged and tried again later, an hour after the first failure and
  *     doubling to a day; Settings › Maintenance shows when.
  *
@@ -42,6 +47,8 @@ export interface AutoUpdateBuilder {
   snapshot(): { source: string | null; local: LocalBuildState }
   readonly building: boolean
   runningHas(commit: string): Promise<boolean>
+  /** Whether the build waiting to install already has `commit`. */
+  readyHas(commit: string): Promise<boolean>
 }
 
 /** The host's lifecycle, as an install waits on it (`application/index.ts`). */
@@ -190,6 +197,11 @@ export class LocalAutoUpdates {
    * tick that finds it ended, never from the last that saw it, which can be a whole tick before it ended.
    */
   #workAt: number
+  /**
+   * When the first ready build of a run of replacements began waiting: a build that replaces one still waiting keeps
+   * its safe point (`#look`), so the upstream moving on never holds the install back. Null when none waits.
+   */
+  #waitingSince: number | null = null
   /** Whether the last reading saw work. */
   #sawWork = false
   /** No install is asked before this, after one that failed. */
@@ -290,9 +302,12 @@ export class LocalAutoUpdates {
       const revision = local.build.revision ?? (step.kind === "building" ? step.revision : "")
       if (step.kind === "waiting" || step.kind === "installing") return
       hostLog("updates", "the automatic update is built; it installs once agents are quiet, or at a safe point", { revision: revision.slice(0, 12) })
-      const since = this.#now()
+      const since = this.#waitingSince ?? this.#now()
+      this.#waitingSince = since
       this.#step = { kind: "waiting", revision, for: "turns", since: new Date(since).toISOString(), safeAt: new Date(since + this.#timing.safePointMs).toISOString() }
       this.#tickSoon()
+      // It keeps looking while it waits: an upstream that moves past it is built in its place (`#look`).
+      this.#schedule(this.#interval())
       return
     }
     if (local.kind === "building" && local.automatic) {
@@ -302,12 +317,14 @@ export class LocalAutoUpdates {
     if (step.kind === "building" && local.kind === "error") {
       void this.#fail(step.revision, local.message)
       this.#step = { kind: "watching" }
+      this.#waitingSince = null
       return
     }
     if (step.kind === "building" && local.kind === "building") return
     // Nothing to build after all, or the person's own build replaced this one.
     if (step.kind === "building" || step.kind === "waiting") {
       this.#step = { kind: "watching" }
+      this.#waitingSince = null
       this.#stopTicking()
       this.#schedule(this.#interval())
     }
@@ -356,12 +373,12 @@ export class LocalAutoUpdates {
     const local = builder.snapshot()
     if (!local.source) return this.#interval()
     if (builder.building) return local.local.kind === "building" && local.local.automatic ? null : this.#interval()
-    if (local.local.kind === "ready") {
-      // Its own waits for quiet; the person's is theirs to install.
-      if (local.local.automatic) return null
+    // The person's ready build is theirs to install. Its own waits for quiet, and is looked past below.
+    if (local.local.kind === "ready" && !local.local.automatic) {
       hostLog("updates", "a build the person made is ready; the automatic update waits for it to be installed")
       return this.#interval()
     }
+    if (this.#step.kind === "installing") return this.#interval()
     if (lifecycle.pending()) return this.#interval()
     if (this.#failed && this.#now() < this.#failed.retryAt) return this.#failed.retryAt - this.#now()
     const reading = await builder.check({ fetch: true, force: true })
@@ -387,8 +404,15 @@ export class LocalAutoUpdates {
       hostLog("updates", "the Mac's memory is under pressure; the automatic update builds later", { memory: machine.memory, revision: commit.slice(0, 12) })
       return this.#timing.busyRetryMs
     }
-    if (builder.building || builder.snapshot().local.kind === "ready") return this.#interval()
-    hostLog("updates", "the upstream has a commit the running build lacks; building it by itself", { revision: commit.slice(0, 12), upstream: reading.upstream.name })
+    if (builder.building) return this.#interval()
+    const waiting = builder.snapshot().local
+    if (waiting.kind === "ready") {
+      if (!waiting.automatic || await builder.readyHas(commit)) return this.#interval()
+      // Read again after every wait above: an install asked meanwhile, or the person's own build, keeps the one waiting.
+      const now = builder.snapshot().local
+      if (this.#step.kind !== "waiting" || lifecycle.pending() || builder.building || now.kind !== "ready" || !now.automatic) return this.#interval()
+      hostLog("updates", "the upstream moved past the automatic update waiting to install; building the newest in its place", { waiting: this.#step.revision.slice(0, 12), revision: commit.slice(0, 12) })
+    } else hostLog("updates", "the upstream has a commit the running build lacks; building it by itself", { revision: commit.slice(0, 12), upstream: reading.upstream.name })
     this.#step = { kind: "building", revision: commit }
     builder.start("upstream", { automatic: true })
     // Turns that run while it builds count toward the quiet period after it.
