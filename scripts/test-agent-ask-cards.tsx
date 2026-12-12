@@ -70,7 +70,7 @@ Object.defineProperty(globalThis, "window", { value: { mako: bridge }, configura
 Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 16), cancelAnimationFrame: clearTimeout })
 const { agentAskCard } = await import("../src/state/agent-ask-cards")
 const { runChoice, wantLine } = await import("../src/lib/ask-card")
-const { answerVariables, answerSignIn, projectVariablesStore, setVariablesWriter } = await import("../src/state/project-variables")
+const { answerVariables, answerSignIn, setVariablesWriter } = await import("../src/state/project-variables")
 const { answerFin, personAsks } = await import("../src/state/fin-asks")
 const { byCause, answerCause } = await import("../src/components/inbox/inbox-causes")
 const { VariablesAsk } = await import("../src/components/composer/variables-ask")
@@ -144,13 +144,11 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
   assert.equal(card.description, "Charges in the checkout tests")
   assert.deepEqual(card.choices.map((each) => each.label), ["Provide", "Not now"])
   assert.match(variablesDetail(STRIPE.names), /The agent hears only that they were provided\.$/)
-  // SAFETY: the card reads only whether the project is on here and its values' names of the folder's reading.
-  projectVariablesStore.set({ byFolder: { [STRIPE.cwd]: { folder: STRIPE.cwd, variables: [], here: false } as never } })
   const markup = html(<VariablesAsk said={[card.description]} provide={STRIPE} allow="Provide" keep="Not now" onAnswer={async () => true} />)
   assert.equal([...markup.matchAll(/<input[^>]*type="password"/g)].length, 2, "a secure field each")
   assert.deepEqual([...markup.matchAll(/data-variable="(\w+)"/g)].map((match) => match[1]), ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"])
   assert.match(text(markup), /Charges in the checkout tests .*hears only/)
-  assert.match(markup, /from then on/, "a project not on here says its Threads here get its variables once provided")
+  assert.match(markup, /device access unchanged/, "the card explains that device access is separate")
   assert.match(markup, /<button[^>]*data-ask-send="true"[^>]*disabled=""[^>]*>Provide<\/button>/, "Provide waits for every value")
   const { variablesReady } = await import("../src/state/project-variables")
   assert.equal(variablesReady(STRIPE.names, {}), false)
@@ -158,7 +156,7 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
   assert.equal(variablesReady(STRIPE.names, { STRIPE_KEY: "sk_test_mock_value_1", STRIPE_WEBHOOK_SECRET: "whsec_mock_value_2" }), true)
   assert.equal(variablesReady(["A"], { A: "two\nlines" }), false, "a value Settings would refuse isn't ready")
 
-  // Provide writes each value as Settings does, turns the project on here, and only then allows.
+  // Provide writes each value as Settings does and only then allows.
   log.length = 0
   const landed = await answerVariables(STRIPE, { STRIPE_KEY: "sk_test_mock_value_1", STRIPE_WEBHOOK_SECRET: "whsec_mock_value_2" }, true, async (allow) => {
     log.push(`allow ${allow}`)
@@ -166,7 +164,7 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
     return choice(card, allow ? "allow" : "keep").choose() as Promise<boolean>
   })
   assert.equal(landed, true)
-  assert.deepEqual(log, ["write project:STRIPE_KEY", "write project:STRIPE_WEBHOOK_SECRET", "here true", "allow true"], "each value written, the project on here, then the allow")
+  assert.deepEqual(log, ["write project:STRIPE_KEY", "write project:STRIPE_WEBHOOK_SECRET", "allow true"], "no device access is granted by answering here")
   assert.deepEqual(answers.at(-1), { conversation: CONVERSATION, ask: variables.id, allow: true })
   // Not now declines and writes nothing.
   log.length = 0
@@ -175,7 +173,7 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
   // A value missing writes nothing and allows nothing.
   log.length = 0
   assert.equal(await answerVariables(STRIPE, { STRIPE_KEY: "only one" }, true, async (allow) => (log.push(`allow ${allow}`), true)), false)
-  assert.ok(!log.includes("allow true"), "no allow without every value")
+  assert.equal(log.length, 0, "no partial write or allow without every value")
 
   // An ask that names its repository goes to the account by it; the phone writes through its own sign-in.
   log.length = 0

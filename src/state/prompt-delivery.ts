@@ -48,7 +48,7 @@ export function endedAsChosen(reason: InterruptionReason): boolean {
  * while the session is idle, so two Continue offers never show at once. A
  * turn Mako is about to continue itself offers nothing meanwhile.
  */
-export function turnStops(requests: readonly LiveRequest[], running: boolean): Map<string, TurnStop> {
+export function turnStops(requests: readonly LiveRequest[], running: boolean, moving = false): Map<string, TurnStop> {
   const stops = new Map<string, TurnStop>()
   const newest = requests.findLast((request) => request.status !== "canceled")
   for (const request of requests) {
@@ -58,11 +58,12 @@ export function turnStops(requests: readonly LiveRequest[], running: boolean): M
         : request.status === "uncertain"
           ? request.interruption?.reason
           : undefined
-    if (!reason) continue
+    // A live handoff owns this interruption. Its progress strip is the only place to act until it settles.
+    if (!reason || (moving && reason === "handed-off" && request === newest)) continue
     const automatic = request.interruption?.autoContinue !== undefined
     const stop: TurnStop = {
       reason,
-      continuable: !running && !automatic && !request.signIn && !endedAsChosen(reason) && request === newest,
+      continuable: !running && !moving && !automatic && !request.signIn && !endedAsChosen(reason) && request === newest,
       automatic,
     }
     const stopped = request.interruption?.stopped
@@ -318,14 +319,12 @@ export interface PendingPrompt {
   /** Set on a queued message waiting for this Mac to hear its account after it was away. */
   ownerCheck?: LiveRequest["ownerCheck"]
   displayText?: string
-  /**
-   * The host dropped under this send and did not come back within the
-   * transport's wait. The prompt stays staged under its id and is re-issued
-   * when the host reconnects; the host answers a repeated id with the first
-   * acceptance, so it is never delivered twice.
-   */
+  /** Waiting for the owner, either to accept the message or confirm a prior delivery. */
   unconfirmed?: boolean
-  /** Why it waits in this device's outbox for the host (`waitsFor`): it goes by itself, in order, once the host can take it. */
+  /** A receipt can settle this message. Absence of a receipt cannot authorize another dispatch. */
+  checking?: boolean
+  /** The owner refused this message and sending it needs an explicit choice. */
+  refused?: boolean
   waiting?: string
   /** Sent into the running turn: it shows as steering until the turn takes it, or goes as the next message. */
   steering?: true

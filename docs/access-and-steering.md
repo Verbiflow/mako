@@ -872,17 +872,48 @@ reports wherever its Apex's Session runs, since the account delivers its
 notices to that Session's owner, a cloud machine included
 (`TreePlace.reports`), so it doesn't keep the Apex here. The move's carry
 takes their records (`Agents.carriedTree`, `tree.json`, `MoveTreeSchema`), and
-the machine it arrives at keeps them once the Apex's Thread is in its store
-(`Agents.adoptTree`), at the latest as one of their notices arrives. Such a Fin
+the receiving host keeps them when it claims the Thread (`Agents.adoptTree`).
+A retry after checkout reads the tree again from the verified bundle. Such a Fin
 at work holds no release either (`Agents.carried`, read by `LiveMoves.busy`). An
 Apex that arrives on the device its Fin runs on makes that Fin the device's own
 (`ThreadStore.keepReunited` drops its edge's `remote`), so its reports wake the
 Apex there, and one the account delivers that it posted on the way is taken as
-its own. A Fin on
-this device still keeps its Apex here, and the refusal says how many would go
-(`TreeCut.elsewhere`); so a Mac that sleeps no longer pins an Apex whose Fins
-all work elsewhere. `test:apex-tree-move` and `test-cloud-moves` hold it. A Fin
-placed on another device is on record only once the account answered, a round
+its own.
+
+An explicit move from a worktree can leave a Thread’s local Fins running on
+their device, whether or not the parent is an Apex. Keep that device online.
+By default only the parent’s Sessions and checkout move. In the device picker,
+select individual local Fins to move their worktrees and native Sessions too.
+Leave the boxes clear to keep them running where they are. The cloud takes
+the parent alone. To run a new Fin in the cloud, choose its place at start.
+The offer reads eligibility without registering local Fins. Before pausing, the
+host checks the device switch, the account link (37 for return calls), and the
+destination’s `tree` answer to `mako:move-ready`. The answer is optional so an
+older receiver stays compatible and a missing answer keeps these Fins here.
+`Agents.prepareTree` asks the account to record each started Fin on its actual
+device, under its original parent Session. Unconfirmed routes, pending actions,
+queued starts or changes during preparation hold the move. A shutdown or sleep
+never sets up new routes.
+
+Only the release transaction switches delivery. Questions already heard travel
+as history. Reports during transit wait at the source until a confirmed claim
+or refusal. A changed account or disabled device holds delivery there too.
+Existing device grants and access ceilings still govern calls back to the Fin.
+The host checks the account, the device ceiling and every parent Session’s
+access again after registration and inside release. A change cancels the move.
+The source keeps its waits and answer receipts. A refusal or a claim back on
+that device rejoins the local edges. Closed Fins stay in history.
+
+A selected Fin must be a direct child with its own worktree and no open Fins
+of its own. Finish pending actions, questions, approvals, replies, queued
+messages, background work and armed waits before moving that work. If any
+selected Fin needs to stay, the initial checks keep every turn running.
+A later refusal keeps the real report route to the Fin where it runs.
+See [moving selected Fins](device-network.md#moving-selected-fins).
+`test-fins-device-notices.ts local-departure`, `test:apex-tree-move` and
+`test-cloud-moves` cover these cases.
+
+A Fin placed on another device is on record only once the account answered, a round
 trip after its start did, so a move first waits for the account's word on its
 Thread's open Fins that aren't on record yet, asking again at once for one whose
 ask failed (`Agents.treeSettled`, at most `RECORD_SETTLE_MS`): an Apex moved
@@ -2129,6 +2160,12 @@ writes two sentinels into a scratch folder the same child watches and waits
 to hear each, so it holds everything before it. `test-live-file-history.ts`
 covers it, through inotify on Linux CI.
 
+Incremental capture checks changed files and distinct parent folders in batches
+of 64. A directory event can stand for a whole subtree, so it calls for a full
+Git walk. Paths from the watcher use the local system's separator and become
+Git paths only inside the workspace. If one repository fails, the workspace
+stays held until its other captures finish.
+
 Retained checkpoint payloads are limited to 1 GiB per profile/workspace, with a
 512 MiB per-capture limit, a 30-day/1,000-record retention target, and at most 64
 removals per pass. This payload budget excludes the SQLite catalog, provider-native
@@ -2144,6 +2181,11 @@ Completed restore receipts remain valid after their checkpoint expires.
 `npm run benchmark:snapshots` records capture/preview/restore timings and retained
 bytes for 100-, 5,000-, 20,000- and 50,000-file fixtures.
 
+Once a turn's checkpoint has read its files, the agent can work while Git
+packs them. Stop and the next send can proceed too. A move or rewind waits
+until both checkpoint results are recorded on the original request, including
+a failure if either pack failed. A quick answer can finish packing first.
+
 A checkpoint takes what Git can read cheaply, not only plain repositories. The
 working index is a copy of the person's, so Git rereads only files whose stat
 changed; a sparse checkout's skipped entries stay off disk (`add --sparse`), and
@@ -2151,7 +2193,7 @@ a file flagged skip-worktree or assume-unchanged that is on disk is unflagged in
 that copy alone, so its edits are captured and the person's flags survive a
 rewind. A restore starts from the current state's own working index, so Git
 rewrites only the files that differ. A project folder of several repositories,
-and a repository's checked-out submodules, are captured one repository at a time
+and a repository's checked-out submodules, are captured in parallel
 under one group checkpoint; their rewind restores each repository as its own
 durable operation naming the whole, puts back those already restored when one
 fails, and forks once at the end. An untracked repository inside a checkout is

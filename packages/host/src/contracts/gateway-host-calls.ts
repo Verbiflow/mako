@@ -1,8 +1,7 @@
 import { problemType, type Actor, type ClientSession, type Payload, type Problem, type Reply } from "@mako/protocol"
-import { deferredWhenAsleep } from "./host-call-policy.js"
-import { hostCallInput, hostOperationName, hostReplyValue, toHostOperation } from "./host-operations.js"
-import { CLOUD_CALL_UNCONFIRMED_MESSAGE, CLOUD_RECONNECTING_MESSAGE, OwnerUnavailableError, RuntimeDisconnectedError } from "./host-connection.js"
-import { hostCallReplay } from "./host-call-policy.js"
+import { deferredWhenAsleep, hostCallReplay, receiptOnlyOnLoss } from "./host-call-policy.js"
+import { hostCallInput, hostOperationName, hostReplyValue, isRecoveryProblem, toHostOperation } from "./host-operations.js"
+import { CloudRecoveryError, CLOUD_CALL_UNCONFIRMED_MESSAGE, CLOUD_RECONNECTING_MESSAGE, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "./host-connection.js"
 import type { EncodedValue } from "./runtime-value.js"
 
 export type GatewayHostCallsOptions = (
@@ -35,6 +34,8 @@ export type GatewayCallLog = {
   info(message: string, fields: Record<string, string | number>): void
 }
 
+type SendAttempt = (attempt: number, signal?: AbortSignal) => Promise<EncodedValue>
+
 export type GatewayHostCalls = {
   /**
    * One host call, ready for `invokeWithRecovery`: every attempt is the same operation, with one
@@ -42,7 +43,7 @@ export type GatewayHostCalls = {
    * with the first answer and the host's log shows the repeat beside the first try. Its value
    * comes as the host encoded it, for the caller to decode or forward.
    */
-  call(channel: string, args: readonly unknown[]): (attempt: number) => Promise<EncodedValue>
+  call(channel: string, args: readonly unknown[]): SendAttempt
 }
 
 /**
@@ -59,7 +60,7 @@ export function gatewayHostCalls(session: ClientSession, options: GatewayHostCal
       const id = crypto.randomUUID()
       const correlationId = crypto.randomUUID()
       let input: Payload | undefined
-      return async (attempt) => {
+      return async (attempt, signal) => {
         const started = Date.now()
         input ??= hostCallInput(args, options.history ?? false)
         const operation = toHostOperation(channel, input, { id, target, actor: options.actor, correlationId, attempt })
@@ -70,8 +71,12 @@ export function gatewayHostCalls(session: ClientSession, options: GatewayHostCal
         if (options.refuseUnstarted) operation.whenUnstarted = "refuse"
         let reply: Reply
         try {
-          reply = await session.call(operation)
+          reply = await session.call(operation, signal)
         } catch (error) {
+          if (signal?.aborted) {
+            options.log?.warn("read timed out", { op: operation.op, correlationId, attempt, ms: Date.now() - started })
+            throw new HostCallTimeoutError(false)
+          }
           options.log?.warn("operation lost", { op: operation.op, correlationId, attempt, error: error instanceof Error ? error.message : "unknown" })
           throw new RuntimeDisconnectedError(true)
         }
@@ -80,6 +85,11 @@ export function gatewayHostCalls(session: ClientSession, options: GatewayHostCal
         // sleeps), not a failure: its caller says what it means once, as it changes. Every other refusal is a warning.
         if (!reply.ok && !(options.passive && passedOver(reply.problem))) options.log?.warn("operation failed", fields)
         else if (options.trace || attempt > 1) options.log?.info("operation", fields)
+        // A failed Stop or delivery can also have an unknown outcome. A definite refusal keeps the
+        // gateway's own explanation. Never let a missing answer turn into a refusal at the next hop.
+        if (!reply.ok && reply.problem.outcome === "unknown" && problemType(reply.problem) === "failed" &&
+            (receiptOnlyOnLoss.has(channel) || channel === "mako:live-cancel" || channel === "mako:live-cancel-request" || channel === "mako:live-stop-agent"))
+          throw new RuntimeDisconnectedError(true)
         return hostReplyValue(reply)
       }
     },
@@ -88,7 +98,7 @@ export function gatewayHostCalls(session: ClientSession, options: GatewayHostCal
 
 /** A passive call's expected refusal: unapplied, as nothing runs its target now. */
 function passedOver(problem: Problem): boolean {
-  return problemType(problem) === "owner-unavailable" && problem.outcome === "not-applied"
+  return problemType(problem) === "owner-unavailable" && !isRecoveryProblem(problem) && problem.outcome === "not-applied"
 }
 
 /** How long a call that didn't reach its Thread is repeated before the window hears of it: a wake takes seconds. */
@@ -103,23 +113,57 @@ const CLOUD_REPEAT_BACKOFF_MS = [250, 500, 1_000, 2_000, 5_000, 10_000] as const
  * as itself (`OwnerUnavailableError`): a call doesn't wake a Mac as it does a cloud Thread's machine. Anything else
  * lost is said as a reconnect the window settles by its own ids, never by repeating here.
  */
-export async function sendWithRepeats(channel: string, send: (attempt: number) => Promise<EncodedValue>, how: { threadId?: string; conversationId?: string; runtime?: string | undefined; passive?: boolean; log?: GatewayCallLog }): Promise<EncodedValue> {
-  const repeatable = !how.passive && hostCallReplay(channel) !== "never"
+export async function sendWithRepeats(channel: string, send: SendAttempt, how: { threadId?: string; conversationId?: string; runtime?: string | undefined; passive?: boolean; log?: GatewayCallLog }): Promise<EncodedValue> {
+  const policy = hostCallReplay(channel)
+  // An active read can cross a single reconnect. A passive look has its own next tick. Neither needs the
+  // full delivery retry schedule of a durable, ID-settled command.
+  const attempts = how.passive || policy === "never" ? 1 : policy === "read" ? 2 : 8
+  let uncertain = false
   const began = performance.now()
   for (let attempt = 1; ; attempt++) {
     try {
-      return await send(attempt)
+      return await (policy === "read" ? readBefore(send, attempt, began + CLOUD_REPEAT_MS) : send(attempt))
     } catch (error) {
-      if (!(error instanceof RuntimeDisconnectedError)) throw error
-      if (how.runtime && error instanceof OwnerUnavailableError && !error.unconfirmed) throw error
+      // A later refusal says nothing about an earlier attempt. In particular it cannot authorize a second delivery
+      // through the account's offline copy of a device.
+      if (error instanceof CloudRecoveryError)
+        throw new CloudRecoveryError(uncertain || error.unconfirmed, how.conversationId ?? error.conversationId)
+      if (!(error instanceof RuntimeDisconnectedError)) {
+        if (uncertain) throw new RuntimeDisconnectedError(true, how.conversationId, CLOUD_CALL_UNCONFIRMED_MESSAGE)
+        throw error
+      }
+      const offline = how.runtime && error instanceof OwnerUnavailableError && !error.unconfirmed
+      if ((offline || how.passive && error instanceof OwnerUnavailableError && !error.unconfirmed) && !uncertain) throw error
+      uncertain ||= policy !== "read" && error.unconfirmed
       const waitMs = CLOUD_REPEAT_BACKOFF_MS[Math.min(attempt - 1, CLOUD_REPEAT_BACKOFF_MS.length - 1)]!
-      if (repeatable && attempt < 8 && performance.now() - began + waitMs < CLOUD_REPEAT_MS) {
+      if (!offline && !(uncertain && receiptOnlyOnLoss.has(channel)) && attempt < attempts && performance.now() - began + waitMs < CLOUD_REPEAT_MS) {
         const repeat = { channel, attempt, inMs: waitMs }
         how.log?.info("a call didn't reach the Thread yet; repeating it", how.threadId ? { threadId: how.threadId, ...repeat } : repeat)
         await new Promise((resolve) => setTimeout(resolve, waitMs))
         continue
       }
-      throw new RuntimeDisconnectedError(error.unconfirmed, how.conversationId, error.unconfirmed && !repeatable ? CLOUD_CALL_UNCONFIRMED_MESSAGE : CLOUD_RECONNECTING_MESSAGE)
+      const unconfirmed = uncertain || error.unconfirmed
+      throw new RuntimeDisconnectedError(unconfirmed, how.conversationId, unconfirmed ? CLOUD_CALL_UNCONFIRMED_MESSAGE : CLOUD_RECONNECTING_MESSAGE)
     }
+  }
+}
+
+/** The gateway can keep answering pings while one reply is lost. Stop waiting for that read alone, even
+ * during connection setup. Every attempt shares the same deadline, including the time between attempts. */
+async function readBefore(send: SendAttempt, attempt: number, deadline: number): Promise<EncodedValue> {
+  const remaining = deadline - performance.now()
+  if (remaining <= 0) throw new HostCallTimeoutError(false)
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new HostCallTimeoutError(false))
+      controller.abort()
+    }, remaining)
+  })
+  try {
+    return await Promise.race([send(attempt, controller.signal), expired])
+  } finally {
+    clearTimeout(timer)
   }
 }

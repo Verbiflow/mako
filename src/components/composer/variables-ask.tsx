@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import { KeyRoundIcon } from "lucide-react"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
 import { VARIABLE_VALUE_MAX } from "@mako/host/contracts/project-variables"
 import { serverSecretsDetail, serverSignInDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
 import { AskChoice, AskSend } from "@/components/composer/ask-stepper"
 import { Field } from "@/components/ui/kit"
-import { answerSignIn, answerVariables, readProjectVariables, useProjectVariables, variablesReady } from "@/state/project-variables"
-import { localWords } from "@mako/protocol/computer-words"
+import { answerSignIn, answerVariables, variablesReady } from "@/state/project-variables"
 
 /**
  * The answers to an agent's `variables` ask, wherever it's drawn (over the composer, in the Inbox, a Fin's ask under its
@@ -18,12 +17,6 @@ export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { pr
   const [busy, setBusy] = useState(false)
   // ⌘↩ reaches the field and the Inbox's own chord alike: one answer goes.
   const sending = useRef(false)
-  // A server's values aren't the project's, and a cloud machine's folder isn't this Mac's: nothing of its variables to read.
-  const local = !provide.server && !provide.machine
-  const here = useProjectVariables((state) => (local ? state.byFolder[provide.cwd]?.here : undefined))
-  useEffect(() => {
-    if (local) void readProjectVariables(provide.cwd)
-  }, [provide.cwd, local])
   if (provide.signIn && provide.server) return <SignInAsk provide={provide} keep={keep} onAnswer={onAnswer} said={said} />
   const ready = variablesReady(provide.names, values)
   const answer = async (allowed: boolean) => {
@@ -70,7 +63,7 @@ export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { pr
           />
         </label>
       ))}
-      {here === false ? <p className="max-w-prose text-label text-muted-foreground">{localWords("This Mac's Threads of the project get its variables from then on, as its switch in Settings › Projects & Git › Environment does.")}</p> : null}
+      {!provide.server && !provide.machine ? <p className="max-w-prose text-label text-muted-foreground">Saving keeps device access unchanged. To allow a device, open Settings › Projects &amp; Git › Environment there.</p> : null}
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         <AskSend label={allow} ready={ready} busy={busy} onSend={submit} />
         <AskChoice n={2} data-agent-answer="keep" disabled={busy} onClick={() => void answer(false)}>

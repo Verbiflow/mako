@@ -81,12 +81,17 @@ export function ChangesPanel() {
   const focus = useWorkspaceFocus()
   const transition = useWorkspaceTransition((state) => state)
   const snapshot = useSession((state) => state.git)
-  if (transition.kind === "failed") return <div role="alert" className="p-4 text-ui"><p>{transition.message}</p><Action onClick={() => void actions.openWorkspace(transition.cwd)}>Retry project</Action></div>
+  const failure = useSession((state) => state.gitFailure)
+  if (transition.kind === "failed") return <div role="alert" className="p-4 text-ui"><p>{transition.message}</p><Action onClick={() => void actions.openWorkspace(transition.cwd, focus.elsewhere)}>Retry project</Action></div>
+  if (transition.kind === "ready" && focus.ready && failure && (!snapshot || (focus.cwd && snapshot.cwd !== focus.cwd))) return <MendLine mend={failure} className="p-3" />
   if (transition.kind === "loading" || !focus.ready || !snapshot || (focus.cwd && snapshot.cwd !== focus.cwd)) {
     const cwd = transition.kind === "loading" ? transition.cwd : focus.cwd
     return <GitLoading label={`Reading changes${cwd ? ` in ${cwd.split(/[\\/]/).filter(Boolean).at(-1)}` : ""}`} />
   }
-  return <RepositoryChanges key={`${focus.identity}:${snapshot.cwd}`} snapshot={snapshot} />
+  return <>
+    {failure ? <MendLine mend={failure} className="px-3 py-2" /> : null}
+    <RepositoryChanges key={`${focus.identity}:${snapshot.cwd}`} snapshot={snapshot} />
+  </>
 }
 
 function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {

@@ -1,9 +1,10 @@
+import { cloudHold, holdCloud } from "./cloud-recovery"
 import { deviceTrust } from "@/state/device-trust"
 import { finDefaultsStore } from "./fin-defaults"
 import { followWindowShown, type WindowShownFollower } from "@/state/window-hidden"
 import { accounts } from "@/state/accounts"
 import { toolStepped } from "@/state/tool-steps"
-import { quietly } from "@/lib/quiet-retry"
+import { isHostReadTimeout, quietly } from "@/lib/quiet-retry"
 import { errorMessage, type FailureBoundary } from "@mako/host/contracts/error-message"
 import { handOff } from "@/state/handoff"
 import { conversationSettings } from "@/state/conversation-settings"
@@ -37,6 +38,7 @@ import { watchLiveResidency } from "@/state/live-residency"
 import { receiveControlActivity } from "@/state/control-preview"
 import { receiveControlPointer } from "@/state/control-pointer"
 import { hostConnectionStore, hostDisconnected } from "@/state/host-connection"
+import { hostWords, mend, type Mend } from "@/lib/mend"
 import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
 import { bootMachine } from "@mako/host/contracts/desktop-boot"
@@ -48,8 +50,8 @@ import { cloudAccountStore, heardAccountEvent } from "@/state/cloud-account"
 import { offerCloudProjects } from "@/state/cloud-projects"
 import { cloudTurnOn } from "@/state/cloud-turn-on"
 import { simulatorSetup } from "@/state/simulator-setup"
-import { applyLiveAhead, applyLiveBatch, hydrateLiveSummaries, hydrateLive, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
-import { replayUnconfirmedPrompts, restorePendingMessages } from "@/state/acp-queue"
+import { applyLiveAhead, applyLiveBatch, hydrateLiveSummaries, hydrateLive, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
+import { recoverPendingPrompts, restorePendingMessages } from "@/state/acp-queue"
 import { watchPendingMessages } from "@/state/message-outbox"
 import { createHook, createStore, shallowEqual } from "@/state/store"
 import { inboxView } from "@/state/inbox-view"
@@ -110,6 +112,7 @@ import { awayHeld, checkoutStayed, followStopped, threadMoveStepped, threadRetur
 import { threadContinueStepped } from "@/state/cloud-continues"
 import { machineHeard, machineNoticed } from "@/state/cloud-machines"
 import { cloudArchiveStepped } from "@/state/cloud-archive"
+import { notificationName } from "@/state/notification-title"
 import { noteOutcome, openSubjectId, retireSubject, subjectId } from "@/state/notifications"
 import { toast } from "sonner"
 import { recoverThreadReader, rereadFailedOpening } from "@/state/thread-viewing"
@@ -131,6 +134,7 @@ export interface SessionStore {
   stream: ChatMessage | null
   tree: TreeNode[]
   git?: GitStatus
+  gitFailure?: Mend & { transient: boolean }
   /** The cloud conversation whose folder the workspace is, read on its machine; none for a folder on this Mac. */
   elsewhere?: string
   models: ModelInfo[]
@@ -145,6 +149,17 @@ export interface SessionStore {
 const empty: Capabilities = { tools: [], commands: [], skills: [] }
 let workspaceGeneration = 0
 let gitRefreshGeneration = 0
+let readingGit: (() => boolean) | undefined
+
+/** Cloud clones can have the same path. A reply, a failure and its retry all belong to one opening. */
+function beginGitRead() {
+  const tab = tabsStore.get().activeId
+  const generation = ++gitRefreshGeneration
+  const workspace = workspaceGeneration
+  const { meta, elsewhere } = store.get()
+  return () => generation === gitRefreshGeneration && workspace === workspaceGeneration &&
+    tabsStore.get().activeId === tab && store.get().meta?.cwd === meta?.cwd && store.get().elsewhere === elsewhere
+}
 
 export const store = createStore<SessionStore>({
   phase: "booting",
@@ -155,6 +170,14 @@ export const store = createStore<SessionStore>({
   capabilities: empty,
   platform: "unknown",
   machine: UNSTATED_MACHINE_OFFER,
+})
+
+let githubOwner: string | undefined
+store.subscribe(() => {
+  const owner = store.get().elsewhere
+  if (githubOwner === owner) return
+  githubOwner = owner
+  github.changedOwner()
 })
 
 export const useSession = createHook(store)
@@ -204,10 +227,13 @@ let shownFollower: WindowShownFollower | undefined
 /** A built-in tab's notification identity. */
 function tabSubject(id: string, cache: TabCache) {
   const tab = tabsStore.get().tabs.find((entry) => entry.id === id)
+  const path = tab?.sessionFile ?? cache.meta?.sessionFile
+  const ref = path ? threadsStore.get().threads.find((entry) => entry.path === path) : undefined
+  const title = tab?.title ?? titleFor(cache.meta, cache.messages)
   return {
     id: subjectId({ kind: "tab", id }),
     target: { kind: "tab" as const, id },
-    title: tab?.title ?? titleFor(cache.meta, cache.messages),
+    ...(path ? notificationName({ path, harness: ref?.harness ?? "Agent", threadId: ref?.threadId, title }) : { title }),
     agent: cache.meta?.model?.name ?? "Agent",
     workspace: cache.meta?.cwd ? workspaceName(cache.meta.cwd) : undefined,
   }
@@ -251,7 +277,7 @@ function apply(event: HostEvent) {
     if (event.connected) {
       void Promise.all(event.ids.map(async (id) => await hydrateLive(id) ? id : null)).then((ids) => {
         const restored = ids.filter((id): id is string => id !== null)
-        return replayUnconfirmedPrompts(restored, new Set(restored))
+        return recoverPendingPrompts(restored, new Set(restored))
       })
     } else markLiveOwnerDisconnected(event.ids)
     return
@@ -310,6 +336,12 @@ function apply(event: HostEvent) {
   }
   if (event.type === "cloud-machine") {
     machineHeard(event.conversations, event.machine)
+    if (event.machine === "awake") {
+      const active = acpStore.get().activeKey
+      if (active && event.conversations.includes(active)) retryLiveRead(active)
+      const { elsewhere, gitFailure } = store.get()
+      if (gitFailure?.transient && elsewhere && event.conversations.includes(elsewhere)) gitFailure.run()
+    }
     return
   }
   if (event.type === "thread-move-step") {
@@ -658,7 +690,8 @@ function applyToActive(event: HostEvent) {
       break
     case "git":
       if (store.get().meta?.cwd !== event.git.cwd) return
-      store.set({ git: event.git })
+      if (readingGit?.()) gitRefreshGeneration++
+      store.set({ git: event.git, gitFailure: undefined })
       // The agent just wrote something. If it wrote the file you happen to be
       // reading, the version on screen is now wrong — and a stale file is
       // worse than no file, because nothing about it looks stale.
@@ -829,8 +862,9 @@ function adoptState(next: SessionState) {
   }
 }
 
-function adoptSnapshot(next: TabSnapshot) {
+function adoptSnapshot(next: TabSnapshot, elsewhere?: string) {
   store.set({
+    elsewhere,
     meta: next.session.meta,
     messages: reconcileMessages(store.get().messages, next.session.messages),
     tree: next.session.tree,
@@ -846,7 +880,6 @@ function adoptSnapshot(next: TabSnapshot) {
     capabilities: next.capabilities,
   })
   refresh(next.id, cacheOf(next.id), { unread: false })
-  void actions.refreshGit()
 }
 
 let stopOutboxWatch: (() => void) | undefined
@@ -874,6 +907,7 @@ function adoptBoot(boot: BootPayload) {
     messages: active.session.messages,
     tree: active.session.tree,
     git: active.git,
+    gitFailure: undefined,
     models: boot.models,
     capabilities: active.capabilities,
     platform: boot.platform,
@@ -947,12 +981,10 @@ export const actions = {
       if (boot.archives) applyThreadArchives(boot.archives)
       hydrateLiveSummaries(boot.live, true)
       const conversation = acpStore.get().activeKey
-      if (conversation) await hydrateLive(conversation)
+      const hydrated = conversation && await hydrateLive(conversation) ? conversation : undefined
       if (epoch !== connectionEpoch) return
-      // A send the outage swallowed goes out now, under the id the host
-      // settles it by; one it had already accepted comes back as that receipt.
-      void replayUnconfirmedPrompts()
-      void restorePendingMessages()
+      // One recovery pass covers both the visible queue and commands left by another desk.
+      void restorePendingMessages(hydrated)
       if (store.get().meta?.cwd === cwd) {
         hydrate(boot.tabs, boot.activeTabId)
         const active = boot.tabs.find((tab) => tab.id === boot.activeTabId)
@@ -1074,6 +1106,7 @@ export const actions = {
       stream: next.stream,
       tree: next.tree,
       git: next.git,
+      gitFailure: undefined,
       capabilities: next.capabilities ?? empty,
     })
     dropCache(id)
@@ -1114,6 +1147,7 @@ export const actions = {
       stream: null,
       tree: tab.session.tree,
       git: tab.git,
+      gitFailure: undefined,
       capabilities: tab.capabilities,
     })
     void actions.refreshGit()
@@ -1148,6 +1182,7 @@ export const actions = {
       stream: next.stream,
       tree: next.tree,
       git: next.git,
+      gitFailure: undefined,
       capabilities: next.capabilities ?? empty,
     })
     dropCache(result.activeId)
@@ -1295,7 +1330,7 @@ export const actions = {
   async openWorkspace(folder: string, elsewhere?: string) {
     const mine = ++workspaceGeneration
     workspaceTransitionStore.set({ kind: "loading", cwd: folder })
-    store.set({ git: undefined })
+    store.set({ git: undefined, gitFailure: undefined })
     let next: TabSnapshot
     try {
       next = await getMako().setCwd(folder, elsewhere)
@@ -1304,9 +1339,9 @@ export const actions = {
       return
     }
     if (mine !== workspaceGeneration) return
-    adoptSnapshot(next)
-    store.set({ elsewhere })
+    adoptSnapshot(next, elsewhere)
     workspaceTransitionStore.set({ kind: "ready" })
+    void actions.refreshGit()
     viewer.close()
     void actions.refreshModels()
   },
@@ -1389,21 +1424,35 @@ export const actions = {
   async selectGitRepository(root: string) {
     const snapshot = store.get().git
     if (!snapshot) return
-    const tabId = tabsStore.get().activeId
-    const generation = ++gitRefreshGeneration
+    const current = beginGitRead()
     const git = await getMako().selectGitRepository(snapshot.cwd, root)
-    if (generation === gitRefreshGeneration && tabsStore.get().activeId === tabId && store.get().meta?.cwd === snapshot.cwd) {
-      store.set({ git })
+    if (current()) {
+      store.set({ git, gitFailure: undefined })
       viewer.close()
     }
   },
 
-  async refreshGit() {
-    const tabId = tabsStore.get().activeId
-    const generation = ++gitRefreshGeneration
-    const workspace = store.get().meta?.cwd
-    const git = await guard(() => getMako().gitStatus())
-    if (git && generation === gitRefreshGeneration && tabsStore.get().activeId === tabId && store.get().meta?.cwd === workspace) store.set({ git })
+  async refreshGit(reason?: "focus") {
+    const owner = store.get().elsewhere
+    if (owner && cloudHold(owner)) return
+    if (workspaceTransitionStore.get().kind !== "ready" || (reason === "focus" && readingGit?.())) return
+    const current = beginGitRead()
+    readingGit = current
+    store.set({ gitFailure: undefined })
+    try {
+      const git = await getMako().gitStatus()
+      if (current()) store.set({ git })
+    } catch (error) {
+      if (!current() || (owner && holdCloud(owner, { error }))) return
+      const transient = error instanceof Error && (isHostReadTimeout(error) || isHostReconnectingError(error))
+      const line = transient ? "Couldn’t refresh changes." : hostWords(error)
+      const retry = mend(line, error, "Refresh changes", () => {
+        if (current()) void actions.refreshGit()
+      })
+      store.set({ gitFailure: { ...retry, transient } })
+    } finally {
+      if (readingGit === current) readingGit = undefined
+    }
   },
 
   async copy(

@@ -370,6 +370,7 @@ export interface ConversationsDeps {
    * Apex's device with.
    */
   machineNotices?(): NoticeLink | null
+  treeConsent?: Parameters<typeof deviceTree>[1]
   /** What signs this device's calls on its Fins elsewhere, under the grant that device gave (`placeLink`). */
   deviceSigner?: DeviceCallSigner
   /** A relayed call of a cloud Apex on its Fin here, held to this device's grant (`AgentsDeps.relayedTrust`). */
@@ -796,7 +797,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),
       // A device's own sign-in to the account, for its trees; a cloud machine has none, and posts on its machine's credential.
       // The machine an Apex moved to ends and keeps its Fins' records on its own credential, as its device did.
-      ...(deps.machineNotices ? { tree: machineTree(deps.machineNotices) } : deps.account && { tree: deviceTree(deps.account) }),
+      ...(deps.machineNotices ? { tree: machineTree(deps.machineNotices) } : deps.account && { tree: deviceTree(deps.account, deps.treeConsent) }),
       // Mail between Apexes on different hosts: a device's on its own sign-in, a machine's on its machine's credential.
       ...(deps.machineNotices ? { mail: machineMail(deps.machineNotices) } : deps.account ? { mail: deviceMail(deps.account) } : {}),
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
@@ -1287,7 +1288,17 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (!transferred) throw new Error("This conversation is no longer available")
     return transferred
   })
-  methods.handle("mako:live-edit-queued", (id: string, input: QueuedPromptEdit) => live.editQueued(id, input))
+  methods.handle("mako:live-edit-queued", async (id: string, input: QueuedPromptEdit) => {
+    if (input.change.kind !== "edit" || !input.change.attachments?.length) return live.editQueued(id, input)
+    // An edit can attach a new file. Keep its bytes under their hash just as a newly admitted prompt does.
+    const key = randomUUID()
+    await live.holdAttachments(key, input.change.attachments)
+    try {
+      return live.editQueued(id, input, key)
+    } finally {
+      live.releaseAttachments(key)
+    }
+  })
   methods.handle("mako:live-clear-queue", (id: string) => live.clearQueue(id))
   methods.handle("mako:live-sign-in-readiness", (id: string) => live.signInReadiness(id))
   methods.handle("mako:live-sign-in-resume", (id: string, anyway: boolean) => live.resumeSignIn(id, anyway))
@@ -1348,7 +1359,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   // `options.actor`: Mako's own words a move carries (a wait the move ended), drawn and read as Mako's, never the
   // person's. A host that answers `mako:move-ready` with `promptActor` takes it; the device sends none to one that doesn't.
-  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: { actor?: { kind: "service"; name: "turn-wait" } }) => {
+  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
     deps.used?.(session.harness, tuning)
@@ -1356,7 +1367,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const held = live.holdAttachments(requestId, attachments)
     const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning)), held]).then(([selected]) => selected)
     return live.admitInOrder(id, ready,
-      (selected) => live.submit(id, requestId, text, attachments, selected, undefined, undefined, options?.actor))
+      (selected) => live.submit(id, requestId, text, attachments, selected, undefined, carried?.displayText, options?.actor,
+        carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {}))
       .finally(() => live.releaseAttachments(requestId))
   })
   // A message whose history its provider refused goes on in a new session with the conversation ("Continue with history").
@@ -1373,11 +1385,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     live.permission(id, requestId, response)
   )
   methods.handle("mako:live-mode", (id: string, modeId: string) => live.setMode(id, modeId))
-  methods.handle("mako:live-cancel", async (id: string) => {
-    await live.cancel(id)
-    // The person's Stop ends the wait the turn armed: nothing goes by itself after a Stop.
-    conversations.agents?.threadStopped(id, "stop")
-  })
+  // Cancel the wait at admission. By the time the provider answers a newer turn may have armed another.
+  const stopped = (id: string) => conversations.agents?.threadStopped(id, "stop")
+  methods.handle("mako:live-cancel", (id: string) => live.cancel(id, "person", stopped))
+  methods.handle("mako:live-cancel-request", (id: string, requestId: string | null) =>
+    live.cancelCurrent(id, requestId, stopped))
   methods.handle("mako:live-stop-agent", (id: string, nativeId: string) => live.stopNativeAgent(id, nativeId))
   // Pause all, the person's: every turn here stops and every message waits, until Resume (all, or an Apex's own).
   methods.handle("mako:pause-all", async (): Promise<number> => (machineCall() ? 0 : live.pauseAll()))

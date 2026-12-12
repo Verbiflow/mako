@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path"
 import { handedKey, wrappedKey } from "./data-key.js"
 import { heavy } from "./heavy-packages.js"
-import type { HostEnvironment } from "./host-environment.js"
+import { dataKeyPath, type HostEnvironment } from "./host-environment.js"
 import { hostWarn } from "./host-log.js"
 import { processKeychain } from "./keychain.js"
 import { nodePlatform, onMac } from "./platform.js"
@@ -63,9 +63,7 @@ export interface HostSecrets {
   handover: SecretKeyHandover
 }
 
-export function dataKeyPath(userRoot: string): string {
-  return join(userRoot, "secrets", "data-key")
-}
+export { dataKeyPath }
 
 /**
  * Where a host keeps its data key when no keychain and no desktop can give it one (`fileKey`): `MAKO_SECRET_KEY_FILE`,
@@ -185,7 +183,7 @@ export function openedSecrets(open: () => Secrets): Secrets {
     durable: () => open().durable(),
     read: (kind, name) => open().read(kind, name),
     write: (kind, name, value, options) => open().write(kind, name, value, options),
-    delete: (kind, name) => open().delete(kind, name),
+    delete: (kind, name, condition) => open().delete(kind, name, condition),
     list: (kind) => open().list(kind),
     lend: (kind, name, borrower, why, correlationId) => {
       const secrets = open()

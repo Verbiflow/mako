@@ -29,6 +29,8 @@ import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-
 import { Git } from "@mako/git"
 import type { PlaceCheckout } from "@mako/host/contracts/place-checkout"
 import { CloudConversations, folderRepository, type CloudConversationsOptions, type CloudCopies } from "@mako/host/conversations/cloud-conversations"
+import { CloudRecoveryError, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { CLOUD_REPEAT_MS, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { SyncRecorder } from "@mako/host/contracts/sync-readings"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
 import type { WaitingMessage } from "@mako/protocol/waiting"
@@ -207,6 +209,7 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
  * holds sockets that look open and never hear another byte. Connections opened after it pass.
  */
 async function sleepyNetwork(gateway: ReturnType<typeof createFakeGateway>, deviceId: string) {
+  const status = { hold: false, asked: 0, received: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }
   const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" })
   await once(wss, "listening")
   wss.on("connection", (ws) => {
@@ -218,7 +221,14 @@ async function sleepyNetwork(gateway: ReturnType<typeof createFakeGateway>, devi
       if (text === PING) return ws.send(PONG)
       const frame = decodeClientFrame(text)
       const client = await session
-      if (frame.type === "call") ws.send(encodeGatewayClientFrame({ type: "reply", reply: await client.call(frame.operation) }))
+      if (frame.type === "call") {
+        if (frame.operation.op === "host.git-status" && status.hold) {
+          status.asked++
+          status.received.resolve()
+          await status.release.promise
+        }
+        ws.send(encodeGatewayClientFrame({ type: "reply", reply: await client.call(frame.operation) }))
+      }
       else if (frame.type === "subscribe") {
         const subscription = client.subscribe({ stream: frame.stream, after: frame.after })
         subscriptions.set(frame.stream, subscription)
@@ -267,6 +277,7 @@ async function sleepyNetwork(gateway: ReturnType<typeof createFakeGateway>, devi
   const url = `ws://127.0.0.1:${(proxy.address() as AddressInfo).port}/`
   return {
     url,
+    status,
     sleep: () => {
       for (const pair of pairs) pair.asleep = true
     },
@@ -842,7 +853,7 @@ test("a Mac that isn't signed in makes nothing ahead", async () => {
   assert.equal(await prepare(router), "none")
 })
 
-test("a call the gateway lost on its way to the machine is repeated under its one id, and runs once", async () => {
+test("a message the gateway knows did not reach the machine is repeated under its one id, and runs once", async () => {
   const machine = await cloudMachine()
   // The first send of a message is lost between the gateway and the machine: its link changed under it, as a machine
   // that woke from a pause replaces a connection that didn't survive.
@@ -854,7 +865,7 @@ test("a call the gateway lost on its way to the machine is repeated under its on
       ...opened,
       call: async (operation) =>
         operation.op === "host.live-prompt" && lost++ === 0
-          ? { v: PROTOCOL_VERSION, id: operation.id, ok: false as const, problem: problem("owner-unavailable", "The runtime's link failed while the operation was sent", operation.correlationId, "unknown", { status: 503 }) }
+          ? { v: PROTOCOL_VERSION, id: operation.id, ok: false as const, problem: problem("owner-unavailable", "The runtime was unavailable before the operation was sent", operation.correlationId, "not-applied", { status: 503 }) }
           : opened.call(operation),
     }
   }
@@ -1158,6 +1169,145 @@ test("a cloud app's view is asked passively at this Mac's preview of its port; a
   assert.equal(awake.kind, "ready")
   // The stand-in gateway refuses what the cloud's would hold for the wake: a person's call refused is still a warning.
   assert.ok(warned.includes("gateway-client operation failed"), "only a passive look's refusal is quiet")
+})
+
+
+test("read retry is bounded, passive looks never retry, and a later refusal cannot make an uncertain write safe", async () => {
+  for (const [channel, passive, count] of [
+    ["mako:git-status", false, 2], ["mako:thread-watched", true, 1],
+    ["mako:live-cancel", false, 1], ["mako:live-cancel-request", false, 1], ["mako:live-stop-agent", false, 1],
+    ["mako:live-prompt", false, 1], ["mako:live-action", false, 1], ["mako:live-continue", false, 1],
+  ] as const) {
+    const attempts: number[] = []
+    const send = async (attempt: number) => {
+      attempts.push(attempt)
+      throw new RuntimeDisconnectedError(true)
+    }
+    await assert.rejects(sendWithRepeats(channel, send, { conversationId: "cloud", passive }), (error: Error) =>
+      error instanceof RuntimeDisconnectedError && error.conversationId === "cloud" && !(error instanceof OwnerUnavailableError))
+    assert.equal(attempts.length, count, channel)
+  }
+  const send = async (attempt: number) => {
+    if (attempt === 1) throw new RuntimeDisconnectedError(true)
+    throw new OwnerUnavailableError(false)
+  }
+  await assert.rejects(sendWithRepeats("mako:live-prompt", send, { runtime: "other" }), (error: Error) =>
+    error instanceof RuntimeDisconnectedError && error.unconfirmed && !(error instanceof OwnerUnavailableError))
+})
+
+test("a held cloud owner never retries or appears asleep, even on a passive read", async () => {
+  const machine = await cloudMachine()
+  const session = machine.account.session
+  const attempts: string[] = []
+  let outcome: "not-applied" | "unknown" = "not-applied"
+  machine.account.session = () => {
+    const opened = session()
+    return { ...opened, call: async (operation, signal) => {
+      if (operation.op === "host.live-start" || operation.op === "host.boot") return opened.call(operation, signal)
+      attempts.push(operation.op)
+      return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+        problem: problem("owner-unavailable", "Any title", operation.correlationId, outcome, { status: 409 }) }
+    } }
+  }
+  const { router } = conversations(machine.account, join(scratch, "held-owner", "conversations.json"))
+  const id = randomUUID()
+  await router.route("mako:live-start", ["claude", "/Users/someone/project", { conversationId: id, cloud: { repository: REPOSITORY } }])
+  const folder = (await router.folder(id))!
+  for (outcome of ["not-applied", "unknown"] as const) {
+    const held = (error: Error) => error instanceof CloudRecoveryError && error.unconfirmed === (outcome === "unknown")
+    await assert.rejects(folder.call("mako:thread-app", [CLONE]), held)
+    await assert.rejects(folder.call("mako:git-status", []), held)
+    await assert.rejects(router.route("mako:live-prompt", [id, randomUUID(), "fixture", [], undefined]), held)
+    await assert.rejects(router.route("mako:live-cancel", [id]), held)
+    await assert.rejects(router.route("mako:live-cancel-request", [id, randomUUID()]), held)
+  }
+  assert.equal(attempts.length, 10, "one attempt per explicit call")
+})
+
+test("overlapping cloud lookups share only identical current reads, and watching never wakes a Thread", async () => {
+  const machine = await cloudMachine()
+  const open = machine.account.session
+  const calls: Array<{ op: string; passive: boolean }> = []
+  const blocked = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let holdNext = false
+  machine.account.session = () => {
+    const session = open()
+    return { ...session, call: async (operation, signal) => {
+      calls.push({ op: operation.op, passive: !!operation.passive })
+      if (holdNext) {
+        holdNext = false
+        blocked.resolve()
+        await release.promise
+      }
+      return session.call(operation, signal)
+    } }
+  }
+  const { router } = conversations(machine.account, join(scratch, "read-burst", "conversations.json"))
+  const id = randomUUID()
+  await router.route("mako:live-start", ["claude", "/Users/someone/project", { conversationId: id, cloud: { repository: REPOSITORY } }])
+  const folder = (await router.folder(id))!
+  calls.length = 0
+  const git = () => folder.call("mako:git-status", [])
+  const pull = () => folder.call("mako:pull-request", [])
+  const read = () => router.route("mako:live-read", [id, { kind: "snapshot" }])
+  const burst = () => Promise.all(Array.from({ length: 32 }, () => Promise.all([git(), pull(), read()])))
+  const began = performance.now()
+  const replies = await burst()
+  console.log("96 overlapping cloud reads", calls.length, "gateway calls in", (performance.now() - began).toFixed(2), "ms")
+  assert.equal(calls.length, 3)
+  for (const reply of replies) assert.deepEqual(reply, replies[0])
+  await burst()
+  assert.equal(calls.length, 6, "no completed answer is cached")
+  await Promise.all([git(), folder.call("mako:git-status", [], { passive: true }),
+    router.route("mako:live-read", [id, { kind: "snapshot", epoch: "a" }]), read()])
+  assert.equal(calls.length, 10, "different freshness and wake permissions are separate")
+  for (const watching of [true, true, false]) await router.route("mako:thread-watched", [id, watching])
+  assert.deepEqual(calls.slice(10).map(call => call.passive), [true, true, true], "renewals and releases are independent passive looks")
+  holdNext = true
+  const late = git()
+  await blocked.promise
+  await folder.call("mako:git-stage", [[]])
+  await git()
+  release.resolve()
+  await late
+  assert.equal(calls.slice(13).length, 3, "a read after a write cannot join the read before it")
+})
+
+test("a missing wake reply ends one read while the same socket keeps serving the Thread", async (t) => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } })
+  const { router, events } = conversations(machine.account, join(scratch, "held-read", "conversations.json"))
+  const id = randomUUID()
+  await router.route("mako:live-start", ["claude", "/Users/someone/project", { conversationId: id, cloud: { repository: REPOSITORY } }])
+  const folder = (await router.folder(id))!
+  await machine.served.close()
+  const look = () => folder.call("mako:thread-app", [CLONE])
+  await look()
+  const network = machine.network!
+  const opened = network.open()
+  network.status.hold = true
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  try {
+    const read = folder.call("mako:git-status", [])
+    await network.status.received.promise
+    await look()
+    const expired = assert.rejects(read, HostCallTimeoutError)
+    t.mock.timers.tick(CLOUD_REPEAT_MS)
+    await expired
+    assert.equal(network.status.asked, 1)
+    const states = events.filter(event => event.type === "cloud-machine")
+      .map(event => decodeRuntimeEvent<Extract<HostEvent, { type: "cloud-machine" }>>(event.payload).machine)
+    assert.deepEqual(states, ["asleep", "waking", "asleep"], "no stuck wake and no false confirmation")
+  } finally {
+    t.mock.timers.reset()
+    network.status.hold = false
+    network.status.release.resolve()
+  }
+  await machine.wake()
+  const fresh = await folder.call("mako:git-status", [])
+  assert.ok(fresh !== "here")
+  assert.deepEqual(decodeRuntimeValue(fresh.value), { channel: "mako:git-status" })
+  assert.equal(network.open(), opened)
 })
 
 test("a cloud machine woken by something this Mac didn't ask (another device, its own work) is heard awake from its Thread's events", async () => {
@@ -2178,3 +2328,31 @@ function randomUUIDFor(conversation: string): string {
   return known
 }
 const sessionIds = new Map<string, string>()
+
+test("cloud starts verify approved files on send and leave stale machines unused", async () => {
+  const machine = await cloudMachine()
+  let revision = "one"
+  const { router } = conversations(machine.account, join(scratch, "carry", "conversations.json"), undefined, undefined, undefined, {
+    carried: async (_folder, _why, repository) => {
+      assert.equal(repository, REPOSITORY.url)
+      if (!revision) throw new Error("private detail")
+      return revision
+    },
+  })
+  const start = () => router.route("mako:live-start", ["claude", "/Users/me/project", { conversationId: randomUUID(), cloud: {} }])
+  assert.equal(await prepare(router), "ready")
+  revision = "two"
+  await start()
+  assert.equal(machine.created.length, 2, "the edited setup needs a fresh machine")
+  assert.equal(await prepare(router), "ready")
+  await start()
+  assert.equal(machine.created.length, 3, "the unchanged setup uses the warm machine")
+  assert.equal(await prepare(router), "ready")
+  revision = ""
+  await assert.rejects(start(), /Projects & Git/)
+  assert.equal(router.preparedMachine(REPOSITORY), undefined)
+  assert.equal(await prepare(router), "none")
+  await assert.rejects(start(), /Projects & Git/)
+  assert.equal(machine.created.length, 4)
+  assert.equal(machine.calls.filter((call) => call.channel === "mako:live-start").length, 2)
+})

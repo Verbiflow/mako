@@ -2,7 +2,7 @@ import { toast } from "sonner"
 import { acpForThread, acpStore, conversationWork, type AcpState } from "@/state/acp-state"
 import type { ThreadRef, ThreadRunState } from "@/lib/types"
 import { harnessLabel } from "@/lib/harness-label"
-import { workspaceName } from "@/lib/format"
+import { notificationName } from "@/state/notification-title"
 import {
   noteOutcome,
   retireSubject,
@@ -10,8 +10,6 @@ import {
   subjectWorkspace,
   type NotificationSubject,
 } from "@/state/notifications"
-import { prefsStore } from "@/state/prefs"
-import { threadTitlesStore } from "@/state/thread-titles"
 import type { AttentionByPath, ThreadsState } from "@/state/thread-state"
 import { threadsStore } from "@/state/thread-store"
 import { noteRead } from "@/state/inbox-read"
@@ -317,7 +315,7 @@ export function threadSubject(
   return {
     id: subjectId({ kind: "thread", path }),
     target: { kind: "thread", path },
-    title: prefsStore.get().titleOverrides[path] ?? (ref?.threadId ? threadTitlesStore.get().byThread[ref.threadId]?.title : undefined) ?? ref?.title ?? workspaceName(ref?.cwd),
+    ...notificationName(ref ?? { harness, path }),
     agent: harnessLabel(harness),
     workspace: subjectWorkspace(ref?.cwd),
   }

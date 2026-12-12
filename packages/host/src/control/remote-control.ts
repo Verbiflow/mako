@@ -1,22 +1,27 @@
+import { mapLimit } from "@mako/protocol/map-limit"
 import { setTimeout as delay } from "node:timers/promises"
 import { untilStopped } from "../base/host-stopping.js"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
-import { basename, dirname, isAbsolute, join } from "node:path"
+import { basename, dirname, isAbsolute, join, win32 } from "node:path"
 import { z } from "zod"
 import type { DeviceOperations } from "./device-operations.js"
 import { DEVICE_OPERATION_MS, DEVICE_TRANSFER_BATCH_BYTES, DeviceEffectSchema, DeviceOperationIdSchema, TicketedCommandSchema, type DeviceTicket } from "@mako/protocol/device-control"
 import { callDigest, capabilityOf, DeviceCallAuthSchema, type CarriedAuth, type Grant } from "@mako/protocol/device-trust"
+import { nameOf } from "../base/path-style.js"
 import { deviceFamily, deviceHealth } from "../contracts/account-devices.js"
 import { ACCESS_TIER_NAMES, type AccessTier } from "../contracts/access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
+import { DeviceMcpShares } from "./device-mcp.js"
+import { DeviceMcpAnswer, DeviceMcpCommand, type DeviceMcp } from "../contracts/device-mcp.js"
 import type { DeviceAuditEntry } from "../contracts/device-access.js"
 import { maskSecrets, type DeviceAccess } from "./device-access.js"
 import { DeviceJobs, onDevice } from "./device-exec.js"
 import type { ApprovalCall, ApprovalOutcome, TrustCheck, TrustOutcome } from "./device-trust.js"
 import { awsRoleRefusal, COPY_DEFAULT_MS, COPY_MOST_MS, CredentialCopySchema, exportCredential, exportSite, federatedAwsRole, SiteCopySchema, SiteSchema, type Vault } from "./device-secrets.js"
-import { EntriesSchema, type Entry, type TransferStore } from "./device-transfer.js"
+import { EntriesSchema, pageOf, type Entry, type TransferStore } from "./device-transfer.js"
+import { MAX_ENTRIES, MAX_PIECES } from "./device-transfer-manifest.js"
 import { Forwards, TunnelEnds } from "./device-tunnel.js"
 
 /*
@@ -79,8 +84,10 @@ export function remoteKind(action: string, command: JsonObject): "look" | "step"
   return LOOKS.has(action) ? "look" : STEPS.has(action) ? "step" : "act"
 }
 
+// Device tools never enter a cloud machine's save or receipt schema.
+const DesktopEffect = z.lazy(() => DeviceEffectSchema.or(z.literal("mcp-call")))
 function deviceEffect(command: JsonObject): boolean {
-  return DeviceEffectSchema.safeParse(command.action).success && (command.action !== "files" || command.op === "put")
+  return DesktopEffect.safeParse(command.action).success && (command.action !== "files" || command.op === "put")
 }
 
 /** Why a call that acts goes no further without the person, from a Thread below full access on a device that can't ask. */
@@ -148,6 +155,7 @@ export interface RemoteHostParts {
   /** The person's switch for Threads elsewhere, and the audit of what they did here (`DeviceAccess`). */
   access?: DeviceAccess
   operations?: DeviceOperations
+  mcp?: DeviceMcp
   wakePeer?(device: string): Promise<void>
   /**
    * Each call's grant, checked under the person's protection mode, and each call of a Thread below full access that
@@ -157,6 +165,7 @@ export interface RemoteHostParts {
     check(call: TrustCheck): Promise<TrustOutcome>
     approve(call: ApprovalCall): Promise<ApprovalOutcome>
     operationAllowed?(grant: Grant): boolean
+    deviceToolCaller?(device: string, key: string, thread: string, apex?: string): string | undefined
     operationIdentity?(): Promise<{ env: string; account: string; device: string } | undefined>
     asked(id: string): "waiting" | "allowed" | "denied" | "gone"
   }
@@ -227,23 +236,35 @@ function asked(command: JsonObject): string | undefined {
   }
 }
 
+type Transfer = {
+  binding: string
+  direction: "read" | "write"
+  sizes: Map<string, number>
+  count: number
+  grant?: Grant
+  what?: string
+  at: number
+}
+
+type CheckAccess = () => Promise<void>
+
 /** This device's side: runs another place's Thread's operations here, under the person's switch, and writes each down. */
 export class RemoteControlHost {
   readonly #sessions: RemoteSessions
   readonly #device: () => string
+  readonly mcp: DeviceMcpShares
   readonly #parts: RemoteHostParts
   readonly #jobs = new DeviceJobs()
   readonly #tunnels = new TunnelEnds()
   readonly #idle = new Map<string, NodeJS.Timeout>()
-  /** What a transfer into this device wrote, by its plan: for the audit line of its commit. */
-  readonly #planned = new Map<string, string>()
-  /** Which calling Thread opened each transfer (a read's manifest, a write's plan): only its own steps go on with it. */
-  readonly #owners = new Map<string, string>()
+  /** Only the hashes offered by a read or requested by a write belong to the approved transfer. */
+  readonly #transfers = new Map<string, Transfer>()
 
   constructor(sessions: RemoteSessions, device: () => string, parts: RemoteHostParts = {}) {
     this.#sessions = sessions
     this.#device = device
     this.#parts = parts
+    this.mcp = new DeviceMcpShares(parts)
   }
 
   /**
@@ -256,6 +277,8 @@ export class RemoteControlHost {
     const command = enclosed?.command ?? wire
     const action = ActionSchema.parse(command).action
     const ticket = enclosed?.ticket
+    const deviceTool = action === "mcp-call" || (action === "device-receipt" && command.effect === "mcp-call")
+    const mcp = deviceTool ? DeviceMcpCommand.safeParse(action === "mcp-call" ? command : command.request).data : undefined
     const opening = action === "xfer-plan" || action === "xfer-manifest"
     if (ticket && !opening && !deviceEffect(command)) throw new Error("This call cannot carry a device ticket.")
     if (ticket && ticket.expires <= Date.now()) throw new Error("The device call expired before it started.")
@@ -266,7 +289,7 @@ export class RemoteControlHost {
     const audit = (outcome: DeviceAuditEntry["outcome"], extra: { why?: string; bytes?: number; what?: string } = {}) => {
       // A call that ran though enforce would have refused it is written down whatever it was.
       if (UNAUDITED.has(action) && outcome === "done" && !(trusted?.run && trusted.trust === "would-refuse")) return
-      const what = extra.what ?? asked(command)
+      const what = extra.what ?? (mcp ? `${mcp.server} / ${mcp.tool}` : asked(command))
       const grant = trusted?.grant
       const trust = trusted ? (trusted.run ? trusted.trust : "refused") : undefined
       this.#parts.access?.record({
@@ -296,11 +319,22 @@ export class RemoteControlHost {
     }
     const binding = `remote:${via}:${caller.thread}`
     const kind = remoteKind(action, command)
-    if (kind === "step" && !this.#ownStep(binding, action, command)) {
+    const step = kind === "step" && action.startsWith("xfer-")
+    const transfer = step ? this.#ownStep(binding, action, command) : undefined
+    if (step && !transfer) {
       audit("refused", { why: "not its own" })
       throw new Error(`That ${action.replace(/-.*/, "")} isn't one ${caller.label} started here.`)
     }
-    const needs = action === "device-receipt" ? undefined : capabilityOf(action, command)
+    const auth = caller.hybrid ?? caller.auth
+    const issuer = auth?.cert.issuer
+    if (deviceTool && (!mcp || (action === "mcp-call" && !ticket?.key) || !setting || !this.#parts.mcp || !this.#parts.operations
+      || !this.#parts.trust?.operationIdentity || (caller.auth && caller.hybrid)
+      || issuer?.kind !== "device" || via !== `desktop:${issuer.device}` || issuer.device === ticket?.device
+      || ["deny", "chat", "plan"].includes(caller.tier))) {
+      audit("refused", { why: "invalid device tool request" })
+      throw new Error("A shared MCP tool requires a signed, keyed call from a paired desktop Thread.")
+    }
+    const needs = deviceTool || action === "device-receipt" ? undefined : capabilityOf(action, command)
     let digest: Promise<string> | undefined
     const digestOf = () => (digest ??= remoteCallDigest(caller, wire))
     // Below full access, the person allows each call that acts here, as it is: once its grant and request checked out.
@@ -324,18 +358,33 @@ export class RemoteControlHost {
         needs,
         digest: digestOf,
         ...(perCall && { perCall }),
+        ...(deviceTool && { deviceTool }),
       })
       if (!trusted.run) {
         audit("refused", { why: trusted.why })
         throw new Error(`${this.#device()} refused it (${trusted.refusal}): ${trusted.why}`)
       }
     }
+    const grant = trusted?.run && trusted.trust !== "would-refuse" ? trusted.grant : undefined
+    let shared: Awaited<ReturnType<DeviceMcpShares["resolve"]>>
+    if (deviceTool) {
+      if (mcp && auth && issuer?.kind === "device" && trusted?.run && trusted.trust === "free") {
+        const owner = await callDigest([auth.cert.env, auth.cert.account, auth.req.device])
+        const sender = { owner, device: issuer.device, key: issuer.key, thread: caller.thread, apex: auth.req.apex }
+        shared = await this.mcp.resolve(sender, caller.label, mcp, auth.cert.expires, !ticket, signal).catch(() => undefined)
+      }
+      if (!shared) {
+        audit("refused", { why: "no matching device tool share" })
+        throw new Error("This device has no matching MCP share for that Thread, connection, tool and input. Nothing ran.")
+      }
+    }
     if (perCall && this.#parts.trust) {
+      const what = mcp ? `MCP ${mcp.server} / ${mcp.tool} ${JSON.stringify(mcp.args)}` : asked(command) ?? action
       const decided = await this.#parts.trust.approve({
         via, thread: caller.thread, label: caller.label, needs: needs ?? "computer",
-        call: { action: action === "files" ? "files-put" : action, what: asked(command) ?? action, ...cwdOf(command), reason: reason ?? "No reason given." },
+        call: { action: action === "files" ? "files-put" : action, what, ...cwdOf(command), reason: reason ?? "No reason given." },
         // A forward opens one connection there at a time, each the same call: allowed once, the forward goes on.
-        ...(action === "net-open" ? { same: `net-open ${asked(command)}`, lasting: true } : { same: ticket ? await remoteCallDigest(caller, { command, ...(ticket.key && { key: ticket.key }) }) : await digestOf() }),
+        ...(action === "net-open" ? { same: `net-open ${asked(command)}`, lasting: true } : { same: ticket ? await remoteCallDigest(caller, { command, ...(shared && { connection: shared.identity }), ...(ticket.key && { key: ticket.key }) }) : await digestOf() }),
       })
       if (!decided.run) {
         approval = decided.waiting ? "waiting" : "denied"
@@ -346,41 +395,55 @@ export class RemoteControlHost {
       }
       approval = decided.by
     }
+    // A fresh signature on a step cannot revive a plan opened under a revoked grant.
+    const check = async () => {
+      if (shared) await shared.check()
+      if ((await this.#parts.access?.setting())?.elsewhere === false) throw new Error("This device stopped taking calls from elsewhere.")
+      for (const held of [transfer?.grant, grant]) {
+        if (held && this.#parts.trust?.operationAllowed?.(held) === false) throw new Error("The device grant expired or was revoked.")
+      }
+      signal.throwIfAborted()
+    }
     this.#touch(binding)
     try {
-      const runs = withoutReason(command)
-      const execute = () => HOST_ACTIONS.has(action) ? this.#hostAction(binding, action, runs, signal) : this.#session(binding, runs, signal)
-      const value = ticket || action === "device-receipt"
-        ? await this.#operation(via, caller, action, runs, ticket, opening, signal, execute, trusted?.run && trusted.trust !== "would-refuse" ? trusted.grant : undefined)
-        : await execute()
-      audit("done", { ...(action === "xfer-commit" && { what: this.#planned.get(String(command.id)) }), ...sizeOf(action, value) })
-      if (action === "xfer-commit") {
-        this.#planned.delete(String(command.id))
-        this.#owners.delete(String(command.id))
+      if (step || opening || action === "exec" || action.startsWith("exec-")) await check()
+      const runs = shared ? { ...command, connection: shared.identity } : withoutReason(command)
+      const execute = () => {
+        if (shared) return shared.run(check)
+        return HOST_ACTIONS.has(action) ? this.#hostAction(binding, action, runs, signal, check, grant) : this.#session(binding, runs, signal)
       }
+      const value = ticket || action === "device-receipt"
+        ? await this.#operation(via, caller, action, runs, ticket, opening, execute, check, shared)
+        : await execute()
+      if (shared || action === "xfer-get" || action === "exec" || action === "exec-read") await check()
+      audit("done", { ...(action === "xfer-commit" && { what: this.#transfers.get(String(command.id))?.what }), ...sizeOf(action, value) })
       return value
     } catch (error) {
       audit("failed", { why: ticket ? "device operation failed" : error instanceof Error ? error.message : String(error) })
       throw error
+    } finally {
+      if (action === "xfer-commit") this.#forgetTransfer(String(command.id))
     }
   }
 
-  async #operation(via: string, caller: RemoteCaller, action: string, command: JsonObject, ticket: DeviceTicket | undefined, opening: boolean, signal: AbortSignal, execute: () => Promise<JsonValue>, grant?: Grant): Promise<JsonValue> {
+  async #operation(via: string, caller: RemoteCaller, action: string, command: JsonObject, ticket: DeviceTicket | undefined, opening: boolean, execute: () => Promise<JsonValue>, check: CheckAccess, shared?: Awaited<ReturnType<DeviceMcpShares["resolve"]>>): Promise<JsonValue> {
     const operations = this.#parts.operations
     const facts = await this.#parts.trust?.operationIdentity?.()
     if (!operations || !facts || (ticket && ticket.device !== facts.device)) throw new Error("Cannot verify the device for this operation.")
+    if (shared && shared.owner !== await callDigest([facts.env, facts.account, facts.device])) throw new Error("The device account changed.")
     const identity = await callDigest([facts.env, facts.account, facts.device, via, caller.thread])
     if (!ticket) {
-      return { state: await operations.receipt(identity, DeviceEffectSchema.parse(command.effect), DeviceOperationIdSchema.parse(command.id)) }
+      const id = DeviceOperationIdSchema.parse(command.id)
+      return { state: await operations.receipt(identity, DesktopEffect.parse(command.effect), shared ? await shared.receipt(id) : id) }
     }
-    const plan = action === "xfer-commit" ? this.#parts.store?.takePlan(XferCommitSchema.parse(command).id) : undefined
+    const plan = action === "xfer-commit" ? this.#parts.store?.takePlan(XferCommitSchema.parse(command).id, check) : undefined
     const digest = await callDigest(plan?.content ?? command)
     // A local approval may have taken minutes. Check the switch, grant and deadline again before claiming.
-    if ((await this.#parts.access?.setting())?.elsewhere === false) throw new Error("This device stopped taking calls from elsewhere.")
-    if (grant && this.#parts.trust?.operationAllowed?.(grant) === false) throw new Error("The device grant expired or was revoked.")
-    signal.throwIfAborted()
+    await check()
     if (ticket.expires <= Date.now()) throw new Error("The device call expired before it started.")
-    return opening ? execute() : operations.run(identity, action, ticket, digest, plan?.write ?? execute)
+    // Bind receipt lookups to this share and request, but keep the operation key spent across re-sharing.
+    const claim = shared ? { ...ticket, id: await shared.receipt(ticket.id) } : ticket
+    return opening ? execute() : operations.run(identity, action, claim, digest, plan?.write ?? execute)
   }
 
   async #session(binding: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
@@ -392,16 +455,59 @@ export class RemoteControlHost {
    * Whether a step goes on with its own Thread's work: a command's and a connection's are kept by the Thread already
    * (`DeviceJobs`, `TunnelEnds`), a transfer's by the ID its read or write was given here.
    */
-  #ownStep(binding: string, action: string, command: JsonObject): boolean {
-    if (!action.startsWith("xfer-")) return true
+  #ownStep(binding: string, action: string, command: JsonObject): Transfer | undefined {
+    const direction = action === "xfer-get" || action === "xfer-page" ? "read" : "write"
+    const now = Date.now()
     const id = StepIdSchema.safeParse(command).data?.id
-    if (id !== undefined) return this.#owners.get(id) === binding
-    // Pieces go by their hashes alone: only while this Thread has a transfer of its own open here.
-    for (const owner of this.#owners.values()) if (owner === binding) return true
-    return false
+    const pieces = action === "xfer-put" ? XferPutSchema.parse(command).pieces : undefined
+    const hashes = action === "xfer-get" ? XferGetSchema.parse(command).hashes : pieces?.map(([hash]) => hash)
+    let revoked = false
+    for (const [key, transfer] of this.#transfers) {
+      if (now - transfer.at > REMOTE_IDLE_MS) {
+        this.#forgetTransfer(key)
+        continue
+      }
+      if (transfer.binding !== binding || transfer.direction !== direction) continue
+      if (hashes ? !hashes.every((hash) => transfer.sizes.has(hash)) : key !== id) continue
+      if (transfer.grant && this.#parts.trust?.operationAllowed?.(transfer.grant) === false) {
+        revoked = true
+        this.#forgetTransfer(key)
+        continue
+      }
+      if (hashes) {
+        const size = hashes.reduce((sum, hash) => sum + transfer.sizes.get(hash)!, 0)
+        if (!hashes.length || size > DEVICE_TRANSFER_BATCH_BYTES || new Set(hashes).size !== hashes.length
+          || pieces?.some(([hash, data]) => data.length !== 4 * Math.ceil(transfer.sizes.get(hash)! / 3))) {
+          throw new Error("Invalid device transfer batch.")
+        }
+      }
+      transfer.at = now
+      return transfer
+    }
+    if (revoked) throw new Error("The device grant expired or was revoked.")
+    return undefined
   }
 
-  async #hostAction(binding: string, action: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+  /** A warm pull needs no follow-up call. Bound its retained pages and approvals even on a busy session. */
+  #keepTransfer(id: string, current: Transfer): void {
+    const prior = [...this.#transfers].filter(([, held]) => held.binding === current.binding && held.direction === current.direction)
+    let pieces = current.sizes.size
+    let entries = current.count
+    prior.reverse().sort((a, b) => b[1].at - a[1].at)
+    for (const [index, [key, held]] of prior.entries()) {
+      pieces += held.sizes.size
+      entries += held.count
+      if (index >= 31 || pieces > 2 * MAX_PIECES || entries > 2 * MAX_ENTRIES || Date.now() - held.at > REMOTE_IDLE_MS) this.#forgetTransfer(key)
+    }
+    this.#transfers.set(id, current)
+  }
+
+  #forgetTransfer(id: string): void {
+    this.#transfers.delete(id)
+    this.#parts.store?.forget(id)
+  }
+
+  async #hostAction(binding: string, action: string, command: JsonObject, signal: AbortSignal, check: CheckAccess, grant?: Grant): Promise<JsonValue> {
     switch (action) {
       case "wake-peer": {
         if (!this.#parts.wakePeer) throw new Error("This device cannot send a wake.")
@@ -431,8 +537,17 @@ export class RemoteControlHost {
       case "xfer-manifest": {
         const asked = XferManifestSchema.parse(command)
         const manifest = await store.manifest(onDevice(asked.path), asked.exclude)
-        this.#owners.set(manifest.id, binding)
+        try {
+          await check()
+        } catch (error) {
+          store.forget(manifest.id)
+          throw error
+        }
+        const sizes = new Map<string, number>()
+        for (const entry of manifest.entries) if (entry.kind === "file") for (const [hash, size] of entry.pieces) sizes.set(hash, size)
         const page = store.page(manifest.id, 0)
+        this.#keepTransfer(manifest.id, { binding, direction: "read", sizes, count: manifest.entries.length, grant, at: Date.now() })
+        if (page.next === undefined) store.forget(manifest.id)
         return { id: manifest.id, single: manifest.single, bytes: manifest.bytes, count: manifest.entries.length, entries: page.entries, ...(page.next !== undefined && { next: page.next }) }
       }
       case "xfer-page": {
@@ -441,36 +556,36 @@ export class RemoteControlHost {
         return { entries: page.entries, ...(page.next !== undefined && { next: page.next }) }
       }
       case "xfer-get": {
-        const pieces: Array<[string, string]> = []
-        const missing: string[] = []
-        for (const hash of XferGetSchema.parse(command).hashes) {
-          const bytes = await store.read(hash)
-          if (bytes) pieces.push([hash, bytes.toString("base64")])
-          else missing.push(hash)
-        }
+        const { pieces, missing } = await readBatch(store, XferGetSchema.parse(command).hashes)
         return { pieces, ...(missing.length && { missing }) }
       }
       case "xfer-plan": {
         const asked = XferPlanSchema.parse(command)
         const dest = onDevice(asked.dest)
         const id = await store.plan(dest, { replace: asked.replace ?? false })
-        this.#planned.set(id, `write ${dest}`)
-        this.#owners.set(id, binding)
+        this.#keepTransfer(id, { binding, direction: "write", sizes: new Map(), count: 0, grant, what: `write ${dest}`, at: Date.now() })
         return { id }
       }
       case "xfer-entries": {
         const asked = XferEntriesSchema.parse(command)
-        return { missing: await store.planEntries(asked.id, asked.entries) }
+        const missing = await store.planEntries(asked.id, asked.entries)
+        const transfer = this.#transfers.get(asked.id)
+        const needed = new Set(missing)
+        if (!transfer) throw new Error("The device transfer expired.")
+        transfer.count += asked.entries.length
+        for (const entry of asked.entries) if (entry.kind === "file") {
+          for (const [hash, size] of entry.pieces) if (needed.has(hash)) transfer.sizes.set(hash, size)
+        }
+        return { missing }
       }
       case "xfer-put": {
-        let kept = 0
-        for (const [hash, data] of XferPutSchema.parse(command).pieces) {
+        const { pieces } = XferPutSchema.parse(command)
+        await mapLimit(pieces, 4, async ([hash, data]) => {
           await store.put(hash, Buffer.from(data, "base64"))
-          kept += 1
-        }
-        return { kept }
+        })
+        return { kept: pieces.length }
       }
-      case "xfer-commit": return store.commit(XferCommitSchema.parse(command).id)
+      case "xfer-commit": return store.takePlan(XferCommitSchema.parse(command).id, check).write()
     }
     throw new Error(`No such action here: ${action}.`)
   }
@@ -491,7 +606,7 @@ export class RemoteControlHost {
       this.#idle.delete(binding)
       // A command runs on unread: its Thread may come back to it later. Connections close as their own idle says.
       this.#tunnels.closeOwner(binding)
-      for (const [id, owner] of this.#owners) if (owner === binding) this.#owners.delete(id)
+      for (const [id, transfer] of this.#transfers) if (transfer.binding === binding) this.#forgetTransfer(id)
       if (this.#sessions.running(binding)) void this.#sessions.stop(binding).catch(() => undefined)
     }, REMOTE_IDLE_MS)
     timer.unref()
@@ -501,6 +616,7 @@ export class RemoteControlHost {
   close(): void {
     for (const timer of this.#idle.values()) clearTimeout(timer)
     this.#idle.clear()
+    for (const id of this.#transfers.keys()) this.#forgetTransfer(id)
     this.#parts.operations?.close()
     this.#jobs.close()
     this.#tunnels.close()
@@ -628,20 +744,28 @@ const ForwardSchema = z.lazy(() => z.object({ action: z.literal("forward"), port
 const UnforwardSchema = z.lazy(() => z.object({ action: z.literal("unforward"), local: z.number().int().min(1).max(65_535) }).strict())
 const ManifestAnswerSchema = z.lazy(() => z.object({ id: z.string(), single: z.boolean(), bytes: z.number(), count: z.number(), entries: EntriesSchema, next: z.number().optional() }))
 const PageAnswerSchema = z.lazy(() => z.object({ entries: EntriesSchema, next: z.number().optional() }))
-const GotSchema = z.lazy(() => z.object({ pieces: z.array(z.tuple([z.string(), z.string()])), missing: z.array(z.string()).optional() }))
+const GotSchema = z.lazy(() => z.object({ pieces: z.array(z.tuple([z.string(), z.string()])).max(4096), missing: z.array(z.string()).max(4096).optional() }))
+const KeptSchema = z.lazy(() => z.object({ kept: z.number().int() }))
 const PlannedSchema = z.lazy(() => z.object({ id: z.string() }))
 const MissingSchema = z.lazy(() => z.object({ missing: z.array(z.string()) }))
 const CommittedSchema = z.lazy(() => z.object({ files: z.number(), bytes: z.number(), removed: z.number() }))
 /** What a call's answer says it carried, for its audit line. */
 const SizedSchema = z.lazy(() => z.object({ bytes: z.number() }))
 
-/** Runs `work` on each item, `limit` at a time, in order of start; the first failure fails it all. */
-async function eachAtOnce<Item>(items: readonly Item[], limit: number, work: (item: Item) => Promise<void>): Promise<void> {
-  let next = 0
-  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) await work(items[next++]!)
+/** A page can contain thousands of small files. Read a few at a time in both directions. */
+async function readBatch(store: TransferStore, hashes: string[]) {
+  const pieces: Array<[string, string]> = []
+  const missing: string[] = []
+  let bytes = 0
+  await mapLimit(hashes, 4, async (hash) => {
+    const piece = await store.read(hash)
+    if (!piece) missing.push(hash)
+    else {
+      bytes += piece.length
+      pieces.push([hash, piece.toString("base64")])
+    }
   })
-  await Promise.all(lanes)
+  return { pieces, missing, bytes }
 }
 
 /** Pieces grouped into calls of at most `DEVICE_TRANSFER_BATCH_BYTES` each. */
@@ -795,40 +919,66 @@ export class RemoteControl {
   }
 
   /** A file or folder on the device into `local` here (its name in this Thread's data folder by default), by content. */
-  async #pull(conversationId: string, asked: z.infer<typeof PullSchema>, send: (command: JsonObject) => Promise<JsonValue>, progress: Progress): Promise<Moved> {
+  async #pull(conversationId: string, asked: z.infer<typeof PullSchema>, platform: string | undefined, send: (command: JsonObject) => Promise<JsonValue>, progress: Progress, check: CheckAccess): Promise<Moved> {
     const store = this.#deps.store
     if (!store) throw new Error("This host doesn't move folders.")
     const began = performance.now()
-    const local = this.#local(conversationId, asked.local ?? basename(asked.path))
-    const first = ManifestAnswerSchema.parse(await send({ action: "xfer-manifest", path: asked.path, ...(asked.exclude && { exclude: asked.exclude }), ...(asked.reason && { reason: asked.reason }) }))
-    progress.bytes = first.bytes
-    const entries: Entry[] = [...first.entries]
-    for (let cursor = first.next; cursor !== undefined;) {
-      const page = PageAnswerSchema.parse(await send({ action: "xfer-page", id: first.id, cursor }))
-      entries.push(...page.entries)
-      cursor = page.next
-    }
-    // What's here already, at the destination or kept from before, never crosses.
-    await store.manifest(local).catch(() => undefined)
+    // A Windows relative path has no drive letter to tell a Mac which separator the source uses.
+    const name = /^win(dows|32)/i.test(platform ?? "") ? win32.basename(asked.path) : nameOf(asked.path)
+    if (asked.local === undefined && (!name || name === "." || name === ".." || basename(name) !== name))
+      throw new Error("Give this pull a local destination. The source has no usable filename here.")
+    const local = this.#local(conversationId, asked.local ?? name)
+    // Index existing content while the other side cuts the source and answers over the link.
+    const [answer, plan] = await Promise.allSettled([
+      send({ action: "xfer-manifest", path: asked.path, ...(asked.exclude && { exclude: asked.exclude }), ...(asked.reason && { reason: asked.reason }) }),
+      store.plan(local, { replace: asked.replace ?? false }),
+    ])
+    if (plan.status === "rejected") throw plan.reason
+    const id = plan.value
     const sizes = new Map<string, number>()
-    for (const entry of entries) if (entry.kind === "file") for (const [hash, size] of entry.pieces) sizes.set(hash, size)
-    const needed: Array<[string, number]> = []
-    for (const [hash, size] of sizes) if (!(await store.has(hash))) needed.push([hash, size])
-    let sent = 0
-    await eachAtOnce(batches(needed), TRANSFER_CALLS_AT_ONCE, async (hashes) => {
-      const got = GotSchema.parse(await send({ action: "xfer-get", hashes }))
-      if (got.missing?.length) throw new Error(`${asked.path} changed on the device while it was read (${got.missing.length} pieces gone): pull it again.`)
-      for (const [hash, data] of got.pieces) {
-        const bytes = Buffer.from(data, "base64")
-        await store.put(hash, bytes)
-        sent += bytes.byteLength
-        progress.sent = sent
+    const missing = new Set<string>()
+    let count = 0
+    let files = 0
+    let bytes = 0
+    try {
+      if (answer.status === "rejected") throw answer.reason
+      const first = ManifestAnswerSchema.parse(answer.value)
+      progress.bytes = first.bytes
+      let page: { entries: Entry[]; next?: number } = first
+      for (;;) {
+        for (const hash of await store.planEntries(id, page.entries)) missing.add(hash)
+        for (const entry of page.entries) if (entry.kind === "file") {
+          files++
+          bytes += entry.size
+          for (const [hash, size] of entry.pieces) sizes.set(hash, size)
+        }
+        count += page.entries.length
+        if (page.next === undefined) break
+        if (page.next !== count || !page.entries.length || count >= first.count) throw new Error("The next transfer page is out of sequence.")
+        page = PageAnswerSchema.parse(await send({ action: "xfer-page", id: first.id, cursor: page.next }))
       }
-    })
-    const written = await store.assemble(local, entries, asked.replace ?? false)
-    store.trimSoon()
-    const ms = Math.round(performance.now() - began)
-    return { path: local, files: entries.filter((entry) => entry.kind === "file").length, bytes: first.bytes, sent, reused: first.bytes - sent, written: written.files, removed: written.removed, ms, mbps: mbps(first.bytes, ms), wireMbps: mbps(sent, ms) }
+      if (count !== first.count || bytes !== first.bytes || first.single !== (count === 1 && first.entries[0]?.path === "")) throw new Error("The transfer manifest is incomplete.")
+      const needed = [...missing].map((hash) => [hash, sizes.get(hash)!] as const)
+      let sent = 0
+      await mapLimit(batches(needed), TRANSFER_CALLS_AT_ONCE, async (hashes) => {
+        const got = GotSchema.parse(await send({ action: "xfer-get", hashes }))
+        if (got.missing?.length) throw new Error(`${asked.path} changed on the device while it was read (${got.missing.length} pieces gone): pull it again.`)
+        const requested = new Set(hashes)
+        if (got.pieces.some(([hash]) => !requested.delete(hash)) || requested.size) throw new Error("The device returned a different set of pieces than requested.")
+        await mapLimit(got.pieces, 4, async ([hash, data]) => {
+          if (data.length !== 4 * Math.ceil(sizes.get(hash)! / 3)) throw new Error("Unexpected transfer piece length.")
+          const bytes = Buffer.from(data, "base64")
+          await store.put(hash, bytes)
+          sent += bytes.byteLength
+          progress.sent = sent
+        })
+      })
+      const written = await store.takePlan(id, check).write()
+      const ms = Math.round(performance.now() - began)
+      return { path: local, files, bytes, sent, reused: bytes - sent, written: written.files, removed: written.removed, ms, mbps: mbps(bytes, ms), wireMbps: mbps(sent, ms) }
+    } finally {
+      store.forget(id)
+    }
   }
 
   /** A file or folder here (`local`, in this Thread's data folder when relative) to `path` on the device, by content. */
@@ -837,27 +987,25 @@ export class RemoteControl {
     if (!store) throw new Error("This host doesn't move folders.")
     const began = performance.now()
     const manifest = await store.manifest(this.#local(conversationId, asked.local), asked.exclude)
+    store.forget(manifest.id)
     progress.bytes = manifest.bytes
     const { id } = PlannedSchema.parse(await send({ action: "xfer-plan", dest: asked.path, ...(asked.replace && { replace: true }), ...(asked.reason && { reason: asked.reason }) }))
     const missing = new Set<string>()
     for (let cursor: number | undefined = 0; cursor !== undefined;) {
-      const page = store.page(manifest.id, cursor)
+      const page = pageOf(manifest.entries, cursor)
       for (const hash of MissingSchema.parse(await send({ action: "xfer-entries", id, entries: page.entries })).missing) missing.add(hash)
       cursor = page.next
     }
     const sizes = new Map<string, number>()
     for (const entry of manifest.entries) if (entry.kind === "file") for (const [hash, size] of entry.pieces) sizes.set(hash, size)
     let sent = 0
-    await eachAtOnce(batches([...missing].map((hash) => [hash, sizes.get(hash) ?? 0] as const)), TRANSFER_CALLS_AT_ONCE, async (hashes) => {
-      const pieces: Array<[string, string]> = []
-      for (const hash of hashes) {
-        const bytes = await store.read(hash)
-        if (!bytes) throw new Error(`${asked.local} changed here while it was sent: push it again.`)
-        pieces.push([hash, bytes.toString("base64")])
-        sent += bytes.byteLength
-        progress.sent = sent
-      }
-      await send({ action: "xfer-put", pieces })
+    for (const hash of missing) if (!sizes.has(hash)) throw new Error("The device requested a piece outside this transfer.")
+    await mapLimit(batches([...missing].map((hash) => [hash, sizes.get(hash)!] as const)), TRANSFER_CALLS_AT_ONCE, async (hashes) => {
+      const { pieces, missing, bytes } = await readBatch(store, hashes)
+      if (missing.length) throw new Error(`${asked.local} changed here while it was sent: push it again.`)
+      if (KeptSchema.parse(await send({ action: "xfer-put", pieces })).kept !== pieces.length) throw new Error("The device did not confirm the full transfer batch.")
+      sent += bytes
+      progress.sent = sent
     })
     const written = CommittedSchema.parse(await send({ action: "xfer-commit", id }))
     const ms = Math.round(performance.now() - began)
@@ -900,13 +1048,15 @@ export class RemoteControl {
 
   async call(conversationId: string, name: string, input: JsonObject, signal: AbortSignal): Promise<JsonValue> {
     signal.throwIfAborted()
-    const eligible = input.action === "exec" || input.action === "push" || input.action === "pull" || input.action === "net-open" || (input.action === "files" && input.op === "put")
+    const eligible = input.action === "mcp-call" || input.action === "exec" || input.action === "push" || input.action === "pull" || input.action === "net-open" || (input.action === "files" && input.op === "put")
     if (input.action === "device-call" || input.action === "wake-peer") throw new Error("This is a host operation.")
     const { key, waitFor } = eligible ? DeviceOptions.parse(input) : {}
     if (input.action === "pull" && key) throw new Error("A pull has no device write to key.")
     const request = this.#deps.activeRequest?.(conversationId) ?? undefined
     const delivery: Delivery = { key, request, expires: waitFor && this.#now() + waitFor }
     const command = eligible ? Object.fromEntries(Object.entries(structuredClone(input)).filter(([field]) => field !== "key" && field !== "waitFor")) : input
+    if (input.action === "mcp-call" && (!key?.trim() || waitFor || !DeviceMcpCommand.safeParse(command).success))
+      throw new Error("Name a shared MCP server and tool, its simple arguments, a reason and a unique non-secret key.")
     const within = waitFor ? AbortSignal.any([signal, AbortSignal.timeout(waitFor)]) : signal
     return this.#call(conversationId, name, command, signal, within, delivery)
   }
@@ -921,13 +1071,18 @@ export class RemoteControl {
     if (command.action === "copies") return this.#deps.vault?.list(conversationId) ?? []
     if (command.action === "forget") return { forgot: await this.#deps.vault?.forget(conversationId, ForgetSchema.parse(command).name) ?? 0 }
     const now = this.#now()
-    const named = ({ devices, current }: { devices: readonly AccountDevice[]; current: string }) => devices.find((each) => each.id !== current && each.name.toLowerCase() === name.toLowerCase())
+    const named = ({ devices, current }: { devices: readonly AccountDevice[]; current: string }) => {
+      const matches = devices.filter((each) => each.id !== current && each.name.toLowerCase() === name.toLowerCase())
+      if (matches.length > 1) throw new Error(`More than one device is named ${name}. Give them distinct names before calling one. Nothing ran.`)
+      return matches[0]
+    }
     // The kept list serves a device it names as online; any other answer is the account's word now.
     let listed = !delivery.expires && this.#kept && now - this.#kept.at < DEVICES_FRESH_MS ? await this.#kept.listed.catch(() => undefined) : undefined
     const keptDevice = listed && named(listed)
     if (!listed || !keptDevice || this.#health(keptDevice, false, now).state !== "online") listed = await untilStopped(this.#fresh(), within)
     const { devices, current } = listed
     let device = named(listed)
+    if (command.action === "mcp-call" && (!current || !name.trim())) throw new Error("A device MCP call requires a named peer from a desktop Thread.")
     if (name === "here" || devices.find((each) => each.id === current)?.name.toLowerCase() === name.toLowerCase()) throw new Error(`${name} is this device: use control itself.`)
     if (!device) throw new Error(`No device named ${name} on your account. control.devices() lists them: ${devices.filter((each) => each.id !== current).map((each) => each.name).join(", ") || "none but this one"}.`)
     // An API run's tree reaches only devices its key names that accept API runs, whatever its access.
@@ -966,10 +1121,18 @@ export class RemoteControl {
     const ready = device
     const send = (asked: JsonObject, active = signal) => this.#send(conversationId, ready, caller, asked, active, delivery)
     switch (command.action) {
+      case "mcp-call": {
+        const result = DeviceMcpAnswer.safeParse(await send(command))
+        if (!result.success) throw new Error("The device returned no safe MCP answer. Check the outcome without repeating the operation.")
+        return result.data
+      }
       case "files": return this.#files(conversationId, device, caller, command, signal, delivery)
       case "pull": {
         const asked = PullSchema.parse(command)
-        return this.#transfer(conversationId, `pull ${asked.path}`, (within, progress) => this.#pull(conversationId, asked, (each) => send(each, within), progress))
+        return this.#transfer(conversationId, `pull ${asked.path}`, (within, progress) => this.#pull(conversationId, asked, device.platform, (each) => send(each, within), progress, async () => {
+          within.throwIfAborted()
+          this.#checkCaller(conversationId, caller, delivery)
+        }))
       }
       case "push": {
         const asked = PushSchema.parse(command)
@@ -1010,7 +1173,7 @@ export class RemoteControl {
     const standing = JobStandingSchema.safeParse(value).data
     if (stopped) jobs.delete(stopped)
     else if (standing && !standing.running) jobs.delete(standing.job)
-    else if (standing && command.action === "exec") jobs.set(standing.job, { device, cmd: String(command.cmd ?? ""), at: this.#now() })
+    else if (standing && command.action === "exec") jobs.set(standing.job, { device, cmd: maskSecrets(String(command.cmd ?? "")), at: this.#now() })
     if (jobs.size) this.#started.set(conversationId, jobs)
     else this.#started.delete(conversationId)
   }
@@ -1036,14 +1199,20 @@ export class RemoteControl {
     return work
   }
 
+  #checkCaller(conversationId: string, caller: RemoteCaller, delivery: Delivery): void {
+    const current = this.#deps.caller(conversationId)
+    if (current?.thread !== caller.thread || current.tier !== caller.tier || (delivery.expires && delivery.request && delivery.request !== this.#deps.activeRequest?.(conversationId)))
+      throw new Error("The Thread or its access changed. Nothing ran.")
+    if (delivery.expires && delivery.expires <= this.#now()) throw new Error("The device wait expired. Nothing ran.")
+  }
+
   /**
    * One operation to `device`, held to `REMOTE_CONTROL_MS` and to the caller's own cancel, its failures in the device's
    * words: the link's own say "this cloud Thread", which a device isn't.
    */
   async #send(conversationId: string, device: AccountDevice, caller: RemoteCaller, asked: JsonObject, signal: AbortSignal, delivery: Delivery = {}): Promise<JsonValue> {
-    // A reason is for the person's card below full access; at full access nothing asks, and a device before reasons
-    // would refuse a command that carries one.
-    const plain = caller.tier === "full" ? withoutReason(asked) : asked
+    // A tool call binds its reason even at full access. Older actions omit it there for compatibility.
+    const plain = caller.tier === "full" && asked.action !== "mcp-call" ? withoutReason(asked) : asked
     const opening = asked.action === "xfer-plan" || asked.action === "xfer-manifest"
     const effect = deviceEffect(plain)
     const protect = (opening && delivery.expires) || (effect && (device.operations || delivery.key || delivery.expires))
@@ -1066,11 +1235,9 @@ export class RemoteControl {
     // What the device checks the call's grant by: signed here, for this one call, never kept.
     const auth = await untilStopped(Promise.resolve(this.#deps.authorize?.(conversationId, device, caller, command)), admission)
     admission.throwIfAborted()
-    if (protect) {
-      const current = this.#deps.caller(conversationId)
-      if (current?.thread !== caller.thread || current.tier !== caller.tier || (delivery.expires && delivery.request && delivery.request !== this.#deps.activeRequest?.(conversationId)))
-        throw new Error("The Thread or its access changed. Nothing ran.")
-      if (delivery.expires && delivery.expires <= this.#now()) throw new Error("The device wait expired. Nothing ran.")
+    if (plain.action === "mcp-call" && (auth?.hybrid ?? auth?.auth)?.cert.issuer.kind !== "device") throw new Error("Only a paired desktop can use a shared MCP tool.")
+    if (protect || String(plain.action).startsWith("xfer-")) {
+      this.#checkCaller(conversationId, caller, delivery)
     }
     const args: readonly JsonValue[] = [auth ? { ...caller, ...auth } : caller, command]
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(REMOTE_CONTROL_MS)])

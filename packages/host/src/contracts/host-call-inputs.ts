@@ -2337,7 +2337,7 @@ const inputs = {
   "mako:cloud-sign-in-cancel": () => z.tuple([]),
   "mako:cloud-sign-in-holders": () => z.tuple([]),
   "mako:cloud-sign-in-take-back": () => z.tuple([z.string(), z.string()]),
-  "mako:cloud-sign-ins": () => z.tuple([]),
+  "mako:cloud-sign-ins": () => z.tuple([z.literal("current").optional()]),
   "mako:cloud-sign-ins-share": () => z.tuple([z.boolean()]),
   "mako:cloud-sign-ins-take": () => z.tuple([z.string()]),
   "mako:cloud-sign-out": () => z.tuple([]),
@@ -2627,6 +2627,18 @@ const inputs = {
   "mako:device-follow": () => z.tuple([]),
   "mako:device-harness-install": () => z.tuple([z.string(), z.string()]),
   "mako:device-harnesses": () => z.tuple([z.string()]),
+  "mako:device-mcp": () =>
+    z.tuple([
+      z.union([
+        z.object({ kind: z.literal("list") }),
+        z.object({
+          kind: z.literal("share"),
+          id: z.string(),
+          variable: z.array(z.string()),
+        }),
+        z.object({ kind: z.literal("remove"), id: z.string() }),
+      ]),
+    ]),
   "mako:device-sign-in": () => z.tuple([z.string(), sharedInput4()]),
   "mako:device-sign-in-wait": () => z.tuple([z.string(), z.string()]),
   "mako:device-threads-set": () => z.tuple([z.string(), z.boolean()]),
@@ -3005,9 +3017,9 @@ const inputs = {
       z.object({
         action: z.union([
           z.literal("list"),
+          z.literal("remove"),
           z.literal("add"),
           z.literal("edit"),
-          z.literal("remove"),
         ]),
         harness: z.string().optional(),
         scope: z.union([z.literal("project"), z.literal("you")]).optional(),
@@ -3117,6 +3129,8 @@ const inputs = {
   "mako:live-attach": () => z.tuple([z.string()]),
   "mako:live-bind": () => z.tuple([z.string(), z.string()]),
   "mako:live-cancel": () => z.tuple([z.string()]),
+  "mako:live-cancel-request": () =>
+    z.tuple([z.string(), z.union([z.null(), z.string()])]),
   "mako:live-capture": () => z.tuple([z.string(), z.string()]),
   "mako:live-clear-queue": () => z.tuple([z.string()]),
   "mako:live-close": () => z.tuple([z.string()]),
@@ -3297,6 +3311,21 @@ const inputs = {
               kind: z.literal("service"),
               name: z.literal("turn-wait"),
             })
+            .optional(),
+        })
+        .optional(),
+      z
+        .object({
+          displayText: z.string().optional(),
+          hold: z
+            .union([
+              z.literal("stop"),
+              z.object({
+                at: z.number(),
+                after: z.string(),
+                since: z.number().optional(),
+              }),
+            ])
             .optional(),
         })
         .optional(),
@@ -3586,6 +3615,13 @@ const inputs = {
                 conversation: z.string().optional(),
                 heard: z.number().optional(),
                 account: z.literal(true).optional(),
+                source: z
+                  .object({
+                    account: z.string(),
+                    device: z.string(),
+                    name: z.string(),
+                  })
+                  .optional(),
                 rules: z
                   .object({
                     forFins: z.string().optional(),
@@ -3729,6 +3765,7 @@ const inputs = {
                   .object({ owner: z.number(), seq: z.number() })
                   .optional(),
                 recorded: z.literal(true).optional(),
+                routed: z.literal(true).optional(),
                 heardAt: z.number().optional(),
                 model: z.string().optional(),
                 runsOn: z
@@ -3957,8 +3994,8 @@ const inputs = {
       z.object({
         action: z.union([
           z.literal("wake"),
-          z.literal("add"),
           z.literal("remove"),
+          z.literal("add"),
           z.literal("read"),
         ]),
         device: z.string().optional(),
@@ -3976,9 +4013,9 @@ const inputs = {
       z.object({
         action: z.union([
           z.literal("list"),
+          z.literal("remove"),
           z.literal("add"),
           z.literal("edit"),
-          z.literal("remove"),
         ]),
         name: z.string().optional(),
         scope: z
@@ -4334,6 +4371,13 @@ const inputs = {
               url: z.string(),
               branch: z.string().optional(),
             }),
+            following: z
+              .object({
+                parent: z.string(),
+                op: z.string(),
+                groupMove: z.string(),
+              })
+              .optional(),
             project: z
               .object({ folder: z.string(), name: z.string() })
               .optional(),
@@ -4939,8 +4983,8 @@ const inputs = {
         action: z.union([
           z.literal("list"),
           z.literal("create"),
-          z.literal("edit"),
           z.literal("remove"),
+          z.literal("edit"),
           z.literal("read"),
         ]),
         name: z.string().optional(),
@@ -5194,12 +5238,22 @@ const inputs = {
           releaseBy: z.number().optional(),
         })
         .optional(),
-      z.object({ device: z.string(), name: z.string().optional() }).optional(),
+      z
+        .object({
+          device: z.string(),
+          name: z.string().optional(),
+          withFins: z.array(z.string()).optional(),
+        })
+        .optional(),
     ]),
   "mako:thread-move-check": () =>
     z.tuple([
       z.string(),
-      z.object({ device: z.string(), name: z.string().optional() }),
+      z.object({
+        device: z.string(),
+        name: z.string().optional(),
+        withFins: z.array(z.string()).optional(),
+      }),
     ]),
   "mako:thread-open": () => z.tuple([z.string()]),
   "mako:thread-origin": () => z.tuple([z.string()]),
@@ -5737,6 +5791,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:device-follow", "application"],
   ["mako:device-harness-install", "harnesses"],
   ["mako:device-harnesses", "harnesses"],
+  ["mako:device-mcp", "control"],
   ["mako:device-sign-in", "harnesses"],
   ["mako:device-sign-in-wait", "harnesses"],
   ["mako:device-threads-set", "usage"],
@@ -5855,6 +5910,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-attach", "conversations"],
   ["mako:live-bind", "conversations"],
   ["mako:live-cancel", "conversations"],
+  ["mako:live-cancel-request", "conversations"],
   ["mako:live-capture", "conversations"],
   ["mako:live-clear-queue", "conversations"],
   ["mako:live-close", "conversations"],

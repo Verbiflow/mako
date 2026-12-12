@@ -18,6 +18,11 @@ a second writer would replace the first's key; every change to the data key's fi
 what it holds then, so racing hosts keep each other's wraps. A file holds 16 wraps at most; removing a wrap at the cap
 leaves its keychain item orphaned (cleanup is a follow-up).
 
+An asynchronous operation that can outlive a sign-in passes the version it read
+as `ifVersion` to write or delete. The store compares it under the mutation lock.
+A mismatch raises `SecretChanged` and leaves the replacement alone. Passing null
+to write creates a record only if the name is still free.
+
 Format 1, and each domain's older files, are LEGACY: Electron's `safeStorage` (`v10`, AES-128-CBC under a
 PBKDF2-SHA1 key from a keychain password, fixed IV, no MAC), read only to move them (`chromiumSafeStorage`,
 `electronSafeStorage`, which seal nothing). The desktop moves a format 1 store on first open and rotates its data
@@ -59,3 +64,47 @@ webhook secret cross IPC once, in the answer to `mako:api-key-make`, as a device
 in memory until the person presses Done (`src/state/api-keys.ts`, `madeKey`), and nothing can show them again. Make is
 never replayed (`host-call-policy.ts`), so a retry can't make a second key the person never saw. MCP clients sign in
 with OAuth and need no key.
+
+## Environment values at process launch
+
+A device needs explicit permission under Settings › Projects & Git › Environment. Answering a variable
+request saves the value at its chosen scope. It leaves device permissions alone, including when a phone
+answers a request from another computer.
+
+Launches for the same account, device, repository and Thread can share a read only if they started
+before the account answered. A later launch asks for fresh authorization for the whole set, even while
+the first launch is saving redaction prints. An earlier success saves the preliminary listing only.
+The host checks the account before and after Git resolves the project and checks the repository again
+before using the answer. If access changes or the account cannot answer, a new process starts without
+the old values. Existing processes keep their starting environment.
+Cloud machines use their separate placement path. Neither path puts values in the Thread's Git checkpoint.
+
+Settings matches a Thread to the local checkout or its mapped worktree. A matching
+folder name on another server is insufficient. Changing access supersedes earlier
+listings still on the way. If a later read fails, Settings clears the previous listing.
+
+## Files copied to Mako Cloud
+
+Settings → Projects & Git → In Mako Cloud controls whether a recipe’s copied files leave this computer.
+The choice belongs to the signed-in account, repository and physical main checkout. Worktrees and aliases
+of that checkout share it. A separate clone or an older choice with no checkout identity needs approval.
+Declining the initial offer leaves other devices’ copies alone. Remove all on an approved checkout
+removes the project’s cloud copies. A device-to-device move never invokes this transfer.
+
+The host checks the approved recipe, Git’s ignored paths and the files before sending anything. Missing
+optional files, linked recipe entries and files over the limits stay here. Files must be regular files
+inside the main checkout. Links in copied paths, an incomplete walk, an unreadable recipe or a pending
+recipe approval stop the transfer. A cloud move checks before pausing, including before putting a running
+Thread on its own branch. If a Fin starts during that check, the parent keeps running in its original checkout.
+A new cloud conversation checks again on send. It can use the machine prepared
+while the person wrote only if the account, project and file versions still match.
+
+The host records paths, local digests, cloud versions and pending operations in
+`cloud/carried-files.json`. Removing a file waits for uploads already sent. An unanswered write stays
+uncertain across restarts. Mako checks the listing for a completed removal and never repeats an uncertain
+write automatically. A listing alone cannot prove which upload produced a new version. Review the files
+in Settings before moving. A confirmed removal of an uncertain upload lets the person copy it again.
+
+When the recipe drops a file, the host only requests deletion if the listed version matches the receipt
+from this checkout. The store deletes by path, so it cannot exclude a simultaneous update from a different
+device between the listing and deletion.

@@ -227,10 +227,12 @@ export async function listenPrivateControlSocket(directory: string, name: string
      * loop accepts what's queued, for the connection handler to answer.
      */
     close: async () => {
-      await rm(endpoint.path, { force: true })
-      for (let turn = 0; turn < 2; turn++) await new Promise((resolve) => setImmediate(resolve))
-      await release()
-      await endpoint.close()
+      try {
+        await rm(endpoint.path, { force: true })
+        for (let turn = 0; turn < 2; turn++) await new Promise((resolve) => setImmediate(resolve))
+      } finally {
+        await release().finally(endpoint.close)
+      }
     },
   }
 }

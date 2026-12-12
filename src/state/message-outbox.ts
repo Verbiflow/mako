@@ -24,7 +24,7 @@ const CommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("steer"), conversationId: z.string(), requestId: z.string(),
     text: z.string(), attachments: z.array(PromptAttachmentSchema) }),
 ])
-const EntrySchema = z.object({ version: z.literal(1), createdAt: z.number(), command: CommandSchema })
+const EntrySchema = z.object({ version: z.literal(1), createdAt: z.number(), command: CommandSchema, delivery: z.enum(["ready", "checking"]).optional(), refused: z.literal(true).optional() })
 export type OutboxCommand = z.infer<typeof CommandSchema>
 
 export function durableAttachments(attachments: z.infer<typeof PromptAttachmentSchema>[]) {
@@ -54,7 +54,7 @@ export function saveMessage(command: OutboxCommand): void {
         entry.command.requestId === command.requestId && entry.command.text === command.text &&
         JSON.stringify(entry.command.attachments) === JSON.stringify(command.attachments) &&
         (entry.command.kind === "steer" || JSON.stringify(entry.command.tuning) === JSON.stringify(command.tuning))) {
-      globalThis.localStorage.setItem(key, JSON.stringify({ ...entry, command: CommandSchema.parse(command) }))
+      globalThis.localStorage.setItem(key, JSON.stringify({ ...entry, delivery: "ready", command: CommandSchema.parse(command) }))
       known.add(commandId(command))
       return
     }
@@ -64,12 +64,43 @@ export function saveMessage(command: OutboxCommand): void {
     return
   }
   if (!globalThis.localStorage) throw new Error("Message storage is unavailable. Your draft has not been sent.")
-  globalThis.localStorage.setItem(key, JSON.stringify({ version: 1, createdAt: Date.now(), command: CommandSchema.parse(command) }))
+  globalThis.localStorage.setItem(key, JSON.stringify({ version: 1, createdAt: Date.now(), delivery: "ready", command: CommandSchema.parse(command) }))
   known.add(commandId(command))
 }
+/** A crash after handing a message to the bridge is indistinguishable from a lost reply. Write the fence
+ * first. Older outboxes have no proof a message was never sent, so those check their receipts too. */
+function stored(id: string) {
+  const value = globalThis.localStorage?.getItem(prefix() + id)
+  return value ? EntrySchema.parse(JSON.parse(value)) : undefined
+}
+
+export function deliveryState(id: string): "checking" | "ready" | "refused" | undefined {
+  const entry = stored(id)
+  if (entry) return entry.refused ? "refused" : entry.delivery ?? "checking"
+}
+
+export async function beginDelivery(id: string): Promise<boolean> {
+  const key = prefix() + id
+  const begin = () => {
+    const entry = stored(id)
+    if (entry?.delivery !== "ready") return false
+    globalThis.localStorage.setItem(key, JSON.stringify({ ...entry, delivery: "checking" }))
+    return true
+  }
+  // Two desks may observe the same storage event. Hold the origin lock only for the read and write.
+  return globalThis.navigator?.locks ? navigator.locks.request(key, begin) : begin()
+}
+
+/** A temporary refusal releases the same command. An explicit hold leaves it fenced even for older desks. */
+export function refusedDelivery(id: string, kind: OutboxCommand["kind"], held = false): void {
+  const entry = stored(id)
+  if (entry?.command.kind === kind) globalThis.localStorage.setItem(prefix() + id,
+    JSON.stringify({ ...entry, delivery: held ? "checking" : "ready", refused: held || undefined }))
+}
+
 export function settleMessage(id: string, receiptOnly = false): void {
   if (!known.has(id)) return
-  // A failed removal leaves a safe replay of the same ID, never a new send.
+  // A failed removal leaves the command in receipt-only recovery.
   try {
     if (receiptOnly) {
       const entry = EntrySchema.parse(JSON.parse(globalThis.localStorage?.getItem(prefix() + id) ?? "null"))

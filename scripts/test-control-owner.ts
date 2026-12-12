@@ -6,7 +6,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
-import { readFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ControlWorkers } from "@mako/control-runtime/session-launch"
 import { setTimeout as delay } from "node:timers/promises"
 import { ControlSessions } from "@mako/host/control/sessions"
 import { startControlService } from "@mako/host/control/service"
@@ -22,7 +25,8 @@ await longLivedTools()
 const fixture = await browserFixture()
 const browsers = new BrowserService([fixture.definition])
 const service = await startControlService(browsers, () => {})
-const sessions = new ControlSessions(async () => undefined)
+const root = await mkdtemp(join(process.platform === "win32" || Buffer.byteLength(tmpdir()) <= 24 ? tmpdir() : "/tmp", "owner-"))
+const sessions = new ControlSessions(async () => undefined, undefined, new ControlWorkers({ cleanup: { scope: "owned", root } }))
 const reasons: string[] = []
 const grants = await startConversationMcp({
   authorizeAgent: (conversationId, bindingId) => { assert.equal(conversationId, "conversation"); assert.equal(bindingId, "binding") },
@@ -97,7 +101,10 @@ try {
   assert.ok(sessions.get("binding"), "An idle Worker error must not kill the desktop owner")
   const { bindings, spare } = await sessions.processes()
   assert.ok(bindings.binding, "the first call started the binding's worker")
-  assert.ok(spare && spare !== bindings.binding, "and a spare waits for the next task")
+  assert.equal(spare, undefined, "a single active task holds no spare")
+  await sessions.start("waiting")
+  const waiting = (await sessions.processes()).spare
+  assert.ok(waiting && waiting !== bindings.binding, "a spare waits for the next task")
   process.kill(bindings.binding, "SIGKILL")
   const deadline = Date.now() + 10000
   while (fixture.targets.size > 0 || reasons.length === 0) {
@@ -108,6 +115,7 @@ try {
     await delay(20)
   }
   assert.deepEqual(reasons, ["failed"])
+  assert.equal((await sessions.processes()).spare, undefined, "the spare retires with the last serving worker")
   assert.equal(sessions.get("binding"), undefined)
   const gone = await agent.callTool({ name: "js", arguments: { code: 'await control.browsers()' } })
   assert.equal(gone.isError, true)
@@ -128,6 +136,7 @@ try {
   await service.close()
   browsers.close()
   await fixture.close()
+  await rm(root, { recursive: true, force: true })
 }
 
 /** A resident provider can work across days without reopening its process or changing its environment's token. */

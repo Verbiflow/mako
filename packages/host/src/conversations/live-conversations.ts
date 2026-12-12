@@ -12,7 +12,7 @@ import { LastMovedStamps } from "./last-moved.js"
 import { Admission } from "../base/admission.js"
 import { NativeVerificationPendingError } from "../contracts/native-verification.js"
 import { goesOnWithHistory } from "../contracts/provider-failure.js"
-import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { AdmissionRefusedError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import { disconnectedContext } from "../base/execution-context.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -85,6 +85,7 @@ import { LiveDispatch, nextQueued } from "./live-dispatch.js"
 import { latchedByStop, RESET_MARGIN_MS, retimed } from "../contracts/delivery-retry.js"
 import { waitedWords } from "../contracts/fin-fallback.js"
 import { scopeCovers } from "../contracts/limit-cooldown.js"
+import type { WaitingPrompt } from "./move-messages.js"
 import { arriving, goesNext, goingFirst, holdDue, holdOf, keepsLine, released, sooner, transferDue } from "../contracts/request-hold.js"
 import { driverEvents, LiveEvents } from "./live-events.js"
 import { LiveForks } from "./live-forks.js"
@@ -183,7 +184,14 @@ function limitReset(request: LiveRequest, requests: readonly LiveRequest[]): { u
 /** A conversation read cold for a search, or why it isn't (`LiveConversations.coldSearch`). */
 export type ColdSearch = { journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | { refused: ColdRefusal }
 
+interface PendingStop {
+  request: string | null
+  attempt?: string
+  result?: Promise<boolean>
+}
+
 export class LiveConversations {
+  private readonly cancelling = new WeakMap<Resident, PendingStop>()
   private readonly stops = new Map<string, { requestId: string; result: Promise<boolean> }>()
   /** The steers whose words `steerByRestart` is sending as a message of their own, under their receipt's ID. */
   private readonly restarting = new Set<string>()
@@ -330,7 +338,7 @@ export class LiveConversations {
       request: (id, requestId) => this.records.request(id, requestId),
       add: (resident) => this.records.add(resident),
       control: conversationControl,
-      flush: (resident) => this.flush(resident),
+      flush: (resident, committed) => this.flush(resident, committed),
       noteWork: (resident) => this.noteWork(resident),
       keep: (resident) => this.keep(resident),
       schedule: (resident) => this.schedule(resident),
@@ -460,7 +468,7 @@ export class LiveConversations {
     this.autoContinue = new LiveAutoContinue(access)
     this.goals = new LiveGoals(access, {
       submit: (id, message) => this.submit(id, randomUUID(), message.text, [], message.tuning, undefined, message.displayText, message.actor, { goal: message.goal, verbatim: message.verbatim, ...(message.grants && { grants: message.grants }) }),
-      stop: (id) => this.cancelTurn(id, "goal-budget"),
+      stop: (id) => this.cancel(id, "goal-budget"),
     })
     this.sideQuestions = new LiveSideQuestions(access)
     const { actions, approvals, questions, checkpoints, assets, transfers, records } = this
@@ -1226,7 +1234,7 @@ export class LiveConversations {
     const resident = this.records.require(id)
     const control = conversationControl(resident)
     const binding = control.bindings.find((item) => item.id === bindingId)
-    if (!binding) throw new Error("The selected native session is no longer part of this conversation")
+    if (!binding) throw new AdmissionRefusedError("The selected native session is no longer part of this conversation")
     const existing = resident.snapshot.requests.find((item) => item.id === requestId)
     const transfer = control.transfers.find((item) => item.input.id === requestId)
     if (transfer || (!existing && (control.activeBindingId !== bindingId || (!resident.driver && !resident.hibernating && resident.snapshot.session.connection !== "hibernated"))))
@@ -1253,7 +1261,7 @@ export class LiveConversations {
     this.admission.assert()
     const resident = this.records.require(id)
     if (resident.rewinding)
-      throw new Error("Wait for the workspace rewind to finish before sending")
+      throw new AdmissionRefusedError("Wait for the workspace rewind to finish before sending")
     // A request whose process has gone can't be answered; a new message is what the person did instead.
     if (resident.snapshot.permissions.some((permission) => permission.gone))
       resident.snapshot = { ...resident.snapshot, permissions: resident.snapshot.permissions.filter((permission) => !permission.gone) }
@@ -1284,7 +1292,7 @@ export class LiveConversations {
     )
     if (existing) {
       if (existing.targetBindingId !== targetBindingId)
-        throw new Error("This request ID was already accepted for a different native session")
+        throw new AdmissionRefusedError("This request ID was already accepted for a different native session")
       if (
         existing.inputDigest
           ? existing.inputDigest !== inputDigest
@@ -1293,7 +1301,7 @@ export class LiveConversations {
               JSON.stringify(attachments) ||
             JSON.stringify(existing.tuning) !== JSON.stringify(tuning)
       )
-        throw new Error(
+        throw new AdmissionRefusedError(
           "This request ID was already accepted with different content"
         )
       if (existing.status === "queued") this.release(resident)
@@ -1301,14 +1309,14 @@ export class LiveConversations {
     }
     // A message is taken once under its ID, as a steer into a turn or as a message of its own (`steerTo` in the window).
     if (!this.restarting.has(requestId) && conversationControl(resident).actions?.some((action) => action.input.id === requestId && action.state.kind !== "not-accepted"))
-      throw new Error("This message already went into the running turn.")
+      throw new AdmissionRefusedError("This message already went into the running turn.")
     this.moves.assertAdmits(resident)
     if (this.transfers.pending(resident))
-      throw new Error("A provider switch is pending. Wait for it to settle before sending another message.")
+      throw new AdmissionRefusedError("A provider switch is pending. Wait for it to settle before sending another message.")
     if (targetBindingId && conversationControl(resident).activeBindingId !== targetBindingId)
-      throw new Error("The selected native session changed before this message was accepted")
+      throw new AdmissionRefusedError("The selected native session changed before this message was accepted")
     if (!text.trim() && !attachments.length)
-      throw new Error("A prompt cannot be empty")
+      throw new AdmissionRefusedError("A prompt cannot be empty")
     if (retuned && resident.retuned === retuned) resident.retuned = undefined
     if (resident.snapshot.session.status === "closed") this.reopenClosed(resident)
     const rested = (request.createdAt ?? Date.now()) - (resident.snapshot.requests.at(-1)?.createdAt ?? Number.POSITIVE_INFINITY)
@@ -2002,7 +2010,7 @@ export class LiveConversations {
     this.sources.discoverNativePaths(only)
   }
 
-  editQueued(id: string, input: QueuedPromptEdit): LiveSnapshot {
+  editQueued(id: string, input: QueuedPromptEdit, attachmentKey?: string): LiveSnapshot {
     const command = QueuedPromptEditSchema.parse(input)
     const resident = this.records.require(id)
     const request = resident.snapshot.requests.find(
@@ -2065,7 +2073,7 @@ export class LiveConversations {
           editing: undefined,
           text: command.change.text,
           // The files the composer it was edited in carries now, kept here as a new message's are (`admit`).
-          attachments: command.change.attachments ? this.assets.retainPrompt(command.change.attachments) : request.attachments,
+          attachments: command.change.attachments ? this.assets.retainPrompt(command.change.attachments, attachmentKey) : request.attachments,
           displayText: undefined,
           nativeDelivery: undefined,
           nativePrompt: undefined,
@@ -2315,11 +2323,17 @@ export class LiveConversations {
   }
 
   /** The messages waiting here, queued or held, in order: what goes with a Thread that moves. */
-  waitingPrompts(id: string): Array<Pick<LiveRequest, "id" | "text" | "attachments" | "tuning" | "displayText">> {
+  waitingPrompts(id: string): WaitingPrompt[] {
     const resident = this.records.load(id)
     return (resident?.snapshot.requests ?? [])
       .filter((request) => (request.status === "queued" || request.status === "held") && !request.continues)
-      .map(({ id: requestId, text, attachments, tuning, displayText }) => ({ id: requestId, text, attachments, ...tuning && { tuning }, ...displayText !== undefined && { displayText } }))
+      .map((request) => {
+        const { id, text, attachments, tuning, displayText } = request
+        const hold = holdOf(request)
+        // Only a timer travels as a timer. A hold tied to this device needs an explicit Resume there.
+        return { id, text, attachments, tuning, displayText, ...attachments.length && { assets: this.assets },
+          ...hold && { hold: hold.kind === "until" ? hold.wake : hold.kind === "paused" && hold.by === "mako" ? "mako" as const : "stop" as const } }
+      })
   }
 
   /**
@@ -2427,10 +2441,13 @@ export class LiveConversations {
     if (this.activeRequest(id) !== requestId) return Promise.resolve(false)
     const resident = this.records.require(id)
     const snapshot = resident.snapshot
-    // The person's Stop pauses what waited, and what they send next goes ahead of it; any other stop keeps its order.
-    const pause = why === "person" ? { pause: "stop" as const } : {}
-    resident.snapshot = { ...snapshot, requests: snapshot.requests.map((request) => request.status === "queued" && request.id !== requestId ? { ...request, status: "held", ...pause } : request) }
-    try { this.flush(resident) } catch (error) { resident.snapshot = snapshot; return Promise.reject(error) }
+    // stopHolds has already paused the queue for a person's Stop. Anything queued during the goal pause
+    // came later and must go through. A direct stopRequest still pauses the queue itself.
+    if (why !== "person" || !snapshot.requests.some(request => request.id === requestId && request.pause === "stop")) {
+      const pause = why === "person" ? { pause: "stop" as const } : {}
+      resident.snapshot = { ...snapshot, requests: snapshot.requests.map((request) => request.status === "queued" && request.id !== requestId ? { ...request, status: "held", ...pause } : request) }
+      try { this.flush(resident) } catch (error) { resident.snapshot = snapshot; return Promise.reject(error) }
+    }
     const opening = resident.opening
     // A turn Mako already stopped because it couldn't save it stays Mako's, whoever presses Stop after.
     if (resident.stopping !== requestId || resident.stoppingFor !== "not-saved") {
@@ -2575,7 +2592,15 @@ export class LiveConversations {
     const running = new Set((resident.snapshot.nativeAgents?.agents ?? [])
       .filter((agent) => agent.bindingId === binding && agent.background && isActiveNativeAgent(agent))
       .map((agent) => agent.nativeId))
-    await this.stopProvider(resident, why)
+    // A driver's Stop can address its entire session, even after awaiting a lease or lazy engine.
+    // Keep new input queued until that call returns. A new message is never part of the earlier Stop.
+    resident.cancelling = (resident.cancelling ?? 0) + 1
+    try {
+      await this.stopProvider(resident, why)
+    } finally {
+      resident.cancelling -= 1
+      if (!resident.cancelling && !this.records.isReleased(resident)) this.dispatch.drain(resident)
+    }
     if (driver.backgroundStop.kind !== "ends-on-stop" || !running.size || this.records.isReleased(resident)) return
     const roster = resident.snapshot.nativeAgents
     if (!roster) return
@@ -2749,13 +2774,64 @@ export class LiveConversations {
   }
 
   /** Stop: the person's (`mako:live-cancel`) unless `why` names Mako's own reason. */
-  async cancel(id: string, why: ProviderStop = "person"): Promise<void> {
-    // The person's Stop: nothing of this conversation goes by itself after it (`stopHolds`).
-    if (why === "person") this.stopHolds(id)
-    const loaded = this.records.get(id)
-    const pauseGoal = loaded ? await stagedWait(id, "goal pause", () => this.goals.stopping(loaded)) : undefined
-    await this.cancelTurn(id, why)
-    await pauseGoal?.()
+  async cancel(id: string, why: ProviderStop = "person", accepted?: (id: string) => void): Promise<void> {
+    await this.cancelAt(id, why, undefined, accepted)
+  }
+
+  /** A separate method keeps an older host from dropping the guard. Null explicitly targets work between turns. */
+  cancelCurrent(id: string, requestId: string | null, accepted?: (id: string) => void): Promise<boolean> {
+    if (requestId !== null && !requestId?.trim()) return Promise.resolve(false)
+    return this.cancelAt(id, "person", requestId, accepted)
+  }
+
+  private async cancelAt(id: string, why: ProviderStop, expected: string | null | undefined, accepted?: (id: string) => void): Promise<boolean> {
+    // A running request always has a resident. A late Stop must not read in a journal and trigger recovery.
+    const resident = expected === undefined ? this.records.require(id)
+      : expected === null ? this.records.load(id) : this.records.get(id)
+    if (!resident) return false
+    const running = resident.snapshot.requests.filter(request => request.status === "dispatching")
+    const request = running[0]?.id ?? null
+    if (expected !== undefined) {
+      if (running.length > 1 || request !== expected) return false
+      if (request === null && (resident.snapshot.session.status === "running" || resident.opening)) return false
+      if (request !== null && !resident.driver) return false
+    }
+
+    const attempt = resident.lastDispatch
+    const previous = this.cancelling.get(resident)
+    if (previous?.request === request && previous.attempt === attempt) return previous.result ?? false
+    const sent = this.stops.get(id)
+    if (sent?.requestId === request && running[0]?.pause === "stop") return sent.result
+
+    // Own the target before a flush can notify a listener or the goal can yield. A duplicate joins this Stop.
+    const held: PendingStop = { request, attempt }
+    this.cancelling.set(resident, held)
+    const binding = conversationControl(resident).activeBindingId
+    const generation = resident.generation
+    const driver = resident.driver
+    const current = () => this.records.get(id) === resident && resident.generation === generation && resident.driver === driver &&
+      resident.lastDispatch === attempt && conversationControl(resident).activeBindingId === binding
+    const stop = async () => {
+      if (why === "person") this.stopHolds(id)
+      accepted?.(id)
+      const pause = resident.snapshot.goal?.status === "active"
+        ? await stagedWait(id, "goal pause", () => this.goals.stopping(resident))
+        : undefined
+      // The target can finish while a native goal pauses. Never look up a replacement to cancel.
+      if (!current() || this.activeRequest(id) !== request) return false
+      if (expected !== undefined && resident.snapshot.requests.some(row => row.status === "dispatching" && row.id !== request)) return false
+      if (request !== null) {
+        if (!await this.stopRequest(id, request, why)) return false
+      } else await this.cancelBetweenTurns(resident, why)
+      if (current()) await pause?.()
+      return true
+    }
+    try {
+      held.result = stop()
+      return await held.result
+    } finally {
+      if (this.cancelling.get(resident) === held) this.cancelling.delete(resident)
+    }
   }
 
   /** Goal commands: Mako's loop on a harness without a goal of its own, the harness's own otherwise. */
@@ -2788,10 +2864,7 @@ export class LiveConversations {
     return this.sideQuestions.command(id, command)
   }
 
-  private async cancelTurn(id: string, why: ProviderStop): Promise<void> {
-    const requestId = this.activeRequest(id)
-    if (requestId) { await this.stopRequest(id, requestId, why); return }
-    const resident = this.records.require(id)
+  private async cancelBetweenTurns(resident: Resident, why: ProviderStop): Promise<void> {
     // Stop on a request whose process has gone puts it away: there is no turn left to stop.
     if (resident.snapshot.permissions.some((permission) => permission.gone)) {
       resident.snapshot = { ...resident.snapshot, permissions: resident.snapshot.permissions.filter((permission) => !permission.gone) }
@@ -2968,16 +3041,16 @@ export class LiveConversations {
     this.dependencies.workMoved?.(id)
   }
 
-  private flush(resident: Resident): void {
+  private flush(resident: Resident, committed?: () => void): void {
     try {
-      this.write(resident)
+      this.write(resident, committed)
       this.restarts.handed(resident.snapshot)
     } finally {
       this.noteWork(resident)
     }
   }
 
-  private write(resident: Resident): void {
+  private write(resident: Resident, committed?: () => void): void {
     const recoveringStorage = resident.storageFault
     this.compactions.settled(resident)
     resident.snapshot = withdrawGone(resident.snapshot)
@@ -3032,6 +3105,7 @@ export class LiveConversations {
     resident.pendingCharacters = 0
     resident.snapshot = snapshot
     resident.journalSnapshot = snapshot
+    committed?.()
     resident.usedAt = this.dependencies.now?.() ?? Date.now()
     this.records.scheduleSweep()
     this.records.pageAllNow(resident)

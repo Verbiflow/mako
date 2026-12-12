@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { VARIABLE_NAME } from "@mako/protocol/variables"
 import { heldFolder, HeldPrintsWriter, HeldRedaction, printsOf } from "@mako/sessions/held-redaction"
@@ -32,7 +32,11 @@ export async function readPlacedVariables(dir = MACHINE_VARIABLES_DIR): Promise<
 
 /** Names only, for an agent's tool: the variables placed on this machine now. */
 export async function placedVariableNames(dir = MACHINE_VARIABLES_DIR): Promise<string[]> {
-  return (await readPlacedVariables(dir)).map((each) => each.name).sort()
+  // An unreadable directory is not evidence that the person needs to provide the values again.
+  const entries = await readdir(dir, { withFileTypes: true })
+  const names = entries.filter((entry) => entry.isFile() && VARIABLE_NAME.test(entry.name)).map((entry) => entry.name)
+  const files = await Promise.all(names.map((name) => stat(join(dir, name))))
+  return names.filter((_, index) => files[index]!.size > 0).sort()
 }
 
 /** What one host holds: each Thread's values on a Mac, and its machine's placed ones on a cloud machine. */
@@ -56,7 +60,12 @@ export class VariableValues {
 
   /** Keeps the values a Thread's processes get, replacing what it held; none forgets them. */
   hold(thread: string, values: Record<string, string>): void {
-    if (Object.keys(values).length) this.#byThread.set(thread, { ...values })
+    // Renewing a lease often returns the same set. Keep the existing redaction instead of hashing every Thread again.
+    const held = this.#byThread.get(thread)
+    const names = Object.keys(values)
+    if (!held && !names.length) return
+    if (held && names.length === Object.keys(held).length && names.every((name) => held[name] === values[name])) return
+    if (names.length) this.#byThread.set(thread, { ...values })
     else this.#byThread.delete(thread)
     this.#keep()
   }

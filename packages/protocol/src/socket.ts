@@ -421,17 +421,37 @@ export function clientSessionOverSockets(
   }
 
   return {
-    async call(operation) {
+    async call(operation, signal) {
+      signal?.throwIfAborted()
       const connection = connect(endpointOfTarget(operation.target))
-      const reply = new Promise<Reply>((resolve) => {
-        const waiting = connection.calls.get(operation.id) ?? []
-        waiting.push(resolve)
-        connection.calls.set(operation.id, waiting)
-        connection.correlations.set(operation.id, operation.correlationId)
+      const { id } = operation
+      const waiting = connection.calls.get(id) ?? []
+      return new Promise<Reply>((resolve, reject) => {
+        const answer = (value: Reply) => {
+          signal?.removeEventListener("abort", abort)
+          resolve(value)
+        }
+        const stop = (error: Error) => {
+          signal?.removeEventListener("abort", abort)
+          // Repeats can wait for the same answer. Leave the others and the socket's subscriptions alone.
+          const index = waiting.indexOf(answer)
+          if (index !== -1) waiting.splice(index, 1)
+          if (!waiting.length && connection.calls.get(id) === waiting) {
+            connection.calls.delete(id)
+            connection.correlations.delete(id)
+          }
+          reject(error)
+        }
+        const abort = () => stop(signal?.reason)
+        signal?.addEventListener("abort", abort, { once: true })
+        waiting.push(answer)
+        connection.calls.set(id, waiting)
+        connection.correlations.set(id, operation.correlationId)
+        // A late open mustn't dispatch a call the reader already gave up on.
+        void connection.socket.then((socket) => {
+          if (!signal?.aborted) socket.send(encodeClientFrame({ type: "call", operation }))
+        }).catch(stop)
       })
-      const socket = await connection.socket.catch(() => undefined)
-      socket?.send(encodeClientFrame({ type: "call", operation }))
-      return reply
     },
     subscribe(request: Subscribe): Subscription {
       const connection = connect(endpointOfStream(request.stream))
@@ -455,6 +475,7 @@ export function clientSessionOverSockets(
           inbox.close()
           if (connection.streams.get(request.stream) !== inbox) return
           connection.streams.delete(request.stream)
+          // A failed opening already runs lost(). There is no peer to unsubscribe from in that case.
           void connection.socket.then((socket) => {
             if (socket.readyState === OPEN)
               socket.send(
@@ -463,7 +484,7 @@ export function clientSessionOverSockets(
                   stream: request.stream,
                 })
               )
-          })
+          }, () => undefined)
         },
       }
     },
@@ -561,7 +582,7 @@ export function clientSessionOverSockets(
         clearInterval(connection.quiet)
         clearTimeout(connection.probing)
         connection.renewal?.stop()
-        void connection.socket.then((socket) => socket.close(1000, "done"))
+        void connection.socket.then((socket) => socket.close(1000, "done"), () => undefined)
       }
     },
     probe(stream, answerMs = 1_500) {

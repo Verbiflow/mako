@@ -1,3 +1,4 @@
+import "./test-device-mcp.ts"
 import "./test-device-operations.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"

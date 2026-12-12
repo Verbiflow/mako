@@ -189,8 +189,9 @@ export class LiveGoals {
       this.access.flush(resident)
       return undefined
     }
+    const goal = resident.snapshot.goal
     const pause = async () => {
-      if (resident.snapshot.goal?.status !== "active") return
+      if (resident.snapshot.goal?.status !== "active" || resident.snapshot.goal.setAt !== goal.setAt || resident.snapshot.goal.objective !== goal.objective) return
       await this.nativeCommand(resident, goals, { kind: "pause" }, { actor: GOAL_ACTOR }).catch((error) =>
         hostWarn("live", "the goal was not paused on Stop", { conversation: resident.snapshot.session.id, error: String(error) }))
       this.access.flush(resident)

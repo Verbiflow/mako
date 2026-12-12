@@ -1,3 +1,4 @@
+import "./test-device-streams.ts"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -139,14 +140,34 @@ try {
   await assert.rejects(client.push(count, target, { key: "push" }), /different request/)
   assert.equal(readFileSync(target, "utf8"), "later")
 
+  // Align neither the pipes nor the one MiB start receipt with the UTF-8 characters.
+  const prefix = 1024 ** 2 - 1
+  const repeats = 3 * 1024 ** 2
+  const marker = randomUUID()
+  const output = await client.start({
+    cmd: `"${process.execPath}" -e "process.stdout.write('x'.repeat(${prefix})+'🌊'.repeat(${repeats}))" -- --password ${marker}`,
+    cwd: root,
+  })
+  assert.ok(!JSON.stringify(machine.left(conversation)).includes(marker))
+  const firstRead = await output.read()
+  const secondRead = await output.read()
+  assert.ok(secondRead.output.startsWith(firstRead.output), "reading the same offset again retains its bytes")
+  let received = ""
+  const done = await output.wait({ onOutput: (text: string) => { received += text }, keep: prefix + 2 * repeats })
+  assert.equal(done.exitCode, 0)
+  assert.equal(done.skipped, 0)
+  assert.ok(received === "x".repeat(prefix) + "🌊".repeat(repeats))
+  await assert.rejects(output.read({ after: Number.MAX_SAFE_INTEGER }), /offset/)
+
   const peer = randomUUID()
   const wakeCalls: string[] = []
+  let ambiguous = true
   let targetId = device
   const cloud = new RemoteControl({
     caller: () => ({ thread: "one", label: "Test", tier }),
     devices: async () => ({ current: "", devices: [
       { id: targetId, name: "Test", wakePeer: peer, operations: true, link: { up: online, at: new Date().toISOString(), quiet: !online } },
-      { id: peer, name: "Peer", operations: true, link: { up: true, at: new Date().toISOString(), quiet: false } },
+      { id: peer, name: ambiguous ? "TEST" : "Peer", operations: true, link: { up: true, at: new Date().toISOString(), quiet: false } },
     ] }),
     call: async (target, _channel, args) => {
       const wire = json.parse(args[1])
@@ -160,6 +181,9 @@ try {
     },
     dataDir: () => root,
   })
+  await assert.rejects(cloud.call(conversation, "Test", { action: "exec", ...run }, signal), /distinct names/)
+  assert.deepEqual(wakeCalls, [], "ambiguous names never choose a device")
+  ambiguous = false
   online = false
   await assert.rejects(cloud.call(conversation, "Test", { action: "exec", ...run, waitFor: 10_000 }, signal), /device changed/)
   assert.deepEqual(wakeCalls, [peer], "send one wake, never dispatch to a replacement with the same name")

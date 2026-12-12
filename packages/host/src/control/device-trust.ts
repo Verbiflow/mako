@@ -124,6 +124,8 @@ export type TrustCheck = {
    * about, since their answer to the call is that answer. Everything else about the call is checked as ever, first.
    */
   perCall?: boolean
+  /** A named MCP share checks the signed caller without asking for a general device grant. */
+  deviceTool?: boolean
 }
 
 /** One call of a Thread below full access that acts here, as its card shows it (`approve`). */
@@ -454,6 +456,12 @@ export class DeviceTrustHost {
     return this.#deps.account.facts()
   }
 
+  /** Sharing a signed-in tool also stops when the sending device leaves the trusted list. */
+  deviceToolCaller(device: string, key: string, thread: string, apex?: string): string | undefined {
+    const source = this.#live.get(key)
+    return source?.device === device && !this.#denied({ thread, apex }) ? source.name : undefined
+  }
+
   /** A local approval can outlast a grant, or the person can revoke it while answering. */
   operationAllowed(grant: Grant): boolean {
     return grant.expires > this.#now() && !this.#state.revoked.includes(grant.id)
@@ -488,7 +496,13 @@ export class DeviceTrustHost {
       now: this.#now(),
     }, { action: call.action, digest, needs: call.needs, ...(call.via.startsWith("desktop:") && { thread: call.thread }) })
     if (this.#deps.replayProof && auth) void this.#replayCheck(auth, { env: facts.env, account: facts.account, device: facts.device, own: this.#ownKey(key) }, { action: call.action, digest, needs: call.needs })
+    if (call.deviceTool && verdict.ok) {
+      if (mode !== "enforce" || !this.#live.has(key.id)) return { run: false, refusal: "auth-missing", why: "MCP sharing requires a paired device enforcing access." }
+      // No capability was requested. The verifier has authenticated the request, not any attached grant.
+      return { run: true, trust: "free" }
+    }
     if (verdict.ok) return { run: true, trust: verdict.grant ? "granted" : "free", ...(verdict.grant && { grant: verdict.grant }) }
+    if (call.deviceTool) return { run: false, refusal: verdict.refusal, why: verdict.why }
     if (mode === "observe") return { run: true, trust: "would-refuse", refusal: verdict.refusal, why: verdict.why, ...(verdict.grant && { grant: verdict.grant }) }
     // No grant that serves (none, one too narrow, one expired or revoked) is the one fault the person can answer.
     // A call they allowed as it is (`approve`) is answered already, and isn't asked about again.
@@ -585,7 +599,7 @@ export class DeviceTrustHost {
       label: scope.label,
       from: scope.via.startsWith("cloud:") ? "cloud" : "device",
       place,
-      needs: CAPABILITY_WORDS[needs],
+      needs: call?.view.action === "mcp-call" ? "a shared MCP tool" : CAPABILITY_WORDS[needs],
       ...(scope.apex && { apex: scope.apex }),
       verified: scope.via.startsWith("desktop:"),
       at: this.#now(),
@@ -671,6 +685,7 @@ export class DeviceTrustHost {
 
   /** The person's answer to one call: kept for the call if it stopped waiting, and for its Thread's wait (`asked`). */
   async #answerCall(key: string, pending: Pending, answer: DeviceAskAnswer): Promise<string | undefined> {
+    if (pending.view.call?.action === "mcp-call" && answer !== "once" && answer !== "deny") return "Allow just this MCP call or decline it."
     if (answer === "apex" && !pending.scope.apex) return "That Thread has no Apex here."
     this.#pending.delete(key)
     const now = this.#now()

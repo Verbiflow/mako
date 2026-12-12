@@ -221,6 +221,23 @@ try {
     }
   }
   const followed = () => !commands.some((args) => args.includes("--others"))
+  // A filename starting with two dots is inside. Only a parent segment can leave the scope.
+  const dotted = randomUUID()
+  await store.beginRun(dotted, cwd)
+  edit("..notes", "in this checkout")
+  const included = await store.endRun(dotted, () => {})
+  assert.equal(treeOf(join(root, "store"), included.id), await wholeNow("dotted"), "a dotted filename reaches the closing checkpoint")
+
+  // A watch can report the folder itself without naming the files inside it. Check the whole
+  // tree so a directory notification cannot bypass ignore rules or the file and byte limits.
+  const folderOnly = randomUUID()
+  await store.beginRun(folderOnly, cwd)
+  edit("dir/from-folder", "only the directory was reported", false)
+  heard.push({ at: ++count, path: cwd })
+  commands.length = 0
+  const rootChange = await store.endRun(folderOnly, () => {})
+  assert.equal(followed(), false, "a change to the root is uncertain")
+  assert.equal(treeOf(join(root, "store"), rootChange.id), await wholeNow("folder-change"))
   const one = randomUUID(), two = randomUUID()
   edit("a.txt", "before both\n")
   commands.length = 0

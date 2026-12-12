@@ -105,6 +105,8 @@ import { draftHistory, draftStepKind, historyKey, type DraftSelection, type Draf
 import type { PromptAttachment } from "@/lib/types"
 import { promptAttachment } from "@/lib/attachment-staging"
 import { cn } from "@/lib/utils"
+import { stopLabel } from "@/state/acp-state"
+import { cloudHold, useCloudHold } from "@/state/cloud-recovery"
 import { acp, acpStore, activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
 import { RecipeApprovalCard } from "@/components/composer/recipe-approval-slot"
 import { dismissSuggestion, usePromptSuggestion } from "@/state/prompt-suggestion"
@@ -784,6 +786,7 @@ export function Composer() {
       // A message to a live conversation waits in this device's outbox while the host is away (`sendTo`); a start needs the host.
       const awayLive = activeLiveAcp(acpStore.get())
       const awayViewed = threadsStore.get().viewing?.ref
+      if (awayLive && (!awayViewed || awayViewed.path === awayLive.threadPath) && cloudHold(awayLive.key)) return
       const waitsInOutbox = !deliver && !addressee && awayLive?.harness === threadsStore.get().composerHarness &&
         (!awayViewed || awayViewed.path === awayLive.threadPath)
       if (hostConnectionStore.get().kind === "disconnected" && !waitsInOutbox) {
@@ -1407,7 +1410,7 @@ export function Composer() {
     (state) => activeLiveAcp(state)?.session.status === "running"
   )
   const canSteer = supportsSteering && liveWorking
-  const stopping = useAcp((state) => activeLiveAcp(state)?.canceling ?? false)
+  const stopping = useAcp((state) => stopLabel(activeLiveAcp(state)))
   const liveThreadPath = useAcp((state) => activeAcp(state)?.threadPath)
   const routedHarness = useThreads(
     (state) => state.opening?.ref.harness ?? state.viewing?.ref.harness ?? null
@@ -1417,6 +1420,7 @@ export function Composer() {
     liveHarness && (!routedPath || routedPath === liveThreadPath)
   )
   // What waits for an off device is its words alone: nothing to attach, no harness, model, effort or access to choose.
+  const recovery = useCloudHold(liveOwnsComposer ? liveKey : undefined)
   const wordsOnly = liveOwnsComposer && copyOn !== null
   const viewingRunning = useThreads((state) => state.run?.status === "running")
   const turnRunning = composerTurnRunning({
@@ -1432,7 +1436,7 @@ export function Composer() {
     canSteer: liveOwnsComposer && canSteer,
     steerOnEnter,
   })
-  const resume = useComposerResume(liveOwnsComposer && !turnRunning && hostConnected && !held)
+  const resume = useComposerResume(liveOwnsComposer && !turnRunning && hostConnected && !held && !recovery)
   const addressee = useAddressee((state) => (liveKey ? state.to[liveKey] : undefined))
   const primaryAction = queuedEdit
     ? editStand?.kind === "sent" || editStand?.kind === "removed" ? "send" : "save"
@@ -1801,9 +1805,9 @@ export function Composer() {
                 action={primaryAction}
                 resumeLabel={resume?.resume.label}
                 onResume={() => void resume?.run()}
-                ready={hasContent && !held && hostConnected}
+                ready={hasContent && !held && hostConnected && !recovery}
                 waiting={sendWaitingWords(held, confirmingRoute)}
-                stopping={liveOwnsComposer && stopping}
+                stopping={recovery ? "This Thread needs recovery" : liveOwnsComposer ? stopping : undefined}
                 steerTitle={steerTitle}
                 onSend={() => void submit(primaryAction === "steer" ? "steer" : undefined)}
                 onStop={apexStop.press}

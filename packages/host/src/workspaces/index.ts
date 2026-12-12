@@ -103,6 +103,7 @@ export { captureThreadCheckpoint, threadFingerprint, ThreadCheckpointRefused, ty
 export { captureCarry, cloneRepository, openCarry, placeOutside, placeProjectFiles, planOutsideReturn, readOutside, readProjectFiles, returnOutside, type CarriedNotes, type OpenedCarry, type OutsideCandidate, type OutsideReturned, type ProjectFiles } from "./move-carry.js"
 export { mergeReturned, sameCheckout, unchangedSince } from "./move-merge.js"
 export { ProjectMissingError, reattachWorktree } from "./worktree-reattach.js"
+export { carryError } from "./cloud-carry-read.js"
 export { CloudCarriedFiles, declareCarriedFilesMethods } from "./cloud-carried-files.js"
 export { CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions } from "./cloud-global-instructions.js"
 export { ProjectVariables, VariableAsks, MachineVariableAsks, declareProjectVariablesMethods, registerVariableTools, type VariableAsking, type VariablesStore } from "./project-variables.js"

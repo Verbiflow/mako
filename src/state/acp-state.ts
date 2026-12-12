@@ -141,12 +141,29 @@ export interface StartingAcpConversation extends AcpConversationBase {
   purpose?: ThreadPurposeKind
 }
 
+export type LiveStop = { background: boolean; expected: string | null | undefined } & (
+  | { phase: "pending"; answer: Promise<boolean> }
+  | { phase: "refused"; reason?: string }
+  | { phase: "requested" | "unknown" | "checking" }
+)
+
+export function stopLabel(live?: LiveAcpConversation | null): string | undefined {
+  if (!live?.canceling) return undefined
+  switch (live.stop?.phase) {
+    case "requested": return "Stop requested"
+    case "unknown": return "Stop unconfirmed"
+    case "checking": return "Checking status…"
+    default: return "Waiting for Stop…"
+  }
+}
+
 export interface LiveAcpConversation extends AcpConversationBase {
   kind: "live"
   session: LiveSessionState
   permission: LivePermissionRequest | null
   sending: boolean
   canceling: boolean
+  stop?: LiveStop
   /**
    * The current failure has been opened. A session that failed before it had
    * a store has no thread path to carry attention, so its rail row reads the
@@ -243,7 +260,7 @@ type Conversations = AcpState["conversations"]
 const STREAMED: ReadonlySet<string> = new Set<keyof LiveAcpConversation>([
   "session", "blocks", "projection", "behind", "revision", "epoch", "updatedAt", "activityAt", "nativeActivity", "history",
   "releasedTurns", "base", "baseSource", "baseCoveredBlocks", "harnessTurns", "spentThrough", "turnWait", "suggestion", "goal", "side",
-  "historyFailure", "queued", "pendingPrompts", "hiddenUserPrompt", "replyBindingId", "sending", "canceling", "ahead",
+  "historyFailure", "queued", "pendingPrompts", "hiddenUserPrompt", "replyBindingId", "sending", "canceling", "stop", "ahead",
 ])
 /** What a session says that no rail row reads: its context reading moves through a turn. */
 const SESSION_STREAMED: ReadonlySet<string> = new Set<keyof LiveSessionState>(["usage"])
@@ -707,13 +724,42 @@ export function admitAcpConversations(run: () => void): void {
   })
 }
 
+/** Null asserts the host is between turns. A summary, missing dispatch or ambiguous list cannot assert that. */
+export function stopRequest(live: LiveAcpConversation, background: boolean): string | null | undefined {
+  if (!live.hydrated || !live.requests) return undefined
+  let expected: string | null = null
+  for (const request of live.requests) {
+    if (request.status !== "dispatching") continue
+    if (background || expected !== null || !request.id.trim()) return undefined
+    expected = request.id
+  }
+  if (expected !== null) return expected
+  if (live.session.status === "running" || live.session.status === "starting") return undefined
+  if (live.permission?.gone) return null
+  return live.session.status === "ready" && (background || live.permission) ? null : undefined
+}
+
+/** A refresh can replace the whole conversation while Stop is out. Carry it only while the same work is on screen. */
+function sameStopTarget(previous: LiveAcpConversation, next: LiveAcpConversation, stop: LiveStop): boolean {
+  if (previous.epoch !== next.epoch || previous.sessionId !== next.sessionId || previous.movedAt !== next.movedAt ||
+      previous.control?.activeBindingId !== next.control?.activeBindingId || next.copy) return false
+  if ((previous.requests !== next.requests || previous.hydrated !== next.hydrated || previous.session.status !== next.session.status) &&
+      stopRequest(next, stop.background) !== stop.expected) return false
+  if (stop.background) return !!conversationWork(acpStore.get(), next)
+  if (previous.session.status !== "running") return Boolean(previous.permission && previous.permission.id === next.permission?.id)
+  if (previous.session.nativeRunId && next.session.nativeRunId && previous.session.nativeRunId !== next.session.nativeRunId) return false
+  return next.session.status === "running"
+}
+
 export function replaceAcpConversation(
   key: string,
   conversation: AcpConversation
 ): void {
   const before = acpStore.get().conversations
   const previous = before[key]
-  const next = withLiveReplyTarget(previous, conversation)
+  let next = withLiveReplyTarget(previous, conversation)
+  if (previous?.kind === "live" && previous.stop && next.kind === "live" && next.stop === previous.stop && !sameStopTarget(previous, next, previous.stop))
+    next = { ...next, stop: undefined, canceling: false }
   if (admits && before === admitting) {
     // What was derived from it while the list came in (a row's status read between two entries) no longer stands.
     for (const entry of derived) entry.drop(before)

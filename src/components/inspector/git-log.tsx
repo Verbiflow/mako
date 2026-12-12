@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Action, Blank, IconAction } from "@/components/ui/kit"
+import { Action, Blank, IconAction, MendLine } from "@/components/ui/kit"
 import { Collapse } from "@/components/ui/collapse"
 import { HOVER_ROW, ROW_ON_POPOVER, RowActions } from "@/components/ui/row-actions"
 import { FileIcon } from "@/components/ui/file-icon"
@@ -29,7 +29,9 @@ export function GitLog(props: Parameters<typeof WorkspaceGitLog>[0]) {
   const focus = useWorkspaceFocus()
   const transition = useWorkspaceTransition((state) => state)
   const snapshot = useSession((state) => state.git)
+  const failure = useSession((state) => state.gitFailure)
   if (transition.kind === "failed") return <p role="alert" className="p-3 text-ui text-negative">{transition.message}</p>
+  if (transition.kind === "ready" && focus.ready && failure && (!snapshot || (focus.cwd && snapshot.cwd !== focus.cwd))) return <MendLine mend={failure} className="p-3" />
   if (transition.kind === "loading" || !focus.ready || !snapshot || (focus.cwd && snapshot.cwd !== focus.cwd)) return <GitLoading kind="history" label="Reading project history" />
   if (!snapshot.root) return null
   return <WorkspaceGitLog key={`${snapshot.cwd}:${snapshot.root}`} {...props} />

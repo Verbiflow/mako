@@ -1,11 +1,11 @@
 import { createReadStream, existsSync } from "node:fs"
 import { lstat, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { fetch as fetchWith } from "undici"
+import { heavy } from "../base/heavy-packages.js"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import type { ThreadFileHistory } from "@mako/protocol"
-import { MoveCarrySchema, ReturnDepartureSchema, type MoveCarryRef, type MoveCarryRepository, type ReturnDeparture } from "@mako/protocol/moves"
+import { MoveCarrySchema, ReturnDepartureSchema, type MoveTree, type MoveCarryRef, type MoveCarryRepository, type ReturnDeparture } from "@mako/protocol/moves"
 import { withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -68,6 +68,7 @@ export type MoveDepartureDeps = {
   /** The Thread's file history on this machine (`Attribution.threadHistory`), carried back with it. */
   history?(thread: ThreadId): ThreadFileHistory | undefined
   /** The Thread's notes files on this machine (`Apexes.carriedNotes`), carried back with it. */
+  tree?(thread: ThreadId): MoveTree | undefined
   notes?(thread: ThreadId): CarriedNotes | undefined
 }
 
@@ -220,6 +221,7 @@ async function packUp(deps: MoveDepartureDeps, input: MoveDepartureInput, link: 
 /** A bundle sent up beside the Thread's records unless the cloud has it, by its hash. */
 async function sendBundle(link: RecordsLink, ref: MoveCarryRef, file: string, what: string): Promise<void> {
   const url = `${link.base}/checkpoints/${ref.sha256}`
+  const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const kept = await fetchWith(url, { method: "HEAD", headers: { authorization: link.authorization }, signal: AbortSignal.timeout(30_000) })
   if (kept.status === 404) {
     const put = await fetchWith(url, {
@@ -240,7 +242,7 @@ async function sendBundle(link: RecordsLink, ref: MoveCarryRef, file: string, wh
  * what this machine's journal ties to it.
  */
 /** What a carry of the Thread on this machine reads: Git, a scratch folder, and the journal's outside files and file history. */
-export type ThreadCarryDeps = Pick<MoveDepartureDeps, "git" | "scratch" | "outside" | "history" | "notes">
+export type ThreadCarryDeps = Pick<MoveDepartureDeps, "git" | "scratch" | "outside" | "history" | "notes" | "tree">
 
 /**
  * The Thread's carry as it stands on this machine, sent up beside its records unless the cloud has it: each other
@@ -273,8 +275,9 @@ export async function sendThreadCarry(deps: ThreadCarryDeps, at: { folder: strin
     for (const path of came.keys()) if (!(await lstat(path).catch(() => undefined))) gone.push(path)
     const history = deps.history?.(thread)
     // Its notes go back whole; the device keeps its own Apex profile.
+    const tree = deps.tree?.(thread)
     const files = deps.notes?.(thread)?.files
-    const carry = await captureCarry(deps.git, { folder, repositories, outside: changed, left, gone, ...history && { history }, ...files && { notes: { files } } }, scratch)
+    const carry = await captureCarry(deps.git, { folder, repositories, outside: changed, left, gone, ...tree && { tree }, ...history && { history }, ...files && { notes: { files } } }, scratch)
     await sendBundle(link, carry.ref, carry.file, "What it carries")
     hostLog("moves", "a Thread's carry was packed", { for: why, repositories: repositories.length, outside: changed.length, gone: gone.length, left: left.length, history: history !== undefined, bytes: carry.ref.bytes })
     return carry.ref

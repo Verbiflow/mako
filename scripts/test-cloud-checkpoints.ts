@@ -4,14 +4,14 @@ import { execFileSync } from "node:child_process"
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { test } from "node:test"
+import { mock, test } from "node:test"
 import { Git } from "@mako/git"
 import type { DeviceCheckpoint } from "@mako/protocol/device-checkpoints"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { checkpointAge, continueFromWords } from "@mako/host/contracts/cloud-continues"
 import type { PowerReading } from "@mako/host/base/power"
 import { parseNetworkCost, type NetworkCost } from "@mako/host/base/network-cost"
-import { blobId, checkoutWork, checkpointAccount, CloudCheckpoints, crowdedFolders, heavyFolderOf, spacing, type CheckpointAccount, type CheckpointThread } from "@mako/host/conversations/cloud-checkpoints"
+import { blobId, SecretScan, checkoutWork, checkpointAccount, CloudCheckpoints, crowdedFolders, heavyFolderOf, spacing, type CheckpointAccount, type CheckpointThread } from "@mako/host/conversations/cloud-checkpoints"
 import type { ReadyPlan } from "@mako/host/conversations/cloud-readiness"
 import { CloudHandOffs } from "@mako/host/conversations/cloud-handoffs"
 
@@ -247,12 +247,89 @@ test("a continue says its checkpoint's age against when the Mac went quiet, what
 })
 
 /** The files a kept record's bundle holds in its files' tree, read as a machine reads them: into a clone of the remote. */
-function bundleFiles(w: ReturnType<typeof world>, record: DeviceCheckpoint): string[] {
+function bundleFiles(w: ReturnType<typeof world>, record: DeviceCheckpoint, tree: "work" | "index" = "work"): string[] {
   const machine = mkdtempSync(join(w.dir, "machine-"))
   sh(w.dir, "clone", "--quiet", join(w.dir, "remote.git"), machine)
   sh(machine, "fetch", "--quiet", join(w.dir, "bundles", record.checkpoint.sha256), "refs/*:refs/bundle/*")
-  return sh(machine, "ls-tree", "-r", "--name-only", record.checkpoint.work).split("\n")
+  return sh(machine, "ls-tree", "-r", "--name-only", record.checkpoint[tree]).split("\n")
 }
+
+test("the staged tree is screened even when the working copy replaced that content", async () => {
+  const w = world()
+  try {
+    writeFileSync(join(w.work, "config.ts"), "-----BEGIN PRIVATE KEY-----")
+    writeFileSync(join(w.work, ".env.local"), "fixture")
+    writeFileSync(join(w.work, "safe"), "stage")
+    sh(w.work, "add", ".")
+    writeFileSync(join(w.work, "config.ts"), "plain")
+    writeFileSync(join(w.work, "safe"), "later")
+    w.checkpoints.ended(w.thread.conversation)
+    await w.checkpoints.sweep()
+    const [record] = w.records
+    assert.ok(record)
+    for (const tree of ["index", "work"] as const)
+      assert.deepEqual(bundleFiles(w, record, tree).sort(), ["README.md", "safe"], tree)
+    assert.deepEqual(sh(w.work, "diff", "--cached", "--name-only").split("\n"), [".env.local", "config.ts", "safe"])
+  } finally {
+    w.done()
+  }
+})
+
+test("Git reads bounded batches and a short answer cannot publish a checkpoint", async () => {
+  const w = world()
+  const run = git.run.bind(git)
+  let reads = 0
+  const reading = mock.method(git, "run", async (input: Parameters<Git["run"]>[0]) => {
+    const result = await run(input)
+    if (!input.args.includes("--batch")) return result
+    assert.ok(result.stdout.length <= 8 * 1024 ** 2 + 3 * 128)
+    if (++reads === 2) return { ...result, stdout: result.stdout.subarray(0, -1) }
+    return result
+  })
+  try {
+    for (let i = 0; i < 3; i++) writeFileSync(join(w.work, "source-" + i), Buffer.alloc(4 * 1024 ** 2, i))
+    await w.checkpoints.sweep()
+    assert.equal(reads, 2)
+    assert.equal(w.sent.length, 0)
+    assert.equal(w.records.length, 0)
+    await w.checkpoints.sweep()
+    assert.equal(reads, 3, "only the unread blob is missing")
+    assert.equal(w.records.length, 1)
+  } finally {
+    reading.mock.restore()
+    w.done()
+  }
+})
+
+test("an answer survives cache eviction within a single scan", async () => {
+  const scan = new SecretScan()
+  const first = Buffer.from("-----BEGIN PRIVATE KEY-----")
+  const id = blobId(first)
+  assert.equal(scan.holds(first), true)
+  const others = Array.from({ length: SecretScan.KEPT }, (_, i) => String(i))
+  const found = await scan.secrets([id, ...others], async function* (ids) { for (const key of ids) yield [key, Buffer.from(key)] })
+  assert.ok(found.has(id))
+})
+
+test("an opt-out while Git packs a checkpoint prevents its upload", async () => {
+  const w = world()
+  const run = git.run.bind(git)
+  const packing = mock.method(git, "run", async (input: Parameters<Git["run"]>[0]) => {
+    if (input.args.includes("bundle")) w.optedOut.add(w.work)
+    return run(input)
+  })
+  try {
+    writeFileSync(join(w.work, "notes.md"), "local")
+    w.checkpoints.ended(w.thread.conversation)
+    await w.checkpoints.sweep()
+    assert.ok(w.optedOut.has(w.work))
+    assert.equal(w.sent.length, 0)
+    assert.equal(w.records.length, 0)
+  } finally {
+    packing.mock.restore()
+    w.done()
+  }
+})
 
 test("a file whose text looks like a secret stays, named, and each blob is read once however many captures it's in", async () => {
   const w = world()

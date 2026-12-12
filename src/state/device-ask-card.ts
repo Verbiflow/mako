@@ -15,9 +15,11 @@ export function deviceAskCard(ask: DeviceGrantAskView & { call: DeviceCallAskVie
     detail: `“${ask.call.reason}” ${ask.from === "cloud" ? "A Thread in the cloud" : `A Thread on ${ask.place}`} below full access asks before each call that acts here.`,
     choices: [
       { answer: "once", label: "Allow once", primary: true, choose: answer("once") },
-      { answer: "thread", label: "Allow for this Thread", choose: answer("thread") },
-      ...(ask.apex ? [{ answer: "apex", label: "Allow for this Apex", choose: answer("apex") }] : []),
-      { answer: "always", label: "Always allow", choose: answer("always") },
+      ...(ask.call.action === "mcp-call" ? [] : [
+        { answer: "thread", label: "Allow for this Thread", choose: answer("thread") },
+        ...(ask.apex ? [{ answer: "apex", label: "Allow for this Apex", choose: answer("apex") }] : []),
+        { answer: "always", label: "Always allow", choose: answer("always") },
+      ]),
       { answer: "deny", label: "Don't allow", choose: answer("deny") },
     ],
   }

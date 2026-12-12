@@ -6,7 +6,7 @@ import type { ComposerActionKind } from "@/lib/composer-action"
 interface ComposerActionButtonProps {
   action: ComposerActionKind
   ready: boolean
-  stopping: boolean
+  stopping?: boolean | string
   /** What steering does with the message for this provider. */
   steerTitle?: string
   /** What the play button says it does: "Continue turn", "Send again". */
@@ -67,9 +67,7 @@ export function ComposerActionButton({
   const held = stop ? undefined : waiting
   const enabled = stop || (ready && held === undefined)
   const label = stop
-    ? stopping
-      ? "Stopping…"
-      : "Stop"
+    ? stopping === true ? "Stopping…" : stopping || "Stop"
     : held ?? (save
       ? "Save queued message"
       : queue
@@ -82,7 +80,7 @@ export function ComposerActionButton({
     <button
       type="button"
       onClick={stop ? onStop : onSend}
-      disabled={!enabled || (stop && stopping)}
+      disabled={!enabled || (stop && !!stopping)}
       aria-busy={held !== undefined || undefined}
       aria-label={label}
       title={title}

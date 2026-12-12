@@ -1,3 +1,4 @@
+import { cloudHold, holdCloud } from "@/state/cloud-recovery"
 import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { REMOTE_APP_RENEW_MS, RemoteAppReplySchema, type RemoteAppDemand, type RemoteAppHint, type RemoteAppSnapshot } from "@mako/host/contracts/remote-app"
 import type { RefetchClock, RefetchLease, ViewRefetch } from "@/lib/view-refetch"
@@ -142,6 +143,7 @@ export class RemoteAppViews {
     return reply
   }
   private async renew(entry: View) {
+    if (cloudHold(entry.conversation)) return
     try {
       const reply = await this.following(entry)
       if (!reply) return
@@ -149,13 +151,14 @@ export class RemoteAppViews {
         this.counts.reconciled++
         entry.lease?.refresh()
       }
-    } catch {
-      if (this.closed || !entry.refs || !this.reads.visible) return
+    } catch (error) {
+      if (this.closed || !entry.refs || !this.reads.visible || holdCloud(entry.conversation, { error })) return
       entry.mode = "unknown"
       entry.lease?.refresh()
     }
   }
   private async read(entry: View, current: () => boolean) {
+    if (cloudHold(entry.conversation)) return
     if (entry.mode !== "legacy") {
       try {
         const reply = entry.mode === "following" && entry.epoch
@@ -174,7 +177,7 @@ export class RemoteAppViews {
         }
         entry.mode = "legacy"
       } catch (error) {
-        if (!current()) return
+        if (!current() || holdCloud(entry.conversation, { error })) return
         // Older owners have no such operation. Other failures keep the scheduler's bounded retry policy.
         if (!(error instanceof Error) || !error.message.includes("This host has no such call")) {
           entry.mode = "unknown"
@@ -190,6 +193,6 @@ export class RemoteAppViews {
       entry.cancel?.(); entry.cancel = undefined
       this.counts.fallbacks++
     }
-    if (current()) { this.counts.dataReads++; await readApp(this.client, entry.owner, entry.folder, { passive: true, current }) }
+    if (current()) { this.counts.dataReads++; await readApp(this.client, entry.owner, entry.folder, { passive: true, current, conversation: entry.conversation }) }
   }
 }

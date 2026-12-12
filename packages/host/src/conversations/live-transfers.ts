@@ -1,3 +1,4 @@
+import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import type { AccessTier } from "../contracts/access.js"
 import { childMode } from "../contracts/agents.js"
 import type { LiveSessionMode } from "../contracts/providers-acp.js"
@@ -134,7 +135,7 @@ export class LiveTransfers {
           ? existing.inputDigest !== inputDigest
           : JSON.stringify(existing.input) !== JSON.stringify(command)
       )
-        throw new Error(
+        throw new AdmissionRefusedError(
           "This transfer ID was already used with different content"
         )
       return resident.snapshot
@@ -145,26 +146,26 @@ export class LiveTransfers {
       const same = failed && isDeepStrictEqual({ ...command, id: undefined, recoveryOf: undefined }, { ...failed.input, id: undefined, recoveryOf: undefined })
       if (move || !same || failed.state.kind !== "failed" || failed.state.removed || !failed.compaction ||
         recovery?.id !== failed.compaction.recoveryId || recovery.state.kind !== "replace" || recovery.state.transferId !== failed.input.id ||
-        recovery.bindingId !== control.activeBindingId) throw new Error("This compaction handoff or its destination changed. Nothing was sent.")
+        recovery.bindingId !== control.activeBindingId) throw new AdmissionRefusedError("This compaction handoff or its destination changed. Nothing was sent.")
       move = { compaction: failed.compaction, wanted: () => this.host.control(resident).compactionRecovery?.state.kind === "replace" }
     }
     if (!move && !command.text.trim() && !command.attachments.length)
-      throw new Error("A transfer needs a request or an attachment")
+      throw new AdmissionRefusedError("A transfer needs a request or an attachment")
     if (this.pending(resident))
-      throw new Error("A provider switch is already pending")
+      throw new AdmissionRefusedError("A provider switch is already pending")
     // One switch at a time: asked for while another is committed and closing its source, it waits behind that one,
     // and so does that one's own message, which goes first.
     const inFlight = resident.transferPhase && (resident.transferPhase.phase === "committed" || resident.transferPhase.phase === "closing") ? resident.transferPhase.id : undefined
     if (
       !move && resident.snapshot.requests.some((request) => request.status === "queued" && request.id !== inFlight)
     )
-      throw new Error(
+      throw new AdmissionRefusedError(
         "Send or remove queued messages before switching providers"
       )
     if (resident.snapshot.requests.some((request) => request.id === command.id))
-      throw new Error("That request ID already exists")
+      throw new AdmissionRefusedError("That request ID already exists")
     if (!startableDriver(this.host.dependencies, command.provider))
-      throw new Error(
+      throw new AdmissionRefusedError(
         `${command.provider} has no available interactive transport`
       )
     command.attachments = this.host.retainAttachments(command.attachments, command.id)
