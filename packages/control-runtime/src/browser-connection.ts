@@ -3,14 +3,29 @@ import type WebSocket from "ws"
 import { z } from "zod"
 import { BrowserFault } from "./contracts/browser-control.js"
 import { heavy } from "./heavy-packages.js"
-import type { JsonObject } from "./json.js"
+import type { JsonObject, JsonValue } from "./json.js"
 
-const object = z.lazy(() => z.record(z.string(), z.json()))
+// The socket just parsed this JSON. Walking a large accessibility tree through z.json() clones every node
+// before the observation schema reads it. Validate the parsed tree in place, keeping the same finite numbers
+// and omission of prototype keys. Only use this on fresh JSON.parse output owned by this connection.
+function parsedValue(value: unknown): value is JsonValue {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true
+  if (typeof value === "number") return Number.isFinite(value)
+  if (Array.isArray(value)) return value.every(parsedValue)
+  if (typeof value !== "object") return false
+  for (const key of Object.keys(value)) {
+    if (!parsedValue(Reflect.get(value, key))) return false
+    if (key === "__proto__") Reflect.deleteProperty(value, key)
+  }
+  return true
+}
+const parsed = z.custom<JsonValue>(parsedValue)
+const object = z.lazy(() => z.record(z.string(), parsed))
 const messageSchema = z.lazy(() => z.object({
   id: z.number().int().optional(),
   sessionId: z.string().optional(),
   method: z.string().optional(),
-  params: z.json().optional(),
+  params: parsed.optional(),
   result: object.optional(),
   error: z.object({ code: z.number(), message: z.string() }).optional(),
 }))
@@ -137,14 +152,14 @@ export class BrowserConnection {
           value.result ?? {}
         )
       } else if (value.method) {
-        const params = object.safeParse(value.params)
+        const params = value.params
         const event = {
           cursor: ++this.eventSequence,
           sessionId: value.sessionId,
           method: value.method,
-          params: params.success
-            ? params.data
-            : { value: value.params ?? null },
+          params: params && typeof params === "object" && !Array.isArray(params)
+            ? params
+            : { value: params ?? null },
         }
         for (const listener of this.listeners) listener(event)
       }

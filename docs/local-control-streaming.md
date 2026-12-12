@@ -1318,3 +1318,16 @@ the card received 640×400 pictures. The displayed pixels matched the retained J
 39.9 dB against the full capture. A pair of loaded runs transferred 46,655,970 bytes in 279 packets before
 and 12,193,640 bytes in 289 packets after. Both missed the audit's frame-rate floor. These are transfer
 and pixel measurements only.
+
+### Reading a browser response
+
+The browser connection validates numbers and removes prototype keys in the JSON it just parsed. This saves
+a second copy of every nested node in an accessibility tree. Observation still requests a fresh tree and
+applies the observation schema. No browser command, event order or protocol field changed.
+
+In a loopback replay of one 206 KB, 627-node Chrome response, alternating the two readers 100 times each,
+the process used 7.04/12.30 ms of CPU at p50/p95 before and 2.06/6.95 ms after. Each response matched the
+original tree. The test includes the loopback server. It excludes the time Chrome takes to build the tree.
+`scripts/bench-control-actions.ts` exercises the whole path on a scratch page. It changes a button label
+before observing, checks the counter after a click, checks mouse event order and reads an alternating color
+from the screenshot returned to the agent. A missing browser or a failed check fails the run.
