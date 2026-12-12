@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { elementPicks, useElementPicks } from "@/state/element-picks"
 import {
+  controlPreviewKey,
   useControlPreview,
   watchControlPreview,
   zoomControlPreview,
@@ -125,6 +126,7 @@ export function ControlPreviewPanel() {
               />
             ) : preview?.video ? (
               <RemoteControlPreview
+                key={controlPreviewKey(preview)}
                 id={conversationId}
                 className="block h-auto w-full object-contain"
                 label="Browser tab on this task’s cloud machine"
@@ -142,7 +144,7 @@ export function ControlPreviewPanel() {
               />
             ) : frame ? (
               <ControlPreviewImage
-                key={`${conversationId}:${activity?.kind}:${activity?.target}`}
+                key={controlPreviewKey(preview)}
                 className="block h-auto w-full object-contain"
                 frame={frame}
                 label={`${browser ? "Browser tab" : "Application window"} observed by this task`}

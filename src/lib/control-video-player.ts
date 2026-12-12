@@ -26,8 +26,10 @@ export class ControlVideoPlayer {
   private decoder?: VideoDecoder
   private configured?: string
   private awaitingKey = true
-  /** A frame decoded since the last poster: posters wait until the sender sends one again. */
-  private decoding = false
+  // JPEG fallback may be continuous. Paint in arrival order, skipping only pictures overtaken while decoding.
+  private posters = 0
+  private retired = 0
+  private readonly remote?: { clear(): void }
   private lastSequence?: number
   private readonly captured = new Map<number, number>()
   private readonly draw: (picture: Picture, width: number, height: number, capturedAt: number) => void
@@ -35,8 +37,11 @@ export class ControlVideoPlayer {
 
   constructor(
     draw: (picture: Picture, width: number, height: number, capturedAt: number) => void,
-    failed: (reason: string) => void
+    failed: (reason: string) => void,
+    /** A remote tab sends one poster per stream. A simulator can instead stream consecutive JPEGs. */
+    remote?: { clear(): void }
   ) {
+    this.remote = remote
     this.draw = draw
     this.failed = failed
   }
@@ -44,10 +49,13 @@ export class ControlVideoPlayer {
   push(bytes: Uint8Array) {
     const packet = decodeControlVideo(bytes)
     if (packet.kind === "poster") {
-      if (this.decoding) this.restart()
-      void this.poster(packet)
+      if (this.decoder || this.remote) this.restart()
+      void this.poster(packet, ++this.posters)
       return
     }
+    // A new capture can start with a key alone, including at the previous size, codec and sequence.
+    if (packet.kind === "key" && this.lastSequence !== undefined && packet.sequence <= this.lastSequence)
+      this.restart()
     if (this.lastSequence !== undefined && packet.sequence > this.lastSequence + 1)
       this.stats.unsent += packet.sequence - this.lastSequence - 1
     this.lastSequence = packet.sequence
@@ -55,16 +63,20 @@ export class ControlVideoPlayer {
       const codec = controlVideoCodec(packet.description)
       const identity = `${codec}:${packet.width}x${packet.height}:${packet.description.join(",")}`
       if (identity !== this.configured || this.decoder?.state !== "configured") {
-        this.decoder?.close()
-        this.decoder = new VideoDecoder({
-          output: (frame) => this.present(frame),
+        this.releaseDecoder()
+        const decoder = new VideoDecoder({
+          output: (frame) => {
+            if (this.decoder === decoder) this.present(frame)
+            else frame.close()
+          },
           error: (error) => {
-            this.configured = undefined
-            this.awaitingKey = true
+            if (this.decoder !== decoder) return
+            this.restart()
             this.failed(error.message)
           },
         })
-        this.decoder.configure({
+        this.decoder = decoder
+        decoder.configure({
           codec,
           description: packet.description,
           codedWidth: packet.width,
@@ -88,21 +100,36 @@ export class ControlVideoPlayer {
     }))
   }
 
-  private async poster(packet: ControlVideoPacket) {
-    const bitmap = await createImageBitmap(new Blob([packet.data.slice()], { type: "image/jpeg" }))
+  private async poster(packet: ControlVideoPacket, order: number) {
+    let bitmap: ImageBitmap
     try {
-      if (!this.decoding) this.draw(bitmap, bitmap.width, bitmap.height, packet.capturedAt)
+      bitmap = await createImageBitmap(new Blob([packet.data.slice()], { type: "image/jpeg" }))
+    } catch {
+      // A corrupt poster mustn't interrupt the key frame already on its way.
+      return
+    }
+    try {
+      if (order <= this.retired) return
+      this.retired = order
+      this.draw(bitmap, bitmap.width, bitmap.height, packet.capturedAt)
     } finally {
       bitmap.close()
     }
   }
 
   private restart() {
-    if (this.decoder?.state !== "closed") this.decoder?.close()
+    this.retired = this.posters
+    this.lastSequence = undefined
+    this.releaseDecoder()
+    this.remote?.clear()
+  }
+
+  private releaseDecoder() {
+    const decoder = this.decoder
     this.decoder = undefined
+    if (decoder && decoder.state !== "closed") decoder.close()
     this.configured = undefined
     this.awaitingKey = true
-    this.decoding = false
     this.captured.clear()
   }
 
@@ -114,7 +141,7 @@ export class ControlVideoPlayer {
       this.stats.decoded++
       this.stats.sequence = frame.timestamp
       this.stats.capturedAt = capturedAt
-      this.decoding = true
+      this.retired = this.posters
       this.draw(frame, frame.displayWidth, frame.displayHeight, capturedAt)
     } finally {
       frame.close()
@@ -122,8 +149,7 @@ export class ControlVideoPlayer {
   }
 
   close() {
-    if (this.decoder?.state !== "closed") this.decoder?.close()
-    this.decoder = undefined
-    this.captured.clear()
+    this.retired = this.posters
+    this.releaseDecoder()
   }
 }

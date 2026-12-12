@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type
 import { Maximize2Icon, Minimize2Icon, MonitorIcon, SquareIcon, XIcon } from "lucide-react"
 import {
   controlPreviewStore,
+  controlPreviewKey,
   useControlPreview,
   watchControlPreview,
   zoomControlPreview,
@@ -316,6 +317,7 @@ function PreviewCard({
           />
         ) : video ? (
           <RemoteControlPreview
+            key={controlPreviewKey(preview)}
             id={id}
             label={paused ? "Last view of the tab this task used" : "Live view of the tab this task is using"}
             className={media}
@@ -336,7 +338,7 @@ function PreviewCard({
         ) : (
           frame && (
             <ControlPreviewImage
-              key={`${id}:${activity?.kind}:${activity?.target}`}
+              key={controlPreviewKey(preview)}
               frame={frame}
               label={paused ? "Last view of the tab this task used" : "Live view of the tab this task is using"}
               className={media}

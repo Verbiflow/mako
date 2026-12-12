@@ -694,6 +694,11 @@ in the transcript's top-right corner (`ControlPreviewOverlay`, the `transcript.o
   card was. Every picture path paints the device pixels it occupies: frames through the painter
   (`control-preview-painter.ts`) and the cloud stream onto canvases sized by `device-pixel-content-box`, desk and
   native captures as video fitted to the same box.
+- **When the source changes.** The panel and the card replace the canvas when the conversation, target or frame
+  stream changes. A remote viewer can also receive a new poster or a key that restarts the sequence on the same
+  canvas. It clears that canvas and retires the old decoder, even if the new picture has the same dimensions and
+  codec. Once live video paints, a pending poster cannot cover it or a later stream. A simulator streaming JPEGs
+  can keep painting them in order. The player discards a late completion if a newer picture already painted.
 - **What each picture costs.** A desk page plays as a tab capture in a `<video>`, decoded by the GPU. A tab in a Chrome
   reached over its debugging port arrives as JPEGs from the frame server's own screencast, which the painter decodes
   with `ImageDecoder` off the main thread and draws into the canvas. At the card the two cost the same; enlarged, the

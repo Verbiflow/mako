@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { ControlVideoPlayer } from "@/lib/control-video-player"
 import { fitControlPreview, type Size } from "@/lib/control-preview-decoder"
 import { createControlPreviewRate, type ControlPreviewRate } from "@/lib/control-preview-painter"
@@ -31,7 +31,7 @@ export function RemoteControlPreview({
     rate.current = onRate
     sized.current = onSize
   })
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = canvas.current
     const context = element?.getContext("2d")
     if (!element || !context) return
@@ -39,6 +39,7 @@ export function RemoteControlPreview({
     let box: Size | undefined
     let received = 0
     let paints = 0
+    let visible = false
     const rates = createControlPreviewRate((next) => rate.current?.(next))
     const player = new ControlVideoPlayer((picture, width, height, capturedAt) => {
       if (closed) return
@@ -53,8 +54,19 @@ export function RemoteControlPreview({
       context.imageSmoothingQuality = size.width * 2 < width ? "high" : "low"
       context.drawImage(picture, 0, 0, size.width, size.height)
       rates.painted({ id: String(++paints), sequence: received, capturedAt })
-      if (paints === 1) setPainted(true)
-    }, () => watch.restart())
+      if (!visible) {
+        visible = true
+        setPainted(true)
+      }
+    }, () => watch.restart(), {
+      clear() {
+        if (closed || !visible) return
+        context.clearRect(0, 0, element.width, element.height)
+        rates.reset()
+        visible = false
+        setPainted(false)
+      },
+    })
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return
       const device = entry.devicePixelContentBoxSize?.[0]
