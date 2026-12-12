@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.177.1"
+    "version": "0.177.3"
   },
   "about": "Read only lines 10 to 20 of log.md with your file read tool, once, and tell me the last line you were shown. Don't run commands. A read of lines 10 to 20 of a long file, so a harness's own cut can be told from one the model asked for.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/11/rollout-2026-12-11T22-30-47-01a2673a-f876-7fa3-8d48-83dd9f1f3d2c.jsonl",
+      "path": ".codex/sessions/2026/12/12/rollout-2026-12-12T07-03-48-01a26910-a7f1-7461-a408-f858e2f1c130.jsonl",
       "known": []
     }
   ]

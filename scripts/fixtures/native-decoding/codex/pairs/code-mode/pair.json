@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.177.1"
+    "version": "0.177.3"
   },
   "about": "In one code cell, run `cat notes.md`, patch Friday to Monday, then run `wc -l notes.md`, and tell me what happened. One JavaScript cell that reads, patches and counts a file through the harness's own tools, then the answer.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/11/rollout-2026-12-11T22-30-48-01a2673a-fa68-7f50-ac46-ff43d7e6fc1d.jsonl",
+      "path": ".codex/sessions/2026/12/12/rollout-2026-12-12T07-03-49-01a26910-aa44-7891-b8d3-d22d52044b8f.jsonl",
       "known": []
     }
   ]

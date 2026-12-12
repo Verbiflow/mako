@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.177.1"
+    "version": "0.177.3"
   },
   "about": "Read log.md with your file read tool, once and without an offset or limit, then tell me the last line you were shown. Don't run commands. One read of a file longer than a harness shows at once, then the answer.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/11/rollout-2026-12-11T22-30-47-01a2673a-f67f-7a81-bbed-492f40883d08.jsonl",
+      "path": ".codex/sessions/2026/12/12/rollout-2026-12-12T07-03-48-01a26910-a595-7071-9f36-ee7df3603a73.jsonl",
       "known": []
     }
   ]
