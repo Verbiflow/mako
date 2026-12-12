@@ -107,18 +107,24 @@ try {
     hooks.get("context")!({ ...ask, messages: [{ role: "user", content: [{ type: "text", text: "Fix the build." }] }, { role: "assistant", content: [{ type: "tool-call" }] }, { role: "tool", content: [{ type: "tool-result", output: "[... 1200 lines cut (52 KB); full output saved to /tmp/out.txt]" }] }] })
     hooks.get("compaction")!({ ...ask, messages: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }] })
     hooks.get("context")!({ ...ask, messages: [{ role: "assistant", content: "Done." }, { role: "user", content: [{ type: "text", text: "Now the docs." }] }] })
+    const repeated = { role: "user", content: "Now the docs." }
+    const followUp = { ...ask, messages: [repeated, { role: "assistant", content: "Done." }, repeated] }
+    hooks.get("context")!(followUp)
+    hooks.get("context")!(followUp)
     const written = () => (existsSync(openCodeFile) ? readFileSync(openCodeFile, "utf8").split("\n").length : 0)
-    for (let tries = 0; written() < 5 && tries < 100; tries++) await delay(20)
+    for (let tries = 0; written() < 7 && tries < 100; tries++) await delay(20)
     assert.equal(statSync(openCodeFile).mode & 0o777, 0o600, "only the person can read the record")
     const recorded = readFileSync(openCodeFile, "utf8")
     assert.equal(recorded.match(/You are OpenCode/g)?.length, 1, "the system blocks are written only when they change")
     const openCode = await readOpenCodeModelTrace(`/Users/someone/.local/share/opencode/opencode.db#${openCodeSession}`)
-    assert.equal(openCode.turns.length, 2, "a request carrying the same words is the same turn's next step")
+    assert.equal(openCode.turns.length, 3, "repeated prompts after another answer open separate turns")
+    assert.equal(openCode.turns[2]?.trace.responses.length, 2, "two requests with identical history belong to one turn")
     const [build, docs] = openCode.turns
     assert.deepEqual(build!.trace.layers.map((layer) => [layer.by, layer.label]), [["harness", "System block 1"], ["mako", "Mako's routes block"], ["tools", "2 tools"]])
-    assert.equal(build!.trace.layers.at(-1)!.text, "bash: Run a shell command.\nread: Read a file.")
+    assert.equal(build!.trace.layers.at(-1)!.text, "bash: Run a shell command. More words.\nread: Read a file.")
     assert.deepEqual(build!.trace.delivered.map((each) => [each.kind, each.words]), [["prompt", "Fix the build."]])
     assert.equal(build!.trace.responses.length, 2)
+    assert.ok(build!.trace.responses.every((each) => each.requestOnly), "prepared requests do not count as responses")
     assert.deepEqual(Object.fromEntries(build!.trace.responses[1]!.details), { agent: "build", "max output tokens": "32000", "messages in the request": "3" })
     assert.equal(build!.trace.responses[0]!.model, "anthropic/claude-opus-5-5")
     assert.deepEqual(build!.trace.truncations.map((each) => each.what), ["A tool's output"])
@@ -170,6 +176,12 @@ try {
   assert.deepEqual(fix!.trace.layers.map((layer) => layer.label), ["System info"], "a new chain starts its system messages again")
 
   // ── Picking the turn: by id, else by time and words
+  assert.equal(pickTurn(claude.turns, { ids: [], at: second.at, words: "A missing turn." }), undefined)
+  assert.equal(pickTurn(claude.turns, { ids: [], at: second.at }), undefined, "time alone is insufficient")
+  assert.equal(pickTurn(claude.turns, { ids: [], at: second.at, words: "Now" }), undefined, "a short prefix is a different prompt")
+  assert.equal(pickTurn([second, second], { ids: [], words: second.words }), undefined, "no guess on identical prompts without times")
+  const longPrompt = { ...second, words: "abc ".repeat(120) }
+  assert.equal(pickTurn([longPrompt], { ids: [], words: longPrompt.words.slice(0, 400) }), longPrompt)
   assert.equal(pickTurn(claude.turns, { ids: ["attempt-2"] }), second)
   assert.equal(pickTurn(claude.turns, { ids: ["acp-user-3"], at: Date.parse("2026-12-11T10:04:58.000Z"), words: "Now the docs." }), second, "a live prompt with no native id is found by its time and words")
   assert.equal(pickTurn(claude.turns, { ids: [], at: Date.parse("2026-12-12T10:00:00.000Z") }), undefined, "a prompt far from every turn finds none")
@@ -239,6 +251,18 @@ try {
   assert.deepEqual(cut.trimmed, { characters: 450 })
   assert.equal(finishTrace(bearer, (value) => value).trimmed, undefined, "a trace that fits carries no marker")
   assert.ok(MODEL_TRACE_LIMITS.total >= MODEL_TRACE_LIMITS.text)
+
+  const metadata = finishTrace({ ...bearer, layers: [], responses: [{ model: bearer.layers[0]!.text, details: [["agent", "z".repeat(500)]] }] }, (value) => value, { text: 100, total: 200 })
+  assert.doesNotMatch(JSON.stringify(metadata), /abcdefghijklmnop/)
+  assert.match(metadata.responses[0]!.details[0]![1], /trimmed: 400 more characters/)
+  const unreadable = await readModelTrace({ live: "c" }, { ids: ["attempt-1"] }, {
+    live: () => ({ harness: "claude", nativePath: claudePath }),
+    saved: () => undefined,
+    capability: () => ({ ...recorded, read: async () => { throw new Error("private reader details") } }),
+    hide: (value) => value,
+  })
+  assert.equal(unreadable.kind, "unavailable")
+  assert.doesNotMatch(JSON.stringify(unreadable), /private reader details/)
 
   const absent = await readModelTrace({ path: "/Users/someone/session" }, { ids: [] }, {
     live: () => undefined,

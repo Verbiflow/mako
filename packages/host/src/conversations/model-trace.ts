@@ -25,7 +25,10 @@ export async function readModelTrace(target: ModelTraceTarget, turn: ModelTraceT
   if (capability.kind !== "recorded") return { kind: "unavailable", reason: capability.reason, unknowable: [...capability.unknowable] }
   const path = found.nativePath
   if (!path) return { kind: "unavailable", reason: "The harness hasn't written this session's record yet.", unknowable: [...capability.unknowable] }
-  const [recorded, { finishTrace, pickTurn }] = await Promise.all([capability.read(path), loadModelTrace()])
+  // A record can disappear while the transcript stays open. Never send a reader's raw error to the desk.
+  const recorded = await Promise.resolve().then(() => capability.read(path)).catch(() => undefined)
+  if (!recorded) return { kind: "unavailable", reason: "Mako couldn't read this session's record on this computer.", unknowable: [...capability.unknowable] }
+  const { finishTrace, pickTurn } = await loadModelTrace()
   const picked = pickTurn(recorded.turns, turn)
   const unknowable = [...capability.unknowable, ...recorded.unknowable ?? []]
   if (!picked) return { kind: "unavailable", reason: "This turn isn't in the harness's record yet, or the record no longer holds it.", unknowable }

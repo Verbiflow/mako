@@ -180,8 +180,10 @@ Escape or ✕ to close it with focus back on its button. Its parts:
 
 It's a harness-contract capability (`live.modelTrace`, the contract's "What the model saw"): a harness that records
 its requests reads them (`harnesses/<id>/model-trace.ts`), and every other declares why it can't and what stays
-unknowable. Shared code picks the turn by the prompt's ids, else its time and words (`pickTurn`), and never names a
-harness.
+unknowable. Shared code picks the turn by the prompt's ids, else by matching its words and, when available, its
+time (`pickTurn`). A timestamp alone, ambiguous words or a record the host can't read leave the trace unavailable.
+When the record only shows requests prepared for the model, the desk labels their count **Requests**. It has no
+evidence that the model answered.
 
 OpenCode keeps no record of its requests, so Mako's plugin (`opencode/call-plugin.ts`, loaded into every launch) writes
 one: a line per request its `context` and `compaction` session hooks pass, in a folder in the system's temporary
