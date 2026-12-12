@@ -150,9 +150,11 @@ export async function startControlService(
       if (request.url === "/computer-drive") {
         const drive = NativeDriveRequestSchema.parse(JSON.parse(await body(request, 4 * 1024)))
         assertScope(token, scope)
-        const value = nativeDrives
-          ? nativeDrives.drive(scope.conversationId, drive, () => assertScope(token, scope))
-          : { state: "active" }
+        const value = !nativeDrives
+          ? { state: "active" }
+          : request.headers["x-mako-drive"] === "check"
+            ? nativeDrives.check(scope.conversationId)
+            : nativeDrives.drive(scope.conversationId, drive, () => assertScope(token, scope))
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, value }))
         return
       }

@@ -65,6 +65,16 @@ the bar and its Resume leave with the turn). The refusal never sends the person 
 usually comes before they could press it, the agent then ends its turn, and the bar leaves with it, so the agent's
 words say only that it goes on when they reply.
 
+When a pointer action waits for its live preview, the session asks again just before sending input. For coordinates
+with a screenshot view, it first checks the same window's place again. A move, resize, missing window or new sheet
+during the glide invalidates the coordinates. An element from a superseded snapshot also expires during the glide.
+The last drive request uses the `X-Mako-Drive: check` header so the host answers without showing another action.
+The preview's press and release are scheduled before the hold.
+They show the intended point and do not prove the driver received a click.
+
+These checks cover changes observed before submission. They cannot recall input already sent to the driver.
+Cancellation after submission still needs a fresh observation and never replays the action.
+
 ## Stop
 
 Stop ends the Thread's computer use for the rest of its turn: the glow and the bar leave, and every later input is
@@ -110,3 +120,7 @@ while reads go on, and the overlay's arithmetic.
 A checkout's desktop takes `MAKO_DRIVE_PROOF_PERSON=<pid>` to count that process's posted input as the person's,
 since no program can post hardware input, and `MAKO_DRIVE_PROOF_THEME=light|dark`; both leave the overlay capturable,
 for filming a proof. A packaged app ignores them.
+
+`scripts/test-native-glide.ts` runs a watched pointer through the loopback service and checks the exact order of
+the preview samples, hold, placement reads and driver calls. It covers Stop, pause, a replacement window, movement,
+resize, a new sheet, superseded element tokens, cancellation on either side of dispatch and a successful click.
