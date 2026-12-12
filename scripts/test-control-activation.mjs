@@ -75,6 +75,31 @@ async function timed(work) {
   assert.equal(releases, 2)
 }
 
+// An expired session disappears from get() before the browser has released its leases.
+// A wake during that gap waits for the release, and a stop can still cancel the wake.
+{
+  const released = Promise.withResolvers()
+  let launches = 0
+  const sessions = new ControlSessions(async () => undefined, (...args) => {
+    launches++
+    return startDesktopControlSession(...args)
+  }, new ControlWorkers({ cleanup }))
+  await sessions.start("expired", undefined, () => released.promise)
+  const expired = sessions.stop("expired")
+  assert.equal(sessions.get("expired"), undefined)
+  const cancelled = assert.rejects(sessions.start("expired"), { name: "AbortError" })
+  const stopped = sessions.stop("expired")
+  const waking = sessions.start("expired")
+  assert.equal(sessions.running("expired"), true)
+  assert.equal(launches, 1, "neither wake can overlap the old browser release")
+  released.resolve()
+  await Promise.all([expired, cancelled, stopped])
+  const replacement = await waking
+  assert.equal(sessions.get("expired"), replacement)
+  assert.equal(launches, 2, "only the current wake launched")
+  await sessions.close()
+}
+
 // Pause each kind of grant at its last await. Ending the launch must invalidate the
 // acquisition itself, even when the same binding has already been reused.
 for (const phase of ["native", "browser"]) for (const end of ["revoke", "suspend", "close"]) {

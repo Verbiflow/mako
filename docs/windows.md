@@ -176,7 +176,9 @@ arrives later. This test uses deferred grants and never drives a desktop.
 A grant belongs to one launch. Closing a launch cancels pending access before the host releases its grants.
 A worker that fails during startup releases its listener even if access is still loading. A provider that
 hibernates keeps a running worker and its existing tabs and program state. Pending access is cancelled.
-An unbound launch closes and the provider gets a fresh one on wake. Reusing the same binding name cannot
+An unbound launch closes and the provider gets a fresh one on wake. If the previous session expired,
+the next launch waits for its browser leases to be released. Stopping the wake cancels that launch.
+Reusing the same binding name cannot
 revive old requests or let an earlier failed launch revoke the new worker’s access. The broker also
 rechecks a grant when the driver finishes opening a lease.
 

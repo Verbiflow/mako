@@ -70,11 +70,11 @@ export class ControlSessions {
   ): Promise<ControlLaunch> {
     if (this.closing) throw new Error("Local Control supervisor is closing")
     if (this.workers.stale) throw new ControlFault("incompatible-session", STALE, "not-dispatched")
-    if (this.sessions.has(bindingId) || this.finishing.has(bindingId))
+    if (this.sessions.has(bindingId))
       throw new Error("Local Control binding is already running")
     const want = this.wantNative
     const access = new AbortController()
-    const pending = this.launchSession(
+    const launch = (): Promise<Session> => this.launchSession(
       { taskId: bindingId, ...(!(browser instanceof Function) && { browser }), journal },
       {
         workers: this.workers,
@@ -84,6 +84,13 @@ export class ControlSessions {
         ...(want && { wantNative: () => want(bindingId, binding.access.signal) }),
       }
     )
+    // A wake can arrive as the expired session releases its browser leases. Reserve the
+    // binding now so a stop can cancel this wake before it creates a new listener.
+    const previous = this.finishing.get(bindingId)
+    const pending = previous ? previous.then(() => {
+      access.signal.throwIfAborted()
+      return launch()
+    }) : launch()
     const binding: Binding = { pending, access, onEnded }
     this.sessions.set(bindingId, binding)
     try {
@@ -108,8 +115,11 @@ export class ControlSessions {
     const failed = () => hostWarn("local-control", "Worker cleanup failed", { bindingId: id })
     try {
       const cleanup = binding.onEnded?.(reason)
-      if (!cleanup) return
-      const finishing = cleanup.catch(failed).finally(() => this.finishing.delete(id))
+      const previous = this.finishing.get(id)
+      if (!cleanup) return previous
+      const finishing = Promise.all([previous, cleanup.catch(failed)]).then(() => {
+        if (this.finishing.get(id) === finishing) this.finishing.delete(id)
+      })
       this.finishing.set(id, finishing)
       return finishing
     } catch {
