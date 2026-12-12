@@ -506,6 +506,17 @@ export class LocalUpdates {
     return code === 0
   }
 
+  /**
+   * Whether the build waiting to install already has `commit`: its revision or one before it. Said not to when no build
+   * waits, it names no revision, or the source doesn't know the commit.
+   */
+  async readyHas(commit: string): Promise<boolean> {
+    const ready = this.state.kind === "ready" ? this.state.build.revision : undefined
+    if (!ready || !this.source) return false
+    const { code } = await this.git.run({ cwd: this.source, args: ["merge-base", "--is-ancestor", commit, ready], codes: [1, 128], read: true, timeoutMs: 10_000 })
+    return code === 0
+  }
+
   /** The checkout the ready build was made from, and its build's id: where its harness builds are named. */
   builtFrom(): { folder: string; build: string } | null {
     return this.ready && this.readyFolder && this.state.kind === "ready" ? { folder: this.readyFolder, build: this.state.build.id } : null

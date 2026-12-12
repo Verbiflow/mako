@@ -27,8 +27,8 @@ import { autoUpdateText } from "@mako/host/contracts/update-source-text"
  *     doubling, and survive a restart; off stays off; a copy outside the install target never runs;
  *   - end to end with Settings' own builder (`LocalUpdates`) against real repositories: a dirty checkout behind its
  *     upstream, the automatic build takes the upstream's commit clean (the dirty files never in it), its checks run nice
- *     and the bundle is told it was automatic and from the upstream, and the install is asked once a running turn ends
- *     and the quiet period passes;
+ *     and the bundle is told it was automatic and from the upstream; a commit landing while it waits is built in its
+ *     place; and the install is asked once a running turn ends and the quiet period passes;
  *   - a build step's niceness, the words under the switch, and the install target a proof may name.
  */
 
@@ -46,13 +46,18 @@ const advance = (ms: number) => {
   clock += ms
 }
 
-function fakeBuilder(upstream: string, has: (commit: string) => boolean) {
+function fakeBuilder(first: string, has: (commit: string) => boolean) {
   let local: LocalBuildState = { kind: "idle" }
+  let upstream = first
   const started: string[] = []
-  const builder: AutoUpdateBuilder & { set(state: LocalBuildState): void; started: string[] } = {
+  const builder: AutoUpdateBuilder & { set(state: LocalBuildState): void; move(commit: string): void; started: string[] } = {
     started,
     set(state) {
       local = state
+    },
+    /** The upstream gets a new commit (a pull request lands). */
+    move(commit) {
+      upstream = commit
     },
     async check() {
       // SAFETY: the scheduler reads only a reading's kind, upstream and fetch; the rest of a checkout's reading is Settings'.
@@ -67,6 +72,8 @@ function fakeBuilder(upstream: string, has: (commit: string) => boolean) {
       return local.kind === "building"
     },
     runningHas: async (commit) => has(commit),
+    // Commits here are unrelated stand-ins: a ready build has only its own revision.
+    readyHas: async (commit) => local.kind === "ready" && local.build.revision === commit,
   }
   return builder
 }
@@ -215,6 +222,77 @@ try {
     assert.equal(lifecycle.installs, 3, "then again")
     builder.set({ kind: "idle" })
     auto.builderChanged()
+    await auto.stop()
+  }
+
+  {
+    // A harness bump lands while a build of its own waits for quiet: the next look builds the newest upstream in its
+    // place, so the bump arrives in one install, not two (2026-12-11: a build of main from just before the Codex 0.177.1
+    // bump held the install of the one after it). Never while an install is pending or under way, never while a build
+    // runs, and the safe point still counts from when the first build began waiting.
+    const [a, b, c, d] = ["7", "8", "9", "a"].map((digit) => digit.repeat(40))
+    const builder = fakeBuilder(a, () => false)
+    const { lifecycle, hooks } = fakeLifecycle()
+    let release: (outcome: { failed?: string }) => void = () => {}
+    let holding = false
+    const held: AutoUpdateLifecycle = {
+      ...hooks,
+      install: () => {
+        if (!holding) return hooks.install()
+        lifecycle.installs += 1
+        return new Promise((resolve) => { release = resolve })
+      },
+    }
+    const { auto } = make(builder, held, join(root, "newer/auto.json"))
+    await auto.start()
+    await auto.look()
+    builder.set({ kind: "ready", build: built(a), changes: null, from: "upstream", automatic: true })
+    auto.builderChanged()
+    const first = auto.state().step
+    assert.ok(first.kind === "waiting" && first.revision === a)
+    lifecycle.working = true
+    lifecycle.handsOff = null
+    await auto.tick()
+    await auto.look()
+    assert.deepEqual(builder.started, ["upstream"], "the upstream hasn't moved: the build waiting stays")
+
+    builder.move(b)
+    lifecycle.pending = true
+    await auto.look()
+    assert.deepEqual(builder.started, ["upstream"], "an install, quit or restart pending keeps the build waiting")
+    lifecycle.pending = false
+    await auto.look()
+    assert.deepEqual(builder.started, ["upstream", "upstream"], "the upstream moved past the build waiting: the newest is built in its place")
+    assert.deepEqual(auto.state().step, { kind: "building", revision: b })
+
+    builder.move(c)
+    await auto.look()
+    assert.equal(builder.started.length, 2, "a build under way finishes; the next look starts from the newest after it")
+    builder.set({ kind: "ready", build: built(b), changes: null, from: "upstream", automatic: true })
+    auto.builderChanged()
+    const second = auto.state().step
+    assert.ok(second.kind === "waiting" && second.revision === b, "the replacement waits in its place")
+    assert.equal(second.safeAt, first.kind === "waiting" ? first.safeAt : "", "and keeps the safe point of the first, so a moving upstream never holds the install off")
+    await auto.look()
+    assert.equal(builder.started.length, 3, "c landed while b built: the next look builds it")
+    builder.set({ kind: "ready", build: built(c), changes: null, from: "upstream", automatic: true })
+    auto.builderChanged()
+
+    // Installing: a look meanwhile changes nothing, whatever lands.
+    builder.move(d)
+    lifecycle.working = false
+    advance(timing.safePointMs)
+    await auto.tick()
+    advance(timing.quietMs)
+    holding = true
+    const installing = auto.tick()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(auto.state().step.kind, "installing")
+    await auto.look()
+    assert.equal(builder.started.length, 3, "never replaced while it installs")
+    release({})
+    await installing
+    assert.equal(lifecycle.installs, 1, "quiet past the safe point: the newest built installs")
     await auto.stop()
   }
 
@@ -572,6 +650,33 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ script: process.argv[
     assert.equal(packagedWith.MAKO_BUILD_AUTOMATIC, "1")
     assert.equal(readFileSync(join(person, "app.txt"), "utf8"), "half-done edit\n", "the checkout keeps its work")
     assert.ok(existsSync(join(person, "draft.md")))
+
+    // A harness bump lands on main while the build waits for agents to go quiet: the next look fetches it and Settings'
+    // own builder makes the newest upstream in Mako's clean copy, in place of the build waiting.
+    lifecycle.working = true
+    await auto.tick()
+    await writeFile(join(writer, "app.txt"), "bumped\n")
+    run(writer, "commit", "-qam", "A harness bump lands")
+    run(writer, "push", "-q", "origin", "main")
+    const bumped = run(writer, "rev-parse", "HEAD")
+    assert.equal(await local.readyHas(bumped), false, "the build waiting lacks it")
+    assert.equal(await local.readyHas(upstream), true, "and has its own commit")
+    await auto.look()
+    assert.equal(local.building, true, "the newest upstream is built in place of the build waiting")
+    const rebuilt = Date.now() + 60_000
+    while (local.building) {
+      if (Date.now() > rebuilt) throw new Error("the replacing build never finished")
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const replaced = local.snapshot().local
+    assert.ok(replaced.kind === "ready" && replaced.automatic && replaced.build.revision === bumped, JSON.stringify(replaced))
+    const waitingNow = auto.state().step
+    assert.ok(waitingNow.kind === "waiting" && waitingNow.revision === bumped, "and waits for quiet in its place")
+    assert.equal((await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => CheckSchema.parse(JSON.parse(line))).at(-1)?.app, "bumped", "its checks ran on the bump")
+    assert.equal(packagedWith.MAKO_BUILD_REVISION, bumped)
+    await auto.look()
+    assert.equal(local.snapshot().local.kind, "ready", "with nothing newer, the build waiting stays")
+    lifecycle.working = false
 
     // A turn runs: no install until it ends and the quiet period passes.
     lifecycle.working = true
