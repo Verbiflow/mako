@@ -1231,7 +1231,7 @@ export class TabNavigationError extends Error {
     this.name = "TabNavigationError"
   }
 }
-const DeviceListSchema = z.lazy(() => z.array(z.object({ name: z.string(), kind: z.string(), online: z.boolean(), you: z.literal(true).optional(), lastSeen: z.string().optional() })))
+const DeviceListSchema = z.lazy(() => z.array(z.object({ name: z.string(), kind: z.string(), online: z.boolean(), operations: z.boolean().optional(), wakeable: z.boolean().optional(), you: z.literal(true).optional(), lastSeen: z.string().optional() })))
 const FileMovedSchema = z.lazy(() => z.object({ path: z.string(), bytes: z.number() }))
 
 const JobReadSchema = z.lazy(() => z.object({
@@ -1270,7 +1270,18 @@ export type CopySummary = z.infer<typeof CopySummarySchema>
 const ForwardListSchema = z.lazy(() => z.array(z.object({ local: z.string(), to: z.string(), connections: z.number(), up: z.number(), down: z.number() })))
 
 /** A command on another device: its shell line, folder (`~` is that device's home), extra environment and input. */
-export interface RunOptions {
+export interface DeviceCallOptions {
+  /** Wait up to this many milliseconds for this device. The calling program can cancel sooner. */
+  waitFor?: number
+  /** Use the same non-secret name for the same side effect only. */
+  key?: string
+}
+
+function deviceOptions(options: DeviceCallOptions): JsonObject {
+  return { ...(options.waitFor !== undefined && { waitFor: options.waitFor }), ...(options.key !== undefined && { key: options.key }) }
+}
+
+export interface RunOptions extends DeviceCallOptions {
   cmd: string
   cwd?: string
   env?: Record<string, string>
@@ -1285,7 +1296,7 @@ export interface RunOptions {
   reason?: string
 }
 export type RunResult = { exitCode: number | null; signal: string | null; output: string; skipped: number; ms: number }
-export type TransferOptions = { exclude?: string[]; replace?: boolean; reason?: string }
+export type TransferOptions = DeviceCallOptions & { exclude?: string[]; replace?: boolean; reason?: string }
 export type TransferResult = z.infer<typeof TransferResultSchema>
 /** A transfer still under way when its call answered: wait on it with `transfer(id)` in a later cell. */
 export type TransferRunning = z.infer<typeof TransferRunningSchema>
@@ -1302,10 +1313,11 @@ export interface DeviceJob {
   wait(options?: { onOutput?: (text: string) => void; keep?: number }): Promise<RunResult>
 }
 
-const transferArgs = (options: TransferOptions): JsonObject => ({ ...(options.exclude && { exclude: options.exclude }), ...(options.replace && { replace: true }), ...(options.reason && { reason: options.reason }) })
+const transferArgs = (options: TransferOptions): JsonObject => ({ ...deviceOptions(options), ...(options.exclude && { exclude: options.exclude }), ...(options.replace && { replace: true }), ...(options.reason && { reason: options.reason }) })
 
 async function startJob(call: ControlCall, options: Omit<RunOptions, "onOutput" | "keep">): Promise<DeviceJob> {
   const first = JobReadSchema.parse(await call("exec", {
+    ...deviceOptions(options),
     cmd: options.cmd,
     ...(options.cwd && { cwd: options.cwd }),
     ...(options.env && { env: options.env }),
@@ -1349,6 +1361,8 @@ export interface ControlDevice {
   name: string
   kind: string
   online: boolean
+  operations?: boolean
+  wakeable?: boolean
   you?: true
   lastSeen?: string
 }
@@ -1458,9 +1472,9 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
         if (!device) throw new Error("control.files is for another device: control.device(name).files. On this one, read the file directly.")
         return FileMovedSchema.parse(await call("files", { op: "get", path }))
       },
-      put: async (local: string, path: string) => {
+      put: async (local: string, path: string, options: DeviceCallOptions = {}) => {
         if (!device) throw new Error("control.files is for another device: control.device(name).files. On this one, write the file directly.")
-        return FileMovedSchema.parse(await call("files", { op: "put", local, path }))
+        return FileMovedSchema.parse(await call("files", { op: "put", local, path, ...deviceOptions(options) }))
       },
     }),
     /**
@@ -1474,7 +1488,7 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
     /** A command on another device, left running: read its output as it comes, write to it, stop it. */
     start: (options: Omit<RunOptions, "onOutput" | "keep">): Promise<DeviceJob> => startJob(onlyDevice("start"), options),
     /** A file or folder on another device into `local` here (this Thread's data folder when relative), by content. */
-    pull: async (path: string, local?: string, options: TransferOptions = {}): Promise<TransferResult | TransferRunning> =>
+    pull: async (path: string, local?: string, options: Omit<TransferOptions, "key"> = {}): Promise<TransferResult | TransferRunning> =>
       TransferAnswerSchema.parse(await onlyDevice("pull")("pull", { path, ...(local && { local }), ...transferArgs(options) })),
     /** A file or folder here (this Thread's data folder when relative) to `path` on another device, by content. */
     push: async (local: string, path: string, options: TransferOptions = {}): Promise<TransferResult | TransferRunning> =>

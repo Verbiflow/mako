@@ -1,3 +1,4 @@
+import { DeviceOperations } from "@mako/host/control/device-operations"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:http"
@@ -175,7 +176,7 @@ function device(id: string, name: string, on = account, pinned: readonly Platfor
     },
     stop: async () => undefined,
   }
-  const host = new RemoteControlHost(sessions, () => name, { access, trust })
+  const host = new RemoteControlHost(sessions, () => name, { access, trust, operations: new DeviceOperations(join(folder, "operations.sqlite")) })
   return { id, name, access, trust, host, ran }
 }
 
@@ -363,6 +364,19 @@ try {
     assert.equal(prompts.length, 1)
   }
 
+  // Both the ticket and the enclosed command are signed. A second delivery needs a fresh signature.
+  const ticket = { id: "a".repeat(43), device: mac.id, expires: Date.now() + 60_000, key: "b".repeat(43) }
+  const ticketed = { action: "device-call", command: { action: "page", name: "test" }, ticket }
+  {
+    const before = mac.ran.length
+    const call = await cloudCall(machine, mac, ticketed)
+    await assert.rejects(mac.host.run("cloud:t-cloud", { ...caller, ...call.carried }, { ...ticketed, ticket: { ...ticket, expires: ticket.expires + 1 } }, AbortSignal.timeout(5_000)), /request-mismatch/)
+    await call.run()
+    await assert.rejects(call.run(), /request-replayed/)
+    await assert.rejects((await cloudCall(machine, mac, ticketed)).run(), /already answered/)
+    assert.equal(mac.ran.length, before + 1)
+  }
+
   // ── Replayed: the same signed request again is refused before anything runs.
   {
     const command = { action: "observe" }
@@ -515,6 +529,7 @@ try {
     // Whether the machine still carries it (its grants are read every 30 s) or not, the Mac refuses without asking again.
     const asked = prompts.length
     await assert.rejects(call.run(), /grant-revoked/)
+    await assert.rejects((await cloudCall(machine, mac, ticketed)).run(), /grant-revoked/)
     assert.equal(prompts.length, asked, "not asked again")
     clock += 31_000
     await assert.rejects((await cloudCall(machine, mac, { action: "observe" })).run(), /grant-revoked/)

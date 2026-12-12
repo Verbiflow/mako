@@ -102,7 +102,7 @@ import type { JsonObject } from "./contracts/json.js"
 import type { ApexFinCall } from "@mako/protocol/apex-cloud"
 import type { Json } from "@mako/protocol"
 import { agentCallTrust, MachineRunner, openDeviceTrust, relayedTrust, declareDeviceTrustMethods, remoteCallDigest, type AccountDevice, type RemoteCaller } from "./control/load.js"
-import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, RemoteControl, SimulatorTools, controlLine, controlLoad, controlVideoMedia, machineDeviceReach, Vault, type RemoteControlDeps } from "./control/load.js"
+import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, RemoteControl, SimulatorTools, controlLine, controlLoad, controlVideoMedia, machineDeviceReach, reconcileDeviceCalls, Vault, type RemoteControlDeps } from "./control/load.js"
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
@@ -3564,7 +3564,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await load()
     }
     const { openControl, declareControlMethods } = await import("./control/index.js")
-    const opened = openControl({ ...config, sessions: controlSessions, simulatorTools, ...(deviceTrust && { deviceTrust }), ...(cloudMachine && shell.machineDesktop && { desktopOnDemand: shell.machineDesktop }) }, machine, shell.jobs, emit, () => late.updates?.desktopChanged(), simulatorAgent, {
+    const opened = openControl({ ...config, sessions: controlSessions, simulatorTools, ...(deviceTrust && { deviceTrust, deviceAnswers: secrets.deviceAnswers }), ...(deviceWake && { wakePeer: async (device: string) => void await deviceWake.send(device) }), ...(cloudMachine && shell.machineDesktop && { desktopOnDemand: shell.machineDesktop }) }, machine, shell.jobs, emit, () => late.updates?.desktopChanged(), simulatorAgent, {
       leaseOf: (via, thread) => late.lending?.leaseOf(via, thread, "ios-simulator")?.id,
       used: (lease, verb) => late.lending?.used(lease, verb),
       artifact: async (lease, file, name) => {
@@ -3606,6 +3606,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         },
       }),
       ...reach,
+      activeRequest: (id) => live.activeRequest(id),
+      ...(deviceWake && {
+        // A desktop wake can route through another account device. Only the cloud list filters peers for API runs.
+        wake: async (device: string, conversationId: string) => {
+          if (!apiRunOfConversation(conversationId)) await deviceWake.wake(device)
+        },
+      }),
       store: opened.transfers,
       ...(vault && { vault }),
       caller: (conversationId) => {
@@ -4039,6 +4046,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const threadNotes = (thread: ThreadId) => redactHeld(late.conversations?.apexes?.carriedNotes(thread), variableValues.redaction())
   /** On a cloud machine: its tracker, which saves the Thread as it changes and restores a lost machine's save. */
   const machineTracker = arrival && openMachineTracker({
+    reconcile: (gateway) => async (conversation, operations) => {
+      const thread = threads.store?.journalPlacement(conversation)?.thread
+      return thread ? reconcileDeviceCalls(gateway, thread, operations) : operations
+    },
     git,
     dataRoot: environment.dataRoot,
     jobs: shell.jobs,

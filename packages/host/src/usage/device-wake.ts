@@ -130,6 +130,7 @@ export class DeviceWake {
     const target = devices.find((each) => each.id === device)
     if (!target) throw new Error("No such device in the account.")
     if (!target.wake?.links.length) throw new Error(`${target.name} never said how it's woken.`)
+    if (target.wake.wakes === "off") throw new Error("The target device has wake turned off.")
     let mine = linksByLan(local.links)
     let shared = target.wake.links.filter((link) => mine.has(link.lan))
     if (shared.length === 0) {
