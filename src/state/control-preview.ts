@@ -25,6 +25,12 @@ export const controlPreviewStore = createStore<PreviewState>({
 })
 export const useControlPreview = createHook(controlPreviewStore)
 
+/** A canvas and its pending decodes belong to one source. Two tabs can have the same title. */
+export function controlPreviewKey(preview: ControlPreview) {
+  const { conversationId, kind, target } = preview.activity
+  return JSON.stringify([conversationId, kind, target, preview.frames?.stream])
+}
+
 export function zoomControlPreview(conversationId: string | null) {
   if (controlPreviewStore.get().zoomed !== conversationId)
     controlPreviewStore.set({ zoomed: conversationId })
@@ -169,6 +175,9 @@ function startWatchingControlPreview(conversationId: string): () => void {
         if (
           previous?.frame?.id !== shown?.frame?.id ||
           previous?.activity.updatedAt !== shown?.activity.updatedAt ||
+          previous?.activity.kind !== shown?.activity.kind ||
+          previous?.activity.target !== shown?.activity.target ||
+          previous?.video !== shown?.video ||
           previous?.paused !== shown?.paused ||
           previous?.frames?.stream !== shown?.frames?.stream ||
           previous?.page !== shown?.page ||
@@ -280,7 +289,10 @@ export function watchControlVideo(
   let wake: (() => void) | undefined
   const woken = () => new Promise<void>((resolve) => { wake = resolve })
   const nudge = () => { wake?.(); wake = undefined }
-  const restart = () => { viewer = crypto.randomUUID() }
+  const restart = () => {
+    viewer = crypto.randomUUID()
+    nudge()
+  }
   let activity = controlPreviewStore.get().activities[conversationId]
   const unsubscribe = controlPreviewStore.subscribe(() => {
     const next = controlPreviewStore.get().activities[conversationId]
@@ -296,12 +308,14 @@ export function watchControlVideo(
         await woken()
         continue
       }
+      const requested = viewer
       let batch: ControlVideoBatch
       try {
-        batch = decodeControlVideoBatch(await getMako().controlVideo(conversationId, viewer, options.box()))
+        batch = decodeControlVideoBatch(await getMako().controlVideo(conversationId, requested, options.box()))
         failures = 0
       } catch {
         if (closed) return
+        if (requested !== viewer) continue
         const wait = Math.min(VIDEO_RETRY_MAX_MS, VIDEO_RETRY_MS * 2 ** failures++)
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, wait)
@@ -310,6 +324,8 @@ export function watchControlVideo(
         continue
       }
       if (closed) return
+      // The decoder can fail while a read is pending. Its answer belongs to the old viewer.
+      if (requested !== viewer) continue
       for (const packet of batch.packets) {
         try {
           options.packet(packet)
@@ -318,7 +334,7 @@ export function watchControlVideo(
           break
         }
       }
-      if (!batch.live) await woken()
+      if (!batch.live && requested === viewer) await woken()
     }
   })()
   return {

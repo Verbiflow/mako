@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
-import type { ControlPreview } from "@mako/control-runtime/contracts"
+import { encodeControlVideoBatch, type ControlPreview } from "@mako/control-runtime/contracts"
 
 const visibility = Object.assign(new EventTarget(), { hidden: false })
 const calls: { id: string; watching: boolean; box?: { width: number; height: number }; after?: string }[] = []
@@ -14,6 +14,7 @@ let streamGate: { promise: Promise<void>; resolve: () => void } | undefined
 const previews = new Map<string, ControlPreview>()
 let requestGate: Promise<void> | undefined
 let streamStarts = 0, streamStops = 0
+const videoReads: Array<{ viewer: string; answer: (batch: Uint8Array) => void }> = []
 const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator")
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices: { getUserMedia: async () => { streamStarts++; return { getTracks: () => [{ stop: () => { streamStops++ } }] } } } } })
 const priorWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
@@ -27,6 +28,7 @@ Object.defineProperty(globalThis, "window", {
   value: {
     mako: {
       nativeWindowVideo: true,
+      controlVideo: (_id: string, viewer: string) => new Promise<Uint8Array>((answer) => videoReads.push({ viewer, answer })),
       controlPreviewSource: async () => "window:42",
       controlPreviewFrame: async (stream: string, _key: string, after: number) => {
         frameReads.push({ stream, after })
@@ -53,7 +55,7 @@ Object.defineProperty(globalThis, "window", {
     },
   },
 })
-const { controlPreviewStore, receiveControlActivity, watchControlPreview, controlPreviewStream } =
+const { controlPreviewKey, controlPreviewStore, receiveControlActivity, watchControlPreview, watchControlVideo, controlPreviewStream } =
   await import("../src/state/control-preview.js")
 const { demandControlPreview } = await import("../src/lib/control-preview-decoder.js")
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10_000 })
@@ -251,6 +253,16 @@ try {
   receiveControlActivity({ ...framedActivity, updatedAt: Date.now() + 1 })
   for (let i = 0; i < 4; i++) await flush()
   assert.equal(controlPreviewStore.get().previews.framed?.frame?.id, "stream-framed#7", "A host read doesn't put its older frame back")
+  const firstSource = controlPreviewStore.get().previews.framed!
+  const nextSource = { ...firstSource, frames: { stream: "stream-second", key: "k".repeat(24) }, frame: streamed("second", 1) }
+  previews.set("framed", nextSource)
+  receiveControlActivity({ ...framedActivity })
+  await flush()
+  const secondSource = controlPreviewStore.get().previews.framed!
+  assert.equal(secondSource.frame?.id, "second")
+  assert.notEqual(controlPreviewKey(firstSource), controlPreviewKey(secondSource), "A same-title stream gets a fresh canvas")
+  assert.equal(controlPreviewKey(secondSource), controlPreviewKey({ ...secondSource, frame: streamed("third", 2) }),
+    "The next picture of that stream keeps the canvas")
   framesEnd()
   // A host from before held reads answers at once with the frame the viewer has: no loop, its events and the timer pace it.
   previews.set("unheld", { activity: { ...live, conversationId: "unheld" }, frame: streamed("u1", 1) })
@@ -259,6 +271,31 @@ try {
   for (let i = 0; i < 5; i++) await flush()
   const unheld = calls.filter((call) => call.id === "unheld" && call.watching).length
   assert.equal(unheld, 2, "An unchanged frame answered at once is not read again in a loop")
+  const cloud = { activity: { ...live, conversationId: "cloud" }, video: true, frame: null } satisfies ControlPreview
+  previews.set("cloud", cloud)
+  receiveControlActivity(cloud.activity)
+  cleanups.push(watchControlPreview("cloud"))
+  await flush()
+  const changed = { ...cloud.activity, target: "other" }
+  previews.set("cloud", { ...cloud, activity: changed })
+  receiveControlActivity(changed)
+  await flush()
+  assert.notEqual(controlPreviewKey(controlPreviewStore.get().previews.cloud!), controlPreviewKey(cloud),
+    "Different targets in one clock tick get different players")
+  const received: number[] = []
+  const watch = watchControlVideo("cloud", { box: () => undefined, packet: (packet) => received.push(packet[0]!) })
+  cleanups.push(watch.stop)
+  const batch = (id: number) => encodeControlVideoBatch({ live: false, packets: [Uint8Array.of(id)] })
+  watch.restart()
+  videoReads[0]!.answer(batch(1))
+  await flush()
+  assert.deepEqual(received, [], "The old viewer cannot paint or pause its replacement")
+  assert.equal(videoReads.length, 2)
+  assert.notEqual(videoReads[0]!.viewer, videoReads[1]!.viewer)
+  videoReads[1]!.answer(batch(2))
+  await flush()
+  assert.deepEqual(received, [2])
+  watch.stop()
   open.resolve()
   visibility.hidden = true
   visibility.dispatchEvent(new Event("visibilitychange"))
