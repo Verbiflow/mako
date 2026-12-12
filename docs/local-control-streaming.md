@@ -1319,6 +1319,14 @@ the card received 640×400 pictures. The displayed pixels matched the retained J
 and 12,193,640 bytes in 289 packets after. Both missed the audit's frame-rate floor. These are transfer
 and pixel measurements only.
 
+Two later pairs ran for ten seconds apiece on the same fixture, reversing the order for the second pair.
+The card received 42.6 KB per packet instead of 227.8 KB. The viewer decoded a frame in 0.4 ms at the
+median, down from 2.3–2.4 ms. Frame age at the offscreen compositor fell from 53.6/69.6 to 36.2/58.4 ms
+at p50/p95 in the first pair and from 51.3/84.8 to 28.7/45.4 ms in the second. All four runs delivered
+56–59 distinct frames per second and showed all 36 inputs. The old card failed the retained-frame check
+twice. The new card passed both times. This measures a concurrent full reader. It says nothing about a
+single enlarged viewer or physical display latency.
+
 ### Reading a browser response
 
 The browser connection validates numbers and removes prototype keys in the JSON it just parsed. This saves

@@ -182,11 +182,6 @@ try {
     `await tab.waitFor({text:"Loaded later"},{timeoutMs:10000})`
   )
   assert.equal(waited.error, false, waited.text)
-  const missed = await js(
-    `await tab.waitFor({text:"Never shown"},{timeoutMs:300})`
-  )
-  assert.equal(missed.error, true)
-  assert.match(missed.text, /^Error assertion-failed \(nothing dispatched\): Not established within 300 ms/)
   // A hidden tab runs its timers about once a second, so a wait that polled with the page's own timers would be a
   // second late. This Chromium runs with that throttling off, so a tab whose timers never fire stands in for it: text
   // put there mid-wait, from outside the session, is seen by a wait that answers on the page's mutations, which need
@@ -203,8 +198,17 @@ try {
   const stillWaited = await js(`await still.waitFor({text:"Appeared late"},{timeoutMs:20000})`)
   await appended
   assert.equal(stillWaited.error, false, `a wait sees new text on a tab whose own timers don't run: ${stillWaited.text}`)
-  const stillAfter = await js(`const ran = await still.evaluate("window.timerRan === true"); await still.close(); ran`)
+  const stillAfter = await js(`await still.evaluate("window.timerRan === true")`)
   assert.equal(stillAfter.value(), false, "the stand-in tab's timers stayed still through the wait")
+  // Let Chrome advance straight to the negative check's timer. With a wall clock the reply races the
+  // session deadline on a busy Mac, testing an unanswered page instead of an answered, unmet condition.
+  const missed = await js(
+    `await still.cdp("Emulation.setVirtualTimePolicy", {policy:"advance"}); await still.waitFor({text:"Never shown"},{timeoutMs:300})`
+  )
+  assert.equal(missed.error, true)
+  assert.match(missed.text, /^Error assertion-failed \(nothing dispatched\): Not established within 300 ms/)
+  const resumed = await js(`const ran = await still.evaluate("window.timerRan === true"); await still.close(); ran`)
+  assert.equal(resumed.value(), true, "Chrome ran the page's timers after virtual time resumed")
   const badSelector = await js(`await tab.waitFor({selector:"[[bad"},{timeoutMs:500})`)
   assert.match(badSelector.text, /^Error invalid-request \(nothing dispatched\): selector "\[\[bad" is not valid CSS: /, badSelector.text)
   const titled = await js(`await tab.expect({title:"Live"})`)
@@ -348,6 +352,9 @@ await form.steps([
 ])`)
   assert.equal(stepped.error, false, stepped.text)
   assert.match(stepped.text, /^1\. setValue textbox "Name" · matched e\d+ textbox "Name"[^\n]*\n2\. click button "Save" · satisfied \{"text":"Saved Ada"\} after \d+ ms$/)
+  // As for the missed wait, the form must answer that the expected text never appeared.
+  const advance = await js(`await form.cdp("Emulation.setVirtualTimePolicy", {policy:"advance"})`)
+  assert.equal(advance.error, false, advance.text)
   const unmet = await js(`await form.steps([
   {do:"click", at:{role:"button",name:"Next"}, expect:{text:"Step two"}, timeoutMs:300},
   {do:"click", at:{role:"button",name:"After"}},
