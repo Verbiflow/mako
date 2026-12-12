@@ -49,6 +49,8 @@ export const MachineDeviceSchema = z.lazy(() => z.object({
   takes: z.boolean().optional(),
   /** Only for a reader asking for receipts. A peer is named only when it can try waking this device. */
   operations: z.boolean().optional(),
+  /** Set only for a run whose binding and the device’s API consent both allow this device. */
+  apiRuns: z.literal(true).optional(),
   wakePeer: z.uuid().optional(),
 }).strict())
 export type MachineDevice = z.infer<typeof MachineDeviceSchema>

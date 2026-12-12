@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { DeviceReceiptSchema, TicketedCommandSchema, DEVICE_CONTROL_BYTES, DEVICE_CONTROL_OP, DeviceControlCallSchema, deviceControlFits, deviceControlOperation, deviceControlReply, machineDeviceControlPath, machineDevicesPath } from "../dist/device-control.js"
+import { MachineDeviceSchema, DeviceReceiptSchema, TicketedCommandSchema, DEVICE_CONTROL_BYTES, DEVICE_CONTROL_OP, DeviceControlCallSchema, deviceControlFits, deviceControlOperation, deviceControlReply, machineDeviceControlPath, machineDevicesPath } from "../dist/device-control.js"
 import { Payload } from "../dist/payload.js"
 import { problem } from "../dist/envelope.js"
 import { DEVICE_CONTROL_LINK_VERSION, PROTOCOL_VERSION } from "../dist/version.js"
@@ -60,4 +60,11 @@ test("a delivery ID is independent of the key, and a saved receipt cannot carry 
   assert.deepEqual(DeviceReceiptSchema.parse(receipt), receipt)
   for (const change of [{ command }, { output: "" }, { key: ticket.key }, { action: "exec something" }])
     assert.equal(DeviceReceiptSchema.safeParse({ ...receipt, ...change }).success, false)
+})
+
+test("a machine can read an older device list, and requires explicit consent for API runs", () => {
+  const item = { id: "test", name: "studio", kind: "desktop" }
+  assert.deepEqual(MachineDeviceSchema.parse(item), item)
+  assert.equal(MachineDeviceSchema.parse({ ...item, apiRuns: true, operations: true }).apiRuns, true)
+  assert.equal(MachineDeviceSchema.safeParse({ ...item, apiRuns: "true" }).success, false)
 })
