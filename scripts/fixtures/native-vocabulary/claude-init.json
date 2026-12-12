@@ -1,7 +1,7 @@
 {
   "harness": "claude",
-  "version": "2.1.341",
-  "on": "2026-12-10",
+  "version": "2.1.346",
+  "on": "2026-12-12",
   "via": "the Agent SDK's claude -p --output-format stream-json, stopped at system/init",
   "tools": [
     "Bash",

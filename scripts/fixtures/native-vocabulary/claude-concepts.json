@@ -1,7 +1,7 @@
 {
   "harness": "claude",
-  "version": "2.1.341",
-  "on": "2026-12-10",
+  "version": "2.1.346",
+  "on": "2026-12-12",
   "searched": "claude",
   "probed": 38,
   "missing": [],
