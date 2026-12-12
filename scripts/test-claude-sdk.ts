@@ -589,7 +589,7 @@ for (const confirmed of [true, false]) {
       operationId: randomUUID(), attemptId: uncheckedAttempt, report() {},
     })
     // Claude Code 2.1.337: auto mode refused calls its safety check couldn't judge, and the result carries the answer.
-    const denied = (tool: string, auto_mode_unchecked: "no_check_in_session" | "no_verdict") =>
+    const denied = (tool: string, auto_mode_unchecked: "no_check_in_session" | "no_verdict" | "nobody_to_ask") =>
       ({ tool_name: tool, tool_use_id: randomUUID(), tool_input: {}, auto_mode_unchecked })
     messages.send({ ...result, uuid: randomUUID(), user_message_uuid: uncheckedAttempt, is_error: true, result: "I couldn't run the tests.",
       permission_denials: [denied("Bash", "no_verdict"), denied("Edit", "no_verdict"), denied("Bash", "no_verdict")] })
@@ -599,6 +599,19 @@ for (const confirmed of [true, false]) {
     assert.equal(unchecked.session.status, "failed")
     assert.equal(unchecked.session.error, "Auto mode didn't run Bash and Edit: its safety check gave no verdict",
       "a turn whose unchecked calls didn't run fails naming them, not with the model's answer as its error")
+    // Claude Code 2.1.346: outside auto mode, a call that needed a person's approval with nobody to ask is refused alike.
+    const unaskedAttempt = randomUUID()
+    await compactDriver.prompt("compact-fixture", "Unasked prompt", [], undefined, {
+      operationId: randomUUID(), attemptId: unaskedAttempt, report() {},
+    })
+    messages.send({ ...result, uuid: randomUUID(), user_message_uuid: unaskedAttempt, is_error: true, result: "I couldn't edit the file.",
+      permission_denials: [denied("Edit", "nobody_to_ask")] })
+    await delay(0)
+    const unasked = compactEvents.findLast((event) => event.type === "live-session")
+    assert.ok(unasked?.type === "live-session")
+    assert.equal(unasked.session.status, "failed")
+    assert.equal(unasked.session.error, "Claude didn't run Edit: it needed an approval and nobody could be asked",
+      "a call refused for want of someone to approve it isn't blamed on auto mode")
   }
   await compactDriver.close("compact-fixture")
 }
@@ -1040,7 +1053,11 @@ console.log("PASS: A monitor's event and a command that settled mid-turn are dra
   assert.equal(session()?.status, "ready", "a successful native fallback remains successful")
   assert.equal(session()?.failureEvidence, undefined)
 
-
+  count = markers().length
+  result({ terminal_reason: "five_hour_line_reached" })
+  await delay(0)
+  assert.deepEqual(since(count), [{ label: "Warning", detail: "Reached this session's share of the 5-hour limit", body: undefined, tone: "warning" }],
+    "a turn Claude ended at the session's share of the 5-hour limit says so")
 
   count = markers().length
   result({ terminal_reason: "hook_stopped" })

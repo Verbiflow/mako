@@ -6,7 +6,7 @@ What each harness reads, emits and does on its own, as its concepts declare. `np
 
 | Harness | Checked on | Version | Places confirmed by |
 | --- | --- | --- | --- |
-| Claude Code | 2026-12-10 | 2.1.341 | its own listing (MCP) |
+| Claude Code | 2026-12-12 | 2.1.346 | its own listing (MCP) |
 | Codex | 2026-12-12 | 0.177.3 | its own listing (skills) |
 | Cursor | 2026-12-10 | SDK 1.5.7 | its own listing (skills, MCP) |
 | OpenCode | 2026-12-10 | 2.5.1 | its own listing (skills, MCP) |
@@ -145,7 +145,7 @@ Each harness's tools as it defines them, recorded per version by `npm run harnes
 
 | Harness | Version | Recorded | Tools | Configurations | Declared, unlisted | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.341 | 2026-12-10 | 27 (15 deferred) | 6 | 16 | the tools in the model request of Claude Code as Mako's SDK driver launches it (claudeSdkOptions), once per Mako mode; deferred tools' schemas from a second run with tool search off |
+| Claude Code | 2.1.346 | 2026-12-12 | 27 (15 deferred) | 6 | 16 | the tools in the model request of Claude Code as Mako's SDK driver launches it (claudeSdkOptions), once per Mako mode; deferred tools' schemas from a second run with tool search off |
 | Codex | 0.177.3 | 2026-12-12 | 23 (9 called from a script) | 36 | 20 | the tools in the model request of Codex's app-server with Mako's thread config (codexInteractiveConfig, codexCollaborationMode), per listed model, with and without plan, and as a lead (codexRoutingConfig) |
 | Cursor | 1.5.7 | 2026-12-10 | 17 | 1 | 8 | the tool-call schema in @cursor/sdk (ConversationStepSchema's toolCall message): the arguments Cursor reports each tool with, not its model's definitions |
 | OpenCode | 2.5.1 | 2026-12-10 | 13 | 4 | 4 | the tools in the model request of OpenCode's native API as Mako starts it (startOpenCodeApi), per agent Mako's modes use, on an Anthropic and an OpenAI model |
