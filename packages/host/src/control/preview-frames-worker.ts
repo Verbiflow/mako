@@ -9,6 +9,7 @@ import {
   FrameRecordReader,
   encodeFramePacket,
 } from "@mako/control-runtime/preview-contracts"
+import { ScreencastOrder } from "@mako/control-runtime/screencast-order"
 import { exitWhenStopped } from "../base/worker-stop.js"
 import { ScreencastCast } from "./preview-frames-cast.js"
 
@@ -72,7 +73,9 @@ function publish(stream: Stream) {
   for (const wake of stream.readers) wake()
 }
 
-function take(stream: Stream, capturedAt: number, jpeg: Uint8Array<ArrayBuffer>) {
+function take(stream: Stream, order: ScreencastOrder, timestamp: number | undefined, jpeg: Uint8Array<ArrayBuffer>) {
+  if (!order.accept(timestamp)) return
+  const capturedAt = timestamp ?? Date.now()
   const slot = Math.floor(capturedAt / (1000 / PUBLISH_FPS))
   if (slot !== stream.slot) {
     stream.slot = slot
@@ -97,8 +100,10 @@ function end(response: ServerResponse, status: number) {
 function produce(request: IncomingMessage, response: ServerResponse, stream: Stream) {
   stream.producer?.destroy()
   stream.producer = request
+  const order = new ScreencastOrder()
   const reader = new FrameRecordReader()
   request.on("data", (chunk: Buffer) => {
+    if (stream.producer !== request) return
     let records
     try {
       records = reader.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
@@ -106,7 +111,7 @@ function produce(request: IncomingMessage, response: ServerResponse, stream: Str
       request.destroy()
       return
     }
-    for (const { capturedAt, jpeg } of records) take(stream, capturedAt, jpeg)
+    for (const { capturedAt, jpeg } of records) take(stream, order, capturedAt, jpeg)
   })
   const done = () => {
     if (stream.producer === request) stream.producer = undefined
@@ -188,7 +193,7 @@ function serve(socket: string, port: NonNullable<typeof parentPort>) {
       if (!cast) {
         try {
           const casting: ScreencastCast = new ScreencastCast(order,
-            (capturedAt, jpeg) => { if (stream.cast === casting) take(stream, capturedAt, jpeg) },
+            (frameOrder, capturedAt, jpeg) => { if (stream.cast === casting) take(stream, frameOrder, capturedAt, jpeg) },
             () => { if (stream.cast === casting) lost(order.stream, stream) })
           cast = casting
         } catch {

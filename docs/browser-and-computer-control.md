@@ -672,6 +672,14 @@ in the transcript's top-right corner (`ControlPreviewOverlay`, the `transcript.o
   JPEG path's pictures are some 20 ms older, and that time is spent in Chrome's screencast, not the viewer's decode.
   While the frame server casts a tab, the host's own screencast of it stays a thumbnail, so Chrome encodes one stream
   at the viewers' size rather than two. `docs/local-control-streaming.md` (December 11) has the measurements.
+- **When JPEGs arrive out of order.** Chrome can finish an older picture after a newer one. The shared tab capture
+  and the frame server acknowledge every frame and discard older pictures before they replace the newest one, even
+  while it waits to be published. Equal timestamps pass. A missing CDP time uses arrival time without advancing the
+  comparison, except on the extension tap where the native host already supplies an arrival time. Each screencast
+  start or new producer starts a fresh comparison. A local clock step back resets it immediately. On an independent
+  browser clock, three ordered timestamps below the newest count as a reset, ignoring stragglers between them.
+  A burst of late pictures in that order is indistinguishable from a reset. The Node diagnostics channel `mako:screencast-order`
+  reports the incoming and newest times and whether the comparison reset for each reversal.
 - **Who and how, as small marks.** Top left, the fin every Thread wears (`LiveMark` with its harness's badge): working
   while the Thread's turn runs, still between turns, listed over when the turn failed; a negative dot when the last
   action failed; "Last view" when the picture is the one from before the turn ended. The operation's name is the

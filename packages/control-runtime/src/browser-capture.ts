@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { imageSize } from "image-size"
+import { ScreencastOrder } from "./screencast-order.js"
 import type { BrowserFocus } from "./browser-focus.js"
 import type { BrowserConnection } from "./browser-connection.js"
 import { TAP_SCREENCAST, UNTAP_SCREENCAST } from "./browser-extension-protocol.js"
@@ -86,6 +87,7 @@ export class BrowserCapture {
   private readonly subscribers = new Set<Subscriber>()
   private tail: Promise<void> = Promise.resolve()
   private running = false
+  private order = new ScreencastOrder()
   /** The frame size the running screencast was asked for. */
   private size: CaptureSize = FULL
   private closed = false
@@ -139,6 +141,9 @@ export class BrowserCapture {
       if (!this.running || this.suspended || this.closed) return
       try {
         const value = parsed.data
+        const timestamp = value.metadata.timestamp
+        const capturedAt = timestamp === undefined ? undefined : timestamp * 1000
+        if (!this.order.accept(capturedAt)) return
         const bytes = Buffer.from(value.data, "base64")
         const { width, height } = imageSize(bytes)
         if (width * height > 16_000_000)
@@ -151,10 +156,7 @@ export class BrowserCapture {
           viewportHeight: value.metadata.deviceHeight,
           pageScaleFactor: value.metadata.pageScaleFactor,
           offsetTop: value.metadata.offsetTop,
-          capturedAt:
-            value.metadata.timestamp === undefined
-              ? Date.now()
-              : value.metadata.timestamp * 1000,
+          capturedAt: capturedAt ?? Date.now(),
         }
         for (const subscriber of this.subscribers) {
           try {
@@ -196,6 +198,7 @@ export class BrowserCapture {
       }
       this.releaseFocus = release
     }
+    this.order = new ScreencastOrder()
     this.running = true
     this.size = this.demand()
     try {

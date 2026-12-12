@@ -55,9 +55,31 @@ try {
   const again = await requestPreviewFrame(socket, stream, outKey, latest.index - 1)
   assert.ok(again instanceof Uint8Array && decodeFramePacket(again).index === latest.index, "A reader behind gets the newest at once")
 
+  // One body chunk can contain a new frame and a late JPEG. Neither the pending frame nor its slot may roll back.
+  producer.write(Buffer.concat([encodeFrameRecord(1_200, jpeg(4)), encodeFrameRecord(1_150, jpeg(5))]))
+  const next = await requestPreviewFrame(socket, stream, outKey, latest.index)
+  assert.ok(next instanceof Uint8Array)
+  latest = decodeFramePacket(next)
+  assert.deepEqual([latest.sequence, latest.capturedAt, latest.jpeg], [3, 1_200, jpeg(4)])
+  producer.write(encodeFrameRecord(1_200, jpeg(6)))
+  const equal = await requestPreviewFrame(socket, stream, outKey, latest.index)
+  assert.ok(equal instanceof Uint8Array)
+  latest = decodeFramePacket(equal)
+  assert.deepEqual([latest.sequence, latest.capturedAt, latest.jpeg], [3, 1_200, jpeg(6)])
+
+  const replaced = new Promise((resolve) => producer.once("close", resolve))
+  const resumed = request({ socketPath: socket, method: "POST", path: `/in/${stream}`, headers: { [FRAME_KEY_HEADER]: inKey } })
+  resumed.on("error", () => {})
+  resumed.write(encodeFrameRecord(200, jpeg(7)))
+  const fresh = await requestPreviewFrame(socket, stream, outKey, latest.index)
+  assert.ok(fresh instanceof Uint8Array)
+  latest = decodeFramePacket(fresh)
+  assert.deepEqual([latest.sequence, latest.capturedAt, latest.jpeg], [4, 200, jpeg(7)], "The next producer starts a fresh clock")
+  await replaced
+
   // Ending the stream answers its waiting readers at once and cuts its producer off.
   const held = requestPreviewFrame(socket, stream, outKey, latest.index)
-  const producerClosed = new Promise((resolve) => producer.once("close", resolve))
+  const producerClosed = new Promise((resolve) => resumed.once("close", resolve))
   await new Promise((resolve) => setTimeout(resolve, 50))
   began = performance.now()
   frames.close(stream)
@@ -91,8 +113,8 @@ try {
       peer.send(JSON.stringify({ id: command.id, result }))
     })
   })
-  const screencastFrame = (n: number, at: number) => JSON.stringify({ method: "Page.screencastFrame", sessionId: "S-cast",
-    params: { sessionId: n, data: Buffer.from(jpeg(n)).toString("base64"), metadata: { timestamp: at / 1000 } } })
+  const screencastFrame = (n: number, at?: number) => JSON.stringify({ method: "Page.screencastFrame", sessionId: "S-cast",
+    params: { sessionId: n, data: Buffer.from(jpeg(n)).toString("base64"), metadata: at === undefined ? {} : { timestamp: at / 1000 } } })
   const until = async (check: () => boolean, label: string) => {
     for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10))
     assert.ok(check(), label)
@@ -116,6 +138,12 @@ try {
   assert.deepEqual([decodeFramePacket(castFrame).capturedAt, [...decodeFramePacket(castFrame).jpeg]], [5_000, [...jpeg(1)]])
   await until(() => commands.some((command) => command.method === "Page.screencastFrameAck" && command.params.sessionId === 1), "and it acks them itself")
 
+  peers[0]!.send(screencastFrame(3, 4_950))
+  peers[0]!.send(screencastFrame(4, 4_975))
+  await until(() => commands.filter((command) => command.method === "Page.screencastFrameAck").length === 3, "Late frames are also acknowledged")
+  assert.deepEqual(commands.slice(-3).map((command) => command.params.sessionId), [1, 3, 4])
+  assert.equal(await requestPreviewFrame(casting.socket, casting.stream, casting.outKey, 1), "none", "Late pictures cannot wake a reader")
+
   // Around a screenshot it pauses: frames on their way are dropped, and its screencast stops before the host's capture.
   await cast.pause()
   assert.equal(commands.at(-1)!.method, "Page.stopScreencast", "A pause stops its screencast before it resolves")
@@ -123,12 +151,25 @@ try {
   assert.equal(await requestPreviewFrame(casting.socket, casting.stream, casting.outKey, 1), "none", "and a frame sent while paused never reaches the stream")
   assert.equal(await cast.start(), true)
   assert.equal(commands.filter((command) => command.method === "Target.attachToTarget").length, 1, "Starting again keeps its session")
+  let castIndex = decodeFramePacket(castFrame).index
+  const readCast = async (n: number, at?: number) => {
+    peers[0]!.send(screencastFrame(n, at))
+    const bytes = await requestPreviewFrame(casting.socket, casting.stream, casting.outKey, castIndex)
+    assert.ok(bytes instanceof Uint8Array)
+    const packet = decodeFramePacket(bytes)
+    assert.equal(packet.index, ++castIndex)
+    assert.deepEqual(packet.jpeg, jpeg(n))
+    return packet
+  }
+  assert.equal((await readCast(5, 2_000)).capturedAt, 2_000, "Resuming starts a fresh clock")
+  assert.ok((await readCast(6)).capturedAt > 2_000)
+  assert.equal((await readCast(7, 2_100)).capturedAt, 2_100, "An untimed picture does not displace the clock")
   box = { width: 576, height: 324 }
   frames.resize(casting.stream, box)
   await until(() => commands.at(-1)?.method === "Page.startScreencast" && commands.at(-1)?.params.maxWidth === 576, "A resize starts its screencast again at the new box")
 
   // Ending the stream ends the cast: it stops, detaches and closes, and its windows hear at once.
-  const castHeld = requestPreviewFrame(casting.socket, casting.stream, casting.outKey, 1)
+  const castHeld = requestPreviewFrame(casting.socket, casting.stream, casting.outKey, castIndex)
   const peerClosed = new Promise((resolve) => peers[0]!.once("close", resolve))
   await new Promise((resolve) => setTimeout(resolve, 50))
   frames.close(casting.stream)
