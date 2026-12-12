@@ -70,7 +70,7 @@ export class KeptResults<Value> {
     if (this.made.delete(key)) this.weight -= this.weigh(key)
   }
 
-  private keep(key: string, value: Value): void {
+  keep(key: string, value: Value): void {
     if (this.made.has(key)) this.weight -= this.weigh(key)
     this.made.delete(key)
     this.made.set(key, value)

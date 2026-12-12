@@ -21,6 +21,22 @@ the entire tree and not just the live path, because navigating away leaves
 earlier turns on an abandoned branch and those are exactly the ones worth
 rewinding to — sessions exist whose live path contains no messages at all.
 
+## Code in an answer being written
+
+A visible fence colours one or more finished lines at a time. The open line stays plain. Markdown adds a newline
+even to an unfinished line, so the parser marks that case and the preview leaves the synthetic newline out until
+the answer settles. A piece made up of a simple open fence can draw its literal body directly (`growingFence`).
+Indentation, complex info strings and closing fences go through the regular parser. The whole answer still gets
+its normal final parse. Pieces retain their keys as they finish so that a selection inside a block stays put.
+
+`streamHighlights` sends only complete new lines down a block's own port to the highlight worker. Shiki returns
+the TextMate state at the end of the batch, which the worker uses for the next batch. While a grammar loads,
+one request runs and the newest suffix waits. The preview appends to a plain text node, replaces just the
+finished part with coloured lines, and moves any selection and reveal ranges with the text. Replacing the
+finished prefix or changing languages closes the old port. Only the final source and its lines enter the
+window's bounded highlight cache. If the worker fails, the open block remains readable and the usual settled
+highlighter can fill in the rest. The existing 100,000-character limit still bounds the work.
+
 ## The transcript is grouped by exchange
 
 Built-in sessions, native-store threads, and live ACP/app-server sessions all
