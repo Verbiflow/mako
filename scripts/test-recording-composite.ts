@@ -6,7 +6,7 @@
 // Runs against the real helper (node scripts/build-video-helper.mjs), through a shim that records what the host sends.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -27,12 +27,12 @@ if (!helper || !composition) {
 const root = await mkdtemp(join(tmpdir(), "mako-recording-composite-"))
 
 /** A shim in front of the real helper that copies what the host writes to `log`; `features` fails when `old`. */
-async function shim(name: string, log: string, old: boolean) {
+async function shim(name: string, log: string, old: boolean | "browser-only") {
   const path = join(root, `${name}-mako-video`)
   const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
   await writeFile(path, `#!/bin/sh
 if [ "$1" = features ]; then
-  ${old ? 'echo "usage: mako-video display|window <id>|frames" >&2; exit 64' : `exec ${quote(helper!)} features`}
+  ${old === "browser-only" ? `echo '{"composite":1,"reduce":1}'; exit 0` : old ? 'echo "usage: mako-video display|window <id>|frames" >&2; exit 64' : `exec ${quote(helper!)} features`}
 fi
 tee ${quote(log)} | ${quote(helper!)} "$@"
 `, { mode: 0o700 })
@@ -87,6 +87,7 @@ async function record(name: string, old: boolean) {
     const video = await readMp4(result.video!)
     assert.ok(video?.packets.length, "the recording is a playable video")
     assert.equal(video.width, 960)
+    if (!old) await copyFile(result.video!, join(root, "moving.mp4"))
     return commands(await readFile(log))
   } finally {
     if (previous === undefined) delete process.env.MAKO_VIDEO_HELPER
@@ -127,6 +128,41 @@ async function record(name: string, old: boolean) {
   assert.ok(!sent.some((command) => command.type === "S" || command.type === "X"), "and no sprites")
 }
 
+// The previous Mac helper knows browser sprites, but only accepts whole RGBA pictures over a video.
+// At both versions a stationary pointer still needs a picture at every timestamp of the moving source.
+if (process.platform === "darwin") {
+  const previous = process.env.MAKO_VIDEO_HELPER
+  const times: number[][] = []
+  try {
+    for (const sprites of [false, true]) {
+      const name = sprites ? "overlay" : "sheets"
+      const log = join(root, `${name}.bin`)
+      process.env.MAKO_VIDEO_HELPER = await shim(name, log, sprites ? false : "browser-only")
+      const target = { kind: "window" as const, pid: 42, window_id: 7 }
+      const native = await ControlRecording.create(target, { directory: join(root, name), fps: 30, idle: "keep" }, async () => {
+        await native.attachVideo(join(native.directory, "recording.mp4"))
+      })
+      await copyFile(join(root, "moving.mp4"), join(native.directory, "recording.mp4"))
+      native.pointer({ x: 240, y: 100, pressed: true })
+      await native.stop()
+      const result = await native.settled()
+      assert.equal(result.status, "finished", result.error)
+      const sent = commands(await readFile(log))
+      const pictures = sent.filter(({ type }) => type === "F")
+      assert.ok(pictures.length > 2)
+      assert.equal(sent.some(({ type }) => type === "S"), sprites)
+      assert.ok(pictures.every(({ body }) => sprites ? body[0] === 3 && body.length < 256 : body[0] === 2))
+      const video = await readMp4(result.video!)
+      assert.equal(video?.packets.length, pictures.length)
+      times.push(video!.packets.map((packet) => packet.timestamp))
+    }
+    assert.deepEqual(times[1], times[0], "the overlay kept the same source clock")
+  } finally {
+    if (previous === undefined) delete process.env.MAKO_VIDEO_HELPER
+    else process.env.MAKO_VIDEO_HELPER = previous
+  }
+}
+
 // Pixels: the helper's composed picture against the TypeScript renderer's, at the video's size, smaller and larger.
 {
   const renderer = new RecordingRenderer()
@@ -149,7 +185,7 @@ async function record(name: string, old: boolean) {
   const width = 960,
     height = 600
   let sequence = 0
-  for (const [jpegWidth, jpegHeight] of [[960, 600], [1440, 900], [640, 400]] as const) {
+  for (const [jpegWidth, jpegHeight] of [[960, 600], [1440, 900], [640, 400], [1920, 1200], [1280, 720], [961, 601]] as const) {
     const jpeg = await page(jpegWidth, jpegHeight, jpegWidth % 360)
     const frame = { width: jpegWidth, height: jpegHeight, viewportWidth: width, viewportHeight: height }
     const pose = (x: number, y: number, lean: number) => ({ x, y, opacity: 1, blur: 0, scale: 1, lean, stretch: 1.08, travel: 30, driftX: 0, driftY: 0 })
@@ -159,6 +195,7 @@ async function record(name: string, old: boolean) {
     ]
     for (const [index, overlay] of overlays.entries()) {
       const at = 120 * index
+      if (index === 1) overlay.zoom = { scale: 1.17, x: 440, y: 170 }
       const layout = await renderer.layout(frame, at, overlay, width, height)
       // A reduced picture goes to the helper only where it says it reduces exactly (arm64); elsewhere the host renders it.
       const reduced = jpegWidth > width

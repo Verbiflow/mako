@@ -461,3 +461,56 @@ int mv_resize_region(const uint8_t *source, size_t source_stride, int source_wid
     return resize_enlarge(source, source_stride, &h, &v, left, top, out, out_stride, out_width, out_height);
   return resize_reduce(source, source_stride, &h, &v, left, top, out, out_stride, out_width, out_height);
 }
+
+#ifdef __APPLE__
+#include "composite.h"
+
+/* Metal has no double precision. Give it the same tap positions and coefficients as the CPU, including the
+   sequential line cache's strip boundaries. Leave a window that reaches the ground to the ordinary compositor. */
+static int filters(const axis_plan *axis, int start, int count, int vertical, mv_filter *out) {
+  if (axis->kind == AXIS_REDUCE) {
+    int16_t table[POSITIONS + 1][MAX_POINTS];
+    reduce_tables(axis, table);
+    double position = reduce_start(axis, start);
+    for (int i = 0; i < count; i++) {
+      if (vertical) {
+        int y = start + i;
+        int strip = MV_RESIZE_ROW_STRIP_FROM_TOP ? start + i - i % MV_RESIZE_ROW_STRIP : y - y % MV_RESIZE_ROW_STRIP;
+        if (i == 0 || strip == y) {
+          position = reduce_start(axis, strip);
+          for (int k = strip; k < y; k++) position += axis->shrink;
+        }
+      }
+      out[i].first = (int)position - axis->points / 2;
+      out[i].count = axis->points;
+      memcpy(out[i].weights, table[position_table(position)], axis->points * sizeof(int16_t));
+      position += axis->shrink;
+    }
+  } else {
+    double step = inverse_scale(axis->scale, axis->scale);
+    double position = product(step, start) + 0.5 + 1.0;
+    for (int i = 0; i < count; i++) {
+      int table;
+      if (vertical) position = product(step, start + i) + 0.5 + 1.0;
+      if (!cubic_position(position, axis->in, &out[i].first, &table)) return 0;
+      double c[4];
+      catmull(c, (float)table / POSITIONS);
+      out[i].count = 4;
+      for (int k = 0; k < 4; k++) out[i].weights[k] = (int16_t)(c[k] * COEFF_ONE);
+      position += step;
+    }
+  }
+  return 1;
+}
+
+int mv_filters(const mv_picture *picture, int width, int height, mv_filter *columns, mv_filter *rows) {
+  double shrink = fmax((double)width / picture->canvas_width, (double)height / picture->canvas_height);
+  axis_plan h, v;
+  if (plan_resize(width, height, shrink, shrink, &h, &v) || h.kind != v.kind || h.kind == AXIS_COPY) return 0;
+  int x = picture->left - (picture->canvas_width - h.out) / 2;
+  int y = picture->top - (picture->canvas_height - v.out) / 2;
+  if (x < 0 || y < 0 || x + picture->width > h.out || y + picture->height > v.out) return 0;
+  if (!filters(&h, x, picture->width, 0, columns) || !filters(&v, y, picture->height, 1, rows)) return 0;
+  return h.kind == AXIS_REDUCE ? 1 : 2;
+}
+#endif
