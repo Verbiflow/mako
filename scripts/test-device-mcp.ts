@@ -47,7 +47,8 @@ const asked: string[] = []
 const secrets = memorySecrets()
 const marker = randomUUID()
 const issuer = "https://login.example.com/"
-const url = "https://issues.example.com/mcp"
+const endpointMarker = randomUUID()
+const url = `https://issues.example.com/mcp/${endpointMarker}`
 const server = "issues"
 const tool = "lookup"
 const args = { id: 42, project: "desk" }
@@ -136,7 +137,8 @@ const callerDevice = (operations?: boolean) => new RemoteControl({
   }, runner)),
   call: async (_target, _channel, payload, signal) => {
     sent++
-    clean &&= !JSON.stringify(payload).includes(marker) && !JSON.stringify(payload).includes(url)
+    const encoded = JSON.stringify(payload)
+    clean &&= !encoded.includes(marker) && !encoded.includes(endpointMarker)
     const caller = RemoteCallerSchema.parse(payload[0])
     const wire = json.parse(payload[1])
     if (wire.action === "device-call") {

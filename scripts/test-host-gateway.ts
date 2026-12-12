@@ -303,13 +303,15 @@ try {
     served = await serveHostThroughGateway(await gateway.connectRuntime(), laptop)
 
     for (const [channel, args] of [
+      ["mako:agents-respond", ["conversation", { request: randomUUID(), fin: randomUUID(), ask: "report:test", option: 0 }]],
+      ["mako:agents-direct", ["conversation", { request: randomUUID(), to: randomUUID(), text: "Check the result" }]],
       ["mako:live-prompt", ["conversation", randomUUID(), "hello"]],
       ["mako:live-continue-turn", ["conversation", randomUUID(), { reason: "handed-off", continues: randomUUID() }]],
     ] as const) {
       const delivery = await dropMidCall(channel, args)
       assert.ok("error" in delivery.outcome && delivery.outcome.error instanceof RuntimeDisconnectedError && delivery.outcome.error.unconfirmed)
-      assert.equal(delivery.runs, 1)
-      assert.equal(delivery.lost, 0, "an unknown delivery only checks its receipt")
+      assert.equal(delivery.runs, 1, channel)
+      assert.equal(delivery.lost, 0, channel + " must not wait for a reconnect to resend")
       served = await serveHostThroughGateway(await gateway.connectRuntime(), laptop)
     }
 

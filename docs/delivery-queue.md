@@ -59,6 +59,9 @@ steer to become a message for the next turn. A late answer or a receipt in the o
 ID. While the bridge call is pending the automatic check waits. After a lost answer the desk backs off and stops
 polling after three checks. The person can check status again or dismiss the local message without canceling it.
 
+Direct messages and answers to a Fin also have request IDs. If the reply is lost, the Fin may have moved
+to a host that lacks the receipt. Reconnecting never resends the message or answer.
+
 When a cloud owner requires explicit recovery, even a definite refusal cannot schedule a retry. The composer
 keeps unsent words, or the outbox keeps them if the composer has already moved on. A possibly delivered message
 still needs its own receipt after recovery. A status check never sends a message or Stop.

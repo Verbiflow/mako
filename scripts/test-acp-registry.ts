@@ -267,6 +267,7 @@ try {
         ...activeLiveAcp(acpStore.get())!,
         sending: true,
         canceling: true,
+        stop: { phase: "requested", background: false, expected: "previous-request" },
       },
     },
   })
