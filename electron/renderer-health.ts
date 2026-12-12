@@ -16,6 +16,7 @@ export function watchRendererHealth(
   let lastRecovery = -Infinity
   let timer: ReturnType<typeof setTimeout> | undefined
   let deciding = false
+  let hang: symbol | undefined
   const available = () => !window.isDestroyed() && !contents.isDestroyed() && !options.closing()
   const reload = () => {
     if (!available()) return
@@ -24,6 +25,7 @@ export function watchRendererHealth(
     contents.reload()
   }
   contents.on("render-process-gone", (_event, details) => {
+    hang = undefined
     if (details.reason === "clean-exit") return
     crashes.record("renderer-gone", new Error(`renderer exited: ${details.reason} (exit ${details.exitCode})`), source)
     clearTimeout(timer)
@@ -58,11 +60,26 @@ export function watchRendererHealth(
     crashes.breadcrumb(`${source} loaded`)
     hostLog("renderer", "loaded", { window: window.id, pid: contents.getOSProcessId() })
   })
-  window.on("unresponsive", () => {
+  window.on("unresponsive", async () => {
+    if (!available() || hang) return
+    const current = Symbol()
+    hang = current
+    const pid = contents.getOSProcessId()
     crashes.breadcrumb(`${source} unresponsive`)
-    hostWarn("renderer", "unresponsive", { window: window.id, pid: contents.getOSProcessId() })
+    hostWarn("renderer", "unresponsive", { window: window.id, pid })
+    try {
+      const { deskStack } = await import("./renderer-stack.js")
+      if (!available() || hang !== current) return
+      const frames = await deskStack(contents.mainFrame)
+      if (frames && available() && hang === current) hostWarn("renderer", "hang stack", { window: window.id, pid, frames })
+    } catch {
+      // A frame can disappear before main can even read it.
+    }
   })
-  window.on("responsive", () => hostLog("renderer", "responsive", { window: window.id }))
+  window.on("responsive", () => {
+    hang = undefined
+    hostLog("renderer", "responsive", { window: window.id })
+  })
   // The window's own warnings and errors land beside the host's lines, so a window stuck asking for something is seen
   // from its side too. Each message is said at most once a minute.
   const said = new Map<string, number>()

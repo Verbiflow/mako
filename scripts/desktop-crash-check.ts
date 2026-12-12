@@ -1,11 +1,15 @@
 import assert from "node:assert/strict"
 import { once } from "node:events"
-import { readFile, readdir } from "node:fs/promises"
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { app, BrowserWindow, crashReporter } from "electron"
+import { app, BrowserWindow, crashReporter, protocol } from "electron"
 import { CrashReports } from "@mako/host/base/crash"
 import type { CrashReport } from "@mako/host/contracts/crash-report"
+import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
+import { deskFileHandler } from "../electron/desk-protocol.js"
+import { deskUrl, STORAGE_BRIDGE_DOCUMENT } from "../electron/desk-scheme.js"
+import { deskStack } from "../electron/renderer-stack.js"
 import { watchRendererHealth } from "../electron/renderer-health.js"
 import { z } from "zod"
 import "../electron/client-main.js"
@@ -15,6 +19,83 @@ async function until(test: () => boolean | Promise<boolean>, message: string, ti
   while (!(await test())) {
     assert.ok(Date.now() < deadline, message)
     await delay(20)
+  }
+}
+
+async function checkHang(crashes: CrashReports, root: string) {
+  const url = deskUrl({ client: "private-query" })
+  const at = "mako-app://desk/assets/private-chunk.js:1:42"
+  const stack = [
+    "Error: private-message",
+    "    at privateName (file:///private/path:1:2)",
+    "    at https://example.com/private:1:2",
+    "    at mako-app://desk/assets/private-chunk.js?private-query:1:2",
+    "    at mako-app://desk/__mako_file/asset/private.js:1:2",
+    "    at mako-app://desk/assets/../private.js:1:2",
+    `    at privateName (${at})`,
+    `    at ${at}`,
+  ].join("\n")
+  const frame = { url, detached: false, isDestroyed: () => false, collectJavaScriptCallStack: async () => stack }
+  const coordinate = "73f461fccb9e:1:42"
+  assert.equal(await deskStack(frame), [coordinate, coordinate].join(","))
+  assert.equal(await deskStack({ ...frame, collectJavaScriptCallStack: async () => (stack + "\n").repeat(20) }), Array(8).fill(coordinate).join(","))
+  assert.equal(await deskStack({ ...frame, collectJavaScriptCallStack: async () => "x".repeat(8192) + "\n" + stack }), undefined)
+  assert.equal(await deskStack({ ...frame, collectJavaScriptCallStack: async () => { throw new Error("private-error") } }), undefined)
+  assert.equal(await deskStack({ ...frame, collectJavaScriptCallStack: () => { throw new Error("private-error") } }), undefined)
+  assert.equal(await deskStack({ ...frame, collectJavaScriptCallStack: async () => undefined }), undefined)
+  let calls = 0
+  const idle = { ...frame, collectJavaScriptCallStack: () => { calls++; return new Promise<void>(() => {}) } }
+  for (const other of [{ url: STORAGE_BRIDGE_DOCUMENT }, { url: url.replace("index.html", "index.html/other") }, { isDestroyed: () => true }, { detached: true }])
+    assert.equal(await deskStack({ ...idle, ...other }), undefined)
+  assert.equal(calls, 0)
+  assert.equal(await deskStack(idle), undefined)
+  assert.equal(await deskStack(idle), undefined)
+  assert.equal(calls, 1, "timing out must not pile up requests on an idle frame")
+  const gone = deskStack(frame)
+  frame.detached = true
+  assert.equal(await gone, undefined)
+
+  const dist = join(root, "desk")
+  await mkdir(join(dist, "assets"), { recursive: true })
+  await writeFile(join(dist, "index.html"), '<script src="/assets/private-chunk.js"></script>')
+  await writeFile(join(dist, "storage-bridge.html"), "")
+  await writeFile(join(dist, "assets/private-chunk.js"), `
+    function privateName() {
+      const end = performance.now() + 1500
+      console.log("busy")
+      while (performance.now() < end) {}
+    }
+  `)
+  const handle = deskFileHandler(dist, async () => new Response("preview"))
+  for (const path of ["storage-bridge.html", "assets/private-chunk.js", "__mako_file/asset/index.html", "missing.html"]) {
+    const response = await handle(new Request(new URL(path, url)))
+    assert.equal(response.headers.get("Document-Policy"), null)
+  }
+  protocol.handle("mako-app", handle)
+  const desk = new BrowserWindow({ show: false, webPreferences: { sandbox: true } })
+  const lines: HostLogLine[] = []
+  const stop = followHostLog((line) => { if (line.fields?.window === desk.id) lines.push(line) })
+  try {
+    watchRendererHealth(desk, crashes, { closing: () => false })
+    await desk.loadURL(url)
+    const contents = desk.webContents
+    contents.on("console-message", (event) => {
+      if (event.message === "busy") {
+        desk.emit("unresponsive")
+        desk.emit("unresponsive")
+      }
+    })
+    await contents.executeJavaScript("privateName()")
+    desk.emit("responsive")
+    assert.equal(lines.filter(line => line.message === "unresponsive").length, 1)
+    const stacks = lines.filter(line => line.message === "hang stack")
+    assert.equal(stacks.length, 1)
+    assert.match(String(stacks[0].fields?.frames), /^73f461fccb9e:\d+:\d+$/)
+    assert.doesNotMatch(JSON.stringify(stacks), /private|mako-app/)
+  } finally {
+    stop()
+    desk.destroy()
+    protocol.unhandle("mako-app")
   }
 }
 
@@ -66,6 +147,8 @@ async function check() {
     setTimeout(() => { throw new Error("fixture uncaught main error") }, 0)
     void Promise.reject(new Error("fixture unhandled main rejection"))
     await until(async () => await reported((report) => report.message === "fixture uncaught main error") && await reported((report) => report.message === "fixture unhandled main rejection"), "main failures must be recorded")
+
+    await checkHang(crashes, root)
 
     // Exercise the same watcher with a controlled native dialog decision.
     const repeated = new BrowserWindow({ show: false, webPreferences: { sandbox: true } })

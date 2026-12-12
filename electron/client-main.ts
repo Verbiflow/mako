@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, powerMonitor, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron"
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, powerMonitor, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebPreferences } from "electron"
 import { WindowShutdown } from "@mako/host/application/window-shutdown"
 import { createHash, randomUUID } from "node:crypto"
 import { cp, mkdir, access, lstat, mkdtemp, realpath, rename, rm, stat } from "node:fs/promises"
@@ -510,7 +510,14 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
   if (closingLocally || shutdownAction || shuttingDown) throw new Error("Mako is closing safely. Open another window after it finishes.")
   const id = options.id ?? randomUUID()
   const agentView = options.agentView
-  const webPreferences = { preload: join(directory, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: [`--mako-client=${id}`] }
+  const webPreferences: WebPreferences = {
+    preload: join(directory, "preload.cjs"),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    additionalArguments: [`--mako-client=${id}`],
+    v8CacheOptions: isDev ? undefined : "bypassHeatCheck",
+  }
   const window = agentView
     ? new BrowserWindow({
       title: isDev ? "Mako Dev Agent View" : "Mako Agent View", width: 1600, height: 1000, show: false,
