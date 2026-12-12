@@ -299,6 +299,89 @@ async function check() {
             assert.ok(after.away > left.away + 40, `${form}: ${name} lets go of the end: ${left.away} → ${after.away}`)
           }
         }
+        if (form === "desk") {
+          await open()
+          const at = await evaluate(`(() => { const box = ${VIEW}.getBoundingClientRect(); return { x: box.left + 200, y: box.top + 60 } })()`)
+          const key = async (key, windowsVirtualKeyCode) => {
+            for (const type of ["rawKeyDown", "keyUp"])
+              await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode })
+            await inputEnded()
+            await settled()
+          }
+          await evaluate(`${VIEW}.focus({ preventScroll: true })`)
+          await key("PageUp", 33)
+          assert.ok((await reading()).away > 96, "Page Up leaves the end")
+          await key("PageDown", 34)
+          // Measuring the rows brought into view can leave the end just over one page away.
+          if ((await reading()).away > 1) await key("PageDown", 34)
+          assert.ok((await reading()).away <= 1 && await follows(), "Page Down reaches the end and follows")
+          await key("ArrowUp", 38)
+          assert.ok((await reading()).away > 1 && !await follows(), "an upward arrow key leaves the end through a report")
+          await key("End", 35)
+          assert.ok((await reading()).away <= 1 && await follows(), "End lands at the newest turn and follows")
+
+          // A touch can outlive its starting row, then coast beyond the lift. Both directions cross virtual rows.
+          const fling = (yDistance) => page.debugger.sendCommand("Input.synthesizeScrollGesture", {
+            ...at, yDistance, speed: 1400, gestureSourceType: "touch", preventFling: false,
+          })
+          await fling(320)
+          await inputEnded()
+          await settled()
+          const coast = await reading()
+          assert.ok(coast.away > 96 && !await follows(), "the reader stays up after lifting a finger")
+          await fling(-((await reading()).away + 300))
+          await inputEnded()
+          await settled()
+          assert.ok((await reading()).away <= 1 && await follows(), "a fling back to the end follows through the next report")
+
+          // A downward gesture stopping in the jump button's margin is still short of the end.
+          await wheel(at.x, at.y, -180)
+          await wheel(at.x, at.y, 120)
+          await inputEnded()
+          const short = await reading()
+          assert.ok(short.away > 1 && short.away < 96 && !await follows(), `the reader stopped just short: ${short.away} px`)
+          await toEnd()
+          await wheel(at.x, at.y, -180)
+          await wheel(at.x, at.y, 170)
+          await inputEnded()
+          await wheel(at.x, at.y, 12)
+          await inputEnded()
+          assert.ok((await reading()).away <= 1 && await follows(), "the last few pixels back to the end resume following")
+          // The jump button changes direction while still arriving. Freeze its transition halfway to
+          // check continuity independently of how many frames the test runner can draw.
+          const jump = "document.querySelector('[data-transcript-jump]')"
+          await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
+          await evaluate(`(() => {
+            const node = ${jump}
+            node.addEventListener('transitionrun', function arriving(e) {
+              if (e.propertyName !== 'transform') return
+              node.removeEventListener('transitionrun', arriving)
+              const glide = node.getAnimations().find(a => a.transitionProperty === 'transform')
+              glide.pause()
+              glide.currentTime = glide.effect.getTiming().duration / 2
+              window.__jumpMotion = new DOMMatrix(getComputedStyle(node).transform).m42
+            })
+          })()`)
+          await wheel(at.x, at.y, -600)
+          await until("window.__jumpMotion !== undefined", "the jump entering")
+          const halfway = await evaluate("window.__jumpMotion")
+          assert.ok(halfway > 0 && halfway < 4, `jump arrives from below: ${halfway}`)
+          const reversed = await evaluate(`(async () => {
+            const node = ${jump}
+            node.querySelector('button').click()
+            await new Promise(requestAnimationFrame)
+            const glide = node.getAnimations().find(a => a.transitionProperty === 'transform')
+            return new DOMMatrix(glide.effect.getKeyframes()[0].transform).m42
+          })()`)
+          assert.ok(Math.abs(reversed - halfway) < 0.1, `jump turns around where it was drawn: ${halfway} → ${reversed}`)
+          await settled()
+          assert.ok((await reading()).away <= 1, "interrupting the jump's arrival still lands on the newest turn")
+          await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
+          await wheel(at.x, at.y, -600)
+          assert.equal(await evaluate(`getComputedStyle(${jump}).transform`), "none", "the jump stays still under reduced motion")
+          await page.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] })
+          console.log("Follow through keys, flings and a precise return", { coast: coast.away, short: short.away })
+        }
         await stale("no scrollend: a wheel, then the layout shifting", async () => { const at = await centre("[data-transcript-viewport]"); await wheel(at.x, at.y, 40) })
         await stale("no scrollend: a click, then the layout shifting", async () => {
           await click("[data-transcript-viewport]")
