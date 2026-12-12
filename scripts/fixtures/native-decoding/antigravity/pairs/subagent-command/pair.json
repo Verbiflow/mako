@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.28"
+    "version": "1.5.30"
   },
   "about": "Start one subagent to run `echo marker-9` in the shell and report what it printed. Don't run it yourself; answer with what it reports. A subagent that runs a command and reports back: a harness that asks the person for its subagents' calls forwards them on the parent's session.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/acb0d309-8ea5-49ff-8e52-4a57ae8109d3.db",
+      "path": ".gemini/mako-antigravity-key/conversations/47a8455b-b42a-42d0-9790-5bd8a6c510c4.db",
       "known": [
         {
           "side": "-",

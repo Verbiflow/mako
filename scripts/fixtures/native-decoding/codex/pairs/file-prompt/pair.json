@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.177.1"
+    "version": "0.177.3"
   },
   "about": "What do the attached files say? Don't run commands. A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/11/rollout-2026-12-11T22-31-26-01a2673b-903a-7972-a1cf-ea51aa51b405.jsonl",
+      "path": ".codex/sessions/2026/12/12/rollout-2026-12-12T07-04-27-01a26911-3fd8-7372-ad9c-319ba62c3be7.jsonl",
       "known": []
     }
   ]
