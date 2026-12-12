@@ -70,6 +70,12 @@ export class NativeDrives {
     return answerOf(drive)
   }
 
+  /** A pointer already on its way checks again without showing a second action or moving the glow. */
+  check(conversationId: string): NativeDriveAnswer {
+    const drive = this.drives.get(conversationId)
+    return drive ? answerOf(drive) : { state: "active" }
+  }
+
   /** What the person did on the desktop's overlay or with their own input. */
   heard(frame: DesktopDriveFrame) {
     const drive = this.drives.get(frame.conversationId)

@@ -55,7 +55,7 @@ export class NativeDriveGate {
     this.send = send
   }
 
-  async before(request: NativeDriveRequest, signal?: AbortSignal): Promise<NativeDriveAnswer> {
+  async before(request: NativeDriveRequest, signal?: AbortSignal, mode: "show" | "check" = "show"): Promise<NativeDriveAnswer> {
     const url = this.env.MAKO_CONTROL_URL
     const token = this.env.MAKO_CONTROL_TOKEN
     if (!url || !token) return { state: "active" }
@@ -67,7 +67,11 @@ export class NativeDriveGate {
       const response = await this.send(endpoint, {
         method: "POST",
         redirect: "error",
-        headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          ...(mode === "check" && { "x-mako-drive": "check" }),
+        },
         body: JSON.stringify(request),
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       })

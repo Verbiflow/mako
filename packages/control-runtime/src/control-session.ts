@@ -1349,7 +1349,9 @@ export function createControlSession(
     const change = placeChange(taken, now)
     if (change) throw new ControlFault("window-changed", placeRefusalMessage(change), "not-dispatched")
   }
-  const invokeTool = async (
+  // The SDK resolves a view before starting the mutation, which retires it. Keep its check local
+  // to that invocation so the same screenshot can be checked again after pointer motion.
+  const driverInvoker = (sdkPlace?: () => Promise<void>) => async (
     name: string,
     inputArguments: ComputerArguments,
     signal: AbortSignal,
@@ -1437,6 +1439,7 @@ export function createControlSession(
         )
       }
     }
+    let checkPlace = sdkPlace
     // Coordinates read off a screenshot are refused once its window moved, resized or got a sheet over it.
     if (COORDINATE_TOOLS.has(tool.name) && args.view !== undefined) {
       const given = args.view
@@ -1451,7 +1454,8 @@ export function createControlSession(
         )
       if (shot.pid !== args.pid || (args.window_id !== undefined && shot.windowId !== args.window_id))
         throw new ControlFault("stale-view", "That view token is from another window's screenshot; pass the view of this window's own. Nothing was sent.", "not-dispatched")
-      await assertPlace(shot.place, shot.pid, shot.windowId, signal)
+      checkPlace = () => assertPlace(shot.place, shot.pid, shot.windowId, signal)
+      await checkPlace()
     }
     // The person sees which window Mako drives and may take it back: a paused or stopped Thread sends nothing more.
     const driven = nativeDriveTarget(tool.name, computerArgumentsSchema.parse(args))
@@ -1483,6 +1487,19 @@ export function createControlSession(
         : undefined
       await nativePointer.before({ ...pointed, visible: nativePointVisible(onScreen, pointed) }, signal)
       signal.throwIfAborted()
+      // A sheet can open during the glide. Ask about Stop last, even after a slow window read.
+      await checkPlace?.()
+      if (driven) {
+        const refused = driveRefusal(await nativeDrive.before(driven, signal, "check"))
+        if (refused) throw refused
+      }
+      signal.throwIfAborted()
+      if (snapshotId && remembered && snapshots.get(snapshotId) !== remembered)
+        throw new ControlFault(
+          "stale-reference",
+          "The window's snapshot changed while the pointer was moving. Observe this window again. Nothing was sent.",
+          "not-dispatched"
+        )
     }
     const startedAt = Date.now()
     invocation.beforeDispatch?.(driverArgs)
@@ -1566,6 +1583,7 @@ export function createControlSession(
     })
     return result
   }
+  const invokeTool = driverInvoker()
   /**
    * An Electron or Chromium application launched with a private DevTools
    * port and registered with Mako's browser control, so its pages are
@@ -2173,7 +2191,8 @@ export function createControlSession(
     target: ControlTarget | undefined,
     operation: z.infer<typeof ControlDispatchRequestSchema>["operation"],
     signal: AbortSignal,
-    onDispatch?: () => void
+    onDispatch: () => void,
+    checkPlace?: () => Promise<void>
   ): Promise<z.infer<typeof z.json>> => {
     if (operation.kind === "command") {
       const action = operation.language === "shell" ? "shell" : "script"
@@ -2269,6 +2288,7 @@ export function createControlSession(
       throw new Error(
         "This native pointer combination is unsupported; nothing was dispatched"
       )
+    const invokeTool = driverInvoker(checkPlace)
     const base = { pid: target.pid, window_id: target.window_id }
     const native = (name: string, args: ComputerArguments) =>
       invokeTool(name, args, signal, { beforeDispatch: onDispatch })
@@ -2499,6 +2519,7 @@ export function createControlSession(
         "This target still has a pending mutation; nothing was dispatched.",
         "not-dispatched"
       )
+    let checkPlace: (() => Promise<void>) | undefined
     let operation = request.operation
     if (
       request.target?.kind === "window" &&
@@ -2519,8 +2540,12 @@ export function createControlSession(
         ...operation,
         at: { ...operation.at, ...nativeCapturePoint(geometry, operation.at) },
       }
+      const { pid, window_id } = request.target
       const taken = controlVisuals.get(controlTargetKey(request.target))?.place
-      if (taken) await assertPlace(taken, request.target.pid, request.target.window_id, signal)
+      if (taken) {
+        checkPlace = () => assertPlace(taken, pid, window_id, signal)
+        await checkPlace()
+      }
     }
     const change = operationLabel(operation)
     // Starting the mutation expires this window's aliases; resolve them first.
@@ -2538,7 +2563,7 @@ export function createControlSession(
         .parse(
           await dispatchControlOperation(request.target, operation, signal, () => {
             dispatched = true
-          })
+          }, checkPlace)
         )
       if (signal.aborted)
         throw new ControlFault(
