@@ -71,14 +71,18 @@ async function record(name: string, old: boolean) {
   try {
     const directory = join(root, name)
     const target = { kind: "page" as const, browser: "fixture", tab: "tab", generation: "one", lease: "lease" }
+    // SVG text rasterization alone took 9.5 seconds on a loaded Mac. Prepare both source pictures before
+    // starting the recording clock so this checks the encoder and its transport.
+    const first = await page(960, 600, 30)
+    const second = await page(960, 600, 200)
     const recording = await ControlRecording.create(target, { directory, maxDurationMs: 10_000 }, async () => {})
-    await recording.frame(await page(960, 600, 30), 960, 600)
+    await recording.frame(first, 960, 600)
     await delay(60)
     recording.pointer({ x: 200, y: 160, pressed: false })
     await delay(120)
     recording.pointer({ x: 480, y: 300, pressed: true })
     recording.pointer({ x: 480, y: 300, pressed: false })
-    await recording.frame(await page(960, 600, 200), 960, 600)
+    await recording.frame(second, 960, 600)
     recording.key({ text: "Atlas" })
     await delay(400)
     await recording.stop()
