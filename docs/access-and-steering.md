@@ -200,25 +200,21 @@ and **Reset to <theme>'s own** puts the card back. **Mode** is dark, light or
 auto. There are no sliders and no tokens for the person; an agent's own palette
 shows as a card.
 
-Glass is how the person sees the background through the chrome. Mako's window is
-opaque, as Capy's is (no vibrancy, which would show the desktop, not the
-background): behind the whole window lies a still, frosted copy of the background
-(`WindowBackdrop`, `.window-backdrop`), and the title bar, the rail and the right
-sidebar are clear over it (`[data-chrome]`, one rule in `themeCss`). The workbench
-and panes stay opaque, so the transcript is never read over it, and an empty
-Thread keeps its own moving scene. The frost is drawn in, never computed: the
-engraving is a 192-pixel density map of itself (`mako-ocean-haze.webp`) stretched
-over the window, and the other backgrounds are gradients, so there's no
-`backdrop-filter`, nothing in it moves, and it's painted once per change of look.
-How strongly each part shows is held under what the chrome's text can bear
-(`GLASS`, `glassHolds`): dark glass lifts the shell at most as far as 20% of the
-text's colour, or 40% of a deep, saturated accent, and light glass tints with a
-pale, clear accent instead of darkening, since colour costs no contrast and
-lightness does. Every built-in holds; an agent's palette that doesn't is worn
-solid. macOS's Reduce transparency sets only the default (solid where no theme was
-chosen): this glass isn't see-through, and a Mac with it on otherwise never showed
-glass at all. The retired `tinted` chrome, which read as transparency and wasn't,
-reads as glass. The phone has no sidebars: its Customize is the background alone.
+Glass lays one still picture under the title bar, the two rails and the conversation.
+The reading pane adds 54% of its surface colour over the picture. Files, code blocks,
+the composer and other raised surfaces keep their own backgrounds. An empty Thread
+keeps its separate scene and motion settings. Solid leaves the rails and conversation
+opaque. Reduce transparency starts the desk on Solid unless the person has chosen
+a look explicitly. A palette that fails the contrast check always uses Solid.
+The retired `tinted` setting reads as Glass. On a phone Customize changes only the
+background.
+
+`WindowBackdrop` reuses the empty Thread’s engraving as a luminance mask. The sky
+and the other backgrounds combine static gradients with the current lines in
+`ocean-current.svg`. There is no live blur or background animation behind messages.
+`glassHolds` checks the shell, each ink, the reading tint over each, and the selected
+row in both modes. It requires 4.5 to 1 for text and muted text and 3 to 1 for hints.
+The light theme deepens the ink of dates and bylines on Glass.
 
 An agent reads and changes it with the in-Thread `mako` server's
 `appearance_get` and `appearance_set` (`AppearanceTool`), offered to Threads and

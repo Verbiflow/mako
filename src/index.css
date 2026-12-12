@@ -2813,90 +2813,171 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   filter: grayscale(1);
 }
 
+/* Glass softens the detail immediately behind a dense column of names. */
+.window-backdrop ~ * [data-rail] {
+  background: color-mix(in oklab, var(--shell) 18%, transparent);
+}
+.window-backdrop ~ * [data-rail-footer] {
+  background: color-mix(in oklab, var(--shell) 36%, transparent);
+}
+
+/* The two rails share a selected surface. Its trailing actions have the same ground as the row. */
+.window-backdrop ~ :is(header, div) {
+  --rail-current: color-mix(in oklab, var(--sea) 16%, var(--surface));
+}
+[data-rail] .rail-calm[data-active]:not([data-picked]),
+[data-rail-top] [data-open],
+[data-side-rail] [data-open],
+[data-slide-chrome] [data-active] {
+  background-color: var(--rail-current, var(--raised));
+}
+[data-rail] .rail-calm[data-active] .rail-row-actions {
+  --row-under: var(--rail-current, var(--raised));
+}
+[data-rail] .rail-calm:is(:hover, :focus-visible) [data-row-title] {
+  color: var(--foreground);
+}
+[data-rail] .rail-calm[data-active] [data-row-title] {
+  font-weight: 550;
+}
+.rail-scroll {
+  scrollbar-color: color-mix(in oklab, var(--foreground) 23%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
+/* Sticky gradients belong to the list. Only an edge with more rows beyond it casts a shadow.
+ * Their negative margins give the scroller exactly the same height with and without the cues. */
+@supports (container-type: scroll-state) {
+  .rail-scroll {
+    container-type: scroll-state;
+  }
+  .rail-scroll::before,
+  .rail-scroll::after {
+    content: "";
+    display: block;
+    position: sticky;
+    pointer-events: none;
+    z-index: 2;
+    margin-inline: -0.5rem;
+    height: 18px;
+    visibility: hidden;
+    background: linear-gradient(
+      var(--edge),
+      color-mix(in oklab, var(--shadow-ink) 18%, var(--shell)),
+      color-mix(in oklab, var(--shell) 42%, transparent) 40%,
+      transparent
+    );
+  }
+  .rail-scroll::before {
+    --edge: to bottom;
+    top: 0;
+    margin-bottom: -18px;
+  }
+  .rail-scroll::after {
+    --edge: to top;
+    bottom: 0;
+    margin-top: -18px;
+  }
+  @container scroll-state(scrollable: top) {
+    .rail-scroll::before {
+      visibility: visible;
+    }
+  }
+  @container scroll-state(scrollable: bottom) {
+    .rail-scroll::after {
+      visibility: visible;
+    }
+  }
+}
+
 /*
- * What glass chrome shows (`WindowBackdrop`): the background behind the whole window, frosted and still, in the window's
- * own stacking context, over the shell's colour and under everything else. The title bar, the rail and the right
- * sidebar are clear over it (`[data-chrome]`); the workbench and the panes are opaque.
- *
- * How far each part moves the shell is held under what the chrome's text can bear (`GLASS` in
- * `contracts/appearance.ts`, which `glassHolds` checks): in the dark mode, the haze in a colour no lighter than the
- * text at 20%, and the glows in a deep, saturated accent (`--glass-glow`) at 40%, which lifts the shell no more; in the
- * light mode, everything in a pale accent (`--glass-ink`) at 50%, so light glass tints more than it darkens. Colour
- * costs no contrast, only lightness does, so the glows carry the palette's hue at full strength.
- *
- * The frost is drawn in, never computed: the engraving is a 192-pixel density map of itself, stretched, and the rest
- * are gradients. Nothing here animates, so it's painted once per change of look.
+ * A single scene under the window. Every stroke uses a bounded ink on the shell (glassHolds).
+ * No live blur, scroll attachment or animated texture. The engraving is the same file the empty
+ * Thread uses. Invert its luminance mask to print the drawing in the palette's ink.
  */
 .window-backdrop {
-  --glass-glow: oklch(from var(--sea) 0.55 0.14 h);
-  --glass-glow-turned: oklch(from var(--glass-glow) l c calc(h + 40));
-  --glass-paper: color-mix(in oklab, var(--foreground) 82%, oklch(0.75 0.06 70));
-  --glass-moon: color-mix(in oklab, var(--foreground) 70%, oklch(0.8 0.03 250));
+  --glass-ink: color-mix(in oklab, var(--foreground) 20%, var(--shell));
+  --glass-sea: oklch(from var(--sea) 0.32 0.066 h);
+  --glass-land: oklch(from var(--shell) 0.32 0.056 h);
+  --glass-horizon: color-mix(in oklab, var(--glass-land) 86%, var(--glass-ink));
+  --glass-water: var(--glass-ink);
   position: absolute;
   inset: 0;
   z-index: -1;
-  overflow: hidden;
   pointer-events: none;
   contain: strict;
+  background:
+    radial-gradient(ellipse 65% 52% at 84% -8%, var(--glass-sea), transparent),
+    radial-gradient(ellipse 64% 55% at 0% 0%, var(--glass-horizon), transparent),
+    radial-gradient(ellipse 85% 25% at 60% 110%, var(--glass-horizon), transparent);
 }
 .light .window-backdrop {
-  --glass-ink: oklch(from var(--sea) 0.86 0.08 h);
-  --glass-glow: var(--glass-ink);
+  --glass-ink: color-mix(in oklab, var(--foreground) 11%, var(--shell));
+  --glass-sea: oklch(from var(--sea) 0.866 0.066 h);
+  --glass-land: oklch(from var(--shell) 0.866 0.056 h);
 }
-.window-backdrop > span {
+.window-backdrop::before,
+.window-backdrop::after {
+  content: "";
   position: absolute;
   inset: 0;
-  opacity: 0.4;
+  background: var(--glass-water);
 }
-.window-backdrop > .window-backdrop-art:is([data-haze]) {
-  opacity: 0.2;
+.window-backdrop::before {
+  bottom: 28%;
+  mask: url("/artwork/ocean-current.svg") center / 100% 100%;
+  opacity: 0.85;
 }
-.light .window-backdrop > span {
+.window-backdrop:is([data-background="engraving"], [data-background="moonlit"], [data-background="tide"])::after {
+  mask:
+    linear-gradient(black, black) exclude,
+    url("/artwork/mako-ocean-engraving.webp") center bottom / 100% 135% no-repeat luminance;
+}
+.window-backdrop:is([data-background="moonlit"], [data-background="tide"], [data-background="swell"]) {
+  --glass-horizon: var(--glass-sea);
+}
+.window-backdrop[data-background="tide"] {
+  --glass-water: color-mix(in oklab, var(--glass-sea) 72%, var(--glass-ink));
+}
+.window-backdrop[data-background="aurora"] {
+  background:
+    radial-gradient(ellipse 75% 75% at 92% 0%, var(--glass-land), transparent),
+    radial-gradient(ellipse 54% 74% at 0% 12%, var(--glass-sea), transparent),
+    radial-gradient(ellipse 72% 58% at 28% 96%, var(--glass-land), transparent);
+}
+.window-backdrop:is([data-background="swell"], [data-background="aurora"], [data-background="still"])::after {
+  top: 4%;
+  mask: url("/artwork/ocean-current.svg") center / 100% 100%;
+  transform: rotate(180deg);
+}
+.window-backdrop[data-background="still"] {
+  background: radial-gradient(ellipse 94% 50% at 80% 107%, var(--glass-ink), transparent);
+}
+.window-backdrop[data-background="still"]::after {
   opacity: 0.5;
 }
 
-/* Light in the sky over the title bar and the top of the sidebars, the palette's own hue. */
-.window-backdrop-sky {
-  background:
-    radial-gradient(60% 70% at 10% 0%, var(--glass-glow), transparent 75%),
-    radial-gradient(50% 55% at 92% 0%, color-mix(in oklab, var(--glass-glow) 70%, transparent), transparent 72%);
+/* The lighter ink used for dates and bylines needs a little more contrast on light glass. */
+:root.light {
+  --glass-faint: color-mix(in oklab, var(--foreground) 11%, var(--faint));
 }
-.window-backdrop[data-background="aurora"] .window-backdrop-sky {
-  display: none;
+.light .window-backdrop ~ :is(header, div) {
+  --faint: var(--glass-faint);
 }
 
-/* The engraving's sea, frosted: the waves under the foot of the rail and the sidebars, the fin among them. */
-.window-backdrop-art[data-haze] {
-  background: var(--glass-paper);
-  mask: url("/artwork/mako-ocean-haze.webp") center bottom / cover no-repeat;
+/* The strip belongs to the window. Only the conversation takes a reading tint.
+ * Documents, code and the empty Thread with its own animated scene keep their surfaces. */
+.window-backdrop ~ * :is([data-workbench], .workbench-pane[data-chat], [data-slide-chrome]),
+.web-desk > .window-backdrop ~ * :is(.desk-side, .rv-layer[data-form="desk"], .rv-layer[data-form="desk"] .rv-screen, main:has(> [data-thread-screen])),
+.window-backdrop ~ * .agent-surface > :is([data-live-conversation], [data-history-conversation]) {
+  background-color: transparent;
 }
-.window-backdrop[data-background="moonlit"] .window-backdrop-art {
-  background: var(--glass-moon);
+.window-backdrop ~ * .workbench-pane[data-chat] .agent-surface,
+.window-backdrop ~ * [data-thread-screen] > [data-slide-anchor="center"] {
+  background-color: color-mix(in oklab, var(--surface) 54%, transparent);
 }
-.window-backdrop[data-background="tide"] .window-backdrop-art {
-  background: var(--sea);
-}
-.light .window-backdrop .window-backdrop-art[data-haze] {
-  background: var(--glass-ink);
-}
-
-/* A glow of the accent rising from the foot of the window, as Still's and Swell's panes have. */
-.window-backdrop:is([data-background="still"], [data-background="swell"]) .window-backdrop-art {
-  background: radial-gradient(120% 65% at 50% 108%, var(--glass-glow), transparent 72%);
-}
-.window-backdrop[data-background="swell"] .window-backdrop-art {
-  background:
-    radial-gradient(60% 18% at 28% 86%, var(--glass-glow), transparent 70%),
-    radial-gradient(60% 18% at 74% 95%, var(--glass-glow), transparent 70%),
-    radial-gradient(120% 65% at 50% 108%, color-mix(in oklab, var(--glass-glow) 70%, transparent), transparent 72%);
-}
-
-/* Aurora's bands where an aurora is, in the sky: across the title bar and the top of the sidebars, held still. */
-.window-backdrop[data-background="aurora"] .window-backdrop-art {
-  background:
-    radial-gradient(50% 34% at 20% 6%, var(--glass-glow), transparent 72%),
-    radial-gradient(44% 30% at 60% 12%, var(--glass-glow-turned), transparent 72%),
-    radial-gradient(40% 28% at 94% 2%, var(--glass-glow), transparent 72%);
+.window-backdrop ~ * .workbench-pane[data-chat] .agent-surface:has(> .ocean-scene) {
+  background-color: var(--surface);
 }
 
 /* The scene belongs to the whole agent pane and fades out where the
