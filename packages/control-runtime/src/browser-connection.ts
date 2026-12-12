@@ -8,18 +8,17 @@ import type { JsonObject, JsonValue } from "./json.js"
 // The socket just parsed this JSON. Walking a large accessibility tree through z.json() clones every node
 // before the observation schema reads it. Validate the parsed tree in place, keeping the same finite numbers
 // and omission of prototype keys. Only use this on fresh JSON.parse output owned by this connection.
-function parsedValue(value: unknown): value is JsonValue {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return true
-  if (typeof value === "number") return Number.isFinite(value)
-  if (Array.isArray(value)) return value.every(parsedValue)
-  if (typeof value !== "object") return false
+function validTree(value: JsonValue): boolean {
+  // JSON.parse accepts overflowing exponents (1e400) as infinities.
+  if (!(value instanceof Object)) return value !== Infinity && value !== -Infinity
+  if (Array.isArray(value)) return value.every(validTree)
   for (const key of Object.keys(value)) {
-    if (!parsedValue(Reflect.get(value, key))) return false
-    if (key === "__proto__") Reflect.deleteProperty(value, key)
+    if (!validTree(value[key]!)) return false
+    if (key === "__proto__") delete value[key]
   }
   return true
 }
-const parsed = z.custom<JsonValue>(parsedValue)
+const parsed = z.lazy(() => z.custom<JsonValue>((value) => value !== undefined).refine(validTree))
 const object = z.lazy(() => z.record(z.string(), parsed))
 const messageSchema = z.lazy(() => z.object({
   id: z.number().int().optional(),
@@ -157,7 +156,7 @@ export class BrowserConnection {
           cursor: ++this.eventSequence,
           sessionId: value.sessionId,
           method: value.method,
-          params: params && typeof params === "object" && !Array.isArray(params)
+          params: params instanceof Object && !Array.isArray(params)
             ? params
             : { value: params ?? null },
         }

@@ -402,7 +402,7 @@ async function audit() {
       framesRead++
       try {
         const packet = await requestPreviewFrame(frames, stream, key, after)
-        if (typeof packet !== "string") {
+        if (packet instanceof Uint8Array) {
           framePackets++
           frameBytes += packet.byteLength
         }
