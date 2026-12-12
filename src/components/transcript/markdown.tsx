@@ -12,6 +12,7 @@ import { useStreamedText } from "./use-live-answer"
 import { forgetWarmedProse, WARM_PROSE_CHARS, warmedProse } from "@/lib/prose-parser-client"
 import { rememberSettledProse, settledProse } from "./settled-prose"
 import {
+  parseSettledProse,
   skipMarkdownParse,
   reuseParsedProse,
   prosePlugins,
@@ -28,7 +29,7 @@ import {
 import type { PromptReference, SentProse } from "@/lib/prompt-markdown"
 import { isSkillName } from "@/lib/skill-references"
 import { ProseStreamingContext } from "./prose-layout-context"
-import { streamPieces, streamingMarkdown } from "@/lib/streaming-markdown"
+import { growingFence, streamPieces, streamingMarkdown } from "@/lib/streaming-markdown"
 import { ChangingLabel } from "@/components/ui/changing-label"
 import { useCopy } from "@/components/ui/use-copy"
 import {
@@ -157,14 +158,19 @@ export const Prose = memo(function Prose({
   if (live && !streamed) setStreamed(true)
   const previewKey = previewedFiles?.join("\0") ?? ""
   const previewList = useMemo(() => (previewKey ? previewKey.split("\0") : undefined), [previewKey])
-  const settles = streamed && !streaming && pieceable && throttled.length >= WARM_PROSE_CHARS
-  const whole = useSettledProse(throttled, settles, previewList)
-  const settling = settles && whole !== "failed"
+  const settling = streamed && !streaming && pieceable
+  const offThread = settling && throttled.length >= WARM_PROSE_CHARS
+  const whole = useSettledProse(throttled, offThread, previewList)
   const pieces = useMemo(
     () => (live ? streamPieces(streamingMarkdown(throttled)) : settling ? streamPieces(throttled) : [throttled]),
     [live, settling, throttled]
   )
-  const wholeTree = whole === "failed" ? undefined : (whole ?? undefined)
+  // The on-page parse of a short answer or a failed worker keeps its piece boundaries too, so a selection survives.
+  const wholeTree = useMemo(() => {
+    if (!settling) return
+    if (!offThread || whole === "failed") return parseSettledProse(throttled, previewList)
+    return whole ?? undefined
+  }, [settling, offThread, whole, throttled, previewList])
   const parts = useMemo(() => (wholeTree ? treePieces(wholeTree, pieces) : undefined), [wholeTree, pieces])
   const growing = pieces.at(-1) ?? ""
   // The next paint waits by what this one parsed: the piece being written, not the whole answer.
@@ -172,7 +178,8 @@ export const Prose = memo(function Prose({
   const kept = pieces.slice(0, -1)
   const keptChars = kept.reduce((total, piece) => total + piece.length, 0)
   // A long last piece of a settling answer is parsed in the worker as it was while it streamed, until the whole tree lands.
-  const parsed = useParsedProse(growing, (Boolean(streaming) || (settling && !parts)) && !sent)
+  const fence = useMemo(() => live ? growingFence(growing) : undefined, [live, growing])
+  const parsed = useParsedProse(growing, !fence && (Boolean(streaming) || (settling && !parts)) && !sent)
   const source = parsed?.text ?? growing
   // A settled answer's tree, where it was parsed before this turn mounted (`warmSettledProse`): read once per text,
   // so prose drawn without one isn't drawn again when its tree arrives late.
@@ -180,7 +187,7 @@ export const Prose = memo(function Prose({
     () => (streaming || settling || sent || urlTransform || settledProse.has(growing) ? undefined : warmedProse(growing)),
     [growing, streaming, settling, sent, urlTransform]
   )
-  const tree = parsed?.tree ?? ahead
+  const tree = fence ?? parsed?.tree ?? ahead
   const hasTree = Boolean(tree)
   const referenceInput = useMemo(
     () => (sent ? { sent, references: new Map<string, PromptReference>(), text: source } : null),
@@ -255,10 +262,10 @@ export const Prose = memo(function Prose({
         <AnswerMediaContext value={keeps}>
         <PromptReferencesContext value={referenceMap}>
           <PromptSkillsContext value={skillMap}>
-            {kept.map((piece, index) => (
-              <KeptPiece key={index} text={piece} tree={parts?.[index]} assets={assets} />
+            {pieces.map((piece, index) => (
+              <KeptPiece key={index} text={piece} tree={parts?.[index]} assets={assets}
+                rendered={index === kept.length ? rendered : undefined} />
             ))}
-            {rendered}
           </PromptSkillsContext>
         </PromptReferencesContext>
         </AnswerMediaContext>
@@ -279,15 +286,15 @@ function keptUrl(url: string): boolean {
 const ANSWER_PLUGINS = prosePlugins()
 
 /**
- * A piece of a streaming answer before its last cut (`streamPieces`). Its text no
+ * The last piece receives its rendered element. Once a new piece starts, its key stays the same and its text no
  * longer changes, so it is parsed once and React skips it on every later
  * frame of the stream. Once the answer settles and its whole tree lands, the piece
  * draws its part of that tree (`treePieces`) over what it drew, element for element.
  */
-const KeptPiece = memo(function KeptPiece({ text, tree, assets }: { text: string; tree?: Root; assets: AssetPlugin }) {
+const KeptPiece = memo(function KeptPiece({ text, tree, assets, rendered }: { text: string; tree?: Root; assets: AssetPlugin; rendered?: ReactElement }) {
   return useMemo(
     () =>
-      tree
+      rendered ?? (tree
         ? treeMarkdown(tree)
         : Markdown({
             remarkPlugins: ANSWER_PLUGINS,
@@ -295,8 +302,8 @@ const KeptPiece = memo(function KeptPiece({ text, tree, assets }: { text: string
             components,
             urlTransform: keptUrlTransform,
             children: text,
-          }),
-    [text, tree, assets]
+          })),
+    [text, tree, assets, rendered]
   )
 })
 
@@ -444,6 +451,8 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const streaming = useContext(ProseStreamingContext)
   const [showSource, setShowSource] = useState(false)
   const diagram = language === "mermaid"
+  const partial = streaming && isCodeElement(children) && "data-partial-line" in children.props
+  const preview = source.replaceAll("\r\n", "\n")
 
   const block = (
     <div className="mako-code group" data-inline-code={language ?? "text"}>
@@ -494,7 +503,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
         <DiagramPreview source={source} />
       ) : (
         <HighlightedCode
-          source={source}
+          source={partial && preview.endsWith("\n") ? preview.slice(0, -1) : preview}
           language={language ?? "text"}
           streaming={streaming}
         />
