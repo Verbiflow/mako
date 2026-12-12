@@ -2814,15 +2814,15 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 /* Glass softens the detail immediately behind a dense column of names. */
-.window-backdrop ~ * [data-rail] {
+[data-window-shell]:has(> .window-backdrop) [data-rail] {
   background: color-mix(in oklab, var(--shell) 18%, transparent);
 }
-.window-backdrop ~ * [data-rail-footer] {
+[data-window-shell]:has(> .window-backdrop) [data-rail-footer] {
   background: color-mix(in oklab, var(--shell) 36%, transparent);
 }
 
 /* The two rails share a selected surface. Its trailing actions have the same ground as the row. */
-.window-backdrop ~ :is(header, div) {
+:is([data-window-shell], [role="dialog"]):has(> .window-backdrop) {
   --rail-current: color-mix(in oklab, var(--sea) 16%, var(--surface));
 }
 [data-rail] .rail-calm[data-active]:not([data-picked]),
@@ -2961,22 +2961,22 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 :root.light {
   --glass-faint: color-mix(in oklab, var(--foreground) 11%, var(--faint));
 }
-.light .window-backdrop ~ :is(header, div) {
+.light :is([data-window-shell], [role="dialog"]):has(> .window-backdrop) {
   --faint: var(--glass-faint);
 }
 
 /* The strip belongs to the window. Only the conversation takes a reading tint.
  * Documents, code and the empty Thread with its own animated scene keep their surfaces. */
-.window-backdrop ~ * :is([data-workbench], .workbench-pane[data-chat], [data-slide-chrome]),
-.web-desk > .window-backdrop ~ * :is(.desk-side, .rv-layer[data-form="desk"], .rv-layer[data-form="desk"] .rv-screen, main:has(> [data-thread-screen])),
-.window-backdrop ~ * .agent-surface > :is([data-live-conversation], [data-history-conversation]) {
+[data-window-shell]:has(> .window-backdrop) :is([data-workbench], .workbench-pane[data-chat], [data-slide-chrome]),
+.web-desk:has(> .window-backdrop) :is(.desk-side, .rv-layer[data-form="desk"], .rv-layer[data-form="desk"] .rv-screen, main:has(> [data-thread-screen])),
+[data-window-shell]:has(> .window-backdrop) .agent-surface > :is([data-live-conversation], [data-history-conversation]) {
   background-color: transparent;
 }
-.window-backdrop ~ * .workbench-pane[data-chat] .agent-surface,
-.window-backdrop ~ * [data-thread-screen] > [data-slide-anchor="center"] {
+[data-window-shell]:has(> .window-backdrop) .workbench-pane[data-chat] .agent-surface,
+[data-window-shell]:has(> .window-backdrop) [data-thread-screen] > [data-slide-anchor="center"] {
   background-color: color-mix(in oklab, var(--surface) 54%, transparent);
 }
-.window-backdrop ~ * .workbench-pane[data-chat] .agent-surface:has(> .ocean-scene) {
+[data-window-shell]:has(> .window-backdrop) .workbench-pane[data-chat] .agent-surface:has(> .ocean-scene) {
   background-color: var(--surface);
 }
 
