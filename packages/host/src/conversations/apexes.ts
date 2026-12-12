@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import type { ListedApex } from "@mako/protocol/thread-listing"
 import { basename, isAbsolute, join } from "node:path"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { z } from "zod"
 import type { AccountMemory, ProjectRules } from "@mako/protocol/account-rules"
 import { hostLog } from "../base/host-log.js"
@@ -1423,18 +1423,21 @@ export class Apexes {
     const now = this.now()
     const same = (memory: Memory) => memory.scope === input.scope && (memory.folder === input.folder || sameFolder(memory.folder, input.folder)) && memory.topic.toLowerCase() === topic.toLowerCase()
     const memories = file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
-    const before = memories.find(same)
-    const id = before?.id ?? namedUuid(`memory:${input.scope}:${input.folder ?? ""}:${topic.toLowerCase()}`)
+    const before = memories.find((memory) => liveMemory(memory) && same(memory))
+    // A merge can reuse an older topic. Keep that lesson under its own id so Forget can restore it.
+    const original = namedUuid(`memory:${input.scope}:${input.folder ?? ""}:${topic.toLowerCase()}`)
+    const reusable = input.merges ? undefined : before
+    const id = reusable?.id ?? (memories.some((memory) => memory.id === original) ? randomUUID() : original)
     // The older one it replaces, in the same scope and folder, by its topic.
     const replaces = input.replaces?.trim().toLowerCase()
     const older = replaces ? memories.find((memory) => memory.id !== id && !memory.supersededBy && memory.scope === input.scope && (memory.folder === input.folder || sameFolder(memory.folder, input.folder)) && memory.topic.toLowerCase() === replaces) : undefined
     if (replaces && !older) return { refused: "invalid", why: `No lesson on "${input.replaces!.trim()}" in scope ${input.scope} to replace: memory_save it without replaces, or name a topic Settings › Rules & skills lists.` }
     // Saved again in the same words with nothing new said of it: where it came from stays.
     const provenance = before && before.lesson === lesson && !quote && input.kind === undefined ? memoryProvenance(before) : said
-    const next: Memory = { id, scope: input.scope, ...(input.folder && input.scope !== "you" && { folder: input.folder }), topic, lesson, savedAt: before?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }), ...provenance }
+    const next: Memory = { id, scope: input.scope, ...(input.folder && input.scope !== "you" && { folder: input.folder }), topic, lesson, savedAt: reusable?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }), ...provenance }
     // An approved merge (`merges`) marks the lessons it folds in, in the same write, so the cap counts them replaced.
     const merged = new Set(input.merges)
-    let kept = [...memories.filter((memory) => !same(memory)).map((memory) => (memory === older || merged.has(memory.id) ? { ...memory, supersededBy: id } : memory)), next]
+    let kept = [...memories.filter((memory) => memory !== reusable).map((memory) => (memory === older || merged.has(memory.id) ? { ...memory, supersededBy: id } : memory)), next]
     // A lesson another replaced isn't counted, and is never the one dropped: it says where the newer came from.
     const scoped = kept.filter((memory) => liveMemory(memory) && memory.scope === next.scope && (memory.folder === next.folder || sameFolder(memory.folder, next.folder))).sort((a, b) => a.confirmedAt - b.confirmedAt)
     if (scoped.length > MEMORY_KEPT) kept = kept.filter((memory) => memory !== scoped[0])
@@ -1486,7 +1489,7 @@ export class Apexes {
     const { folder, ...rest } = parsed.data
     const next: Memory = rest.scope === "you" ? rest : { ...rest, folder }
     const file = this.layers()
-    const clash = (kept: Memory) => kept.id !== next.id && kept.scope === next.scope && sameFolder(kept.folder, next.folder) && kept.topic.toLowerCase() === next.topic.toLowerCase()
+    const clash = (kept: Memory) => liveMemory(kept) && liveMemory(next) && kept.id !== next.id && kept.scope === next.scope && sameFolder(kept.folder, next.folder) && kept.topic.toLowerCase() === next.topic.toLowerCase()
     const memories = file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? []).filter((kept) => !clash(kept))
     const at = memories.findIndex((kept) => kept.id === next.id)
     if (at === -1) memories.push(next)

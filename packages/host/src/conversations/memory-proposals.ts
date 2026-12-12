@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, statSync } from "node:fs"
 import { isAbsolute } from "node:path"
+import { sameFolder } from "../base/real-folders.js"
 import { ConfigProposals, PROPOSED_NEXT, type ConfigProposalsDeps, type ProposalStore } from "../base/config-proposals.js"
 import type { ApexRefused, MemorySaveInput, MemorySaveResult } from "../contracts/apexes.js"
 import { MemoryProposalSchema, type MemoryProposal } from "../contracts/memory-proposal.js"
@@ -26,11 +27,25 @@ export interface MemoryProposalsDeps {
   proposals: ConfigProposalsDeps
 }
 
-const STALE_NOTE = "One of the lessons it merges was changed, forgotten or replaced after this was proposed. Nothing was applied."
+const STALE_NOTE = "The lessons or the destination topic changed after this was proposed. Nothing was applied."
 
 /** The lessons a merge folds in, as compared: one edited, forgotten or replaced since changes it. */
 function fingerprint(lessons: readonly (Pick<Memory, "id" | "topic" | "lesson"> & { supersededBy?: string | undefined })[]): string {
   return createHash("sha256").update(JSON.stringify(lessons.map((each) => [each.id, each.topic, each.lesson, each.supersededBy ?? ""]).sort())).digest("hex")
+}
+
+/** Saving by topic changes the destination too, even when the caller left its id out. */
+function destination(kept: readonly Memory[], scope: MemoryScope, folder: string | undefined, topic: string): Memory | undefined {
+  return kept.find((memory) => liveMemory(memory) && memory.scope === scope && memory.topic.toLowerCase() === topic.toLowerCase()
+    && (memory.folder === folder || sameFolder(memory.folder, folder)))
+}
+
+function currentBase(kept: Memory[], proposal: MemoryProposal): string | undefined {
+  const target = destination(kept, proposal.memoryScope, proposal.folder, proposal.topic)
+  if (target && !proposal.merges.some((each) => each.id === target.id)) return undefined
+  const byId = new Map(kept.map((memory) => [memory.id, memory]))
+  const now = proposal.merges.map((each) => byId.get(each.id))
+  return now.every((memory) => memory !== undefined) ? fingerprint(now) : undefined
 }
 
 /** A lesson as its card's line reads it. */
@@ -62,17 +77,13 @@ export class MemoryProposals {
     this.#deps = deps
     this.proposals = new ConfigProposals<MemoryProposal>({
       name: "memory",
-      current: async (proposal) => {
-        const kept = new Map(deps.kept().map((memory) => [memory.id, memory]))
-        const now = proposal.merges.map((each) => kept.get(each.id))
-        return now.every((memory) => memory !== undefined) ? fingerprint(now) : undefined
-      },
+      current: async (proposal) => currentBase(deps.kept(), proposal),
       apply: async (proposal) => {
+        if (currentBase(deps.kept(), proposal) !== proposal.base) throw new Error(STALE_NOTE)
         const saved = deps.save({
           scope: proposal.memoryScope, topic: proposal.topic, lesson: proposal.lesson,
           ...(proposal.folder && { folder: proposal.folder }), ...(proposal.thread && { by: proposal.thread }),
           ...(proposal.kind && { kind: proposal.kind }), ...(proposal.quote && { quote: proposal.quote }),
-          // A lesson saved under one of the merged topics is that lesson, kept in place: the save replaces its words.
           merges: proposal.merges.map((each) => each.id),
         })
         if ("refused" in saved) throw new Error(saved.why)
@@ -114,7 +125,11 @@ export class MemoryProposals {
     const topic = input.topic.trim()
     const lesson = input.lesson.trim()
     if (!topic || topic.length > 80 || !lesson || lesson.length > 600) return { refused: "invalid", why: "A lesson needs a topic of at most 80 characters and a lesson of at most 600." }
-    const kept = new Map(this.#deps.kept().map((memory) => [memory.id, memory]))
+    const folder = input.scope === "you" ? undefined : at.folder
+    const lessons = this.#deps.kept()
+    const target = destination(lessons, input.scope, folder, topic)
+    if (target && !ids.includes(target.id)) ids.push(target.id)
+    const kept = new Map(lessons.map((memory) => [memory.id, memory]))
     const read = new Set(at.reads.map((memory) => memory.id))
     const merges: Memory[] = []
     for (const id of ids) {
@@ -125,7 +140,6 @@ export class MemoryProposals {
     }
     const title = this.#deps.titleOf?.(conversation)
     const harness = this.#deps.harnessOf?.(conversation)
-    const folder = input.scope === "you" ? undefined : at.folder
     const quote = input.quote?.trim()
     const proposal = await this.proposals.offer(conversation, input.clientKey, { ...(title && { title }), ...(harness && { harness }), ...(quote && { why: `"${quote}"` }) },
       () => ({

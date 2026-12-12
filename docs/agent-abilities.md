@@ -318,7 +318,9 @@ reach their Apex and the person once.
     `memory_save {merges}` folds older lessons into one as a proposal the person approves (`MemoryProposals`, kind
     `memory`): approving keeps the new lesson and marks each folded one `supersededBy` it in the same write. A
     replaced lesson is never recalled, never noted and never counted in the 60 a scope keeps, and nothing drops it;
-    forgetting the new lesson brings them back. Tidy memories (`docs/automations.md`) proposes these merges weekly
+    forgetting the new lesson brings them back. The card includes the current lesson on the destination topic even
+    if the agent left its id out. A destination created or edited while the card is open makes the proposal stale.
+    An approved merge has its own id so even a lesson under the same topic can be restored. Tidy memories (`docs/automations.md`) proposes these merges weekly
     once the person turns it on. With 60 lessons in each of three scopes, the note's memory lines went from 7,797
     tokens to 1,587 (o200k_base). None of this weighs on a host's start: recall's ranking and the lookalike grouping
     (`contracts/memory-recall.ts`) and the merge proposals (`MemoryMerges`) load at their first use, and only what

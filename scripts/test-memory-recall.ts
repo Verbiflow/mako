@@ -201,6 +201,35 @@ try {
   assert.equal(file.memories.length, MEMORY_KEPT)
   console.log("ok  a merge is the person's to approve; approved, older lessons stay, marked replaced; changed since, it's stale")
 
+  // The topic the agent chooses for the result is itself part of the change.
+  const underExisting = { scope: "folder", topic: "Migrations 10", lesson: "Combined guidance.", merges: [ids[1]!], clientKey: "merge-topic" } as const
+  const offer = async (clientKey: string) => {
+    const answer = await service!.mergeAct(caller, { ...underExisting, merges: [...underExisting.merges], clientKey })
+    assert.ok("outcome" in answer && answer.outcome === "proposed")
+    return answer.proposal
+  }
+  const declined = await offer("decline")
+  assert.equal((await cards.decide("memory", declined, false))?.status, "declined")
+  assert.equal(service.keptMemories().filter((memory) => memory.supersededBy).length, 0)
+  const changed = await offer("changed")
+  assert.ok((await cards.read("memory", changed))?.form.prose?.before.includes(`migrations 10: ${lessonOf(10)}`))
+  accepted(service.memoryAct(caller, { scope: "folder", topic: "migrations 10", lesson: "Edited destination.", clientKey: "edit-target" }))
+  assert.equal((await cards.decide("memory", changed, true))?.status, "stale")
+  const sameTopic = await offer("same-topic")
+  assert.equal((await cards.decide("memory", sameTopic, true))?.status, "approved")
+  const combined = service.keptMemories().find((item) => item.lesson === underExisting.lesson)!
+  assert.equal(service.keptMemories().filter((item) => item.supersededBy === combined.id).length, 2)
+  assert.deepEqual(accepted(await service.recall(caller, { query: "combined" })).memories.map((item) => item.id), [combined.id])
+  assert.ok(service.forgetMemory(combined.id))
+  assert.equal(service.keptMemories().find((item) => item.id === ids[0])?.lesson, "Edited destination.")
+  assert.equal(service.keptMemories().filter((item) => item.supersededBy).length, 0)
+  const fresh = await service.mergeAct(caller, { scope: "folder", topic: "new topic", lesson: "Combined.", merges: ids, clientKey: "fresh" })
+  assert.ok("outcome" in fresh && fresh.outcome === "proposed")
+  accepted(service.memoryAct(caller, { scope: "folder", topic: "New topic", lesson: "Keep this.", clientKey: "new" }))
+  assert.equal((await cards.decide("memory", fresh.proposal, true))?.status, "stale")
+  assert.ok(service.keptMemories().some((item) => item.lesson === "Keep this."))
+  console.log("ok  decline, stale destinations and restoring a same-topic merge")
+
   // ── Tidy memories: ships off, its gate finds lookalikes for free ──
   const alike: Memory[] = [
     { id: "a", scope: "folder", folder: "/work/app", topic: "tests", lesson: "Run npm test before a pull request.", savedAt: 1, confirmedAt: 1 },
@@ -218,6 +247,9 @@ try {
   assert.equal(tidy.kept, 4)
   assert.deepEqual(tidy.groups.map((group) => [group.scope, group.folder, group.lessons.map((each) => each.id)]), [["folder", "/work/app", ["a", "b"]]])
   assert.equal(tidy.key, (await readMemoryTidy(tidyRoot)).key, "the same groups are the same key, so a week with nothing new is skipped")
+  alike[0]!.lesson = "Run npm test before a pull request. Check the build too."
+  writeFileSync(join(tidyRoot, "rule-layers.json"), JSON.stringify({ version: 1, folders: {}, memories: alike }))
+  assert.notEqual((await readMemoryTidy(tidyRoot)).key, tidy.key, "edited words in the same group need another look")
   assert.ok(SHIPPED_DEFAULTS.includes(MEMORY_TIDY) && MEMORY_TIDY.off, "Tidy memories ships, off")
   assert.ok(SHIPPED_GATES.includes("mako diagnostics memories --json"), "its gate is a read the host answers itself")
   const definition = MEMORY_TIDY.definition({ salt: "salt-for-test", timezone: "Europe/Berlin" })

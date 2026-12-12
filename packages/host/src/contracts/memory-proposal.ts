@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { MERGES_MAX } from "./memory.js"
 import { PROPOSAL_FIELDS } from "./config-proposals.js"
 
 /*
@@ -31,6 +32,7 @@ export const MemoryProposalSchema = z.lazy(() => z.object({
   lesson: z.string().min(1).max(600),
   kind: z.enum(["lesson", "decision"]).optional(),
   quote: z.string().max(400).optional(),
-  merges: z.array(ProposedLessonSchema).min(1).max(12),
+  // The named lessons plus the one already kept under the destination topic.
+  merges: z.array(ProposedLessonSchema).min(1).max(MERGES_MAX + 1),
 }))
 export type MemoryProposal = z.infer<typeof MemoryProposalSchema>
