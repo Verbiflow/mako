@@ -58,6 +58,22 @@ int mv_sprite_put(const uint8_t *body, size_t length);
 /** An 'X' body: the sprite let go. 0, or -1 for one that's malformed. */
 int mv_sprite_release(const uint8_t *body, size_t length);
 
+/** Draw only the sprites when another compositor has already filled the picture. */
+int mv_blend(const mv_picture *picture, uint8_t *out, size_t out_stride);
+
+#ifdef __APPLE__
+/** The source pixels and fixed-point weights for one output coordinate, shared with Metal. */
+typedef struct {
+  int32_t first;
+  int32_t count;
+  int16_t weights[32];
+} mv_filter;
+
+/** The columns and rows for a window fully inside a scaled page. Returns 1 for reduction, 2 for enlargement,
+ *  or 0 to use mv_compose (including letterboxing). */
+int mv_filters(const mv_picture *picture, int width, int height, mv_filter *columns, mv_filter *rows);
+#endif
+
 /** Every sprite let go. */
 void mv_sprites_clear(void);
 
@@ -78,9 +94,9 @@ int mv_jpeg_size(const uint8_t *jpeg, size_t length, int *width, int *height, in
 /**
  * Full-range 4:2:0 YCbCr planes (luma, and Cb,Cr pairs at half size, as a JPEG holds them) to B,G,R,A, with libjpeg's
  * "fancy" upsampling and its integer colour conversion: the pixels libjpeg-turbo (and so sharp) decodes the same JPEG
- * to, up to its inverse DCT's rounding.
+ * to, up to its inverse DCT's rounding. Returns -1 if the row scratch space could not be allocated, 0 on success.
  */
-void mv_ycc420_to_bgra(const uint8_t *luma, size_t luma_stride, const uint8_t *chroma, size_t chroma_stride, int width,
+int mv_ycc420_to_bgra(const uint8_t *luma, size_t luma_stride, const uint8_t *chroma, size_t chroma_stride, int width,
                        int height, uint8_t *out, size_t out_stride);
 
 #endif

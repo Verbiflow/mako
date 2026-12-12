@@ -8,7 +8,7 @@
 //   mako-video display [<id>] [options]   a display (the main one without an id)
 //   mako-video window <id> [options]      one window, by its CGWindowID
 //   mako-video frames [options]           the pictures on its input
-//   mako-video overlay <video> [options]  a video's frames, each under the transparent RGBA picture sent for its time
+//   mako-video overlay <video> [options]  a video's frames, each under the sprites or RGBA picture sent for its time
 //                                         (a recording's cursor), at the pictures' size
 //   mako-video draw [options]             the pictures on its input as `frames` takes them, each written out as raw RGB
 //                                         instead of encoded (u32 length, u16 width, u16 height, u32 sequence, then
@@ -29,6 +29,7 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import ImageIO
+import Metal
 import ScreenCaptureKit
 import VideoToolbox
 
@@ -72,7 +73,7 @@ if kind == "poster" {
 }
 // A recording's pictures, composed here from its screencast's JPEGs and the sprites its host gives.
 if kind == "features" {
-  print("{\"composite\":\(MV_COMPOSITE_VERSION),\"reduce\":\(MV_COMPOSITE_REDUCE)}")
+  print("{\"composite\":\(MV_COMPOSITE_VERSION),\"reduce\":\(MV_COMPOSITE_REDUCE),\"overlay\":\(MV_COMPOSITE_VERSION)}")
   exit(0)
 }
 switch kind {
@@ -536,8 +537,159 @@ func picture(_ body: Data) -> (buffer: CVPixelBuffer, sequence: UInt32, captured
     finish("Unknown picture format \(format)")
   }
   guard let image else { return nil }
-  let buffer = overlay != nil ? overlay!.compose(image, at: capturedAt / 1000) : pixelBuffer(image)
+  let buffer = overlay != nil ? overlay!.compose(image.width & ~1, image.height & ~1, at: capturedAt / 1000, sheet: image) : pixelBuffer(image)
   return buffer.map { ($0, sequence, capturedAt) }
+}
+
+/**
+ * The JPEG decoder's two IOSurface planes to the encoder's pooled surface. All integer rounding follows
+ * mv_ycc420_to_bgra and scale.c. Keep intermediate pixels private to Metal. The CPU only touches the sprites.
+ */
+final class PageGPU {
+  private static let source = """
+  #include <metal_stdlib>
+  using namespace metal;
+
+  // Keep libjpeg's 3:1 chroma interpolation in both directions, including its alternating rounding bias.
+  int2 pairAt(texture2d<float, access::read> uv, uint2 p) {
+    return int2(round(uv.read(p).rg * 255));
+  }
+
+  kernel void convert(texture2d<float, access::read> y, texture2d<float, access::read> uv,
+                      texture2d<float, access::write> output, device uchar4 *page, constant bool &direct,
+                      uint2 p [[thread_position_in_grid]]) {
+    int2 a = int2(p / 2);
+    int2 b = clamp(a + int2(p % 2) * 2 - 1, int2(0), int2(uv.get_width(), uv.get_height()) - 1);
+    int2 near = pairAt(uv, uint2(a)) * 3 + pairAt(uv, uint2(a.x,b.y));
+    int2 far = pairAt(uv, uint2(b.x,a.y)) * 3 + pairAt(uv, uint2(b));
+    int2 c = ((near * 3 + far + (8 - int(p.x % 2))) >> 4) - 128;
+    int3 delta = int3(91881*c.y, -22554*c.x - 46802*c.y, 116130*c.x);
+    int3 rgb = int(round(y.read(p).r * 255)) + ((delta + 32768) >> 16);
+    uchar4 pixel = uchar4(uchar3(clamp(rgb, 0, 255)), 255);
+    if (direct) output.write(float4(pixel) / 255, p);
+    else page[p.y * y.get_width() + p.x] = pixel;
+  }
+
+  struct Filter { int first, count; short weights[32]; };
+  // Reduction rounds and clamps the vertical pass. Enlargement rounds the horizontal pass without clamping.
+  kernel void firstAxis(device const uchar4 *page, device short4 *mid, device const Filter *filters,
+                        constant int4 &size, uint2 p [[thread_position_in_grid]]) {
+    bool vertical = size.w == 1;
+    device const Filter &f = filters[vertical ? p.y : p.x];
+    int4 sum = 2048;
+    for (int k = 0; k < f.count; k++) {
+      int j = clamp(f.first + k, 0, (vertical ? size.y : size.x) - 1);
+      int i = vertical ? j * size.x + int(p.x) : int(p.y) * size.x + j;
+      sum += int4(page[i]) * int(f.weights[k]);
+    }
+    sum >>= 12;
+    mid[p.y * size.z + p.x] = short4(vertical ? clamp(sum, 0, 255) : sum);
+  }
+
+  kernel void lastAxis(device const short4 *mid, device const Filter *filters, constant int4 &size,
+                       texture2d<float, access::write> output, uint2 p [[thread_position_in_grid]]) {
+    bool horizontal = size.w == 1;
+    device const Filter &f = filters[horizontal ? p.x : p.y];
+    int4 sum = 2048;
+    for (int k = 0; k < f.count; k++) {
+      int j = clamp(f.first + k, 0, (horizontal ? size.x : size.y) - 1);
+      int i = horizontal ? int(p.y) * size.z + j : j * size.z + int(p.x);
+      sum += int4(mid[i]) * int(f.weights[k]);
+    }
+    output.write(float4(float3(clamp(sum.rgb >> 12, 0, 255)), 255) / 255, p);
+  }
+  """
+
+  private let queue: MTLCommandQueue
+  private let cache: CVMetalTextureCache
+  private let convert, first, last: MTLComputePipelineState
+  private var page, mid, columns, rows: MTLBuffer?
+  private(set) var frames = 0
+  private(set) var seconds = 0.0
+
+  init?() {
+    var made: CVMetalTextureCache?
+    guard let device = MTLCreateSystemDefaultDevice(), device.hasUnifiedMemory, let queue = device.makeCommandQueue(),
+          CVMetalTextureCacheCreate(nil, nil, device, nil, &made) == kCVReturnSuccess, let made,
+          let library = try? device.makeLibrary(source: Self.source, options: nil) else { return nil }
+    func pipeline(_ name: String) -> MTLComputePipelineState? {
+      guard let function = library.makeFunction(name: name) else { return nil }
+      return try? device.makeComputePipelineState(function: function)
+    }
+    guard let convert = pipeline("convert"), let first = pipeline("firstAxis"), let last = pipeline("lastAxis") else { return nil }
+    self.queue = queue
+    cache = made
+    self.convert = convert
+    self.first = first
+    self.last = last
+  }
+
+  private func texture(_ buffer: CVPixelBuffer, _ format: MTLPixelFormat, _ plane: Int = 0) -> CVMetalTexture? {
+    var made: CVMetalTexture?
+    let planar = CVPixelBufferIsPlanar(buffer)
+    let width = planar ? CVPixelBufferGetWidthOfPlane(buffer, plane) : CVPixelBufferGetWidth(buffer)
+    let height = planar ? CVPixelBufferGetHeightOfPlane(buffer, plane) : CVPixelBufferGetHeight(buffer)
+    guard CVMetalTextureCacheCreateTextureFromImage(nil, cache, buffer, nil, format, width, height, plane, &made) == kCVReturnSuccess else { return nil }
+    return made
+  }
+
+  private func reserve(_ buffer: inout MTLBuffer?, _ length: Int, shared: Bool = false) -> MTLBuffer? {
+    if (buffer?.length ?? 0) < length {
+      buffer = queue.device.makeBuffer(length: length, options: shared ? .storageModeShared : .storageModePrivate)
+    }
+    return buffer
+  }
+
+  func render(_ planes: CVPixelBuffer, _ output: CVPixelBuffer, _ picture: inout mv_picture) -> Bool {
+    let sw = CVPixelBufferGetWidth(planes), sh = CVPixelBufferGetHeight(planes)
+    let width = Int(picture.width), height = Int(picture.height)
+    var direct = sw == width && sh == height && picture.canvas_width == width && picture.canvas_height == height
+    // Bound both scratch surfaces, including a very narrow crop out of a very wide page.
+    guard sw * sh <= 16_000_000, max(sw * height, width * sh) <= 16_000_000,
+          let y = texture(planes, .r8Unorm), let uv = texture(planes, .rg8Unorm, 1), let target = texture(output, .bgra8Unorm),
+          let luma = CVMetalTextureGetTexture(y), let chroma = CVMetalTextureGetTexture(uv), let result = CVMetalTextureGetTexture(target),
+          let command = queue.makeCommandBuffer(), let pass = command.makeComputeCommandEncoder() else { return false }
+    defer { withExtendedLifetime((y, uv, target)) {} }
+    func run(_ pipeline: MTLComputePipelineState, _ width: Int, _ height: Int) {
+      pass.setComputePipelineState(pipeline)
+      pass.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 8, depth: 1))
+    }
+    guard let page = reserve(&page, direct ? 4 : sw * sh * 4) else { pass.endEncoding(); return false }
+    pass.setTexture(luma, index: 0)
+    pass.setTexture(chroma, index: 1)
+    pass.setTexture(result, index: 2)
+    pass.setBuffer(page, offset: 0, index: 0)
+    pass.setBytes(&direct, length: 1, index: 1)
+    run(convert, sw, sh)
+    if !direct {
+      let stride = MemoryLayout<mv_filter>.stride
+      guard let x = reserve(&columns, width * stride, shared: true), let y = reserve(&rows, height * stride, shared: true) else {
+        pass.endEncoding()
+        return false
+      }
+      let kind = mv_filters(&picture, Int32(sw), Int32(sh), x.contents().assumingMemoryBound(to: mv_filter.self),
+                            y.contents().assumingMemoryBound(to: mv_filter.self))
+      let (mw, mh) = kind == 1 ? (sw, height) : (width, sh)
+      guard kind != 0, let mid = reserve(&mid, mw * mh * 8) else { pass.endEncoding(); return false }
+      var size = SIMD4<Int32>(Int32(sw), Int32(sh), Int32(mw), kind)
+      pass.setBuffer(mid, offset: 0, index: 1)
+      pass.setBuffer(kind == 1 ? y : x, offset: 0, index: 2)
+      pass.setBytes(&size, length: 16, index: 3)
+      run(first, mw, mh)
+      pass.setBuffer(mid, offset: 0, index: 0)
+      pass.setBuffer(kind == 1 ? x : y, offset: 0, index: 1)
+      pass.setBytes(&size, length: 16, index: 2)
+      pass.setTexture(result, index: 0)
+      run(last, width, height)
+    }
+    pass.endEncoding()
+    command.commit()
+    command.waitUntilCompleted()
+    guard command.status == .completed else { return false }
+    frames += 1
+    seconds += command.gpuEndTime - command.gpuStartTime
+    return true
+  }
 }
 
 // MARK: A recording's composed pictures
@@ -549,6 +701,18 @@ func picture(_ body: Data) -> (buffer: CVPixelBuffer, sequence: UInt32, captured
  * decode queue alone.
  */
 final class Pages {
+  private(set) var gpu: PageGPU?
+
+  /** A cold shader compilation never blocks the first frame. Until it finishes, draw with the CPU. */
+  func prepare() {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let made = PageGPU()
+      decode.async { self.gpu = made }
+    }
+  }
+
+  /** Keep the latest JPEG's planes for pointer-only changes. On CPU fallback, source holds its converted pixels. */
+  private var planes: CVPixelBuffer?
   private var session: VTDecompressionSession?
   private var format: CMVideoFormatDescription?
   /** The last page picture decoded, B,G,R,A: a picture without a JPEG draws it again. */
@@ -571,7 +735,7 @@ final class Pages {
     self.height = height
   }
 
-  /** A sequential 4:2:0 JPEG through VideoToolbox's decoder, into `source`. False when it can't. */
+  /** A sequential 4:2:0 JPEG through VideoToolbox's decoder, into `planes`. False when it can't. */
   private func decodePlanes(_ jpeg: UnsafeRawBufferPointer, _ width: Int, _ height: Int) -> Bool {
     if session == nil || CMVideoFormatDescriptionGetDimensions(format!).width != Int32(width) ||
         CMVideoFormatDescriptionGetDimensions(format!).height != Int32(height) {
@@ -599,14 +763,20 @@ final class Pages {
       if status == noErr { planes = image }
     }) == noErr, let planes, CVPixelBufferGetPixelFormatType(planes) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
           CVPixelBufferGetWidth(planes) == width, CVPixelBufferGetHeight(planes) == height else { return false }
-    CVPixelBufferLockBaseAddress(planes, .readOnly)
+    self.planes = planes
+    self.width = width
+    self.height = height
+    return true
+  }
+
+  private func convert(_ planes: CVPixelBuffer) -> Bool {
+    guard CVPixelBufferLockBaseAddress(planes, .readOnly) == kCVReturnSuccess else { return false }
     defer { CVPixelBufferUnlockBaseAddress(planes, .readOnly) }
     guard let luma = CVPixelBufferGetBaseAddressOfPlane(planes, 0), let chroma = CVPixelBufferGetBaseAddressOfPlane(planes, 1) else { return false }
     reserve(width, height)
-    mv_ycc420_to_bgra(luma.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRowOfPlane(planes, 0),
+    return mv_ycc420_to_bgra(luma.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRowOfPlane(planes, 0),
                       chroma.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRowOfPlane(planes, 1), Int32(width), Int32(height),
-                      source!.assumingMemoryBound(to: UInt8.self), width * 4)
-    return true
+                      source!.assumingMemoryBound(to: UInt8.self), width * 4) == 0
   }
 
   /** Any other JPEG through ImageIO, drawn in its own colour space so its pixels aren't converted for a screen. */
@@ -621,23 +791,48 @@ final class Pages {
     return true
   }
 
+  private func blend(_ picture: inout mv_picture, over buffer: CVPixelBuffer) -> CVPixelBuffer? {
+    if picture.count == 0 { return buffer }
+    guard CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return nil }
+    defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+    guard mv_blend(&picture, CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRow(buffer)) == 0 else {
+      finish("A composed picture named a sprite it wasn't given")
+    }
+    return buffer
+  }
+
   /** A format 3 picture composed into a pooled pixel buffer; nil for one that can't be. */
   func compose(_ body: Data) -> CVPixelBuffer? {
     body.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> CVPixelBuffer? in
       var picture = mv_picture()
       let start = bytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
       guard mv_picture_read(start, bytes.count, &picture) == 0 else { finish("A composed picture was malformed") }
+      if let overlay {
+        guard picture.jpeg_length == 0, picture.width <= 16384, picture.height <= 16384,
+              let buffer = overlay.compose(Int(picture.width), Int(picture.height), at: picture.captured_at / 1000) else {
+          finish("The video overlay could not be drawn")
+        }
+        return blend(&picture, over: buffer)
+      }
       if picture.jpeg_length > 0 {
         let jpeg = UnsafeRawBufferPointer(start: picture.jpeg, count: Int(picture.jpeg_length))
         var width: Int32 = 0, height: Int32 = 0, planar: Int32 = 0
         guard mv_jpeg_size(picture.jpeg, Int(picture.jpeg_length), &width, &height, &planar) == 0,
               width <= 16384, height <= 16384 else { return nil }
+        self.planes = nil
         guard (planar != 0 && decodePlanes(jpeg, Int(width), Int(height))) || decodeImage(jpeg) else { return nil }
       }
-      guard let source, width > 0 else { return nil }
-      guard let buffer = buffers.make(Int(picture.width), Int(picture.height)) else { return nil }
-      CVPixelBufferLockBaseAddress(buffer, [])
+      guard width > 0, picture.width <= 16384, picture.height <= 16384,
+            let buffer = buffers.make(Int(picture.width), Int(picture.height)) else { return nil }
+      let rendered = planes.map { gpu?.render($0, buffer, &picture) == true } ?? false
+      if rendered { return blend(&picture, over: buffer) }
+      guard CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return nil }
       defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+      if let planes {
+        guard convert(planes) else { return nil }
+        self.planes = nil
+      }
+      guard let source else { return nil }
       guard mv_compose(&picture, source.assumingMemoryBound(to: UInt8.self), Int32(width), Int32(height), width * 4,
                        CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRow(buffer)) == 0 else {
         finish("A composed picture named a sprite it wasn't given")
@@ -648,6 +843,10 @@ final class Pages {
 }
 
 let pages = Pages()
+switch options.source {
+case .frames where !lowLatency, .draw: pages.prepare()
+default: break
+}
 
 // MARK: Pictures written out (draw)
 
@@ -687,10 +886,8 @@ var lastDrawn: CVPixelBuffer?
 final class Overlay {
   private let reader: AVAssetReader
   private let output: AVAssetReaderTrackOutput
-  /** Decoded frames copied out of the reader's buffers, which it decodes the next frames into. */
-  private var current: CGImage?
-  private var next: (time: Double, image: CGImage?)?
-  private var done = false
+  private var current: CVPixelBuffer?
+  private var next: CMSampleBuffer?
 
   init(_ url: URL) {
     let asset = AVURLAsset(url: url)
@@ -703,6 +900,8 @@ final class Overlay {
     semaphore.wait()
     guard let track = found, let reader = try? AVAssetReader(asset: asset) else { finish("The video can't be read") }
     output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    // Hold the two samples we need. The decoder may reuse a surface only after its sample is released.
+    output.alwaysCopiesSampleData = false
     reader.add(output)
     guard reader.startReading() else { finish("The video can't be read: \(reader.error?.localizedDescription ?? "unknown")") }
     self.reader = reader
@@ -710,50 +909,56 @@ final class Overlay {
   }
 
   private func advance() {
-    guard !done, let sample = output.copyNextSampleBuffer() else {
-      done = true
-      next = nil
-      return
-    }
-    var image: CGImage?
-    if let buffer = sample.imageBuffer {
-      var wrapped: CGImage?
-      VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &wrapped)
-      if let wrapped, let space = wrapped.colorSpace,
-         let copy = CGContext(data: nil, width: wrapped.width, height: wrapped.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                              bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
-        copy.draw(wrapped, in: CGRect(x: 0, y: 0, width: wrapped.width, height: wrapped.height))
-        image = copy.makeImage()
-      }
-    }
-    next = (sample.presentationTimeStamp.seconds, image)
+    next = output.copyNextSampleBuffer()
+    if next == nil && reader.status == .failed { finish("The native video could not be decoded") }
   }
 
-  func compose(_ picture: CGImage, at time: Double) -> CVPixelBuffer? {
-    while let upcoming = next, upcoming.time <= time + 1e-6 {
-      if let image = upcoming.image { current = image }
+  /** Scale directly from the reader's BGRA when the window fills the frame. At 1:1 only the sprites change. */
+  private func scale(_ frame: CVPixelBuffer, into base: UnsafeMutableRawPointer, _ width: Int, _ height: Int, _ stride: Int) -> Bool {
+    let sw = CVPixelBufferGetWidth(frame), sh = CVPixelBufferGetHeight(frame)
+    guard sw * height == width * sh, CVPixelBufferGetPixelFormatType(frame) == kCVPixelFormatType_32BGRA,
+          CVPixelBufferLockBaseAddress(frame, .readOnly) == kCVReturnSuccess else { return false }
+    defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+    guard let pixels = CVPixelBufferGetBaseAddress(frame) else { return false }
+    var input = vImage_Buffer(data: pixels, height: vImagePixelCount(sh), width: vImagePixelCount(sw), rowBytes: CVPixelBufferGetBytesPerRow(frame))
+    var output = vImage_Buffer(data: base, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: stride)
+    if sw == width { return vImageCopyBuffer(&input, &output, 4, vImage_Flags(kvImageNoFlags)) == kvImageNoError }
+    return vImageScale_ARGB8888(&input, &output, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError
+  }
+
+  func compose(_ width: Int, _ height: Int, at time: Double, sheet: CGImage? = nil) -> CVPixelBuffer? {
+    while let upcoming = next, upcoming.presentationTimeStamp.seconds <= time + 1e-6 {
+      guard let buffer = upcoming.imageBuffer else { finish("The native video frame could not be read") }
+      current = buffer
       advance()
     }
-
-    let width = picture.width & ~1, height = picture.height & ~1
-    guard let buffer = buffers.make(width, height) else { return nil }
-    CVPixelBufferLockBaseAddress(buffer, [])
+    guard let buffer = buffers.make(width, height), CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return nil }
     defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-    // Drawn in the video's own color space, so its pixels come out as they went in rather than converted for a screen.
-    let frame = current
-    let space = frame?.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
-                                  bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space,
-                                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
-    context.setFillColor(red: 0x17 / 255, green: 0x16 / 255, blue: 0x14 / 255, alpha: 1)
-    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-    context.interpolationQuality = .high
-    if let frame {
-      let scale = min(Double(width) / Double(frame.width), Double(height) / Double(frame.height))
-      let drawn = CGSize(width: Double(frame.width) * scale, height: Double(frame.height) * scale)
-      context.draw(frame, in: CGRect(x: (Double(width) - drawn.width) / 2, y: (Double(height) - drawn.height) / 2, width: drawn.width, height: drawn.height))
+    guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+    let stride = CVPixelBufferGetBytesPerRow(buffer)
+    let scaled = current.map { scale($0, into: base, width, height, stride) } ?? false
+    if scaled && sheet == nil { return buffer }
+
+    // For a letterbox, retain CoreGraphics' fractional placement. Legacy sheets blend in the video's color space.
+    var frame: CGImage?
+    if let current {
+      guard VTCreateCGImageFromCVPixelBuffer(current, options: nil, imageOut: &frame) == noErr, frame != nil else { return nil }
     }
-    context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+    let space = frame?.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    guard let context = CGContext(data: base, width: width, height: height, bitsPerComponent: 8,
+                                  bytesPerRow: stride, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+    context.interpolationQuality = .high
+    if !scaled {
+      context.setFillColor(red: 0x17 / 255, green: 0x16 / 255, blue: 0x14 / 255, alpha: 1)
+      context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+      if let frame {
+        let scale = min(Double(width) / Double(frame.width), Double(height) / Double(frame.height))
+        let drawn = CGSize(width: Double(frame.width) * scale, height: Double(frame.height) * scale)
+        context.draw(frame, in: CGRect(x: (Double(width) - drawn.width) / 2, y: (Double(height) - drawn.height) / 2, width: drawn.width, height: drawn.height))
+      }
+    }
+    if let sheet { context.draw(sheet, in: CGRect(x: 0, y: 0, width: width, height: height)) }
     return buffer
   }
 }
@@ -879,7 +1084,11 @@ func readInput(_ count: Int) -> Data? {
 
 /** The input ended: what was read is encoded and written, then the summary. */
 func ended() -> Never {
-  decode.sync {}
+  decode.sync {
+    if let gpu = pages.gpu, gpu.frames > 0 {
+      FileHandle.standardError.write("{\"metalFrames\":\(gpu.frames),\"gpuMs\":\(gpu.seconds * 1000)}\n".data(using: .utf8)!)
+    }
+  }
   work.sync { encoder.end() }
   finish(nil)
 }
@@ -913,6 +1122,7 @@ func command(_ type: UInt8, _ body: Data) {
     inflight.wait()
     decode.async {
       guard let made = picture(body) else {
+        if body.first == 3 { finish("A composed picture could not be drawn") }
         inflight.signal()
         return
       }

@@ -1,5 +1,7 @@
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
+import { recordingEncoder } from "./recording-encoder-process.js"
+import { helperComposition, type HelperComposition } from "./video-helper-composite.js"
 import type { RecordingRender } from "./recording-render.js"
 
 const resultSchema = z.lazy(() => z.object({
@@ -36,7 +38,9 @@ export class RecordingEncoder {
   private readonly worker: Worker
   private startupResolve!: () => void
   private startupReject!: (error: Error) => void
-  readonly ready = new Promise<void>((resolve, reject) => {
+  readonly ready: Promise<void>
+  private readonly composition: Promise<HelperComposition | undefined>
+  private readonly workerReady = new Promise<void>((resolve, reject) => {
     this.startupResolve = resolve
     this.startupReject = reject
   })
@@ -55,6 +59,10 @@ export class RecordingEncoder {
   private terminating = false
 
   constructor(directory: string, failed: (reason: string) => void) {
+    // A cold helper probe took hundreds of milliseconds under load. Run it alongside worker startup,
+    // before capture starts, so it cannot hold the first picture on screen.
+    this.composition = helperComposition(recordingEncoder())
+    this.ready = Promise.all([this.workerReady, this.composition]).then(() => {})
     // Source tests must not silently pick up a stale compiled worker from a
     // previous build. Shipped JS requires its matching packaged JS sidecar.
     const worker = new URL(
@@ -83,7 +91,7 @@ export class RecordingEncoder {
       this.terminating = true
       void this.worker.terminate()
     }, 5000)
-    void this.ready.then(
+    void this.workerReady.then(
       () => clearTimeout(startupTimeout),
       () => clearTimeout(startupTimeout)
     )
@@ -137,7 +145,7 @@ export class RecordingEncoder {
     message:
       | { kind: "frame"; at: number; pts: number; image?: Omit<RecordingRender, "at"> & { bytes: ArrayBuffer } }
       | { kind: "finish" }
-      | { kind: "initialize"; width: number; height: number; fps: number }
+      | { kind: "initialize"; width: number; height: number; fps: number; composition?: HelperComposition }
   ) {
     if (
       this.pending.size &&
@@ -183,7 +191,7 @@ export class RecordingEncoder {
   }
   async initialize(width: number, height: number, fps: number) {
     await this.ready
-    const reply = await this.request({ kind: "initialize", width, height, fps })
+    const reply = await this.request({ kind: "initialize", width, height, fps, composition: await this.composition })
     if (reply.kind !== "initialized")
       throw new Error("Video worker did not initialize its encoder")
   }

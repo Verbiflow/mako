@@ -17,9 +17,10 @@ export const RECORDING_COMPOSITE_VERSION = 1
 /**
  * What `mako-video features` says, as far as this host reads it: the recording picture version it composes, if any,
  * and whether it reduces pictures exactly as sharp does (`MV_COMPOSITE_REDUCE`). A helper that doesn't say `reduce`
- * composes only pictures kept at their size or enlarged.
+ * composes only pictures kept at their size or enlarged. An "overlay" at the picture version also accepts placements
+ * over a native video. There the empty JPEG means the video frame at this timestamp, even for unchanged placements.
  */
-const HelperFeatures = z.lazy(() => z.object({ composite: z.number().optional(), reduce: z.number().optional() }))
+const HelperFeatures = z.lazy(() => z.object({ composite: z.number().optional(), reduce: z.number().optional(), overlay: z.number().optional() }))
 
 /**
  * What a helper says it can do (`mako-video features`, a JSON object on its last line), asked as a recording starts. A

@@ -3,7 +3,8 @@ import { Mp4Writer, mp4Units, readMp4, retimeMp4 } from "./mp4.js"
 import { onLinux, onMac } from "./platform.js"
 import { VideoHelper } from "./video-helper.js"
 import { RecordingEncoder } from "./recording-encoder.js"
-import { recordingEncoder, recordingVideoEncoding } from "./recording-encoder-process.js"
+import { RECORDING_COMPOSITE_VERSION, videoHelperFeatures } from "./video-helper-composite.js"
+import { recordingEncoder, RecordingEncoderProcess, recordingVideoEncoding } from "./recording-encoder-process.js"
 import {
   mkdir,
   mkdtemp,
@@ -1134,11 +1135,11 @@ export class ControlRecording {
       ) * 2
     )
     const output = join(this.directory, "recording.mp4")
-    const frames = this.renderNativeOverlayFrames({ ...frame, file: frame.file }, width, height)
+    const native = { ...frame, file: frame.file }
     // The pointer is drawn in the video helper, never by FFmpeg: on a Mac its own decoder reads the native video, on
     // Linux the video's units are handed to it (`composite`), decoded with OpenH264 and drawn under the pictures.
-    if (onMac()) await this.overlayWithHelper(this.sourceVideo, output, frames, width, height)
-    else if (onLinux()) await this.overlayWithComposite(this.sourceVideo, output, frames, width, height)
+    if (onMac()) await this.overlayWithHelper(this.sourceVideo, native, width, height)
+    else if (onLinux()) await this.overlayWithComposite(this.sourceVideo, output, this.renderNativeOverlayFrames(native, width, height), width, height)
     else {
       // No helper draws over a video here yet: it is kept as it is and the pointer stays in the timeline.
       await rename(this.sourceVideo, output)
@@ -1154,35 +1155,29 @@ export class ControlRecording {
     this.video = output
   }
 
-  /** The native video under the pointer pictures, through the Mac video helper's VideoToolbox. */
-  private async overlayWithHelper(source: string, output: string, frames: AsyncGenerator<Buffer>, width: number, height: number) {
-    const writer = new Mp4Writer(output, 1000 / this.options.fps)
+  /** A Mac helper with overlay support gets placements at every timestamp, even when only the video moves.
+   * The same bounded pipeline as a browser recording keeps small commands from running ahead of the decoder. */
+  private async overlayWithHelper(source: string, frame: Frame & { file: string }, width: number, height: number) {
+    const features = await videoHelperFeatures(recordingEncoder())
     let failure: string | undefined
-    let writing: Promise<void> = Promise.resolve()
-    const helper = new VideoHelper(recordingEncoder(), { kind: "overlay", video: source }, { fps: this.options.fps, keyint: this.options.fps, quality: 85 }, {
-      unit: (packet) => {
-        writing = writing.then(() => writer.add(packet, packet.capturedAt)).catch((error: Error) => void (failure ??= error.message))
-      },
-      ended: (reason) => void (failure ??= `Video encoding failed: ${reason}`),
-    })
-    const timeout = setTimeout(() => {
-      failure ??= "Video encoding timed out"
-      helper.close()
-    }, 120_000)
+    const encoder = new RecordingEncoderProcess(this.directory, width, height, this.options.fps, (reason) => (failure ??= reason), source)
+    const timeout = setTimeout(() => encoder.abort("Video encoding timed out"), 120_000)
     try {
-      let index = 0
-      for await (const picture of frames) {
-        if (failure) break
-        const at = (index * 1000) / this.options.fps
-        await new Promise<void>((resolve, reject) => helper.picture("rgba", index++, at, picture, { width, height }, (error) => (error ? reject(error) : resolve())))
+      if (features.overlay === RECORDING_COMPOSITE_VERSION) {
+        for (const { at, overlay } of this.nativeOverlays(frame)) {
+          const layout = await this.renderer.layout(frame, at, overlay, width, height)
+          await encoder.compose(layout, undefined, at)
+        }
+      } else {
+        let index = 0
+        for await (const sheet of this.renderNativeOverlayFrames(frame, width, height))
+          await encoder.write(sheet, (index++ * 1000) / this.options.fps)
       }
-      helper.close()
-      await helper.exited
-      await writing
-      if (failure) throw new Error(failure)
-      await writer.finish()
+      const result = await encoder.finish()
+      if (failure || result.error) throw new Error(failure ?? result.error)
     } catch (error) {
-      await writer.cancel()
+      encoder.abort("The video overlay could not be written")
+      await encoder.finish().catch(() => {})
       throw error
     } finally {
       clearTimeout(timeout)
@@ -1241,26 +1236,32 @@ export class ControlRecording {
     }
   }
 
-  private async *renderNativeOverlayFrames(
-    frame: Frame & { file: string },
-    width: number,
-    height: number
-  ): AsyncGenerator<Buffer> {
+  private *nativeOverlays(frame: Frame) {
     const trimmed = this.idleTrims.reduce((total, trim) => total + trim.trimmedMs, 0)
     const count = Math.max(
       1,
       Math.ceil((((this.endedAt ?? 0) - trimmed) * this.options.fps) / 1000)
     )
     const pointers = this.pointers.map((point) => ({ ...point, at: this.videoTime(point.at) }))
-    let previousState = ""
-    let rendered: Buffer | undefined
-    const background = await readFile(join(this.directory, frame.file))
     for (let index = 0; index < count; index++) {
       // Use the recording clock directly: exactly one duration per output frame.
       const at = (index * 1000) / this.options.fps
       // The whole journal is known here, so every glide is drawn ahead of the click it leads into. Zoom needs the
       // picture itself, which the helper draws under this sheet.
       const overlay = this.overlayAt(at, frame, pointers, false)
+      yield { at, overlay }
+    }
+  }
+
+  private async *renderNativeOverlayFrames(
+    frame: Frame & { file: string },
+    width: number,
+    height: number
+  ): AsyncGenerator<Buffer> {
+    let previousState = ""
+    let rendered: Buffer | undefined
+    const background = await readFile(join(this.directory, frame.file))
+    for (const { at, overlay } of this.nativeOverlays(frame)) {
       const state = overlayKey(overlay, at)
       if (rendered && state === previousState) {
         yield rendered

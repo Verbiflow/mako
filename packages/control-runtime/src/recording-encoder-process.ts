@@ -114,8 +114,10 @@ export class RecordingEncoderProcess {
   private readonly output: string
 
   private readonly sprites = new HelperSprites()
+  private readonly overlay: boolean
 
-  constructor(directory: string, width: number, height: number, fps: number, failed: (reason: string) => void) {
+  constructor(directory: string, width: number, height: number, fps: number, failed: (reason: string) => void, video?: string) {
+    this.overlay = video !== undefined
     this.width = width
     this.height = height
     this.partial = join(directory, "recording.partial.mp4")
@@ -124,12 +126,14 @@ export class RecordingEncoderProcess {
     const fail = (reason: string) => {
       if (this.failure) return
       this.failure = reason
+      this.release()
       failed(reason)
     }
-    this.helper = new VideoHelper(recordingEncoder(), { kind: "frames" }, { fps, keyint: fps, quality: RECORDING_QUALITY }, {
+    this.helper = new VideoHelper(recordingEncoder(), video ? { kind: "overlay", video } : { kind: "frames" }, { fps, keyint: fps, quality: RECORDING_QUALITY }, {
       unit: (packet) => {
         const at = this.times.get(packet.sequence)
         if (at === undefined) return fail("The video helper returned a picture it was never given")
+        if (video && packet.sequence !== this.answered + 1) return fail("The video helper missed an overlay frame")
         // Units come in order, so one before this that never came (an encoder may drop a picture) never will.
         for (const sequence of this.times.keys()) if (sequence <= packet.sequence) this.times.delete(sequence)
         this.answered = Math.max(this.answered, packet.sequence)
@@ -138,7 +142,6 @@ export class RecordingEncoderProcess {
       },
       ended: (reason) => {
         fail(`Video encoder ended unexpectedly: ${reason}`)
-        this.release()
       },
     })
   }
@@ -149,10 +152,10 @@ export class RecordingEncoderProcess {
     wake?.()
   }
 
-  /** An RGB picture presented `atMs` into the video. */
+  /** An RGB picture or a native overlay sheet with alpha, presented `atMs` into the video. */
   write(frame: Buffer, atMs: number) {
     return this.submit(atMs, (sequence, taken) =>
-      this.helper.picture("rgb", sequence, atMs, frame, { width: this.width, height: this.height }, taken))
+      this.helper.picture(this.overlay ? "rgba" : "rgb", sequence, atMs, frame, { width: this.width, height: this.height }, taken))
   }
 
   /**
@@ -229,6 +232,7 @@ export class RecordingEncoderProcess {
     try {
       await this.helper.exited
       await this.writing
+      if (this.overlay && this.answered !== this.sequence) this.failure ??= "The video helper missed an overlay frame"
       await this.writer.finish()
     } catch (error) {
       this.failure ??= error instanceof Error ? error.message : String(error)

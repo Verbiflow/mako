@@ -126,6 +126,7 @@ void mv_sprites_clear(void) {
  * share left uncovered, rounded to the nearest level.
  */
 static void blend(const sprite *entry, int left, int top, uint8_t *out, size_t out_stride, int width, int height) {
+  if (left <= -entry->width || top <= -entry->height || left >= width || top >= height) return;
   int x0 = left < 0 ? -left : 0, y0 = top < 0 ? -top : 0;
   int x1 = entry->width, y1 = entry->height;
   if (left + x1 > width) x1 = width - left;
@@ -188,6 +189,11 @@ int mv_compose(const mv_picture *picture, const uint8_t *source, int source_widt
       return -1;
     }
   }
+  return mv_blend(picture, out, out_stride);
+}
+
+int mv_blend(const mv_picture *picture, uint8_t *out, size_t out_stride) {
+  int width = picture->width, height = picture->height;
   for (int i = 0; i < picture->count; i++) {
     const uint8_t *record = picture->sprites + (size_t)i * 12;
     const sprite *entry = find(get32(record));
@@ -255,11 +261,11 @@ static inline void ycc_pixel(uint8_t *restrict out, int y, int cb, int cr) {
   out[3] = 255;
 }
 
-void mv_ycc420_to_bgra(const uint8_t *luma, size_t luma_stride, const uint8_t *chroma, size_t chroma_stride, int width,
+int mv_ycc420_to_bgra(const uint8_t *luma, size_t luma_stride, const uint8_t *chroma, size_t chroma_stride, int width,
                        int height, uint8_t *out, size_t out_stride) {
   int chroma_width = (width + 1) / 2, chroma_height = (height + 1) / 2;
   int16_t *cb = malloc(sizeof(int16_t) * (size_t)(chroma_width + 2) * 2);
-  if (!cb) return;
+  if (!cb) return -1;
   int16_t *cr = cb + chroma_width + 2;
   for (int y = 0; y < height; y++) {
     // libjpeg's h2v2 "fancy" upsampling: an even row leans on the chroma row above, an odd one on the row below.
@@ -280,4 +286,5 @@ void mv_ycc420_to_bgra(const uint8_t *luma, size_t luma_stride, const uint8_t *c
     }
   }
   free(cb);
+  return 0;
 }
