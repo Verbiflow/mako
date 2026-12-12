@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, statSync } from "node:fs"
 import { isAbsolute } from "node:path"
-import { sameFolder } from "../base/real-folders.js"
+import { currentLesson } from "./memory-topic.js"
 import { ConfigProposals, PROPOSED_NEXT, type ConfigProposalsDeps, type ProposalStore } from "../base/config-proposals.js"
 import type { ApexRefused, MemorySaveInput, MemorySaveResult } from "../contracts/apexes.js"
 import { MemoryProposalSchema, type MemoryProposal } from "../contracts/memory-proposal.js"
@@ -34,14 +34,8 @@ function fingerprint(lessons: readonly (Pick<Memory, "id" | "topic" | "lesson"> 
   return createHash("sha256").update(JSON.stringify(lessons.map((each) => [each.id, each.topic, each.lesson, each.supersededBy ?? ""]).sort())).digest("hex")
 }
 
-/** Saving by topic changes the destination too, even when the caller left its id out. */
-function destination(kept: readonly Memory[], scope: MemoryScope, folder: string | undefined, topic: string): Memory | undefined {
-  return kept.find((memory) => liveMemory(memory) && memory.scope === scope && memory.topic.toLowerCase() === topic.toLowerCase()
-    && (memory.folder === folder || sameFolder(memory.folder, folder)))
-}
-
 function currentBase(kept: Memory[], proposal: MemoryProposal): string | undefined {
-  const target = destination(kept, proposal.memoryScope, proposal.folder, proposal.topic)
+  const target = currentLesson(kept, { scope: proposal.memoryScope, folder: proposal.folder, topic: proposal.topic })
   if (target && !proposal.merges.some((each) => each.id === target.id)) return undefined
   const byId = new Map(kept.map((memory) => [memory.id, memory]))
   const now = proposal.merges.map((each) => byId.get(each.id))
@@ -127,7 +121,7 @@ export class MemoryProposals {
     if (!topic || topic.length > 80 || !lesson || lesson.length > 600) return { refused: "invalid", why: "A lesson needs a topic of at most 80 characters and a lesson of at most 600." }
     const folder = input.scope === "you" ? undefined : at.folder
     const lessons = this.#deps.kept()
-    const target = destination(lessons, input.scope, folder, topic)
+    const target = currentLesson(lessons, { scope: input.scope, folder, topic })
     if (target && !ids.includes(target.id)) ids.push(target.id)
     const kept = new Map(lessons.map((memory) => [memory.id, memory]))
     const read = new Set(at.reads.map((memory) => memory.id))
