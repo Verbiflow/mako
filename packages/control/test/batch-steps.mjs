@@ -42,7 +42,7 @@ function notesWindow(options = {}) {
       if (operation.kind === "activate" && pressed?.name === "New")
         nodes = [...nodes, { ref: "n3", depth: 0, role: "dialog", name: "New note" }, { ref: "n4", depth: 1, role: "textbox", name: "Title", value: "" }]
       if (operation.kind === "set-text" && pressed) pressed.value = operation.text
-      return { status: "dispatched", actionId: `a${sent.length}`, route: "accessibility", delivery: "background", verification: "not-requested", guard: { status: "settled" } }
+      return { status: "dispatched", actionId: `a${sent.length}`, route: "accessibility", delivery: "background", verification: "not-requested", guard: { status: "settled" }, ...options.receipt }
     }
     throw new Error(`The fake window has no ${action}`)
   }
@@ -85,11 +85,44 @@ const faultOf = async (run) => {
     { do: "setValue", at: { role: "textbox", name: "Title" }, text: "never" },
   ]))
   assert.equal(fault.code, "step-unmet")
+  assert.deepEqual(fault.recovery, { dispatch: "sent", next: "observe" })
   assert.equal(fault.outcome, "rejected")
   assert.match(fault.message, /^Step 2 of 3 \(click button "Save"\) was sent, but the change it expected, \{"role":"dialog","absent":true\}, didn't appear within 0 ms\./)
   assert.match(fault.message, /The target shows instead:\n(?:.*\n)*n3 dialog "New note"/, "what the window showed, not a dump of the expectation")
   assert.match(fault.message, /\nSteps 1–2 were sent; step 3 wasn't\.$/)
   assert.deepEqual(sent.map((operation) => operation.kind), ["activate", "activate"], "step 3 was never sent")
+}
+
+// Even a matching expectation must not consume the fresh observation the person needs after focus moves.
+for (const receipt of [
+  { focus_change: { previous_pid: 42, current_pid: 42, restoration_attempted: true, input_activity_observed: true } },
+  { guard: { status: "unavailable", recovery: "observe-target" } },
+]) {
+  const { window, sent, reads } = notesWindow({ receipt })
+  const fault = await faultOf(window.steps([
+    { do: "click", at: { role: "button", name: "New" }, expect: { role: "dialog" } },
+    { do: "pressKey", key: "Tab" },
+  ]))
+  assert.equal(fault.code, "step-interrupted")
+  assert.equal(fault.outcome, "unknown")
+  assert.deepEqual(fault.recovery, { dispatch: "sent", next: "observe" })
+  assert.match(fault.message, /was sent, but .*step 2 wasn't/)
+  assert.equal(sent.length, 1)
+  assert.equal(reads(), 1, "only the initial locator read")
+}
+
+{
+  const { window, sent } = notesWindow({ fail: () => new ControlFault("protocol-error", "Refused.", "rejected") })
+  const fault = await faultOf(window.steps([{ do: "pressKey", key: "Tab" }]))
+  assert.deepEqual(fault.recovery, { dispatch: "unknown", next: "observe" })
+  assert.match(fault.message, /was rejected/)
+  assert.doesNotMatch(fault.message, /wasn't sent/)
+  assert.equal(sent.length, 1)
+}
+
+for (const [code, next] of [["person-paused", "stop"], ["person-stopped", "stop"], ["window-changed", "screenshot"],
+  ["page-input-required", "use-different-tool"], ["invalid-request", "correct-request"], ["destructive-step", "ask-user"]]) {
+  assert.deepEqual(new ControlFault(code, "Refused", "not-dispatched").recovery, { dispatch: "not-sent", next })
 }
 
 // A step whose outcome is unknown stops the batch, keeps its fault, and nothing is sent again.

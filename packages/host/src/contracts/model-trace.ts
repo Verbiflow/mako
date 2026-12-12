@@ -68,6 +68,8 @@ export interface TraceUsage {
 
 /** One model response in the turn: its metadata, and what the request that asked for it carried. */
 export interface TraceResponse {
+  /** The harness recorded a prepared request only. It gives no evidence of a response. */
+  requestOnly?: true
   at?: number
   model?: string
   id?: string

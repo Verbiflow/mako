@@ -131,7 +131,8 @@ try {
   const extra = service.saveMemory({ scope: "folder", folder, topic: "lint", lesson: "Lint first." })
   assert.ok(!("refused" in extra))
   service.putMemory({ ...tests, topic: "Lint" })
-  assert.deepEqual(service.remembered().memories.filter((memory) => memory.folder === folder).map((memory) => memory.topic), ["Lint"], "one lesson per topic in a scope")
+  assert.deepEqual(service.remembered().memories.filter((memory) => memory.folder === folder && !memory.supersededBy).map((memory) => memory.topic), ["Lint"], "one live lesson per topic in a scope")
+  assert.equal(service.remembered().memories.find((memory) => memory.id === extra.id)?.supersededBy, tests.id, "renaming keeps the displaced lesson recoverable")
   const folderless: Memory = { id: tests.id, scope: "folder", topic: tests.topic, lesson: tests.lesson, savedAt: tests.savedAt, confirmedAt: tests.confirmedAt }
   assert.equal(service.putMemory(folderless), false, "a folder's lesson names its folder")
   assert.equal(service.putMemory({ ...tests, topic: "x".repeat(81) }), false, "within a lesson's limits")

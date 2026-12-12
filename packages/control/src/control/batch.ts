@@ -216,8 +216,20 @@ async function runSteps(handle: ControlHandle, list: CheckedStep[]): Promise<Bat
         fault?.code ?? "step-failed",
         outcome === "unknown"
           ? `${which} may or may not have happened: ${message} ${stepsLeft(index, list.length, index)} Nothing was sent again; observe the target before deciding what to do next.`
-          : `${which} wasn't sent: ${message} ${stepsLeft(index, list.length, index)}`,
+          : outcome === "not-dispatched"
+            ? `${which} wasn't sent: ${message} ${stepsLeft(index, list.length, index)}`
+            : `${which} was rejected: ${message} ${stepsLeft(index, list.length, index)} Check the target before continuing. Do not repeat the step.`,
         outcome
+      )
+    }
+    // Checking an expectation observes the window and can clear its input guard.
+    // Never let that implicit read continue a batch after an interruption.
+    if (receipt.recovery) {
+      const why = receipt.focus_change ? "focus moved" : "the window could no longer be monitored"
+      throw new ControlFault(
+        "step-interrupted",
+        `${which} was sent, but ${why}. ${stepsLeft(index + 1, list.length, index)} Observe the target to check what happened. Do not repeat the step.`,
+        "unknown"
       )
     }
     const report: BatchStepReport = { step: index + 1, did: label, receipt }

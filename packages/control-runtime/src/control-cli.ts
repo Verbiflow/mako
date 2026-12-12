@@ -12,6 +12,7 @@ import { z } from "zod"
 import {
   ControlFault,
   controlFaultData,
+  controlRecovery,
   controlInputMessage,
   controlSelector,
   ControlTargetSchema,
@@ -706,6 +707,7 @@ if (isMainModule(import.meta.url))
       JSON.stringify({
         code,
         outcome,
+        recovery: controlRecovery({ code, outcome }),
         message,
       }) + "\n"
     )

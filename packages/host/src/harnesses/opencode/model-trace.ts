@@ -31,6 +31,7 @@ type Request = z.output<typeof RequestLine>
 interface Building extends RecordedTurn {
   /** The words that opened it, to tell a repeated request from a new turn. */
   opened: string
+  messages?: number
 }
 
 /** Reads the requests recorded for the session `path` names (`<database>#<session>`) into its turns. */
@@ -66,13 +67,16 @@ export async function readOpenCodeModelTrace(path: string): Promise<RecordedTurn
     if (line.kind !== "context") return
     const words = line.words ?? []
     const opened = words.join("\n")
-    if (words.length && opened !== current?.opened) {
+    // Identical words after another answer open a new turn. A retry with the same history does not.
+    const later = current?.messages !== undefined && line.messages !== undefined && line.messages > current.messages
+    if (words.length && (opened !== current?.opened || later)) {
       const delivered = words.map((text, index) => deliveredOf(index ? "queued" : "prompt", text, line.at))
       current = {
         ids: [],
         ...line.at !== undefined && { at: line.at },
         words: delivered[0]?.words ?? "",
         opened,
+        ...line.messages !== undefined && { messages: line.messages },
         trace: { layers: layersOf(system, tools), delivered, compactions: pending, truncations: [], responses: [] },
       }
       pending = []
@@ -92,7 +96,7 @@ export async function readOpenCodeModelTrace(path: string): Promise<RecordedTurn
 
 /** One request, as the response it asked for: what it was sent with, since its answer's own facts are OpenCode's. */
 function requestOf(line: Request): TraceResponse {
-  const response: TraceResponse = { ...line.at !== undefined && { at: line.at }, details: [] }
+  const response: TraceResponse = { requestOnly: true, ...line.at !== undefined && { at: line.at }, details: [] }
   const model = [line.model?.providerID, line.model?.id].filter(Boolean).join("/")
   if (model) response.model = model
   detail(response.details, "agent", line.agent)
@@ -104,6 +108,6 @@ function requestOf(line: Request): TraceResponse {
 /** The system blocks, Mako's named, and the tool list with each tool's description. */
 function layersOf(system: readonly string[], tools: ReadonlyArray<readonly [string, string]>): TraceLayer[] {
   const blocks = system.flatMap((text, index): TraceLayer[] => (text ? [{ by: "harness", label: `System block ${index + 1}`, slot: "system", text }] : []))
-  const list = tools.map(([name, description]) => (description ? `${name}: ${description.split("\n")[0]}` : name)).join("\n")
+  const list = tools.map(([name, description]) => (description ? `${name}: ${description.replace(/\r?\n/g, " ")}` : name)).join("\n")
   return [...namedLayers(blocks), ...tools.length ? [{ by: "tools" as const, label: `${tools.length} tools`, slot: "tools" as const, text: list }] : []]
 }

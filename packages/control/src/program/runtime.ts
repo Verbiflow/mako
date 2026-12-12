@@ -2,6 +2,7 @@ import {
   ControlFault,
   ControlFaultSchema,
   controlFaultData,
+  controlRecovery,
   type ControlFaultData,
 } from "../control/fault.js"
 import { existsSync } from "node:fs"
@@ -176,8 +177,13 @@ export function programErrorText(cause: unknown): string {
   const message = thrown instanceof Error ? thrown.message : String(thrown)
   const lines = [fault ? `Error ${fault.code} (${OUTCOME_TEXT[fault.outcome]}): ${message}` : `Error: ${message}`]
   const effects = cause instanceof ControlProgramError ? cause.effects : []
-  if (effects.length)
-    lines.push(`Before failing, this cell ran: ${effects.map(effectText).join(", ")}. Observe before acting again; do not rerun the cell.`)
+  const recovery = fault && controlRecovery(fault)
+  if (effects.length) {
+    const next = recovery?.next === "stop" ? "Stop here. Do not rerun the cell." : "Observe before acting again; do not rerun the cell."
+    lines.push(`Before failing, this cell ran: ${effects.map(effectText).join(", ")}. ${next}`)
+  } else if (recovery?.dispatch === "unknown") {
+    lines.push("Do not repeat the action. Check the exact target to see what happened.")
+  }
   return lines.join("\n")
 }
 

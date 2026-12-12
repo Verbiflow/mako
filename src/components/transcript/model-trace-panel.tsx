@@ -105,7 +105,8 @@ function TraceView({ trace, onClose }: { trace: ModelTrace; onClose: () => void 
     setSelected(ORDER[index] ?? selected)
     event.currentTarget.querySelectorAll<HTMLElement>("[role=option]")[index]?.focus()
   }
-  const file = trace.source.slice(trace.source.indexOf(", ") + 2)
+  const requestsOnly = trace.responses.length > 0 && trace.responses.every((each) => each.requestOnly)
+  const file = trace.source.includes(", ") ? trace.source.slice(trace.source.indexOf(", ") + 2) : trace.source
   return (
     <>
       <Header file={file} onClose={onClose} />
@@ -136,7 +137,7 @@ function TraceView({ trace, onClose }: { trace: ModelTrace; onClose: () => void 
                   chosen ? "bg-fill-selected text-foreground" : "text-muted-foreground hover:bg-fill-hover hover:text-foreground"
                 )}
               >
-                <span className="truncate">{SECTIONS[section]}</span>
+                <span className="truncate">{section === "responses" && requestsOnly ? "Requests" : SECTIONS[section]}</span>
                 <span className="ml-auto shrink-0 pl-1 text-label text-faint tabular">{counts[section]}</span>
               </button>
             )

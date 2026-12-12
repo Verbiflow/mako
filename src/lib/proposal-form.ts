@@ -35,13 +35,6 @@ function ruleLead(changed: readonly FormItem[]): string {
   return `${verb} ${count(changed.length, "rule")}:`
 }
 
-/** A merge of lessons: the older ones it folds in stay, marked replaced, so the card says so. */
-function lessonLead(changed: readonly FormItem[]): string {
-  const older = changed.filter((item) => item.mark === "removed").length
-  if (!older) return "Keeps this lesson:"
-  return `Keeps one lesson for ${older === 1 ? "an older one" : `${older} older ones`}, which stay, marked replaced:`
-}
-
 function lead(view: ConfigProposalView): string {
   if (view.of === "rule" || view.of === "memory") return ""
   const noun = NOUN[view.of]
@@ -61,10 +54,17 @@ export function proposalForm(view: ConfigProposalView): ProposalFormRead {
   const { form } = view
   const removes = view.change === "delete"
   if (form.prose?.unit === "rule") {
+    // A merge retains every original, even when the new lesson uses one of their topics or words.
+    if (view.of === "memory") {
+      const { before, after } = form.prose
+      const items: FormItem[] = [...after.map((text) => ({ text, mark: "added" as const })), ...before.map((text) => ({ text, mark: "removed" as const }))]
+      const words = before.length === 1 ? "one older lesson" : `${before.length} older lessons`
+      return { lead: `Replaces ${words}. You can restore them by forgetting the new lesson.`, fields: [], prose: { unit: "rule", items }, kept: [], compared: true, removes: false, nothing: false }
+    }
     const items = compareItems(form.prose.before, form.prose.after)
     const changed = items.filter((item) => item.mark !== "same")
     const kept = items.filter((item) => item.mark === "same").map((item) => item.text)
-    return { lead: changed.length ? (view.of === "memory" ? lessonLead(changed) : ruleLead(changed)) : "It already says this.", fields: [], prose: { unit: "rule", items: changed }, kept, compared: true, removes: false, nothing: changed.length === 0 }
+    return { lead: changed.length ? ruleLead(changed) : "It already says this.", fields: [], prose: { unit: "rule", items: changed }, kept, compared: true, removes: false, nothing: changed.length === 0 }
   }
   const compared = view.change === "update" || view.change === "enable"
   const fields: FormField[] = form.fields.flatMap((field): FormField[] => {

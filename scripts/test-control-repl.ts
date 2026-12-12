@@ -179,9 +179,14 @@ try {
   assert.doesNotMatch(text(missed), /Before failing/, "a cell that changed nothing names no effects")
   assert.deepEqual(reported(missed), {
     status: "failed",
-    error: { message: text(missed).replace(/^Error target-not-found \(nothing dispatched\): /, ""), code: "target-not-found", outcome: "not-dispatched" },
+    error: { message: text(missed).replace(/^Error target-not-found \(nothing dispatched\): /, ""), code: "target-not-found", outcome: "not-dispatched", recovery: { dispatch: "not-sent", next: "observe" } },
     effects: [],
   })
+  const caught = await js('await tab.locator({role:"textbox",name:"Missing"}).click().catch(error => error.recovery)')
+  assert.deepEqual(JSON.parse(text(caught)), { dispatch: "not-sent", next: "observe" })
+  const stop = programErrorText(new ControlProgramError([], new ControlFault("person-stopped", "The person stopped control.", "not-dispatched"), [{ call: "click", outcome: "completed" }]))
+  assert.match(stop, /Stop here. Do not rerun the cell/)
+  assert.doesNotMatch(stop, /Observe/)
   const guessed = await js('await tab.fill("e1", "x")')
   assert.equal(guessed.isError, true)
   assert.match(text(guessed), /^Error: tab\.fill is not a function\. Use setValue\(ref, text\)/)
@@ -266,7 +271,7 @@ try {
   assert.match(text(timeout), /timed-out/)
   assert.deepEqual(
     z.object({ error: z.object({ code: z.string(), outcome: z.string() }).loose() }).loose().parse(reported(timeout)).error,
-    { code: "timed-out", outcome: "unknown", message: "Script exceeded 0.1 seconds. Observe before retrying; script state was reset." }
+    { code: "timed-out", outcome: "unknown", recovery: { dispatch: "unknown", next: "observe" }, message: "Script exceeded 0.1 seconds. Observe before retrying; script state was reset." }
   )
   const fresh = await js("typeof tab")
   assert.match(text(fresh), /Program state was reset/)

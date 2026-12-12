@@ -191,6 +191,14 @@ Refs belong to the exact target's latest observation and expire on mutation.
 Coordinates require that target's latest screenshot `view` token. Reobserve
 before the next ref-based action; never carry tokens by label or position.
 Unknown outcomes require observation and are never automatically replayed.
+A caught control fault, the CLI error and the js report's error carry
+`recovery.dispatch` for that call or failing step alone (`not-sent`, `sent`
+or `unknown`) and `recovery.next` (`observe`, `screenshot`, `correct-request`,
+`ask-user`, `use-different-tool` or `stop`). Earlier effects still count.
+A rejection alone doesn't prove that nothing went out. A person's pause or
+Stop ends control for this turn. A receipt with a focus change or a lost
+window guard says the input went out and to observe the target. It stops
+a batch with `step-interrupted` before an expectation can clear the guard.
 
 `handle.steps([...], {allowDestructive?})` sends several inputs in one call,
 so a short flow costs one turn without the agent writing its own checks

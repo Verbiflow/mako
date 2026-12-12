@@ -39,25 +39,27 @@ export interface RecordedTurns {
 /** A prompt's time is the record's; the window's may be when Mako sent it, a few seconds earlier. */
 const SAME_PROMPT_MS = 120_000
 
-/**
- * The turn the window asked for: the one whose prompt has one of its ids, else the nearest prompt in time whose words
- * start the same, else the nearest in time. Undefined when no prompt is near enough to be the one asked for.
- */
+/** A clock alone cannot identify a prompt. A missing turn must never borrow another turn's trace. */
 export function pickTurn(turns: readonly RecordedTurn[], want: ModelTraceTurn): RecordedTurn | undefined {
-  const byId = turns.find((turn) => turn.ids.some((id) => want.ids.includes(id)))
-  if (byId) return byId
-  if (want.at === undefined) return want.words ? turns.find((turn) => sameWords(turn.words, want.words!)) : undefined
-  const near = turns
-    .filter((turn) => turn.at !== undefined && Math.abs(turn.at - want.at!) <= SAME_PROMPT_MS)
-    .sort((left, right) => Math.abs(left.at! - want.at!) - Math.abs(right.at! - want.at!))
-  return (want.words ? near.find((turn) => sameWords(turn.words, want.words!)) : undefined) ?? near[0]
+  const identified = turns.filter((turn) => turn.ids.some((id) => want.ids.includes(id)))
+  if (identified.length === 1) return identified[0]
+  if (!want.words?.trim()) return undefined
+  const words = normalize(want.words)
+  const matches = (identified.length ? identified : turns).filter((turn) => {
+    if (want.at !== undefined && (turn.at === undefined || Math.abs(turn.at - want.at) > SAME_PROMPT_MS)) return false
+    const recorded = normalize(turn.words)
+    // The desk sends at most the first 400 characters. Shorter prompts must match in full.
+    return recorded === words || (want.words?.length === 400 && recorded.startsWith(words))
+  })
+  if (matches.length < 2) return matches[0]
+  if (want.at === undefined) return undefined
+  const distance = (turn: RecordedTurn) => Math.abs(turn.at! - want.at!)
+  matches.sort((left, right) => distance(left) - distance(right))
+  return distance(matches[0]!) < distance(matches[1]!) ? matches[0] : undefined
 }
 
-function sameWords(recorded: string, asked: string): boolean {
-  const head = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 120)
-  const left = head(recorded)
-  const right = head(asked)
-  return Boolean(left && right) && (left.startsWith(right) || right.startsWith(left))
+function normalize(text: string): string {
+  return text.replace(/\s+/g, " ").trim()
 }
 
 /** A prompt as delivered, Mako's note split off the words as every reader of history takes it off. */
@@ -132,10 +134,21 @@ export function finishTrace(trace: ModelTrace, hide: <T>(value: T) => T, limits:
     ...hidden,
     // The words the person and Mako sent first: they're what a reader of steering came for.
     delivered: hidden.delivered.map((each) => ({ ...each, ...each.note !== undefined && { note: fit(each.note) }, words: fit(each.words) })),
-    compactions: hidden.compactions.map((each) => ({ ...each, ...each.summary !== undefined && { summary: fit(each.summary) } })),
-    layers: hidden.layers.map((layer) => ({ ...layer, text: fit(layer.text) })),
-    truncations: hidden.truncations.map((each) => ({ ...each, detail: scrubSecrets(each.detail) })),
-    responses: hidden.responses.map((each) => ({ ...each, details: each.details.map(([name, value]): [string, string] => [name, scrubSecrets(value)]) })),
+    compactions: hidden.compactions.map((each) => ({
+      ...each,
+      ...each.summary !== undefined && { summary: fit(each.summary) },
+      ...each.trigger !== undefined && { trigger: fit(each.trigger) },
+      ...each.summaryUnknown !== undefined && { summaryUnknown: fit(each.summaryUnknown) },
+    })),
+    layers: hidden.layers.map((layer) => ({ ...layer, text: fit(layer.text), label: scrubSecrets(layer.label) })),
+    truncations: hidden.truncations.map((each) => ({ what: fit(each.what), detail: fit(each.detail) })),
+    responses: hidden.responses.map((each) => ({
+      ...each,
+      ...each.model !== undefined && { model: fit(each.model) },
+      ...each.id !== undefined && { id: fit(each.id) },
+      ...each.stop !== undefined && { stop: fit(each.stop) },
+      details: each.details.map(([name, value]): [string, string] => [fit(name), fit(value)]),
+    })),
   }
   return cut ? { ...fitted, trimmed: { characters: cut } } : fitted
 }

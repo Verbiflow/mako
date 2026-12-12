@@ -420,6 +420,7 @@ assert.deepEqual(
   "Restored focus interruption survives the public client"
 )
 assert.equal(interrupted.verification, "not-requested")
+assert.deepEqual(interrupted.recovery, { dispatch: "sent", next: "observe" })
 
 // Connection is an explicit public operation; discovery and open do not hide it.
 const connectionCalls = []

@@ -64,6 +64,8 @@ export {
   ControlFault,
   ControlFaultSchema,
   controlFaultData,
+  controlRecovery,
+  type ControlRecovery,
   controlInput,
   controlInputMessage,
   type ControlFaultData,

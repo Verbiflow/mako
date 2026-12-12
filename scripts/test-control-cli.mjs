@@ -91,6 +91,7 @@ try {
   )
   assert.equal(invalidRead.code, "invalid-request")
   assert.equal(invalidRead.outcome, "not-dispatched")
+  assert.deepEqual(invalidRead.recovery, { dispatch: "not-sent", next: "correct-request" })
   const invalidScript = await command(["exec", "--source-file", "-"], {
     stdin: `return await control.tab(${JSON.stringify(target)}).observe({max:'ten'})`,
     code: 2,

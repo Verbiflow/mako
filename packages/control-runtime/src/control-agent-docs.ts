@@ -21,7 +21,7 @@ Cells
 - Use top-level await. const and let bindings persist and can be redeclared. state is shared with CLI exec programs, which run as async functions.
 - The last expression prints, and so does console.log: a string as itself, an SDK result in the compact form described below, any other value as compact JSON exactly as you built it. Printing never changes the value; view.nodes, receipt.status and tabs.pages stay available to code.
 - return value also prints, but the cell then runs as a function and its declarations stay local; keep what you need in state.
-- An error prints as one line, Error code (outcome): message, then the calls that changed something before it, if any. Those already happened: observe instead of rerunning the cell.
+- An error prints as one line, Error code (outcome): message, then the calls that changed something before it, if any. A caught control error has recovery.dispatch (not-sent, sent or unknown for that call) and recovery.next. Never replay a cell or an uncertain input. Stop on person-paused or person-stopped.
 - Errors, including callbacks that throw after their cell, keep bindings. A timeout, cancellation or worker fault resets them; tabs, windows, leases and recordings survive.
 
 Targets: discover, then use exact IDs only. Binding never observes; reads and images are explicit.

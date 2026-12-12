@@ -53,6 +53,8 @@ export async function readMemoryTidy(userRoot: string): Promise<MemoryTidyReadin
       })),
     }
   })
-  const key = groups.length ? createHash("sha256").update(candidates.map((each) => each.key).join("\n")).digest("hex").slice(0, 16) : undefined
+  // Editing a lesson keeps its id. Reread changed words even when the same lessons still look alike.
+  const content = groups.map((group) => group.lessons.map(({ id, topic, lesson }) => [id, topic, lesson]))
+  const key = groups.length ? createHash("sha256").update(JSON.stringify(content)).digest("hex").slice(0, 16) : undefined
   return { kept: live.length, groups, ...(key && { key }) }
 }
