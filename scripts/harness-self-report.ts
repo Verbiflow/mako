@@ -298,15 +298,6 @@ async function cursorRequestContext(executable: string, { project, env, home }: 
           return json(200, { accessToken: "mako-self-report" })
         case "/v1/models":
           return json(200, { items: [{ id: "composer-2.5", displayName: "Composer" }] })
-        case "/aiserver.v1.AiService/AvailableModels":
-          // Since 1.6.0 creating an agent checks its model against this catalog and fails on any refusal of the key, so
-          // the stand-in names the one model it offers. AvailableModelsResponse: models (2) [{ name (1), supports_agent
-          // (5) }], use_model_parameters (11).
-          response.writeHead(200, { "content-type": "application/proto" })
-          return response.end(Buffer.concat([
-            protoField(2, Buffer.concat([protoField(1, Buffer.from("composer-2.5")), Buffer.from([0x28, 0x01])])),
-            Buffer.from([0x58, 0x01]),
-          ]))
         case "/agent.v1.AgentService/RunSSE":
           streams.add(response)
           response.writeHead(200, { "content-type": "application/connect+proto" })

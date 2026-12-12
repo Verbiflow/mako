@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.6.0"
+    "version": "1.5.7"
   },
   "about": "Use your todo list to plan the release in two items: QA sign-off, in progress, then shipping the release, pending. Then send it again with no items. Don't run commands or change files. A todo list, then an empty one the harness may refuse: what the list shows after it.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-8adcc1660b72ede1a35f0f5f6802d6b5b5c2d9d55a1fe952f5ca44ba50f963c6/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-c749ac2212acf48a3dd67cf07b682acdd4f9394c551e47c17bfef16dd45fd278/store.db",
       "known": []
     }
   ]

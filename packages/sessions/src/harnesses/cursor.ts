@@ -44,9 +44,9 @@ const RUN_LOST: StreamDifference = {
 export const CURSOR_VOCABULARY = defineVocabulary({
   harness: "cursor",
   checked: {
-    version: "SDK 1.6.0",
-    on: "2026-12-12",
-    against: "@cursor/sdk ToolType and its tool-call schema (scripts/fixtures/native-tools; 1.0.40 added computerUse, 1.2.0, 1.3.1, 1.4.0, 1.4.1, 1.5.3, 1.5.4, 1.5.5, 1.5.6, 1.5.7 and 1.6.0 add none), and Cursor's SDK, CLI and Desktop stores through audit:tools",
+    version: "SDK 1.5.7",
+    on: "2026-12-10",
+    against: "@cursor/sdk ToolType and its tool-call schema (scripts/fixtures/native-tools; 1.0.40 added computerUse, 1.2.0, 1.3.1, 1.4.0, 1.4.1, 1.5.3, 1.5.4, 1.5.5, 1.5.6 and 1.5.7 add none), and Cursor's SDK, CLI and Desktop stores through audit:tools",
   },
   mcp: ["s-t"],
   // `cursorUnfinishedToolNote` for a call the SDK's hooks refused: it reports no result of its own.
@@ -84,9 +84,9 @@ export const CURSOR_VOCABULARY = defineVocabulary({
   },
   concepts: {
     checked: {
-      version: "SDK 1.6.0",
-      on: "2026-12-12",
-      against: "@cursor/sdk 1.6.0 types and bundle (settingSources loaders, hook enum, skill and agent folders; 1.5.4 adds loadParentRules, the AGENTS.md above each extra workspace root, which only an agent given `dirs` reads, and Mako passes none; 1.5.5 adds onMcpElicitation, which only when set makes the SDK offer MCP servers URL elicitation, and Mako sets none, so a server is never offered it, as before; 1.5.6 adds a send's `outputSchema` and an `apiKey` that may be a credential provider, neither of which Mako passes, and reads a key from `CURSOR_API_KEY_FILE` or `/run/cursor/secrets/CURSOR_API_KEY`, then `CURSOR_SERVICE_ACCOUNT_KEY`, before a signed-in key when none is named; 1.5.7 moves only the SDK's default state root, from an MD5 to a SHA-256 hash of the workspace, and Mako passes its own root; 1.6.0 adds `onToolApproval`, which only when set makes a local run ask before a shell command, write, delete, outside read or MCP call, and a `systemPrompt` of `{ append }` that keeps Cursor's own prompt, and Mako sets neither, so its runs ask nothing and Cursor's prompt stays whole, as before; it changes no hook, rule, skill or MCP place), cursor.com/docs (rules, hooks, skills, subagents), and the request context its agent sends, through harness:self-report",
+      version: "SDK 1.5.7",
+      on: "2026-12-10",
+      against: "@cursor/sdk 1.5.7 types and bundle (settingSources loaders, hook enum, skill and agent folders; 1.5.4 adds loadParentRules, the AGENTS.md above each extra workspace root, which only an agent given `dirs` reads, and Mako passes none; 1.5.5 adds onMcpElicitation, which only when set makes the SDK offer MCP servers URL elicitation, and Mako sets none, so a server is never offered it, as before; 1.5.6 adds a send's `outputSchema` and an `apiKey` that may be a credential provider, neither of which Mako passes, and reads a key from `CURSOR_API_KEY_FILE` or `/run/cursor/secrets/CURSOR_API_KEY`, then `CURSOR_SERVICE_ACCOUNT_KEY`, before a signed-in key when none is named; 1.5.7 moves only the SDK's default state root, from an MD5 to a SHA-256 hash of the workspace, and Mako passes its own root), cursor.com/docs (rules, hooks, skills, subagents), and the request context its agent sends, through harness:self-report",
     },
     instructions: {
       files: ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".cursorrules"],

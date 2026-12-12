@@ -1,13 +1,13 @@
 {
   "harness": "cursor",
   "native": {
-    "version": "1.6.0"
+    "version": "1.5.7"
   },
   "about": "Read notes.md and tell me the release day. Don't run commands. / (resumed) / Without reading anything, which day did notes.md name? Answer with just the day. A turn with a tool, the harness's process closed and the session resumed in a new one, then a turn that leans on the first. What the harness replays while it opens is history.",
   "stores": [
     {
       "reader": "cursor",
-      "path": ".mako/cursor-sdk/agents/agent-30d07edd09e45f0dc4fcc90b58af32b895ae3efc434b6b3b74506c6b37fc25d1/store.db",
+      "path": ".mako/cursor-sdk/agents/agent-568439dd82bb4cf2ffb037e58fa6a056bee2fc92b892061ce5df3e0b388726cb/store.db",
       "known": []
     }
   ]
