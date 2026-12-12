@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { z } from "zod"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
-import { appearanceBackground, appearanceSidebar, appearanceTheme, BACKGROUNDS, glassHolds, LOOKS, sidebarWorn, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
+import { appearanceBackground, appearanceSidebar, appearanceTheme, BACKGROUNDS, GLASS, glassHolds, LOOKS, sidebarWorn, BUILT_IN_THEMES, builtInTheme, MAKO_THEME, PALETTE_SEEDS, SavedThemesSchema, seededTheme, ThemeSchema, themeCss, themeProblems, type Theme } from "@mako/host/contracts/appearance"
 import { isPreferenceName, PREFERENCE_SCHEMAS, readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { PREFERENCE_VALUE_BYTES } from "@mako/protocol/preferences"
@@ -243,6 +243,18 @@ test("a theme sets palette, background and glass chrome together; solid Mako's o
   const faint: Theme = { ...abyss, light: { ...abyss.light, faint: "oklch(0.64 0.004 250)" } }
   assert.equal(themeProblems(faint).length, 0, "a palette that reads on its own planes")
   assert.equal(glassHolds(faint), false, "but whose faint text wouldn't on light glass is worn solid")
+})
+
+test("the contrast check covers the inks and surfaces the window paints", () => {
+  const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8")
+  for (const mode of [GLASS.light, GLASS.dark]) {
+    assert.ok(css.includes(`--glass-ink: color-mix(in oklab, var(--foreground) ${mode.ink * 100}%, var(--shell))`))
+    assert.ok(css.includes(`--glass-sea: oklch(from var(--sea) ${mode.lightness} ${GLASS.sea} h)`))
+    assert.ok(css.includes(`--glass-land: oklch(from var(--shell) ${mode.lightness} ${GLASS.land} h)`))
+  }
+  assert.ok(css.includes(`--glass-faint: color-mix(in oklab, var(--foreground) ${GLASS.light.faintBoost * 100}%, var(--faint))`))
+  assert.ok(css.includes(`--rail-current: color-mix(in oklab, var(--sea) ${GLASS.selected * 100}%, var(--surface))`))
+  assert.ok(css.includes(`color-mix(in oklab, var(--surface) ${GLASS.reading * 100}%, transparent)`))
 })
 
 test("a page an agent shows wears the theme's tokens, first in its head, and its tool names them", () => {

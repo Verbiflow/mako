@@ -117,7 +117,7 @@ async function checkWindows() {
   assert.equal(await evaluate(second, "document.getElementById('mako-theme')?.textContent"), "[data-chrome]{background-color:transparent}", "glass, the one rule left")
   console.log("PASS: Mako's own palette takes the palette's tokens away in both windows")
 
-  // Glass: the background frosted behind the whole window, the title bar and the sidebars clear over it.
+  // Glass: the background behind the whole window, the title bar and the sidebars clear over it.
   const transparency = (value) => first.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value }] })
   const titleBar = "getComputedStyle(document.querySelector('[data-window-shell] header[data-chrome]')).backgroundColor"
   await transparency("no-preference")
@@ -147,6 +147,38 @@ async function checkWindows() {
   await evaluate(first, "[...document.querySelectorAll('button')].find((button) => button.textContent === 'Reset to Dusk’s own').click(), true")
   await until(first, "document.querySelector('.window-backdrop') !== null", "Dusk's own glass back")
   console.log("PASS: glass shows the background through the chrome, stays when chosen under Reduce transparency, and Customize's Solid and Reset work")
+
+  // A populated Thread has several nested surfaces. An opaque one would hide the engraving again.
+  await navigate(second, `${base}?mock&plugins=none&app=apex&turns=12`)
+  await until(second, "!!document.querySelector('[data-apex-row]')", "a populated rail")
+  await press(second.webContents, "[data-apex-row]")
+  await until(second, "document.querySelectorAll('[data-transcript-viewport] [data-exchange]').length > 1", "a populated conversation")
+  const driftwood = (sidebar) => evaluate(second, `import('/src/state/prefs.ts').then(({ prefsStore }) => (prefsStore.set({ theme: 'dark', appearance: { theme: 'Driftwood', background: 'engraving', sidebar: '${sidebar}' } }), true))`)
+  await driftwood("glass")
+  await until(second, "!!document.querySelector('.window-backdrop[data-background=engraving]')", "Driftwood's engraving")
+  const colour = (selector) => evaluate(second, `getComputedStyle(document.querySelector('${selector}')).backgroundColor`)
+  const clear = "rgba(0, 0, 0, 0)"
+  for (const selector of ["[data-workbench]", ".workbench-pane[data-chat]", "[data-slide-chrome]", "[data-live-conversation]", ".companion-panel"]) {
+    assert.equal(await colour(selector), clear, `${selector} lets the artwork through`)
+  }
+  assert.match(await colour(".agent-surface"), /\/ 0\.66\)/, "the reading surface dims the artwork")
+  for (const selector of ["[data-rail-scroller]", "[data-transcript-viewport]"]) {
+    const ink = (token) => evaluate(second, `getComputedStyle(document.querySelector('${selector}')).getPropertyValue('--${token}').trim()`)
+    assert.equal(await ink("faint"), await ink("muted-foreground"), `${selector} uses text contrast over the artwork`)
+  }
+  assert.match(await evaluate(second, "getComputedStyle(document.querySelector('.window-backdrop'), '::after').maskImage"), /mako-ocean-engraving\.webp/, "the full engraving")
+  const edge = (pseudo) => `getComputedStyle(document.querySelector('[data-rail-scroller]'), '::${pseudo}').visibility`
+  const scroll = (top) => evaluate(second, `document.querySelector('[data-rail-scroller]').scrollTop = ${top}`)
+  await scroll(0)
+  await until(second, `${edge("before")} === 'hidden' && ${edge("after")} === 'visible'`, "the rail starts with only a lower shadow")
+  await scroll(40)
+  await until(second, `${edge("before")} === 'visible' && ${edge("after")} === 'visible'`, "both rail edges have rows beyond them")
+  await scroll(10000)
+  await until(second, `${edge("before")} === 'visible' && ${edge("after")} === 'hidden'`, "the rail ends without a lower shadow")
+  await driftwood("solid")
+  await until(second, "!document.querySelector('.window-backdrop')", "Solid clears the scene")
+  assert.notEqual(await colour("[data-live-conversation]"), clear, "Solid restores the conversation surface")
+  console.log("PASS: Driftwood shows its engraving through the desk and the rail shadows follow hidden rows")
   guard.done()
   app.exit(0)
 }

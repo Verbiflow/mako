@@ -284,7 +284,7 @@ function AgentRoster({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {apex ? null : summary}
-      <div ref={scroller} data-sheet-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
+      <div ref={scroller} data-sheet-scroll className="rail-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
         {apex ? <ApexOverview thread={thread} conversation={conversation} apexTitle={apexTitle} scroller={scroller} open={litChild} onOpen={onOpenChild} /> : null}
         {apex && (agents.length || unnamed) ? (
           <div data-overview-section="background">

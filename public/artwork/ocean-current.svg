@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 520" preserveAspectRatio="none">
+  <defs>
+    <path id="swell" d="M-40 122 C160 -80 280 216 568 122 S944 -70 1176 72 S1370 144 1490 82"/>
+    <path id="undertow" d="M-40 134 C258 46 390 278 674 172 S1104 210 1230 196 S1418 66 1490 92"/>
+    <g id="contours" fill="none" stroke="white" stroke-width="1.2">
+      <use href="#swell"/>
+      <use href="#swell" y="6" opacity=".78"/>
+      <use href="#swell" y="13" opacity=".6"/>
+      <use href="#swell" y="21" opacity=".46"/>
+      <use href="#swell" y="31" opacity=".32"/>
+      <use href="#swell" y="44" opacity=".22"/>
+      <use href="#swell" y="60" opacity=".14"/>
+    </g>
+  </defs>
+  <g fill="white">
+    <path d="M-40 122 C160 -80 280 216 568 122 S944 -70 1176 72 S1370 144 1490 82 V-100 H-40Z" opacity=".21"/>
+    <path d="M-40 134 C258 46 390 278 674 172 S1104 210 1230 196 S1418 66 1490 92 V-100 H-40Z" opacity=".12"/>
+    <use href="#contours" opacity=".55"/>
+    <use href="#contours" transform="translate(0 -108) scale(1 1.34)" opacity=".35"/>
+    <use href="#contours" transform="translate(0 80) scale(1 1.46)" opacity=".22"/>
+    <g fill="none" stroke="white" opacity=".44">
+      <use href="#undertow"/>
+      <use href="#undertow" y="7"/>
+      <use href="#undertow" y="16" opacity=".62"/>
+      <use href="#undertow" y="28" opacity=".4"/>
+    </g>
+  </g>
+</svg>

@@ -55,6 +55,9 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   tabs (their order, which are offered, the readings' words, the arrows), `test-apex-overview.ts` its Agents row and a
   Fin opened in place, and `scripts/test-fin-roster-view.ts` the Fin's view through closing and another Thread, and
   what Agents and the rail read on each.
+- On Glass the active Thread and the open tabs share one accent fill. The two rails divide groups by space and
+  tone. The Thread list and the Overview show a soft shadow only at an edge with more rows beyond it. CSS scroll
+  state queries do this without a scroll handler. Browsers without those queries keep their usual scrollbars.
 - **One count and one vocabulary for an Apex's Fins.** Every surface (the
   composer's chip, the Shiver card, the rail Apex's tip, the Overview, the stop
   card, the phone's row) counts from the Thread's one roster

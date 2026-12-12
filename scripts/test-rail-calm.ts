@@ -33,8 +33,8 @@ assert.equal(titleTone(true, { kind: "needs-permission", since: 0 }), "font-medi
 assert.equal(titleTone(false, { kind: "needs-permission", since: 0 }), "text-foreground")
 assert.equal(titleTone(false, { kind: "review", at: 1, unread: true }), "text-foreground")
 assert.equal(titleTone(false, { kind: "idle" }, { unread: true }), "text-foreground", "Mark as unread reads as news")
-assert.equal(titleTone(false, { kind: "idle" }, { work: "done" }), "text-foreground/45")
-assert.equal(titleTone(false, { kind: "idle" }, { work: "in-review" }), "text-foreground/72")
+assert.equal(titleTone(false, { kind: "idle" }, { work: "done" }), "text-muted-foreground")
+assert.equal(titleTone(false, { kind: "idle" }, { work: "in-review" }), "text-foreground/80")
 
 // Only a GitHub login leaves the Mac, and only the owner of `owner/name`.
 assert.equal(githubOwner("acme/api"), "acme")

@@ -253,7 +253,6 @@ export function AgentThreads() {
   useHarnessIdentity()
   const canChooseFolder = useCanChooseFolder()
   const rail = useRef<HTMLDivElement>(null)
-  const topFade = useRef<HTMLSpanElement>(null)
   const [jumpHints, setJumpHints] = useState(false)
   const [showAllPinned, setShowAllPinned] = useState(false)
   const [showAllFolders, setShowAllFolders] = useState(false)
@@ -742,23 +741,12 @@ export function AgentThreads() {
       <RailTop />
       <RailHeader counts={counts} filter={filter} />
       <div className="scroll-fade-scope flex min-h-0 flex-1 flex-col">
-        <span
-          ref={topFade}
-          aria-hidden
-          className="scroll-fade-top [--fade-from:var(--shell)]"
-        />
         <div
           ref={scroller}
-          onScroll={(event) =>
-            topFade.current?.toggleAttribute(
-              "data-scrolled",
-              event.currentTarget.scrollTop > 0.5
-            )
-          }
           onPointerEnter={() => setHold((current) => current ?? { ranks, folderRanks: byProject ? folderRanks : null })}
           onPointerLeave={() => setHold(null)}
           data-rail-scroller
-          className="scroll-fade-scroller min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-7 [scrollbar-gutter:stable]"
+          className="rail-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-gutter:stable]"
         >
           {!loaded && matched.length === 0 && unboundLiveAgents.length === 0 ? (
             <RailSkeleton />
@@ -872,13 +860,6 @@ export function AgentThreads() {
             </>
           )}
         </div>
-        {/* A row's height: what the list cuts at its foot (above Finish setting up, say) fades out whole, never a line
-            sliced through its words. At the list's end it covers only the scroller's padding. */}
-        <span
-          aria-hidden
-          className="scroll-fade-bottom [--fade-from:var(--shell)]"
-          style={{ height: 28 }}
-        />
         <RailTip scroller={scroller} />
       </div>
       <ProjectDragLayer />
@@ -945,7 +926,7 @@ function RailHeader({
   }
 
   return (
-    <div className="mt-2 flex h-7 shrink-0 items-center pr-2 pl-4">
+    <div className="mt-3 mb-1 flex h-7 shrink-0 items-center pr-2 pl-4">
       <RailView grouping={grouping} />
       <span className="flex-1" />
       {/* The header's controls show while the pointer is over the rail, or one of them has focus or its menu open. */}
@@ -1036,7 +1017,7 @@ function RailView({ grouping }: { grouping: RailGrouping }) {
           data-rail-threads-heading
           data-rail-view={grouping}
           aria-label={`Sidebar view: ${RAIL_GROUPING_WORDS[grouping]}`}
-          className="pressable -ml-1.5 flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-label font-medium text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground"
+          className="pressable -ml-1.5 flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-ui font-medium text-foreground transition-colors duration-100 hover:bg-fill-hover data-[state=open]:bg-fill-hover"
         >
           <GroupingIcon grouping={grouping} className="size-3" />
           <span className="truncate">{RAIL_GROUPING_WORDS[grouping]}</span>
@@ -1536,9 +1517,9 @@ function restingStatus(status: ThreadStatus | undefined): boolean {
 function SectionTitle({ id, label, count, action, className }: { id: string; label: string; count?: number; action?: ReactNode; className?: string }) {
   return (
     <div data-rail-section={id} className={cn("group/section flex h-8 items-center pr-0.5 pl-2", className)}>
-      <h3 className="flex min-w-0 flex-1 items-baseline gap-1.5 text-label font-medium text-faint">
+      <h3 className="flex min-w-0 flex-1 items-baseline gap-1.5 text-label font-semibold text-muted-foreground">
         {label}
-        {count ? <span className="tabular font-normal text-faint/60">{count}</span> : null}
+        {count ? <span className="tabular font-normal text-faint">{count}</span> : null}
       </h3>
       {action ? <span className="flex opacity-0 transition-opacity duration-100 group-hover/section:opacity-100 group-hover/rail:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">{action}</span> : null}
     </div>

@@ -9,7 +9,7 @@ import { PAGE_THEME_TOKENS } from "@mako/host/contracts/page-frame"
  * wears it does nothing here, at start or after.
  *
  * The background is read here by what draws it: the scene behind an empty Thread (`OceanScene`), and, with glass
- * chrome, its frosted, still copy behind the whole window that the title bar and sidebars show (`WindowBackdrop`).
+ * chrome, its still counterpart behind the title bar, sidebars and conversation (`WindowBackdrop`).
  * Glass is the stylesheet's too: one rule that clears the chrome's planes.
  */
 
@@ -26,7 +26,7 @@ interface Look {
 /** The look chosen, and one shown for a moment while the person looks at another in the picker. */
 let chosen: Look = { theme: undefined, background: appearanceBackground(undefined), sidebar: sidebarInEffect(undefined) }
 let previewing: Partial<Look> | undefined
-/** The background on the page, and whether the chrome is glass, so its frosted copy lies behind the whole window. */
+/** The background on the page, and whether the chrome is glass, so its still counterpart lies behind the whole window. */
 export const backgroundStore = createStore<{ background: BackgroundId; glass: boolean }>({ background: chosen.background, glass: false })
 
 /**
