@@ -476,12 +476,13 @@ async function codexAppServerUsage(root: AccountRoot, processes: DiscoveryProces
 }
 
 /**
- * `account/rateLimitResetCredit/consume`'s params: the attempt, and no
- * `creditId`, so Codex spends the next credit it has. Held to the schema
- * Codex generates (`scripts/fixtures/codex-reset-credit`) without spending.
+ * `account/rateLimitResetCredit/consume`'s params: the attempt, and the
+ * credit chosen (`ResetCreditOption.id`), or none so Codex spends the next it
+ * has. Held to the schema Codex generates (`scripts/fixtures/codex-reset-credit`)
+ * without spending.
  */
-export function resetCreditRequest(attempt: string) {
-  return { idempotencyKey: attempt }
+export function resetCreditRequest(attempt: string, credit?: string) {
+  return { idempotencyKey: attempt, ...credit && { creditId: credit } }
 }
 
 /**
@@ -489,14 +490,14 @@ export function resetCreditRequest(attempt: string) {
  * keys the spend on `attempt`, so the same attempt after a lost answer
  * spends nothing more, and it spends nothing when no window needs it.
  */
-async function useResetCredit(root: AccountRoot, processes: DiscoveryProcesses, name: string, attempt: string): Promise<ResetCreditOutcome> {
+async function useResetCredit(root: AccountRoot, processes: DiscoveryProcesses, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
   const env = await accountEnv(root, name === "default" ? null : name, childProcessEnv(process.env))
   const executable = await resolveCodexExecutable(env)
   if (!executable) throw new Error("Codex is not installed")
   const answer = await withDiscoveryRpc(
     processes,
     { command: executable, args: ["app-server"], env, jsonrpc: false, priority: "launch" },
-    (rpc) => rpc.request("account/rateLimitResetCredit/consume", resetCreditRequest(attempt))
+    (rpc) => rpc.request("account/rateLimitResetCredit/consume", resetCreditRequest(attempt, credit))
   )
   const outcome = parseResetOutcome(answer)
   if (!outcome)
@@ -681,6 +682,6 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
       if (store?.kind !== "keychain") return credentialFingerprint([home, fingerprint(await readCodexCredentials(home))])
       return credentialFingerprint([home, await keychainFingerprint(store, fingerprint, hold)])
     },
-    useResetCredit: (name, attempt) => useResetCredit(root, processes, name, attempt),
+    useResetCredit: (name, attempt, credit) => useResetCredit(root, processes, name, attempt, credit),
   }
 }

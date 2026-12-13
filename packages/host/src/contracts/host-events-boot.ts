@@ -296,6 +296,8 @@ export type HostEventBody =
   | { type: "account-usage"; harness: string; name: string; usage: AccountUsage }
   /** The account in use is near its plan limit, or was refused on it, and another of the harness's has room. */
   | { type: "account-limit"; offer: import("./account-usage.js").AccountLimitOffer }
+  /** Mako spent an account's reset credit by itself at a limit (`followAutoResets`): which, and the wait it saved. */
+  | { type: "account-auto-reset"; harness: string; name: string; reset: string; until: number | null }
   /** A removal waits for work on the account, finished, failed or was withdrawn. Window-wide. */
   | { type: "account-removal"; harness: string; name: string; event: AccountRemovalEvent }
   | { type: "native-requests"; requests: NativeRequest[] }

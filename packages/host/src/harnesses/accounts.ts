@@ -46,6 +46,7 @@ import type {
   AccountRemovalOutcome,
   AccountUsage,
   HarnessAccount,
+  ResetCreditOutcome,
   SelectedAccount,
 } from "../contracts/accounts.js"
 import { accountIdentity, sameLogin, selectionOf } from "../contracts/accounts.js"
@@ -746,6 +747,22 @@ export class HarnessAccounts {
       hostWarn("accounts", "a limit's warning wasn't kept; it may come again", { harness: offer.harness, error: error instanceof Error ? error.message : String(error) })
     }
     return true
+  }
+
+  /** Whether the harness's accounts can spend a reset credit (`useResetCredit`). */
+  spendsResets(harness: string): boolean {
+    return this.capabilities.get(harness)?.useResetCredit !== undefined
+  }
+
+  /**
+   * Spend one of `name`'s reset credits (`AccountUsageReadings.useResetCredit`): `credit`, a reading's option, or the
+   * provider's next. One that reset the account, now or on an earlier try of the same attempt, gives it its room back:
+   * its cooldowns end and what waits on it goes at once (`AccountCooldowns.restored`), not at the limit's own reset.
+   */
+  async useResetCredit(harness: string, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
+    const outcome = await this.usage.useResetCredit(harness, name, attempt, credit)
+    if (outcome === "reset" || outcome === "already-used") await this.cooldowns.restored(harness, name)
+    return outcome
   }
 
   /**

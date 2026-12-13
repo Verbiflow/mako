@@ -1,4 +1,5 @@
 import { bindingWindow, resetWords, windowsAt } from "@mako/host/contracts/account-usage"
+import { prepaidRoom } from "@mako/host/contracts/reset-credits"
 import { LIST_PRICE_TABLE, listPrice, priceTier, type PriceTier } from "@mako/host/contracts/model-prices"
 import { formatUsd } from "@mako/sessions/amounts"
 import type { AccountUsage, UsageWindow } from "@/lib/types"
@@ -10,10 +11,19 @@ import { meterLeft, meterTone } from "@/lib/meter-left"
  * it is. Both are readings Mako already has (the account's usage windows, the price table), never asked for here.
  */
 
-/** How much room a model has on its harness's account in use: what's left of the window that stops it first. */
+/**
+ * How much room a model has on its harness's account in use: what's left of the window that stops it first, or, past
+ * it, prepaid credits its harness spends by itself (`prepaidRoom`), which keep the work going while they last.
+ */
 export type ModelQuota =
   | { kind: "left"; percent: number; window: UsageWindow }
   | { kind: "out"; until: number | null; window: UsageWindow }
+  | { kind: "credits"; window: UsageWindow }
+
+/** A spent window as the reading has it: out, or on its prepaid credits. */
+function spent(usage: AccountUsage, window: UsageWindow): ModelQuota {
+  return prepaidRoom(usage) ? { kind: "credits", window } : { kind: "out", until: window.resetsAt, window }
+}
 
 /** Whether a window that covers one family of models ("Opus", "Auto") covers this one, by its name or its id. */
 function covers(scope: string, model: { id: string; label: string }): boolean {
@@ -31,7 +41,7 @@ export function modelQuota(usage: AccountUsage | undefined, model: { id: string;
   const applies = windowsAt(usage.windows, now).filter((window) => window.scope === undefined || covers(window.scope, model))
   const window = bindingWindow(applies)
   if (!window) return undefined
-  if (window.usedPercent >= 100) return { kind: "out", until: window.resetsAt, window }
+  if (window.usedPercent >= 100) return spent(usage, window)
   return { kind: "left", percent: meterLeft(window, now), window }
 }
 
@@ -40,7 +50,7 @@ export function accountQuota(usage: AccountUsage | undefined, now: number): Mode
   if (usage?.status !== "ok") return undefined
   const window = bindingWindow(windowsAt(usage.windows, now).filter((each) => each.scope === undefined))
   if (!window) return undefined
-  if (window.usedPercent >= 100) return { kind: "out", until: window.resetsAt, window }
+  if (window.usedPercent >= 100) return spent(usage, window)
   return { kind: "left", percent: meterLeft(window, now), window }
 }
 
@@ -60,6 +70,7 @@ export interface QuotaWords {
 /** The quota as a row says it, and which limit it is. */
 export function quotaWords(quota: ModelQuota, now: number): QuotaWords {
   const name = usageWindowName(quota.window)
+  if (quota.kind === "credits") return { text: "on credits", title: `${name} reached; prepaid credits keep it going until they run out` }
   if (quota.kind === "out") {
     const until = quota.until !== null && quota.until > now ? untilWords(quota.until, now) : undefined
     return { text: until ? `out until ${until}` : "out", title: `${name} reached${until ? `, resets ${until}` : ""}` }
@@ -69,7 +80,7 @@ export function quotaWords(quota: ModelQuota, now: number): QuotaWords {
 
 /** Whether a quota is low enough to say so in the warning hue, as every meter does (`meterTone`): spent, or a tenth or less left. */
 export function quotaLow(quota: ModelQuota): boolean {
-  return quota.kind === "out" || meterTone(quota.percent) === "caution"
+  return quota.kind !== "left" || meterTone(quota.percent) === "caution"
 }
 
 /** A model's list price as the picker draws it: its tier of four, and the rates it comes from, with their table. */

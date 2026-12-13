@@ -55,7 +55,7 @@ import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { ToolRefusals } from "./base/tool-refusals.js"
 import { errorMessage } from "./base/error-message.js"
 import type { PullRequest } from "./contracts/git-workspace-search.js"
-import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, readPlaceHarnesses, warmPieces } from "./harnesses/index.js"
+import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, followAutoResets, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, readPlaceHarnesses, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
@@ -2050,6 +2050,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   late.conversations = opened
   // An account's limit has room again (a reading shows it, or a turn ran on it): what waits on it goes now, not at its reset.
   providerHost.accounts.cooldowns.onRoom((harness, account, model) => opened.live.roomBack(harness, account, model))
+  // A limit that would hold work for hours spends the account's reset by itself, while the person leaves that on.
+  followAutoResets(providerHost.accounts, {
+    enabled: () => preferences.value("limits.autoReset") !== false,
+    used: ({ harness, account, reset, until }) => emit({ type: "account-auto-reset", harness, name: account, reset, until }),
+  })
   // Mako's bot as the account's gateway names it, which agents' commits credit (`commit-attribution.ts`); a Mac signed
   // out, or a gateway that can't say, keeps the one the host knows.
   void late.cloud?.githubAuthorship?.().then((read) => { if (read?.bot) opened.commitAttribution.identify(read.bot) }, () => undefined)

@@ -117,7 +117,8 @@ what's left, its reset, where an even pace would leave it, what its next reset
 gives back, a kept reading's age, and Manage accounts. Nothing in a pool
 switches accounts; the one switch is the person's ("Continue on …"). Under the
 pool each account keeps its row with what isn't a window: in use, its plan,
-balances, reset credits, a reading's age, and an error with its fix. ⌘U opens
+balances, reset credits with "Use a reset" (`docs/multiple-accounts.md`, Reset
+credits), a reading's age, and an error with its fix. ⌘U opens
 Settings › Usage (`view.usage`, on the desk and in a laptop's browser), and the
 palette finds Usage by that command, its key beside it.
 
@@ -155,7 +156,7 @@ last reading is older than that). And a harness whose plan is spent
 where Mako can't see it (`usedElsewhere`: Claude on the web and the phone,
 Codex in ChatGPT and its own CLI) has its account in use read every five
 minutes while any window listens. What a cheaper read can't say (the plan's
-name, Codex's reset credits) stands from the last full reading. `test-account-usage.ts`
+name, Claude's and Codex's reset credits) stands from the last full reading. `test-account-usage.ts`
 holds both.
 
 The phone's and the browser's Settings › Usage say the same word to every Mac

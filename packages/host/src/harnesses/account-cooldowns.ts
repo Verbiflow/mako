@@ -53,6 +53,7 @@ export class AccountCooldowns {
   readonly #root: AccountRoot
   readonly #loaded = new Map<string, Promise<Map<string, Cooldown>>>()
   readonly #room = new Set<(harness: string, account: string, model: string | undefined) => void>()
+  readonly #refusals = new Set<(harness: string, account: string, cooldown: Cooldown, model: string | undefined) => void>()
 
   constructor(root: AccountRoot, usage?: Pick<AccountUsageReadings, "onReading">) {
     this.#root = root
@@ -63,6 +64,12 @@ export class AccountCooldowns {
   onRoom(listener: (harness: string, account: string, model: string | undefined) => void): () => void {
     this.#room.add(listener)
     return () => this.#room.delete(listener)
+  }
+
+  /** Told after each refusal on a limit is kept, with the cooldown it stepped and the refused turn's model. */
+  onRefused(listener: (harness: string, account: string, cooldown: Cooldown, model: string | undefined) => void): () => void {
+    this.#refusals.add(listener)
+    return () => this.#refusals.delete(listener)
   }
 
   /**
@@ -89,7 +96,30 @@ export class AccountCooldowns {
     records.set(key, next)
     hostLog("accounts", "an account's limit refused a turn", { harness, scope: scope === "account" ? "account" : "model", kind, step: next.step, ...(next.until !== undefined && { until: new Date(next.until).toISOString() }), next: new Date(next.next).toISOString() })
     await this.#save(harness, records, now)
+    for (const listener of this.#refusals) {
+      try {
+        listener(harness, account, next, input.model)
+      } catch (error) {
+        hostWarn("accounts", "a listener for an account's refusal failed", { harness, error: errorMessage({ error }) })
+      }
+    }
     return next
+  }
+
+  /**
+   * A reset credit emptied `account`'s windows: every cooldown of the account, its own and each model's, ends, and what
+   * waits on it goes now, a Fin's start held on its reading as much as a message held on a refusal. True when a
+   * cooldown ended.
+   */
+  async restored(harness: string, account: string, now = Date.now()): Promise<boolean> {
+    const records = await this.#records(harness)
+    const ended = [...records].filter(([, cooldown]) => cooldown.account === account)
+    for (const [key] of ended) records.delete(key)
+    hostLog("accounts", "a reset gave an account its room back; what waits on it goes", { harness, scopes: ended.length })
+    if (ended.length) await this.#save(harness, records, now)
+    this.#tell(harness, account, undefined)
+    for (const [, cooldown] of ended) if (cooldown.scope !== "account") this.#tell(harness, account, modelOf(cooldown.scope))
+    return ended.length > 0
   }
 
   /**

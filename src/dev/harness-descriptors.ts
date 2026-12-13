@@ -113,13 +113,12 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
         "reason": "Claude Code's results never say they left a call out."
       },
       "resetCredits": {
-        "state": "absent",
-        "by": "harness",
-        "reason": "Claude's usage report has no reset credits."
+        "state": "implemented",
+        "via": "Anthropic's usage endpoint lists the account's resets (`cedar_ember`) by kind, and the account's row or a limit's card claims one through `reset_rate_limits`."
       },
       "balance": {
         "state": "implemented",
-        "via": "Extra usage left beyond the plan, in Claude's usage report."
+        "via": "Prepaid usage credits and extra usage left beyond the plan, in Claude's usage report."
       },
       "limitSwitch": {
         "state": "implemented",

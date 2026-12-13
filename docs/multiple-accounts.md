@@ -280,6 +280,43 @@ the account agrees and a restart keeps it:
 - **No give-up.** A plan-limit wait doesn't fail after six hours (`GIVE_UP_MS["rate-limited"]`). It stays held, with the
   line and its actions, until it goes or the person acts. Without a reset, the back-off's last step keeps trying.
 
+## Reset credits
+
+Claude and Codex grant early resets, which empty an account's windows (`contracts/reset-credits.ts`). Each reading
+lists them by kind (`ResetCreditOption`). A 5-hour reset (`session`) refills the short window, and a weekly one the
+longer ones. A model's reset (`model`, Claude's Fable resets) refills that model's own cap and gives back what it used
+of the week. A full reset refills every window. Claude's come from its usage endpoint's `cedar_ember` block, read with
+the account's own token, the Mac Keychain included. A claim goes to `reset_rate_limits`, keyed by a request id. Codex's
+come from its app-server's `account/rateLimits/read`, and `account/rateLimitResetCredit/consume` spends one.
+
+- **Offered whenever one is held.** The account's row has "Use a reset" at any reading, with a menu when it holds
+  several kinds. Every limit card offers it too: the composer's line, the line before sending, a refusal's offer and
+  a tree's notice. It leads where no other account has room. A reset the provider takes only at a limit
+  (`use_requires_limit`) waits for one, and none goes while the provider cools resets down (`coolingUntil`).
+- **Spent at most once.** Each click is one attempt id, kept for "Try again" after a lost answer. Claude's answers
+  that can't say whether a reset went through (`unavailable`, `stamp_indeterminate`) throw, so the same id goes again.
+  Answers that spent nothing (`busy`: a cooldown or another reset going through; `changed`: a reset no longer next or
+  known) say so, and the account is read again.
+- **Room back at once.** A reset ends every cooldown of the account (`AccountCooldowns.restored`), and what waits on it
+  goes now, not at the limit's own reset.
+- **By itself, at a long limit.** When a harness refuses an account on a plan limit, Mako spends a reset by itself
+  (`followAutoResets`), but only when the work would otherwise wait at least three hours (`AUTO_RESET_MIN_AHEAD_MS`),
+  only a reset that refills every window holding it, cheapest kind first, and only while Settings › Usage's "Use
+  resets at a limit" is on (`limits.autoReset`, on by default). A limit that refills sooner keeps its reset for the
+  person's click. The attempt is named by the account, the reset and the limit's refill, so a second host or a
+  repeated refusal spends at most one. The person hears it once: "Used a weekly reset on personal". This spends the
+  account's own reset and switches nothing, so the switch rule stands.
+
+## Prepaid credits
+
+Some balances are paid for already, and the harness spends them by itself once the plan's windows run out: Codex's
+credits, and Claude's usage credits while spending them is on (`UsageBalance.prepaid`). An account with any left has
+room whatever its windows read (`prepaidRoom`, read by `spentUntil`). Its row says "On prepaid credits", and the model
+picker says "on credits". When they run out, the harness refuses. That refusal's cooldown holds the account like any
+limit, and the account has room again as soon as a reading shows new credits. Money billed afterwards (Claude's extra
+usage, Cursor's on-demand spend) is never room: Mako never starts charges for the person. Credits belong to one
+provider's account, so they never carry work across harnesses.
+
 ## Resume at the reset
 
 The held message is the durable record: it is part of the conversation's snapshot, so it survives a restart. It goes

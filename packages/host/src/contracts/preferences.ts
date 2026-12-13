@@ -72,6 +72,11 @@ export const PREFERENCE_SCHEMAS = {
    */
   "fins.moveOnLimit": z.boolean(),
   /**
+   * Settings › Usage: spend an account's reset credit by itself when a limit would hold work for hours
+   * (`contracts/reset-credits.ts`). On unless the person turns it off.
+   */
+  "limits.autoReset": z.boolean(),
+  /**
    * Agents may add the person's and a project's skills and servers without asking (`docs/agent-abilities.md`): off, each
    * is a proposal they approve; a run of removals is held for them either way.
    */

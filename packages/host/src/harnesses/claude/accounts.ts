@@ -4,6 +4,7 @@ import { hostFetch } from "../../base/host-stopping.js"
 import { z } from "zod"
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk"
 import { claudeProbeUsage } from "./usage-probe.js"
+import { claimClaudeReset, ClaudeResetSignedOut, parseCedarEmber } from "./reset-credits.js"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import {
@@ -19,6 +20,7 @@ import type {
   AccountRemoval,
   AccountUsage,
   HarnessAccount,
+  ResetCreditOutcome,
   UsageBalance,
   UsageWindow,
 } from "../../contracts/accounts.js"
@@ -211,6 +213,22 @@ function parseExtraUsage(value: JsonValue | undefined): UsageBalance | null {
   }
 }
 
+/** A money amount as the usage API's `spend` block gives one: minor units and their exponent. */
+const MoneySchema = z.lazy(() => z.object({ amount_minor: z.number(), exponent: z.number().int().min(0).max(6), currency: z.string().nullish() }))
+const SpendSchema = z.lazy(() => z.object({ enabled: z.boolean().nullish(), balance: MoneySchema.nullish() }))
+
+/**
+ * Usage credits bought ahead (`spend.balance`), which Claude spends by itself once the plan's limits are reached: the
+ * account has room while any are left. Only while spending them is on; extra usage billed afterwards is never this.
+ */
+function parsePrepaidCredits(value: JsonValue | undefined): UsageBalance | null {
+  const spend = SpendSchema.safeParse(value)
+  if (!spend.success || spend.data.enabled !== true || !spend.data.balance) return null
+  const remaining = spend.data.balance.amount_minor / 10 ** spend.data.balance.exponent
+  if (!Number.isFinite(remaining) || remaining <= 0) return null
+  return { label: "Usage credits", remaining, unit: "usd", prepaid: true }
+}
+
 /** One model's own weekly cap in the usage API's `limits` list. */
 const ScopedLimitSchema = z.lazy(() => z.object({
   kind: z.literal("weekly_scoped"),
@@ -238,7 +256,8 @@ function parseScopedLimits(value: JsonValue | undefined, known: readonly UsageWi
 
 /** Claude's OAuth usage API; each window is its own field, null when unused, and model caps are also in `limits`. */
 export function parseClaudeUsage(
-  contents: string
+  contents: string,
+  now = Date.now()
 ): Extract<AccountUsage, { status: "ok" }> {
   const fields = jsonFields(contents)
   const windows = [
@@ -252,8 +271,10 @@ export function parseClaudeUsage(
     status: "ok",
     windows: orderWindows(windows),
   }
-  const extra = parseExtraUsage(fields.get("extra_usage"))
-  if (extra) usage.balances = [extra]
+  const balances = [parsePrepaidCredits(fields.get("spend")), parseExtraUsage(fields.get("extra_usage"))].filter((balance) => balance !== null)
+  if (balances.length) usage.balances = balances
+  const resets = parseCedarEmber(fields.get("cedar_ember"), usage.windows, now)
+  if (resets) usage.resetCredits = resets
   return usage
 }
 
@@ -608,7 +629,8 @@ export async function claudeOAuthUsage(
   harnessLabel: string
 ): Promise<AccountUsage> {
   try {
-    const response = await hostFetch("https://api.anthropic.com/api/oauth/usage", {
+    // `cedar_ember=1` asks for the account's resets beside its limits, as Claude Code's own `/usage` does.
+    const response = await hostFetch("https://api.anthropic.com/api/oauth/usage?cedar_ember=1", {
       headers: {
         Authorization: `Bearer ${token}`,
         "anthropic-beta": "oauth-2025-04-20",
@@ -632,6 +654,44 @@ export async function claudeOAuthUsage(
       detail: error instanceof Error ? error.message : String(error),
     }
   }
+}
+
+/**
+ * Claim one of the account's resets: `credit`, a grant its reading listed, else the first it lists now. The sign-in
+ * Claude stores is used as its usage read uses it; one Claude has let lapse is refreshed by a short Claude start, as
+ * that read does, and the claim is sent once more with the same attempt.
+ */
+async function useResetCredit(root: AccountRoot, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
+  const env = await usageEnv(root, name)
+  const organization = stringValue(valueFields(jsonFields(await readOptionalFile(claudeState(env)) ?? "{}").get("oauthAccount"))?.get("organizationUuid"))
+  if (!organization) throw new Error("Claude Code's sign-in names no organization. Sign in to this account again in Settings → Agents.")
+  const grant = credit ?? await firstGrant(env)
+  if (!grant) return "no-credit"
+  const token = async () => {
+    const raw = await readCredentials(env)
+    const value = raw ? parseCredential(raw).accessToken : undefined
+    if (!value) throw new Error("This Claude Code account is signed out. Sign in again in Settings → Agents.")
+    return value
+  }
+  try {
+    return await claimClaudeReset(await token(), organization, grant, attempt)
+  } catch (error) {
+    if (!(error instanceof ClaudeResetSignedOut)) throw error
+    // Claude rotates its token itself: a short start refreshes the stored one, and the claim goes again.
+    await claudeProbeUsage(childProcessEnv(env), parseClaudeUsage)
+    try {
+      return await claimClaudeReset(await token(), organization, grant, attempt)
+    } catch (again) {
+      if (again instanceof ClaudeResetSignedOut) throw new Error("Claude didn't accept this account's sign-in. Sign in again in Settings → Agents.", { cause: again })
+      throw again
+    }
+  }
+}
+
+/** The reset a claim with none chosen spends: the first kind the account's reading offers. */
+async function firstGrant(env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const usage = await usageForEnv(env)
+  return usage.status === "ok" ? usage.resetCredits?.options?.[0]?.id : undefined
 }
 
 function accountBase(root: AccountRoot, name: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -767,6 +827,7 @@ export function claudeAccountCapability(root: AccountRoot): SelectableAccountCap
     selectedAccount: (selection, env) =>
       ({ name: selection ?? "default", dir: defaultHome(env) }),
     accountUsage: async (name) => usageForEnv(await usageEnv(root, name)),
+    useResetCredit: (name, attempt, credit) => useResetCredit(root, name, attempt, credit),
     usedElsewhere: {
       everyMs: 5 * 60_000,
       reason: localWords("Claude on the web, the desktop app and the phone spend the same plan limits and leave nothing on this Mac."),
