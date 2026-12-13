@@ -25,7 +25,7 @@ export const DesktopSessionConfigSchema = z.lazy(() => z
      */
     nativeOnDemand: z.literal(true).optional(),
     browser: z
-      .object({ url: z.string(), token: z.string() })
+      .object({ url: z.string(), token: z.string(), browserOnly: z.literal(true).optional() })
       .strict()
       .optional(),
     artifacts: z.string().optional(),

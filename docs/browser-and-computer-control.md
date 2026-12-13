@@ -57,7 +57,10 @@ for that device (`controlClient(call, {name, local})`), every call wrapped as
 control service) to `RemoteControl`, which sends it to that device's host over
 the account's link (`placeLink`, `mako:control-remote`). There each calling
 device and Thread has its own control session (`RemoteControlHost`, closed
-after ten minutes unused); only a desktop's call is taken, or the account's own
+after ten minutes unused). The receiving host gives its worker browser access
+for that binding only. Each browser request checks the live binding and device
+switch. The worker cannot forward calls to a third device. Ending the binding
+releases its browser tabs. Only a desktop's call is taken, or the account's own
 for one of its cloud Threads (`accountCall`, below), and looking is served at
 any access. A Thread at full access acts (input, commands, files written,
 recordings, forwards); one below full access acts only once the person on that

@@ -24,6 +24,7 @@ export interface ControlCredentials {
 interface Scope {
   conversationId: string
   bindingId: string
+  remote?: () => void
   expiresAt: number
 }
 async function body(
@@ -78,7 +79,8 @@ export async function startControlService(
       throw new Error(
         "This Mako control grant is no longer active. Resume the task in Mako."
       )
-    authorize(scope.conversationId, scope.bindingId)
+    if (scope.remote) scope.remote()
+    else authorize(scope.conversationId, scope.bindingId)
   }
   const server = createServer((request, response) => {
     const abort = new AbortController()
@@ -105,6 +107,10 @@ export async function startControlService(
       const scope = token ? scopes.get(token) : undefined
       if (!token || !scope || scope.expiresAt < Date.now()) {
         response.writeHead(401).end()
+        return
+      }
+      if (scope.remote && request.url !== "/browser" && request.url !== "/browser/release-owner") {
+        response.writeHead(403).end()
         return
       }
       requestToken = token
@@ -195,7 +201,7 @@ export async function startControlService(
           : "browser" in command
             ? command.browser ?? "Preferred browser"
             : "Browser"
-      const tracksActivity = ![
+      const tracksActivity = !scope.remote && ![
         "status",
         "tabs",
         "events",
@@ -285,22 +291,31 @@ export async function startControlService(
     server.listen(configuredListenPort("MAKO_RUNTIME_CONTROL_PORT"), "127.0.0.1", resolve)
   })
   const { port } = z.object({ port: z.number() }).parse(server.address())
+  function issue(conversationId: string, bindingId: string, remote?: () => void): ControlCredentials {
+    for (const [token, scope] of scopes)
+      if (scope.expiresAt < Date.now()) {
+        scopes.delete(token)
+        if (latestControlToken.get(scope.bindingId) === token)
+          refreshLatest(scope.bindingId)
+      }
+    const token = randomBytes(32).toString("base64url")
+    scopes.set(token, {
+      conversationId,
+      bindingId,
+      remote,
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+    })
+    latestControlToken.set(bindingId, token)
+    return { url: `http://127.0.0.1:${port}/browser`, token }
+  }
   return {
-    mint(conversationId: string, bindingId: string): ControlCredentials {
-      for (const [token, scope] of scopes)
-        if (scope.expiresAt < Date.now()) {
-          scopes.delete(token)
-          if (latestControlToken.get(scope.bindingId) === token)
-            refreshLatest(scope.bindingId)
-        }
-      const token = randomBytes(32).toString("base64url")
-      scopes.set(token, {
-        conversationId,
-        bindingId,
-        expiresAt: Date.now() + 24 * 60 * 60 * 1000,
-      })
-      latestControlToken.set(bindingId, token)
-      return { url: `http://127.0.0.1:${port}/browser`, token }
+    mint(conversationId: string, bindingId: string) {
+      return issue(conversationId, bindingId)
+    },
+    /** The receiving worker may use this browser only. It cannot relay another device call. */
+    remoteBrowser(bindingId: string, check: () => void) {
+      check()
+      return { ...issue(bindingId, bindingId, check), browserOnly: true as const }
     },
     async revoke(conversationId: string, bindingId: string): Promise<void> {
       let removedLatest = false

@@ -10,7 +10,8 @@ import {
   type NativeAnswer,
 } from "@mako/control-runtime/session-launch"
 import { trackProviderChild } from "../base/provider-children.js"
-import type { ControlCredentials } from "./service.js"
+import type { RemoteSessions } from "./remote-control.js"
+import type { ControlCredentials, startControlService } from "./service.js"
 
 type Session = Awaited<ReturnType<typeof startDesktopControlSession>>
 /** A binding's grant on the host's driver broker (`DriverBroker.grant`). */
@@ -58,6 +59,22 @@ export class ControlSessions {
     this.release = release
     this.launchSession = launchSession
     this.workers = workers
+  }
+
+  /** The account authorized a call on this device. Its worker has no local conversation or onward device access. */
+  remote(service: () => Awaited<ReturnType<typeof startControlService>> | undefined, enabled: () => boolean): RemoteSessions {
+    return {
+      start: async (binding) => {
+        const control = service()
+        await this.start(binding, async signal => control?.remoteBrowser(binding, () => {
+          signal.throwIfAborted()
+          if (!enabled()) throw new Error("This device stopped taking calls from elsewhere.")
+        }), () => control?.revoke(binding, binding))
+      },
+      running: binding => this.running(binding),
+      call: (binding, command, signal) => this.call(binding, command, signal),
+      stop: binding => this.stop(binding),
+    }
   }
 
   async start(
