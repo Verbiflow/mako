@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react"
+import { notificationTitle, subscribeNotificationTitles } from "@/state/notification-title"
 import { ActivityMark, type ActivityState } from "@/components/ui/activity-mark"
 import { formatRelative } from "@/lib/format"
 import { notificationHeadline } from "@/lib/notification-text"
@@ -20,6 +22,8 @@ export function AttentionRow({
   /** The relative time on the right; a toast that just arrived omits it. */
   time?: boolean
 }) {
+  const readTitle = () => notificationTitle(item.subject, item.thread)
+  const title = useSyncExternalStore(subscribeNotificationTitles, readTitle, readTitle)
   const state: ActivityState =
     asks(item.kind) ? "waiting" : item.kind === "failed" ? "failed" : "complete"
   return (
@@ -37,7 +41,7 @@ export function AttentionRow({
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex items-baseline gap-2">
           <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">
-            {item.subject.title}
+            {title}
           </span>
           {time ? (
             <span className="tabular shrink-0 text-label text-faint">

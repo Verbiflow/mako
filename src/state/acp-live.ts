@@ -1,7 +1,7 @@
 import type { LivePermissionRequest, LiveSessionState, LiveSummary } from "@/lib/types"
 import type { Entry } from "@mako/sessions/entries"
 import { harnessLabel } from "@/lib/harness-label"
-import { workspaceName } from "@/lib/format"
+import { notificationName } from "@/state/notification-title"
 import {
   acpStore,
   conversationRoster,
@@ -53,8 +53,14 @@ export function liveSubject(conversation: LiveAcpConversation): NotificationSubj
   return {
     id: subjectId(target),
     target,
-    title:
-      conversation.title ?? conversation.session.title ?? workspaceName(conversation.cwd),
+    ...notificationName({
+      harness: conversation.harness,
+      threadId: conversation.threadId,
+      title: conversation.title ?? conversation.session.title,
+      path: conversation.threadPath,
+      liveKey: conversation.key,
+      threadTitle: conversation.threadTitle,
+    }),
     agent: harnessLabel(conversation.harness),
     workspace: subjectWorkspace(conversation.cwd),
   }

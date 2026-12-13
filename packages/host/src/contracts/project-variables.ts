@@ -25,6 +25,8 @@ export type ProjectVariablesView = {
   variables: ProjectVariableRow[]
   /** This Mac gives the project's and the person's variables to its own Threads of the project. */
   here: boolean
+  /** Devices the person enabled for this repository. Missing when the account did not say. */
+  devices?: string[]
   /** Why the account couldn't be read just now, if it couldn't. */
   problem?: string
 }

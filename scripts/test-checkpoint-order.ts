@@ -140,11 +140,35 @@ function plan(targetId: string, expectedId: string): RewindPlan {
 async function promptly<T>(value: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    return await Promise.race([value, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("a before checkpoint waited behind another capture's private pack")), 5000) })])
+    return await Promise.race([value, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("a checkpoint waited for unrelated work")), 5000) })])
   } finally { clearTimeout(timer) }
 }
 
 try {
+  {
+    const f = fixture("busy-budget"), git = new CaptureGit(), store = new WorkspaceSnapshots(git, f.storage)
+    await store.budget.configure({ mode: "evict", maxBytes: 8 * 1024 ** 2 })
+    const release = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>()
+    store.followSettlement(async () => {
+      entered.resolve()
+      await release.promise
+      return { valid: true, blockedScopes: [], settledIds: [] }
+    })
+    const pass = store.budget.run()
+    await entered.promise
+    const id = randomUUID()
+    const capture = store.beginRun(id, f.cwd).then(() => store.endRun(id))
+    try {
+      const saved = await promptly(capture)
+      assert.ok(checkpoint(f.storage, saved.id))
+    } finally {
+      release.resolve()
+      await Promise.allSettled([pass, capture])
+      store.close()
+      await git.close()
+    }
+    console.log("PASS: both boundaries publish while unrelated rewind maintenance is still reading journals")
+  }
   for (const kind of ["preview", "restore"] as const) {
     const f = fixture("wait-" + kind), git = new CaptureGit(), store = new WorkspaceSnapshots(git, f.storage)
     const pending: Promise<unknown>[] = []

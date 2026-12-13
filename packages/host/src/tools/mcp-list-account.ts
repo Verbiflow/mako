@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises"
+import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import { hostLog } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
@@ -22,7 +23,8 @@ export interface McpListAccountDeps {
   list: Pick<McpList, "servers" | "change">
   /** The account's list, and writing it; undefined with no account to follow. */
   read(): AccountMcpList | undefined
-  write(list: AccountMcpList): Promise<void>
+  /** False when the preference is staged but its account has not confirmed this edit. */
+  write(list: AccountMcpList): Promise<void | boolean>
   /** Where what this device and the account last agreed on is kept, by name: each server's fingerprint, or null. */
   file: string
   now?(): number
@@ -48,28 +50,52 @@ export function followedServers(list: AccountMcpList | undefined): McpListServer
   return Object.values(list ?? {}).flatMap((entry) => (entry.server && follows(entry.server) ? [entry.server] : []))
 }
 
+type Changes = { here: string[]; account: string[] }
+type Look = { changes: Changes; complete: boolean }
+
 export class McpListAccount {
   readonly #deps: McpListAccountDeps
-  #following: Promise<{ here: string[]; account: string[] }> | undefined
+  #following: Promise<Look> | undefined
 
   constructor(deps: McpListAccountDeps) {
     this.#deps = deps
   }
 
   /** One look; answers the names it changed here and in the account. A look asked for while one runs joins it. */
-  follow(): Promise<{ here: string[]; account: string[] }> {
+  async follow(): Promise<Changes> {
+    return (await this.#follow()).changes
+  }
+
+  /** A move may join a background look. Check its outcome and the current definitions before allowing warmup. */
+  async followForMove(): Promise<void> {
+    try {
+      const { complete } = await this.#follow()
+      if (complete) {
+        const local = (await this.#deps.list.servers()).filter(follows)
+        const account = this.#deps.read()
+        if (account && local.length === followedServers(account).length &&
+          local.every((server) => serverFingerprint(server) === serverFingerprint(account[server.name]?.server ?? undefined))) return
+      }
+    } catch {
+      // A storage or validation error may contain a definition. Only the move refusal leaves this boundary.
+    }
+    throw new Error("Couldn’t refresh MCP definitions.")
+  }
+
+  #follow(): Promise<Look> {
     this.#following ??= this.#look().finally(() => (this.#following = undefined))
     return this.#following
   }
 
-  async #look(): Promise<{ here: string[]; account: string[] }> {
+  async #look(): Promise<Look> {
     const account = this.#deps.read()
-    if (!account) return { here: [], account: [] }
+    if (!account) return { changes: { here: [], account: [] }, complete: false }
+    let complete = true
     const local = new Map((await this.#deps.list.servers()).filter(follows).map((server) => [server.name, server]))
     const agreed = await this.#agreed()
     const next: AccountMcpList = { ...account }
     const now = Math.max(this.#deps.now?.() ?? Date.now(), ...Object.values(account).map((entry) => entry.at + 1))
-    const changedHere: string[] = []
+    let changedHere: string[] = []
     const changedThere: string[] = []
     const settled: Record<string, string | null> = {}
     for (const name of new Set([...local.keys(), ...Object.keys(account), ...Object.keys(agreed)])) {
@@ -95,23 +121,42 @@ export class McpListAccount {
         else if (mine) await this.#deps.list.change({ action: "remove", name })
         changedHere.push(name)
         settled[name] = theirsAt
-      } catch (error) {
-        hostLog("tools", "a server from the account wasn't put on Mako's list", { server: name, problem: error instanceof Error ? error.message.slice(0, 200) : String(error) })
+      } catch {
+        complete = false
+        hostLog("tools", "a server from the account couldn’t be applied to Mako’s list")
         settled[name] = last
       }
     }
+    if (changedHere.length) {
+      // A change reported as applied must also be visible. Otherwise the next look could publish its absence as a removal.
+      const applied = new Map((await this.#deps.list.servers()).filter(follows).map((server) => [server.name, server]))
+      changedHere = changedHere.filter((name) => {
+        if ((serverFingerprint(applied.get(name)) ?? null) === settled[name]) return true
+        complete = false
+        settled[name] = agreed[name] ?? null
+        return false
+      })
+    }
     // Removals every device has had a month to see go, then the oldest past what the account keeps.
     for (const [name, entry] of Object.entries(next)) if (entry.server === null && entry.at < now - REMOVAL_KEPT_MS) delete next[name]
-    const kept = Object.entries(next).sort(([, left], [, right]) => right.at - left.at).slice(0, KEPT)
-    const trimmed: AccountMcpList = Object.fromEntries(kept)
-    if (changedThere.length && new TextEncoder().encode(JSON.stringify(trimmed)).byteLength > PREFERENCE_VALUE_BYTES) {
-      hostLog("tools", "Mako's MCP list is too large to follow the account; it stays on this device", { servers: kept.length })
-      return { here: changedHere, account: [] }
+    if (changedThere.length) {
+      // Only old removals may make room. Trimming an active server would remove it here on the next look.
+      const edits = new Set(changedThere)
+      const required = Object.entries(next).filter(([name, entry]) => entry.server || edits.has(name))
+      const removals = Object.entries(next).filter(([name, entry]) => !entry.server && !edits.has(name))
+      removals.sort(([, left], [, right]) => right.at - left.at)
+      const trimmed: AccountMcpList = Object.fromEntries([...required, ...removals].slice(0, KEPT))
+      const fits = required.length <= KEPT && Buffer.byteLength(JSON.stringify(trimmed)) <= PREFERENCE_VALUE_BYTES
+      if (!fits || !isDeepStrictEqual(account, this.#deps.read()) || await this.#deps.write(trimmed) === false) {
+        complete = false
+        hostLog("tools", "Mako couldn’t confirm the MCP list update. Local edits remain pending.")
+        for (const name of changedThere) settled[name] = agreed[name] ?? null
+        changedThere.length = 0
+      }
     }
-    if (changedThere.length) await this.#deps.write(trimmed)
-    await publishFile(this.#deps.file, JSON.stringify({ version: 1, servers: settled }), { mode: 0o600, dirMode: 0o700 })
-    if (changedHere.length || changedThere.length) hostLog("tools", "Mako's MCP list follows the account", { here: changedHere.join(",") || "none", account: changedThere.join(",") || "none" })
-    return { here: changedHere, account: changedThere }
+    if (!isDeepStrictEqual(agreed, settled)) await publishFile(this.#deps.file, JSON.stringify({ version: 1, servers: settled }), { mode: 0o600, dirMode: 0o700 })
+    if (changedHere.length || changedThere.length) hostLog("tools", "Mako's MCP list follows the account", { here: changedHere.length, account: changedThere.length })
+    return { changes: { here: changedHere, account: changedThere }, complete }
   }
 
   async #agreed(): Promise<Record<string, string | null>> {

@@ -1,3 +1,4 @@
+import type { DeviceMcpAct, DeviceMcpRow } from "@mako/host/contracts/device-mcp"
 import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
 import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
 import type { DeviceFollowState, PlaceUpdate } from "@mako/host/contracts/place-update"
@@ -72,6 +73,10 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
     ...device,
   })
   // What Threads elsewhere did on this Mac, as Settings › Devices lists it: a cloud Thread's command, pull and forward.
+  let tools: DeviceMcpRow[] = [{
+    id: "review", label: "Checkout flow", thread: "t-1", source: "Studio", server: "issues", tool: "lookup",
+    host: "issues.example.com", fields: [{ name: "project", type: "string", value: "shop" }, { name: "id", type: "integer", value: 42 }], variable: [], shared: false,
+  }]
   let access: DeviceAccessView = {
     setting: { elsewhere: true },
     recent: [
@@ -285,6 +290,11 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       if (!machine?.link?.threads) return null
       machine.link = { ...machine.link, threads: on ? "on" : "off" }
       return { on, byDefault: true }
+    },
+    deviceMcp: async (act: DeviceMcpAct) => {
+      if (act.kind === "share") tools = tools.map((row) => row.id === act.id ? { ...row, shared: true, variable: act.variable } : row)
+      if (act.kind === "remove") tools = tools.filter((row) => row.id !== act.id)
+      return tools
     },
     deviceAccess: async () => access,
     deviceTrust: async () => trust,

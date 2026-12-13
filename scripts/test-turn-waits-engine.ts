@@ -351,6 +351,58 @@ try {
   assert.ok(!apexTexts.some((text) => text.includes("\"Waiting an hour\"")), "a cancelled wait never fires")
   process.stdout.write("ok wait through the engine: a Fin, a time, a pull request, refusals, Stop, archive and a restart\n")
   await world.close()
+
+  // Some drivers address a session and await its ownership before they actually send Stop.
+  // The old turn ends during that wait. A new prompt must not reach the same driver yet.
+  const firstTurn = Promise.withResolvers<void>()
+  const secondTurn = Promise.withResolvers<void>()
+  const interrupt = Promise.withResolvers<void>()
+  const ack = Promise.withResolvers<void>()
+  let stops = 0
+  const race = new AgentsWorld({
+    root: join(root, "stop-race"),
+    script: async turn => {
+      if (turn.text.endsWith("First turn")) firstTurn.resolve()
+      else if (turn.text.endsWith("Second turn")) secondTurn.resolve()
+      else return "ok"
+      await turn.world.hold(turn.conversation)
+      return "Done."
+    },
+    cancelling: async () => {
+      stops++
+      interrupt.resolve()
+      await ack.promise
+    },
+  })
+  try {
+    const { conversation, caller } = await race.apex("claude", "full")
+    const first = race.say(conversation, "First turn")
+    await firstTurn.promise
+    const arm = async (description: string) => armed(await race.agents.turnWait(caller, { description, seconds: 3600, clientKey: description }))
+    await arm("first")
+    const stop = () => race.live.cancelCurrent(conversation, first, id => race.agents.threadStopped(id, "stop"))
+    const one = stop()
+    await interrupt.promise
+    assert.equal(race.store.armedTurnWaitOf(conversation), undefined)
+    await arm("replacement")
+    const duplicate = stop()
+    race.release(conversation)
+    await race.settle(100)
+    const second = race.say(conversation, "Second turn")
+    assert.equal(race.live.snapshot(conversation)?.requests.find(request => request.id === second)?.status, "queued")
+    assert.equal(race.store.armedTurnWaitOf(conversation)?.description, "replacement")
+    ack.resolve()
+    assert.deepEqual(await Promise.all([one, duplicate]), [true, true])
+    await secondTurn.promise
+    assert.equal(await stop(), false)
+    assert.equal(stops, 1)
+    assert.equal(race.live.activeRequest(conversation), second)
+    assert.equal(race.store.armedTurnWaitOf(conversation)?.description, "replacement")
+    console.log("Stop targets one request across an asynchronous driver, duplicates and a newer wait")
+  } finally {
+    ack.resolve()
+    await race.close()
+  }
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

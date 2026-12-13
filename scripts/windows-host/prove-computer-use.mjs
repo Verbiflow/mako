@@ -98,7 +98,6 @@ return {observed: view.nodes.length, field: field.ref, appshot: Object.keys(shot
     MAKO_PROOF_GROK_VERSION: GROK_VERSIONS.tested,
     MAKO_PROOF_COMPUTER_PROGRAM: program,
     MAKO_PROOF_COMPUTER_RESULT: computerResult,
-    MAKO_PROOF_CONTROL_CLI: join(repo, "packages", "control-runtime", "dist", "control-cli.js"),
     ...(videoHelper && { MAKO_VIDEO_HELPER: videoHelper }),
   }
   for (const key of ["ELECTRON_RUN_AS_NODE", "VITE_DEV_SERVER_URL", "NODE_OPTIONS", "MAKO_WEB_SOCKET"]) delete env[key]

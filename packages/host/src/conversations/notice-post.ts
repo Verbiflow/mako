@@ -56,8 +56,10 @@ export function accountNotices(link: () => NoticeLink | null, fetching: typeof f
  * while its runtime's link last agreed that the account holds notices; signed out, or in a build with no cloud, it
  * isn't, and nothing is posted or asked.
  */
-export function deviceTree(account: () => Pick<CloudAccount, "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "carriesTree"> | undefined): TreeAccount {
+export function deviceTree(account: () => Pick<CloudAccount, "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "carriesTree" | "accountId"> | undefined, consent?: { load(): Promise<void>; allowed(): boolean }): TreeAccount {
   return {
+    loadConsent: consent?.load,
+    source: () => consent?.allowed() && account()?.carriesTree?.(true) ? account()?.accountId?.() : undefined,
     open: () => account()?.holdsTreeNotices?.() === true,
     carries: () => account()?.carriesTree?.() === true,
     post: async (body): Promise<NoticePosted> => {

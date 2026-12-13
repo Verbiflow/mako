@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { MOVE_WORDS } from "@/lib/move-words"
+import { handoffProgress, MOVE_WORDS } from "@/lib/move-words"
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, CloudIcon, LaptopIcon, MoonIcon, RotateCwIcon, ServerIcon } from "lucide-react"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import { setComposerHarness } from "@/state/thread-tuning"
@@ -42,7 +42,7 @@ function stepDetail(move: ShownMove, here: string): string {
       case "packing":
         return move.handOff ? `Its worktree and sessions go ahead while its agent keeps working on ${mac}.` : `Its worktree and sessions go ahead while it still runs on ${mac}.`
       case "pausing":
-        return "Its turn stops where it is. What it did so far is saved and goes with it."
+        return handoffProgress(there)
       case "handing-over":
       case "moving":
         return `${mac} let go of it; nothing runs it until ${there} takes it.`
@@ -60,7 +60,7 @@ function stepDetail(move: ShownMove, here: string): string {
       case "packing":
         return move.handOff ? `Its worktree and sessions go ahead while its agent keeps working on ${mac}.` : `Its worktree and sessions go ahead while it still runs on ${mac}.`
       case "pausing":
-        return "Its turn stops where it is. What it did so far is saved and goes with it."
+        return handoffProgress(there)
       case "handing-over":
       case "moving":
         return `${mac} let go of it; nothing runs it until a cloud machine takes it.`

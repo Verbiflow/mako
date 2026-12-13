@@ -308,38 +308,37 @@ async function sampleTheLoop(on) {
 /**
  * A task's first computer call as the host makes it, in this process: cold,
  * when the call starts the task's worker, and warm, when it takes the spare a
- * pool loads once a task has used the computer. The CLI's calls reach the
+ * pool loads for another listening task. The CLI's calls reach the
  * same worker through the same socket.
  */
 async function firstComputerCalls() {
   const { ControlWorkers, startDesktopControlSession } = await import("@mako/control-runtime/session")
-  const workers = new ControlWorkers({ quietMs: 60_000 })
+  const workers = new ControlWorkers()
   const opened = []
-  const timedFirstCall = async (taskId) => {
+  const launch = async (taskId) => {
     const session = await startDesktopControlSession({ taskId }, { workers })
     opened.push(session)
+    return session
+  }
+  const timedFirstCall = async (session) => {
     const began = performance.now()
     await session.request({ method: "status" }, AbortSignal.timeout(20_000))
-    return { ms: Math.round((performance.now() - began) * 10) / 10, pid: session.pid }
+    return Math.round((performance.now() - began) * 10) / 10
   }
   try {
-    const cold = await timedFirstCall("measure-cold")
+    const cold = await timedFirstCall(await launch("measure-cold"))
+    assert.equal(workers.sparePid, undefined, "a lone session has no use for a spare")
     const warm = []
-    let taken = cold.pid
     for (let index = 0; index < 3; index++) {
-      const deadline = Date.now() + 20_000
-      while (!workers.sparePid || workers.sparePid === taken) {
-        assert.ok(Date.now() < deadline, "A spare loads once a task has used the computer")
-        await delay(20)
-      }
-      const spare = workers.sparePid
+      const session = await launch(`measure-warm-${index}`)
       await workers.spareLoaded()
-      const call = await timedFirstCall(`measure-warm-${index}`)
-      assert.equal(call.pid, spare, "The next task's first call takes the spare")
-      warm.push(call.ms)
-      taken = call.pid
+      const spare = workers.sparePid
+      assert.ok(spare, "a spare loads for the next task")
+      warm.push(await timedFirstCall(session))
+      assert.equal(session.pid, spare, "the next task's first call takes the spare")
+      assert.equal(workers.sparePid, undefined, "all listening tasks now have workers")
     }
-    return { coldFirstCallMs: cold.ms, warmFirstCallMs: warm, warmMedianMs: [...warm].sort((a, b) => a - b)[1] }
+    return { coldFirstCallMs: cold, warmFirstCallMs: warm, warmMedianMs: [...warm].sort((a, b) => a - b)[1] }
   } finally {
     for (const session of opened) await session.close()
     await workers.close()

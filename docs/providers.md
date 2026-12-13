@@ -1858,9 +1858,10 @@ and Provide writes each straight to the account by that repository or the Thread
 (`VariablePut`, sealed in its vault as Settings' are): the desk through its host
 (`mako:variables-put`, which prints the value at once), a browser and the phone
 under their own sign-in (`setVariablesWriter`, the gateway's `PUT /variables`).
-Only then is the ask allowed, whose answer carries no value. The allow checks each
-name is set, turns the project on here when it wasn't, and has the conversation's
-provider start again on the Thread's values before its next message
+Only then is the ask allowed. Its answer carries no value. The host checks the original
+repository and each name. The permission to use project variables on a device
+stays as the person set it in Settings. If enabled, the conversation's
+provider starts again on the Thread's values before its next message
 (`LiveConversations.refreshEnvironment`: an idle provider closes and wakes for the
 note, never on the values its last start kept for a quick wake; one holding a
 background task or a subagent, or a harness that can't reopen its session, keeps

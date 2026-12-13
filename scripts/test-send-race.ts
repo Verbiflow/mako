@@ -42,7 +42,7 @@ import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts
  *    their messages, which is the order the messages arrived at it.
  * 4. Nothing stuck: no message is left queued or sending, the session is idle, and it takes the next message.
  *
- *   npm run test:send-race [-- --runs <n>] [--seed <n>]
+ *   npx tsx scripts/test-send-race.ts [--runs <n>] [--seed <n>]
  */
 const { values } = parseArgs({ options: { runs: { type: "string", default: "150" }, seed: { type: "string" } } })
 const RUNS = Number(values.runs)
@@ -50,7 +50,7 @@ const RUNS = Number(values.runs)
 const PROMPT_PATIENCE_MS = 60_000
 const SEED = values.seed === undefined ? Math.floor(Math.random() * 2 ** 31) : Number(values.seed)
 
-/** A small seeded generator (mulberry32), so a failing run is repeated with its seed. */
+/** A seed fixes the draws. Scheduling still affects which retry takes the next one. */
 function generator(seed: number) {
   let state = seed >>> 0
   const next = () => {
@@ -74,6 +74,8 @@ type Heard = { kind: "turn" | "steer"; id: string; text: string }
 const heard: Heard[] = []
 /** While set, each turn runs until the case ends it (`held`). */
 let holding = false
+/** A steer the harness can answer after its caller loses the connection. */
+let delayedSteer: { entered: () => void; checking: () => void; answer: Promise<void> } | undefined
 const held: Array<() => void> = []
 /** Turns running now, by conversation: never more than one. */
 const turning = new Map<string, number>()
@@ -98,7 +100,10 @@ function harness(owner: () => LiveConversations): ProviderLiveDriver {
       hears: "at its next step",
       via: "Injected driver fixture",
       steer: async (id, input) => {
-        await delay(random.int(4))
+        if (delayedSteer) {
+          delayedSteer.entered()
+          await delayedSteer.answer
+        } else await delay(random.int(4))
         const session = sessions.get(id)
         if (session?.status !== "running" || session.nativeRunId !== input.expectedRunId) return { kind: "not-accepted", reason: "The turn ended" }
         heard.push({ kind: "steer", id: input.id, text: input.text })
@@ -252,9 +257,8 @@ const HeldSchema = z.object({ requests: z.array(z.object({ id: z.string() }).loo
 type Sent = { text: string; client: Client; ids: string[]; steered?: string }
 
 /**
- * A message sent the way the renderer sends it (`sendTo`): under one request ID, asked again under it after a lost
- * answer until the host has it (`replayUnconfirmedPrompts`), never under another. A refusal hands the words back, and
- * the person sends them again.
+ * Deliberately ask again under one request ID to stress the owner's duplicate handling. A real desk reconciles
+ * an unknown result by receipt. A refusal hands the words back and the person can send them again.
  */
 async function prompt(client: Client, conversation: string, message: Sent, losesReply: boolean, requestId: string = randomUUID()): Promise<void> {
   if (!message.ids.includes(requestId)) message.ids.push(requestId)
@@ -294,24 +298,30 @@ async function steer(client: Client, conversation: string, message: Sent, id: st
   if (!message.ids.includes(id)) message.ids.push(id)
   const running = owner.snapshot(conversation)?.requests.find((request) => request.status === "dispatching")
   if (!running) return prompt(client, conversation, message, false, id)
+  let state: string | undefined
   try {
     const action = ActionSchema.parse(await call(client, "mako:live-action", [conversation, { kind: "steer", id, requestId: running.id, text: message.text, attachments: [] }]))
-    if (action.state.kind !== "not-accepted") {
-      message.steered = id
-      return
-    }
+    state = action.state.kind
   } catch (error) {
     const snapshot = owner.snapshot(conversation)
-    const receipt = snapshot?.control?.actions?.find((action) => action.input.id === id)
-    if (receipt && receipt.state.kind !== "not-accepted") {
-      message.steered = id
-      return
-    }
+    state = snapshot?.control?.actions?.find((action) => action.input.id === id)?.state.kind
     if (snapshot?.requests.some((request) => request.id === id)) return
-    if (!receipt && error instanceof RuntimeDisconnectedError) {
+    if (!state && error instanceof RuntimeDisconnectedError) {
       await delay(2 + random.int(6))
       return steer(client, conversation, message, id)
     }
+  }
+  // The link can drop while the harness still decides. Only the final receipt can authorize the fallback.
+  if (state === "dispatching") {
+    delayedSteer?.checking()
+    await until("the owner settles the steer", () => {
+      state = owner.snapshot(conversation)?.control?.actions?.find((action) => action.input.id === id)?.state.kind
+      return state !== undefined && state !== "dispatching"
+    })
+  }
+  if (state && state !== "not-accepted") {
+    message.steered = id
+    return
   }
   await delay(random.int(3))
   return prompt(client, conversation, message, false, id)
@@ -461,6 +471,10 @@ async function run(index: number): Promise<void> {
     const action = owner.snapshot(conversation)?.control?.actions?.find((each) => each.input.id === message.steered)
     // A steer a restart cut off before the harness confirmed it is said as unconfirmed, and never sent again.
     if (action?.state.kind === "uncertain" && reached.length === 0) continue
+    if (reached.length !== 1) console.error(JSON.stringify({
+      restarting, action: action?.state.kind,
+      messages: message.ids.map(id => ({ id, arrived: [...arrivals.values()].some(ids => ids.includes(id)), admitted: admittedBy.has(id), status: requests.find(request => request.id === id)?.status })),
+    }))
     assert.equal(reached.length, 1, `${label}: "${message.text}" reached the harness once, not ${reached.length} times: ${JSON.stringify(heard)}`)
     if (message.steered) {
       steered++
@@ -560,9 +574,49 @@ async function cases(): Promise<void> {
   console.log("send race cases: a restart pauses the queue and Resume sends it once; one ID is a steer or a message, never both")
 }
 
+/** The gateway loses the phone's answer while the harness can still accept the steer or refuse it. */
+async function disconnectedSteer(endsFirst: boolean): Promise<void> {
+  const conversation = randomUUID()
+  await owner.start("race", CWD, { conversationId: conversation })
+  await until("the phone fixture connects", () => owner.snapshot(conversation)?.session.connection === "connected")
+  const entered = Promise.withResolvers<void>()
+  const checking = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  delayedSteer = { entered: entered.resolve, checking: checking.resolve, answer: answer.promise }
+  holding = true
+  await call("phone", "mako:live-prompt", [conversation, randomUUID(), "a turn", [], undefined])
+  await until("the phone sees the running turn", () => owner.snapshot(conversation)?.session.status === "running")
+  await until("the phone has a steer target", () => Boolean(owner.snapshot(conversation)?.control?.bindings[0]?.path))
+  const message: Sent = { text: "phone follow-up", client: "phone", ids: [] }
+  const id = randomUUID()
+  const receipt = () => owner.snapshot(conversation)?.control?.actions?.find((action) => action.input.id === id)?.state.kind
+  const sending = steer("phone", conversation, message, id)
+  await Promise.race([entered.promise, sending])
+  assert.equal(receipt(), "dispatching")
+  served.close()
+  await Promise.race([checking.promise, sending])
+  assert.equal(message.steered, undefined, "an in-flight receipt does not establish delivery")
+  assert.ok(!admittedBy.has(id))
+  served = await serveHostThroughGateway(await gateway.connectRuntime(), mac)
+  holding = false
+  const finish = held.shift()!
+  if (endsFirst) finish()
+  answer.resolve()
+  await sending
+  delayedSteer = undefined
+  if (!endsFirst) finish()
+  assert.equal(receipt(), endsFirst ? "not-accepted" : "accepted")
+  assert.equal(admittedBy.has(id), endsFirst)
+  if (endsFirst) await until("the refused steer runs as the next turn", () => requestsOf(conversation).some(request => request.id === id && request.status === "completed"))
+  assert.deepEqual(message.ids, [id])
+  assert.deepEqual(heard.filter(each => each.id === id).map(each => each.kind), [endsFirst ? "turn" : "steer"])
+}
+
 try {
   await cases()
   for (let index = 0; index < RUNS; index++) await run(index)
+  await disconnectedSteer(true)
+  await disconnectedSteer(false)
   console.log(`send race: ${RUNS} runs (seed ${SEED}), ${messages} messages from three clients at once: ${steered} steered, ${retaken} taken twice from the account, ${lostReplies} replies lost and asked again, ${cuts} gateway cuts, ${restarts} host restarts (${paused} messages paused by them and resumed); each reached the harness once, one turn at a time in arrival order, nothing left queued`)
 } finally {
   served.close()

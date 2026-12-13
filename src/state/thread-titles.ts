@@ -30,7 +30,7 @@ let told: ThreadTitleEntry[] | null = null
 function merge(byThread: Readonly<Record<string, ThreadTitle>>, entries: readonly ThreadTitleEntry[]): Readonly<Record<string, ThreadTitle>> {
   let next: Record<string, ThreadTitle> | undefined
   for (const entry of entries) {
-    const current = byThread[entry.thread]
+    const current = (next ?? byThread)[entry.thread]
     if (entry.title === null) {
       if (!current) continue
       next ??= { ...byThread }

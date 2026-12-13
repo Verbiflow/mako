@@ -1,7 +1,7 @@
 import { createReadStream, existsSync } from "node:fs"
 import { mkdir, mkdtemp, rm, statfs } from "node:fs/promises"
 import { join } from "node:path"
-import { fetch as fetchWith } from "undici"
+import { heavy } from "../base/heavy-packages.js"
 import type { ActivityMark } from "@mako/protocol"
 import { MACHINE_SAVE_EVERY_MS, MachineSaveSchema, diskLevel, type Disk, type MachineSave, type SaveProblem, type SavedConversation } from "@mako/protocol/saves"
 import type { MoveCarryRef, MoveCheckpoint } from "@mako/protocol/moves"
@@ -297,6 +297,7 @@ export class MachineSaves {
   }
 
   async #put(link: MachineSaveLink, save: MachineSave): Promise<void> {
+    const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
     const response = await fetchWith(link.save.url, {
       method: "PUT",
       headers: { authorization: link.save.authorization, "content-type": "application/json" },
@@ -319,6 +320,7 @@ export class MachineSaves {
 /** The checkpoint sent beside the Thread's records, unless the account has it already. */
 export async function sendCheckpoint(records: RecordsLink, checkpoint: MoveCheckpoint, file: string): Promise<void> {
   const url = `${records.base}/checkpoints/${checkpoint.sha256}`
+  const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const kept = await fetchWith(url, { method: "HEAD", headers: { authorization: records.authorization }, signal: AbortSignal.timeout(30_000) })
   if (kept.ok) return
   if (kept.status !== 404) throw new Error(`the cloud couldn't say whether it has the checkout: it answered ${kept.status}`)

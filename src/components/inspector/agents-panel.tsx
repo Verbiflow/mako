@@ -1,3 +1,4 @@
+import { useCloudHold } from "@/state/cloud-recovery"
 import { useExit } from "@/components/ui/exit-motion"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { useIsMadeApex } from "@/state/apexes"
@@ -6,7 +7,7 @@ import { agentsChipReading } from "@/state/agents-offered"
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { ChevronDownIcon, GitBranchIcon, HourglassIcon, SquareIcon } from "lucide-react"
 import { acp, useAcp } from "@/state/acp"
-import { useAcpConversation, useRailAcp, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
+import { stopLabel, useAcpConversation, useRailAcp, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
 import { toggleAgentsPanel } from "@/state/window-routes"
 import { shallowEqual } from "@/state/store"
 import { useThreads } from "@/state/threads"
@@ -160,7 +161,8 @@ export function ConversationAgents({
     return { waiting: rest ? backgroundWorkText(rest) : undefined, unnamed: work?.unnamed ?? 0 }
   }, shallowEqual)
   // A stop under way is said with the batches, which the rail's store doesn't repeat: read from the conversation's own entry.
-  const stopping = useAcpConversation(conversation, (live) => (live?.kind === "live" ? live.canceling : false))
+  const held = useCloudHold(conversation)
+  const stopping = useAcpConversation(conversation, (live) => (live?.kind === "live" ? stopLabel(live) : undefined))
   return (
     <AgentRoster
       conversation={conversation}
@@ -172,7 +174,7 @@ export function ConversationAgents({
       apexTitle={apexTitle}
       litChild={litChild}
       onOpenChild={thread ? openChild : undefined}
-      stopping={stopping}
+      stopping={held ? "Needs recovery" : stopping}
       {...background}
     />
   )
@@ -214,7 +216,7 @@ function AgentRoster({
   waiting?: string
   /** Work the provider counts without naming it. */
   unnamed: number
-  stopping: boolean
+  stopping?: string
 }) {
   useHarnessIdentity()
   const capability = useThreads((state) => descriptorFor(state, provider)?.capabilities.nativeAgents)
@@ -254,11 +256,11 @@ function AgentRoster({
       {waiting && conversation ? (
         <button
           type="button"
-          disabled={stopping}
+          disabled={!!stopping}
           onClick={() => void acp.stopBackground(conversation)}
           className="pressable ml-auto shrink-0 px-1.5 py-0.5 text-label text-faint hover:bg-fill-hover hover:text-foreground disabled:opacity-40"
         >
-          {stopping ? "Stopping" : "Stop all"}
+          {stopping ?? "Stop all"}
         </button>
       ) : null}
     </div>
@@ -315,6 +317,7 @@ const marks = {
 export const AgentRow = memo(function AgentRow({ agent, conversation, transcript = true }: { agent: NativeAgent; conversation?: string; transcript?: boolean }) {
   useHarnessIdentity()
   const [expanded, setExpanded] = useState(false)
+  const held = useCloudHold(conversation)
   const [stopping, setStopping] = useState(false)
   const active = isActiveNativeAgent(agent)
   const work = agent.work ?? "agent"
@@ -401,7 +404,7 @@ export const AgentRow = memo(function AgentRow({ agent, conversation, transcript
           type="button"
           aria-label={`Stop ${agent.title || kind}`}
           title="Stop this one; the rest keeps running"
-          disabled={stopping}
+          disabled={!!held || stopping}
           onClick={() => {
             setStopping(true)
             void acp.stopAgent(conversation, agent.nativeId).finally(() => setStopping(false))

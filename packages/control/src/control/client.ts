@@ -1492,6 +1492,9 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
       const job = await startJob(onlyDevice("run"), options)
       return job.wait({ ...(options.onOutput && { onOutput: options.onOutput }), ...(options.keep !== undefined && { keep: options.keep }) })
     },
+    /** One opted-in tool, with that device's sign-in. Only its text comes back. */
+    mcp: async (options: { server: string; tool: string; args: Record<string, string | number | boolean>; reason: string; key: string }): Promise<string> =>
+      StringSchema.parse(await onlyDevice("mcp")("mcp-call", { ...options })),
     /** A command on another device, left running: read its output as it comes, write to it, stop it. */
     start: (options: Omit<RunOptions, "onOutput" | "keep">): Promise<DeviceJob> => startJob(onlyDevice("start"), options),
     /** A file or folder on another device into `local` here (this Thread's data folder when relative), by content. */

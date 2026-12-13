@@ -196,6 +196,7 @@ export function machineTree(link: () => NoticeLink | null, fetching: typeof fetc
   const notices = accountNotices(link, fetching)
   return {
     open: () => link() !== null,
+    carries: () => link() !== null,
     post: (body) => notices.post(body),
     edge: async (ask): Promise<TreeEdgeAnswer | "unserved"> => {
       const called = await callAccount(link, machineTreeEdgesPath, "POST", JSON.stringify(ask), fetching)

@@ -59,7 +59,6 @@ export async function startDesktopControlSession(
   const sessionFile = join(files, "session.json")
   let state: "waiting" | "starting" | "running" | "ended" = "waiting"
   let worker: ControlWorker | undefined
-  let starting: Promise<void> | undefined
   const waiting: Socket[] = []
   let ended!: (reason: "stopped" | "failed") => void
   const exited = new Promise<"stopped" | "failed">((resolve) => { ended = resolve })
@@ -71,46 +70,58 @@ export async function startDesktopControlSession(
   const over = () => state === "ended"
   const closed = (connection: Socket) =>
     refuseControlConnection(connection, { code: "session-closed", message: "This task's Local Control session has ended; no action was dispatched." })
-  const release = async (reason: "stopped" | "failed") => {
-    state = "ended"
-    for (const connection of waiting.splice(0)) closed(connection)
-    await listener?.close()
-    await rm(directory, { recursive: true, force: true })
-    ended(reason)
-  }
+  const finish = (reason: "stopped" | "failed", fault?: { code: string; message: string }) =>
+    (closing ??= (async () => {
+      state = "ended"
+      if (descriptor) workers.ended(descriptor.session)
+      for (const connection of waiting.splice(0)) {
+        if (fault) refuseControlConnection(connection, fault)
+        else closed(connection)
+      }
+      // Stop the worker even when it hasn't acknowledged the handoff. A failed
+      // stop must still close the listener and remove the launch files.
+      const results = await Promise.allSettled([
+        Promise.resolve().then(() => worker?.stop()),
+        Promise.resolve().then(() => listener?.close()),
+      ])
+      try {
+        await rm(directory, { recursive: true, force: true })
+        if (results.some((result) => result.status === "rejected"))
+          throw new Error("Local Control cleanup failed")
+      } catch (error) {
+        ended("failed")
+        throw error
+      }
+      ended(reason)
+    })())
+  const close = () => finish("stopped")
+  const failed = (error?: ControlFault) => finish("failed", error ? { code: error.code, message: error.message } : {
+    code: "session-start-failed",
+    message: "Local Control couldn't start for this task; no action was dispatched. Start a new task to try again.",
+  })
   const start = async (session: SessionDescriptor) => {
     state = "starting"
     try {
-      const taken = workers.take()
+      const taken = workers.take(session.session)
       worker = taken
+      // Exit can precede either grant. The launch still owns every parked connection.
+      void taken.exited.then((reason) => state === "starting" ? failed() : finish(reason)).catch(() => {})
       const native = options.native ? await options.native() : input.native
+      if (over()) return
       const browser = options.browser ? await options.browser() : input.browser
+      if (over()) return
       const onDemand = native ? undefined : options.wantNative
       await taken.bind({ ...input, native, browser, ...(onDemand && { nativeOnDemand: true as const }) }, session, files, listener!.server, onDemand)
       if (over()) return
       state = "running"
+      workers.bound(session.session)
       for (const connection of waiting.splice(0)) taken.hand(connection, closed)
       // Windows: this process goes on accepting, and relays each connection to the worker.
       if (!onWindows()) await listener!.release()
-      void taken.exited.then((reason) => { if (!over()) void release(reason) })
     } catch (error) {
-      const fault = error instanceof ControlFault ? { code: error.code, message: error.message } : {
-        code: "session-start-failed",
-        message: "Local Control couldn't start for this task; no action was dispatched. Start a new task to try again.",
-      }
-      for (const connection of waiting.splice(0)) refuseControlConnection(connection, fault)
-      void worker?.stop()
-      if (!over()) await release("failed")
+      await failed(error instanceof ControlFault ? error : undefined).catch(() => {})
     }
   }
-
-  const close = (): Promise<void> =>
-    (closing ??= (async () => {
-      state = "ended"
-      await starting
-      await worker?.stop()
-      await release("stopped")
-    })())
 
   try {
     await mkdir(files, { mode: 0o700 })
@@ -124,6 +135,7 @@ export async function startDesktopControlSession(
       ...(listener.proof && { proof: listener.proof }),
     }
     const session = descriptor
+    workers.listening(session.session)
     listener.server.on("connection", (connection: Socket) => {
       if (state === "running" && worker) return worker.hand(connection, closed)
       if (state === "ended") return closed(connection)
@@ -135,7 +147,7 @@ export async function startDesktopControlSession(
       connection.on("error", dropped)
       connection.once("close", dropped)
       waiting.push(connection)
-      if (state === "waiting") starting = start(session)
+      if (state === "waiting") void start(session)
     })
     await writeFile(sessionFile, JSON.stringify(descriptor) + "\n", { mode: 0o600, flag: "wx" })
     const executable = options.executable ?? process.execPath
@@ -145,7 +157,7 @@ export async function startDesktopControlSession(
       const batch = (text: string) => text.replaceAll("%", "%%")
       await writeFile(
         command,
-        `@echo off\r\nsetlocal\r\nset "ELECTRON_RUN_AS_NODE=1"\r\nset "MAKO_CONTROL_SESSION_FILE=${batch(sessionFile)}"\r\n"${batch(executable)}" "${batch(cli)}" %*\r\n`,
+        `@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\nset "MAKO_CONTROL_SESSION_FILE=${batch(sessionFile)}"\r\n"${batch(executable)}" "${batch(cli)}" %*\r\n`,
         { flag: "wx" }
       )
     } else await writeFile(

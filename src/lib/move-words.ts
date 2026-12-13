@@ -16,6 +16,10 @@ export function macWords(vantage: MoveVantage): string {
   return vantage.kind === "here" ? localWords("this Mac") : vantage.mac
 }
 
+export function handoffProgress(device?: string): string {
+  return `Mako is saving the latest changes. The turn will continue automatically ${device ? `on ${device}` : "in the cloud"}.`
+}
+
 /** A step of a move to the cloud. */
 export function cloudStepWords(step: string, handOff: boolean): string {
   switch (step) {
@@ -24,7 +28,7 @@ export function cloudStepWords(step: string, handOff: boolean): string {
     case "packing":
       return handOff ? "Sending ahead" : "Sending its work ahead"
     case "pausing":
-      return "Pausing the turn"
+      return "Saving your work"
     case "handing-over":
     case "moving":
       return "Handing over"

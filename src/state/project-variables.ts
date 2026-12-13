@@ -1,3 +1,5 @@
+import { pathInside } from "@mako/host/contracts/worktree-paths"
+import { worktreesStore } from "@/state/worktrees"
 import { toast } from "sonner"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
 import { variableValueProblem, type ProjectVariableRemove, type ProjectVariablesView, type ProjectVariableWrite, type VariablePut, type VariableScope } from "@mako/host/contracts/project-variables"
@@ -41,7 +43,10 @@ function settled(folder: string, view: ProjectVariablesView | undefined, failure
     const failed = { ...state.failed }
     if (failure) failed[folder] = failure
     else delete failed[folder]
-    return { byFolder: view ? { ...state.byFolder, [folder]: view } : state.byFolder, busy, failed }
+    const byFolder = { ...state.byFolder }
+    if (view) byFolder[folder] = view
+    else if (!state.busy[folder]) delete byFolder[folder]
+    return { byFolder, busy, failed }
   })
 }
 
@@ -50,21 +55,30 @@ function said(text: string): string {
   return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, "")
 }
 
+// A newer read or a change supersedes any response still on its way.
+const reading = new Map<string, symbol>()
+
 /** Reads the project's variables again; undefined where the host can't keep them. */
 export async function readProjectVariables(folder: string): Promise<ProjectVariablesView | undefined> {
   // A browser has no Mac's folders to read; it writes a card's values through the gateway alone.
-  if (!hasBridge() || browserWriter) return undefined
+  if (!hasBridge() || browserWriter || projectVariablesStore.get().busy[folder]) return undefined
+  const request = Symbol()
+  reading.set(folder, request)
   try {
     const view = await getMako().projectVariables(folder)
+    if (reading.get(folder) !== request) return undefined
     settled(folder, view)
     return view
   } catch (error) {
-    settled(folder, undefined, said(error instanceof Error ? error.message : String(error)))
+    if (reading.get(folder) === request) settled(folder, undefined, said(error instanceof Error ? error.message : String(error)))
     return undefined
+  } finally {
+    if (reading.get(folder) === request) reading.delete(folder)
   }
 }
 
 async function change(folder: string, what: string, work: () => Promise<ProjectVariablesView>): Promise<ProjectVariablesView | undefined> {
+  reading.delete(folder)
   projectVariablesStore.set((state) => ({ busy: { ...state.busy, [folder]: what } }))
   try {
     const view = await work()
@@ -134,13 +148,12 @@ export function setProjectVariablesHere(folder: string, on: boolean) {
 
 /** The project's Threads this window knows, for a Thread's own variable: by ID, with the name the person sees. */
 export function projectThreads(root: string): Array<{ id: string; title: string }> {
-  const name = root.split("/").filter(Boolean).at(-1)
+  const { folderMap } = worktreesStore.get()
   const seen = new Map<string, string>()
   for (const conversation of Object.values(acpStore.get().conversations)) {
     const id = "threadId" in conversation ? conversation.threadId : undefined
-    if (!id || seen.has(id)) continue
-    const inProject = conversation.cwd === root || conversation.cwd.startsWith(`${root}/`) || conversation.cwd.split("/").filter(Boolean).at(-1) === name
-    if (!inProject) continue
+    if (!id || seen.has(id) || conversation.elsewhere) continue
+    if (!pathInside(root, folderMap(conversation.cwd) ?? conversation.cwd)) continue
     seen.set(id, threadTitle(id) ?? conversation.threadTitle ?? conversation.title ?? "Untitled Thread")
   }
   return [...seen].map(([id, title]) => ({ id, title })).sort((left, right) => left.title.localeCompare(right.title))
@@ -158,13 +171,9 @@ export function canProvideHere(provide: VariablesProvide): boolean {
   return Boolean(browserWriter ? putTarget(provide) : hasBridge())
 }
 
-/**
- * Values an agent asked for (`variables` ask), typed on its card: each written to the account by the repository or
- * Thread the ask names, sealed there as Settings' are, then, on a Mac, its Threads of the project turned on to them if
- * they weren't (the host does it too as it allows, for a card answered elsewhere). True once every one landed; the card
- * answers the ask only then. A value isn't kept past its call.
- */
+/** Providing values never enables a project on the answering device or the one running the Thread. */
 export async function provideVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>): Promise<boolean> {
+  if (!variablesReady(provide.names, values) && !provide.server) return false
   if (provide.server) return provideServerValues(provide.server, provide, values)
   const target = putTarget(provide)
   const writer = browserWriter ?? (target && hasBridge() ? (put: VariablePut) => getMako().variablesPut(put) : undefined)
@@ -179,9 +188,6 @@ export async function provideVariables(provide: VariablesProvide, values: Readon
       toast.error("Mako couldn't save that", { description: said(error instanceof Error ? error.message : "The account didn't take it. Try again.") })
       return false
     }
-    if (browserWriter || provide.machine) return true
-    const view = await readProjectVariables(provide.cwd)
-    if (view?.here === false && !(await setProjectVariablesHere(provide.cwd, true))) return failedToast(provide.cwd)
     return true
   }
   const folder = provide.cwd
@@ -190,7 +196,6 @@ export async function provideVariables(provide: VariablesProvide, values: Readon
     if (!value) return false
     if (!(await writeProjectVariable(folder, { name, scope: provide.scope, value, ...(provide.thread && { thread: provide.thread }) }))) return failedToast(folder)
   }
-  if (projectVariablesStore.get().byFolder[folder]?.here === false && !(await setProjectVariablesHere(folder, true))) return failedToast(folder)
   return true
 }
 

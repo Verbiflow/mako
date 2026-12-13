@@ -392,7 +392,7 @@ export class LiveDispatch {
     }
     if (actions.blocks(resident)) return
     // Nor while an access change is on its way to the harness: `setMode` drains again once it answers.
-    if (resident.modeChanging) return
+    if (resident.modeChanging || resident.cancelling) return
     // Queued work stays queued, not held: cancelling a move starts it again.
     if (!this.access.moves.executes(resident)) return
     // Nor while this Mac checks with its account after it was away: its Session may have continued in the cloud.
@@ -564,6 +564,7 @@ export class LiveDispatch {
       this.access.storageFailed(resident, { error })
       return
     }
+    resident.lastDispatch = attemptId
     if (liveStages.heard) liveStages.publish({ stage: "dispatching", conversation: resident.snapshot.session.id, request: request.id })
     const generation = resident.generation
     // Whether this prompt carries an Apex's roster after its harness forgot it (`rosterForgotten`): the handoff clears

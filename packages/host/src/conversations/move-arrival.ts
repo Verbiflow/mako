@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
-import { fetch as fetchWith } from "undici"
+import { heavy } from "../base/heavy-packages.js"
 import { z } from "zod"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { Git } from "@mako/git"
@@ -157,6 +157,8 @@ export async function openArriving(
 
 export type MoveArrivalDeps = {
   git: Git
+  /** The account supplies definitions only. Credentials remain with the destination's own store. */
+  refreshMcp?(): Promise<void>
   /** The machine's link to its Thread's records at the gateway, while it has one. */
   records(): RecordsLink | undefined
   /** The folder this machine's agent made the clone at. */
@@ -185,7 +187,7 @@ export type MoveArrivalDeps = {
    */
   open(session: ArrivingSession): Promise<void>
   /** This machine's store takes the Thread under the device's IDs (`ThreadStore.takeArrival`), once per move. */
-  take(handoff: Handoff): void
+  take(handoff: Handoff, adopt?: () => void): void | Promise<void>
   /** Reads ahead what a start of `harness` reads first (its catalog), so the sessions open quickly as the move arrives. */
   warm(harness: string, folder: string, tuning?: SessionSettings): Promise<void>
   /** Whether the account gave this machine a sign-in for the harness; undefined before it gave any set. */
@@ -205,7 +207,7 @@ export type MoveArrivalDeps = {
   /** This machine's journal takes the Thread's file history carried with it (`Attribution.carryThreadHistory`); false while it isn't open. */
   carryHistory?(history: ThreadFileHistory): Promise<boolean>
   /** This machine takes the records of the Fins a moving Apex leads that report through the account (`Agents.adoptTree`): how many it kept. */
-  carryTree?(tree: MoveTree): number
+  carryTree?(tree: MoveTree, parent: string): number
   /** This machine takes the Thread's notes files, and the profile of the Apex it is, that came with it (`Apexes.adoptNotes`). */
   carryNotes?(thread: string, notes: CarriedNotes): void
   /** This machine writes the person's own instruction files that came with it under its home (`placeGlobalInstructions`). */
@@ -230,6 +232,8 @@ export type MoveArrivalDeps = {
    */
   launching?: Map<string, Promise<void>>
 }
+
+export const FollowingFinSchema = z.lazy(() => z.object({ parent: z.uuid(), op: z.string().min(1).max(512), groupMove: z.uuid() }).strict())
 
 export const MoveReadyInputSchema = z.lazy(() => z.object({
   folder: z.string().min(1),
@@ -257,6 +261,7 @@ export const MoveReadyInputSchema = z.lazy(() => z.object({
    */
   from: z.object({
     device: z.uuid(), move: z.uuid(), thread: z.uuid(), repository: CloudRepositorySchema,
+    following: FollowingFinSchema.optional(),
     project: z.object({ folder: z.string().min(1).max(4_096), name: z.string().min(1).max(255) }).strict().optional(),
   }).strict().optional(),
 }).strict())
@@ -268,9 +273,11 @@ export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
  * Waits for the clone, which the machine makes as it boots. `carry`: this machine takes a move's carry.
  */
 export async function readyForMove(
-  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm"> & Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ahead" | "clone" | "launching">>,
+  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm" | "refreshMcp"> & Partial<Pick<MoveArrivalDeps, "carryTree" | "records" | "stage" | "ahead" | "clone" | "launching" | "signedIn">>,
   input: MoveReadyInput
-): Promise<{ folder: string; carry?: true; promptActor: true; account: true }> {
+): Promise<{ folder: string; carry?: true; tree?: true; promptActor: true; promptHold: true; account: true; missingSignIns?: string[] }> {
+  // Fetch beside the checkout. Only a successful refresh may start a harness against the local definitions.
+  const definitions = deps.refreshMcp?.().then(() => true, () => false)
   const settled = await deps.workspaceSettled()
   if ("problem" in settled) throw new Error(`The cloud machine couldn't make this Thread's folder: ${settled.problem}`)
   if (settled.path !== input.folder) throw new Error(`This machine's folder is ${settled.path}, not the move's ${input.folder}.`)
@@ -284,11 +291,14 @@ export async function readyForMove(
     })))
     hostLog("moves", "a project's other repositories were cloned for a move", { repositories: others.length, ms: Math.round(performance.now() - began) })
   }
+  if (await definitions === false) throw new Error("Couldn’t refresh MCP definitions. Reconnect the destination to Mako and try again.")
   // Read ahead, not judged: a harness that can't start here says so when its session opens, as the move arrives.
   // A session's own settings first, which is what its start reads; then each harness the move names without them.
   // Not waited for: the device goes on sending ahead meanwhile (OpenCode's catalog took 9.4 s on a cold machine,
   // 2026-10-23), and the arrival's session open joins a read still running rather than starting another.
   const launches: Array<{ harness: string; tuning?: SessionSettings }> = [...input.launches ?? [], ...[...new Set(input.harnesses ?? [])].filter((harness) => !input.launches?.some((launch) => launch.harness === harness)).map((harness) => ({ harness }))]
+  // A default can be missing while a named account is available. Only the sender knows which sessions are pinned.
+  const missingSignIns = [...new Set(launches.map(({ harness }) => harness))].filter((harness) => deps.signedIn?.(harness) === false)
   const began = performance.now()
   if (launches.length) {
     const reading = Promise.all(launches.map((launch) => deps.warm(launch.harness, settled.path, launch.tuning).catch((error: Error) => {
@@ -299,7 +309,7 @@ export async function readyForMove(
   pullAhead(deps, settled.path)
   // `promptActor`: `mako:live-prompt` here takes Mako's actor, so a move's own note arrives as Mako's. `account`: a
   // session's open here takes the account it's pinned to, so it runs on that account's sign-in, asked for by name.
-  return { folder: settled.path, carry: true, promptActor: true, account: true }
+  return { folder: settled.path, carry: true, promptActor: true, promptHold: true, account: true, ...missingSignIns.length && { missingSignIns }, ...deps.carryTree && { tree: true as const } }
 }
 
 /**
@@ -325,6 +335,7 @@ function pullAhead(deps: Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ah
 
 /** The sessions the Thread's records hold in the cloud. */
 async function remoteSessions(link: RecordsLink): Promise<ReceivingSession[]> {
+  const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const response = await fetchWith(`${link.base}/sessions`, { headers: { authorization: link.authorization }, signal: stoppingSignal(AbortSignal.timeout(30_000)) })
   if (!response.ok) throw new Error(`The Thread's sessions couldn't be listed (GET /sessions answered ${response.status})`)
   return z.object({ sessions: RecordSessionSchema.array() }).parse(await response.json()).sessions.map(({ harness, nativeId }) => ({ harness, nativeId }))
@@ -354,7 +365,7 @@ async function pulledAhead(deps: Pick<MoveArrivalDeps, "ahead">, folder: string)
   deps.ahead?.delete(folder)
 }
 
-const ArrivedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), at: z.number(), start: MoveCheckpointSchema.optional() }))
+const ArrivedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), at: z.number(), tree: z.literal(true).optional(), start: MoveCheckpointSchema.optional() }))
 /** The checkout staged ahead of a move's hand-over, by its checkpoint's hash. */
 const StagedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), at: z.number() }))
 
@@ -375,6 +386,7 @@ export type MoveStage = { checkpointMs: number; recordsMs: number; staged: Array
 /** Reads the move's checkpoint from the cloud into `file`. */
 async function readCheckpoint(link: RecordsLink, sha256: string, file: string): Promise<void> {
   const sent = crypto.randomUUID()
+  const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const response = await fetchWith(`${link.base}/checkpoints/${sha256}`, { headers: { authorization: link.authorization, [CORRELATION_HEADER]: sent }, signal: stoppingSignal(AbortSignal.timeout(10 * 60_000)) })
   if (!response.ok || !response.body) {
     // The gateway's own words and correlation ID, so a refusal leads to its log line.
@@ -456,8 +468,8 @@ export async function arriveMove(deps: MoveArrivalDeps, input: MoveArrivalInput)
       parts[part] = Math.round(performance.now() - at)
     }
   }
-  const { checkout, carried, start } = await applyArrivalCheckout(deps, input, link, timed)
-  const { sessions, received } = await openArrivedSessions(deps, input, link, timed)
+  const { checkout, carried, start, tree } = await applyArrivalCheckout(deps, input, link, timed)
+  const { sessions, received } = await openArrivedSessions(deps, { ...input, tree }, link, timed)
   const ms = Math.round(performance.now() - began)
   hostLog("moves", "a Thread arrived from a device", {
     move: input.move, folder: input.folder, checkout, sessions: sessions.length, ms, ...parts, ...start && { start: start.sha256 },
@@ -475,7 +487,7 @@ export async function arriveMove(deps: MoveArrivalDeps, input: MoveArrivalInput)
  */
 export async function openArrivedSessions(
   deps: MoveArrivalDeps,
-  input: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff">,
+  input: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff"> & { tree?: MoveTree },
   link: RecordsLink,
   timed: <Value>(part: string, work: () => Promise<Value>) => Promise<Value> = (_part, work) => work()
 ): Promise<{ sessions: MoveArrival["sessions"]; received: ReceivedRecords[] }> {
@@ -515,7 +527,12 @@ export async function openArrivedSessions(
   }
   await carrying
   // Filed under the device's Thread and Sessions before any opens: a conversation's journal joins its own Session.
-  if (input.handoff) deps.take(input.handoff)
+  const { handoff, tree } = input
+  if (handoff) await deps.take(handoff, tree ? () => {
+    if (!deps.carryTree) throw new Error("This host cannot take the Thread’s Fins.")
+    if (deps.carryTree(tree, handoff.thread.id) < tree.fins.length)
+      throw new Error("This host could not keep all of the Thread’s Fins.")
+  } : undefined)
   // Opened one at a time: a machine starts one harness much faster than several at once.
   for (const session of input.sessions) {
     if (!session.open) continue
@@ -565,7 +582,7 @@ export async function applyArrivalCheckout(
   input: Pick<MoveArrivalInput, "move" | "folder" | "checkpoint" | "carry" | "others" | "handoff"> & { restoring?: true },
   link: RecordsLink,
   timed: <Value>(part: string, work: () => Promise<Value>) => Promise<Value> = (_part, work) => work()
-): Promise<{ checkout: MoveArrival["checkout"]; carried?: MoveArrival["carried"]; start?: MoveCheckpoint }> {
+): Promise<{ checkout: MoveArrival["checkout"]; carried?: MoveArrival["carried"]; tree?: MoveTree; start?: MoveCheckpoint }> {
   const gitDir = (await deps.git.output(input.folder, ["rev-parse", "--path-format=absolute", "--git-dir"])).trim()
   const mark = join(gitDir, `mako-move-${input.move}.json`)
   if (!input.checkpoint) {
@@ -579,6 +596,7 @@ export async function applyArrivalCheckout(
   const checkpoint = input.checkpoint
   let checkout: MoveArrival["checkout"] = "arrived"
   let carried: MoveArrival["carried"]
+  let tree: MoveTree | undefined
   if (!existsSync(mark)) {
     const stagedMark = join(gitDir, `mako-stage-${input.move}.json`)
     const staged = existsSync(stagedMark) ? StagedMarkSchema.safeParse(JSON.parse(await readFile(stagedMark, "utf8"))).data : undefined
@@ -598,7 +616,11 @@ export async function applyArrivalCheckout(
     }
     // The carry before the mark: a repeat that finds the mark has had all of it, and never lays it over the agent's work.
     const carry = input.carry
-    if (carry) carried = await timed("carry", () => part("What it carries couldn't be placed here", () => arriveCarry(deps, link, { ...input, checkpoint }, carry, gitDir)))
+    if (carry) {
+      const opened = await timed("carry", () => part("What it carries couldn't be placed here", () => arriveCarry(deps, link, { ...input, checkpoint }, carry, gitDir)))
+      carried = opened.carried
+      tree = opened.tree
+    }
     const others = input.others ?? []
     if (others.length) await timed("others", () => part("The project's other repositories couldn't be laid out here", async () => {
       await mkdir(deps.scratch, { recursive: true })
@@ -609,11 +631,23 @@ export async function applyArrivalCheckout(
         await rm(scratch, { recursive: true, force: true })
       }
     }))
-    await writeFile(mark, JSON.stringify(ArrivedMarkSchema.parse({ move: input.move, sha256: checkpoint.sha256, at: Date.now() })))
+    await writeFile(mark, JSON.stringify(ArrivedMarkSchema.parse({ move: input.move, sha256: checkpoint.sha256, at: Date.now(), ...tree && { tree: true } })))
     await rm(stagedMark, { force: true })
     checkout = unchanged ? "staged" : "applied"
+  } else if (input.carry && input.handoff && ArrivedMarkSchema.parse(JSON.parse(await readFile(mark, "utf8"))).tree) {
+    // The checkout was applied before the store claimed the Thread. Recover only its tree from the verified
+    // bundle. The worktree marker holds no private records and cannot supply a Fin or a question.
+    await mkdir(deps.scratch, { recursive: true })
+    const scratch = await mkdtemp(join(deps.scratch, "carry-"))
+    try {
+      const file = join(scratch, "carry.bundle")
+      await readCheckpoint(link, input.carry.sha256, file)
+      tree = (await openCarry(deps.git, file, input.carry, scratch)).tree
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
   }
-  return { checkout, ...carried && { carried } }
+  return { checkout, ...carried && { carried }, ...tree && { tree } }
 }
 
 /**
@@ -643,7 +677,7 @@ export const ARRIVED_CARRY = "mako-carry.json"
  * save, which nothing got ready, clones one it lacks here first. An outside file this machine can't place is said,
  * never failing the move.
  */
-async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: Pick<MoveArrivalInput, "move"> & Partial<Pick<MoveArrivalInput, "handoff">> & { checkpoint: MoveCheckpoint; restoring?: true }, ref: MoveCarryRef, gitDir: string): Promise<NonNullable<MoveArrival["carried"]>> {
+async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: Pick<MoveArrivalInput, "move"> & Partial<Pick<MoveArrivalInput, "handoff">> & { checkpoint: MoveCheckpoint; restoring?: true }, ref: MoveCarryRef, gitDir: string): Promise<{ carried: NonNullable<MoveArrival["carried"]>; tree?: MoveTree }> {
   await mkdir(deps.scratch, { recursive: true })
   const scratch = await mkdtemp(join(deps.scratch, "carry-"))
   try {
@@ -666,16 +700,11 @@ async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: 
     if (opened.home) await deps.carryHome?.(opened.home)
     const history = opened.history ? (await deps.carryHistory?.(opened.history)) ?? false : false
     if (opened.history && !history) hostWarn("moves", "the Thread's file history came, and this machine's journal couldn't take it", { move: input.move })
-    // The Apex's Fins that report through the account: kept here, so their reports, which the account brings here now, are taken.
-    if (opened.tree) {
-      const kept = deps.carryTree?.(opened.tree) ?? 0
-      hostLog("moves", "an Apex's tree came with it", { move: input.move, fins: opened.tree.fins.length, kept })
-    }
     // Its plan and rules, under the device's Thread ID, which this machine's store names it by too.
     const thread = input.handoff?.thread.id
     if (opened.notes && thread) deps.carryNotes?.(thread, opened.notes)
     await writeFile(join(gitDir, ARRIVED_CARRY), JSON.stringify(carry))
-    return { repositories: carry.repositories.length, outside: placed.placed.length, failed: placed.failed.map((each) => each.path), history }
+    return { carried: { repositories: carry.repositories.length, outside: placed.placed.length, failed: placed.failed.map((each) => each.path), history }, tree: opened.tree }
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }

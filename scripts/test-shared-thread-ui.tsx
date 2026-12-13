@@ -194,6 +194,15 @@ bridge.liveAttach = (path) =>
   new Promise((resolve) => {
     waiting.set(path, resolve)
   })
+// The open conversation can be activated without asking the owner. Exercise two uncached opens.
+acpStore.set({ activeKey: null, conversations: {} })
+// The mock's default saved record has another native ID. Its arrival would retire the owner being tested.
+const openSaved = bridge.openThread
+bridge.openThread = async path => {
+  const saved = await openSaved(path)
+  if (!saved) return null
+  return { ...saved, ref: { ...saved.ref, path, nativeId: path === ref.path ? ref.nativeId : second.session.nativeId, harness: ref.harness } }
+}
 const firstView = threadViewingActions.view(ref)
 while (!waiting.has(ref.path))
   await new Promise((resolve) => setTimeout(resolve, 1))
@@ -232,6 +241,7 @@ console.log(
   "Shared thread selection: a stale local binding cannot capture sends, and out-of-order owner replies preserve the selected thread"
 )
 
+bridge.openThread = openSaved
 // A row another running host owns opens straight into that conversation.
 type LiveSnapshot = import("@mako/host/contracts/live-conversations").LiveSnapshot
 const owned = {
@@ -419,22 +429,15 @@ const { randomUUID } = await import("node:crypto")
 const redirectedId = randomUUID()
 const submittedStarts: import("@mako/host/contracts/live-conversations").LiveStartOptions[] = []
 bridge.liveSnapshot = async () => null
-bridge.resolveContinuation = async () => ({
-  transport: "unavailable",
-  reason: "Owner is restarting",
-})
+let foundStart = false
+bridge.resolveContinuation = async () => foundStart ? {
+  transport: "attached", provider: "codex", conversationId: redirectedId, bindingId,
+  snapshot: { ...snapshot, control: bound.control, session: { ...snapshot.session, id: redirectedId },
+    requests: [{ ...submittedStarts[0]!.initialRequest!, status: "completed" }] },
+} : { transport: "unavailable", reason: "Owner is restarting" }
 bridge.liveStart = async (_provider, _cwd, input) => {
   submittedStarts.push(input)
-  if (submittedStarts.length === 1)
-    throw new RuntimeDisconnectedError(true, redirectedId)
-  if (submittedStarts.length === 2)
-    throw new Error("Owner temporarily unavailable")
-  return {
-    ...snapshot,
-    control: bound.control,
-    session: { ...snapshot.session, id: redirectedId },
-    requests: [{ ...input.initialRequest!, status: "completed" }],
-  }
+  throw new RuntimeDisconnectedError(true, redirectedId)
 }
 bridge.liveContinue = async (
   id,
@@ -465,22 +468,16 @@ assert.ok(
 )
 const followup = acp.send("Reply queued during owner recovery")
 const deadline = Date.now() + 8_000
-while (
-  submittedStarts.length < 3 ||
-  acpStore.get().conversations[starting.key]
-) {
+foundStart = true
+while (acpStore.get().conversations[starting.key]) {
   assert.ok(
     Date.now() < deadline,
-    "original start retries after owner recovery"
+    "the original start receipt arrives after owner recovery"
   )
   await new Promise((resolve) => setTimeout(resolve, 10))
 }
 assert.equal(await followup, true)
-assert.deepEqual(
-  submittedStarts[0],
-  submittedStarts[2],
-  "recovery keeps the exact original start and request IDs"
-)
+assert.equal(submittedStarts.length, 1, "an unknown start checks its receipt without dispatching again")
 assert.equal(acpStore.get().activeKey, redirectedId)
 assert.equal(
   targetSends.at(-1)?.binding,
@@ -493,10 +490,10 @@ assert.equal(
   "messages queued during redirected startup follow the winning owner"
 )
 console.log(
-  "Redirected start: uncertain first delivery retries the same command; staged follow-up follows the winning owner"
+  "Redirected start: uncertain first delivery only checks its receipt; staged follow-up follows the winning owner"
 )
 
-const { sendTo, replayUnconfirmedPrompts, restorePendingMessages } =
+const { sendTo, recoverPendingPrompts, restorePendingMessages } =
   await import("../src/state/acp-queue")
 const { pendingMessages } = await import("../src/state/message-outbox")
 acpStore.set({ activeKey: snapshot.session.id, conversations: {} })
@@ -532,19 +529,23 @@ assert.equal(
   1,
   "uncertain command remains durably stored"
 )
-await replayUnconfirmedPrompts([snapshot.session.id])
+await recoverPendingPrompts([snapshot.session.id])
 assert.equal(
   acpStore.get().conversations[snapshot.session.id]?.pendingPrompts?.[0]
     ?.unconfirmed,
   true,
-  "generic retry error cannot erase earlier uncertainty"
+  "missing receipt cannot erase earlier uncertainty"
 )
 assert.equal(pendingMessages().length, 1)
 // Simulate a fresh renderer: all conversation/prompt state disappears; storage remains.
 acpStore.set({ activeKey: null, conversations: {} })
 await restorePendingMessages()
-assert.equal(attempt, 3)
-assert.equal(new Set(repeated).size, 1, "reload uses the original request ID")
+assert.equal(attempt, 1, "neither reconnect nor reload resubmits after an unknown outcome")
+assert.equal(pendingMessages().length, 1)
+assert.equal(acpStore.get().conversations[snapshot.session.id]?.pendingPrompts?.[0]?.checking, true)
+accepted = true
+await recoverPendingPrompts([snapshot.session.id])
+assert.equal(attempt, 1)
 assert.equal(pendingMessages().length, 0, "receipt settles the durable command")
 
 accepted = false
@@ -554,7 +555,7 @@ bridge.livePrompt = async (_id, requestId, text) => {
   repeated.push(requestId)
   attempt++
   if (attempt === 1)
-    throw new RuntimeDisconnectedError(true, snapshot.session.id)
+    throw new RuntimeDisconnectedError(false, snapshot.session.id)
   accepted = true
   return { id: requestId, text, attachments: [], status: "queued" }
 }
@@ -602,7 +603,7 @@ bridge.liveSnapshot = async () => {
 }
 bridge.liveStart = async (_harness, _cwd, options) => {
   starts++
-  if (starts === 1) throw new Error("Owner lookup unavailable")
+  if (starts === 1) throw new RuntimeDisconnectedError(false)
   return {
     ...snapshot,
     session: { ...snapshot.session, id: startId },
@@ -735,12 +736,15 @@ if (peerResolved.kind === "queued")
 releaseStart(sameSnapshot)
 await startingPromise
 await queuedPromise
-await replayUnconfirmedPrompts([sameStart.key])
+await recoverPendingPrompts([sameStart.key])
 assert.equal(
   sameCalls,
-  2,
-  "ambiguous follow-up retries the exact binding instead of failing before RPC"
+  1,
+  "a follow-up with a lost answer never repeats its binding call"
 )
+assert.equal(pendingMessages().length, 1)
+applyLiveSnapshot({ ...sameSnapshot, requests: [...sameSnapshot.requests,
+  { id: peerResolved.requestId, text: peerResolved.text, attachments: [], status: "queued" }] })
 assert.equal(pendingMessages().length, 0)
 
 // A different client can switch providers while the original startup reply is lost.
@@ -803,7 +807,7 @@ await restorePendingMessages()
 assert.equal(resumedTarget, originalStartId)
 assert.equal(pendingMessages().length, 0)
 console.log(
-  "Startup recovery: same-ID ambiguous follow-ups retry; another client's provider switch cannot retarget them"
+  "Startup recovery: same-ID ambiguous follow-ups check their receipt; another client's provider switch cannot retarget them"
 )
 
 // Deliver the storage notification that another same-origin tab receives.

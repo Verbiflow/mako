@@ -40,8 +40,6 @@ export class LiveCheckpoints {
   private readonly preparing = new Set<string>()
   /** Before publication may finish after its closing capture, without holding the next send. */
   private readonly saving = new Map<string, Promise<void>>()
-  /** Checkpoints of each conversation under way, a turn's start and its end alike: `checkpointing` while any is. */
-  private readonly capturing = new WeakMap<Resident, number>()
   /** Captures of each conversation still reading its live files, before their read is fixed: `checkpointReading` while any is. */
   private readonly reads = new WeakMap<Resident, number>()
   /** A closing payload may finish later; only its live-file read must precede the next agent's writes. */
@@ -115,15 +113,14 @@ export class LiveCheckpoints {
 
   /** A checkpoint of the conversation's workspace begins; what it returns ends it. */
   private hold(resident: Resident): () => void {
-    this.capturing.set(resident, (this.capturing.get(resident) ?? 0) + 1)
-    resident.checkpointing = true
-    let held = true
+    const pending = resident.checkpointing ??= new Set<Promise<void>>()
+    let finish!: () => void
+    const capture = new Promise<void>((resolve) => { finish = resolve })
+    pending.add(capture)
     return () => {
-      if (!held) return
-      held = false
-      const left = (this.capturing.get(resident) ?? 1) - 1
-      this.capturing.set(resident, left)
-      resident.checkpointing = left > 0
+      if (!pending.delete(capture)) return
+      if (!pending.size) delete resident.checkpointing
+      finish()
       this.host.noteWork(resident)
     }
   }
@@ -212,6 +209,10 @@ export class LiveCheckpoints {
           ),
         }
         this.host.flush(resident)
+      } catch (error) {
+        // Dispatch may already have passed the frozen boundary and stopped waiting on this promise.
+        this.host.storageFailed(resident, { error })
+        throw error
       } finally {
         read()
         release()
@@ -255,9 +256,7 @@ export class LiveCheckpoints {
     const settle = () => {
       clearTimeout(timer)
       this.preparing.delete(request.id)
-      // The turn goes on, steered and stopped as any: what the checkpoint still saves holds only the workspace's own
-      // lock, which the turn's end and the next turn's checkpoint wait behind.
-      release()
+      // Dispatch and Stop can go ahead. Only publication of the baseline ends its move hold.
     }
     const holding = this.writeHolding(resident)
     if (holding) {
@@ -347,14 +346,12 @@ export class LiveCheckpoints {
         })
       )
       .then(async (after) => {
-        // Still its turn's end after a wake or a relaunch moved the generation on; a request rewound away takes it with it.
-        // Over before the batch that says it goes: what reads the conversation's work as its batch comes (the
-        // account's list) reads it at rest, and no later batch would say so.
-        release()
+        // The next turn may write now. A move still needs both boundaries on this request, even if the
+        // closing pack finished first or Stop moved the session to another generation.
+        read()
         this.host.drain(resident)
-        // The closing files are saved, so another turn can start. Only the record waits: RunSnapshots requires
-        // before before it can attach after, and an independent closing pack can finish first.
-        await this.saving.get(requestId)?.catch(() => undefined)
+        const baseline = this.saving.get(requestId)
+        if (baseline) await baseline.catch(() => undefined)
         resident.snapshot = {
           ...resident.snapshot,
           requests: resident.snapshot.requests.map((item) =>
@@ -363,7 +360,9 @@ export class LiveCheckpoints {
               : item
           ),
         }
-        this.host.flush(resident)
+        // Release after the journal commits but before the last batch reports the turn at rest.
+        // On failure the storage fault must block departure before the capture lets go.
+        this.host.flush(resident, release)
       })
       .catch((error) => this.host.storageFailed(resident, { error }))
       .finally(() => {

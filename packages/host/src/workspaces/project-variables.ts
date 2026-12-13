@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { Git } from "@mako/git"
-import { variableNameProblem, variableValueProblem, VARIABLE_PRECEDENCE, type VariableListing, type VariablePut, type VariableScope, type VariablesAnswer, type VariablesTaken } from "@mako/protocol/variables"
+import { variablesInEffect, variableNameProblem, variableValueProblem, VARIABLE_PRECEDENCE, type VariableListing, type VariablePut, type VariableScope, type VariablesAnswer, type VariablesTaken } from "@mako/protocol/variables"
 import { hostWarn } from "../base/host-log.js"
 import { localWords } from "@mako/protocol/computer-words"
 import type { MethodTable } from "../base/methods.js"
@@ -22,6 +22,7 @@ export type VariableWhere = { repository?: string; thread?: string }
 
 /** The account's side, as this Mac's device reaches it (`CloudAccount.variables`). */
 export interface VariablesStore {
+  accountId?(): string | undefined
   list(repository: string | undefined, thread?: string): Promise<VariablesAnswer | undefined>
   put(put: VariablePut): Promise<VariableListing>
   remove(name: string, scope: VariableScope, where: VariableWhere): Promise<boolean>
@@ -29,66 +30,86 @@ export interface VariablesStore {
   take(repository: string, thread?: string): Promise<VariablesTaken>
 }
 
+type VariableAccount = { store: VariablesStore; device: string | undefined; account?: string | undefined }
+
+function sameAccount(left: VariableAccount, right: VariableAccount | { blocked: string }): boolean {
+  return "store" in right && left.store === right.store && left.device === right.device && left.account === right.account
+}
+
 export type ProjectVariablesOptions = {
   git: Git
   /** What this host holds of the values: each Thread's, for its processes and to hide them in what's recorded. */
   values: VariableValues
   /** The account's store and this device's ID, or why there's none now. */
-  account(): Promise<{ store: VariablesStore; device: string | undefined } | { blocked: "signed-out" | "no-cloud" }>
+  account(): Promise<VariableAccount | { blocked: "signed-out" | "no-cloud" }>
   /** The project's GitHub repository, which the account knows it by; throws for a folder it can't. */
   repositoryOf(folder: string): Promise<string>
-  now?(): number
 }
 
-/** A Thread's values are taken again no sooner than this: a start and its processes in a burst ask once. */
-const TAKE_FRESH_MS = 5_000
-/** How long a start waits on the account for them: past it, the Thread starts with what was held. */
+/** How long a start waits for an answer before proceeding without account variables. */
 const TAKE_WAIT_MS = 3_000
+
+type LaunchRead = {
+  scope: VariableAccount
+  repository: string
+  ready: Promise<void>
+  /** Only calls begun before the account answered may share its authorization, even if Git answered them later. */
+  through?: number
+  latest: number
+  approved: boolean
+}
 
 export class ProjectVariables {
   readonly #options: ProjectVariablesOptions
-  readonly #now: () => number
-  /** Each project's word for this Mac, as the account last said it, by repository. */
-  readonly #here = new Map<string, boolean>()
-  /** When each Thread's values were last taken. */
-  readonly #taken = new Map<string, number>()
+  readonly #taken = new Map<string, LaunchRead>()
+  #sequence = 0
 
   constructor(options: ProjectVariablesOptions) {
     this.#options = options
-    this.#now = options.now ?? Date.now
+  }
+
+  /** One store can outlive the signed-in account. Bind a read to its current identity. */
+  async #account() {
+    const scope = await this.#options.account()
+    if ("blocked" in scope || !scope.store.accountId) return scope
+    const account = scope.store.accountId()
+    return account ? { ...scope, account } : { blocked: "signed-out" as const }
   }
 
   /** The project's variables (the person's, the project's and its Threads'), never a value. */
-  async view(folder: string): Promise<ProjectVariablesView> {
+  async view(folder: string, thread = "*"): Promise<ProjectVariablesView> {
     const project = await projectRoot(this.#options.git, folder)
     const repository = await this.#options.repositoryOf(project).catch(() => null)
     const base: ProjectVariablesView = { project, repository, state: "ready", variables: [], here: false }
-    const account = await this.#options.account()
+    const account = await this.#account()
     if ("blocked" in account) return { ...base, state: account.blocked }
     let answer: VariablesAnswer | undefined
     try {
-      answer = await account.store.list(repository ?? undefined, "*")
-    } catch (error) {
-      return { ...base, state: "ready", problem: error instanceof Error ? error.message : String(error) }
+      answer = await account.store.list(repository ?? undefined, thread)
+    } catch {
+      return { ...base, problem: "Couldn’t check variables. Reconnect and try again." }
     }
     if (!answer) return { ...base, state: "unavailable" }
+    if ((repository && await this.#options.repositoryOf(project).catch(() => undefined) !== repository) || !sameAccount(account, await this.#account()))
+      return { ...base, problem: "The project or account changed. Check again." }
     const here = repository !== null && account.device !== undefined && (answer.local?.devices.includes(account.device) ?? false)
-    if (repository) this.#here.set(repository, here)
-    return { ...base, state: repository ? "ready" : "no-repository", variables: rows(answer.variables), here }
+    if (repository && !here) this.#forget(repository)
+    return { ...base, state: repository ? "ready" : "no-repository", variables: rows(answer.variables), here, devices: answer.local?.devices }
   }
 
   /** Writes a variable; its value goes to the account and is kept nowhere here. */
   async write(folder: string, write: ProjectVariableWrite): Promise<ProjectVariablesView> {
     const problem = variableNameProblem(write.name) ?? variableValueProblem(write.value)
     if (problem) throw new Error(problem)
-    const { store, repository } = await this.#ready(folder, write.scope)
+    const { account, repository } = await this.#ready(folder, write.scope)
     // Hidden from now on wherever this Mac records a session, before the account has it.
     await this.#options.values.saw(write.name, write.value)
     const put: VariablePut = { name: write.name, scope: write.scope, value: write.value }
     if (write.scope === "project") put.repository = repository
     if (write.scope === "thread") put.thread = write.thread
-    await store.put(put)
-    this.#taken.clear()
+    if (!sameAccount(account, await this.#account())) throw new Error("The account changed. Check the project before saving.")
+    await account.store.put(put)
+    this.#forget(put.repository, put.thread)
     return this.view(folder)
   }
 
@@ -102,20 +123,21 @@ export class ProjectVariables {
     if (problem) throw new Error(problem)
     if (put.scope === "project" && !put.repository) throw new Error("A project's variable names its repository.")
     if (put.scope === "thread" && !put.thread) throw new Error("A Thread's variable names its Thread.")
-    const account = await this.#options.account()
+    const account = await this.#account()
     if ("blocked" in account) throw new Error(account.blocked === "signed-out" ? "Sign in to Mako first." : "This account's plan doesn't include the cloud.")
     await this.#options.values.saw(put.name, put.value)
+    if (!sameAccount(account, await this.#account())) throw new Error("The account changed. Check the project before saving.")
     await account.store.put(put)
-    this.#taken.clear()
+    this.#forget(put.repository, put.thread)
   }
 
   async remove(folder: string, remove: ProjectVariableRemove): Promise<ProjectVariablesView> {
-    const { store, repository } = await this.#ready(folder, remove.scope)
+    const { account, repository } = await this.#ready(folder, remove.scope)
     const where: VariableWhere = {}
     if (remove.scope === "project") where.repository = repository
     if (remove.scope === "thread") where.thread = remove.thread
-    await store.remove(remove.name, remove.scope, where)
-    this.#taken.clear()
+    await account.store.remove(remove.name, remove.scope, where)
+    this.#forget(where.repository, where.thread)
     return this.view(folder)
   }
 
@@ -125,66 +147,104 @@ export class ProjectVariables {
     const repository = await this.#options.repositoryOf(project).catch(() => {
       throw new Error("This project has no GitHub repository, so the account keeps no variables for it.")
     })
-    const account = await this.#options.account()
+    const account = await this.#account()
     if ("blocked" in account) throw new Error(account.blocked === "signed-out" ? "Sign in to Mako first." : "This account's plan doesn't include the cloud.")
     await account.store.here(repository, on)
-    this.#here.set(repository, on)
-    this.#taken.clear()
+    this.#forget(repository)
     return this.view(folder)
   }
 
-  /**
-   * A Thread's values for its processes when its project is on here, held in this host's memory (`VariableValues`);
-   * off, none. Never throws: a Thread whose values can't be taken now starts with what was held, and the log says why,
-   * never with a value.
-   */
-  async prepare(checkout: string, thread: string): Promise<Record<string, string>> {
-    const values = this.#options.values
-    const none = async () => {
-      values.hold(thread, {})
-      await values.settled()
-      return {}
+  #forget(repository?: string, onlyThread?: string): void {
+    for (const [thread, entry] of this.#taken) {
+      if ((repository && entry.repository !== repository) || (onlyThread && thread !== onlyThread)) continue
+      this.#taken.delete(thread)
+      this.#options.values.hold(thread, {})
     }
+  }
+
+  /** Git and the account may answer concurrent starts out of order. An older lookup cannot evict a newer one. */
+  async prepare(checkout: string, thread: string): Promise<Record<string, string>> {
+    const started = ++this.#sequence
+    const { values, git, repositoryOf } = this.#options
     try {
-      const project = await projectRoot(this.#options.git, checkout)
-      const repository = await this.#options.repositoryOf(project).catch(() => undefined)
-      if (!repository) return none()
-      const known = this.#here.get(repository)
-      if (known === false) return none()
-      if (this.#now() - (this.#taken.get(thread) ?? -Infinity) < TAKE_FRESH_MS) return values.of(thread)
-      const account = await this.#options.account()
-      if ("blocked" in account) return none()
-      if (known === undefined) {
-        const answer = await withDeadline(account.store.list(repository), TAKE_WAIT_MS)
-        const here = account.device !== undefined && (answer?.local?.devices.includes(account.device) ?? false)
-        this.#here.set(repository, here)
-        if (!here) return none()
+      const scope = await this.#account()
+      if ("blocked" in scope || !scope.device) return this.#clear(thread, started)
+      const repository = await repositoryOf(await projectRoot(git, checkout))
+      if (!sameAccount(scope, await this.#account())) return this.#clear(thread, started)
+      const previous = this.#taken.get(thread)
+      const same = previous && sameAccount(previous.scope, scope) && previous.repository === repository
+      if (same && (previous.through === undefined || started <= previous.through)) {
+        previous.latest = Math.max(previous.latest, started)
+        await previous.ready
+        return this.#taken.get(thread) === previous ? values.of(thread) : {}
       }
-      const taken = await withDeadline(account.store.take(repository, thread), TAKE_WAIT_MS)
-      this.#taken.set(thread, this.#now())
-      values.hold(thread, taken.variables)
-      // The processes start once their values' prints are kept: what they write is hidden from its first capture.
+      if (previous && started < previous.latest) return {}
+      const entry: LaunchRead = { scope, repository, ready: Promise.resolve(), latest: started, approved: false }
+      this.#taken.set(thread, entry)
+      entry.ready = this.#read(entry, thread, checkout, Boolean(same && previous.approved))
+      await entry.ready
+      return this.#taken.get(thread) === entry ? values.of(thread) : {}
+    } catch {
+      return this.#clear(thread, started)
+    }
+  }
+
+  #clear(thread: string, started: number) {
+    if ((this.#taken.get(thread)?.latest ?? 0) <= started) {
+      this.#taken.delete(thread)
+      this.#options.values.hold(thread, {})
+    }
+    return {}
+  }
+
+  async #read(entry: LaunchRead, thread: string, checkout: string, previouslyApproved: boolean): Promise<void> {
+    const { scope, repository } = entry
+    const { values, git, repositoryOf } = this.#options
+    const current = () => this.#taken.get(thread) === entry
+    // Close at the account reply, before Git and print persistence. An answer after a timeout cannot reopen it.
+    const close = () => { entry.through ??= this.#sequence }
+    try {
+      // The account enforces device approval on every take. A previous success saves only the listing trip.
+      const allowed = previouslyApproved || (scope.device && (await withDeadline(scope.store.list(repository), TAKE_WAIT_MS))?.local?.devices.includes(scope.device))
+      if (!current()) return
+      if (!allowed || !sameAccount(scope, await this.#account())) {
+        if (current()) values.hold(thread, {})
+        return
+      }
+      if (!current()) return
+      const taken = await withDeadline(scope.store.take(repository, thread).finally(close), TAKE_WAIT_MS)
+      if (!current()) return
+      entry.approved = true
+      const project = await projectRoot(git, checkout)
+      const matches = await repositoryOf(project) === repository && sameAccount(scope, await this.#account())
+      if (!current()) return
+      values.hold(thread, matches ? taken.variables : {})
       await values.settled()
-      return values.of(thread)
-    } catch (error) {
-      hostWarn("variables", "a Thread's variables weren't taken; it starts with what this host held", { thread, error: error instanceof Error ? error.message : String(error) })
-      return values.of(thread)
+      if (current() && !sameAccount(scope, await this.#account())) {
+        if (current()) values.hold(thread, {})
+        return
+      }
+    } catch {
+      if (current()) values.hold(thread, {})
+      hostWarn("variables", "couldn't confirm this Thread's variables for its next process", { thread })
+    } finally {
+      close()
     }
   }
 
   /** The names an agent may know of: its project's and the person's own, with their scope, never a value. */
   async names(folder: string): Promise<Array<{ name: string; scope: VariableScope }>> {
-    const view = await this.view(folder)
-    return view.variables.filter((row) => !row.overridden).map(({ name, scope }) => ({ name, scope }))
+    const view = await this.view(folder, "")
+    return view.variables.filter((row) => !row.overridden && row.scope !== "thread").map(({ name, scope }) => ({ name, scope }))
   }
 
-  async #ready(folder: string, scope: VariableScope): Promise<{ store: VariablesStore; repository: string | undefined }> {
+  async #ready(folder: string, scope: VariableScope): Promise<{ account: VariableAccount; repository: string | undefined }> {
     const project = await projectRoot(this.#options.git, folder)
     const repository = await this.#options.repositoryOf(project).catch(() => undefined)
     if (scope === "project" && !repository) throw new Error("This project has no GitHub repository, so it can only have your own variables.")
-    const account = await this.#options.account()
+    const account = await this.#account()
     if ("blocked" in account) throw new Error(account.blocked === "signed-out" ? "Sign in to Mako first." : "This account's plan doesn't include the cloud.")
-    return { store: account.store, repository }
+    return { account, repository }
   }
 }
 
@@ -226,13 +286,14 @@ function askedNames(names: readonly string[]): { names: string[] } | { refused: 
 }
 
 /** What the agent hears of the names it asked for that are already set. */
-function alreadyWords(already: readonly string[]): string {
+function alreadyWords(already: readonly string[], here = true): string {
+  if (already.length && !here) return localWords(`${namesWords(already)} ${already.length === 1 ? "is" : "are"} already set in the account. Access on this Mac is off. Don't request the same values again.`)
   return already.length ? `${namesWords(already)} ${already.length === 1 ? "is" : "are"} already set; read ${already.length === 1 ? "it" : "them"} as $NAME.` : ""
 }
 
-function askedWords(already: readonly string[], pending: readonly string[]): string {
+function askedWords(already: readonly string[], pending: readonly string[], here = true): string {
   const them = pending.length === 1 ? "it" : "them"
-  return [alreadyWords(already), `Asked the person for ${namesWords(pending)}. Mako tells you when they provide ${them} or decline; go on with what doesn't need ${them}, or end your turn.`].filter(Boolean).join(" ")
+  return [alreadyWords(already, here), `Asked the person for ${namesWords(pending)}. Mako tells you when they provide ${them} or decline; go on with what doesn't need ${them}, or end your turn.`].filter(Boolean).join(" ")
 }
 
 /** The person's Not now, as the agent hears it: plainly, so it neither asks again nor stops. */
@@ -259,7 +320,7 @@ export class VariableAsks implements VariableAsking {
     if ("refused" in checked) return checked.refused
     const asked = checked.names
     if (input.scope === "thread" && !where.thread) return "This conversation has no Thread to keep a variable for; ask with scope project."
-    const view = await this.#deps.variables.view(where.cwd)
+    const view = await this.#deps.variables.view(where.cwd, where.thread ?? "")
     if (view.state === "signed-out" || view.state === "no-cloud") return localWords("The account keeps variables, and this Mac isn't signed in to one with the cloud, so nothing can be provided now.")
     if (view.state === "unavailable" || view.problem) return localWords("The account's variables can't be read from this Mac now; ask again later.")
     if (view.state === "no-repository") return "This folder has no GitHub repository, which the account keeps variables by, so it can't have any."
@@ -267,25 +328,23 @@ export class VariableAsks implements VariableAsking {
     const set = new Set(view.variables.filter((row) => !row.overridden && (row.scope !== "thread" || row.thread === where.thread)).map((row) => row.name))
     const known = asked.filter((name) => set.has(name))
     const missing = asked.filter((name) => !set.has(name))
-    if (!missing.length) return alreadyWords(known)
+    if (!missing.length) return alreadyWords(known, view.here)
     const ask = this.#deps.ask(
       conversationId,
       { kind: "variables", names: missing, why: input.why.trim().slice(0, 300), cwd: view.project, ...want },
-      (open) => open.kind === "variables" && open.scope === input.scope && open.cwd === view.project && sameNames(open.names, missing)
+      (open) => open.kind === "variables" && open.scope === input.scope && open.cwd === view.project && open.repository === want.repository && open.thread === want.thread && sameNames(open.names, missing)
     )
-    return askedWords(known, ask.want.kind === "variables" ? ask.want.names : missing)
+    return askedWords(known, ask.want.kind === "variables" ? ask.want.names : missing, view.here)
   }
 
-  /**
-   * The person's allow, once the card wrote each value: every name must be set, then this Mac's Threads of the project
-   * are turned on to them if they weren't (the person gave them for this Thread), and the agent hears which.
-   */
+  /** A card may be answered on another device. Saving a value grants neither device access to the project. */
   async provided(conversationId: string, want: VariablesWant, askId: string): Promise<void> {
-    let view = await this.#deps.variables.view(want.cwd)
+    const view = await this.#deps.variables.view(want.cwd, want.thread ?? "")
+    if (view.problem || view.state !== "ready" || (want.repository && view.repository !== want.repository))
+      throw new Error("Couldn’t verify the original project. Check the account and repository before continuing.")
     const set = new Set(view.variables.filter((row) => isAsked(row, want)).map((row) => row.name))
     const missing = want.names.filter((name) => !set.has(name))
     if (missing.length) throw new Error(`${namesWords(missing)} ${missing.length === 1 ? "has" : "have"} no value yet.`)
-    if (!view.here && view.repository) view = await this.#deps.variables.setHere(want.cwd, true)
     const them = want.names.length === 1 ? "it" : "them"
     const reach = !view.here
       ? localWords(`${want.names.length === 1 ? "It reaches" : "They reach"} this project's cloud Threads; this Mac's Threads get ${them} once the person turns the project on here in Settings.`)
@@ -315,6 +374,7 @@ export interface MachineVariableAsksDeps {
 /** How long a cloud machine's allow waits for the account to place what the card wrote: it takes them within seconds. */
 const PLACED_WAIT_MS = 20_000
 const PLACED_STEP_MS = 500
+const UNKNOWN_PLACEMENT = "Couldn’t verify the machine’s variables. Check again before requesting any values."
 
 /**
  * A cloud machine's agent's request: the same person-only ask, its card on whichever surface the person answers it,
@@ -340,14 +400,16 @@ export class MachineVariableAsks implements VariableAsking {
     const asked = checked.names
     const repository = await this.#deps.repositoryOf(where.cwd).catch(() => undefined)
     if (!repository) return "This folder has no GitHub repository, which the account keeps variables by, so it can't have any."
-    const set = new Set(await this.#placed())
+    const placed = await this.#placed().catch(() => undefined)
+    if (!placed) return UNKNOWN_PLACEMENT
+    const set = new Set(placed)
     const known = asked.filter((name) => set.has(name))
     const missing = asked.filter((name) => !set.has(name))
     if (!missing.length) return alreadyWords(known)
     const ask = this.#deps.ask(
       conversationId,
       { kind: "variables", names: missing, why: input.why.trim().slice(0, 300), scope: "project", cwd: where.cwd, repository, machine: true },
-      (open) => open.kind === "variables" && open.machine === true && open.cwd === where.cwd && sameNames(open.names, missing)
+      (open) => open.kind === "variables" && open.machine === true && open.cwd === where.cwd && open.repository === repository && sameNames(open.names, missing)
     )
     const words = askedWords(known, ask.want.kind === "variables" ? ask.want.names : missing)
     return input.scope === "thread" ? `${words} On a cloud machine they're kept as the project's.` : words
@@ -445,14 +507,17 @@ export function registerVariableTools(
           return text(await deps.asks.request(conversationId(), { cwd, thread: deps.thread(conversationId()) }, { names: input.names ?? [], why: input.why, scope: input.scope ?? "project" }))
         }
         if (deps.onMachine) {
-          const names = await placedVariableNames()
+          const names = await placedVariableNames().catch(() => undefined)
+          if (!names) return text(UNKNOWN_PLACEMENT)
           return text(names.length ? `In this machine's environment for new shells: ${names.join(", ")}.` : "No variables are set for this Thread. Ask for what you need with request.")
         }
         const cwd = deps.cwd(conversationId())
         if (!cwd || !deps.variables) return text("This Mako keeps no project variables.")
-        const view = await deps.variables.view(cwd)
-        if (view.state !== "ready" && view.state !== "no-repository") return text(localWords("The account's variables can't be read from this Mac now."))
-        const listed = view.variables.filter((row) => !row.overridden && (row.scope !== "thread")).map((row) => `${row.name} (${row.scope === "personal" ? "the person's own" : "this project's"})`)
+        const thread = deps.thread(conversationId())
+        const view = await deps.variables.view(cwd, thread ?? "")
+        if (view.problem || view.state !== "ready") return text(localWords("The account's variables can't be read from this Mac now."))
+        const effective = variablesInEffect(view.variables.filter((row) => row.scope !== "thread" || (thread && row.thread === thread)))
+        const listed = [...effective.values()].map((row) => `${row.name} (${row.scope === "personal" ? "the person's own" : row.scope === "thread" ? "this Thread's" : "this project's"})`)
         if (!listed.length) return text("No variables are set for this project. Ask for what you need with request.")
         return text(`${listed.join(", ")}. ${localWords(view.here ? "Every new process of this Thread on this Mac has them." : "They reach this project's cloud Threads; this Mac's Threads get them once the person turns the project on here in Settings.")}`)
       } catch (error) {

@@ -7,6 +7,7 @@ import { ATTENTION_SUMMARY_FROM, asks, attentionLine, attentionSummary } from "@
 import type { NoticeRoute } from "@mako/host/contracts/notice-route"
 import { workspaceName } from "@/lib/format"
 import { finsWord } from "@mako/host/contracts/agents"
+import { notificationTitle, type NotificationName } from "@/state/notification-title"
 import { playFeedback } from "@/state/feedback"
 import { prefsStore, type Prefs } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
@@ -45,6 +46,7 @@ export interface NotificationSubject {
   id: string
   target: NotificationTarget
   title: string
+  name?: NotificationName
   /** The provider's display name. */
   agent: string
   workspace?: string
@@ -282,15 +284,15 @@ export function noteOutcome(outcome: AttentionOutcome): NotificationItem | null 
   })
   const body = attentionLine(outcome.kind, outcome.detail ? excerpt(outcome.detail) : undefined)
   const siblings = env?.siblings?.(outcome.subject.target)
-  const item: NotificationItem = {
+  const item = namedItem({
     id,
     kind: outcome.kind,
     subject: outcome.subject,
     body,
     at: env?.now() ?? Date.now(),
     seen: decision.seen,
-  }
-  if (siblings) item.thread = siblings.thread
+    ...(siblings && { thread: siblings.thread }),
+  })
   if (siblings?.working.length) item.alongside = siblings.working
   // One item per thread and kind on the unseen list; an older unseen item of
   // the same kind is superseded, not stacked. Not an ask: each one open is its
@@ -322,10 +324,15 @@ function queueBanner(item: NotificationItem) {
   cancelBurst = env.schedule(flushBanners, BURST_SETTLE_MS)
 }
 
+function namedItem(item: NotificationItem): NotificationItem {
+  const title = notificationTitle(item.subject, item.thread)
+  return title === item.subject.title ? item : { ...item, subject: { ...item.subject, title } }
+}
+
 function flushBanners() {
   const env = environment
   cancelBurst = null
-  const pending = burst
+  const pending = burst.map(({ item }) => ({ item: namedItem(item) }))
   burst = []
   if (!env || pending.length === 0) return
   if (pending.length >= BURST_SUMMARY_FROM) {
@@ -341,7 +348,7 @@ function flushBanners() {
         body: summary.body,
       })
       .then((delivered) => {
-        if (!delivered) for (const { item } of pending) env.toast(item, () => openItem(item))
+        if (!delivered) for (const { item } of pending) env.toast(namedItem(item), () => openItem(item))
       })
     return
   }
@@ -357,7 +364,7 @@ function flushBanners() {
         body: item.body,
       })
       .then((delivered) => {
-        if (!delivered && item.kind !== "failed") env.toast(item, () => openItem(item))
+        if (!delivered && item.kind !== "failed") env.toast(namedItem(item), () => openItem(item))
       })
   }
 }

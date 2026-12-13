@@ -1,5 +1,5 @@
-import { HOST_CALL_REPLAY_WAIT_MS, hostCallReplay } from "./host-call-policy.js"
-import { RuntimeDisconnectedError } from "./host-connection.js"
+import { HOST_CALL_REPLAY_WAIT_MS, hostCallReplay, receiptOnlyOnLoss } from "./host-call-policy.js"
+import { CLOUD_RECONNECTING_MESSAGE, hostInterruption, OwnerUnavailableError, RuntimeDisconnectedError } from "./host-connection.js"
 
 export interface RecoveryLink {
   /**
@@ -28,19 +28,23 @@ export async function invokeWithRecovery<T>(
   } catch (error) {
     if (!(error instanceof RuntimeDisconnectedError)) throw error
     // Losing a read reply never makes a user action's delivery uncertain.
-    const failure = hostCallReplay(channel) === "read"
-      ? new RuntimeDisconnectedError(false, error.conversationId) : error
-    if (failure.conversationId) throw failure
+    const failure = hostCallReplay(channel) === "read" ? readFailure(error) : error
+    if (failure.conversationId || (error instanceof OwnerUnavailableError && !error.unconfirmed)) throw failure
     // Never repeated, so there is nothing to wait for; whether the host is gone is the event stream's to say.
-    if (hostCallReplay(channel) === "never") throw failure
+    if (hostCallReplay(channel) === "never" || (error.unconfirmed && receiptOnlyOnLoss.has(channel))) throw failure
     if (!(await link.dropped(timeoutMs))) throw failure
     try { return await run(2) }
     catch (retryError) {
       // A later refusal cannot resolve whether the first mutation was accepted.
       if (error.unconfirmed && hostCallReplay(channel) === "replay") throw error
       if (retryError instanceof RuntimeDisconnectedError && hostCallReplay(channel) === "read")
-        throw new RuntimeDisconnectedError(false, retryError.conversationId)
+        throw readFailure(retryError)
       throw retryError
     }
   }
+}
+
+function readFailure(error: RuntimeDisconnectedError): RuntimeDisconnectedError {
+  if (!error.unconfirmed) return error
+  return new RuntimeDisconnectedError(false, error.conversationId, hostInterruption(error)?.interruption === "cloud" ? CLOUD_RECONNECTING_MESSAGE : undefined)
 }

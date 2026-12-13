@@ -89,9 +89,15 @@ Each step is the cloud's, in order:
    bytes in chunks over the runtime links. The destination is asked to get ready
    (`mako:move-ready`, with `from`, this device's ID): it finds its checkout of the Thread's remote, or clones it
    (`PlacedCheckouts`, as a placed Fin's start does), makes the Thread's worktree on its branch at the checkpoint's
-   head, and answers the folder there. It can stage the checkpoint and records ahead (`mako:move-stage`). A device that
-   can't clone, or is off, keeps the Thread here: nothing was released.
+   head, and answers the folder there. When it retries a project it compares the resolved project folder with
+   Git's checkout paths so a symlink above the folder doesn't cause another clone. It can stage the checkpoint
+   and records ahead (`mako:move-stage`). If the destination is off or can't clone, the Thread stays here.
 3. **Released.** As for the cloud: only once nothing in it works, or with its turns paused for a handoff.
+   The provider has a short grace period to stop. The move waits separately for outstanding workspace saves,
+   up to five minutes or the earlier shutdown deadline. It checks every Session again before release. While the
+   move owns the pause, its progress strip explains that the turn continues automatically. Manual continuation
+   stays unavailable until the move settles. A failure before release resumes locally without waiting for the
+   destination to come online. The saved move records any outstanding cleanup for the next host startup.
 4. **Handed over.** What changed since goes the same way, then the owner sends the destination the hand-over
    (`mako:move-hand-over`: a `MoveHandOverRequest`, its arrival first, then each start, each paused turn's
    continuation and each waiting message, all encoded as for the cloud). Each start names its Session's title here,
@@ -99,10 +105,16 @@ Each step is the cloud's, in order:
    every device's list reads, comes with the hand-over's Thread. The destination:
    - applies the checkpoint and the carry, writes each Session's records into its harness's store, reading them from
      the owner's originals (`MoveArrival`, the machine's own, with the owner's records link);
-   - claims the move in its store (`ThreadStore.claim`), each Session one generation on, and records the answer;
+   - reads Git at the destination after applying the checkpoint. It registers the whole checkout, claims each
+     Session one generation on and records the answer in one transaction (`ThreadStore.claim`). A sender that
+     sees the claim can move the Thread on immediately with every repository. A restart after that commit can
+     use the receipt without registering the checkout or opening the Sessions again.
    - then runs the rest in order, each once by its operation's ID. One that fails after the claim leaves the Thread
-     the device's, as after a cloud claim: the next message starts it again.
-   A failure before the claim refuses the move in its store, with the reason.
+     the device's, as after a cloud claim. The next message starts it again. Before resuming or retrying an
+     operation, the destination checks that it still owns the exact Session generations it claimed. A receipt
+     from an earlier visit cannot start the Thread after it moves on.
+   A failure before the claim, including a missing repository head, refuses the move with the reason and
+   leaves no partial registration. Repeating a finished or refused hand-over returns its status without running it.
 5. **Answered.** The owner asks the destination for the move's answer by its ID (`mako:move-answer`, held open up to
    `MOVE_ANSWER_WAIT_MS`). Claimed, it confirms in its own store and follows the Thread as the device's. Refused, it
    takes the Thread back (`reclaim`) and any paused turn goes on here. An answer lost on the way is asked for again;
@@ -116,8 +128,30 @@ machine. Each Session opens there resumed in a folder other than its own, as its
 the paths match (two Macs of one user, the same projects folder) nothing is mapped. The carry's files outside the
 folder land only where the same path can be written; the rest stay and are named (`MoveLeft`, `elsewhere`).
 
-The owner must stay on until the destination answers: a device move has no account to carry it through. It takes
-seconds once the bytes are ahead.
+Each ready device names where the worktree and sessions go and whether the device can use the project’s variables.
+During the move the location button names the destination, including for screen readers.
+Keep both devices online until the destination answers. The owner carries the move through.
+
+### Moving selected Fins
+
+Choose individual local Fins in the Thread’s device picker. The selection names exact child IDs in
+`MoveTarget.withFins`. Without it, moving a parent leaves the Fins running where they are. Each selected
+worktree needs a distinct folder and a harness that can resume there. Before the first pause, the host
+checks the whole selection and confirms every report route. It transfers up to three Fin worktrees at
+once and applies their checkpoints in turn because sibling worktrees share Git’s temporary refs.
+`mako:move-ready` takes an optional `from.following` with the parent, its move ID and the original start operation. Only a receiver
+that accepts Fin worktrees answers `following: true`. An older receiver refuses the extra field or omits
+the answer. This leaves ordinary device moves compatible without a new minimum link version.
+
+The parent moves first. Until it claims the Thread, the destination cannot claim any selected Fin.
+Then each Fin uses its own move ID, journal, release and claim. Claiming the Fin and changing its
+report route to local happen in one transaction. The destination checks the parent Session, the original
+start, the source device and its own consent again. A refusal leaves the Fin on the original device,
+reporting to the moved Thread. Confirmed moves stand. An unknown answer stops the remaining departures.
+After a restart, the host checks the same receipts and leaves unstarted Fins in place. The summary lists
+which Fins moved, stayed or still need confirmation. Keep the original device online for work left there.
+Only when all the work has arrived can that device go offline. `scripts/test-device-moves.ts` covers
+three Fins, changed access during staging, partial arrival and a lost confirmation.
 
 **A Mac going to sleep hands off to the cloud only** (decided 2026-12-06; Settings has no "Hand off to: cloud /
 build-box"). A sleep moves nothing today: each turn is paused and parked, the account is told what it may continue
@@ -317,11 +351,12 @@ desk relays both (`mako:device-sign-in`, `mako:device-sign-in-wait`) and shows t
 (`DeviceSignInAnchor`); the web app and the phone call the device and show it in the harness sheet. A cloud machine
 refuses: its harnesses run on the account's sign-ins.
 
-The account's shared sign-ins aren't offered to a person's own device. A cloud machine gets an access token, its
-refresh token kept by Mako Cloud, which refreshes for it under the machine's credential; a device opting in would need
-the refresh token copied to it, which the harnesses' own sign-ins don't allow (a refresh on one rotates it out from
-under the other), or the gateway serving access to devices continuously. A device signs in with its own login, from
-here.
+With sign-in sharing on and cloud access on the same Mako account, a new desktop can take a supported harness's
+shared login into its own empty store. Mako Cloud refreshes the shared login and the desktops follow each refresh.
+A local login takes precedence, including a CLI key with no refresh token. Signing out on a desktop leaves the
+login available through **Use here** if another device still shares it. A cloud machine gets access alone.
+The harness must support the store on that computer. Some saved API keys can also be taken on another desktop.
+This does not copy the whole secret store. See [MCP](mcp.md) for which server settings follow the account.
 
 PR 7, for a move: a move the device refuses for a harness it lacks keeps its notice above the composer with
 **Install on build-box** in place of Retry, read from that device's harnesses as a start's line is (`weighDeviceFix`);
@@ -481,3 +516,61 @@ log records once. A log owed nothing that took no batch for ten minutes is let g
     project of two repositories, the phone's Move to… and harness switch, and a cloud Thread taken by a device.
 12. API runs on a device (section 7): `mako:api-run-start`, the key's binding on the run's Thread, and its tree held to
     the places its key names that accept API runs.
+
+### Transfer integrity
+
+A command needs a unique device name. A transfer binds reads to the hashes offered by that Thread's manifest
+and writes to pieces the destination requested for its plan. Both sides reject unexpected pieces. The receiver
+checks the full tree for ambiguous names and unsafe links before writing. It stages changes before replacing
+originals so files can exchange contents. It attempts to restore the originals if publishing fails. A power loss
+during publication can still leave a staging directory. A replacement refuses to sweep that directory away.
+
+Each direction carries up to four batches at a time. A batch holds at most 8 MiB before base64 encoding
+and at most 4,096 distinct hashes. The serving device checks both limits against the approved manifest
+before reading the files. It checks the opening grant as well as the current call before releasing bytes
+or publishing staged changes. Losing a reply never starts another command or commit. When a transfer
+is started again, the receiver checks any pieces left on disk before telling the sender to skip them.
+
+A pull indexes the destination while the source prepares its manifest. The gear hash only needs the last
+32 bytes before a possible cut, so skipping the prefix preserves the boundaries older devices use.
+A fresh directory tree appears in one rename from private staging on the destination volume. A lone
+existing file can also be replaced by rename. The receiver rechecks the destination after the local
+permission check. These checks detect changes during the wait but cannot lock out a writer between
+the last filesystem check and rename. Readers can see intermediate changes in an existing tree.
+
+Adding a regular file or publishing one after moving its original aside uses a hard link to claim
+the name exclusively. This keeps a concurrent addition intact and avoids exposing a partial
+[copy](https://nodejs.org/api/fs.html#fspromisescopyfilesrc-dest-mode). Before making other changes,
+the receiver tests link support inside staging. If a later step fails, rollback leaves conflicting
+edits in place and keeps the displaced originals in staging for recovery.
+
+[FAT32 and exFAT](https://learn.microsoft.com/en-us/windows/win32/fileio/filesystem-functionality-comparison)
+lack hard links. [SMB support](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createhardlinkw)
+depends on the share. If the destination refuses links, send the folder to a **new directory**.
+For a single new file, use a folder containing only that file as the source.
+
+A command keeps 8 MiB of output in memory. The caller acknowledges bytes by reading from the previous
+reply's next offset. When unread output nearly fills the buffer, the device pauses both pipes until the
+reader catches up. If no progress arrives for one long poll (20 seconds), the command can finish unattended.
+A late reader gets the retained tail and a count of skipped bytes. A read keeps complete UTF-8 characters
+together. The first reply carries up to 1 MiB and following reads up to 4 MiB, less when JSON escaping
+would overflow a reply. The SDK's own limit on how much text it returns still applies.
+
+### What the desk checks before a handoff
+
+The Local menu reads one project listing for all destinations. It counts names once at their
+effective scope for the open Thread. Each device has its own approval for the repository.
+A folder on another machine cannot establish approval on this one. An unavailable listing
+leaves access unverified. Saving a variable on a card does not change that choice.
+
+The cloud line shows the active harness’s last reported sign-in. Opening the menu cannot
+start a sign-in sync. A stale or missing report leaves the sign-in unverified. The destination
+checks the Sessions separately. A cloud machine can report missing default sign-ins in its
+ready answer. A Session pinned to a named account asks for that account at launch instead.
+A destination that cannot preserve a pin keeps the move from proceeding. The original
+device waits for confirmation before it treats the move as complete.
+
+The optional read mode on the desk’s sign-in query and the device IDs on its project listing
+are local bridge metadata. The optional missing-sign-in list on a ready answer needs no
+link version change. Older senders ignore extra fields and newer ones treat an absent list
+as unknown. No credentials or variable values travel in these checks.

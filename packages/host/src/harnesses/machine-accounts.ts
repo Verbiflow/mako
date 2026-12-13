@@ -42,14 +42,16 @@ export class MachineAccounts {
    */
   given(signIns: readonly CloudSignIn[], accounts: readonly CloudAccountSignIn[] = []): CloudSignIn[] {
     const byName = new Map<string, CloudSignIn>()
+    // This is the whole new set. A missing or replaced account ceases to authorize launches before any disk I/O.
+    this.#installed.clear()
     this.#missing.clear()
     for (const one of accounts) {
       if (this.#wanted.get(one.harness) !== one.account) continue
       if ("missing" in one) this.#missing.set(`${one.harness}:${one.account}`, { away: one.away })
-      else byName.set(one.harness, { harness: one.harness, label: one.label, expiresAt: one.expiresAt, payload: one.payload })
+      else if (one.expiresAt === null || Date.parse(one.expiresAt) > Date.now()) byName.set(one.harness, { harness: one.harness, label: one.label, expiresAt: one.expiresAt, payload: one.payload })
     }
-    const placed = signIns.map((signIn) => byName.get(signIn.harness) ?? signIn)
-    for (const [harness, signIn] of byName) if (!signIns.some((each) => each.harness === harness)) placed.push(signIn)
+    // Never install a default in the slot of a requested account, even temporarily.
+    const placed = [...signIns.filter((one) => !this.#wanted.has(one.harness) && (one.expiresAt === null || Date.parse(one.expiresAt) > Date.now())), ...byName.values()]
     this.#placing = new Map(placed.map((signIn) => [signIn.harness, byName.has(signIn.harness) ? this.#wanted.get(signIn.harness)! : null]))
     // What's missing is known now; what's given counts once it's written (`installed`).
     for (const arrived of this.#arrivals) arrived()
@@ -60,12 +62,18 @@ export class MachineAccounts {
   installed(written: readonly { harness: string; status: string }[]): void {
     const placing = this.#placing
     this.#placing = new Map()
-    for (const harness of this.#installed.keys()) if (!placing.has(harness)) this.#installed.delete(harness)
     for (const { harness, status } of written) {
-      if (status === "installed" && placing.has(harness)) this.#installed.set(harness, placing.get(harness)!)
+      if (status === "installed" && placing.has(harness) && placing.get(harness) === (this.#wanted.get(harness) ?? null)) this.#installed.set(harness, placing.get(harness)!)
       else if (status !== "installed") this.#installed.delete(harness)
     }
     for (const arrived of this.#arrivals) arrived()
+  }
+
+  /** Rechecked after the async credential read, which can race a replacement or revocation. */
+  confirm(harness: string, account: string | null, label: string): void {
+    // The default has its own slot only until a pin claims that harness on the machine.
+    if (account === null && !this.#wanted.has(harness)) return
+    if (account === null || this.#installed.get(harness) !== account) throw new HostFailureError("auth", `${label}’s sign-in changed while starting. Check the selected account before continuing.`)
   }
 
   /**
@@ -73,8 +81,9 @@ export class MachineAccounts {
    * waiting a little for it. Throws a sign-in hold otherwise, in words that say where the sign-in is.
    */
   async pinned(harness: string, account: string, label: string, waitMs = ARRIVAL_WAIT_MS): Promise<void> {
-    if (this.#installed.get(harness) === account) return
     if (this.#wanted.get(harness) !== account) {
+      this.#installed.delete(harness)
+      this.#missing.delete(`${harness}:${account}`)
       this.#wanted.set(harness, account)
       hostLog("machine", "asking for the sign-in of the account a Thread is pinned to", { harness, account })
       this.#tell?.(this.wanted())

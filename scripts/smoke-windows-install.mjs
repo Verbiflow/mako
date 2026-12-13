@@ -617,7 +617,6 @@ return {observed: view.nodes.length, recording: {status: receipt.status, video: 
     MAKO_PROOF_GROK_VERSION: GROK_VERSIONS.tested,
     MAKO_PROOF_COMPUTER_PROGRAM: program,
     MAKO_PROOF_COMPUTER_RESULT: join(root, "computer-result.json"),
-    MAKO_PROOF_CONTROL_CLI: join(repo, "packages", "control-runtime", "dist", "control-cli.js"),
     MAKO_PROOF_GRANDCHILD_FILE: join(root, "grandchild.pid"),
     // A turn of the stand-in: two and a half seconds of words.
     MEASURE_STREAM_MS: "2500",

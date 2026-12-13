@@ -18,8 +18,8 @@ import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-arch
 import { hostClient, hostHistoryPaging, withHostClient } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
-import { deferredWhenAsleep } from "../contracts/host-call-policy.js"
-import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
+import { OwnerUnavailableError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
 import { sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import type { WaitingMessage } from "@mako/protocol/waiting"
@@ -32,7 +32,7 @@ import { SessionIdSchema, type Actor as StoreActor, type SessionId, type ThreadP
 import { gatewayHostCalls, type GatewayHostCallsOptions } from "../transport/index.js"
 import { sendWithRepeats, type GatewayCallLog } from "../contracts/gateway-host-calls.js"
 import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
-import { ownerFileRead, type FileOwner } from "../workspaces/index.js"
+import { carryError, ownerFileRead, type FileOwner } from "../workspaces/index.js"
 import { CloudControlPreviews } from "./cloud-control-previews.js"
 import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
 import { AccountSessions, type AccountListHeard } from "@mako/protocol/account-sessions"
@@ -202,6 +202,8 @@ function keptApp({ kind, project, phase, processes, startedAt, address }: Looked
  * Only in memory: one this Mac forgets is the cloud's to end.
  */
 type Prepared = {
+  revision: string | void
+  discarded?: boolean
   threadId: string
   repository: CloudRepository
   since: number
@@ -262,7 +264,7 @@ export type CloudConversationsOptions = {
    * Brings the account's copy of the folder's project's carried files (its recipe's `carry`) up to date, if the person
    * allowed it, before a cloud Thread of it is made: its machine places them as it starts (`CloudCarriedFiles.sync`).
    */
-  carried?(folder: string, why: string): Promise<void>
+  carried?(folder: string, why: string, repository: string): Promise<void | string>
   /** A conversation's folder on its machine may have changed: its agent worked. At most once a `CHANGED_MS`. */
   changed?(conversationId: string): void
   /** A turn of a conversation on cloud Thread `threadId` ended there: what follows the Thread here reads it (`CloudFollow`). */
@@ -361,7 +363,12 @@ export type ElsewhereFolderRoute = {
   call(channel: string, args: readonly unknown[], how?: { passive?: boolean }): Promise<{ value: EncodedValue } | "here">
 }
 
-/** The calls whose answer is a file its owner read, with the URLs it signed: a conversation's, and its folder's. */
+type Connection = { deviceId: string; session: ClientSessionOverSockets }
+
+// Only reads of the same immutable answer can share it. Watches renew a lease, and calls that change work never join.
+const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state"])
+
+/** The calls whose answer is a file its owner read, with the URLs it signed. */
 const FILE_READS: ReadonlySet<string> = new Set(["mako:read-live-file", "mako:read-file"])
 
 /** An app's view with an address, as `mako:thread-app` answers for a running one. */
@@ -417,12 +424,13 @@ export async function folderRepository(git: { output(cwd: string, args: readonly
  */
 export class CloudConversations {
   readonly #options: CloudConversationsOptions
+  #lookups = new WeakMap<Entry, Map<string, Promise<EncodedValue>>>()
   readonly #entries = new Map<string, Entry>()
   /** The row each listed conversation was last listed from: what its next row's change is read against (`attentionFact`). */
   readonly #heardRows = new Map<string, ListedSession>()
   readonly #following = new Map<string, Subscription | undefined>()
   #loading: Promise<void> | undefined
-  #session: { deviceId: string; session: ClientSessionOverSockets } | undefined
+  #session: Connection | undefined
   #saving: NodeJS.Timeout | undefined
   #writing: Promise<void> = Promise.resolve()
   #closed = false
@@ -591,6 +599,12 @@ export class CloudConversations {
     await this.start()
     const entry = await this.#current(id)
     if (!entry) return { handled: false }
+    // A focus heartbeat is a lease renewal, never a reason to capture a Session, open a stream or wake a machine.
+    if (channel === "mako:thread-watched") {
+      if (!entry.capture && !(entry.runtime && (this.#asleep.get(entry.runtime) ?? 0) > Date.now()))
+        await this.#call(entry, channel, args, true)
+      return { handled: true, value: undefined }
+    }
     // Another device's, while it's known to be off: its copy answers a read, and nothing else is tried.
     if (entry.runtime && (this.#asleep.get(entry.runtime) ?? 0) > Date.now()) return { handled: true, value: await this.#offCall(entry, channel, args) }
     try {
@@ -611,7 +625,7 @@ export class CloudConversations {
       return { handled: true, value: await this.#call(entry, channel, args) }
     } catch (error) {
       // Its device is off (the cloud refused the call unapplied): read from its copy for a while, and say so.
-      if (!(error instanceof OwnerUnavailableError) || !entry.runtime) throw error
+      if (!(error instanceof OwnerUnavailableError) || error.unconfirmed || !entry.runtime) throw error
       this.#asleep.set(entry.runtime, Date.now() + (this.#options.asleepMs ?? ASLEEP_MS))
       hostLog("cloud-conversations", "another device is off; its conversation is read from its copy", { conversationId: entry.conversationId, runtime: entry.runtime })
       this.#watchForWaking()
@@ -994,6 +1008,7 @@ export class CloudConversations {
   wake(): void {
     this.#wakes += 1
     this.#wokeAt = performance.now()
+    this.#lookups = new WeakMap()
     this.#session?.session.wake()
     for (const resume of this.#pauses) resume()
     this.#ownerCheck.away("wake")
@@ -1076,10 +1091,20 @@ export class CloudConversations {
     const repository = await this.#options.repositoryOf(folder).catch(() => undefined)
     if (!repository) return "none"
     const key = repositoryKey(repository)
+    if (!this.#fresh(key) && (this.#unused.get(key) ?? 0) >= UNUSED_BEFORE_WARY && composingMs < WARY_COMPOSING_MS) return "later"
+    let revision: string | void
+    try {
+      revision = await this.#carried(folder, "a cloud Thread made ahead", repository)
+    } catch {
+      return "none"
+    }
     let prepared = this.#fresh(key)
+    if (prepared && prepared.revision !== revision) {
+      this.#discard(key)
+      prepared = undefined
+    }
     if (!prepared) {
-      if ((this.#unused.get(key) ?? 0) >= UNUSED_BEFORE_WARY && composingMs < WARY_COMPOSING_MS) return "later"
-      prepared = { threadId: newThreadId(), repository, since: Date.now(), askedAt: Date.now(), ready: false, asking: Promise.resolve(), made: false }
+      prepared = { revision, threadId: newThreadId(), repository, since: Date.now(), askedAt: Date.now(), ready: false, asking: Promise.resolve(), made: false }
       this.#prepared.set(key, prepared)
       hostLog("cloud-conversations", "making a cloud Thread ahead of its first message", { threadId: prepared.threadId, repository: repository.url })
       this.#options.turnOnChanged?.()
@@ -1088,7 +1113,6 @@ export class CloudConversations {
     asked.askedAt = Date.now()
     const making: CloudThreadMaking = { prepare: true }
     if (launch) making.harness = launch.harness
-    await this.#carried(folder, "a cloud Thread made ahead")
     asked.asking = account.createThread(asked.threadId, repository, making).then(({ ready }) => {
       asked.made = true
       const was = asked.ready
@@ -1106,6 +1130,7 @@ export class CloudConversations {
       hostWarn("cloud-conversations", "a cloud Thread wasn't made ahead", { threadId: asked.threadId, error: error instanceof Error ? error.message : String(error) })
       return "none"
     }
+    if (this.#prepared.get(key) !== asked) return "none"
     if (launch) asked.launch = launch
     if (asked.ready && launch) this.#startAhead(asked, launch)
     else if (launch) this.#watchReady(asked)
@@ -1128,6 +1153,7 @@ export class CloudConversations {
       } catch (error) {
         return hostWarn("cloud-conversations", "a cloud Thread made ahead wasn't asked again", { threadId: prepared.threadId, error: error instanceof Error ? error.message : String(error) })
       }
+      if (this.#prepared.get(key) !== prepared) return
       if (prepared.ready && prepared.launch) this.#startAhead(prepared, prepared.launch)
       else prepared.watching = setTimeout(() => void ask(), READY_ASK_MS)
     }
@@ -1150,6 +1176,7 @@ export class CloudConversations {
       try {
         if (previous) await this.#callThread(prepared.threadId, "mako:live-close", [previous.conversationId], ahead).catch(() => undefined)
         started.cwd = bootFolder(await this.#callThread(prepared.threadId, "mako:boot", [], ahead))
+        if (prepared.discarded) return false
         const options: LiveStartOptions = { conversationId: started.conversationId }
         if (launch.modeId) options.modeId = launch.modeId
         if (launch.tuning) options.tuning = launch.tuning
@@ -1241,14 +1268,20 @@ export class CloudConversations {
     return prepared.ready ? "ready" : "warming"
   }
 
+  #discard(key: string, taking = false) {
+    const prepared = this.#prepared.get(key)
+    if (!prepared) return
+    this.#prepared.delete(key)
+    if (!taking) prepared.discarded = true
+    clearTimeout(prepared.watching)
+    this.#options.turnOnChanged?.()
+  }
 
   /** The Thread made ahead for a repository, unless this Mac last asked for it too long ago: that one went unused. */
   #fresh(key: string): Prepared | undefined {
     const prepared = this.#prepared.get(key)
     if (!prepared || Date.now() - prepared.askedAt < PREPARED_KEPT_MS) return prepared
-    this.#prepared.delete(key)
-    clearTimeout(prepared.watching)
-    this.#options.turnOnChanged?.()
+    this.#discard(key)
     const unused = (this.#unused.get(key) ?? 0) + 1
     this.#unused.set(key, unused)
     hostLog("cloud-conversations", "a cloud Thread made ahead went unused", { threadId: prepared.threadId, unused })
@@ -1256,13 +1289,12 @@ export class CloudConversations {
   }
 
   /** The Thread made ahead for a repository, for a new conversation to start in once it's made; none to take, undefined. */
-  async #take(repository: CloudRepository): Promise<Prepared | undefined> {
+  async #take(repository: CloudRepository, revision: string | void): Promise<Prepared | undefined> {
     const key = repositoryKey(repository)
     const prepared = this.#fresh(key)
     if (!prepared) return undefined
-    this.#prepared.delete(key)
-    clearTimeout(prepared.watching)
-    this.#options.turnOnChanged?.()
+    this.#discard(key, prepared.revision === revision)
+    if (prepared.revision !== revision) return undefined
     await prepared.asking.catch(() => undefined)
     if (!prepared.made) return undefined
     this.#unused.delete(key)
@@ -1283,9 +1315,13 @@ export class CloudConversations {
     return undefined
   }
 
-  /** The project's carried files brought up to date first; a failure is said, and the Thread starts without the newest. */
-  async #carried(folder: string, why: string): Promise<void> {
-    await this.#options.carried?.(folder, why).catch((error: Error) => hostWarn("cloud-conversations", "the project's carried files weren't brought up to date in the cloud", { why, error: error.message }))
+  async #carried(folder: string, why: string, repository: CloudRepository) {
+    try {
+      return await this.#options.carried?.(folder, why, repository.url)
+    } catch (error) {
+      this.#discard(repositoryKey(repository))
+      throw carryError(error instanceof Error ? error : undefined)
+    }
   }
 
   /** Where a new cloud conversation's start is, for its window: in words about its project and its harness, never the machine. */
@@ -1320,7 +1356,8 @@ export class CloudConversations {
       const desktop = options.cloud?.desktop === true
       const repository = named ? CloudRepositorySchema.parse(named) : await this.#options.repositoryOf(folder)
       // A Thread made ahead has no desktop: one asked for makes its own.
-      const prepared = desktop ? undefined : await this.#take(repository)
+      const revision = await this.#carried(folder, "a cloud Thread started", repository)
+      const prepared = desktop ? undefined : await this.#take(repository, revision)
       ahead = prepared && (await this.#aheadFor(prepared, harness, options))
       // Ready a moment ago, it's ready now: the window goes straight to the harness starting.
       if (ahead || (prepared?.ready && Date.now() - prepared.askedAt < READY_AFTER_ASK_MS)) step = "starting"
@@ -1340,13 +1377,14 @@ export class CloudConversations {
       this.#entries.set(entry.conversationId, entry)
       // Remembered before the cloud is asked, so a start repeated after a crash makes the same Thread.
       await this.#save()
+    } else if (!entry.created && entry.repository) {
+      await this.#carried(folder, "a cloud Thread started", entry.repository)
     }
     const account = this.#account()
     const repository = entry.repository
     // A start this Mac made names its repository; only a conversation listed from another device has none, and isn't started here.
     if (!repository) throw new Error(localWords("That conversation runs on another device; it isn't started from this Mac."))
     if (!entry.created) {
-      await this.#carried(folder, "a cloud Thread started")
       await account.createThread(entry.threadId, repository, { harness, ...(entry.desktop && { desktop: true as const }) })
       entry.created = true
       await this.#save()
@@ -1637,7 +1675,7 @@ export class CloudConversations {
     } catch (error) {
       // Asleep is a look the cloud didn't apply; any other failure is the machine's, said as it is. Another device that's
       // off isn't asleep the same way: no call wakes it.
-      if (entry.runtime || !(error instanceof RuntimeDisconnectedError && !error.unconfirmed)) throw error
+      if (entry.runtime || !(error instanceof OwnerUnavailableError) || error.unconfirmed) throw error
       this.#fellAsleep(entry.threadId)
       return encodeRuntimeValue(await this.#asleepView(entry))
     }
@@ -1759,7 +1797,24 @@ export class CloudConversations {
    * a call only the person may repeat, the window hears it as a reconnect, in a cloud Thread's words.
    */
   async #call(entry: Entry, channel: string, args: readonly unknown[], passive?: boolean): Promise<EncodedValue> {
-    const value = await this.#callThread(entry.threadId, channel, args, { conversationId: entry.conversationId, runtime: entry.runtime, ...passive && { passive } })
+    const connection = await this.#connected()
+    const ask = () => this.#callThread(entry.threadId, channel, args, { conversationId: entry.conversationId, runtime: entry.runtime, ...passive && { passive } }, connection)
+    if (SHARED_LOOKUPS.has(channel)) {
+      // A move replaces the entry. A batch, a write (on either side of it), a wake or a new session ends sharing.
+      const key = JSON.stringify([channel, !!passive, hostHistoryPaging(), args])
+      const pending = this.#lookups.get(entry) ?? new Map<string, Promise<EncodedValue>>()
+      const earlier = pending.get(key)
+      if (earlier) return earlier
+      this.#lookups.set(entry, pending)
+      const answer = ask().finally(() => pending.delete(key))
+      pending.set(key, answer)
+      return answer
+    }
+    const changes = hostCallReplay(channel) !== "read"
+    if (changes) this.#lookups.delete(entry)
+    let value: EncodedValue
+    try { value = await ask() }
+    finally { if (changes) this.#lookups.delete(entry) }
     if (!FILE_READS.has(channel)) return value
     // A file read there is signed there: served by this host for its owner, so a window here can load it.
     const owner: FileOwner = entry.runtime ? { kind: "device", deviceId: entry.runtime.slice("d-".length) } : { kind: "thread", threadId: entry.threadId }
@@ -1767,8 +1822,8 @@ export class CloudConversations {
   }
 
   /** `#call` to a Thread by its ID, for its conversation when it has one, or made ahead of a person's message. */
-  async #callThread(threadId: string, channel: string, args: readonly unknown[], how: { conversationId?: string; runtime?: string | undefined; ahead?: boolean; passive?: boolean; refuseUnstarted?: boolean }): Promise<EncodedValue> {
-    const { session, deviceId } = await this.#connected()
+  async #callThread(threadId: string, channel: string, args: readonly unknown[], how: { conversationId?: string; runtime?: string | undefined; ahead?: boolean; passive?: boolean; refuseUnstarted?: boolean }, connection?: Connection): Promise<EncodedValue> {
+    const { session, deviceId } = connection ?? await this.#connected()
     const actor: Actor = { kind: "client", client: "desktop", deviceId }
     // Another device's conversation is answered by that device's runtime, through the cloud.
     const calls: GatewayHostCallsOptions = how.runtime ? { runtimeId: how.runtime, actor, history: hostHistoryPaging() } : { threadId, actor, history: hostHistoryPaging() }
@@ -1798,11 +1853,12 @@ export class CloudConversations {
   }
 
   /** One session as this Mac's device, opened again when the device changed with a sign-in. */
-  async #connected(): Promise<{ session: ClientSessionOverSockets; deviceId: string }> {
+  async #connected(): Promise<Connection> {
     const account = this.#account()
     const deviceId = await account.deviceId()
     if (!deviceId) throw new Error(localWords("This Mac isn't signed in to Mako."))
     if (this.#session?.deviceId !== deviceId) {
+      if (this.#session) this.#lookups = new WeakMap()
       this.#session?.session.close()
       this.#session = { deviceId, session: account.session() }
     }
@@ -1950,6 +2006,7 @@ export class CloudConversations {
     // One subscription follows a Thread; a Thread moved from this Mac can carry several of its conversations.
     const target = head.type === "live-batch" && head.conversation ? this.#entries.get(head.conversation) : undefined
     if (!target || target.threadId !== entry.threadId) return
+    this.#lookups.delete(target)
     // In the compact live form, read only by the windows, which hold what it was written against; this reads the fields
     // it carries as they are.
     const { batch } = LiveBatchLineSchema.parse(JSON.parse(head.payload))

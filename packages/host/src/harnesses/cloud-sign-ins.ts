@@ -117,6 +117,7 @@ const LISTED_SAFETY_MS = 60 * 60_000
 
 /** Where this Mac's sign-ins go: the account's store in Mako Cloud, through this Mac's device sign-in. */
 export interface CloudSignInStore {
+  scope?(): string | undefined
   /** Why nothing can be sent now, or undefined when it can. */
   blocked(): Promise<CloudSignInsState["blocked"]>
   /**
@@ -199,6 +200,8 @@ export class CloudSignInSync {
   readonly #store: CloudSignInStore
   readonly #choicePath: string
   readonly #onChange: (state: CloudSignInsState) => void
+  readonly #currentScope: () => string | undefined
+  #checkedScope: string | undefined
   #sharing: boolean | undefined
   #accessOnly = false
   #inStep: Record<string, InStep> = {}
@@ -270,6 +273,7 @@ export class CloudSignInSync {
       }
     }
     const store = options.store
+    this.#currentScope = () => store.scope?.()
     this.#store = {
       blocked: () => store.blocked(),
       list: () => store.list(),
@@ -430,14 +434,15 @@ export class CloudSignInSync {
    */
   async current(): Promise<CloudSignInsState> {
     await this.#loaded
-    return this.#shares ? this.#state : { sharing: false, harnesses: [] }
+    if (!this.#shares) return { sharing: false, harnesses: [] }
+    return this.#checkedScope === this.#currentScope() ? this.#state : { sharing: true, harnesses: [] }
   }
 
   /** The last check, or a new one when there's none or it's stale: for Settings, which a person opened to see them. */
   async state(): Promise<CloudSignInsState> {
     await this.#loaded
     const checkedAt = this.#state.checkedAt ? Date.parse(this.#state.checkedAt) : 0
-    if (!this.#state.harnesses.length || (!this.#timer && Date.now() - checkedAt > FRESH_MS)) return this.check()
+    if (this.#checkedScope !== this.#currentScope() || !this.#state.harnesses.length || (!this.#timer && Date.now() - checkedAt > FRESH_MS)) return this.check()
     return this.#state
   }
 
@@ -523,7 +528,21 @@ export class CloudSignInSync {
     await this.#loaded
     const asked = this.#asked
     this.#asked = false
+    // On cold start the account finishes restoring this device while blocked() waits for it.
+    const before = this.#currentScope()
     const blocked = await this.#store.blocked().catch(() => "signed-out" as const)
+    const scope = this.#currentScope()
+    if (before !== undefined && before !== scope) return this.current()
+    // A new device enrollment or account has its own revisions and approvals. Never borrow the previous report.
+    if (this.#checkedScope !== scope) {
+      this.#checkedScope = scope
+      this.#state = { sharing: this.#shares, harnesses: [] }
+      this.#listedHeld = undefined
+      this.#listedNow = undefined
+      this.#sent.clear()
+      this.#accountsSent.clear()
+      this.#renewedAt.clear()
+    }
     const send = this.#shares && !blocked
     // The timer runs only while there's somewhere to send; what unblocks it is the account's change, which checks.
     if (send) this.#schedule()
@@ -540,6 +559,7 @@ export class CloudSignInSync {
       return this.#state
     }
     const listed = blocked ? undefined : await this.#listed()
+    if (scope !== this.#currentScope()) return this.current()
     this.#listedNow = listed
     this.#reached = blocked !== undefined || listed !== undefined
     // What this Mac sent before it last started, so a harness signed out meanwhile is removed there too.
@@ -559,6 +579,7 @@ export class CloudSignInSync {
         return [read]
       }),
     )
+    if (scope !== this.#currentScope()) return this.current()
     if (send && listed) await this.#accountSignIns(listed)
     if (choiceNow() !== inStepBefore)
       try {
@@ -573,6 +594,7 @@ export class CloudSignInSync {
         void this.#look()
       }, HURRY_MS).unref()
     } else if (!this.#behind) this.#hurried = 0
+    if (scope !== this.#currentScope()) return this.current()
     const state: CloudSignInsState = { sharing: this.#shares, checkedAt: new Date().toISOString(), harnesses }
     if (blocked) state.blocked = blocked
     this.#state = state
@@ -639,6 +661,8 @@ export class CloudSignInSync {
         return result
       }
       if (!send) return row(kept?.source === "shared" && kept.mine ? kept : undefined, here ? "waiting" : "signed-out")
+      // A valid local login can have no refresh token. Only an empty store can take another device's login.
+      if (local && !here && kept?.source === "shared") return row(kept, "waiting")
       // What an earlier build sent of it, access alone, goes: the cloud now has the whole of it.
       if (sentBefore || this.#sent.has(harness)) {
         await this.#store.remove(harness)

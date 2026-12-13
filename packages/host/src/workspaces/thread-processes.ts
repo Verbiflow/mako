@@ -1,3 +1,4 @@
+import { shellCommand } from "../base/shell-command.js"
 import type { WatchBackend, WatchListener } from "./watch-backend.js"
 import { hostCommand, hostSpawn, hostProbe } from "../base/host-command.js"
 import { hostStopping } from "../base/host-stopping.js"
@@ -13,7 +14,7 @@ import { inside, windowsListening, workingDirectories } from "./app-probe.js"
 import { STEPS_FOLDER_VARIABLE, stepsOf, type StepRecord } from "./check-steps.js"
 import { belowAgents } from "../base/background-priority.js"
 import { signalProcessTree } from "../base/process-tree.js"
-import { windowsComSpec, windowsPowerShell } from "../base/system-tools.js"
+import { windowsPowerShell } from "../base/system-tools.js"
 import { FIT_RUNS } from "../contracts/thread-app.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { ContainerEngine, containersBy, type Container, type ContainerLook } from "./container-runtime.js"
@@ -114,19 +115,6 @@ process.stdin.on("end", () => { if (!input.includes("\\n")) process.exit(125) })
 function runCommand(command: string, exit: string, background: boolean): [string, string[]] {
   if (onWindows()) return [process.execPath, ["-e", WINDOWS_WRAPPER, command, exit]]
   return background ? belowAgents("/bin/sh", ["-c", WRAPPER, "mako-thread", command, exit]) : ["/bin/sh", ["-c", WRAPPER, "mako-thread", command, exit]]
-}
-
-/** A command line to start: its program, its words, and whether Windows must pass them as written. */
-interface ShellCommand {
-  file: string
-  args: string[]
-  windowsVerbatimArguments: boolean
-}
-
-/** A run's `ready` check as a command line: `/bin/sh -c` elsewhere, ComSpec on Windows. */
-function readyCommand(ready: string): ShellCommand {
-  if (!onWindows()) return { file: "/bin/sh", args: ["-c", ready], windowsVerbatimArguments: false }
-  return { file: windowsComSpec(), args: ["/d", "/v:off", "/s", "/c", `"${ready}"`], windowsVerbatimArguments: true }
 }
 
 /**
@@ -1352,7 +1340,7 @@ export class ThreadProcesses {
     while (await ours()) {
       if (signal?.aborted) return
       const tried = await new Promise<ReadyFailure | undefined>((done) => {
-        const check = readyCommand(ready)
+        const check = shellCommand(ready)
         const child = hostSpawn(check.file, check.args, { cwd: spec.cwd, env: spec.env, stdio: ["ignore", "pipe", "pipe"], detached: true, windowsHide: true, windowsVerbatimArguments: check.windowsVerbatimArguments })
         let output = ""
         const keep = (chunk: Buffer) => {

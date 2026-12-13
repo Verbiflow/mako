@@ -39,6 +39,7 @@ export type CloudHandOffsOptions = {
     /** Waits until `deadline` at most for every move running here to settle; answers how many still run (`CloudMoves.settled`). */
     settled(deadline: number): Promise<number>
     /** The Thread's turns paused and parked as this Mac goes away, nothing of it moved (`CloudMoves.goAway`). */
+    noteParked?(note: QuietNote): Promise<void>
     goAway?(conversationId: string, goingAway: string, handOff: ThreadHandOff): Promise<{ thread: string; sessions: Array<{ session: string; generation: number }>; parked: Array<{ conversation: string; request: string; continuation: string; stopped: string[] }> }>
   }
   /**
@@ -251,7 +252,10 @@ export class CloudHandOffs {
       const note: QuietNote = { note: handOff, reason: why, at: Date.now(), threads: threads.slice(0, QUIET_THREADS_MAX) }
       let heard: NoteHeard
       try {
-        const record = goingAway.noted && ((sent: QuietNote) => goingAway.noted!(sent))
+        const record = async (sent: QuietNote) => {
+          await this.#options.moves.noteParked?.(sent)
+          await goingAway.noted?.(sent)
+        }
         heard = await answeredBy(goingAway.quiet(note, record), deadline)
       } catch (error) {
         hostWarn("handoff", "the account didn't hear this Mac go away; its Threads wait here, paused", { why, error: errorMessage({ error }) })

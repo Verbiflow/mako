@@ -9,6 +9,7 @@ import { hostLog } from "../base/host-log.js"
 import { isMakoExternal } from "../contracts/mcp-reach.js"
 import type { McpListServer } from "../contracts/mcp-skills-integrations.js"
 import { throughMako, type McpList } from "./mcp-list.js"
+import { deviceTools } from "./device-mcp.js"
 import type { McpOAuth } from "./mcp-oauth.js"
 
 /**
@@ -37,7 +38,7 @@ export interface McpProxyDeps {
   cwd(conversationId: string): string | undefined
   fetch?: typeof fetch
   /** The sign-ins of servers that ask for one (`McpOAuth`), and the person's card when one isn't there (`McpTool.askSignIn`). */
-  oauth?: Pick<McpOAuth, "token" | "unauthorized" | "callback">
+  oauth?: Pick<McpOAuth, "token" | "unauthorized" | "callback"> & Partial<Pick<McpOAuth, "deviceToken" | "deviceLogin">>
   signInNeeded?(conversationId: string, server: string, thread: boolean): void
   /** A cloud machine's host: what a server waits on (a value, a sign-in) lives on the person's device, and a client hears so. */
   onMachine?: boolean
@@ -58,6 +59,10 @@ export class McpProxy {
 
   constructor(deps: McpProxyDeps) {
     this.#deps = deps
+  }
+
+  deviceTools() {
+    return deviceTools(this.#deps)
   }
 
   /**
@@ -130,17 +135,17 @@ export class McpProxy {
     const oauth = server.auth === "oauth" ? this.#deps.oauth : undefined
     const key = list.signInKey(server.name)
     const own = list !== this.#deps.list
+    const sent = await oauth?.token(key)
     if (oauth) {
-      const token = await oauth.token(key)
-      if (!token) return this.#needsSignIn(conversationId, server.name, own, response, message)
-      headers.set("authorization", `Bearer ${token}`)
+      if (!sent) return this.#needsSignIn(conversationId, server.name, own, response, message)
+      headers.set("authorization", `Bearer ${sent.token}`)
     }
     const method = request.method === "DELETE" ? "DELETE" : "POST"
     const send = () => (this.#deps.fetch ?? fetch)(server.url, { method, headers, ...(method === "POST" && { body }), signal, redirect: "error" })
     let upstream = await send()
-    if (oauth && upstream.status === 401) {
+    if (oauth && sent && upstream.status === 401) {
       await upstream.body?.cancel().catch(() => undefined)
-      const token = await oauth.unauthorized(key, server.url)
+      const token = await oauth.unauthorized(key, server.url, sent)
       if (!token) return this.#needsSignIn(conversationId, server.name, own, response, message)
       headers.set("authorization", `Bearer ${token}`)
       upstream = await send()

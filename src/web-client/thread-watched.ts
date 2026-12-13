@@ -1,3 +1,4 @@
+import { holdCloud } from "@/state/cloud-recovery"
 import { useEffect } from "react"
 import { THREAD_WATCHED_MS } from "@mako/host/contracts/children"
 import type { WebClient } from "./client"
@@ -16,7 +17,7 @@ export function useThreadWatched(client: WebClient, conversation: string, owner:
   useEffect(() => {
     if (!on) return
     const asked: Owner = ownerKind === "cloud" ? { kind: "cloud", threadId: ownerId } : { kind: "mac", deviceId: ownerId }
-    const tell = (watched: boolean) => void ownerCall(client.gateway, client.deviceId, asked, "mako:thread-watched", [conversation, watched], { passive: true }).catch(() => undefined)
+    const tell = (watched: boolean) => void ownerCall(client.gateway, client.deviceId, asked, "mako:thread-watched", [conversation, watched], { passive: true }).catch(error => { if (watched) holdCloud(conversation, { error }) })
     let watching = false
     let renewing: ReturnType<typeof setInterval> | undefined
     const sync = () => {

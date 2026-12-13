@@ -439,6 +439,11 @@ same daemon protocol, and the check refuses exactly that. A limit kept in a refi
 the hash sees (`boundedText`). `npx tsx scripts/protocol-fingerprint-history.ts <range>` runs the check over history:
 over the 300 commits before it landed it would have stopped 16 changes, 10 of them in the last 100.
 
+The gateway already carries a problem's type, status and outcome. A held cloud owner uses `owner-unavailable`
+with status 409. The local host socket preserves that status as an optional field. Older readers ignore the field
+and see an ordinary outage, and a missing status still decodes as an ordinary outage. This needs no link version
+change. The cloud conversations and preload tests exercise both outcomes through the existing envelopes.
+
 The video helper's stdin commands (`mako-video`, `native/video-composite/composite.h`) aren't one of the five. A
 helper ships inside the same build as the host that drives it (the Mac app's `Contents/MacOS`, the Linux image), but
 a host can still meet a helper from another build (`MAKO_VIDEO_HELPER`, a helper on PATH), so a command a helper may

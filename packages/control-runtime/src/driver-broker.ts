@@ -275,6 +275,7 @@ export class DriverBroker {
   private readonly owners = new Map<string, string>()
   private readonly recent: CallRecord[] = []
   private readonly totals = { calls: 0, errors: 0, bytes: 0, superseded: 0, leases: 0 }
+  private readonly granting = new Set<{ label: string }>()
   private readonly grants = new Map<string, string>()
   private server: Promise<{ path: string; proof: string | undefined; server: Server; close(): Promise<void> }> | undefined
   private endpointPath: string | null = null
@@ -620,16 +621,31 @@ export class DriverBroker {
    * task. Starting a task's session also starts the daemon in the background,
    * as it always did, so its first call doesn't wait for it.
    */
-  async grant(label: string): Promise<BrokeredDriverEndpoint> {
-    const { path, proof } = await (this.server ??= this.listen())
-    const token = randomBytes(24).toString("base64url")
-    this.grants.set(token, label)
-    void this.generation().catch(() => {})
-    return proof ? { broker: path, token, proof } : { broker: path, token }
+  async grant(label: string, signal?: AbortSignal): Promise<BrokeredDriverEndpoint> {
+    const ended = () => new DriverNotDispatchedError("This task's driver grant has ended; nothing was dispatched.")
+    if (this.closed || signal?.aborted) throw ended()
+    // A revoke while listen is pending must cancel just the requests already here.
+    const pending = { label }
+    this.granting.add(pending)
+    try {
+      // A failed listen serves nobody. Only a new request may try to open one again.
+      const { path, proof } = await (this.server ??= this.listen().catch((error: Error) => {
+        this.server = undefined
+        throw error
+      }))
+      if (this.closed || signal?.aborted || !this.granting.has(pending)) throw ended()
+      const token = randomBytes(24).toString("base64url")
+      this.grants.set(token, label)
+      void this.generation().catch(() => {})
+      return proof ? { broker: path, token, proof } : { broker: path, token }
+    } finally {
+      this.granting.delete(pending)
+    }
   }
 
   /** The task ended: its grants stop working and its leases end. */
   revoke(label: string): void {
+    for (const pending of this.granting) if (pending.label === label) this.granting.delete(pending)
     for (const [token, granted] of this.grants) if (granted === label) this.grants.delete(token)
     for (const lease of this.leases.values()) if (lease.consumer.label === label) this.end(lease)
   }
@@ -687,6 +703,11 @@ export class DriverBroker {
             lease = await this.lease({ kind: "agent", label }, { parallel: request.data.parallel })
           } catch (error) {
             return answer({ ok: false, broker: "unavailable", error: error instanceof Error ? error.message : String(error) })
+          }
+          // Revocation may have happened while the daemon opened this lease.
+          if (!this.grants.has(request.data.token) || lease.ended || connection.destroyed) {
+            this.end(lease)
+            return answer({ ok: false, broker: "ended", error: "This task's driver grant has ended; nothing was dispatched." })
           }
           connection.write(
             `${JSON.stringify({

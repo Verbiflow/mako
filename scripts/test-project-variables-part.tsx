@@ -9,11 +9,13 @@ import assert from "node:assert/strict"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ProjectVariableRemove, ProjectVariableRow, ProjectVariablesView, ProjectVariableWrite } from "@mako/host/contracts/project-variables"
 import { localWords } from "@mako/protocol/computer-words"
+import { acpStore, type LiveAcpConversation } from "@/state/acp-state"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { VariablesPart } from "@/components/settings/project-variables"
 import {
   deleteQuestion,
   projectVariablesStore,
+  projectThreads,
   readProjectVariables,
   removeProjectVariable,
   setProjectVariablesHere,
@@ -133,3 +135,37 @@ await readProjectVariables(ROOT)
 assert.equal(renderToStaticMarkup(<TooltipProvider><VariablesPart root={ROOT} /></TooltipProvider>), "", "without the cloud the part stays away")
 
 console.log("PASS: a project's variables list names, scopes and times and never a value; Add, Replace with its quiet word, Delete asked once, on for this Mac, none yet and signed out")
+
+// A checkout path means something only on its own machine. Its last folder name is not an identity.
+const conversation = (key: string, cwd: string, elsewhere?: string): LiveAcpConversation => ({
+  kind: "live", key, draftKey: key, threadId: key, title: key, cwd, harness: "fixture",
+  session: { id: key, harness: "fixture", cwd, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] },
+  permission: null, sending: false, canceling: false, blocks: [], queued: [], hiddenUserPrompt: null, createdAt: 0, updatedAt: 0,
+  ...(elsewhere && { elsewhere }),
+})
+acpStore.set({ conversations: {
+  mac: conversation("mac", "/private/tmp/team/shop"),
+  linux: conversation("linux", "/srv/team/shop"),
+  other: conversation("other", "/srv/other/shop"),
+  windows: conversation("windows", "D:\\TEAM\\Shop\\client"),
+  remote: conversation("remote", "/srv/team/shop", "another server"),
+} })
+assert.deepEqual(projectThreads("/tmp/team/shop").map(({ id }) => id), ["mac"])
+assert.deepEqual(projectThreads("/srv/team/shop").map(({ id }) => id), ["linux"])
+assert.deepEqual(projectThreads("d:\\team\\shop").map(({ id }) => id), ["windows"])
+
+// A stale listing arriving after a revocation cannot put the old switch back on.
+reset({ here: true })
+const old = Promise.withResolvers<ProjectVariablesView>()
+const previous = await bridge.projectVariables(ROOT)
+const list = bridge.projectVariables
+bridge.projectVariables = () => old.promise
+const reading = readProjectVariables(ROOT)
+await setProjectVariablesHere(ROOT, false)
+old.resolve(previous)
+await reading
+assert.equal(projectVariablesStore.get().byFolder[ROOT]?.here, false)
+bridge.projectVariables = async () => { throw new Error("offline") }
+await readProjectVariables(ROOT)
+assert.equal(projectVariablesStore.get().byFolder[ROOT], undefined)
+bridge.projectVariables = list

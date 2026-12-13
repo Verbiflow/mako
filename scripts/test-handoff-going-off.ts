@@ -483,7 +483,8 @@ async function wentAway(h: Host, way: string, work: Awaited<ReturnType<typeof at
     // Where its Sessions open on the machine: a project folder's project worktree; a repository's own needs none.
     assert.equal(named.project, id === work.inProject ? project : undefined, `${way}: ${id === work.inProject && project ? "names the project worktree it was kept ready at" : "names no project"}`)
     // Its parked turn, under the very request this Mac's join would send it on under.
-    const parkedOnDisk = z.object({ turns: z.array(z.object({ move: z.string(), conversationId: z.string(), requestId: z.string() }).loose()) }).loose().parse(JSON.parse(readFileSync(join(h.base, "cloud", "moves", "parked-turns"), "utf8"))).turns.filter((turn) => turn.conversationId === id)
+    const parkedOnDisk = z.object({ turns: z.array(z.object({ move: z.string(), conversationId: z.string(), requestId: z.string(), entrusted: z.string() }).loose()) }).loose().parse(JSON.parse(readFileSync(join(h.base, "cloud", "moves", "parked-turns"), "utf8"))).turns.filter((turn) => turn.conversationId === id)
+    assert.equal(parkedOnDisk[0]?.entrusted, await autoContinueOp(placed.thread, named.sessions, note.note))
     assert.equal(parkedOnDisk.length, 1, `${way}: its turn parked here`)
     assert.deepEqual(named.parked?.map((turn) => ({ conversation: turn.conversation, request: turn.request, continuation: turn.continuation })), parkedOnDisk.map((turn) => ({ conversation: turn.conversationId, request: turn.requestId, continuation: parkedContinuation(turn.move, turn.requestId) })), `${way}: the note names it with the join's own continuation`)
   }
@@ -586,7 +587,7 @@ try {
     const send = () => h.world.live.continueTurn(id, { requestId: turn.continuation, reason: "handed-off", continues: turn.request, actor: { kind: "service", name: "handoff" } })
     const before = h.world.prompts.length
     send() // the account's continue, from the note
-    send() // this Mac's join, `#sendParked`, under `parkedContinuation` of the same parked record
+    send() // An older joining device could also ask under the same ID.
     await until("the turn to go on", () => h.world.prompts.slice(before).some((prompt) => prompt.conversation === id))
     await pause(300)
     assert.equal(h.world.prompts.slice(before).filter((prompt) => prompt.conversation === id).length, 1, "it ran once")
