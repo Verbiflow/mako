@@ -200,7 +200,17 @@ A caught control fault, the CLI error and the js report's error carry
 or `unknown`) and `recovery.next` (`observe`, `screenshot`, `correct-request`,
 `ask-user`, `use-different-tool` or `stop`). Earlier effects still count.
 A rejection alone doesn't prove that nothing went out. A person's pause or
-Stop ends control for this turn. A receipt with a focus change or a lost
+Stop ends control for this turn. When a failed js cell printed anything
+(including first-call documentation) or the diagnostic exceeds 512 characters,
+its first text block gives the outcome and next action from the report, with
+counts of completed and uncertain effects when recorded. It always warns against
+rerunning the cell, since an unsent step can follow one that ran even when the
+report lists no effects. It quotes no printed text, arguments
+or error messages. This keeps Stop and replay warnings visible even when the
+transcript clips the reply or the host keeps a long text in a file. The original
+output and diagnostic follow in their own blocks, in order.
+
+A receipt with a focus change or a lost
 window guard says the input went out and to observe the target. It stops
 a batch with `step-interrupted` before an expectation can clear the guard.
 

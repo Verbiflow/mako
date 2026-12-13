@@ -418,6 +418,10 @@ function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
 
 const CLAMP = 12_000
 
+function showLastLine(block: HTMLPreElement | null) {
+  if (block) block.scrollTop = block.scrollHeight
+}
+
 /** A call's output, its first `CLAMP` characters until asked for all; while `running`, its newest. */
 export function Output({
   text,
@@ -430,30 +434,37 @@ export function Output({
   isError?: boolean
   running?: boolean
 }) {
-  const [full, setFull] = useState(false)
+  const [view, setView] = useState<"start" | "end" | "full">("start")
   // Streamed output is plain text, and a running command's can grow without end.
   const normalized = running ? text : normalizeToolOutput(text)
-  const clipped = !full && normalized.length > CLAMP
+  const long = normalized.length > CLAMP
+  const clipped = view !== "full" && long
+  const end = running || view === "end"
 
   return (
     <CopyableBlock label="output" text={normalized}>
       <pre
+        key={clipped ? (end ? "end" : "start") : "full"}
+        ref={end && clipped && !running ? showLastLine : undefined}
         className={cn(
           "font-mono text-label leading-[1.6] break-words whitespace-pre-wrap",
           dense ? "max-h-40 overflow-y-auto" : "max-h-[26rem] overflow-y-auto",
           isError ? "text-negative/90" : "text-muted-foreground"
         )}
       >
-        {!clipped ? normalized : running ? `…\n${normalized.slice(-CLAMP)}` : `${normalized.slice(0, CLAMP)}\n…`}
+        {!clipped ? normalized : end ? `…\n${normalized.slice(-CLAMP).replace(/^[\uDC00-\uDFFF]/, "")}` : `${normalized.slice(0, CLAMP).replace(/[\uD800-\uDBFF]$/, "")}\n…`}
       </pre>
-      {clipped ? (
-        <button
-          type="button"
-          onClick={() => setFull(true)}
-          className="mt-1 text-label text-muted-foreground hover:underline"
-        >
-          Show all {normalized.length.toLocaleString()} characters
-        </button>
+      {long ? (
+        <div className="mt-1 flex flex-wrap gap-x-3 text-label text-muted-foreground">
+          {!running && clipped ? (
+            <button type="button" onClick={() => setView(end ? "start" : "end")} className="hover:underline">
+              {end ? "Show start" : "Show end"}
+            </button>
+          ) : null}
+          <button type="button" onClick={() => setView(clipped ? "full" : "start")} className="hover:underline">
+            {clipped ? `Show all ${normalized.length.toLocaleString()} characters` : "Show less"}
+          </button>
+        </div>
       ) : null}
     </CopyableBlock>
   )
