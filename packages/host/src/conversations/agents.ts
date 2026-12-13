@@ -205,7 +205,7 @@ import { FinChanges, type ChangeFacts } from "./fin-changes.js"
 import type { ThreadHistoryTools } from "./thread-history.js"
 import { AgentWakes, DIGEST_WAITS, firstParagraph, FROM_AGENTS, fromAgent, type Notice, type ParentReady, type ResultNeed } from "./agent-wakes.js"
 import { ThreadViewers } from "./thread-viewers.js"
-import { namedUuid } from "./cloud-moves.js"
+import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
 import { carriedDigest } from "../contracts/delivery-retry.js"
 import { settledWithin, type ContinueOn, type ThreadTarget } from "./continue-on.js"
 import { unsettled } from "./live-transfers.js"
@@ -2090,7 +2090,7 @@ export class Agents implements AgentOperations, ConversationChildren {
           for (const { report, wake } of store.undeliveredReports())
             if (report.child === child && report.status !== "progress") this.noticeOf(reunited, report, wake, "off-the-call")
         } else {
-          const placed = previous?.remote?.source ? store.keepReturningFin(edge) : store.keepEdge(edge)
+          const placed = previous?.remote?.source ? store.keepReturningFin(edge, cloudRuntimeOf) : store.keepEdge(edge)
           if (placed.op !== edge.op || placed.parent !== edge.parent || placed.child !== child)
             throw new Error("The carried Fin conflicts with one already here.")
           if (placed.placed) {

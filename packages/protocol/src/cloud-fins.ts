@@ -86,12 +86,12 @@ export function machineCloudFinsPath(machine: string): string {
 const OriginalStart = z.string().startsWith("start:").max(512)
 
 /** The source owns these generations. Release adds one and the destination claim adds another. */
-export const CloudFinMoveSchema = z.object({
+export const CloudFinMoveSchema = z.lazy(() => z.object({
   op: OriginalStart,
   parent: z.uuid(), session: z.uuid(), generation: Count, cloud: CloudThreadId, group: z.uuid(),
   child: z.uuid(), move: z.uuid(),
   sessions: z.array(z.object({ id: z.uuid(), generation: Count }).strict()).min(1).max(256),
-}).strict()
+}).strict())
 export type CloudFinMove = z.infer<typeof CloudFinMoveSchema>
 
 /** A fresh reservation per attempt. Reports still belong to the original start. */

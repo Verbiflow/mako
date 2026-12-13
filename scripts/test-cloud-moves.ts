@@ -19,7 +19,7 @@ import type { CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { MoveCarrySchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest } from "@mako/protocol/moves"
 import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
-import { CloudMoves, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { CloudMoves, MovePlanSchema, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import type { TakenReady } from "@mako/host/conversations/cloud-readiness"
 import { HarnessSkewLog, skewText } from "@mako/host/conversations/harness-skew"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
@@ -268,7 +268,7 @@ const CarryPlanSchema = z.object({ carry: z.object({ ref: z.object({ sha256: z.s
 
 const ReadyFolderSchema = z.object({ folder: z.string() })
 
-async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost" | "race") {
+async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost" | "race" | "price" | "version" | "sign-in") {
   const device = randomUUID()
   const fins: Array<{ conversation: string; child: ThreadId; name: string; op: string; cwd: string }> = []
   const paused: string[] = []
@@ -316,7 +316,7 @@ async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost"
         if (channel !== "mako:move-ready") return base.cloud.callThread(thread, channel, args, id, options)
         const { folder } = ReadyFolderSchema.parse(args[0])
         return encodeRuntimeValue({ folder, tree: true, carry: true, promptActor: true, promptHold: true, account: true,
-          ...scenario !== "old" && { nativeGroup: { codex: "1" } } })
+          ...scenario === "sign-in" && { missingSignIns: ["codex"] }, ...scenario !== "old" && { nativeGroup: { codex: scenario === "version" ? "2" : "1" } } })
       } },
       live: { ...base.live, handOff: async id => {
         paused.push(id)
@@ -352,13 +352,15 @@ async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost"
   const id = move()
   const before = performance.now()
   const cpu = process.cpuUsage()
-  const result = await s.moves.move(s.conversation, id, { why: "asked" }, { to: { cloud: true, withFins: fins.map(fin => fin.child), centsPerHour: 4 } })
+  const result = await s.moves.move(s.conversation, id, { why: "asked" }, { to: { cloud: true, withFins: fins.map(fin => fin.child), centsPerHour: scenario === "price" ? 3 : 4 } })
   const usage = process.cpuUsage(cpu)
   console.log("group", scenario, Math.round(performance.now() - before), "ms", Math.round((usage.user + usage.system) / 1000), "ms CPU")
-  if (scenario === "limit" || scenario === "old" || scenario === "race") {
+  if (["limit", "old", "race", "price", "version", "sign-in"].includes(scenario)) {
     assert.equal(result.kind, "kept-here", JSON.stringify(result))
     assert.deepEqual(paused, [])
-    assert.equal(cancelled.length, scenario === "limit" ? 2 : 3, JSON.stringify(result))
+    assert.equal(cancelled.length, scenario === "price" ? 0 : scenario === "limit" ? 2 : 3, JSON.stringify(result))
+    if (scenario === "price" || scenario === "limit") assert.equal(s.gateway.made.length, 0)
+    if (scenario !== "race") assert.deepEqual(placed, [])
     return
   }
   assert.ok(result.kind === "moved", JSON.stringify(result))
@@ -367,6 +369,21 @@ async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost"
   assert.deepEqual(result.fins?.map(fin => fin.at), scenario === "lost" ? ["unconfirmed", "source", "source"] :
     scenario === "partial" ? ["destination", "source", "destination"] : ["destination", "destination", "destination"], JSON.stringify(result))
   assert.equal(cancelled.length, scenario === "lost" ? 2 : scenario === "partial" ? 1 : 0)
+  if (scenario === "all") {
+    const saved = (key: string) => MovePlanSchema.parse(JSON.parse(readFileSync(join(s.folder, "moves", key + ".json"), "utf8")))
+    const departed = saved(id).handoff!
+    const back = { ...departed, move: move(), source: departed.target, target: departed.source,
+      sessions: departed.sessions.map(session => ({ ...session, generation: session.generation + 2 })) }
+    s.threads.claim({ handoff: back, actor: s.threads.person(), operationId: randomUUID(), adopt: () => {
+      for (const fin of fins) {
+        const edge = s.threads.edges().of(fin.child)!
+        const child = saved(namedUuid("mako fin move\0" + id + "\0" + fin.child))
+        assert.throws(() => s.threads.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "cloud", thread: result.cloudThread } } }, cloudRuntimeOf), /confirm/)
+        s.threads.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "cloud", thread: child.cloudThread } } }, cloudRuntimeOf)
+      }
+    } })
+    assert.equal(s.threads.edges().of(fins[0]!.child)?.placed?.target.kind, "cloud")
+  }
   if (lost) {
     lost = false
     const fresh = s.fresh()
@@ -378,7 +395,7 @@ async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost"
 }
 
 try {
-  for (const scenario of ["all", "old", "limit", "partial", "lost", "race"] as const) await cloudGroup(scenario)
+  for (const scenario of ["all", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in"] as const) await cloudGroup(scenario)
   {
     const s = setup("group-selection")
     s.work.running = "active"
