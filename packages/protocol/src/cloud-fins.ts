@@ -99,7 +99,7 @@ export function finMoveOp(moving: Pick<CloudFinMove, "session" | "move">): strin
   return `start:${moving.session}:move:${moving.move}`
 }
 
-export const CloudFinRouteSchema = z.object({ thread: CloudThreadId, move: z.uuid(), child: z.uuid(), op: OriginalStart }).strict()
+export const CloudFinRouteSchema = z.lazy(() => z.object({ thread: CloudThreadId, move: z.uuid(), child: z.uuid(), op: OriginalStart }).strict())
 export type CloudFinRoute = z.infer<typeof CloudFinRouteSchema>
 export const CloudFinLocationSchema = z.enum(["source", "cloud", "pending"])
 export type CloudFinLocation = z.infer<typeof CloudFinLocationSchema>
