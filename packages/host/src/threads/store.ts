@@ -47,6 +47,7 @@ import {
   type Handoff,
   type MoveId,
   type Refusal,
+  type RuntimeId,
   type SessionExecution,
 } from "../contracts/thread-execution.js"
 import { ThreadGroupSchema, type ThreadGroup } from "../contracts/thread-groups.js"
@@ -1694,7 +1695,7 @@ export class ThreadStore {
    * device set it to work, a stop its device hasn't confirmed and whether the account has its record (`Placed`); a
    * member given as undefined is dropped. The edge as it stands after; undefined when there's none, or it isn't placed.
    */
-  keepPlaced(child: string, standing: Partial<Pick<Placed, "working" | "epoch" | "stop" | "said" | "recorded" | "heardAt">>): ThreadParent | undefined {
+  keepPlaced(child: string, standing: Partial<Pick<Placed, "moving" | "target" | "working" | "epoch" | "stop" | "said" | "recorded" | "heardAt">>): ThreadParent | undefined {
     return this.write(() => {
       const kept = this.sql("SELECT record FROM thread_parents WHERE child_thread = ?").get(child)
       if (!kept) return undefined
@@ -4282,16 +4283,22 @@ export class ThreadStore {
   }
 
   /** A returning parent can bring a new, acknowledged route to a Fin that followed it away. */
-  keepReturningFin(edge: ThreadParent): ThreadParent {
+  keepReturningFin(edge: ThreadParent, runtimeOf?: (thread: string) => RuntimeId): ThreadParent {
     return this.write(() => {
+      const cloud = edge.placed?.target.kind === "cloud" ? edge.placed.target.thread : edge.placed?.moving?.thread
+      const runtime = cloud && runtimeOf?.(cloud)
       const previous = this.edges().of(edge.child)
       if (!previous?.remote?.source || previous.closedAt !== undefined || previous.op !== edge.op ||
           previous.parent !== edge.parent || previous.parentSession !== edge.parentSession ||
-          !edge.placed?.recorded || !edge.placed.routed || edge.placed.target.kind !== "device" ||
+          !edge.placed?.recorded || !edge.placed.routed ||
           this.executionState(edge.parentSession).state !== "here" ||
-          !this.thread(edge.child)?.sessions.every((session) => this.executionState(session).state === "elsewhere"))
+          !this.thread(edge.child)?.sessions.every((session) => {
+            const owner = this.executionState(session)
+            return owner.state === "elsewhere" && (!cloud || (owner.owner.kind === "cloud" && owner.owner.runtime === runtime))
+          }))
         throw new Error("The returning Thread could not confirm its Fin’s location.")
-      const next = ThreadParentSchema.parse({ ...previous, placed: edge.placed, remote: undefined, asked: edge.asked })
+      const placed = cloud ? { ...edge.placed, target: { kind: "cloud", thread: cloud }, moving: undefined } : edge.placed
+      const next = ThreadParentSchema.parse({ ...previous, placed, remote: undefined, asked: edge.asked })
       this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), edge.child)
       return next
     })

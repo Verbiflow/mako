@@ -157,6 +157,7 @@ export interface NoticePost {
  * has, nothing is asked or posted, and a notice goes to its Apex's device.
  */
 export interface TreeAccount extends NoticePost {
+  location?(route: import("@mako/protocol/cloud-fins").CloudFinRoute): Promise<import("@mako/protocol/cloud-fins").CloudFinLocation>
   /** The signed-in account while this device accepts calls from elsewhere and supports return calls. */
   source?(): string | undefined
   loadConsent?(): Promise<void>

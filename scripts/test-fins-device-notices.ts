@@ -1110,7 +1110,7 @@ async function localDeparture(): Promise<void> {
     assert.deepEqual(original.map(([, access]) => access).sort(), ["ask", "auto", "edits"])
     const eligible = agents.movableFins(thread)
     assert.deepEqual(eligible.map(({ name }) => name).sort(), ["one", "three", "two"])
-    const checkWork = (i: number, following = false) => agents.checkMovingFin(thread, local[i]!.child, local[i]!.op, pc.id, following)
+    const checkWork = (i: number, following = false) => agents.checkMovingFins(thread, [local[i]!], pc.id, following)
     checkWork(0)
     assert.throws(() => checkWork(0, true), /changed/, "a child cannot lead its parent to the destination")
     const wait = randomUUID()

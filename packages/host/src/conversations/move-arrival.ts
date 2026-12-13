@@ -1,3 +1,4 @@
+import { ThreadParentSchema, type ThreadParent } from "../contracts/agents.js"
 import { stoppingSignal } from "../base/host-stopping.js"
 import { createWriteStream, existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
@@ -72,6 +73,8 @@ export const MoveArrivalInputSchema = z.lazy(() => z.object({
    * and its Sessions under the device's IDs, so both stores name them alike. Absent from a device before this.
    */
   handoff: HandoffSchema.optional(),
+  nativeGroup: z.literal(true).optional(),
+  fin: z.string().max(512_000).optional(),
   /**
    * What else the Thread carries (`MoveCarry`), applied before any session opens: its other repositories' checkouts,
    * its files outside its folder, its file history. Sent only to a machine whose `mako:move-ready` said it takes one.
@@ -207,6 +210,7 @@ export type MoveArrivalDeps = {
   /** This machine's journal takes the Thread's file history carried with it (`Attribution.carryThreadHistory`); false while it isn't open. */
   carryHistory?(history: ThreadFileHistory): Promise<boolean>
   /** This machine takes the records of the Fins a moving Apex leads that report through the account (`Agents.adoptTree`): how many it kept. */
+  takeFin?(edge: ThreadParent): void
   carryTree?(tree: MoveTree, parent: string): number
   /** This machine takes the Thread's notes files, and the profile of the Apex it is, that came with it (`Apexes.adoptNotes`). */
   carryNotes?(thread: string, notes: CarriedNotes): void
@@ -273,9 +277,9 @@ export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
  * Waits for the clone, which the machine makes as it boots. `carry`: this machine takes a move's carry.
  */
 export async function readyForMove(
-  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm" | "refreshMcp"> & Partial<Pick<MoveArrivalDeps, "carryTree" | "records" | "stage" | "ahead" | "clone" | "launching" | "signedIn">>,
+  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm" | "refreshMcp"> & Partial<Pick<MoveArrivalDeps, "carryTree" | "records" | "stage" | "ahead" | "clone" | "launching" | "signedIn" | "takeFin" | "installed">>,
   input: MoveReadyInput
-): Promise<{ folder: string; carry?: true; tree?: true; promptActor: true; promptHold: true; account: true; missingSignIns?: string[] }> {
+): Promise<{ folder: string; carry?: true; tree?: true; promptActor: true; promptHold: true; account: true; nativeGroup?: Record<string, string>; missingSignIns?: string[] }> {
   // Fetch beside the checkout. Only a successful refresh may start a harness against the local definitions.
   const definitions = deps.refreshMcp?.().then(() => true, () => false)
   const settled = await deps.workspaceSettled()
@@ -309,7 +313,9 @@ export async function readyForMove(
   pullAhead(deps, settled.path)
   // `promptActor`: `mako:live-prompt` here takes Mako's actor, so a move's own note arrives as Mako's. `account`: a
   // session's open here takes the account it's pinned to, so it runs on that account's sign-in, asked for by name.
-  return { folder: settled.path, carry: true, promptActor: true, promptHold: true, account: true, ...missingSignIns.length && { missingSignIns }, ...deps.carryTree && { tree: true as const } }
+  const nativeGroup = deps.takeFin && deps.installed && launches.every(({ harness }) => deps.signedIn?.(harness) === true)
+    ? Object.fromEntries(launches.map(({ harness }) => [harness, deps.installed?.(harness)?.version ?? ""])) : undefined
+  return { folder: settled.path, carry: true, ...nativeGroup && { nativeGroup }, promptActor: true, promptHold: true, account: true, ...missingSignIns.length && { missingSignIns }, ...deps.carryTree && { tree: true as const } }
 }
 
 /**
@@ -487,7 +493,7 @@ export async function arriveMove(deps: MoveArrivalDeps, input: MoveArrivalInput)
  */
 export async function openArrivedSessions(
   deps: MoveArrivalDeps,
-  input: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff"> & { tree?: MoveTree },
+  input: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff" | "nativeGroup" | "fin"> & { tree?: MoveTree },
   link: RecordsLink,
   timed: <Value>(part: string, work: () => Promise<Value>) => Promise<Value> = (_part, work) => work()
 ): Promise<{ sessions: MoveArrival["sessions"]; received: ReceivedRecords[] }> {
@@ -518,6 +524,7 @@ export async function openArrivedSessions(
     const restored = each.restored
     if (restored.kind === "restored" || restored.kind === "present") sessions.push({ harness: each.harness, nativeId: each.nativeId, restored: restored.kind, path: restored.path })
     else if (restored.kind === "outdated") {
+      if (input.nativeGroup) throw new Error("A selected Session cannot resume natively on this machine.")
       // Never refused for its version: it goes on from Mako's transcript here, saying what moved without its detail.
       hostLog("moves", "an arriving session another build wrote goes on from Mako's transcript", { harness: each.harness, nativeId: each.nativeId, wrote: restored.wrote?.version ?? null, installed: restored.installed })
       sessions.push({ harness: each.harness, nativeId: each.nativeId, restored: "transcript", path: each.kept ?? "" })
@@ -528,7 +535,14 @@ export async function openArrivedSessions(
   await carrying
   // Filed under the device's Thread and Sessions before any opens: a conversation's journal joins its own Session.
   const { handoff, tree } = input
-  if (handoff) await deps.take(handoff, tree ? () => {
+  const fin = input.fin && ThreadParentSchema.parse(JSON.parse(input.fin))
+  if (fin && (!handoff || !input.nativeGroup || tree || fin.child !== handoff.thread.id || fin.placed || fin.run || fin.closedAt !== undefined ||
+      fin.origin !== "started" || !fin.remote?.account || fin.remote.source || !fin.remote.device.startsWith("t-") || !fin.op.startsWith("start:" + fin.parentSession + ":")))
+    throw new Error("This Fin does not belong to the moving Thread.")
+  if (handoff) await deps.take(handoff, fin ? () => {
+    if (!deps.takeFin) throw new Error("This machine cannot take a moving Fin.")
+    deps.takeFin(fin)
+  } : tree ? () => {
     if (!deps.carryTree) throw new Error("This host cannot take the Thread’s Fins.")
     if (deps.carryTree(tree, handoff.thread.id) < tree.fins.length)
       throw new Error("This host could not keep all of the Thread’s Fins.")

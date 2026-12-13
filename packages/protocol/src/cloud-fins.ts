@@ -59,6 +59,8 @@ export const CloudFinStatusSchema = z.lazy(() => z.object({
   apexes: z.literal(true).optional(),
   /** This cloud takes a placement's folder (`CloudFinPlace.folder`); absent from one from before, which refuses it. */
   folders: z.literal(true).optional(),
+  /** The device can bind a reserved machine to a moving Fin and its original start. */
+  moves: z.literal(true).optional(),
 }).refine((status) => status.unavailable !== undefined || (status.planSandboxes !== undefined && status.sandboxCentsPerHour !== undefined && status.dailySpendCents !== undefined && status.spentTodayCents !== undefined), "An available reading includes plan, price and usage"))
 export type CloudFinStatus = z.infer<typeof CloudFinStatusSchema>
 
@@ -81,11 +83,33 @@ export function machineCloudFinsPath(machine: string): string {
   return `/v1/machines/${encodeURIComponent(machine)}/cloud-fins`
 }
 
+const OriginalStart = z.string().startsWith("start:").max(512)
+
+/** The source owns these generations. Release adds one and the destination claim adds another. */
+export const CloudFinMoveSchema = z.lazy(() => z.object({
+  op: OriginalStart,
+  parent: z.uuid(), session: z.uuid(), generation: Count, cloud: CloudThreadId, group: z.uuid(),
+  child: z.uuid(), move: z.uuid(),
+  sessions: z.array(z.object({ id: z.uuid(), generation: Count }).strict()).min(1).max(256),
+}).strict())
+export type CloudFinMove = z.infer<typeof CloudFinMoveSchema>
+
+/** A fresh reservation per attempt. Reports still belong to the original start. */
+export function finMoveOp(moving: Pick<CloudFinMove, "session" | "move">): string {
+  return `start:${moving.session}:move:${moving.move}`
+}
+
+export const CloudFinRouteSchema = z.lazy(() => z.object({ thread: CloudThreadId, move: z.uuid(), child: z.uuid(), op: OriginalStart }).strict())
+export type CloudFinRoute = z.infer<typeof CloudFinRouteSchema>
+export const CloudFinLocationSchema = z.enum(["source", "cloud", "pending"])
+export type CloudFinLocation = z.infer<typeof CloudFinLocationSchema>
+
 /**
  * A reserved start, made: the same start (its op, launch digest and Thread) with the repository its machine clones and
  * the harness it runs. Repeated after a lost reply, it reaches the same Thread and machine, never a second allocation.
  */
 export const CloudFinPlaceSchema = CloudFinStartSchema.extend({
+  moving: CloudFinMoveSchema.optional(),
   repository: ContinueRepositorySchema,
   harness: z.string().min(1).max(64),
   /**
@@ -155,4 +179,11 @@ function canonical(value: Json | CloudFinLaunch | undefined): string {
   if (value instanceof Object)
     return `{${Object.entries(value).filter(([, each]) => each !== undefined).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)).map(([key, each]) => `${JSON.stringify(key)}:${canonical(each)}`).join(",")}}`
   return JSON.stringify(value)
+}
+
+/** The owner generations and exact checkout are part of the reservation, even after a lost reply. */
+export async function finMoveDigest({ moving, repository, folder, harness }: Pick<CloudFinPlace, "moving" | "repository" | "folder" | "harness">): Promise<string> {
+  if (!moving || !folder) throw new Error("A Fin move needs a destination and its original start.")
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical({ moving, repository, folder, harness })))
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
 }

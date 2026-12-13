@@ -125,9 +125,11 @@ export type ThreadHandOff = { why: "asked" | "quit" | "sleep" | "shutdown"; rele
 /**
  * Where a move the person or an agent asked for goes when it isn't the cloud: another of the account's devices, by its
  * ID (`name` as the account lists it, for what's said). The Thread arrives there as that device's own, in its store and
- * on its sign-ins (docs/device-network.md). Only a named device can take the selected child IDs.
+ * on its sign-ins (docs/device-network.md). A cloud selection names its quoted rate and has no device ID.
  */
 export type MoveTarget = { device: string; name?: string; withFins?: string[] }
+export type CloudGroupTarget = { cloud: true; withFins: string[]; centsPerHour: number }
+export type ThreadMoveTarget = MoveTarget | CloudGroupTarget
 export type FinMoveResult = { name: string; at: "source" | "destination" | "unconfirmed"; reason?: string }
 
 /** Whether a handoff is this Mac going off: asleep or shut down, it can't carry on a turn it paused. */

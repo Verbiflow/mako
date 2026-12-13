@@ -205,7 +205,7 @@ import { FinChanges, type ChangeFacts } from "./fin-changes.js"
 import type { ThreadHistoryTools } from "./thread-history.js"
 import { AgentWakes, DIGEST_WAITS, firstParagraph, FROM_AGENTS, fromAgent, type Notice, type ParentReady, type ResultNeed } from "./agent-wakes.js"
 import { ThreadViewers } from "./thread-viewers.js"
-import { namedUuid } from "./cloud-moves.js"
+import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
 import { carriedDigest } from "../contracts/delivery-retry.js"
 import { settledWithin, type ContinueOn, type ThreadTarget } from "./continue-on.js"
 import { unsettled } from "./live-transfers.js"
@@ -1907,31 +1907,49 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** A child may follow only the parent whose exact start is already at the selected destination. */
-  checkMovingFin(parent: string, child: string, op: string, device: string, following: boolean): void {
+  checkMovingFins(parent: string, selected: readonly { child: string; op: string }[], device: string, following: boolean): void {
     const store = this.store()
-    const edge = store?.edges().of(child)
     const source = this.deps.tree?.source?.()
     const changed = "The selection or device access changed. Check the Thread and its Fins before moving them again."
-    if (!store || !edge || !source || edge.parent !== parent || edge.op !== op || edge.closedAt !== undefined || edge.placed || edge.run || edge.origin !== "started" || this.stopped) throw new Error(changed)
-    if (following) {
-      if (edge.remote?.source?.account !== source || edge.remote.device !== device || store.execution(edge.parentSession)?.state !== "elsewhere" ||
-          !childAccess(this.placedCeiling(), edge.remote.access)) throw new Error(changed)
-    } else if (!this.canRoute(edge)) throw new Error(changed)
-    if (store.edges().children(child).some((entry) => entry.closedAt === undefined) || this.queuedOf(child).length || [...this.starts.values()].some((start) => start.thread === child))
-      throw new Error(`${edge.name} leads other Fins. Move only the parent while they work.`)
-    const work = new Set(following ? [child] : [parent, child])
+    if (!store || !source || this.stopped) throw new Error(changed)
+    const edges = store.edges()
     const pending = store.pendingActionThreads()
-    if (store.armedTurnWaits().some((wait) => work.has(wait.thread)) || [...work].some((id) => pending.has(id)) ||
-        store.openReportAsks(child).length || store.undeliveredReports().some(({ report }) => report.child === child && !quietProgress(report)))
-      throw new Error(`Finish the wait or answer the pending report for ${edge.name} before moving its work.`)
-    for (const id of work) {
+    const waits = new Set(store.armedTurnWaits().map(wait => wait.thread))
+    const starts = new Set([...this.starts.values()].map(start => start.thread))
+    const reports = new Set<string>(store.undeliveredReports().filter(({ report }) => !quietProgress(report)).map(({ report }) => report.child))
+    const work = new Map<string, string>()
+    for (const { child, op } of selected) {
+      const edge = edges.of(child)
+      if (!edge || edge.parent !== parent || edge.op !== op || edge.closedAt !== undefined || edge.placed || edge.run || edge.origin !== "started") throw new Error(changed)
+      if (device.startsWith("t-")) {
+        const ceiling = following ? edge.remote?.access : this.tierOf(this.apexOfEdge(edge))
+        const allowed = ceiling && childAccess(ceiling, edge.asked.access)
+        for (const id of this.conversationsOfThread(child)) {
+          const tier = this.tierOfConversation(id)
+          if (!allowed || !tier || !childAccess(allowed, tier) || !childAccess(this.placedCeiling(), tier))
+            throw new Error("Check the access granted to " + edge.name + " before moving it.")
+        }
+      }
+      if (following) {
+        if (edge.remote?.source?.account !== source || edge.remote.device !== device || store.execution(edge.parentSession)?.state !== "elsewhere" ||
+            !childAccess(this.placedCeiling(), edge.remote.access)) throw new Error(changed)
+      } else if (!this.canRoute(edge)) throw new Error(changed)
+      if (edges.children(child).some((entry) => entry.closedAt === undefined) || this.queuedOf(child).length || starts.has(child))
+        throw new Error(`${edge.name} leads other Fins. Move only the parent while they work.`)
+      if (store.openReportAsks(child).length || reports.has(child))
+        throw new Error(`Finish the wait or answer the pending report for ${edge.name} before moving its work.`)
+      if (!following) work.set(parent, edge.name)
+      work.set(child, edge.name)
+    }
+    for (const [id, name] of work) {
+      if (pending.has(id) || waits.has(id)) throw new Error(`Finish the wait or answer the pending report for ${name} before moving its work.`)
       for (const conversation of this.conversationsOfThread(id)) {
         const live = this.deps.live
         const held = live.held(conversation) ?? live.snapshot(conversation)
         if (!held || live.switching(conversation) || held.permissions.length || live.waitingOn(conversation) || live.pendingAsk(conversation) ||
             held.requests.some((request) => request.status === "queued" || request.status === "held") ||
             pendingWake({ ...held.session, status: "ready" }, held.nativeAgents, this.now()))
-          throw new Error(`Finish approvals, queued messages and background work before moving ${edge.name} with its parent.`)
+          throw new Error(`Finish approvals, queued messages and background work before moving ${name} with its parent.`)
       }
     }
   }
@@ -2013,11 +2031,19 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store) return undefined
     const fins = store.edges().children(thread).flatMap((edge) => {
       if (edge.closedAt !== undefined) return []
-      const source = edge.remote?.source
+      const { remote, ...child } = edge
+      const source = remote?.source
       if (!source && !reportsThroughAccount(edge)) return []
+      // The parent carries the route back to the Fin. Only the Fin keeps the route to its parent.
       const session = source && store.thread(edge.child)?.sessions.at(-1)
-      const placed = source ? { target: { kind: "device", device: source.device, name: source.name }, recorded: true, routed: true, session, conversation: this.conversationOf(edge.child), working: this.occupies(edge) } : edge.placed
-      const record = ThreadParentSchema.parse(source ? { ...edge, asked: { ...edge.asked, place: `device:${source.name}` }, remote: undefined, placed } : edge)
+      const conversation = source && this.conversationOf(edge.child)
+      const record = ThreadParentSchema.parse(source ? {
+        ...child, asked: { ...edge.asked, place: `device:${source.name}` },
+        placed: {
+          target: { kind: "device", device: source.device, name: source.name }, recorded: true, routed: true,
+          ...(session && { session }), ...(conversation && { conversation }), working: this.occupies(edge),
+        },
+      } : edge)
       // A question heard before release travels as history. A later one waits in the source outbox.
       const questions = store.openReportAsks(edge.child).filter((report) => store.reportDeliveredAt(report.id) !== undefined)
       return [{ ...record, ...(questions.length && { questions }) }]
@@ -2072,7 +2098,7 @@ export class Agents implements AgentOperations, ConversationChildren {
           for (const { report, wake } of store.undeliveredReports())
             if (report.child === child && report.status !== "progress") this.noticeOf(reunited, report, wake, "off-the-call")
         } else {
-          const placed = previous?.remote?.source ? store.keepReturningFin(edge) : store.keepEdge(edge)
+          const placed = previous?.remote?.source ? store.keepReturningFin(edge, cloudRuntimeOf) : store.keepEdge(edge)
           if (placed.op !== edge.op || placed.parent !== edge.parent || placed.child !== child)
             throw new Error("The carried Fin conflicts with one already here.")
           if (placed.placed) {
@@ -6069,7 +6095,10 @@ export class Agents implements AgentOperations, ConversationChildren {
       else if (!this.starts.has(op) && store.queuedSpawns().some((spawn) => spawn.away && spawn.op === op)) await this.askRooms()
       await this.starts.get(op)?.answer.catch(() => undefined)
     }
-    const edge = known()
+    let edge = known()
+    if (edge?.placed?.moving && from?.place.kind === "cloud" && edge.placed.moving.thread === from.place.thread &&
+        edge.child === input.child && edge.parentSession === input.parent.session && edge.parent === input.parent.thread)
+      edge = store.keepPlaced(edge.child, { target: { kind: "cloud", thread: from.place.thread }, moving: undefined })
     const unknown: AgentsNoticed = { refused: "unknown-child", why: `This device placed no ${FIN_WORD} with that Thread under that lead: its start's answer may not have reached it yet.` }
     if (from) {
       // A start this device knows nothing of may yet answer. A child it knows under another start never will.
@@ -9451,7 +9480,20 @@ export class Agents implements AgentOperations, ConversationChildren {
     const caller = await this.callerOf(edge.placed?.routed ? { ...apex, session: edge.parentSession } : apex, forwards, epoch)
     if ("refused" in caller) return caller
     if (!this.places || !edge.placed) return { refused: "unavailable", why: `${edge.name} isn't placed anywhere this device can reach.` }
-    return this.places.ask<Answer>(edge.placed.target, channel, caller, input, what, passive, edge.child)
+    let target = edge.placed.target
+    if (edge.placed.moving) {
+      const route = { ...edge.placed.moving, child: edge.child, op: edge.op }
+      const location = await this.deps.tree?.location?.(route)
+      if (!location || location === "pending") return { refused: "unavailable", why: "Mako is confirming where " + edge.name + " runs. Check its status again before sending work." }
+      const store = this.store()
+      const current = store?.edges().of(edge.child)
+      if (!current?.placed || current.op !== edge.op || current.closedAt !== edge.closedAt)
+        return { refused: "unavailable", why: "The Fin changed while it was moving. Check its status again." }
+      if (location === "cloud" && current.placed.moving?.move === route.move)
+        store?.keepPlaced(edge.child, { target: { kind: "cloud", thread: route.thread }, moving: undefined })
+      target = location === "cloud" ? { kind: "cloud", thread: route.thread } : current.placed.target
+    }
+    return this.places.ask<Answer>(target, channel, caller, input, what, passive, edge.child)
   }
 
   /** The Apex of a Fin, from its edge: the Session that started it, and that Session's conversation here. */

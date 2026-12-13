@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 40
     },
-    "sha256": "3b6e0923255382190e5b8839b0cbbe92212baa2d66c9ccc5eff1bde9814b1ed2",
+    "sha256": "3339df7663f962621a4e59323aec01a01fb75a8b09598a3ac51dc6ed803fcb57",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -342,13 +342,16 @@
       "client-frames:GatewayClientFrameEnvelopeSchema": "4d8c3ab0a1f639b8",
       "cloud-fins:CLOUD_FINS_PATH": "c20b28e08f179ccb",
       "cloud-fins:CLOUD_FIN_START_PATH": "cccdf52c69ebfc19",
-      "cloud-fins:CloudFinAnswerSchema": "0a00f12567bcdd43",
+      "cloud-fins:CloudFinAnswerSchema": "38429efd4bafbf7b",
       "cloud-fins:CloudFinFolderSchema": "60187d557c316d3b",
-      "cloud-fins:CloudFinPlaceSchema": "365606dedee559e7",
+      "cloud-fins:CloudFinLocationSchema": "c2ff7046197aae68",
+      "cloud-fins:CloudFinMoveSchema": "2aca225496cd346c",
+      "cloud-fins:CloudFinPlaceSchema": "8bdecc0d9c7faf6c",
       "cloud-fins:CloudFinPlacedSchema": "df012acdd63edbc1",
       "cloud-fins:CloudFinReservationSchema": "e92ea7d341ec3f1a",
+      "cloud-fins:CloudFinRouteSchema": "1ad553db96180bce",
       "cloud-fins:CloudFinStartSchema": "4d1c8861edabe7bf",
-      "cloud-fins:CloudFinStatusSchema": "50ee3a9187d34f0b",
+      "cloud-fins:CloudFinStatusSchema": "3de8c180f28821ee",
       "connection-token:CONNECTION_KEYS_PATH": "2678f72ac08b60ed",
       "connection-token:CONNECTION_TOKEN_LONGEST_MS": "6ce318969619d1c3",
       "connection-token:ConnectionKeysSchema": "d481f622d1898e5c",
@@ -993,7 +996,12 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "3339df7663f962621a4e59323aec01a01fb75a8b09598a3ac51dc6ed803fcb57",
+        "reason": "Fin placement carries a move only after the optional moves capability. Older readers ignore the capability and existing starts stay unchanged (cloud-fins.mjs and test-cloud-moves.ts)."
+      }
+    ]
   },
   "public-api": {
     "versions": {
