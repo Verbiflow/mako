@@ -6,7 +6,7 @@
  * - a Codex launch holds writes only where none of the person's own Codex hooks or plugins run beside Mako's.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CALL_GATE_HOLD_MS, gateDenies, heldAnswer, hookMayWrite, HookCall } from "@mako/host/harnesses/call-gate"
@@ -136,14 +136,25 @@ try {
   // Whether the person's own OpenCode setup runs code beside Mako's plugin, as OpenCode's server answers once its plugins are active.
   {
     const plugin = (source: JsonObject, status = "active") => ({ source, features: {}, state: { status } })
-    const makoFile = "/private/tmp/mako-opencode-calls-abc/server.js"
-    const builtin = plugin({ type: "builtin" }), mako = plugin({ type: "local", path: makoFile })
-    const launch = { pluginFiles: ["/tmp/mako-opencode-calls-abc/server.js", makoFile], servers: [{ name: "mako", process: false }] }
+    const builtin = plugin({ type: "builtin" })
+    const local = (path: string, status = "active") => ({ id: "mako-calls", ...plugin({ type: "local", path }, status) })
+    const mako = local(join(realpathSync(root), "server.js"))
+    const launch = { pluginFolder: root, servers: [{ name: "mako", process: false }] }
     const documents = (...infos: JsonObject[]) => [{ type: "directory", path: "/Users/p/.config/opencode" }, ...infos.map((info) => ({ type: "document", info }))]
     const ask = (plugins: JsonObject[], servers: string[] = ["mako"], config: JsonObject[] = documents({ model: "x" })) => ({
       plugins: async () => ({ data: plugins }), servers: async () => ({ data: servers.map((name) => ({ name, status: { status: "connected" } })) }), config: async () => config,
     })
     assert.equal(await openCodePersonCodeRuns(ask([builtin, mako]), launch), false, "built-ins and Mako's own plugin")
+    assert.equal(await openCodePersonCodeRuns(ask([builtin, local(root)]), launch), false, "OpenCode 2.5.1 names Mako's plugin by its folder")
+    assert.equal(await openCodePersonCodeRuns(ask([builtin]), launch), true, "Mako's plugin is missing")
+    assert.equal(await openCodePersonCodeRuns(ask([builtin, local(root), mako]), launch), true, "two entries for the plugin are ambiguous")
+    assert.equal(await openCodePersonCodeRuns(ask([builtin, local(root)], ["mako", "another"]), launch), true, "a folder match still checks the server list")
+    const missing = join(root, "missing")
+    assert.equal(await openCodePersonCodeRuns(ask([builtin, local(missing)]), { ...launch, pluginFolder: missing }), true, "an unreadable launch folder fails closed")
+    assert.equal(await openCodePersonCodeRuns(ask([builtin, local(root, "failed")]), launch), true, "Mako's plugin failed")
+    assert.equal(await openCodePersonCodeRuns(ask([builtin, { ...local(root), id: "other" }]), launch), true, "the plugin ID must match too")
+    assert.equal(await openCodePersonCodeRuns(ask([builtin, local(root + "-other")]), launch), true, "another folder with the same prefix and plugin ID")
+    assert.equal(await openCodePersonCodeRuns(ask([builtin, local(join(root, "other.js"))]), launch), true, "another file inside the plugin folder")
     assert.equal(await openCodePersonCodeRuns(ask([builtin, mako, plugin({ type: "package", target: "opencode-formatter" })]), launch), true, "a package plugin of the person's")
     assert.equal(await openCodePersonCodeRuns(ask([builtin, mako, plugin({ type: "local", path: "/Users/p/.config/opencode/plugin/guard" })]), launch), true, "a local plugin of the person's")
     assert.equal(await openCodePersonCodeRuns(ask([builtin, mako, plugin({ type: "local", path: "/Users/p/mako-opencode-calls-abc/server.js" })]), launch), true, "one named like Mako's but not Mako's file")
