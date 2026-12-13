@@ -1,9 +1,10 @@
+import { HandoffSchema } from "@mako/host/contracts/thread-execution"
 // A cloud Fin's reports for its Apex, through the account: the Fin's machine's host posts each as a notice on its
 // machine's credential, the account (the protocol's fake gateway, behind a local stand-in for its machine route) holds
 // it for the Apex's Session, and the Apex's device takes its delivery. Real Thread stores, engines and host method
 // tables on both ends; no network beyond this process, and no provider, account or machine.
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type Server } from "node:http"
 import { tmpdir } from "node:os"
@@ -18,7 +19,7 @@ import { type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type Clou
 import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway"
 import {
   TREE_NOTICES_CAPABILITY, TREE_NOTICE_BYTES, TREE_NOTICE_OP, TreeNoticeSchema, machineNoticesPath, noticeIdOf, takesTreeNotices, treeNoticeAck, treeNoticeAckWord, treeNoticeBytes, treeNoticeOperation,
-  type TreeNoticeAnswer, type TreeNoticeRefusal,
+  type TreeNoticeAnswer, type TreeNoticeRefusal, type TreeEvidenceAsk, type TreeEvidence, treeNoticeIdentity,
 } from "@mako/protocol/tree-notices"
 import { APEX_MAIL_CAPABILITY } from "@mako/protocol/apex-mail"
 import { linkAdvertisement } from "@mako/host/base/advertiser"
@@ -105,6 +106,7 @@ interface Tree {
   /** Every cloud call the Apex's device made, with whether it was passive. */
   calls: Array<{ channel: string; thread: string; passive: boolean }>
   listReply?: { children: Json[] }
+  evidence?(ask: TreeEvidenceAsk): Promise<TreeEvidence>
   apex?: { thread: string; session: string }
   close(): Promise<void>
 }
@@ -257,7 +259,12 @@ function apexDevice(account: Tree, script: Script = () => "Noted."): ApexDevice 
       return decodeRuntimeValue(await there.methods.invoke(channel, [...args], `gateway:desktop:${id}`))
     },
   }
-  const world = new AgentsWorld({ root: join(root, `apex-${id.slice(0, 8)}`), script, noRoomWatch: true, away, remoteOf: async () => REMOTE, checkoutOf: async (remote) => (remoteKey(remote) === remoteKey(REMOTE) ? { folder: world.root } : { refused: "not found" }), cloudFins: cloudFins(account), cloudLimits: () => ({ atOnce: 4, running: [...account.machines.values()].filter(each => !each.asleep).length }) })
+  const world = new AgentsWorld({ root: join(root, `apex-${id.slice(0, 8)}`), script, noRoomWatch: true, away,
+    tree: {
+      open: () => !!account.evidence, edge: async () => "unserved", post: async () => ({ kind: "unserved" }),
+      evidence: async ask => account.evidence?.(ask) ?? null,
+    },
+    remoteOf: async () => REMOTE, checkoutOf: async (remote) => (remoteKey(remote) === remoteKey(REMOTE) ? { folder: world.root } : { refused: "not found" }), cloudFins: cloudFins(account), cloudLimits: () => ({ atOnce: 4, running: [...account.machines.values()].filter(each => !each.asleep).length }) })
   const methods = methodsOf(world)
   let served: ServedRuntime | undefined
   const made: ApexDevice = {
@@ -405,7 +412,7 @@ async function replaced(large = false, legacy = false): Promise<void> {
       await until("the parent to keep the result", () => summaries(mac, world.child).length === 1)
     }
     const bound = { key: "run-id", name: "limited", places: ["cloud"] }
-    cloud.world.store.keepApiRun(there.child, bound)
+    if (!legacy) cloud.world.store.keepApiRun(there.child, bound)
     const first = tracker(cloud)
     await first.saves.settle("before replacement")
     first.saves.stop()
@@ -462,6 +469,24 @@ async function replaced(large = false, legacy = false): Promise<void> {
       assert.ok("fins" in status && status.fins.unconfirmed === 1 && status.room.tree.running === 1)
       assert.deepEqual(summaries(mac, there.child), ["Result retained by the parent."])
       assert.equal(mac.world.store.openReportAsks(there.child).length, 1)
+      const prior = mac.world.store.reportsOf(there.child)[0]!
+      const savedRead = () => mac.world.agents.read(apex.caller, { child: there.child, view: "saved", report: prior.id })
+      const calls = account.calls.length
+      const before = await savedRead()
+      assert.ok("text" in before && before.text.includes("Fix the parser.") && before.text.includes(prior.summary))
+      assert.ok(before.unconfirmed && before.pending?.asks[0]?.id === prior.id)
+      mac.world.store.keepPlaced(there.child, { recorded: true })
+      const original = HandoffSchema.parse(saved).sessions[0]!
+      assert.deepEqual(original.journals, [conversation])
+      const release = next.world.store.execution(original.id)!.generation + 1
+      assert.equal(release, original.generation + 2)
+      account.evidence = async ask => ask.session === original.id ? { ask, machine: next.name, generation: 2, release } : null
+      const verified = await savedRead()
+      assert.ok("text" in verified && verified.text.includes("machine generation 2") && verified.text.includes(prior.summary))
+      assert.equal(account.calls.length, calls)
+      assert.equal(next.world.store.edges().byOp(there.op), undefined)
+      assert.equal(mac.world.store.edges().of(there.child)?.placed?.working, true, "a matching release is not a completion")
+      assert.equal(next.world.prompts.length, 0)
       assert.equal(next.wakes, 0)
       return
     }
@@ -899,6 +924,64 @@ async function separateMachines(): Promise<void> {
   } finally { await world.close() }
 }
 
+async function savedStanding(): Promise<void> {
+  const world = await placed()
+  const { mac, apex, child, cloud, account, there } = world
+  try {
+    const saved = () => mac.world.agents.read(apex.caller, { child, view: "saved" })
+    const calls = account.calls.length
+    const withoutReport = await saved()
+    assert.ok("text" in withoutReport && withoutReport.text.includes("Fix the parser.") && withoutReport.text.includes("No report"))
+    assert.equal(account.calls.length, calls)
+    assert.ok("refused" in await mac.world.agents.read(apex.caller, { child: there.name, view: "saved" }))
+    assert.ok("refused" in await mac.world.agents.read({ kind: "apex", thread: there.parent, session: there.parentSession, device: mac.id, access: "full" }, { child, view: "saved" }))
+    const report = await world.report("one", "Keep the question open.")
+    await until("the parent to take the report", () => summaries(mac, child).length === 1)
+    const digest = createHash("sha256").update(treeNoticeIdentity({ id: noticeIdOf(child, report.id), child, parent: account.apex!, report })).digest("hex")
+    mac.offline()
+    await mac.world.restart()
+    cloud.asleep = true
+    const placed = mac.world.store.keepPlaced(child, { recorded: true })!.placed!
+    const before = placed.said!
+    const standing = { before, owner: before.owner, seq: before.seq + 1, working: false, heard: 1 }
+    const answer = (ask: TreeEvidenceAsk) => ({ ask, machine: cloud.name, generation: 1, standing })
+    for (const wrong of ["digest", "session", "child", "generation", "owner", "turn", "mark", "writer"]) {
+      account.evidence = async ask => {
+        assert.equal(ask.reportSha256, digest)
+        const result = answer(ask)
+        if (wrong === "digest") result.ask = { ...ask, reportSha256: "b".repeat(64) }
+        if (wrong === "session") result.ask = { ...ask, session: randomUUID() }
+        if (wrong === "child") result.ask = { ...ask, edge: { ...ask.edge, child: randomUUID() } }
+        if (wrong === "generation") result.generation = 2
+        if (wrong === "owner") result.machine = "m-ffffffffffffffff"
+        if (wrong === "writer") result.standing = { ...standing, owner: before.owner + 1 }
+        if (wrong === "turn") result.standing = { ...standing, heard: 2 }
+        if (wrong === "mark") result.standing = { ...standing, before: { ...before, seq: before.seq + 1 } }
+        return result
+      }
+      await saved()
+      assert.equal(mac.world.store.edges().of(child)?.placed?.working, true, wrong)
+    }
+    let compared = false
+    account.evidence = async ask => {
+      compared = ask.reportSha256 === digest
+      return answer(ask)
+    }
+    const wakes = wakesOf(mac, apex.conversation).length
+    mac.world.agents.knock()
+    await until("the parent to verify the earlier receipt", () => !mac.world.store.edges().of(child)?.placed?.working)
+    assert.equal(compared, true)
+    await saved()
+    await mac.world.restart()
+    assert.equal(mac.world.store.edges().of(child)?.placed?.working, false)
+    assert.equal(mac.world.store.openReportAsks(child).length, 1)
+    assert.deepEqual(summaries(mac, child), [report.summary])
+    assert.equal(cloud.wakes, 0)
+    assert.equal(wakesOf(mac, apex.conversation).length, wakes)
+    assert.equal(cloud.world.starts.length, 1)
+  } finally { await world.close() }
+}
+
 async function incompleteStanding(): Promise<void> {
   const world = await placed()
   const { mac, apex, account, child, cloud } = world
@@ -1124,6 +1207,7 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["stale", () => lostStanding(true)],
   ["reordered", reorderedStanding],
   ["incomplete", incompleteStanding],
+  ["saved", savedStanding],
   ["knock", knockLeavesMachinesAsleep],
   ["devices", deviceToDeviceUnchanged],
 ]

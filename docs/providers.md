@@ -1190,6 +1190,14 @@ release identifies a journal. It grants no access and says nothing about
 whether the work ended. An older gateway answers 404, so neither the
 runtime link nor its version changes.
 
+On reconnect, if a passive list cannot confirm a working cloud Fin,
+the original parent can compare the last report it kept with the update.
+The same writer must have advanced the exact mark the parent took on
+that turn. A conflicting listing, changed owner, revoked device or missing
+report leaves the work unconfirmed. A verified idle update changes the
+cached standing once. It cannot answer a question, replay a brief or
+start queued work.
+
 Each place is also asked how the tree's Fins stand (`listAway`) before
 any start in that tree is admitted,
 when the Apex lists them and when its device is back, so work the Apex's
@@ -1208,6 +1216,15 @@ the relationship. The parent can still read a result it already received.
 The replacement grants no transcript access on that basis. Only a newer
 standing from the matching owner can reconcile the cached work after a
 missed notice. Never replay a start to reconstruct a missing relationship.
+
+For an old save, call `agents_read` with the exact child Thread ID and
+`view` set to `saved` from the original parent Session. This also works
+offline. The parent reads its original objective and boundaries, saved
+reports, pending decisions and follow-ups. Pass a stored report ID in
+`report` to put that report first. A passive account check can confirm
+the journal and release even if the replacement lost its parent record.
+This view cannot direct the child. Agree with the person on any new
+work after reviewing outstanding decisions and uncertain effects.
 
 Where it runs, a placed Fin is a Thread of its own in the rail, and the device
 running it writes its row to the account's list (`listedUnderApex`), since

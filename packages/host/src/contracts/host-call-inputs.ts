@@ -1199,6 +1199,7 @@ const inputs = {
             z.literal("pulls"),
             z.literal("actions"),
             z.literal("outcome"),
+            z.literal("saved"),
           ])
           .optional(),
         search: z.string().optional(),
