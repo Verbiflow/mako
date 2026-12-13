@@ -306,7 +306,12 @@ export function treeNoticeFits(json: string): boolean {
  * How the Fin stands isn't part of it, so a report said again with a newer `standing` is the same notice.
  */
 export function sameTreeNotice(left: TreeNotice, right: TreeNotice): boolean {
-  return canonical(JSON.parse(JSON.stringify({ ...left, standing: undefined }))) === canonical(JSON.parse(JSON.stringify({ ...right, standing: undefined })))
+  return treeNoticeIdentity(left) === treeNoticeIdentity(right)
+}
+
+/** The bytes both sides hash to compare an acknowledged report without exchanging its contents. */
+export function treeNoticeIdentity(notice: TreeNotice): string {
+  return canonical(JSON.parse(JSON.stringify({ ...notice, standing: undefined })))
 }
 
 function canonical(value: Json | undefined): string {
@@ -350,6 +355,28 @@ const TREE_EDGE_RULE = "A record's start is start:{its Apex's Session}:{clientKe
 
 export const TreeEdgeSchema = z.lazy(() => Edge.refine((edge) => apexSessionOfStart(edge.op) === edge.apex.session, TREE_EDGE_RULE))
 export type TreeEdge = z.infer<typeof TreeEdgeSchema>
+
+/** An optional read for the original placing device. An older account answers 404.
+ * A matching release identifies a saved Session. Only a standing proves work changed. */
+export const TREE_EVIDENCE_PATH = "/v1/tree/evidence"
+export const TreeEvidenceAskSchema = z.lazy(() => z.object({
+  edge: TreeEdgeSchema,
+  session: z.uuid(),
+  reportSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+}).strict().refine(({ edge }) => edge.place.kind === "cloud"))
+export type TreeEvidenceAsk = z.infer<typeof TreeEvidenceAskSchema>
+
+export const TreeEvidenceSchema = z.lazy(() => z.object({
+  ask: TreeEvidenceAskSchema,
+  machine: z.string().regex(/^m-[0-9a-f]{16}$/),
+  generation: z.number().int().positive().safe(),
+  release: z.number().int().positive().safe().optional(),
+  standing: z.object({
+    before: z.object({ owner: Ms, seq: Seq }).strict(),
+    owner: Ms, seq: Seq, working: z.boolean(), heard: Seq,
+  }).strict().optional(),
+}).strict().refine(({ ask, release, standing }) => standing ? !!ask.reportSha256 : release !== undefined).nullable())
+export type TreeEvidence = z.infer<typeof TreeEvidenceSchema>
 
 /**
  * Why a record is ended: its Fin was `stopped` (by its Apex, the person or an archive), or `finished` (closed as

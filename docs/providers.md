@@ -1183,6 +1183,13 @@ if the machine has since gone to sleep. Taking the same report again
 neither wakes the parent a second time nor closes an outstanding question.
 Older accounts and device senders can still miss that update.
 
+An account upgrade can split the acknowledgement and the final update.
+The optional `POST /v1/tree/evidence` read compares the original device's
+record and report digest without sending report text. A saved Session
+release identifies a journal. It grants no access and says nothing about
+whether the work ended. An older gateway answers 404, so neither the
+runtime link nor its version changes.
+
 Each place is also asked how the tree's Fins stand (`listAway`) before
 any start in that tree is admitted,
 when the Apex lists them and when its device is back, so work the Apex's
