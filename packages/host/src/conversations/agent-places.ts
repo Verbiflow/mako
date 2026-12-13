@@ -467,7 +467,7 @@ export class AgentPlaces {
     )
     if (notice.edge.remote?.source && !post) return
     if (!post) return void direct()
-    // Admitted before: the account puts the newer standing on the notice it holds, or sends it on to the owner once.
+    // The account can keep a cloud Fin's updated standing even after the parent took the report.
     this.restating += 1
     void this.posted(post, input).then(
       (sent) => {

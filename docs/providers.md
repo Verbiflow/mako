@@ -1176,9 +1176,12 @@ report it made itself, or the person sent it on there) says its last report
 again with how it stands now (`restate`). This includes progress that told
 the parent about a wait, handoff or answer. Quiet progress stays local.
 The machine counts that final post as work until the request settles.
-When the parent already took the original notice, the account forwards the
-new standing once if the parent is connected. A parent that disconnected
-in between can miss it.
+After a parent takes a cloud Fin's report, an account with a receipt for
+that exact report can hold its newer standing under the same notice number.
+The parent can then learn that work ended while it was disconnected, even
+if the machine has since gone to sleep. Taking the same report again
+neither wakes the parent a second time nor closes an outstanding question.
+Older accounts and device senders can still miss that update.
 
 Each place is also asked how the tree's Fins stand (`listAway`) before
 any start in that tree is admitted,
@@ -1187,8 +1190,11 @@ device never sent counts against the running budget before admission.
 A device answers for its Fins together. Each open cloud Thread answers for
 its own Fin. Lists and reads from a device use passive calls, so a sleeping
 machine stays asleep. If the owner cannot confirm a reading, `unconfirmed`
-explains why the state is the last one held here. Regaining confirmation
-counts as a change for a list's `since` mark.
+explains why the state is the last one held here. A failed check of a
+working cloud Fin stays unconfirmed across a restart and still counts
+against the budget. Only one direct row for that Fin with a newer mark
+can confirm the list. Regaining confirmation counts as a change for a
+list's `since` mark.
 
 A replacement opened from a save without its parent record cannot prove
 the relationship. The parent can still read a result it already received.

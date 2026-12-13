@@ -498,8 +498,8 @@ export type LastTreeNotice = { id: string; seq: number; said?: TreeStandingMark 
 
 /**
  * What the account does with an admitted post: `hold` a new notice under its number; `restand` one it holds, whose
- * `standing` the post's replaces; `forward` the post once to the Session's owner if it's connected, keeping nothing (a
- * newer standing on the Fin's last notice, which its owner already took); or `nothing`, a plain repeat.
+ * `standing` the post's replaces; `forward` a newer standing on the last notice no longer held; or `nothing`, a plain
+ * repeat. An account with a receipt for that exact cloud report can hold the update under its original number.
  */
 export type TreeNoticeAdmission =
   | { admitted: true; seq: number; does: "hold" | "restand" | "forward" | "nothing" }
@@ -521,8 +521,8 @@ export type TreeNoticeMailbox = { own: readonly HeldTreeNotice[]; others: number
  *
  * A notice of the sender's it holds, posted again, answers the number it first got, even when the sender is at its
  * share, and a newer `standing` replaces the held one's; the same ID with another report, child or Apex is a conflict.
- * The sender's last notice, no longer held, answers its number too and isn't kept again: only a newer `standing` on
- * it goes on, once. Anything else is new and takes the next number, unless the sender would hold more than its share
+ * The sender's last notice, no longer held, answers its number too. Only a newer `standing` goes on. To hold it again,
+ * check room without `last`. Anything else is new and takes the next number, unless the sender would hold more than its share
  * of the Session's room (`treeNoticeFinRoom`), by count or by bytes: a Fin holding none always has room. Numbers only
  * rise, so what's held stays in the order it was admitted however much was taken between.
  */

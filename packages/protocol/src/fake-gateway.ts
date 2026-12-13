@@ -79,6 +79,7 @@ import {
   admitTreeNotice,
   decideTreeEdge,
   apexSessionOfStart,
+  sameTreeNotice,
   takesTreeNotices,
   treeNoticeAck,
   treeNoticeAckWord,
@@ -366,7 +367,7 @@ export function createFakeGateway(
   /** By sender's scope: when it posted in the last minute, every post counted. */
   const noticePosts = new Map<string, number[]>()
   /** By sender's scope: the last notice admitted from it, which tells that one posted again from a new one once it's been taken. */
-  const lastNotices = new Map<string, LastTreeNotice>()
+  const lastNotices = new Map<string, LastTreeNotice & { taken?: TreeNotice }>()
   /**
    * By session stream: who watches it, and its numbering and last few updates (`LiveTail`), as a gateway keeps them. A
    * stream nobody watches lingers `LINGER_MS` (`idleSince`), its runtime still sending, so a watcher back from a dropped
@@ -620,7 +621,14 @@ export function createFakeGateway(
         if (!next || !owner?.runtimeId || !owner.takesNotices) break
         after = next.seq
         const sent = next.notice
-        const reply = await route(treeNoticeOperation(deliveryOf(next), {
+        const delivery = deliveryOf(next)
+        const place = delivery.from.place
+        if (place.kind === "cloud") {
+          const current = finMachines.get(place.machine)
+          if (!current || current.over || current.generation !== place.generation || current.thread !== place.thread || current.op !== delivery.from.op)
+            delete delivery.standing
+        }
+        const reply = await route(treeNoticeOperation(delivery, {
           id: crypto.randomUUID(),
           target: { kind: "runtime", runtimeId: owner.runtimeId },
           actor: { kind: "runtime", runtimeId: `gateway:${next.notice.parent.thread}` },
@@ -641,6 +649,8 @@ export function createFakeGateway(
           after = next.seq - 1
           continue
         }
+        const last = lastNotices.get(next.scope)
+        if (last?.seq === next.seq && place.kind === "cloud" && "heard" in ack) last.taken = sent
         box.held.splice(box.held.indexOf(next), 1)
         endTreeEdges()
         if (disposal === "dead-letter") box.dead = [...box.dead, { id: next.notice.id, child: next.notice.child, from: next.from, why: treeNoticeAckWord(ack) === "conflict" ? "conflict" as const : "unknown-child" as const }].slice(-TREE_NOTICE_DEAD_LETTERS)
@@ -1480,11 +1490,18 @@ export function createFakeGateway(
         if (held) {
           held.notice = notice
           held.bytes = bytes
+          held.from = stamp(scope, admitted.seq, held.from.at) ?? held.from
         }
         if (last?.id === notice.id && mark) lastNotices.set(scope, { ...last, said: mark })
       }
-      // A newer standing on a notice its owner already took: sent on once if the owner is there, and kept nowhere.
-      if (admitted.does === "forward") {
+      // A cloud Fin may be asleep by the time its parent returns. Hold its changed standing
+      // under the same number until acknowledged, subject to the same room as a new notice.
+      const holdStanding = admitted.does === "forward" && fin !== undefined
+      if (holdStanding) {
+        if (!last?.taken || !sameTreeNotice(last.taken, notice)) return refused("conflict")
+        const room = admitTreeNotice({ own, others, head: box.head }, notice, bytes)
+        if (!room.admitted) return answer(room)
+      } else if (admitted.does === "forward") {
         const owner = runtimes.get(sessionOwners.get(session)?.runtime ?? "")
         const from = stamp(scope, admitted.seq, at)
         if (owner?.runtimeId && owner.takesNotices && from && last && mark) {
@@ -1492,12 +1509,13 @@ export function createFakeGateway(
           void route(treeNoticeOperation(TreeNoticeDeliverySchema.parse({ ...notice, from }), { id: crypto.randomUUID(), target: { kind: "runtime", runtimeId: owner.runtimeId }, actor: { kind: "runtime", runtimeId: `gateway:${notice.parent.thread}` }, correlationId: crypto.randomUUID() }))
         }
       }
-      if (admitted.does !== "hold") return answer(admitted)
+      if (admitted.does !== "hold" && !holdStanding) return answer(admitted)
       const from = stamp(scope, admitted.seq, at)
       if (!from) return refused("forbidden")
       lastNotices.set(scope, { id: notice.id, seq: admitted.seq, ...(mark && { said: mark }) })
-      box.head = admitted.seq
+      box.head = Math.max(box.head, admitted.seq)
       box.held.push({ seq: admitted.seq, bytes, notice, from, scope })
+      if (holdStanding) box.held.sort((a, b) => a.seq - b.seq)
       deliverNotices(session)
       return answer(admitted)
     },
