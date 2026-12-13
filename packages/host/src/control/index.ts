@@ -463,12 +463,7 @@ export function openControl(
   let service: ControlService | undefined
   const deviceAccess = config.deviceTrust?.access ?? new DeviceAccess(environment.userRoot)
   const transfers = new TransferStore(join(environment.userRoot, "transfers"))
-  const remoteHost = new RemoteControlHost({
-    start: async (binding) => void await sessions.start(binding),
-    running: (binding) => sessions.running(binding),
-    call: (binding, command, signal) => sessions.call(binding, command, signal),
-    stop: (binding) => sessions.stop(binding),
-  }, () => "This device", {
+  const remoteHost = new RemoteControlHost(sessions.remote(() => service, () => deviceAccess.elsewhere()), () => "This device", {
     store: transfers, access: deviceAccess, wakePeer: config.wakePeer,
     ...(config.deviceTrust && {
       trust: config.deviceTrust.trust,

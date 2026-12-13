@@ -55,10 +55,10 @@ function bind(config: DesktopSessionConfig, descriptor: SessionDescriptor, direc
         ? browserControlClient(environment)
         : undefined,
       // The person's other devices, through the same endpoint and grant: this worker's own environment has neither.
-      deviceCall: config.browser
+      deviceCall: config.browser && !config.browser.browserOnly
         ? deviceControlClient(environment)
         : undefined,
-      previewEnvironment: environment,
+      previewEnvironment: config.browser?.browserOnly ? {} : environment,
       // On a person's Linux desktop the video helper records the task's windows.
       recordingDesktop: linuxDesktop(),
       // A cloud machine's task started with no desktop: the host starts one at its first computer use.
