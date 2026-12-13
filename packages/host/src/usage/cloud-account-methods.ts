@@ -251,6 +251,7 @@ export interface CloudAccount {
   devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string } & Partial<Pick<CloudDevice, "link" | "wake" | "apiRuns" | "appVersion">>>; current: string }>
   /** The harness versions the cloud's machines run, or null from a cloud that doesn't say (`CloudAccounts.cloudHarnesses`). */
   cloudHarnesses?(): Promise<CloudHarnesses | null>
+  moveAccounts?(): Promise<CloudAccountListing[]>
   cloudFinLimits?(): Promise<CloudFinStatus | null>
   heldCloudFinLimits?(): CloudFinStatus | undefined
   /** This device's usage digest, told to the account (`CloudAccounts.putUsageDigest`). */
@@ -819,6 +820,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     runLogEmit: (log, event, correlationId, compact) => cloud.runLogEmit(log, event, correlationId, compact),
     runLogRelease: (log) => cloud.runLogRelease(log),
     cloudHarnesses: () => cloud.cloudHarnesses(),
+    moveAccounts: async () => (await cloud.signIns()).accounts ?? [],
     cloudFinLimits: () => cloud.cloudFinLimits(),
     heldCloudFinLimits: () => cloud.currentCloudFinLimits(),
     putUsageDigest: (digest) => cloud.putUsageDigest(digest),

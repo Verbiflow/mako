@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
 import { describeProviderFailure } from "@mako/host/contracts/provider-failure"
 import { olderReadable, readStoredFailure, savedFailure } from "@mako/host/contracts/provider-failure-evidence"
@@ -57,6 +57,12 @@ if (process.platform === "linux") {
   let said = ""
   child.stdout!.setEncoding("utf8").on("data", (text: string) => { said += text })
   await delay(600)
+  const work = process.env.MAKO_CHILD_CGROUP
+  if (work) {
+    const group = (pid: number) => "/sys/fs/cgroup" + readFileSync(`/proc/${pid}/cgroup`, "utf8").trim().split("::")[1]
+    assert.equal(group(child.pid!), work, "children run under the separate memory limit")
+    assert.notEqual(group(process.pid), work, "the host keeps its own allocation")
+  }
   assert.equal(oomScore(child.pid!), CHILD_OOM_SCORE, "the child")
   assert.equal(Number(said.trim()), CHILD_OOM_SCORE, "what it starts")
   assert.ok(oomScore("self")! < CHILD_OOM_SCORE, "the host keeps its own")

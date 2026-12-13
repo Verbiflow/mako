@@ -24,6 +24,7 @@ export interface ControlCredentials {
 interface Scope {
   conversationId: string
   bindingId: string
+  previewSession: symbol
   remote?: () => void
   expiresAt: number
 }
@@ -48,6 +49,7 @@ export interface DeviceRoutes {
   device(conversationId: string, name: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue>
 }
 
+const PreviewVisitSchema = z.lazy(() => z.string().uuid().optional())
 const DeviceBodySchema = z.lazy(() => z.object({ device: z.string().min(1).max(200), command: z.record(z.string(), z.json()) }))
 
 export async function startControlService(
@@ -165,6 +167,7 @@ export async function startControlService(
         return
       }
       if (request.url === "/computer-observation") {
+        const visit = PreviewVisitSchema.parse(request.headers["x-mako-preview-visit"])
         const observation = ComputerObservationSchema.parse(
           JSON.parse(await body(request, 9 * 1024 * 1024))
         )
@@ -178,13 +181,13 @@ export async function startControlService(
             status: observation.status,
           },
           observation.image,
-          observation.window ? { window: observation.window } : false
+          observation.window ? { window: observation.window, owner: scope.bindingId, session: scope.previewSession, visit } : false
         )
         if (observation.window)
           previews?.computerTarget(
             scope.conversationId,
             observation.window,
-            () => assertScope(token, scope)
+            () => assertScope(token, scope), scope.bindingId, scope.previewSession, visit
           )
         response
           .writeHead(200, { "content-type": "application/json" })
@@ -209,20 +212,21 @@ export async function startControlService(
         "attach",
         "release",
       ].includes(command.action)
-      if (tracksActivity)
-        previews?.observe({
-          conversationId: scope.conversationId,
-          kind: "browser",
-          operation: command.action,
-          target,
-          status: "running",
-        }, undefined, "target" in command ? { tab: command.target, owner: scope.bindingId } : false)
+      const sourceId = tracksActivity ? previews?.observe({
+        conversationId: scope.conversationId,
+        kind: "browser",
+        operation: command.action,
+        target,
+        status: "running",
+      }, undefined, "target" in command ? { tab: command.target, owner: scope.bindingId, session: scope.previewSession } : false) : undefined
+      // An earlier command can finish after the agent has left and even returned to that tab.
+      const current = () => sourceId && previews?.isCurrent(scope.conversationId, sourceId)
       const value = await browser
         .execute(scope.bindingId, command, abort.signal, () => {
           assertScope(token, scope)
         })
         .catch((error) => {
-          if (tracksActivity)
+          if (current())
             previews?.observe({
               conversationId: scope.conversationId,
               kind: "browser",
@@ -232,7 +236,8 @@ export async function startControlService(
             })
           throw error
         })
-      if (tracksActivity) {
+      if (command.action === "release") previews?.closed(scope.conversationId, command.target)
+      if (current()) {
         const bound =
           "target" in command
             ? command.target
@@ -248,13 +253,13 @@ export async function startControlService(
           command.action === "screenshot"
             ? ControlImageSchema.safeParse(value).data
             : undefined,
-          bound ? { tab: bound, owner: scope.bindingId } : false
+          bound ? { tab: bound, owner: scope.bindingId, session: scope.previewSession } : false
         )
         if (command.action === "close" && "target" in command)
           previews?.closed(scope.conversationId, command.target)
         else if (bound)
           previews?.browserTarget(scope.conversationId, bound, () =>
-            assertScope(token, scope), scope.bindingId
+            assertScope(token, scope), scope.bindingId, scope.previewSession
           )
       }
       response
@@ -303,6 +308,7 @@ export async function startControlService(
       conversationId,
       bindingId,
       remote,
+      previewSession: Symbol(),
       expiresAt: Date.now() + 24 * 60 * 60 * 1000,
     })
     latestControlToken.set(bindingId, token)

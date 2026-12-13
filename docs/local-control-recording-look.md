@@ -45,12 +45,15 @@ cannot drift apart.
 
 ### Recordings
 
-Input is dispatched at once and never slowed for the camera. The picture is composed afterwards, so the pointer is
-drawn gliding into each target before the moment input got there, and lands exactly as the input lands. The live
-browser encoder trails capture by `MOTION_LOOKAHEAD_MS` (500 ms) so it knows the next input before it draws the
-glide into it; the retained history stays two seconds of capture, lookahead included. A native window's pointer is
-drawn after stop from the driver's journal, so it always knows what comes next. The sprite is rasterized once per
-height and posed per frame in `recording-render.ts`.
+The browser encoder trails capture by `MOTION_LOOKAHEAD_MS` (700 ms) to show the glide into a target without
+slowing input. A script can tap opposite sides of a page just two frames apart. When the available time would
+make a glide faster than a full-screen flight, the arrow fades at the endpoints. The most recent tap and up to
+three earlier rings stay on their targets as they fade. A held drag keeps its path. The last frame includes
+input between the final frame boundary and stop.
+
+The journal keeps the original page coordinates. For the video, each browser sample is mapped once using its
+viewport, page scale, top offset and letterboxing. A later viewport change cannot move an earlier click.
+The artwork keeps its size in the output picture. Native windows use the driver's journal after stop.
 
 ### The live view
 
@@ -143,11 +146,11 @@ newest picture. Timeline times stay wall-clock, and `timeline.idle.trims` lists 
 
 ## Zoom
 
-`zoom` (default on, browser tabs) eases the picture in to 1.6× toward each click over 450 ms before it, follows the
-pointer through a 320 ms low-pass (an average of its recent poses, so the frame glides rather than jumps between
-targets) while clicks keep coming, and eases out 1.5 s after the last one. The action is otherwise small in a
-full-page frame, so zoom is the default; `zoom: false` keeps the whole page. A native window's pointer is drawn over
-the driver's video by the video helper, which has no zoom.
+`zoom` is on by default for browser recordings. An isolated press eases in to 1.18× over 600 ms about the
+clicked pixel, holds until 1.5 seconds after the press and eases out over 600 ms. A move to another target
+brings the camera back out before it lands. Different targets within 450 ms keep the page still so the
+viewer can follow rapid taps. The camera never pans after the flying arrow. Use `zoom: false` to keep the
+whole page throughout. Native window recordings have no camera zoom.
 
 ## Encoding
 

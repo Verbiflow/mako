@@ -309,6 +309,8 @@ async function checkWindow() {
 
   await checkInboxNavigation({ window, page, base, evaluate, until, frames, click, capture })
 
+  await checkOverviewQuestions({ window, page, base, evaluate, until, click })
+
   // 5. The phone: the desk's Inbox row with its count; projects with their Threads, an Apex's asking Fins hung under it.
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex`)
@@ -352,6 +354,75 @@ async function checkWindow() {
   assert.deepEqual(errors.filter((message) => !/Download the React DevTools/.test(message)), [])
   console.log("Inbox UI: passed")
   app.exit(0)
+}
+
+/** The two questions have the same words. Only the report ID can keep the draft and the answer with the right one. */
+async function checkOverviewQuestions({ window, page, base, evaluate, until, click }) {
+  await navigate(window, `${base}?mock&app=apex&fins=decisions&turns=12`)
+  await until("Boolean(document.querySelector('[data-thread-row][data-apex-row]'))", "the Apex on the rail")
+  await click("[data-thread-row][data-apex-row]")
+  const needs = "[data-overview-section=needs]"
+  const row = (id) => `${needs} [data-overview-question="report:swipe:${id}"]`
+  const fields = `[...document.querySelectorAll('${needs} [data-overview-question^="report:swipe:"]')].map(node => [node.dataset.overviewQuestion, node.querySelector("input").value])`
+  const count = `document.querySelectorAll('${needs} [data-child-row]').length`
+  const received = "window.apexScene.responds().map(({ask, answer, option}) => [ask, answer ?? option])"
+  await until(`Boolean(document.querySelector('${row(372)} input'))`, "both retained questions in Overview")
+  assert.equal(await evaluate(count), 3)
+  assert.match(await evaluate("document.querySelector('[data-apex-fins]').dataset.finCounts"), /3 need you/)
+  assert.equal(await evaluate(`[...document.querySelectorAll('[data-digest-new]')].some(node => node.innerText.includes("Thread list swipe"))`), false)
+  assert.deepEqual(await evaluate(fields), [["report:swipe:371", ""], ["report:swipe:372", ""]])
+  await click(`${row(371)} input`)
+  await page.debugger.sendCommand("Input.insertText", { text: "Only the original case" })
+  await evaluate(`window.apexScene.setChildren(window.apexScene.children().map(agent => agent.child?.name === 'swipe'
+    ? { ...agent, child: { ...agent.child, questions: [...agent.child.questions].reverse() } } : agent))`)
+  await until(`${fields}[0][0] === "report:swipe:372"`, "a new roster reversing two identical questions")
+  assert.deepEqual(await evaluate(fields), [["report:swipe:372", ""], ["report:swipe:371", "Only the original case"]])
+  await click(`${row(372)} [data-fin-answer="1"]`)
+  await until(`!document.querySelector('${row(372)}')`, "the answered question leaves")
+  assert.deepEqual(await evaluate(received), [["report:swipe:372", 1]])
+  assert.equal(await evaluate(count), 3)
+  assert.deepEqual(await evaluate(fields), [["report:swipe:371", "Only the original case"]])
+  await click(`${row(371)} input`)
+  for (const type of ["rawKeyDown", "char", "keyUp"])
+    await page.debugger.sendCommand("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "char" && { text: "\r" }) })
+  await until(`${count} === 2`, "the last answer releases the Fin")
+  assert.deepEqual(await evaluate(received), [["report:swipe:372", 1], ["report:swipe:371", "Only the original case"]])
+  assert.deepEqual(await evaluate(fields), [])
+  console.log("PASS: Overview keeps one Fin, two keyed questions and the right draft through reorder, refresh and both answers")
+
+  // The other Fin still needs an option. Reviewing it must leave both the question and the dependent in place.
+  const haptics = "window.apexScene.children().find(agent => agent.child?.name === 'haptics').child.state"
+  await click('[aria-label="Shiver conversation and decisions"]')
+  await until(`Boolean(document.querySelector('nav[aria-label="Shiver"]'))`, "the Shiver conversation")
+  await press(page, 'nav[aria-label="Shiver"] button', { text: "Decisions" })
+  await press(page, 'fieldset[aria-label*="@push-wording"] button', { text: "Plain" })
+  await press(page, "footer button", { text: "Review answers" })
+  // Keep Review mounted while the card behind it collapses and expands. Its row measurements
+  // must settle without a resize loop, both with a draft and after the receipt clears it.
+  const [width, height] = window.getContentSize()
+  const resizeReview = async (footer) => {
+    for (const [w, h, form] of [[390, 844, "sheet"], [width, height, "popover"]]) {
+      window.setContentSize(w, h)
+      await until(`(() => {
+        const review = document.querySelector('[data-anchored-form="${form}"]:has(nav[aria-label="Shiver"])')
+        const box = review?.getBoundingClientRect()
+        return innerWidth === ${w} && box && box.left >= 0 && box.right <= innerWidth &&
+          review.querySelector('nav [aria-pressed="true"]')?.textContent.startsWith("Review") &&
+          review.querySelector('footer')?.innerText.includes(${JSON.stringify(footer)})
+      })()`, `Review stays open as a ${form} with ${footer}`)
+    }
+  }
+  await resizeReview("Send 1 answer")
+  assert.equal(await evaluate(`${haptics}.kind`), "queued")
+  assert.equal(await evaluate(count), 2)
+  assert.equal((await evaluate(received)).length, 2)
+  await press(page, "footer button", { text: "Send 1 answer" })
+  await until(`${haptics}.kind === 'starting' && ${count} === 1`, "the option releases Haptics and leaves the approval")
+  await resizeReview("No answers ready")
+  assert.deepEqual((await evaluate(received)).slice(2), [["report:push-wording:tone", 0]])
+  await click('header:has(+ nav[aria-label="Shiver"]) button[aria-label="Close"]')
+  await until(`!document.querySelector('nav[aria-label="Shiver"]') && Boolean(document.querySelector('${needs} [data-fin-answer="allow"]'))`, "closing Review leaves the approval in Overview")
+  console.log("PASS: staging leaves the dependent queued until the mock host accepts the exact selection")
 }
 
 /**

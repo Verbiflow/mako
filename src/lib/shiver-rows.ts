@@ -1,10 +1,10 @@
-import { childGroup, childStateOf, openAsk, type ChildGroup } from "@mako/host/contracts/children"
+import { childStateOf, finGroup, openAsk, personQuestions, type ChildGroup, type OpenAsk } from "@mako/host/contracts/children"
 import type { ChildState } from "@mako/host/contracts/agents"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 
 export type ShiverRow =
   | { kind: "heading"; group: ChildGroup; count: number }
-  | { kind: "child"; agent: NativeAgent; group: ChildGroup }
+  | { kind: "child"; agent: NativeAgent; group: ChildGroup; question?: OpenAsk }
   | { kind: "settled"; done: number; idle: number; open: boolean }
 
 /** Finished and idle: nothing to watch or answer, so they fold into one line the person opens when they want them. */
@@ -16,13 +16,20 @@ const SETTLED: ReadonlySet<ChildGroup> = new Set(["idle", "done"])
  * Apex's to make, is never folded: it stays listed under its own Done heading.
  */
 export function buildRows(children: readonly NativeAgent[], settledOpen: boolean): ShiverRow[] {
+  const needs: ShiverRow[] = []
+  let asking = 0
   const live: ShiverRow[] = []
   const settled: ShiverRow[] = []
   const counts = { done: 0, idle: 0 }
   const headings = new Map<ShiverRow[], Extract<ShiverRow, { kind: "heading" }>>()
   for (const agent of children) {
     const state = childStateOf(agent)
-    const next = childGroup(state)
+    const next = finGroup(agent)
+    if (next === "needs") {
+      asking += 1
+      for (const question of personQuestions(agent)) needs.push({ kind: "child", agent, group: next, question })
+      continue
+    }
     const out = SETTLED.has(next) && !openAsk(state) && !waitsOutside(state) ? settled : live
     if (out === settled && (next === "done" || next === "idle")) counts[next] += 1
     let heading = headings.get(out)
@@ -34,8 +41,9 @@ export function buildRows(children: readonly NativeAgent[], settledOpen: boolean
     heading.count += 1
     out.push({ kind: "child", agent, group: next })
   }
-  if (!settled.length) return live
-  return [...live, { kind: "settled", ...counts, open: settledOpen }, ...(settledOpen ? settled : [])]
+  const rows: ShiverRow[] = needs.length ? [{ kind: "heading", group: "needs", count: asking }, ...needs, ...live] : live
+  if (!settled.length) return rows
+  return [...rows, { kind: "settled", ...counts, open: settledOpen }, ...(settledOpen ? settled : [])]
 }
 
 /** An idle Fin waiting on what its report named, such as a pull request's checks, which Mako wakes it on: listed, never folded. */

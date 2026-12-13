@@ -103,7 +103,7 @@ import { ReviewTargetSchema, type ReviewTarget } from "../contracts/live-reviews
 import type { ForkInput, TransferInput } from "../contracts/conversation-control.js"
 import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.js"
 import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
-import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
+import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { DEVICE_MOVES_VERSION } from "@mako/protocol/moves"
 import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveAnswerInputSchema, DeviceMoveRefuseInputSchema, type DeviceHandOverWire, type DeviceMoveAnswerInput, type DeviceMoveRefuseWire } from "./device-moves.js"
@@ -1425,7 +1425,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   const planNowhere: (folder: string) => CloudStartPlan = () => ({ kind: "away", why: "not-git" })
   methods.handle("mako:cloud-start-plan", planNowhere)
   /** Where no person's Mac moves Threads to the cloud (a cloud machine, the fixture desk); on a Mac, `CloudMoves` answers first. */
-  const moveNowhere: (conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget) => ThreadMoveOutcome = () => ({ kind: "kept-here", reason: "This Mako doesn't move Threads to the cloud." })
+  const moveNowhere: (conversationId: string, move: string, handOff?: ThreadHandOff, to?: ThreadMoveTarget) => ThreadMoveOutcome = () => ({ kind: "kept-here", reason: "This Mako doesn't move Threads to the cloud." })
   methods.handle("mako:thread-move", moveNowhere)
   /** Where no person's Mac moves Threads to the cloud, nothing is weighed and the move itself says why it stays; on a Mac, `CloudMoves.harnessCheck` answers first. */
   const weighNothing: (conversationId: string) => ThreadHarnessCheck = () => ({ kind: "moves" })

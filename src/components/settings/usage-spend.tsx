@@ -18,7 +18,7 @@ import { UsageChart } from "./usage-chart"
 import { TypeSplit } from "./usage-share-bar"
 import { UsagePrices } from "./usage-prices"
 import type { UsageModelRow } from "./usage-model-dialog"
-import { periodLabel, share, shortPath, valueOf, type UsageMetric, type UsageSeries } from "./usage-figures"
+import { cacheShare, periodLabel, share, shortPath, valueOf, type UsageMetric, type UsageSeries } from "./usage-figures"
 import { localWords } from "@mako/protocol/computer-words"
 import { ACCOUNT_SINCE } from "@/lib/account-usage-words"
 
@@ -198,7 +198,7 @@ function WindowSpend({ window, metric, truncated, reread }: { window: UsageWindo
  */
 function CacheSavings({ totals }: { totals: UsageTotals }) {
   const saved = totals.cacheSavings ?? 0
-  const input = totals.input + totals.cacheRead + totals.cacheWrite
+  const measured = cacheShare(totals)
   if (!(saved > 0)) return null
   return (
     <div className="flex min-w-0 flex-col gap-0.5" data-usage-savings title="What these cache reads would have cost more as uncached input, at the API list price of each model; Mako's estimate.">
@@ -206,7 +206,7 @@ function CacheSavings({ totals }: { totals: UsageTotals }) {
         <span className="tabular-nums text-ui font-medium" data-usage-savings-amount>≈ {formatUsd(saved)}</span>
         <span className="text-ui text-faint">saved by the cache</span>
       </div>
-      <span className="text-label text-faint tabular-nums">{share(totals.cacheRead, input)} of input read from it, at API prices</span>
+      <span className="text-label text-faint tabular-nums">{measured ?? "Reported reads at API prices"}</span>
     </div>
   )
 }

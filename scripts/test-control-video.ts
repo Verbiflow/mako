@@ -6,13 +6,15 @@
  * the agent moving to another tab, a turn pausing and resuming, the preview ending, and the machine's link dropping.
  */
 import assert from "node:assert/strict"
+import { mock } from "node:test"
 import type { BrowserFrame } from "@mako/control-runtime/browser"
 import type { BrowserTarget, ControlActivity, ControlVideoPacket } from "@mako/control-runtime/contracts"
-import { decodeControlVideo } from "@mako/control-runtime/contracts"
+import { decodeControlVideo, encodeControlVideo } from "@mako/control-runtime/contracts"
 import type { CaptureSize } from "../packages/control-runtime/src/browser-capture.js"
 import type { LiveEncoderFactory } from "../packages/control-runtime/src/browser-video.js"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
-import type { ServedRuntime } from "@mako/protocol"
+import { problem, type MediaDelivery, type ServedRuntime } from "@mako/protocol"
+import { CONTROL_VIDEO_ENDINGS } from "@mako/host/contracts/control-video"
 import { ControlPreviews, type PreviewBrowser } from "@mako/host/control/previews"
 import { controlVideoMedia } from "@mako/host/control/video-media"
 import { CloudControlPreviews } from "@mako/host/conversations/cloud-control-previews"
@@ -178,6 +180,22 @@ assert.equal(cloud.preview("c1")?.paused, undefined)
 const resumed = await readUntil("panel", (packets) => packets.some((packet) => packet.kind === "key"), { box: { width: 800, height: 500 } })
 assert.ok(["poster", "key"].includes(resumed.packets[0]!.kind))
 
+// Pin the watch to the producer's actual lifetime through the gateway. No metadata or clock changes.
+const pin = previews.read("c1", false)?.activity
+assert.ok(pin?.sourceId)
+cloud.activity(threadId, pin)
+const pinned = await readUntil("panel", (packets) => packets.some((packet) => packet.kind === "key"))
+assert.ok(pinned.live)
+previews.browserTarget("c1", { ...tab("tab-2"), lease: "another" }, authorize)
+const retired = await readUntil("panel", () => false, { within: 3000 })
+assert.equal(retired.live, false, "The producer ends a pinned watch before moving to another tab")
+const changed = previews.read("c1", false)?.activity
+assert.ok(changed?.sourceId && changed.sourceId !== pin.sourceId)
+cloud.activity(threadId, changed)
+assert.deepEqual(await cloud.read("c1", "panel", undefined, pin.sourceId), { live: false, reset: true, packets: [] })
+const replacement = await readUntil("panel", packets => packets.some(packet => packet.kind === "key"))
+assert.ok(replacement.live)
+
 // The machine's link drops: the watch is opened again once it's back, and video resumes.
 const watchedBefore = encoders
 served.close()
@@ -204,3 +222,132 @@ cloud.close()
 served.close()
 await gateway.close()
 console.log("Control video: poster then key frame then deltas at the window's box, no activity per frame, late and lagging windows from a fresh picture, the agent changing tabs, a turn pausing and resuming, a dropped link, the preview ending passed")
+
+// Drive the real queues at exact packet boundaries, without depending on gateway timing or encoder key intervals.
+mock.timers.enable({ apis: ["Date", "setInterval", "setTimeout"], now: 10_000 })
+let deliver: (delivery: MediaDelivery) => void = () => assert.fail("No watch is listening")
+let refreshes = 0
+let watches = 0
+const queues = new CloudControlPreviews({
+  session: async () => ({
+    ...session,
+    watch() {
+      watches++
+      return {
+        next: () => new Promise<MediaDelivery>((resolve) => { deliver = resolve }),
+        update() { refreshes++ },
+        ack() {},
+        close() {},
+      }
+    },
+  }),
+})
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
+const push = async (sequence: number, kind: "key" | "delta", bytes = 64) => {
+  const common = { width: 640, height: 400, sequence, capturedAt: sequence, data: new Uint8Array(bytes) }
+  deliver({ kind: "data", data: encodeControlVideo(kind === "key"
+    ? { ...common, kind, description: Uint8Array.of(1, 66, 0, 30) }
+    : { ...common, kind }) })
+  await flush()
+}
+const read = async (id: string) => (await queues.read("c1", id)).packets.map((packet) => decodeControlVideo(packet).sequence)
+try {
+  queues.activity(threadId, activity())
+  const firstReads = [read("slow"), read("fast")]
+  await flush()
+  await push(0, "key")
+  assert.deepEqual(await Promise.all(firstReads), [[0], [0]])
+  for (let i = 1; i <= 5; i++) {
+    await push(i, "delta", 810_000)
+    assert.deepEqual(await read("fast"), [i])
+  }
+  await push(6, "key", 200_000)
+  await push(7, "delta")
+  assert.deepEqual(await read("fast"), [6, 7])
+  assert.deepEqual(await read("slow"), [6, 7], "The key that overflowed the queue is already a fresh start")
+  mock.timers.tick(250)
+  assert.equal(refreshes, 0, "No second key is needed on a still page")
+
+  await push(8, "delta")
+  const held = queues.read("c1", "panel")
+  queues.activity(threadId, { ...activity(), target: "tab-2" })
+  assert.deepEqual(await held, { live: false, packets: [] })
+  const late = deliver
+  const switched = read("slow")
+  await flush()
+  assert.equal(watches, 2)
+  late({ kind: "data", data: encodeControlVideo({ kind: "poster", sequence: 9, capturedAt: 9, width: 640, height: 400, data: Uint8Array.of(9) }) })
+  await push(10, "delta")
+  await push(11, "key")
+  assert.deepEqual(await switched, [11], "No old queue, late delivery or unkeyed delta survives the target change")
+
+  const others = Array.from({ length: 7 }, (_, i) => read(String(i)))
+  await push(12, "key")
+  await Promise.all(others)
+  const waiting = queues.read("c1", "ninth")
+  let answered = false
+  void waiting.then(() => { answered = true })
+  await flush()
+  assert.equal(answered, false, "No busy loop or terminal answer while the viewer list is full")
+  mock.timers.tick(1_000)
+  assert.deepEqual(await waiting, { live: true, packets: [] })
+  const detached = queues.read("c1", "ninth")
+  queues.forget("c1")
+  assert.deepEqual(await detached, { live: false, packets: [] }, "Detach wakes even a reader without a slot")
+
+  queues.activity(threadId, activity())
+  const occupied = Array.from({ length: 8 }, (_, i) => read(String(i)))
+  await flush()
+  await push(13, "key")
+  await Promise.all(occupied)
+  for (let i = 0; i < 4; i++) {
+    const retry = queues.read("c1", "visible")
+    mock.timers.tick(1_000)
+    assert.deepEqual(await retry, { live: true, packets: [] })
+  }
+  const admitted = read("visible")
+  await flush()
+  await push(14, "key")
+  assert.deepEqual(await admitted, [14], "An expired viewer frees space without another activity event")
+
+  // The reader is waiting for decoder room while the final pictures arrive.
+  await push(15, "delta")
+  await push(16, "delta")
+  const pause = CONTROL_VIDEO_ENDINGS.paused
+  deliver({ kind: "ended", problem: problem(pause.type, pause.title, crypto.randomUUID(), "not-applied") })
+  await flush()
+  assert.deepEqual(await queues.read("c1", "new"), { live: false, packets: [] })
+  const last = await queues.read("c1", "visible")
+  assert.equal(last.live, false)
+  assert.deepEqual(last.packets.map((packet) => decodeControlVideo(packet).sequence), [15, 16], "A paced viewer still gets its final pictures")
+  assert.deepEqual(await queues.read("c1", "visible"), { live: false, packets: [] }, "The final queue drains only once")
+
+  const equal = activity()
+  const first = { ...equal, sourceId: crypto.randomUUID() }
+  const second = { ...equal, sourceId: crypto.randomUUID() }
+  queues.activity(threadId, first)
+  const before = queues.read("c1", "same", undefined, first.sourceId)
+  await flush()
+  const stale = deliver
+  queues.activity(threadId, second)
+  assert.deepEqual(await before, { live: false, reset: true, packets: [] })
+  const after = read("same")
+  await flush()
+  stale({ kind: "data", data: encodeControlVideo({ kind: "poster", sequence: 1, capturedAt: 1, width: 640, height: 400, data: Uint8Array.of(1) }) })
+  await push(2, "key")
+  assert.deepEqual(await after, [2], "Only the new source survives an identical label, box and timestamp")
+  await push(3, "delta")
+  const waitingForLink = queues.read("c1", "pinned", undefined, second.sourceId)
+  deliver({ kind: "ended" })
+  await flush()
+  assert.deepEqual(await waitingForLink, { live: true, reset: true, packets: [] })
+  assert.deepEqual(await queues.read("c1", "same"), { live: true, packets: [] }, "Old readers never get the reset flag or previous backlog")
+  queues.activity(threadId, { ...first, sourceEnded: true })
+  assert.equal(queues.preview("c1")?.activity.sourceId, second.sourceId)
+  queues.activity(threadId, { ...second, sourceEnded: true })
+  assert.equal(queues.preview("c1"), null)
+} finally {
+  queues.close()
+  mock.timers.reset()
+}
+console.log("Control video: key at overflow, target change, slot expiry and detach passed")

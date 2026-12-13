@@ -87,6 +87,8 @@ export const TurnWaitSchema = z.lazy(() => z.object({
   id: z.string().min(1).max(200),
   thread: z.string().min(1).max(200),
   conversation: z.string().min(1).max(200),
+  /** The request that armed this wait, distinct from the later request that delivers its note. */
+  originRequest: z.string().min(1).optional(),
   /** A few words the person reads while it waits: "Waiting for CI on #412". */
   description: z.string().min(1).max(WAIT_DESCRIPTION_MAX),
   items: z.array(TurnWaitItemSchema).max(WAIT_ITEMS_MAX),

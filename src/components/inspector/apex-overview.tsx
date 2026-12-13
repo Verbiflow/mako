@@ -6,7 +6,7 @@ import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSe
 import { openPromoteApex, useApex, useApexNews, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon, ListTreeIcon } from "lucide-react"
 import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
-import { childGroup, childStateOf, childWord, finLine, openAsk, rollup, rollupLabel, rollupLine, sameRollup } from "@mako/host/contracts/children"
+import { askWords, childStateOf, childWord, finGroup, finLine, personQuestions, rollup, rollupLabel, rollupLine, sameRollup, type OpenAsk } from "@mako/host/contracts/children"
 import { finTuningLine } from "@mako/host/contracts/fin-tuning"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WindowedFins } from "@/components/inspector/overview-window"
@@ -266,8 +266,8 @@ const FinSection = memo(function FinSection({
 })
 
 /**
- * One Fin, two lines: its mark, its name and how long it has stood as it does, then what it's doing, waits on or
- * ended with, in one muted line. One that needs the person says its question there and offers its answers under it.
+ * One Fin: its mark, its name and how long it has stood as it does, then what it's doing, waits on or
+ * ended with, in one muted line. One that needs the person lists each question with its own answers.
  * Opening it is the row; writing to it or stopping it stands inside its fill at its end, over its time, under the
  * pointer or focus. Memoized on its entry,
  * which the roster keeps while it's unchanged.
@@ -289,9 +289,9 @@ const FinRow = memo(function FinRow({
 }) {
   useHarnessIdentity()
   const state = childStateOf(agent)
-  const group = childGroup(state)
-  const ask = openAsk(state)
-  const needs = group === "needs" && ask !== undefined
+  const group = finGroup(agent)
+  const needs = group === "needs"
+  const questions = needs ? personQuestions(agent) : []
   const quiet = state.kind === "working" && state.quiet !== undefined
   // "Waiting on acme/app#371 checks · 12m", "Quiet 18m · …": the same words for a whole minute, so the row draws once a minute.
   const ticking = waitsOutside(state) || quiet
@@ -317,7 +317,7 @@ const FinRow = memo(function FinRow({
           type="button"
           data-child-row={agent.child?.thread}
           data-child-state={state.kind}
-          data-overview-ask={needs ? (ask.ask?.kind ?? "question") : undefined}
+          data-overview-ask={needs ? (questions[0]?.ask?.kind ?? "question") : undefined}
           aria-current={lit || undefined}
           title={tip}
           onClick={() => onOpen?.(agent)}
@@ -332,7 +332,7 @@ const FinRow = memo(function FinRow({
               {where ? <span data-fin-place={where} className="shrink-0 text-label text-faint">{where}</span> : null}
               {ticking ? null : <ShiverElapsed agent={agent} end={!quiet} className="text-label text-faint" />}
             </span>
-            <span className={cn("truncate text-label", needs ? "text-foreground/90" : "text-muted-foreground")}>{line}</span>
+            {needs ? null : <span className={cn("text-label text-muted-foreground", state.kind === "queued" && state.evidence ? "wrap-anywhere" : "truncate")}>{line}</span>}
             <FinMovedLine agent={agent} />
             <FinSharingLine agent={agent} />
             {agent.runsOn?.note ? (
@@ -345,18 +345,24 @@ const FinRow = memo(function FinRow({
       </FinContextMenu>
       <FinRowActions agent={agent} conversation={conversation} always={quiet} />
       </div>
-      {needs && ask.ask && conversation ? <FinAnswers agent={agent} conversation={conversation} apexTitle={apexTitle} /> : null}
+      {questions.map((question) => (
+        <FinQuestion key={question.ask?.id ?? question.question} agent={agent} question={question} conversation={conversation} apexTitle={apexTitle} />
+      ))}
       {agent.role === LEAD_ROLE && agent.child ? <FinsOfFin thread={agent.child.thread} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} /> : null}
     </div>
   )
 })
 
-/** A needing Fin's answers under its row: the Shiver card's own buttons, so an answer here is the one given there. */
-function FinAnswers({ agent, conversation, apexTitle }: { agent: NativeAgent; conversation: string; apexTitle: string }) {
-  const { sent, send } = useFinAnswer(agent, conversation)
-  const ask = openAsk(childStateOf(agent))?.ask
-  if (!ask) return null
-  return <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} typed onReview={reviewProposal} className="pt-0.5 pr-2 pb-2 pl-[2.125rem]" />
+/** Key the field and the pending answer together so neither follows another question when the roster changes. */
+function FinQuestion({ agent, question, conversation, apexTitle }: { agent: NativeAgent; question: OpenAsk; conversation?: string; apexTitle: string }) {
+  const { sent, send } = useFinAnswer(agent, conversation, question)
+  const label = askWords(question)
+  return (
+    <div role="group" aria-label={label} data-overview-question={question.ask?.id} className="space-y-1.5 pr-2 pb-2 pl-[2.125rem]">
+      <p className="wrap-anywhere text-label text-foreground/90">{label}</p>
+      {conversation && question.ask ? <FinAnswerButtons agent={agent} ask={question.ask} apexTitle={apexTitle} sent={sent} send={send} onReview={reviewProposal} /> : null}
+    </div>
+  )
 }
 
 /** A Fin that leads Fins of its own: they fold under it, closed until asked, counted as its badge counts them. */

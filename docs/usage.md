@@ -171,3 +171,20 @@ read at once, so the screen's read of the account 6 s after its word finds the
 host's fresh reading; its readings' ages are the host's.
 `test-account-usage.ts` (a look read within a second and told straight after)
 and `test-account-usage-places.ts` hold it.
+
+### Cache reporting
+
+Each total records how many usage records supplied cache reads and writes.
+A reported zero counts. A missing counter, including an ambiguous zero from an
+older ledger, stays unknown. Read share divides reads by the total input of the
+records reporting reads, including fresh input and both reported cache parts.
+Coverage counts records, since some stores only supply a whole turn. A host
+without coverage still supplies token counts. Estimated savings at list prices
+do not measure a bill or prove any particular prompt was cached.
+
+A corrected record replaces its input split as a unit. The store's modification
+time orders revisions where available. For unordered copies Mako keeps the
+larger input total, preferring the more detailed cache split on a tie. The
+ledger stores revisions and reported zeroes separately so older builds can
+still write records. It keeps file cursors and historical events. Records
+already merged by an older version cannot always be reconstructed.

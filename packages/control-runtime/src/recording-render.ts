@@ -1,3 +1,4 @@
+import { MAX_EARLIER_TAPS } from "./recording-motion.js"
 import { heavy } from "./heavy-packages.js"
 import { z } from "zod"
 import { PRESS_MS, rippleAt, type PointerPose } from "./pointer-motion.js"
@@ -26,6 +27,7 @@ const pose = z.lazy(() => z.object({
 export const RecordingOverlaySchema = z.object({
   pose: pose.optional(),
   press: pointer.optional(),
+  earlierTaps: z.array(pointer).max(MAX_EARLIER_TAPS).optional(),
   caption: z.string().max(120).optional(),
   zoom: z.object({ scale: z.number().min(1).max(4), x: z.number(), y: z.number() }).optional(),
 })
@@ -251,6 +253,17 @@ export interface RecordingLayout {
 /** The ground around a picture whose shape isn't the video's. */
 export const RECORDING_BACKGROUND = { r: 0x17, g: 0x16, b: 0x14 }
 
+/** Map a dispatched input once, using the page scale and letterbox of the picture it belongs to. */
+export function recordingPoint(frame: RecordingRender["frame"], point: { x: number; y: number }, width: number, height: number) {
+  const viewportWidth = frame.viewportWidth ?? frame.width
+  const viewportHeight = frame.viewportHeight ?? frame.height
+  const fit = Math.min(width / viewportWidth, height / viewportHeight)
+  return {
+    x: point.x * (frame.pageScaleFactor ?? 1) * fit + (width - viewportWidth * fit) / 2,
+    y: (point.y * (frame.pageScaleFactor ?? 1) + (frame.offsetTop ?? 0)) * fit + (height - viewportHeight * fit) / 2,
+  }
+}
+
 /**
  * Where the page's picture and each sprite go over one picture of `width`×`height`, and the sprites themselves,
  * rasterized through `sprite`'s cache. Both renderers start here: sharp below, and the video helper, which is given
@@ -265,46 +278,42 @@ export async function layoutRecordingFrame(
   height: number,
   transparent = false
 ): Promise<RecordingLayout> {
-  const viewportWidth = frame.viewportWidth ?? frame.width
-  const viewportHeight = frame.viewportHeight ?? frame.height
-  const fit = Math.min(width / viewportWidth, height / viewportHeight)
-  // Page coordinates to picture coordinates, before any zoom.
-  const toPicture = (point: { x: number; y: number }) => ({
-    x: point.x * (frame.pageScaleFactor ?? 1) * fit + (width - viewportWidth * fit) / 2,
-    y: (point.y * (frame.pageScaleFactor ?? 1) + (frame.offsetTop ?? 0)) * fit + (height - viewportHeight * fit) / 2,
-  })
+  const toPicture = (point: { x: number; y: number }) => recordingPoint(frame, point, width, height)
   let canvas = { width, height, left: 0, top: 0 }
   let project = toPicture
   let zoom = 1
   if (overlay.zoom && overlay.zoom.scale > 1.001 && !transparent) {
-    // Zoom by drawing the picture larger and keeping the window around the focus, held inside the picture.
+    // Enlarge about the action itself. The target remains under the same output pixel even at an edge.
     zoom = overlay.zoom.scale
     const zoomedWidth = Math.round(width * zoom),
       zoomedHeight = Math.round(height * zoom)
     const focus = toPicture(overlay.zoom)
-    const left = Math.round(Math.min(Math.max(focus.x * zoom - width / 2, 0), zoomedWidth - width))
-    const top = Math.round(Math.min(Math.max(focus.y * zoom - height / 2, 0), zoomedHeight - height))
+    const left = Math.round(Math.min(Math.max(focus.x * (zoomedWidth - width) / width, 0), zoomedWidth - width))
+    const top = Math.round(Math.min(Math.max(focus.y * (zoomedHeight - height) / height, 0), zoomedHeight - height))
     canvas = { width: zoomedWidth, height: zoomedHeight, left, top }
     project = (point) => {
       const base = toPicture(point)
-      return { x: base.x * zoom - left, y: base.y * zoom - top }
+      return { x: base.x * zoomedWidth / width - left, y: base.y * zoomedHeight / height - top }
     }
   }
   const groups: PlacedSprite[][] = []
   const pointerGroup: PlacedSprite[] = []
-  const scale = fit * (frame.pageScaleFactor ?? 1) * zoom
-  // Native pictures carry no page scale; the pointer still keeps at least a small share of the picture.
-  const arrowHeight = pointerHeight(height, scale)
-  if (overlay.press) {
-    const age = at - overlay.press.at
+  // The agent pointer belongs to the video. Magnifying page content must not resize the artwork.
+  const arrowHeight = pointerHeight(height, 1)
+  for (const tap of [...(overlay.earlierTaps ?? []), overlay.press]) {
+    if (!tap) continue
+    const age = at - tap.at
     if (age >= 0 && age < PRESS_MS) {
       const size = rippleSize(arrowHeight)
       const phase = Math.min(RIPPLE_PHASES - 1, Math.floor((age / PRESS_MS) * RIPPLE_PHASES))
       const key = `ripple:${size}:${phase}`
       const ripple = await sprite(key, () =>
         rasterize(Buffer.from(rippleSvg(size, rippleAt(((phase + 0.5) / RIPPLE_PHASES) * PRESS_MS), POINTER_ACCENT))))
-      const center = project(overlay.press)
-      pointerGroup.push({ key, sprite: ripple, left: Math.round(center.x - size / 2), top: Math.round(center.y - size / 2) })
+      const center = project(tap)
+      const ring = { key, sprite: ripple, left: Math.round(center.x - size / 2), top: Math.round(center.y - size / 2) }
+      // A ring across the page should not turn a small sprite patch into a full-frame copy in the CPU renderer.
+      if (tap === overlay.press) pointerGroup.push(ring)
+      else groups.push([ring])
     }
   }
   if (overlay.pose && overlay.pose.opacity > 0) {

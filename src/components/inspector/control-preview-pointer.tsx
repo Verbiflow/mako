@@ -56,7 +56,7 @@ function contentBox(element: HTMLImageElement | HTMLVideoElement | HTMLCanvasEle
  * agent thinks and fades when the view stops being live. Drawn in animation frames straight onto two images; React
  * renders it once.
  */
-export function ControlPreviewPointer({ id, live }: { id: string; live: boolean }) {
+export function ControlPreviewPointer({ id, live, sourceId }: { id: string; live: boolean; sourceId?: string }) {
   const layer = useRef<HTMLDivElement>(null)
   const arrow = useRef<HTMLImageElement>(null)
   const ripple = useRef<HTMLImageElement>(null)
@@ -91,7 +91,7 @@ export function ControlPreviewPointer({ id, live }: { id: string; live: boolean 
     const draw = (time: number) => {
       frame = undefined
       if (warming > 0) warming--
-      const trail = controlPointerTrail(id)
+      const trail = controlPointerTrail(id, sourceId)
       const picture = media(container)
       if (!trail || !picture) {
         hide()
@@ -188,7 +188,7 @@ export function ControlPreviewPointer({ id, live }: { id: string; live: boolean 
       clearTimeout(timer)
       if (frame !== undefined) cancelAnimationFrame(frame)
     }
-  }, [id])
+  }, [id, sourceId])
   return (
     <div ref={layer} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
       <img ref={ripple} alt="" data-control-pointer="" className="absolute top-0 left-0 max-w-none opacity-0" />

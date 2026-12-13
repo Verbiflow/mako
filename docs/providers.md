@@ -868,7 +868,18 @@ from that turn's reply, as before. While the ask waits the Fin reads as working,
 so a `wait` start and what waits `after` it hold
 (`test:fin-turn-ends`; `AgentsDeps.reportAsks`, which `AgentsWorld` leaves
 off unless a test passes `reportAsks`, so a script of one turn per Fin keeps
-its subject). A Fin whose word is progress
+its subject).
+
+A wait armed by a Fin records the request that armed it (`originRequest`).
+When that turn completes without a report, Mako keeps the wait's description
+as quiet progress, even for an empty reply or a wake already queued. This
+survives restart. A cancelled wait no longer counts, and a replacement belongs
+to the turn that armed the replacement. Explicit reports still stand. The
+wake starts a separate turn whose result can release Fins queued `after` it.
+A result reported while the Fin is idle or blocked also rechecks the queue
+immediately, even when its Apex requested no wake (`test:turn-waits`).
+
+A Fin whose word is progress
 (said this turn, or before a turn Mako's note started) that ends a turn with a
 reply and no result hasn't said it's done: its end is a report marked
 `unfinished` (kept as `failed`, so an older build never reads it as done) that
@@ -1339,7 +1350,16 @@ the account's last reading says (`room.machines`, `CloudFinLimits.running`);
 what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
-reset and how old the reading is; and its own context left. All of it is what
+reset and how old the reading is; and its own context left.
+
+In both compact and detailed status, `actions.total` counts open follow-ups
+from its Fins and those entrusted to it, even after a Fin finishes. Each
+report counts once. Pass `actions.oldest.agents_read` to `agents_read` to see
+the oldest one. The source can read the exact report. A custodian sees the
+action in its own inbox without gaining access to the source conversation.
+With no open follow-ups the `actions` field is absent.
+
+Spend and usage come from what
 memory holds: a conversation's measured turns (`conversationBuckets`, the
 composer meter's sums by model) or, out of memory, its harness's own session
 totals, else it's counted `unread` and never read in; an account's last good
@@ -2909,3 +2929,65 @@ its open files are listed under `node`. Store writes are seeded from
 `updatedAt` at boot so the first paint after a restart is right.
 `scripts/test-thread-activity.ts` covers the promotion, settle, and identity
 rules.
+
+## Starting a Fin only with evidence
+
+Use `agents_start.after` for finish order. Add `requires` when a specific
+receipt must also exist. Every named Fin must finish successfully and every
+requirement must hold together. Both fields work in the same start. This
+example starts the release notes once the reviewer's exact question has been
+answered with “Ship” by the person and the publisher's change has merged.
+
+```json
+{
+  "name": "release-notes",
+  "brief": { "objective": "Write the release notes for this change." },
+  "clientKey": "notes-14",
+  "requires": [
+    { "fin": "review", "kind": "decision", "report": "report:<child>:release", "option": "Ship", "by": "person" },
+    { "fin": "publish", "kind": "merge", "url": "https://github.com/example/repo/pull/14", "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  ]
+}
+```
+
+Use the real report ID and option label from `agents_read`. The decision
+maker is `person` or `apex`. Mako keeps a selected option on its exact answer
+receipt and waits for delivery. The person picks the option in the desk.
+The Apex passes the exact `ask` ID and option label to `agents_answer`.
+Free text in the desk (even when it repeats the label),
+a different question, a superseded report or an old receipt without a
+recorded selection cannot release the start.
+
+For artifacts, use `{"fin":"build","kind":"commit","revision":"<40 lowercase hex digits>"}`
+or `{"fin":"build","kind":"file","ref":"summary.json","sha256":"<64 lowercase hex digits>"}`.
+The producing Fin must include the matching commit ref or file ref and digest
+on one artifact in its final explicit done report. These are the producer's
+structured declarations. The scheduler never opens a reported path or reads
+a checkout to verify its bytes. For a merge, that report must include a
+`pull-request` artifact with the exact canonical public GitHub URL. The
+existing GitHub watcher shares one read per repository and pull number. It
+checks URL, head and merged state together, and checks again after restart.
+A passing check, a commit on the base branch or a message saying “merged”
+doesn't count.
+
+Each requirement names an existing local child by name or Thread ID. Mako
+binds the ID at admission, so a replacement with the same name can't qualify.
+Queued placeholders, guessed future names and other devices are unavailable
+as evidence sources. This prevents a start depending on itself or forming a
+cycle. The consumer also starts locally. Use up to eight requirements and at
+most twenty entries including `after`.
+
+The queued row in Overview, `agents_status` and `agents_read` tells you what
+is missing. A local `agents_read` of the queued start returns its full
+`requires` list, including the exact question ID. Use `agents_stop` on the queued Fin to cancel. Repeat a start with
+the same key for the same receipt. To change the requirements, stop that
+queued start and use a fresh key. A failed or stopped prerequisite, an
+incompatible result, a closed pull request or exhausted read retries give
+the Thread that started it the reason to review and retry. A normal
+unfinished turn still waits for a result. The queue rereads evidence before
+launch, including after workspace preparation. See
+`scripts/test-fin-requirements.ts` and `scripts/test-shiver-requirements.ts` in `npm run test:turn-waits`.
+
+The MCP client prefixes the requested place with `requires:v1:` for a gated start.
+Only a host that retains the requirements removes the prefix. A host that drops
+unknown fields refuses the unrecognized place before it starts a Fin.

@@ -314,6 +314,7 @@ export const STEPS = [
   [26, "npm run -s test:live-approvals"],
   [1, "npm run -s test:live-context-children"],
   [1, "npm run -s test:local-signing"],
+  [1, "node scripts/test-release-signing.mjs"],
   [16, "npm run -s test:message-queue"],
   [1, "npm run -s test:mobile-behavior"],
   [178, "npm run -s test:moves"],
