@@ -2031,11 +2031,19 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store) return undefined
     const fins = store.edges().children(thread).flatMap((edge) => {
       if (edge.closedAt !== undefined) return []
-      const source = edge.remote?.source
+      const { remote, ...child } = edge
+      const source = remote?.source
       if (!source && !reportsThroughAccount(edge)) return []
+      // The parent carries the route back to the Fin. Only the Fin keeps the route to its parent.
       const session = source && store.thread(edge.child)?.sessions.at(-1)
-      const placed = source ? { target: { kind: "device", device: source.device, name: source.name }, recorded: true, routed: true, session, conversation: this.conversationOf(edge.child), working: this.occupies(edge) } : edge.placed
-      const record = ThreadParentSchema.parse(source ? { ...edge, asked: { ...edge.asked, place: `device:${source.name}` }, remote: undefined, placed } : edge)
+      const conversation = source && this.conversationOf(edge.child)
+      const record = ThreadParentSchema.parse(source ? {
+        ...child, asked: { ...edge.asked, place: `device:${source.name}` },
+        placed: {
+          target: { kind: "device", device: source.device, name: source.name }, recorded: true, routed: true,
+          ...(session && { session }), ...(conversation && { conversation }), working: this.occupies(edge),
+        },
+      } : edge)
       // A question heard before release travels as history. A later one waits in the source outbox.
       const questions = store.openReportAsks(edge.child).filter((report) => store.reportDeliveredAt(report.id) !== undefined)
       return [{ ...record, ...(questions.length && { questions }) }]

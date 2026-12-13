@@ -96,7 +96,7 @@ class Gateway {
 type Setup = { moves: CloudMoves; fresh(): CloudMoves; gateway: Gateway; threads: ThreadStore; steps: ThreadMoveStep[]; conversation: string; thread: string; session: string; checkout: string; busy: { reasons: string[]; late: string[] }; folder: string; started: string[]; work: Work }
 
 /** `make`: the move's options as a case changes them, from the setup's own. */
-function setup(name: string, options: { worktree?: boolean; ready?: TakenReady; make?: (base: CloudMovesOptions) => CloudMovesOptions } = {}): Setup {
+function setup(name: string, options: { threads?: ThreadStore; worktree?: boolean; ready?: TakenReady; make?: (base: CloudMovesOptions) => CloudMovesOptions } = {}): Setup {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const checkout = join(folder, "Users", "ada", "worktrees", "fix")
@@ -108,7 +108,7 @@ function setup(name: string, options: { worktree?: boolean; ready?: TakenReady; 
   sh(checkout, "push", "--quiet", "origin", "main")
   sh(checkout, "checkout", "--quiet", "-b", "mako/fix")
   writeFileSync(join(checkout, "a.txt"), "one, changed by the Thread\n")
-  const threads = new ThreadStore(join(folder, "threads.sqlite"), { now: () => clock++, realPath: (path) => path })
+  const threads = options.threads ?? new ThreadStore(join(folder, "threads.sqlite"), { now: () => clock++, realPath: (path) => path })
   const conversation = randomUUID()
   const facts: JournalFacts = { conversationId: conversation, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1", path: "/codex/n-1.jsonl" }] }
   const placed = threads.registerJournal(facts, threads.person())
@@ -268,7 +268,7 @@ const CarryPlanSchema = z.object({ carry: z.object({ ref: z.object({ sha256: z.s
 
 const ReadyFolderSchema = z.object({ folder: z.string() })
 
-async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost" | "race" | "price" | "version" | "sign-in") {
+async function cloudGroup(world: AgentsWorld, scenario: "all" | "old" | "limit" | "partial" | "lost" | "race" | "price" | "version" | "sign-in") {
   const device = randomUUID()
   const fins: Array<{ conversation: string; child: ThreadId; name: string; op: string; cwd: string }> = []
   const paused: string[] = []
@@ -280,7 +280,7 @@ async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost"
   })
   let lost = scenario === "lost"
   let reserves = 0
-  const s = setup("group-" + scenario, { make: base => {
+  const s = setup("group-" + scenario, { threads: world.store, make: base => {
     const account = base.account()!
     return {
       ...base,
@@ -331,11 +331,8 @@ async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost"
       tree: (thread, planning) => thread === s.thread ? { fins: planning ? [] : fins.map(() => ({ state: { kind: "working" } })) } : { apex: {} },
       prepareTree: async (_thread, destination) => () => fins.map(({ child, op }) => ({ child, op, remote: { account: true, device: destination, access: "ask", source: { account: "fixture", device, name: "Source" } } })),
       carriesTree: () => true,
-      carriedTree: thread => {
-        const edges = s.threads.edges().children(thread)
-        if (!edges[0]?.remote) return undefined
-        return { fins: edges.map(({ remote: _remote, ...edge }) => ({ ...edge, placed: { recorded: true, routed: true, working: true, target: { kind: "device", device, name: "Source" } } })) }
-      },
+      // Use the released edges as the host projects them, before JSON encoding can drop absent fields.
+      carriedTree: thread => world.agents.carriedTree(thread),
     }
   } })
   const parent = s.threads.journalPlacement(s.conversation)!
@@ -395,7 +392,14 @@ async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost"
 }
 
 try {
-  for (const scenario of ["all", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in"] as const) await cloudGroup(scenario)
+  for (const scenario of ["all", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in"] as const) {
+    const world = new AgentsWorld({ root: join(root, "group-world-" + scenario), noRoomWatch: true, script: () => "Done." })
+    try {
+      await cloudGroup(world, scenario)
+    } finally {
+      await world.close()
+    }
+  }
   {
     const s = setup("group-selection")
     s.work.running = "active"
