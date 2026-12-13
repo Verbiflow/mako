@@ -325,8 +325,22 @@ async function finishTransfers(plan: Plan, work: Promise<unknown>[]): Promise<vo
   }
   const failures = (await Promise.allSettled(work)).filter(result => result.status === "rejected")
   // A second failure must never turn an unconfirmed operation into a refusal.
-  const failure = failures.find(result => result.reason instanceof CloudRecoveryError) ?? failures[0]
+  const failure = failures.find(result => result.reason instanceof CloudRecoveryError && result.reason.unconfirmed)
+    ?? failures.find(result => result.reason instanceof CloudRecoveryError) ?? failures[0]
   if (failure) throw failure.reason
+}
+
+/** mapLimit stops at the first failure. A sibling can still lose its answer while the pool drains. */
+async function prepareCloudFins<T>(items: readonly T[], prepare: (item: T) => Promise<void>): Promise<void> {
+  let recovery: CloudRecoveryError | undefined
+  try {
+    await mapLimit(items, 3, item => prepare(item).catch(error => {
+      if (error instanceof CloudRecoveryError && !recovery?.unconfirmed) recovery = error
+      throw error
+    }))
+  } catch (error) {
+    throw recovery ?? error
+  }
 }
 
 function groupQuote(limits: CloudFinStatus | null | undefined) {
@@ -1425,7 +1439,7 @@ export class CloudMoves {
       const batch = placements.slice(first, first + 3)
       for (const { start, fin } of batch) fin.reservation = start
       await this.#write(parent)
-      await mapLimit(batch, 3, async ({ start, fin }) => {
+      await prepareCloudFins(batch, async ({ start, fin }) => {
         this.#checkAccount(parent)
         const answer = await account.reserveCloudFin!(start)
         if (!answer.ok || !owns(start, answer.reservation) || answer.reservation.phase !== "reserved") {
@@ -1447,7 +1461,7 @@ export class CloudMoves {
         failed = true
         throw error
       })
-      const preparing = mapLimit(placements, 3, async ({ child, start, where }) => {
+      const preparing = prepareCloudFins(placements, async ({ child, start, where }) => {
         if (failed) return
         this.#checkAccount(parent)
         const placed = await account.startCloudFin!({ ...start, ...where })

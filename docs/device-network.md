@@ -155,7 +155,9 @@ Changing that binding during preparation stops the move.
 Once the parent’s machine passes its readiness checks and receives the checkout and Session records,
 it can apply them while up to three selected Fins prepare on their own machines. All machines must
 finish staging before the first pause. If staging fails, the source waits for outstanding transfers
-before cancelling unused reservations. Each Thread sends its final changes after its own release.
+before cancelling unused reservations. If a reservation or start loses its answer, the move stays
+here for recovery even when another Fin was refused first. The source never repeats the uncertain
+request. Each Thread sends its final changes after its own release.
 
 For another device the selection goes in `MoveTarget.withFins`. Without it, moving a parent leaves the Fins running where they are. Each selected
 worktree needs a distinct folder and a harness that can resume there. Before the first pause, the host
