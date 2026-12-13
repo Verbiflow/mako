@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { callDigest } from "@mako/protocol/device-trust"
 import { DeviceMcpCommand, McpField, type DeviceMcpAct, type DeviceMcpCall, type DeviceMcpRow } from "../contracts/device-mcp.js"
+import type { CloudTool } from "./device-trust.js"
 import type { RemoteHostParts } from "./remote-control.js"
 
 const Rule = z.lazy(() => z.object({
   connection: z.string(), source: z.string(), thread: z.string(), label: z.string(), host: z.string(), call: DeviceMcpCommand, variable: z.array(McpField),
 }))
 type Rule = z.infer<typeof Rule>
-type Sender = { owner: string; device: string; key: string; thread: string; apex?: string }
+type Sender = { owner: string; cloud: CloudTool; thread: string } | { owner: string; device: string; key: string; thread: string; apex?: string }
 type Candidate = { owner: string; scope: string; sender: Sender; rule: Rule; expires: number }
 
 const Flag = z.boolean()
@@ -46,7 +47,9 @@ export class DeviceMcpShares {
     const { access, mcp, trust } = this.#parts
     if (!mcp || !access || !(await access.setting()).elsewhere || await access.protection() !== "enforce") return
     const owner = await this.#owner()
-    const source = trust?.deviceToolCaller?.(sender.device, sender.key, sender.thread, sender.apex)
+    const source = "cloud" in sender
+      ? trust?.cloudToolAllowed?.(sender.cloud) && `Cloud · ${sender.cloud.runtime}`
+      : trust?.deviceToolCaller?.(sender.device, sender.key, sender.thread, sender.apex)
     if (owner !== sender.owner || !source) return
     const connection = await mcp.connection(call.server)
     if (!connection) return
@@ -83,7 +86,7 @@ export class DeviceMcpShares {
     }))
   }
 
-  async resolve(sender: Sender, label: string, call: DeviceMcpCall, expires: number, receipt: boolean, signal: AbortSignal) {
+  async resolve(sender: Sender, label: string, call: DeviceMcpCall, expires: number, receipt: boolean, signal: AbortSignal, attempt?: string) {
     const { operations, mcp } = this.#parts
     const context = await this.#context(sender, call)
     if (!context || !operations || !mcp || expires <= Date.now()) return
@@ -104,11 +107,13 @@ export class DeviceMcpShares {
     return {
       owner, identity: saved.id,
       receipt: (id: string) => callDigest([id, saved.id, call]),
-      check: async () => {
+      check: async (effect = false) => {
+        if (effect && "cloud" in sender && (!attempt || !await this.#parts.trust?.cloudToolCurrent?.(sender.cloud, attempt)))
+          throw new Error("The cloud Thread or its device access changed. Check the outcome before proceeding.")
         if ((await this.#context(sender, call))?.scope !== scope || expires <= Date.now() || !operations.hasShare(saved.id))
           throw new Error("The MCP share or device context changed. Check the outcome before proceeding.")
       },
-      run: (check: () => Promise<void>) => mcp.run(call, connection, signal, check),
+      run: (check: (effect?: boolean) => Promise<void>) => mcp.run(call, connection, signal, check),
     }
   }
 }
