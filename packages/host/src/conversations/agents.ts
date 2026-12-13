@@ -935,6 +935,20 @@ const HERE = "here"
 const placeOf = (place: string | undefined) => place ?? HERE
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
+/** A device lists its Fins together. Each cloud Thread has a separate owner, even under the same parent. */
+function placedTargets(edges: readonly ThreadParent[]): ThreadParent[] {
+  const targets = new Map<string, ThreadParent>()
+  for (const edge of edges) {
+    if (!edge.placed) continue
+    const { target, moving } = edge.placed
+    if ((moving || target.kind === "cloud") && edge.closedAt !== undefined) continue
+    const key = moving?.thread ?? (target.kind === "device" ? target.device : target.thread)
+    targets.set(`${edge.parentSession}\n${key}`, edge)
+  }
+  return [...targets.values()]
+}
+
+
 /**
  * A start under way (`Agents.starts`): one per Apex and client key, from its call's first step until it settles.
  * `name` is reserved once it launches, `launching` holds its place and its tree's, and `cancelled` is its stop.
@@ -1237,6 +1251,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly places: AgentPlaces | undefined
   /** Starts for another device whose call got no answer, so their record stays for the next ask (`launchAway`). */
   private readonly lostPlacings = new Set<string>()
+  /** A failed check qualifies the cached reading until that Fin speaks again or a new turn supersedes it. */
+  private readonly unconfirmedCloud = new Map<string, { epoch: number; why: string }>()
   /** Fins placed elsewhere with a message, an answer or a stop of their Apex's on its way to them: what their device says meanwhile may be from before it (`placedStands`). */
   private readonly placedSending = new Map<string, number>()
   /** Those whose device said how they stand while one was on its way: asked again once it has settled (`touchPlaced`). */
@@ -3467,34 +3483,49 @@ export class Agents implements AgentOperations, ConversationChildren {
    * Fins placed elsewhere, asked of their places how they stand: one call for each Apex and place, which also tells
    * that place this device hears again. It runs before a start is admitted, so work this device didn't send a Fin
    * (the person writing to it there) counts against its tree. A place that can't be asked leaves what this device keeps.
-   * `asleep: "left"` asks a cloud Thread only while its machine is up (`PlaceLink.call`'s `passive`): one asleep
-   * answers at once that it is, and stays so.
+   * All cloud checks are passive, including admission and reconciliation after a message.
    */
-  private async reconcilePlaced(edges: readonly ThreadParent[], asleep?: "left"): Promise<void> {
-    const asked = new Map<string, ThreadParent>()
-    for (const edge of edges) if (edge.placed) asked.set(`${edge.parentSession}\n${placeOf(edge.asked.place)}`, edge)
-    await Promise.all([...asked.values()].map((edge) => this.listAway(this.apexOfEdge(edge), edge, {}, asleep === "left" && edge.placed?.target.kind === "cloud")))
+  private async reconcilePlaced(edges: readonly ThreadParent[]): Promise<void> {
+    await Promise.all(placedTargets(edges).map((edge) => this.listAway(this.apexOfEdge(edge), edge, {})))
   }
 
   /**
    * A place's own word on the Fins one Apex placed there (`mako:agents-list`), kept: each Fin's work as that place
-   * says it, unless this device set it to work meanwhile, which that answer may be from before. Undefined when the
-   * place can't be asked.
+   * says it, unless this device set it to work meanwhile. A failed lookup says why the cached row stands.
    */
-  private async listAway(apex: Apex, edge: ThreadParent, input: AgentsListInput, passive = false): Promise<AgentStrip[] | undefined> {
+  private async listAway(apex: Apex, edge: ThreadParent, input: AgentsListInput): Promise<{ children: AgentStrip[] } | { unconfirmed: string }> {
+    const target = edge.placed?.target
+    const cloud = target?.kind === "cloud" || edge.placed?.moving !== undefined
     const before = new Map<string, number>()
-    for (const each of this.store()!.edges().children(apex.thread)) if (each.placed) before.set(each.child, each.placed.epoch ?? 1)
-    const listed = await this.askPlace<Extract<AgentsListResult, { children: AgentStrip[] }>>(apex, edge, "mako:agents-list", input, "list", undefined, undefined, passive)
+    if (cloud) before.set(edge.child, edge.placed?.epoch ?? 1)
+    else if (target?.kind === "device") {
+      for (const { child, placed } of this.store()!.edges().children(apex.thread)) {
+        if (placed?.target.kind === "device" && placed.target.device === target.device && !placed.moving) before.set(child, placed.epoch ?? 1)
+      }
+    }
+    const listed = await this.askPlace<Extract<AgentsListResult, { children: AgentStrip[] }>>(apex, edge, "mako:agents-list", cloud ? { ...input, ended: true } : input, "list")
     if ("refused" in listed) {
       hostLog("agents", "a place holding Fins of this device's wasn't reached", { place: edge.asked.place ?? "", refused: listed.refused })
-      return undefined
+      return this.missedStanding(edge, listed.why)
     }
-    if (!Array.isArray(listed.children)) return undefined
+    if (!Array.isArray(listed.children)) return this.missedStanding(edge, "The owner returned no list.")
+    if (cloud && !listed.children.some(strip => strip.child === edge.child && !strip.under))
+      return this.missedStanding(edge, "The cloud owner did not list this Fin under its parent.")
     for (const strip of listed.children) {
       const epoch = before.get(strip.child)
       if (epoch !== undefined) this.placedStands(strip.child, strip.state.kind === "working" || strip.state.kind === "starting", epoch, strip.said)
     }
-    return listed.children
+    return { children: listed.children.filter(strip => strip.under || before.has(strip.child)) }
+  }
+
+  private missedStanding(edge: ThreadParent, why: string) {
+    // A late failure cannot qualify a newer notice or a turn sent while the check was in flight.
+    if (edge.placed?.target.kind === "cloud") {
+      const current = this.store()?.edges().of(edge.child)?.placed
+      if (current && current.epoch === edge.placed.epoch && current.said?.owner === edge.placed.said?.owner && current.said?.seq === edge.placed.said?.seq)
+        this.unconfirmedCloud.set(edge.child, { epoch: current.epoch ?? 1, why })
+    }
+    return { unconfirmed: why }
   }
 
   /**
@@ -3509,6 +3540,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (this.placedSending.get(child)) return void this.placedMissed.add(child)
     // Only the newest word of its device, by the mark kept with `working`: an older one, replayed or late, changes nothing.
     if (said && !newerSaid(edge.placed.said, said)) return
+    this.unconfirmedCloud.delete(child)
     // At work there with its delegation closed here: someone on its device sent it on, so it's open here too.
     const reopened = working && edge.closedAt !== undefined ? store.reopenEdge(child, this.now()) : undefined
     const changed = (edge.placed.working ?? false) !== working || reopened !== undefined
@@ -3792,7 +3824,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   private polled(apex: Apex, listed: AgentsListed, input: AgentsListInput, strips: readonly AgentStrip[], now: number): AgentsListed {
     const working = strips.filter((strip) => !strip.under && (strip.state.kind === "working" || strip.state.kind === "starting" || strip.state.kind === "queued")).map((strip) => strip.name)
-    if (!working.length || strips.some(needsApex)) return listed
+    if (!working.length || strips.some(strip => strip.unconfirmed || needsApex(strip))) return listed
     const facts = JSON.stringify([listed.tree, listed.folded ?? null, listed.unchanged ?? null, listed.children.map((strip) => [strip.child, strip.changedAt ?? null, strip.state.kind])])
     const reading = this.pollReading(apex, `agents_list ${input.scope ?? "children"} ${input.ended === true} ${input.since !== undefined}`, facts, now)
     if (reading.since === undefined) return { ...listed, next: AFTER_LIST }
@@ -3815,11 +3847,16 @@ export class Agents implements AgentOperations, ConversationChildren {
    * asked leaves this device's reading, which says where the Fin is.
    */
   private async listPlaced(apex: Apex, input: AgentsListInput, strips: AgentStrip[]): Promise<void> {
-    const placed = this.store()!.edges().children(apex.thread).filter((edge) => edge.placed)
-    const targets = new Map(placed.map((edge) => [placeOf(edge.asked.place), edge]))
-    await Promise.all([...targets].map(async ([where, edge]) => {
+    const targets = placedTargets(this.store()!.edges().children(apex.thread))
+    await Promise.all(targets.map(async (edge) => {
+      const where = placeOf(edge.asked.place)
       const listed = await this.listAway(apex, edge, { ...(input.scope === "tree" && { scope: "tree" as const }) })
-      for (const strip of listed ?? []) {
+      if ("unconfirmed" in listed) {
+        const held = strips.find(strip => strip.child === edge.child)
+        if (held && (edge.placed?.target.kind === "cloud" || edge.placed?.moving)) held.unconfirmed = listed.unconfirmed
+        return
+      }
+      for (const strip of listed.children) {
         const at = strips.findIndex((mine) => mine.child === strip.child)
         if (at >= 0) strips[at] = { ...strip, place: where }
         else if (strip.under) strips.push({ ...strip, place: where })
@@ -3840,6 +3877,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const now = this.now()
     const live = this.deps.live
     const fins: StatusFinFacts[] = []
+    const cloud = this.deps.cloudFins ? this.deps.cloudLimits?.() : undefined
     for (const edge of store.edges().children(apex.thread)) {
       const state = this.stateOf(edge)
       const reading = this.childReading(edge)
@@ -3848,7 +3886,14 @@ export class Agents implements AgentOperations, ConversationChildren {
       const harness = reading.harness ?? this.harnessOf(edge)
       const limit = state.kind === "working" ? this.limitWaitOf(reading.conversation, harness, now) : undefined
       const runsOn = reading.runsOn ? finTuningLine(reading.runsOn) : reading.model ?? edge.asked.model
+      // Two cached readings disagree. Neither identifies a turn that ended, so keep its budget slot.
+      const missed = this.unconfirmedCloud.get(edge.child)
+      const unconfirmed = edge.placed?.target.kind === "cloud" && state.kind === "working" && (
+        missed?.epoch === (edge.placed.epoch ?? 1) ? missed.why :
+        !cloud?.unavailable && cloud?.running === 0 ? "The account last reported no running machines." : undefined
+      )
       fins.push({
+        ...(unconfirmed && { unconfirmed: `Last known working. ${unconfirmed}` }),
         name: edge.name,
         state,
         harness,
@@ -3907,9 +3952,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
     const tree = this.treeCounts(this.rootOf(apex.thread))
     const limit = this.placeLimit(HERE)
-    // The cloud's machines as the account's last reading says them: no read of its own.
-    const cloud = this.deps.cloudFins ? this.deps.cloudLimits?.() : undefined
-    const machines = cloud && !cloud.unavailable && cloud.atOnce !== undefined ? { running: cloud.running ?? 0, of: cloud.atOnce } : undefined
+    const machines = cloud && !cloud.unavailable && cloud.atOnce !== undefined && cloud.running !== undefined ? { running: cloud.running, of: cloud.atOnce } : undefined
     // Which of its harnesses a cloud Fin can run on, from their declarations: what it reads before naming place: cloud.
     const cloudStanding = this.cloudStanding()
     const atWork = fins.some((fin) => fin.state.kind === "working" || fin.state.kind === "starting" || fin.state.kind === "queued")
@@ -3934,7 +3977,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       spend: { models: spendOf(spent), byRole: spendByRole(roleBuckets), threads: counted, unread },
       harnesses,
       ...(apex.conversation && !apex.away && { context: live.session(apex.conversation)?.usage }),
-      ...(atWork && !asks && !oldest && { next: AFTER_LIST }),
+      ...(atWork && !asks && !oldest && !fins.some(fin => fin.unconfirmed) && { next: AFTER_LIST }),
     }, input.detail === true, now)
   }
 
@@ -4054,23 +4097,29 @@ export class Agents implements AgentOperations, ConversationChildren {
     const actions = this.pendingActions(edge.parent, edge.child, input.afterAction)
     const state = this.stateOf(edge)
     let away: string | undefined
+    let unconfirmed: string | undefined
     if (edge.placed) {
       // Its device reads it: its transcript is there, and so is how it stands now.
       const read = await this.askPlace<Exclude<AgentsReadResult, AgentRefused>>(apex, edge, "mako:agents-read", { ...input, child: edge.child }, "read")
       if (!("refused" in read)) return read
-      if (read.refused !== "place-unavailable" && read.refused !== "unavailable") return read
-      away = `${read.why}\nWhat it last reported to this device:`
+      const missing = read.refused === "unknown-child" && edge.placed.target.kind === "cloud"
+      if (read.refused !== "place-unavailable" && read.refused !== "unavailable" && !missing) return read
+      if (edge.placed.target.kind === "cloud" || edge.placed.moving)
+        unconfirmed = this.missedStanding(edge, missing ? "The cloud owner did not recognize this Fin under its parent." : read.why).unconfirmed
+      if (missing && (apex.away || !reports.length || input.view === "transcript")) return read
+      away = `${unconfirmed ?? read.why}\nWhat it last reported to this device:`
     }
     // Its outcome: the latest result it reported, without the progress after it or a transcript.
     const outcome = input.view === "outcome" && !selected ? [...reports].reverse().find((report) => report.status !== "progress") : undefined
     const local = input.view === "transcript" && !away ? await this.transcript(edge)
+      : unconfirmed && input.view === "outcome" && !selected && !outcome ? "No result has reached this device."
       : input.view === "outcome" && !selected && !outcome ? `No result yet. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.`
       : this.reportText(edge, state, selected ?? outcome)
-    const text = away ? `${away}\n${local}` : local
+    const text = unconfirmed && !reports.length ? "No report has reached this device." : away ? `${away}\n${local}` : local
     const truncated = text.length > limit
     const atWork = state.kind === "working" || state.kind === "starting" || state.kind === "queued"
     let next: string | undefined
-    if (atWork && !asks.length && !actions.items.length && input.report === undefined && input.view !== "pulls") {
+    if (!unconfirmed && atWork && !asks.length && !actions.items.length && input.report === undefined && input.view !== "pulls") {
       // Its step too: a read that shows a Fin further on isn't unchanged, though it still hears its report wakes it.
       const facts = JSON.stringify([state.kind, state.kind === "working" ? state.phase ?? state.step ?? null : null, reports.at(-1)?.id ?? null])
       const reading = this.pollReading(apex, `agents_read ${edge.child} ${input.view ?? "report"}`, facts, this.now())
@@ -4084,13 +4133,14 @@ export class Agents implements AgentOperations, ConversationChildren {
       child: edge.child,
       name: edge.name,
       state,
+      ...(unconfirmed && { unconfirmed }),
       ...((actions.items.length || input.afterAction !== undefined) && { actions }),
       ...(selected?.followUp && { followUp: this.store()!.reportAction(selected.id) }),
       ...(asks.length && { pending: { asks, ...(pending.length > asks.length && { more: pending.length - asks.length, next: asks.at(-1)!.id }) } }),
       text: truncated ? text.slice(text.length - limit) : text,
       ...(truncated && { truncated: true as const }),
       ...(next && { next }),
-      ...(input.view === "transcript" && { whole: `That's the last ${READ_ENTRIES} entries of its newest session at most. thread_history with thread: "${edge.child}" reads every turn of every harness it ran on (turns, read, search, payload), and action export writes it to a file.` }),
+      ...(input.view === "transcript" && !unconfirmed && { whole: `That's the last ${READ_ENTRIES} entries of its newest session at most. thread_history with thread: "${edge.child}" reads every turn of every harness it ran on (turns, read, search, payload), and action export writes it to a file.` }),
     }
   }
 
@@ -6280,7 +6330,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.retryStops()
     const placed = store.edges().all.filter((edge) => edge.placed)
     for (const edge of placed) this.recordPlaced(edge.child, "now")
-    void this.reconcilePlaced(placed, "left")
+    void this.reconcilePlaced(placed)
   }
 
   /**
@@ -9642,7 +9692,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** A Fin here stands otherwise than its Apex's device last heard: its last report goes again, saying how (`AgentPlaces.restate`). */
   private restate(edge: ThreadParent): void {
     const report = this.latest.get(edge.child)
-    if (report && report.status !== "progress" && !this.store()?.refusedNotices().has(report.id) && this.noticeFor(edge, report)) this.places?.restate({ edge, report })
+    if (report && !quietProgress(report) && !this.store()?.refusedNotices().has(report.id) && this.noticeFor(edge, report)) this.places?.restate({ edge, report })
   }
 
   /** A message, an answer or a stop of an Apex on another device reached its Fin here: the count it came with is the newest this Fin heard (`RemoteParent.heard`). */
@@ -9651,7 +9701,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** One of this Apex's operations on a Fin it placed, answered by the Fin's device (`AgentPlaces.ask`). */
-  private async askPlace<Answer extends object>(apex: Apex, edge: ThreadParent, channel: string, input: PlacedAsk, what: string, forwards?: string, epoch?: number, passive = false): Promise<Answer | AwayRefused> {
+  private async askPlace<Answer extends object>(apex: Apex, edge: ThreadParent, channel: string, input: PlacedAsk, what: string, forwards?: string, epoch?: number): Promise<Answer | AwayRefused> {
     const caller = await this.callerOf(edge.placed?.routed ? { ...apex, session: edge.parentSession } : apex, forwards, epoch)
     if ("refused" in caller) return caller
     if (!this.places || !edge.placed) return { refused: "unavailable", why: `${edge.name} isn't placed anywhere this device can reach.` }
@@ -9668,6 +9718,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         store?.keepPlaced(edge.child, { target: { kind: "cloud", thread: route.thread }, moving: undefined })
       target = location === "cloud" ? { kind: "cloud", thread: route.thread } : current.placed.target
     }
+    const passive = target.kind === "cloud" && (channel === "mako:agents-list" || channel === "mako:agents-read")
     return this.places.ask<Answer>(target, channel, caller, input, what, passive, edge.child)
   }
 
@@ -11774,7 +11825,7 @@ function reportMark(report: Report): ReportMark {
 
 /** What a listed Fin's change mark reads of its row (`FinChanges`). */
 function stripChange(strip: AgentStrip): ChangeFacts {
-  return { state: strip.state, ...(strip.report && { report: { status: strip.report.status, at: strip.report.at } }), ...(strip.openPRs && { pulls: strip.openPRs }), questions: strip.pendingQuestions ?? 0, actions: strip.pendingActions ?? 0, owes: strip.owes ?? 0 }
+  return { state: strip.state, unconfirmed: strip.unconfirmed, ...(strip.report && { report: { status: strip.report.status, at: strip.report.at } }), ...(strip.openPRs && { pulls: strip.openPRs }), questions: strip.pendingQuestions ?? 0, actions: strip.pendingActions ?? 0, owes: strip.owes ?? 0 }
 }
 
 /**

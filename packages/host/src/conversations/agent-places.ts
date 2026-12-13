@@ -254,6 +254,8 @@ export class AgentPlaces {
    * way is said once it's taken (`send`), since what that post carries is from before.
    */
   private readonly restated = new Map<string, OutboxNotice>()
+  /** A final standing can still be on its way after the original notice left the outbox. */
+  private restating = 0
   /** The account said it has no path for a device's notices: it's posted none until this device's link is next up (`linked`). */
   private pathless = false
   /** The Fins whose notices went to their Apex's device for want of the account's record, said as a warning once each. */
@@ -401,6 +403,10 @@ export class AgentPlaces {
       // SAFETY: the place's host answers each `mako:agents-<verb>` with that verb's result, as it does on its own socket.
       return answer as Answer
     } catch (error) {
+      if (passive && error instanceof OwnerUnavailableError && !error.unconfirmed)
+        return { refused: "place-unavailable", why: "No connected owner answered the passive check. A sleeping machine stays asleep." }
+      if (passive && error instanceof RuntimeDisconnectedError && error.unconfirmed)
+        return { refused: "unavailable", why: "The connection was lost before the cloud owner confirmed the reading.", lost: true }
       return awayRefusal({ error }, placeName(target), what)
     }
   }
@@ -462,14 +468,15 @@ export class AgentPlaces {
     if (notice.edge.remote?.source && !post) return
     if (!post) return void direct()
     // Admitted before: the account puts the newer standing on the notice it holds, or sends it on to the owner once.
-    this.posted(post, input).then(
+    this.restating += 1
+    void this.posted(post, input).then(
       (sent) => {
         // No record of the Fin there, so nothing of its is held there: its Apex's device is told itself.
         if (sent.kind === "unrecorded") return notice.edge.remote?.source ? undefined : direct()
         hostLog("agents", sent.kind === "taken" ? "standing sent" : "standing not sent", { notice: input.id, working: input.standing?.working ?? false, ...(sent.kind === "taken" ? sent.fields : { why: sent.kind === "refused" ? sent.reason : sent.why }) })
       },
       (error: Error) => hostLog("agents", "standing not sent", { notice: input.id, why: errorMessage({ error }) }),
-    )
+    ).finally(() => { this.restating -= 1 })
   }
 
   /**
@@ -501,7 +508,7 @@ export class AgentPlaces {
    */
   posting(): boolean {
     if (!this.deps.post || this.stopped) return false
-    if (this.flushing.size) return true
+    if (this.flushing.size || this.restating) return true
     for (const retry of [...this.retries.values(), ...this.finRetries.values()]) if (retry.waitMs < OUTBOX_RETRY_MAX_MS) return true
     return false
   }
