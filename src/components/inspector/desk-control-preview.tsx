@@ -17,7 +17,6 @@ interface CountedTrack extends MediaStreamTrack {
  */
 export function DeskControlPreview({
   id,
-  sourceId,
   page,
   frame,
   label,
@@ -26,7 +25,6 @@ export function DeskControlPreview({
   onSize,
 }: {
   id: string
-  sourceId?: string
   page: string
   frame?: NonNullable<ControlPreview["frame"]>
   label: string
@@ -62,7 +60,7 @@ export function DeskControlPreview({
       setPlaying(false)
       setFailed(true)
     }
-    void controlPreviewPageStream(id, page, sourceId)
+    void controlPreviewPageStream(id, page)
       .then(async (value) => {
         stream = value ?? undefined
         const track: CountedTrack | undefined = stream?.getVideoTracks()[0]
@@ -102,7 +100,7 @@ export function DeskControlPreview({
       element.srcObject = null
       stream?.getTracks().forEach((track) => track.stop())
     }
-  }, [id, sourceId, page, visible, failed])
+  }, [id, page, visible, failed])
   const still = frame && (failed || !playing) ? (
     <ControlPreviewImage frame={frame} label={label} className={className} onRate={failed ? onRate : undefined} />
   ) : null

@@ -1,6 +1,3 @@
-import type { surveyFrame } from "./frozen-frame.js"
-import { scanReview } from "./review-privacy.js"
-
 /**
  * The element picker a person uses to point Mako at something in a web page.
  *
@@ -9,8 +6,8 @@ import { scanReview } from "./review-privacy.js"
  * `installReactProbe` in the page's main world (the only world that can see
  * React's fibers), and `resolveScriptPosition` back in the isolated world,
  * where it fetches a script and its source map with the page's own origin.
- * Page functions cross CDP as source text. The isolated review tools receive
- * the same privacy scan as an explicit argument.
+ * Each page function is self-contained, because it crosses CDP as its source
+ * text (`pageFunctionSource`); none may reach a module binding.
  *
  * The rest runs in Node and is pure: reading a V8 stack, choosing the frame
  * that is the component's own JSX, naming a source file from what a bundler
@@ -83,9 +80,8 @@ export interface ElementPickApi {
   next(waitMs: number): Promise<ElementPickProgress>
   element(index: number): Element | undefined
   describe(index: number): ElementCapture | null
-  valid(index: number): boolean
-  /** The crop inside the selected element, if the page can rule out marked fields in it. */
-  frameRect(index: number, scroll: boolean): { x: number; y: number; width: number; height: number } | null
+  /** The element's viewport rectangle now, scrolled into view if it left it. */
+  frameRect(index: number): { x: number; y: number; width: number; height: number; viewportWidth: number; viewportHeight: number } | null
   busy(text: string): void
   hide(): Promise<void>
   end(): void
@@ -107,13 +103,6 @@ export type PageArgument = string | number | boolean | null | ElementPickOptions
  */
 export function pageFunctionSource(source: string, ...args: PageArgument[]): string {
   return `(() => { const __name = (target) => target; return (${source})(${args.map((arg) => JSON.stringify(arg)).join(", ")}) })()`
-}
-
-/** Include the scan only in the isolated review tools, never in the page's main world. */
-export function reviewFunctionSource(
-  ...[run, arg]: [typeof surveyFrame, string] | [typeof installElementPicker, ElementPickOptions]
-): string {
-  return pageFunctionSource(`arg => (${run})(arg, ${scanReview})`, arg)
 }
 
 /**
@@ -207,7 +196,7 @@ export function installReactProbe(token: string): void {
  * every pointer press and click from the page while it runs, and leaves
  * nothing behind when it ends: no node, listener, style or global.
  */
-export function installElementPicker(options: ElementPickOptions, scan: typeof scanReview): void {
+export function installElementPicker(options: ElementPickOptions): void {
   const scope: Window & ElementPickScope = window
   scope.__makoElementPick?.end()
 
@@ -581,45 +570,7 @@ export function installElementPicker(options: ElementPickOptions, scan: typeof s
   let frame = 0
   let comment = ""
   let sendChosen = false
-  // A list can reuse a connected node for a different record while a person writes.
-  // Keep the original reference, and retire the selection on a content or attribute change.
-  const chosen: { element: Element; box: HTMLDivElement; observer: MutationObserver; slots: AbortController; changed: boolean }[] = []
-  const valid = (index: number) => {
-    const entry = chosen[index]
-    if (!entry?.element.isConnected) return false
-    if (entry.observer.takeRecords().length) entry.changed = true
-    if (entry.changed) return false
-    // Markup, innerText and accessible names can include content projected into a host.
-    return scan(entry.element, (_, hidden) => !hidden)
-  }
-  // Hit testing misses fields behind a transparent element and overlays that ignore pointer events.
-  let capture: AbortController | undefined
-  const clearOfFields = (left: number, top: number, right: number, bottom: number, before: boolean) => {
-    const changed = capture?.signal.aborted
-    capture?.abort()
-    capture = undefined
-    if (!before && changed) return false
-    const watch = before ? new AbortController() : undefined
-    capture = watch
-    return scan(document, (source, hidden) => {
-      if (!hidden) return true
-      const box = source.getBoundingClientRect()
-      return !(box.width > 0 && box.height > 0 && box.left < right && box.right > left && box.top < bottom && box.bottom > top)
-    }, {
-      shadow(root) {
-        if (watch) root.addEventListener("slotchange", () => watch.abort(), { capture: true, signal: watch.signal })
-      },
-    })
-  }
-  const disconnect = (entry: typeof chosen[number]) => {
-    entry.observer.disconnect()
-    entry.slots.abort()
-  }
-  const removeChoice = (index: number) => {
-    const entry = chosen.splice(index, 1)[0]!
-    disconnect(entry)
-    entry.box.remove()
-  }
+  const chosen: { element: Element; box: HTMLDivElement }[] = []
   const waiters = new Set<(progress: ElementPickProgress) => void>()
   const progress = (): ElementPickProgress =>
     phase === "done" ? { state: "done", count: chosen.length, comment, send: sendChosen }
@@ -753,10 +704,12 @@ export function installElementPicker(options: ElementPickOptions, scan: typeof s
   const choose = (element: Element, adding: boolean) => {
     const at = chosen.findIndex((entry) => entry.element === element)
     if (adding && at >= 0) {
-      removeChoice(at)
+      chosen[at]!.box.remove()
+      chosen.splice(at, 1)
     } else {
       if (!adding) {
-        while (chosen.length) removeChoice(chosen.length - 1)
+        for (const entry of chosen) entry.box.remove()
+        chosen.length = 0
       }
       if (at < 0 || !adding) {
         if (chosen.length >= options.limit) return
@@ -766,20 +719,7 @@ export function installElementPicker(options: ElementPickOptions, scan: typeof s
         badge.className = "index"
         box.append(badge)
         layer.insertBefore(box, hover)
-        const changed = () => { entry.changed = true }
-        const observer = new MutationObserver(changed)
-        const slots = new AbortController()
-        const entry = { element, box, observer, slots, changed: false }
-        const changes = { attributes: true, childList: true, characterData: true, subtree: true }
-        observer.observe(element, changes)
-        // Never let an initially private pick become eligible by moving it to another slot.
-        entry.changed = !scan(element, (_, hidden) => !hidden, {
-          shadow(root) {
-            observer.observe(root, changes)
-            root.addEventListener("slotchange", changed, { capture: true, signal: slots.signal })
-          },
-        })
-        chosen.push(entry)
+        chosen.push({ element, box })
       }
     }
     hint.hidden = chosen.length > 0
@@ -920,8 +860,6 @@ export function installElementPicker(options: ElementPickOptions, scan: typeof s
     if (frame) cancelAnimationFrame(frame)
     for (const [target, type, listener, listenOptions] of listeners) target.removeEventListener(type, listener, listenOptions)
     listeners.length = 0
-    capture?.abort()
-    for (const entry of chosen) disconnect(entry)
     host.remove()
     baselineFrame = undefined
     document.dispatchEvent(new CustomEvent(endProbe))
@@ -942,31 +880,24 @@ export function installElementPicker(options: ElementPickOptions, scan: typeof s
         })
       })
     },
-    valid,
-    element: (index) => valid(index) ? chosen[index]?.element : undefined,
+    element: (index) => chosen[index]?.element,
     describe(index) {
       seen = Date.now()
       const element = chosen[index]?.element
-      return element && valid(index) ? describe(element) : null
+      return element?.isConnected ? describe(element) : null
     },
-    frameRect(index, scroll) {
+    frameRect(index) {
       seen = Date.now()
       const element = chosen[index]?.element
-      if (!element || !valid(index)) return null
+      if (!element?.isConnected) return null
       let rect = element.getBoundingClientRect()
-      if (scroll && (rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth)) {
+      if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth) {
         element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
         rect = element.getBoundingClientRect()
       }
-      // Round inward. Even a few extra pixels can include text from the next control.
+      // The visual viewport leaves out the scrollbars, as the host's screenshot geometry does.
       const view = window.visualViewport
-      if (view && (view.scale !== 1 || view.offsetLeft || view.offsetTop)) return null
-      const x = Math.max(0, Math.ceil(rect.left))
-      const y = Math.max(0, Math.ceil(rect.top))
-      const right = Math.floor(Math.min(rect.right, view?.width ?? document.documentElement.clientWidth))
-      const bottom = Math.floor(Math.min(rect.bottom, view?.height ?? document.documentElement.clientHeight))
-      if (right - x < 2 || bottom - y < 2 || !clearOfFields(x, y, right, bottom, scroll)) return null
-      return { x, y, width: right - x, height: bottom - y }
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, viewportWidth: view?.width ?? document.documentElement.clientWidth, viewportHeight: view?.height ?? document.documentElement.clientHeight }
     },
     busy,
     hide() {

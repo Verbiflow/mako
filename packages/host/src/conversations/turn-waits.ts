@@ -48,7 +48,6 @@ export interface TurnWaitsDeps {
 export interface ArmTurnWait {
   conversation: string
   thread: string
-  originRequest?: string
   clientKey: string
   description: string
   items?: readonly TurnWaitItem[]
@@ -122,7 +121,6 @@ export class TurnWaits {
       id: namedUuid(`mako turn wait\0${input.conversation}\0${input.clientKey}`),
       thread: input.thread,
       conversation: input.conversation,
-      ...(input.originRequest && { originRequest: input.originRequest }),
       description,
       items,
       returnWhen,

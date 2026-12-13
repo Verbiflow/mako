@@ -1213,14 +1213,14 @@
     "versions": {
       "PROTOCOL_VERSION": 35
     },
-    "sha256": "22880ea6f9975f74e39abe918a90643ae4e0566d75b3bb0cb6cf70d3736f668b",
+    "sha256": "df7293d1a6bf5c391413d9867ecd2f829bd4f7b3c057ced33ab03ad72c6faaf8",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
       "daemon-wire:frames.answers.ColdOutcomeList": "dad071d9b2d9f948",
-      "daemon-wire:frames.answers.CopyPageSchema": "f8c363d86eea02ca",
+      "daemon-wire:frames.answers.CopyPageSchema": "db2275caf865c24b",
       "daemon-wire:frames.answers.EntryOriginalSchema": "4dbcf26f0a1837e0",
-      "daemon-wire:frames.answers.EntrySchema": "057eb18c7caa60fc",
+      "daemon-wire:frames.answers.EntrySchema": "512b1553649b0fbf",
       "daemon-wire:frames.answers.ForeignWritesSchema": "dd367ca6f95de978",
       "daemon-wire:frames.answers.HeldVerdictList": "4653e810ed5b5000",
       "daemon-wire:frames.answers.InstalledReadingSchema": "15c0035f2be53727",
@@ -1268,12 +1268,7 @@
       "daemon-wire:frames.requests.sync-scope": "f58131988440aad8",
       "daemon-wire:frames.requests.verify-held": "33ec15c822fe369f"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "22880ea6f9975f74e39abe918a90643ae4e0566d75b3bb0cb6cf70d3736f668b",
-        "reason": "The optional exchange on a direct route groups notes in the sender's view. Older readers strip it and newer readers accept either shape, as scripts/test-shiver-conversation.ts verifies."
-      }
-    ]
+    "compatibleChanges": []
   },
   "terminal": {
     "versions": {

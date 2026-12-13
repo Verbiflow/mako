@@ -7,7 +7,6 @@ import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { COMPUTER_MANIFEST } from "./computer-manifest.js"
-import { runExcerpt, scrubRun } from "../base/diagnostic-output.js"
 import { configuredListenPort } from "../base/listen-port.js"
 import { heavy } from "../base/heavy-packages.js"
 import { MAKO_SERVER_INSTRUCTIONS } from "../contracts/primer.js"
@@ -388,18 +387,15 @@ const ToolCall = z.lazy(() => z.object({ method: z.literal("tools/call"), params
 
 /**
  * A tools/call result's content with each text past `RETAINED` (32,000 characters) kept whole in `folder` and replaced
- * by its excerpt and the file's path (`retainText`), so no answer of Mako's floods an agent's context or meets a
- * harness's own cap on a tool result, which cuts blindly. Run logs are scrubbed before retention, even when they fit.
+ * by its start and the file's path (`retainText`), so no answer of Mako's floods an agent's context or meets a
+ * harness's own cap on a tool result, which cuts blindly. Undefined when every text fits.
  */
 async function retainedContent(content: readonly JsonValue[], folder: string | undefined, tool: string): Promise<JsonValue[] | undefined> {
   const texts = content.map((block) => TextContent.safeParse(block).data)
-  const run = ["app_logs", "app_check", "app_start", "app_restart", "recipe_publish"].includes(tool)
-  if (!run && texts.every((text) => text === undefined || fitsReply(text.text))) return undefined
+  if (texts.every((text) => text === undefined || fitsReply(text.text))) return undefined
   return Promise.all(content.map(async (block, index) => {
     const text = texts[index]
-    if (!text) return block
-    if (run) return { ...text, text: await retainText(scrubRun(text.text), folder, tool, { excerpt: runExcerpt }) }
-    return fitsReply(text.text) ? block : { ...text, text: await retainText(text.text, folder, tool) }
+    return text && !fitsReply(text.text) ? { ...text, text: await retainText(text.text, folder, tool) } : block
   }))
 }
 

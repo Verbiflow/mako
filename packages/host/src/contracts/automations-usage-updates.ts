@@ -38,7 +38,11 @@ export const UpdateStateSchema = z.object({
   error: z.string().max(4000).optional(),
 }) satisfies z.ZodType<UpdateState>
 
-/** USD allocated by list-price weights. Unlisted calls stay unsplit, so the parts may sum to less than cost. */
+/**
+ * A cost by the type of token it paid for, in USD at API prices: Mako's own split (`priceParts`), each call's cost
+ * shared out by what its types cost at list prices, so a harness's own price keeps its total. A call whose model
+ * the table doesn't list has no split, so the four can sum to less than the cost they split.
+ */
 export const UsageTypeCostSchema = z.lazy(() => z.object({
   input: z.number(),
   cacheRead: z.number(),
@@ -47,27 +51,33 @@ export const UsageTypeCostSchema = z.lazy(() => z.object({
 }))
 export type UsageTypeCost = z.infer<typeof UsageTypeCostSchema>
 
-/** Chart totals combine reported and estimated USD. Any estimated part earns an ≈. */
+/**
+ * Tokens and cost for one slice of local history. A harness's reported cost
+ * and Mako's estimate stay apart; `cost` adds them only to rank and chart, and
+ * the window marks any total with an estimate in it as one ("≈").
+ */
 export const UsageTotalsSchema = z.object({
+  /** Reported plus estimated cost: an estimate whenever `estimatedCost` is above zero. */
   cost: z.number(),
-  /** The harness's valuation, distinct from a bill. */
+  /** Cost recorded by the harness that made the request; what it priced the tokens at, not a bill. */
   reportedCost: z.number().optional(),
-  /** List prices for tokens the harness did not price. */
+  /** Mako's API-equivalent cost from list prices, for tokens no harness priced; see `UsageSummary.priceTables`. */
   estimatedCost: z.number().optional(),
   input: z.number(),
   output: z.number(),
   cacheRead: z.number(),
   cacheWrite: z.number(),
-  /** Records reporting each counter and total input on those reporting reads. Older summaries have no coverage. */
-  cacheCoverage: z.object({ reads: z.number(), writes: z.number(), input: z.number() }).optional(),
   messages: z.number(),
   /** Tokens covered by either reported cost or known model pricing. */
   pricedTokens: z.number().optional(),
   /** Tokens whose model has no matching price. */
   unpricedTokens: z.number().optional(),
-  /** Native billing units stay outside USD cost. */
+  /** What harnesses billed in units of their own (Devin's credits, ACUs), by unit: never in `cost`, which is USD. */
   billed: z.object({ credits: z.number().optional(), ACUs: z.number().optional() }).optional(),
-  /** Estimated input cost avoided on priced reads, at list rates. Older hosts omit this. */
+  /**
+   * What reading the cache saved at API prices, always Mako's estimate: each cache read at its model's input rate,
+   * less its cache read rate. Absent from a host from before it, and for tokens of a model with no known price.
+   */
   cacheSavings: z.number().optional(),
   /** `cost` by type of token (`UsageTypeCostSchema`); absent from a host from before it. */
   typeCost: UsageTypeCostSchema.optional(),

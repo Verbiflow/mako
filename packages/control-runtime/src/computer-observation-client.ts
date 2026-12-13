@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import type { z } from "zod"
 import type { ComputerObservationSchema } from "./contracts/control-preview.js"
 
@@ -6,8 +5,7 @@ type Observation = z.infer<typeof ComputerObservationSchema>
 
 /** Conflate preview updates; delivery cannot hold up or fail a native tool call. */
 export class ComputerObservationClient {
-  private pending?: { value: Observation; visit?: string }
-  private source?: { pid: number; windowId: number; visit: string }
+  private pending: Observation | undefined
   private sending: Promise<void> | undefined
   private closed = false
   private readonly env: NodeJS.ProcessEnv
@@ -15,34 +13,23 @@ export class ComputerObservationClient {
     this.env = env
   }
 
-  submit(observation: Observation, expected?: string) {
+  submit(observation: Observation) {
     if (
       this.closed ||
       !this.env.MAKO_CONTROL_URL ||
       !this.env.MAKO_CONTROL_TOKEN
     )
       return
-    if (expected && this.source?.visit !== expected) return
-    // Conflation can hide the whole intermediate visit in A → B → A. Assign identity before it happens.
-    const target = observation.window
-    if (target && (this.source?.pid !== target.pid || this.source.windowId !== target.windowId))
-      this.source = { ...target, visit: randomUUID() }
-    const visit = target && this.source?.visit
-    this.pending = { value: observation, visit }
-    this.send()
-    return visit
-  }
-
-  private send() {
+    this.pending = observation
     this.sending ??= this.flush().finally(() => {
       this.sending = undefined
-      if (this.pending && !this.closed) this.send()
+      if (this.pending) this.submit(this.pending)
     })
   }
 
   private async flush() {
     while (this.pending && !this.closed) {
-      const { value, visit } = this.pending
+      const value = this.pending
       this.pending = undefined
       try {
         const endpoint = new URL(this.env.MAKO_CONTROL_URL ?? "")
@@ -55,8 +42,6 @@ export class ComputerObservationClient {
           headers: {
             Authorization: `Bearer ${this.env.MAKO_CONTROL_TOKEN}`,
             "content-type": "application/json",
-            // Older hosts validate the body strictly and ignore this header.
-            ...(visit && { "x-mako-preview-visit": visit }),
           },
           body: JSON.stringify(value),
           signal: AbortSignal.timeout(1500),

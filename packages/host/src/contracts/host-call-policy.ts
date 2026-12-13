@@ -376,10 +376,9 @@ const reads = [
   /** Reads a shell's output after a sequence; a repeat reads the same or more. */
   "mako:terminal-read",
   "mako:browser-control-status",
+  /** Lists tabs; changes nothing. */
   "mako:element-pick-targets",
-  "mako:element-pick-source",
-  "mako:element-pick-check",
-  /** A finished pick stays readable for a minute. */
+  /** Reads a pick's state; it is kept a minute after it ends, so a repeat reads the same outcome. */
   "mako:element-pick-wait",
   "mako:computer-permissions",
   "mako:computer-driver",
@@ -749,9 +748,9 @@ const replays = [
   "mako:plan-build-claim",
   /** `PlanBuilds.release`: the claim id; a released claim releases nothing. */
   "mako:plan-build-release",
-  /** Starting again with the same id returns the original pick. */
+  /** `ElementPicks.start`: the pick id; a repeat answers with that pick's state. */
   "mako:element-pick-start",
-  /** Ended picks ignore cancellation. */
+  /** Cancelling a pick that has ended cancels nothing. */
   "mako:element-pick-cancel",
   /** `Simulators.open`: the Thread that holds it opens it again; a booted simulator boots as it is. */
   "mako:simulators-open",

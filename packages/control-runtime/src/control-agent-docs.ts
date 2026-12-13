@@ -7,9 +7,6 @@ If you already have exact target IDs, bind that target and observe it instead. N
 Use top-level await; bindings persist and can be redeclared in later cells. The last expression, or a returned value, prints: strings as text, SDK results in compact forms, your own values as compact JSON. Wait with expect() or tab.waitFor(), never fixed sleeps. Images require emitImage(await handle.screenshot()).
 Focused help: await control.help({topic:"actions"}). Call control.rewriteDocumentation() only if the documentation is no longer in your context. Await every operation, verify the exact outcome, and never replay unknown input. This tool waits for completion; there are no numeric continuation tickets.`
 
-export const recordingMotionHelp =
-  "Browser recordings default to zoom:true. The camera eases in to 1.18× around an isolated click and back out, keeping the clicked point fixed. Rapid taps keep the view still. The pointer fades between targets when there is too little time to glide. Pass zoom:false to keep the whole viewport. Native recordings and live previews have no automatic zoom."
-
 export const controlReplDocumentation = `Mako browser and computer use — persistent JavaScript over the control SDK
 The control SDK shares one task session with the mako-control CLI: the same targets, leases, refs, recordings and input guards. MCP never starts a CLI subprocess.
 
@@ -24,7 +21,7 @@ Cells
 - Use top-level await. const and let bindings persist and can be redeclared. state is shared with CLI exec programs, which run as async functions.
 - The last expression prints, and so does console.log: a string as itself, an SDK result in the compact form described below, any other value as compact JSON exactly as you built it. Printing never changes the value; view.nodes, receipt.status and tabs.pages stay available to code.
 - return value also prints, but the cell then runs as a function and its declarations stay local; keep what you need in state.
-- Failures show Error code (outcome): message and any effects. A warning precedes prints or long errors. A caught control error has recovery.dispatch (not-sent, sent or unknown for that call) and recovery.next. Never replay a cell or an uncertain input. Stop on person-paused or person-stopped.
+- An error prints as one line, Error code (outcome): message, then the calls that changed something before it, if any. A caught control error has recovery.dispatch (not-sent, sent or unknown for that call) and recovery.next. Never replay a cell or an uncertain input. Stop on person-paused or person-stopped.
 - Errors, including callbacks that throw after their cell, keep bindings. A timeout, cancellation or worker fault resets them; tabs, windows, leases and recordings survive.
 
 Targets: discover, then use exact IDs only. Binding never observes; reads and images are explicit.
@@ -77,7 +74,7 @@ Pixels and files
 - const shot=await tab.screenshot({region?}) prints its size and view token, never its pixels. emitImage(shot) shows it, and click({x,y,view:shot.view}) uses its coordinates (CSS pixels on pages).
 - const shot=await win.appshot() takes a native window's Appshot, the capture a person attaches: it prints the window's outline, one element per line indented under what holds it, each with its [x,y,width,height] box in the picture's pixels, then the picture's size and view token. emitImage(shot) shows the picture. It has no refs; observe() before ref-based input.
 - artifacts.save(name,value) writes JSON, or an image from screenshot(), to a file and returns {path,bytes}. Node modules load with await import('node:fs/promises') and the like.
-- To prove a flow on video: const rec=await tab.record() (or win.record()), act at your normal pace, then await rec.stop(). The video marks clicks, shows typed text and trims pauses. Only tab recordings zoom around isolated clicks. Use tab.record({zoom:false}) to keep the whole viewport. Add no waits or slow moves for the camera.
+- To prove a flow on video: const rec=await tab.record() (or win.record()), act at your normal pace, then await rec.stop(). The video already glides the pointer into each target, ripples clicks, shows typed text and cuts pauses; add no waits or slow moves for it.
 - emitImage shows you the image, not the person. Mako shows the person the images you save, the videos you record and the files you capture or download; in your reply, say what each shows, or embed one as ![what it shows](path).
 - Large output spills whole to files; nothing is silently cut. checkpoint({remember}) and recall() keep bounded task notes in state.
 

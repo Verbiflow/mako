@@ -309,8 +309,7 @@ function PreviewCard({
       >
         {nativeWindow ? (
           <NativeControlPreview
-            key={controlPreviewKey(preview)}
-            sourceId={preview.activity.sourceId}
+            key={`${id}:${nativeWindow.pid}:${nativeWindow.windowId}`}
             id={id}
             poster={frame ?? undefined}
             className={media}
@@ -327,8 +326,7 @@ function PreviewCard({
           />
         ) : preview?.page !== undefined && !paused ? (
           <DeskControlPreview
-            key={controlPreviewKey(preview)}
-            sourceId={preview.activity.sourceId}
+            key={`${id}:${preview.page}`}
             id={id}
             page={preview.page}
             frame={frame ?? undefined}
@@ -350,7 +348,7 @@ function PreviewCard({
         )}
         {/* The agent's pointer, for every kind (a tab's from its input, an app window's from the driver's clicks): a last
             child of this box, which is exactly the displayed picture, so it lands on the pixels it names. */}
-        {activity ? <ControlPreviewPointer key={activity.sourceId} sourceId={activity.sourceId} id={id} live={!paused} /> : null}
+        {activity ? <ControlPreviewPointer id={id} live={!paused} /> : null}
       </div>
       {zoomed ? null : (
         <button

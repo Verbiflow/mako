@@ -1,4 +1,3 @@
-import { ControlVideoPace } from "./control-video-pace"
 import { controlVideoCodec, decodeControlVideo, type ControlVideoPacket } from "@mako/control-runtime/preview-contracts"
 
 export interface ControlVideoStats {
@@ -7,7 +6,7 @@ export interface ControlVideoStats {
   skipped: number
   /** Source frames this viewer was not sent: paced out, or skipped while it was behind. */
   unsent: number
-  /** The machine's capture time of the newest decoded picture. */
+  /** The machine's capture time of the picture last drawn. */
   capturedAt?: number
   /** The source sequence of the newest picture decoded. */
   sequence?: number
@@ -24,7 +23,6 @@ type Picture = VideoFrame | ImageBitmap
  * reconfigures without asking the sender for anything. */
 export class ControlVideoPlayer {
   readonly stats: ControlVideoStats = { decoded: 0, skipped: 0, unsent: 0 }
-  private readonly pace?: ControlVideoPace
   private decoder?: VideoDecoder
   private configured?: string
   private awaitingKey = true
@@ -43,13 +41,11 @@ export class ControlVideoPlayer {
     /** A remote tab sends one poster per stream. A simulator can instead stream consecutive JPEGs. */
     remote?: { clear(): void }
   ) {
-    if (remote) this.pace = new ControlVideoPace((frame, time) => draw(frame, frame.displayWidth, frame.displayHeight, time))
     this.remote = remote
     this.draw = draw
     this.failed = failed
   }
 
-  /** A remote reader must wait for the returned promise, if any, before submitting another unit. */
   push(bytes: Uint8Array) {
     const packet = decodeControlVideo(bytes)
     if (packet.kind === "poster") {
@@ -102,7 +98,6 @@ export class ControlVideoPlayer {
       timestamp: packet.sequence,
       data: packet.data,
     }))
-    return this.pace?.submitted(this.captured.size)
   }
 
   private async poster(packet: ControlVideoPacket, order: number) {
@@ -122,8 +117,7 @@ export class ControlVideoPlayer {
     }
   }
 
-  /** The viewer changed while its old decoder or poster may still be working. */
-  restart() {
+  private restart() {
     this.retired = this.posters
     this.lastSequence = undefined
     this.releaseDecoder()
@@ -136,7 +130,6 @@ export class ControlVideoPlayer {
     if (decoder && decoder.state !== "closed") decoder.close()
     this.configured = undefined
     this.awaitingKey = true
-    this.pace?.reset()
     this.captured.clear()
   }
 
@@ -144,12 +137,11 @@ export class ControlVideoPlayer {
     const capturedAt = this.captured.get(frame.timestamp) ?? Date.now()
     for (const sequence of this.captured.keys())
       if (sequence <= frame.timestamp) this.captured.delete(sequence)
-    this.stats.decoded++
-    this.stats.sequence = frame.timestamp
-    this.stats.capturedAt = capturedAt
-    this.retired = this.posters
-    if (this.pace) return this.pace.output(frame, capturedAt, this.captured.size)
     try {
+      this.stats.decoded++
+      this.stats.sequence = frame.timestamp
+      this.stats.capturedAt = capturedAt
+      this.retired = this.posters
       this.draw(frame, frame.displayWidth, frame.displayHeight, capturedAt)
     } finally {
       frame.close()

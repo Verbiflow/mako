@@ -24,7 +24,6 @@ export {
   installElementPicker,
   installReactProbe,
   pageFunctionSource,
-  reviewFunctionSource,
   parseStack,
   resolveScriptPosition,
   sourceFileName,
@@ -38,4 +37,3 @@ export {
   type ScriptPosition,
   type StackFrame,
 } from "./element-pick.js"
-export { surveyFrame } from "./frozen-frame.js"

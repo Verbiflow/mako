@@ -237,22 +237,6 @@ definitions before warming harnesses. If either host reports a refresh failure, 
 handoff stops before the running turn pauses. This check concerns the list of definitions.
 It cannot verify that each server is reachable or signed in.
 
-### Reading long run output
-
-Checks share a limit of 400 lines and 24,000 characters across failed steps. Each
-step keeps its start and end, then errors ahead of source locations, with nearby
-lines where space permits. A gap appears as `[…]`. The log path still names the
-local process log. Mako masks held values and common terminal credentials before
-selecting lines. A Basic or Bearer prefix in a credential field is masked together
-with its value, including in the full retained copy. A parser's quoted
-punctuation after “unexpected token” stays visible. A clipped first or last
-line can include a second slice for a hidden error within the same budget. A progress redraw keeps errors as well as the last reading.
-
-An oversized app log reply keeps the start, matching lines and the end within
-11,500 characters. Its first line points to the full scrubbed reply in Thread
-scratch or says why it could not be kept. Other tools keep their own ordering,
-including the outcome and recovery advice before any prints in a computer call.
-
 ## Using a tool on a paired desktop
 
 A Windows Thread can ask a named Mac to run one shared tool with the Mac's sign-in.
