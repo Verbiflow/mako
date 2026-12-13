@@ -57,7 +57,7 @@ Every release contains:
 CI builds the app from the tagged commit, validates the ARM64 executable and
 bundle identifier, mounts the DMG to verify the Applications shortcut, inspects
 the updater ZIP, writes checksums, and only then creates the GitHub Release.
-Release notes and the installer both disclose that the build is unsigned.
+For unsigned releases both the notes and installer disclose that status.
 
 The release build takes the Mako cloud's https origin from the repository
 variable `MAKO_CLOUD_URL` and bakes it into the app. Without it, the app can't
@@ -69,21 +69,10 @@ The GitHub `release` environment is restricted to `v*` tags and requires approva
 from the repository owner. Public pull requests and unapproved jobs cannot
 publish releases or access any future signing credentials.
 
-## Future notarized releases
+## Signed releases
 
-If the project later joins the Apple Developer Program, the same workflow can
-sign and notarize releases when all five protected environment secrets are
-present:
-
-| Secret | Value |
-| --- | --- |
-| `MAC_CERT_P12` | Base64 Developer ID Application certificate and private key |
-| `MAC_CERT_PASSWORD` | Password protecting the `.p12` export |
-| `APPLE_API_KEY_P8` | App Store Connect API key contents |
-| `APPLE_API_KEY_ID` | App Store Connect API Key ID |
-| `APPLE_API_ISSUER` | App Store Connect Issuer ID |
-
-Partial signing configuration fails the build. A fully configured release must
-pass strict code-signature verification, Apple stapler validation, and
-Gatekeeper assessment before publication. GitHub encrypts environment secrets
-and does not expose their values through its API or interface.
+Follow the [desktop signing checklist](desktop-signing.md) for the Apple
+account, credentials, required signing switch and artifact checks. For a
+signed release use the notarized DMG directly. Its release installer also
+verifies the expected team and Gatekeeper assessment before replacing the
+app and leaves quarantine intact.
