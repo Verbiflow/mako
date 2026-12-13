@@ -48,7 +48,7 @@ import type {
   HarnessAccount,
   SelectedAccount,
 } from "../contracts/accounts.js"
-import { accountIdentity, sameLogin, selectionOf } from "../contracts/accounts.js"
+import { accountIdentity, sameLogin } from "../contracts/accounts.js"
 import type { MachineAccounts } from "./machine-accounts.js"
 import { clearLoginPending, loginPending, readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { childProcessEnv } from "../base/child-environment.js"
@@ -153,6 +153,11 @@ async function removingNames(root: AccountRoot, provider: string): Promise<Reado
 
 function capabilitySelection(root: AccountRoot, capability: ProviderAccountCapability): Promise<string | null> {
   return capability.mode === "selectable" ? root.readSelection(capability.provider) : Promise.resolve(null)
+}
+
+/** An account's name as a selection holds it: the CLI's own login is no selection. */
+function selectionOf(account: string): string | null {
+  return account === "default" ? null : account
 }
 
 function spentPercent(usage: AccountUsage): number | null {

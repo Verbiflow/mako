@@ -268,23 +268,7 @@ const CarryPlanSchema = z.object({ carry: z.object({ ref: z.object({ sha256: z.s
 
 const ReadyFolderSchema = z.object({ folder: z.string() })
 
-const GroupLaunchSchema = z.object({ conversationId: z.string(), account: z.string() })
-const GroupArrivalSchema = z.object({ sessions: z.tuple([z.object({ open: GroupLaunchSchema })]) })
-
-// The parent and one selected Fin, including the explicit default that a live binding records.
-const groupBindings = {
-  default: ["default", "default"],
-  "missing-default": ["work", "default"],
-  named: ["work", "work"],
-  mixed: ["default", "work"],
-  "missing-name": ["default", "work"],
-  "wrong-name": ["work", "other"],
-  "wrong-harness": ["work", "work"],
-  expired: ["default", "work"],
-  changed: ["default", "default"],
-} as const
-
-async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindings | "all" | "old" | "limit" | "partial" | "lost" | "race" | "price" | "version" | "sign-in") {
+async function cloudGroup(world: AgentsWorld, scenario: "all" | "old" | "limit" | "partial" | "lost" | "race" | "price" | "version" | "sign-in") {
   const device = randomUUID()
   const fins: Array<{ conversation: string; child: ThreadId; name: string; op: string; cwd: string }> = []
   const paused: string[] = []
@@ -296,29 +280,16 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
   })
   let lost = scenario === "lost"
   let reserves = 0
-  let listings = 0
-  const bindings = new Map<string, string>()
   const s = setup("group-" + scenario, { threads: world.store, make: base => {
     const account = base.account()!
     return {
       ...base,
       account: () => ({
         ...account, accountId: () => "fixture", deviceId: async () => device, cloudFinLimits: async () => limits,
-        moveAccounts: async () => {
-          listings++
-          if (scenario === "missing-name") return []
-          return [{ harness: scenario === "wrong-harness" ? "opencode" : "codex", account: "work", mine: true, label: null,
-            savedAt: new Date(0).toISOString(), expiresAt: scenario === "expired" ? new Date(1).toISOString() : null }]
-        },
-        reserveCloudFin: async start => {
-          reserves++
-          return scenario === "limit" && reserves === 2
-            ? { ok: false, reason: "slots", limits } : { ok: true, reservation: held(start, "reserved"), limits }
-        },
+        reserveCloudFin: async start => scenario === "limit" && ++reserves === 2
+          ? { ok: false, reason: "slots", limits } : { ok: true, reservation: held(start, "reserved"), limits },
         startCloudFin: async start => {
           placed.push(start.thread)
-          // Dropping an explicit default would let a launch follow a later account selection.
-          if (scenario === "changed") bindings.delete(fins[0]!.conversation)
           return { ok: true, reservation: held(start, "running"), thread: start.thread, machine: "m-0000000000000001", folder: start.folder! }
         },
         cancelCloudFin: async start => {
@@ -345,9 +316,9 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
         if (channel !== "mako:move-ready") return base.cloud.callThread(thread, channel, args, id, options)
         const { folder } = ReadyFolderSchema.parse(args[0])
         return encodeRuntimeValue({ folder, tree: true, carry: true, promptActor: true, promptHold: true, account: true,
-          ...(scenario === "sign-in" || scenario === "missing-default" || scenario === "named") && { missingSignIns: ["codex"] }, ...scenario !== "old" && { nativeGroup: { codex: scenario === "version" ? "2" : "1" } } })
+          ...scenario === "sign-in" && { missingSignIns: ["codex"] }, ...scenario !== "old" && { nativeGroup: { codex: scenario === "version" ? "2" : "1" } } })
       } },
-      live: { ...base.live, pinnedAccount: id => bindings.get(id), handOff: async id => {
+      live: { ...base.live, handOff: async id => {
         paused.push(id)
         return { requestId: randomUUID(), stopped: [] }
       } },
@@ -365,9 +336,7 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
     }
   } })
   const parent = s.threads.journalPlacement(s.conversation)!
-  const pins = Object.entries(groupBindings).find(([name]) => name === scenario)?.[1]
-  if (pins) bindings.set(s.conversation, pins[0])
-  for (const name of pins ? ["one"] : ["one", "two", "three"]) {
+  for (const name of ["one", "two", "three"]) {
     const conversation = randomUUID()
     const { thread: child } = s.threads.registerJournal({ conversationId: conversation, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: name, path: "/codex/" + name + ".jsonl" }] }, s.threads.person())
     const cwd = join(s.folder, name)
@@ -375,7 +344,6 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
     sh(cwd, "checkout", "--quiet", "-b", "mako/" + name)
     const op = "start:" + parent.session + ":" + name
     s.threads.keepEdge({ parent: parent.thread, parentSession: parent.session, child, op, name, role: "worker", origin: "started", asked: { brief: { objective: name } }, createdAt: clock++, startedBy: { kind: "agent", session: parent.session } })
-    if (pins) bindings.set(conversation, pins[1])
     fins.push({ conversation, child, op, name, cwd })
   }
   const id = move()
@@ -384,33 +352,6 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
   const result = await s.moves.move(s.conversation, id, { why: "asked" }, { to: { cloud: true, withFins: fins.map(fin => fin.child), centsPerHour: scenario === "price" ? 3 : 4 } })
   const usage = process.cpuUsage(cpu)
   console.log("group", scenario, Math.round(performance.now() - before), "ms", Math.round((usage.user + usage.system) / 1000), "ms CPU")
-  if (pins) {
-    if (["missing-name", "wrong-name", "wrong-harness", "expired", "missing-default", "changed"].includes(scenario)) {
-      assert.equal(result.kind, "kept-here", JSON.stringify(result))
-      assert.deepEqual(paused, [])
-      assert.equal(s.gateway.handOvers.size, 0)
-      if (scenario === "missing-default") assert.match(result.reason, /no sign-in/)
-      else if (scenario === "changed") assert.match(result.reason, /permissions changed/)
-      else {
-        assert.match(result.reason, /Reconnect the selected/)
-        assert.equal(reserves, 0)
-        assert.equal(s.gateway.made.length, 0)
-        assert.equal(placed.length, 0)
-      }
-    } else {
-      assert.equal(result.kind, "moved", JSON.stringify(result))
-      assert.equal(result.fins?.[0]?.at, "destination")
-      for (const channel of ["mako:move-arrive", "mako:live-start"]) {
-        const opened = s.gateway.calls.filter(call => call.channel === channel).map(call => {
-          const args = ArgsSchema.parse(call.args)
-          return channel === "mako:live-start" ? GroupLaunchSchema.parse(args[2]) : GroupArrivalSchema.parse(args[0]).sessions[0].open
-        })
-        assert.deepEqual(opened, [...bindings].map(([conversationId, account]) => ({ conversationId, account })), channel)
-      }
-    }
-    assert.equal(listings, pins.some(name => name !== "default") ? 1 : 0)
-    return
-  }
   if (["limit", "old", "race", "price", "version", "sign-in"].includes(scenario)) {
     assert.equal(result.kind, "kept-here", JSON.stringify(result))
     assert.deepEqual(paused, [])
@@ -451,8 +392,7 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
 }
 
 try {
-  for (const scenario of ["default", "missing-default", "named", "mixed", "missing-name", "wrong-name", "wrong-harness", "expired", "changed",
-    "all", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in"] as const) {
+  for (const scenario of ["all", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in"] as const) {
     const world = new AgentsWorld({ root: join(root, "group-world-" + scenario), noRoomWatch: true, script: () => "Done." })
     try {
       await cloudGroup(world, scenario)

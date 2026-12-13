@@ -144,11 +144,6 @@ original start still identifies the Fin’s reports. The parent carries the rout
 device while the Fin carries the route to its parent. The parent checks the account for the exact
 claim before sending work to the new machine. A missing answer leaves work on hold.
 
-Before reserving any machines, the source checks that each named account is available for the right
-harness and has not expired. Sessions using the default login rely on the destination’s sign-in check.
-The source keeps each Session’s exact account binding through launch, including an explicit default.
-Changing that binding during preparation stops the move.
-
 For another device the selection goes in `MoveTarget.withFins`. Without it, moving a parent leaves the Fins running where they are. Each selected
 worktree needs a distinct folder and a harness that can resume there. Before the first pause, the host
 checks the whole selection and confirms every report route. It transfers up to three Fin worktrees at
