@@ -1173,30 +1173,11 @@ place's answer to a list carries the same mark on each strip (`said`), so
 a notice from before the list changes nothing after it. A
 Fin whose standing changes with nothing to report (its turn ended after a
 report it made itself, or the person sent it on there) says its last report
-again with how it stands now (`restate`). This includes progress that told
-the parent about a wait, handoff or answer. Quiet progress stays local.
-The machine counts that final post as work until the request settles.
-When the parent already took the original notice, the account forwards the
-new standing once if the parent is connected. A parent that disconnected
-in between can miss it.
-
-Each place is also asked how the tree's Fins stand (`listAway`) before
-any start in that tree is admitted,
+again with how it stands now (`restate`). Each place is also asked how the
+tree's Fins stand (`listAway`) before any start in that tree is admitted,
 when the Apex lists them and when its device is back, so work the Apex's
-device never sent counts against the running budget before admission.
-A device answers for its Fins together. Each open cloud Thread answers for
-its own Fin. Lists and reads from a device use passive calls, so a sleeping
-machine stays asleep. If the owner cannot confirm a reading, `unconfirmed`
-explains why the state is the last one held here. Regaining confirmation
-counts as a change for a list's `since` mark.
-
-A replacement opened from a save without its parent record cannot prove
-the relationship. The parent can still read a result it already received.
-The replacement grants no transcript access on that basis. Only a newer
-standing from the matching owner can reconcile the cached work after a
-missed notice. Never replay a start to reconstruct a missing relationship.
-
-Where it runs, a placed Fin is a Thread of its own in the rail, and the device
+device never sent counts against the running budget before admission. Where
+it runs, a placed Fin is a Thread of its own in the rail, and the device
 running it writes its row to the account's list (`listedUnderApex`), since
 its Apex's Thread isn't there. Every other device shows that row under its
 Apex, by the Apex's row that names the Fin among its Fins (`listedApexOf`,
@@ -1370,14 +1351,6 @@ what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
 reset and how old the reading is; and its own context left.
-
-Status makes no call to a Fin. It counts a cloud Fin as `unconfirmed`
-when its cached working flag conflicts with a reading of zero running
-machines or a check could not reach its owner. The row keeps its last report.
-A report can arrive before its turn ends, and a machine count identifies
-no particular turn. Neither releases a slot in `room.tree`. A passive
-`agents_list` can confirm work or its end once the owner is available.
-A fresh message supersedes an earlier failed check.
 
 In both compact and detailed status, `actions.total` counts open follow-ups
 from its Fins and those entrusted to it, even after a Fin finishes. Each
