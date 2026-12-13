@@ -80,8 +80,9 @@ export interface ElementPickApi {
   next(waitMs: number): Promise<ElementPickProgress>
   element(index: number): Element | undefined
   describe(index: number): ElementCapture | null
-  /** The element's viewport rectangle now, scrolled into view if it left it. */
-  frameRect(index: number): { x: number; y: number; width: number; height: number; viewportWidth: number; viewportHeight: number } | null
+  valid(index: number): boolean
+  /** The crop inside the selected element, if the page can rule out marked fields in it. */
+  frameRect(index: number, scroll: boolean): { x: number; y: number; width: number; height: number } | null
   busy(text: string): void
   hide(): Promise<void>
   end(): void
@@ -570,7 +571,53 @@ export function installElementPicker(options: ElementPickOptions): void {
   let frame = 0
   let comment = ""
   let sendChosen = false
-  const chosen: { element: Element; box: HTMLDivElement }[] = []
+  // A list can reuse a connected node for a different record while a person writes.
+  // Keep the original reference, and retire the selection on a content or attribute change.
+  const chosen: { element: Element; box: HTMLDivElement; observer: MutationObserver; changed: boolean }[] = []
+  const fields = "input, textarea, select, [contenteditable], [data-private]"
+  const valid = (index: number) => {
+    const entry = chosen[index]
+    if (!entry?.element.isConnected) return false
+    if (entry.observer.takeRecords().length) entry.changed = true
+    if (entry.changed || entry.element.querySelector(fields)) return false
+    let node = entry.element
+    while (!node.closest(fields)) {
+      const root = node.getRootNode()
+      if (!(root instanceof ShadowRoot)) return true
+      node = root.host
+    }
+    return false
+  }
+  // Hit testing misses fields behind a transparent element and overlays that ignore pointer
+  // events. Bound both the walk and the layout reads. Give up the image if either runs out.
+  const clearOfFields = (left: number, top: number, right: number, bottom: number) => {
+    const roots: (Document | ShadowRoot)[] = [document]
+    // A marker can wrap an absolutely positioned child outside its own box.
+    const privateNodes = new Set<Node>()
+    let nodes = 20_000
+    let boxes = 256
+    for (const root of roots) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (--nodes < 0) return false
+        if (!(node instanceof Element)) continue
+        if (node.shadowRoot) roots.push(node.shadowRoot)
+        if (!node.matches(fields) && !(node.parentNode && privateNodes.has(node.parentNode))) continue
+        if (--boxes < 0) return false
+        privateNodes.add(node)
+        if (node.shadowRoot) privateNodes.add(node.shadowRoot)
+        const box = node.getBoundingClientRect()
+        if (box.width > 0 && box.height > 0 && box.left < right && box.right > left && box.top < bottom && box.bottom > top)
+          return false
+      }
+    }
+    return true
+  }
+  const removeChoice = (index: number) => {
+    const entry = chosen.splice(index, 1)[0]!
+    entry.observer.disconnect()
+    entry.box.remove()
+  }
   const waiters = new Set<(progress: ElementPickProgress) => void>()
   const progress = (): ElementPickProgress =>
     phase === "done" ? { state: "done", count: chosen.length, comment, send: sendChosen }
@@ -704,12 +751,10 @@ export function installElementPicker(options: ElementPickOptions): void {
   const choose = (element: Element, adding: boolean) => {
     const at = chosen.findIndex((entry) => entry.element === element)
     if (adding && at >= 0) {
-      chosen[at]!.box.remove()
-      chosen.splice(at, 1)
+      removeChoice(at)
     } else {
       if (!adding) {
-        for (const entry of chosen) entry.box.remove()
-        chosen.length = 0
+        while (chosen.length) removeChoice(chosen.length - 1)
       }
       if (at < 0 || !adding) {
         if (chosen.length >= options.limit) return
@@ -719,7 +764,10 @@ export function installElementPicker(options: ElementPickOptions): void {
         badge.className = "index"
         box.append(badge)
         layer.insertBefore(box, hover)
-        chosen.push({ element, box })
+        const observer = new MutationObserver(() => { entry.changed = true })
+        const entry = { element, box, observer, changed: false }
+        observer.observe(element, { attributes: true, childList: true, characterData: true, subtree: true })
+        chosen.push(entry)
       }
     }
     hint.hidden = chosen.length > 0
@@ -860,6 +908,7 @@ export function installElementPicker(options: ElementPickOptions): void {
     if (frame) cancelAnimationFrame(frame)
     for (const [target, type, listener, listenOptions] of listeners) target.removeEventListener(type, listener, listenOptions)
     listeners.length = 0
+    for (const entry of chosen) entry.observer.disconnect()
     host.remove()
     baselineFrame = undefined
     document.dispatchEvent(new CustomEvent(endProbe))
@@ -880,24 +929,31 @@ export function installElementPicker(options: ElementPickOptions): void {
         })
       })
     },
-    element: (index) => chosen[index]?.element,
+    valid,
+    element: (index) => valid(index) ? chosen[index]?.element : undefined,
     describe(index) {
       seen = Date.now()
       const element = chosen[index]?.element
-      return element?.isConnected ? describe(element) : null
+      return element && valid(index) ? describe(element) : null
     },
-    frameRect(index) {
+    frameRect(index, scroll) {
       seen = Date.now()
       const element = chosen[index]?.element
-      if (!element?.isConnected) return null
+      if (!element || !valid(index)) return null
       let rect = element.getBoundingClientRect()
-      if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth) {
+      if (scroll && (rect.bottom <= 0 || rect.right <= 0 || rect.top >= innerHeight || rect.left >= innerWidth)) {
         element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
         rect = element.getBoundingClientRect()
       }
-      // The visual viewport leaves out the scrollbars, as the host's screenshot geometry does.
+      // Round inward. Even a few extra pixels can include text from the next control.
       const view = window.visualViewport
-      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, viewportWidth: view?.width ?? document.documentElement.clientWidth, viewportHeight: view?.height ?? document.documentElement.clientHeight }
+      if (view && (view.scale !== 1 || view.offsetLeft || view.offsetTop)) return null
+      const x = Math.max(0, Math.ceil(rect.left))
+      const y = Math.max(0, Math.ceil(rect.top))
+      const right = Math.floor(Math.min(rect.right, view?.width ?? document.documentElement.clientWidth))
+      const bottom = Math.floor(Math.min(rect.bottom, view?.height ?? document.documentElement.clientHeight))
+      if (right - x < 2 || bottom - y < 2 || !clearOfFields(x, y, right, bottom)) return null
+      return { x, y, width: right - x, height: bottom - y }
     },
     busy,
     hide() {

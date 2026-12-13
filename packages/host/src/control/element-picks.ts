@@ -7,7 +7,6 @@ import {
   type ElementPickRequest,
   type ElementPickState,
   type ElementPickTab,
-  type ElementPickTarget,
   type ElementPickTargets,
 } from "../contracts/element-picks.js"
 import type { ControlPreviews } from "./previews.js"
@@ -24,6 +23,7 @@ interface Entry {
   owner: string
   state: ElementPickState
   session?: ElementPickSession
+  stop: AbortController
   changed: Set<() => void>
   expiry?: NodeJS.Timeout
 }
@@ -80,30 +80,49 @@ export class ElementPicks {
     return { browsers, tabs }
   }
 
+  /** A held preview frame in the desk can predate a tab switch on the host. */
+  sourceMatches(conversation: string, source: string): boolean {
+    const preview = this.previews.browserTab(conversation, source)
+    return preview !== null && this.browser.hasBinding(preview.target)
+  }
+
   /** Start a pick and resolve once its overlay is up in the page; a repeated id answers with that pick's state. */
   async start(request: ElementPickRequest): Promise<ElementPickState> {
     const known = this.picks.get(request.id)
     if (known) return known.state
-    const target = "target" in request ? request.target : this.conversationTab(request.conversation)
+    const preview = "conversation" in request ? this.previews.browserTab(request.conversation, request.source) : null
+    const target = "target" in request ? request.target : preview?.target
+    if (!target) return { status: "cancelled", by: "page", reason: "The preview changed. Pick the element again." }
     for (const other of this.picks.values())
-      if (other.state.status === "picking") other.session?.cancel("Another pick started.")
+      if (other.state.status === "picking") this.stop(other, "Another pick started.")
     const entry: Entry = {
       id: request.id,
       owner: `mako:element-pick:${request.id}`,
       state: { status: "picking", title: "", url: "" },
       changed: new Set(),
+      stop: new AbortController(),
     }
     this.picks.set(request.id, entry)
+    const signal = entry.stop.signal
+    preview?.signal.addEventListener("abort", () => this.stop(entry, "The preview changed. Pick the element again."), { signal })
     try {
-      const tab = await this.browser.borrow(entry.owner, target.browser, target.tab, AbortSignal.timeout(15_000))
-      const listed = await this.browser.pageTabs(target.browser, AbortSignal.timeout(5_000)).catch(() => [])
+      const listed = await this.browser.pageTabs(target.browser, AbortSignal.any([signal, AbortSignal.timeout(5_000)])).catch(() => [])
       const found = listed.find((page) => page.tab === target.tab)
+      if (signal.aborted) return entry.state
+      const tab = await this.browser.borrow(entry.owner, target.browser, target.tab, AbortSignal.any([signal, AbortSignal.timeout(15_000)]), preview?.target)
+      if (signal.aborted) {
+        await tab.release()
+        return entry.state
+      }
       entry.session = await startElementPick(tab, { limit: PICK_LIMIT, platform: this.platform })
+      if (signal.aborted) {
+        entry.session.cancel("The pick ended.")
+        return entry.state
+      }
       entry.state = { status: "picking", title: found?.title ?? "", url: found?.url ?? "" }
-      void entry.session.outcome.then((outcome) =>
-        this.settle(entry, outcome.status === "picked" ? outcome : { status: "cancelled", by: outcome.by, reason: outcome.reason })
-      )
+      void entry.session.outcome.then((outcome) => this.settle(entry, outcome))
     } catch (error) {
+      if (signal.aborted) return entry.state
       const reason = error instanceof Error ? error.message : String(error)
       hostWarn("browser", "element pick failed to start", { reason })
       this.settle(entry, { status: "cancelled", by: "mako", reason: `Mako couldn’t start the pick: ${reason}` })
@@ -131,26 +150,29 @@ export class ElementPicks {
   /** End a pick from Mako; repeating it changes nothing. */
   cancel(id: string): ElementPickState | null {
     const entry = this.picks.get(id)
-    entry?.session?.cancel("Cancelled in Mako.")
+    if (entry) this.stop(entry, "Cancelled in Mako.")
     return entry?.state ?? null
   }
 
   close(): void {
     for (const entry of this.picks.values()) {
-      entry.session?.cancel("Mako closed.")
+      this.stop(entry, "Mako closed.")
       clearTimeout(entry.expiry)
     }
     this.picks.clear()
   }
 
-  private conversationTab(conversationId: string): ElementPickTarget {
-    const target = this.previews.browserTab(conversationId)
-    if (!target) throw new Error("This conversation isn’t showing a browser tab.")
-    return target
+  private stop(entry: Entry, reason: string) {
+    if (entry.state.status !== "picking") return
+    entry.session?.cancel(reason)
+    this.settle(entry, { status: "cancelled", by: "mako", reason })
   }
 
   private settle(entry: Entry, state: ElementPickState) {
+    if (entry.state.status !== "picking") return
     entry.state = state
+    entry.stop.abort()
+    entry.session = undefined
     for (const wake of entry.changed) wake()
     clearTimeout(entry.expiry)
     entry.expiry = setTimeout(() => {
@@ -163,6 +185,7 @@ export class ElementPicks {
 /** Element picks: the tabs, a pick, its wait and its cancel. */
 export function declareElementPickMethods(methods: MethodTable, picks: ElementPicks): void {
   methods.handle("mako:element-pick-targets", () => picks.targets())
+  methods.handle("mako:element-pick-source", (conversation: string, source: string) => picks.sourceMatches(conversation, source))
   methods.handle("mako:element-pick-start", (request: ElementPickRequest) => picks.start(request))
   methods.handle("mako:element-pick-wait", (id: string, waitMs: number) => picks.wait(id, waitMs))
   methods.handle("mako:element-pick-cancel", (id: string) => picks.cancel(id))

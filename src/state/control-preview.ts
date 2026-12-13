@@ -28,7 +28,7 @@ export const useControlPreview = createHook(controlPreviewStore)
 /** A canvas and its pending decodes belong to one source. Two tabs can have the same title. */
 export function controlPreviewKey(preview: ControlPreview) {
   const { conversationId, kind, target } = preview.activity
-  return JSON.stringify([conversationId, kind, target, preview.frames?.stream])
+  return JSON.stringify([conversationId, kind, target, preview.frames?.stream, preview.pickSource])
 }
 
 export function zoomControlPreview(conversationId: string | null) {
@@ -177,6 +177,7 @@ function startWatchingControlPreview(conversationId: string): () => void {
           previous?.activity.updatedAt !== shown?.activity.updatedAt ||
           previous?.activity.kind !== shown?.activity.kind ||
           previous?.activity.target !== shown?.activity.target ||
+          previous?.pickSource !== shown?.pickSource ||
           previous?.video !== shown?.video ||
           previous?.paused !== shown?.paused ||
           previous?.frames?.stream !== shown?.frames?.stream ||

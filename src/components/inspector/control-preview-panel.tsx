@@ -39,6 +39,7 @@ export function ControlPreviewPanel() {
   const activity = preview?.activity
   const frame = preview?.frame
   const browser = activity?.kind === "browser"
+  const pickSource = preview?.pickSource
   const picking = useElementPicks((state) => Boolean(state.active))
 
   if (!frame && !activity)
@@ -95,7 +96,7 @@ export function ControlPreviewPanel() {
                 : "Last observed"}
           </span>
         ) : null}
-        {browser && conversationId ? (
+        {browser && conversationId && pickSource && !error ? (
           <IconAction
             size="xs"
             label={picking ? "Picking an element…" : "Pick an element"}
@@ -103,7 +104,7 @@ export function ControlPreviewPanel() {
             data-control-pick
             data-on={picking || undefined}
             disabled={picking}
-            onClick={() => void elementPicks.start({ conversation: conversationId }, "this task’s tab")}
+            onClick={() => void elementPicks.start({ conversation: conversationId, source: pickSource }, "this task’s tab")}
           >
             <SquareDashedMousePointerIcon />
           </IconAction>

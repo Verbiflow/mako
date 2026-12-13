@@ -2754,6 +2754,7 @@ const inputs = {
   "mako:direct-routes": () => z.tuple([]),
   "mako:direct-routes-reading": () => z.tuple([]),
   "mako:element-pick-cancel": () => z.tuple([z.string()]),
+  "mako:element-pick-source": () => z.tuple([z.string(), z.string()]),
   "mako:element-pick-start": () =>
     z.tuple([
       z.union([
@@ -2761,7 +2762,11 @@ const inputs = {
           id: z.string(),
           target: z.object({ browser: z.string(), tab: z.string() }),
         }),
-        z.object({ id: z.string(), conversation: z.string() }),
+        z.object({
+          id: z.string(),
+          conversation: z.string(),
+          source: z.string(),
+        }),
       ]),
     ]),
   "mako:element-pick-targets": () => z.tuple([]),
@@ -5804,6 +5809,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:direct-routes", "usage"],
   ["mako:direct-routes-reading", "usage"],
   ["mako:element-pick-cancel", "control"],
+  ["mako:element-pick-source", "control"],
   ["mako:element-pick-start", "control"],
   ["mako:element-pick-targets", "control"],
   ["mako:element-pick-wait", "control"],

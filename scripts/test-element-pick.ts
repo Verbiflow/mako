@@ -14,6 +14,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
+import sharp from "sharp"
 import { installElementPicker, pageFunctionSource } from "@mako/control/browser"
 import { BrowserService, startElementPick, type BorrowedTab, type ElementPickSession } from "@mako/control-runtime/browser"
 import { BrowserCommandSchema, type ElementPickOutcome } from "@mako/control-runtime/contracts"
@@ -193,7 +194,7 @@ try {
   const { imageSize } = await import("image-size")
   const size = imageSize(crop)
   // The runtime's screenshot path returns CSS pixels whatever the device scale.
-  assert.ok(Math.abs(size.width - (button.box.width + 16)) <= 2, `the crop is the element and 8 px around it: ${size.width} for ${button.box.width}`)
+  assert.ok(size.width <= button.box.width && size.width > button.box.width - 2, "the crop rounds inward")
   if (shots) {
     await writeFile(join(shots, "05-crop.png"), crop)
     const shown = { ...pick, elements: pick.elements.map((element) => ({ ...element, image: element.image && { mimeType: element.image.mimeType, bytes: Buffer.from(element.image.data, "base64").length } })) }
@@ -344,11 +345,73 @@ try {
   assert.deepEqual(await clean(), { overlay: 0, worlds: false })
   console.log(`Element pick: edge selectors ${[item, generated, inner, embed].map((element) => element.selector).join(" | ")}`)
 
+  probe = await borrowed()
+  session = await start()
+  await click(".styled")
+  await page('history.pushState({}, "", "?example=one#section")')
+  assert.equal((await settled(session)).status, "cancelled", "a same-document navigation ends the pick")
+
+  // A missing description must leave every later crop in its own slot.
+  for (const missing of [0, 1]) {
+    probe = await borrowed()
+    await page(`document.querySelector(".row").innerHTML = '<span id="red" class="item" style="background:red">One</span><span id="green" class="item" style="background:lime">Two</span><span id="blue" class="item" style="background:blue">Three</span>'`)
+    session = await start()
+    await click("#red")
+    await click("#green", 8)
+    await click("#blue", 8)
+    await page(`document.querySelectorAll(".item")[${missing}].remove()`)
+    await shot(`09-missing-${missing}.png`)
+    await key("Enter", "Enter", 13, "\r", 4)
+    const sparse = await settled(session)
+    assert.equal(sparse.status, "picked")
+    if (sparse.status !== "picked") throw new Error("unreachable")
+    assert.equal(sparse.pick.send, false, "a partial selection needs review")
+    assert.equal(sparse.pick.omitted, 1)
+    assert.equal(sparse.pick.url, `${origin}/edge.html`, "the chip omits query and fragment")
+    const remaining = ["red", "green", "blue"].filter((_, slot) => slot !== missing)
+    assert.deepEqual(sparse.pick.elements.map((item) => item.selector), remaining.map((id) => `#${id}`))
+    for (const [index, entry] of sparse.pick.elements.entries()) {
+      assert.ok(entry.image)
+      const pixels = Buffer.from(entry.image.data, "base64")
+      if (shots) await writeFile(join(shots, `10-missing-${missing}-${remaining[index]}.png`), pixels)
+      const dominant = await sharp(pixels).extract({ left: 2, top: 2, width: 1, height: 1 }).removeAlpha().raw().toBuffer()
+      const colour = dominant[0] > 200 ? "red" : dominant[1] > 200 ? "green" : dominant[2] > 200 ? "blue" : "none"
+      assert.equal(colour, remaining[index], "the crop shows the same tile as the selector")
+    }
+  }
+  for (const change of [
+    'document.querySelector("#blue").setAttribute("data-row", "next")',
+    'document.querySelector("#blue").replaceWith(document.querySelector("#blue").cloneNode(true))',
+    'document.querySelector("#blue").remove()',
+  ]) {
+    probe = await borrowed()
+    session = await start()
+    await click("#blue")
+    await page(change)
+    await key("Enter", "Enter", 13, "\r", 4)
+    assert.equal((await settled(session)).status, "cancelled", "a changed selection is never looked up again")
+  }
+  probe = await borrowed()
+  await page(`document.querySelector(".row").innerHTML = '<input id="field" type="password" value="example">' `)
+  session = await start()
+  await click("#field")
+  await key("Enter", "Enter", 13, "\r")
+  assert.equal((await settled(session)).status, "cancelled", "a private field produces no chip or crop")
+  probe = await borrowed()
+  await page('document.querySelector("my-card").setAttribute("data-private", "")')
+  session = await start()
+  await press(await at("document.querySelector('my-card').shadowRoot.querySelector('.inner')"))
+  await key("Enter", "Enter", 13, "\r")
+  assert.equal((await settled(session)).status, "cancelled", "a shadow child inherits the host's private marker")
+  await page('history.replaceState({}, "", "/edge.html")')
+  console.log("Element pick: original order and pixels across missing slots, changed nodes and private fields")
+
   /* The host's methods over the same service: the tab list, a pick by id,
    * its wait (repeatable after it ends) and a cancel. */
   const { ElementPicks } = await import("@mako/host/control/element-picks")
   const { ControlPreviews } = await import("@mako/host/control/previews")
-  const picks = new ElementPicks(service, new ControlPreviews(service, async () => null, () => {}), "mac")
+  const previews = new ControlPreviews(service, async () => null, () => {})
+  const picks = new ElementPicks(service, previews, "mac")
   const listed = await picks.targets()
   assert.deepEqual(listed.browsers.map((browser) => [browser.id, browser.status]), [["live", "connected"]])
   const listedTab = listed.tabs.find((entry) => entry.tab === tab)
@@ -368,11 +431,97 @@ try {
   }
   assert.deepEqual(await picks.wait("pick-1", 50), picked, "the outcome reads the same again after a dropped connection")
   await picks.start({ id: "pick-2", target: { browser: "live", tab } })
-  assert.equal((await picks.cancel("pick-2"))?.status, "picking")
+  assert.equal(picks.cancel("pick-2")?.status, "cancelled")
   assert.deepEqual(await picks.wait("pick-2", 5_000), { status: "cancelled", by: "mako", reason: "Cancelled in Mako." })
   assert.deepEqual(await picks.wait("never", 50), { status: "cancelled", by: "mako", reason: "Mako no longer has this pick; start another." })
-  picks.close()
+  await waitFor("!document.querySelector('[data-mako-pick]')", "cancel cleanup")
+  previews.observe({ conversationId: "task", kind: "browser", operation: "open", target: "same title", status: "observed" })
+  previews.browserTarget("task", after, () => {}, "agent")
+  const source = previews.read("task", false)?.pickSource
+  assert.ok(source)
+  assert.ok(picks.sourceMatches("task", source))
+  assert.equal((await picks.start({ id: "preview", conversation: "task", source })).status, "picking")
+  previews.browserTarget("task", { ...after, tab: "other" }, () => {}, "agent")
+  assert.equal((await picks.wait("preview", 1_000)).status, "cancelled")
+  previews.browserTarget("task", after, () => {}, "agent")
+  assert.equal(picks.sourceMatches("task", source), false)
+  assert.equal((await picks.start({ id: "stale", conversation: "task", source })).status, "cancelled")
+  await waitFor("!document.querySelector('[data-mako-pick]')", "preview switch cleanup")
+  const starting = picks.start({ id: "starting", target: { browser: "live", tab } })
+  picks.cancel("starting")
+  assert.equal((await starting).status, "cancelled", "a late start cannot reinstall the overlay")
+  await assert.rejects(service.borrow("pick", "live", tab, signal(), { ...after, lease: "another" }), /preview changed/)
   assert.deepEqual(await clean(), { overlay: 0, worlds: false })
+
+  // A magenta field starts two pixels outside Save or overlaps its right edge by 20 px.
+  // The same marker in an open shadow root must also count when it ignores pointer events.
+  const magenta = async (png: string) => {
+    const pixels = await sharp(Buffer.from(png, "base64")).removeAlpha().raw().toBuffer()
+    let count = 0
+    for (let i = 0; i < pixels.length; i += 3)
+      if (pixels[i] > 230 && pixels[i + 1] < 30 && pixels[i + 2] > 230) count++
+    return count
+  }
+  for (const dpr of [1, 2]) {
+    await probe.send("Emulation.setDeviceMetricsOverride", { width: 800, height: 600, mobile: false, deviceScaleFactor: dpr }, signal())
+    assert.equal(await page("devicePixelRatio"), dpr)
+    for (const kind of ["adjacent", "overlap", "shadow", "late", "empty", "failure", "mixed", "wrapped", "budget"]) {
+      probe = await borrowed()
+      await page(`document.body.innerHTML = '<button id="save" style="position:absolute;left:30px;top:40px;width:140px;height:80px;border:0;background:#315949">Save</button><button id="other" style="position:absolute;left:320px;top:40px;width:80px;height:80px">Other</button><div id="host"></div>'`)
+      const shadow = kind === "shadow"
+      const overlap = shadow || kind === "overlap" || kind === "mixed" || kind === "wrapped"
+      const marker = shadow ? "div data-private" : kind === "wrapped" ? "div" : "input"
+      const parent = shadow ? 'document.querySelector("#host").attachShadow({mode:"open"})' : 'document.querySelector("#host")'
+      await page(`${parent}.innerHTML = '<${marker} id="field" style="appearance:none;position:absolute;pointer-events:none;top:50px;left:${overlap ? 150 : 172}px;box-sizing:border-box;width:60px;height:42px;background:#ff00ff;border:0">' `)
+      if (kind === "wrapped")
+        await page('document.querySelector("#host").setAttribute("data-private", "")')
+      if (kind === "budget")
+        await page(`document.body.insertAdjacentHTML("beforeend", '<input hidden>'.repeat(256))`)
+      if (shots && dpr === 1 && (kind === "adjacent" || kind === "overlap")) await shot(`11-${kind}.png`)
+      const { screenshot } = probe
+      let attempts = 0
+      probe.screenshot = async (region, requestSignal) => {
+        attempts++
+        if (kind === "failure") throw new Error("Fixture capture unavailable")
+        if (kind === "late") await page('document.querySelector("#field").style.left = "150px"')
+        return screenshot(region, requestSignal)
+      }
+      session = await start()
+      await click("#save")
+      if (kind === "mixed") await click("#other", 8)
+      if (kind === "empty") await page('document.body.insertAdjacentHTML("beforeend", "<style>#save { display:none }</style>")')
+      await type("Review")
+      await key("Enter", "Enter", 13, "\r", 4)
+      const result = await settled(session)
+      assert.equal(result.status, "picked", kind)
+      if (result.status !== "picked") throw new Error("unreachable")
+      const { elements, send, comment } = result.pick
+      const image = elements[0]?.image
+      const marked = image ? await magenta(image.data) : 0
+      console.log(`Element crop: ${JSON.stringify({ dpr, kind, attempts, marked, images: elements.map((item) => Boolean(item.image)), send })}`)
+      if (shots && image && kind === "adjacent") await writeFile(join(shots, `12-adjacent-${dpr}.png`), Buffer.from(image.data, "base64"))
+      assert.equal(marked, 0, `${kind} at ${dpr}× must not leak the field`)
+      assert.equal(comment, "Review")
+      assert.equal(result.pick.omitted, undefined, "a missing image keeps its element")
+      assert.deepEqual(elements.map((item) => item.selector), kind === "mixed" ? ["#save", "#other"] : ["#save"])
+      assert.equal(send, kind === "adjacent", "only complete selections send")
+      assert.equal(Boolean(image), kind === "adjacent")
+      if (kind === "mixed") assert.ok(elements[1]?.image, "retain the other safe image")
+      if (kind === "adjacent") {
+        assert.ok(image)
+        const dimensions = imageSize(Buffer.from(image.data, "base64"))
+        assert.deepEqual([dimensions.width, dimensions.height], [140, 80])
+      }
+      assert.equal(attempts, ["empty", "overlap", "shadow", "wrapped", "budget"].includes(kind) ? 0 : 1, "never capture a known unsafe region or retry")
+    }
+  }
+
+  const current = previews.read("task", false)?.pickSource
+  assert.ok(current && picks.sourceMatches("task", current))
+  await service.releaseOwner("agent")
+  assert.equal(picks.sourceMatches("task", current), false, "the last frame can outlive the tab lease")
+  previews.close()
+  picks.close()
   console.log("Element pick: the host's targets, start, wait and cancel over a live tab")
 } finally {
   service.close()

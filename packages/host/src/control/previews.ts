@@ -37,6 +37,7 @@ interface PreviewEntry {
   /** Coalesces a viewer's resize drag into one screencast restart. */
   resizeTimer?: NodeJS.Timeout
   target?: BrowserTarget
+  picking?: AbortController
   owner?: string
   starting?: Promise<void>
   stopStream?: () => Promise<void>
@@ -238,6 +239,8 @@ export class ControlPreviews {
   /** Stop alone keeps the last frame for a pause. Only a source change retires it and any unfinished thumbnails. */
   private leaveSource(entry: PreviewEntry) {
     this.stop(entry)
+    entry.picking?.abort()
+    entry.picking = undefined
     entry.target = undefined
     entry.owner = undefined
     entry.authorize = undefined
@@ -276,7 +279,11 @@ export class ControlPreviews {
     const entry = this.entries.get(conversationId)
     if (!entry || entry.preview.activity.kind !== "browser") return
     if (sourceChanged(entry, { tab: target, owner })) this.leaveSource(entry)
-    entry.target ??= target
+    if (!entry.target) {
+      entry.target = target
+      entry.picking = new AbortController()
+      entry.preview.pickSource = randomUUID()
+    }
     entry.owner = owner
     entry.authorize = authorize
     this.capture(entry)
@@ -390,9 +397,10 @@ export class ControlPreviews {
   }
 
   /** The browser tab a conversation's preview shows, for a person to pick in. */
-  browserTab(conversationId: string): { browser: string; tab: string } | null {
-    const target = this.entries.get(conversationId)?.target
-    return target ? { browser: target.browser, tab: target.tab } : null
+  browserTab(conversationId: string, source: string): { target: BrowserTarget; signal: AbortSignal } | null {
+    const entry = this.entries.get(conversationId)
+    if (!entry?.target || !entry.picking || entry.preview.pickSource !== source) return null
+    return { target: entry.target, signal: entry.picking.signal }
   }
 
   nativeWindow(conversationId: string): AppshotTarget | null {
@@ -913,6 +921,7 @@ export class ControlPreviews {
   remove(conversationId: string) {
     const entry = this.entries.get(conversationId)
     if (entry) {
+      entry.picking?.abort()
       entry.target = undefined
       entry.watchers.clear()
       entry.clients.clear()

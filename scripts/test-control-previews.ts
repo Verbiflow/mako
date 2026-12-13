@@ -247,11 +247,18 @@ try {
     await settle()
     streams[0](frame(red))
     tabs.observe(activity, jpegImage(red))
+    const source = card()?.pickSource
+    assert.ok(source)
+    const pick = tabs.browserTab("task", source)
+    assert.ok(pick)
     const first = card()?.frame
     assert.ok(first)
     assert.deepEqual(first.image.bytes, red)
     const waiting = tabs.next("task", "card", first.id).then(card)
     tabs.browserTarget("task", nextTarget, () => {}, owner)
+    assert.equal(pick.signal.aborted, true, `A pick ends on a new ${change}`)
+    assert.equal(tabs.browserTab("task", source), null)
+    assert.notEqual(card()?.pickSource, source)
     const answer = await Promise.race([waiting, settle()])
     assert.ok(answer, "The switch must wake a held reader")
     assert.equal(answer.frame, null, `A held read cannot carry A across a new ${change}`)

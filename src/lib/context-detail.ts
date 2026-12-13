@@ -120,6 +120,4 @@ export interface ContextInput {
   image?: File
   /** Words to put after the chip, such as a comment typed with it. */
   text?: string
-  /** Send the message once this chip is placed, as an annotation's ⌘↩ does; set on the last of a batch. */
-  send?: boolean
 }

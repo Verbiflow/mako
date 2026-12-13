@@ -605,6 +605,36 @@ path that never clips a live screencast. The overlay removes itself 45 s
 after its host stops polling. `scripts/test-element-pick.ts` drives a React 19
 page on Vite's dev server in headless Chromium.
 
+A pick from the inspector names the preview binding the person saw. Its
+opaque ID changes with the tab, owner, connection or lease. A changed
+preview ends the pick, even if a new tab has the same title. The host
+checks the binding again before the desk adds chips and before a shortcut
+send, since the desk can still show the last frame. The browser lease
+stays on the host. A pick from the chooser names its own tab directly.
+
+Each selected node keeps its original slot through description, source
+lookup and cropping. A detached or changed node is skipped, as are form
+fields, editable areas and elements marked `data-private`. The page
+address on the chip omits credentials, query and fragment. Mako never
+looks up a replacement by selector.
+
+A crop stays inside the selected element. Before and after capture, the
+picker checks its bounds against fields and private markers in the page
+and open shadow roots, including overlays that ignore pointer events.
+It leaves out the image if a field intersects, the bounds move, the page
+exceeds the scan budget (20,000 elements or 256 field boxes), or capture
+fails. An incomplete pick keeps the remaining chips, images and comment
+in order as a draft for review. The send shortcut requires every image.
+
+These checks cannot rule out unmarked sensitive text, content in embedded
+frames or closed shadow roots, or changes between the two checks. Review
+the markup and images before sharing them.
+
+Changing the draft or Thread cancels the pick. The send shortcut belongs
+to the draft that accepted every chip. A later edit, a different target,
+a routed message, a queue edit or a plan decision leaves sending to the
+person. A cancelled or superseded pick cannot add chips on a late reply.
+
 An Appshot (a window's picture and its outline, attached from the + menu or
 the Appshot shortcut) is a Mako control read, not a system of its own. The
 outline is `@mako/control/computer/outline`, a sibling of the view

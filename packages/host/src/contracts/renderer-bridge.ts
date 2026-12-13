@@ -1000,6 +1000,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:control-video", conversationId, viewer, ...(box ? [box] : [])),
     elementPickTargets: () =>
       invokeTrustedHost<import("./element-picks.js").ElementPickTargets>("mako:element-pick-targets"),
+    elementPickSource: (conversation: string, source: string) =>
+      invokeTrustedHost<boolean>("mako:element-pick-source", conversation, source),
     startElementPick: (request: import("./element-picks.js").ElementPickRequest) =>
       invokeTrustedHost<import("./element-picks.js").ElementPickState>("mako:element-pick-start", request),
     waitElementPick: (id: string, waitMs: number) =>

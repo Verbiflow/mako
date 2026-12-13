@@ -378,6 +378,7 @@ const reads = [
   "mako:browser-control-status",
   /** Lists tabs; changes nothing. */
   "mako:element-pick-targets",
+  "mako:element-pick-source",
   /** Reads a pick's state; it is kept a minute after it ends, so a repeat reads the same outcome. */
   "mako:element-pick-wait",
   "mako:computer-permissions",

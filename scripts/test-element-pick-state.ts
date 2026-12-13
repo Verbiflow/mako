@@ -4,19 +4,28 @@
  * stand-in bridge. Run: tsx --tsconfig tsconfig.app.json scripts/test-element-pick-state.ts */
 import assert from "node:assert/strict"
 import type { ElementPick, ElementPickState } from "@mako/host/contracts/element-picks"
+import type { PickGuard } from "@/state/element-picks"
 import type { ContextInput } from "@/lib/context-detail"
 
 const added: ContextInput[] = []
 const calls: string[] = []
 let surfaced = 0
+let accept = true
+let text = ""
+const destinations: Array<string | undefined> = []
+const sends: PickGuard[] = []
+let hostSource = "a"
+let startGate: Promise<ElementPickState> | undefined
 let finish: ((state: ElementPickState) => void) | undefined
 const events = new EventTarget()
 Object.defineProperty(globalThis, "window", {
   configurable: true,
   value: Object.assign(events, {
     mako: {
+      elementPickSource: async (conversation: string, source: string) => conversation === "c1" && source === hostSource,
       startElementPick: async (request: { id: string }) => {
         calls.push(`start ${"target" in request ? "tab" : "conversation"}`)
+        if (startGate) return startGate
         return { status: "picking", title: "Pricing", url: "http://localhost:5173/pricing" }
       },
       waitElementPick: (id: string) => {
@@ -32,10 +41,16 @@ Object.defineProperty(globalThis, "window", {
   }),
 })
 events.addEventListener("mako:add-context", (event) => {
-  if (event instanceof CustomEvent) added.push(event.detail)
+  if (!(event instanceof CustomEvent) || !accept) return
+  if (event instanceof AddContextEvent) destinations.push(event.conversation)
+  added.push(event.detail)
+  text += event.detail.label
+  event.preventDefault()
 })
 
-const { orderTabs, pickContexts, elementPicks, elementPicksStore, tabHost } = await import("../src/state/element-picks.ts")
+const { AddContextEvent } = await import("../src/state/composer-context.ts")
+const { controlPreviewStore } = await import("../src/state/control-preview.ts")
+const { bindPickComposer, orderTabs, pickContexts, elementPicks, elementPicksStore, tabHost } = await import("../src/state/element-picks.ts")
 
 const tabs = [
   { browser: "chrome", tab: "a", title: "Docs", url: "https://docs.example.com/", inUse: false },
@@ -95,6 +110,16 @@ assert.deepEqual(several.map((input) => "comment" in input.detail ? input.detail
 assert.deepEqual(several.map((input) => input.text), [undefined, "Align these"], "it follows the last chip once")
 assert.equal(several[0]!.image, undefined, "no crop, no file")
 
+const preview = (source: string) => controlPreviewStore.set({ previews: {
+  c1: { pickSource: source, frame: null, activity: { conversationId: "c1", kind: "browser", operation: "read", target: "tab", status: "observed", updatedAt: 1 } },
+} })
+preview("a")
+const destination = { conversation: "c1", current: () => true, text: () => text, send: (guard: PickGuard) => sends.push(guard) }
+const leave = bindPickComposer(destination)
+const tab = { browser: "chrome", tab: "b" }
+const source = { conversation: "c1", source: "a" }
+const success = { status: "picked", pick: { ...single, send: true } } satisfies ElementPickState
+
 // The loop: start, wait, settle into chips, bring the window back.
 const running = elementPicks.start({ browser: "chrome", tab: "b" }, "App")
 await new Promise((resolve) => setTimeout(resolve, 10))
@@ -108,14 +133,115 @@ assert.equal(surfaced, 1, "Mako comes back to the front with the chip")
 assert.deepEqual(calls, ["start tab", "wait true"])
 
 // Cancelled in the page by the person: nothing is added and the window stays where they are.
-const cancelled = elementPicks.start({ conversation: "c1" }, "this task’s tab")
+const cancelled = elementPicks.start(source, "this task’s tab")
 await new Promise((resolve) => setTimeout(resolve, 10))
 elementPicks.cancel()
 assert.equal(elementPicksStore.get().active, undefined, "Cancel clears the line at once")
-finish?.({ status: "cancelled", by: "mako", reason: "Cancelled in Mako." })
+finish?.(success)
 await cancelled
 assert.equal(added.length, 1)
 assert.equal(surfaced, 1)
 assert.ok(calls.includes("start conversation") && calls.includes("cancel"))
 
-console.log("Element pick state: tabs ordered by the Thread's app, one chip per element with the comment once, and the start-wait-settle loop")
+assert.deepEqual(destinations, ["c1"])
+const flushing = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+// Even a successful response that outruns cancellation must die with its destination.
+const old = elementPicks.start(tab, "App")
+await flushing()
+const late = finish
+const newer = elementPicks.start(tab, "App")
+await flushing()
+late?.(success)
+await old
+assert.ok(elementPicksStore.get().active)
+assert.equal(added.length, 1)
+finish?.(success)
+await newer
+assert.equal(sends.length, 1)
+assert.ok(sends[0].current())
+text += "changed"
+assert.equal(sends[0].current(), false, "typing before send invalidates the captured draft")
+
+const switched = elementPicks.start(source, "Preview")
+await flushing()
+preview("b")
+finish?.(success)
+await switched
+assert.equal(added.length, 2, "a different preview cannot receive a late result")
+const before = calls.length
+await elementPicks.start(source, "Old preview")
+assert.equal(calls.length, before)
+preview("a")
+const delayedFrame = elementPicks.start(source, "Preview")
+await flushing()
+hostSource = "b"
+finish?.(success)
+await delayedFrame
+assert.equal(added.length, 2, "even if the desk still shows the old source, the host knows the tab changed")
+hostSource = "a"
+const accepted = elementPicks.start(source, "Preview")
+await flushing()
+finish?.(success)
+await accepted
+assert.ok(sends[1].current())
+assert.ok(await sends[1].verify())
+hostSource = "b"
+assert.equal(await sends[1].verify(), false, "a host switch while staging stops the send before a new frame arrives")
+preview("b")
+assert.equal(sends[1].current(), false, "a source switch while staging stops the send")
+
+const gate = Promise.withResolvers<ElementPickState>()
+startGate = gate.promise
+const pending = elementPicks.start(tab, "App")
+leave()
+const leaveB = bindPickComposer({ ...destination, conversation: "c2" })
+gate.resolve(success)
+await pending
+startGate = undefined
+assert.equal(added.length, 3, "no late chip in another Thread")
+leaveB()
+
+const leaveAgain = bindPickComposer(destination)
+const staged = elementPicks.start(tab, "App")
+await flushing()
+finish?.(success)
+await staged
+assert.ok(sends[2].current())
+leaveAgain()
+const release = bindPickComposer(destination)
+assert.equal(sends[2].current(), false, "returning to the same key does not revive a send")
+accept = false
+const refused = elementPicks.start(tab, "App")
+await flushing()
+finish?.(success)
+await refused
+assert.equal(added.length, 4)
+assert.equal(surfaced, 4)
+assert.equal(sends.length, 3)
+accept = true
+const partial = elementPicks.start(tab, "App")
+await flushing()
+finish?.({ status: "picked", pick: { ...success.pick, omitted: 1 } })
+await partial
+assert.equal(sends.length, 3, "an incomplete pick is a draft even if a host asks to send")
+assert.equal(added.length, 5)
+// A host can still ask to send when an image was lost. Keep the safe chips and comment.
+for (const picks of [[element("Save")], [element("Save"), single.elements[0]!]]) {
+  const incomplete = elementPicks.start(tab, "App")
+  await flushing()
+  finish?.({ status: "picked", pick: { ...success.pick, elements: picks } })
+  await incomplete
+  assert.equal(sends.length, 3, "a missing image always needs review")
+  assert.deepEqual(added.slice(-picks.length).map((chip) => chip.label), picks.map((item) => item.label))
+}
+assert.ok(added.at(-1)?.image)
+assert.equal(added.at(-1)?.text, single.comment)
+const complete = elementPicks.start(tab, "App")
+await flushing()
+finish?.(success)
+await complete
+assert.equal(sends.length, 4, "a later complete pick still sends once")
+assert.ok(destinations.every((id) => id === "c1"))
+release()
+console.log("Element pick state: ordered chips, cancellation, supersession, preview and draft switches, refused, partial and missing-image picks")

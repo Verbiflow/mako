@@ -45,6 +45,8 @@ export const ControlPreviewFrameSchema = z.object({
 })
 export const ControlPreviewSchema = z.object({
   activity: ControlActivitySchema,
+  /** Opaque identity of the local tab binding. Never carries the browser lease. */
+  pickSource: z.string().uuid().optional(),
   window: AppshotTargetSchema.optional(),
   frame: ControlPreviewFrameSchema.nullable(),
   /** No turn is driving the target: `frame` is the last one and nothing streams until the agent acts again. */

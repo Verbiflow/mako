@@ -1900,6 +1900,7 @@ export function installMockBridge() {
     controlPreviewPage: async () => null,
     ...mockAppshots,
     controlPreview: async () => null,
+    elementPickSource: async () => false,
     controlVideo: async () => encodeControlVideoBatch({ live: false, packets: [] }),
     controlPreviewFrame: async () => "ended" as const,
     // Element picks: a fixture's tabs, and a pick the "person" finishes 1.5 s

@@ -1413,6 +1413,12 @@ export class BrowserService {
       }))
   }
 
+  /** A retained preview can outlive its tab's binding. Checking it must never claim the tab again. */
+  hasBinding(target: BrowserTarget): boolean {
+    const held = this.bindings.get(this.key(target))?.target
+    return held?.generation === target.generation && held.lease === target.lease
+  }
+
   /**
    * A person's way into a tab, beside whatever agent drives it: the element
    * picker reads and draws through this. A tab an agent's binding holds is
@@ -1422,9 +1428,11 @@ export class BrowserService {
    * the borrow ends. A tab nobody holds is claimed under `owner` and released
    * when the borrow ends.
    */
-  async borrow(owner: string, browser: string, tab: string, signal: AbortSignal): Promise<BorrowedTab> {
+  async borrow(owner: string, browser: string, tab: string, signal: AbortSignal, expected?: BrowserTarget): Promise<BorrowedTab> {
     const key = this.key({ browser, tab })
     let binding = this.bindings.get(key)
+    if (expected && (browser !== expected.browser || tab !== expected.tab || !this.hasBinding(expected)))
+      fault("stale-target", "The preview changed. Pick the element again.")
     const shared = Boolean(binding && binding.owner !== owner)
     if (!binding) {
       // A temporary tab an agent opened and released stays that agent's to
