@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { cloudFinThread, CloudFinMoveSchema, CloudFinStartSchema, finMoveDigest, finMoveOp, type CloudFinStatus } from "@mako/protocol/cloud-fins"
+import { selectionOf } from "../contracts/accounts.js"
 import { ThreadParentSchema, type ThreadParent, type FinDeparture } from "../contracts/agents.js"
 import { createHash, randomUUID } from "node:crypto"
 import { sameFolder, withinFolder } from "../base/real-folders.js"
@@ -1367,18 +1368,21 @@ export class CloudMoves {
     const threads = this.#options.threads()
     const group = parent.group
     if (!threads || !group || !account.reserveCloudFin || !account.cancelCloudFin || !account.startCloudFin) throw new Error("Update Mako to move these Fins.")
+    const members = [parent, ...children]
+    const needsAccounts = members.some(member => member.sessions.some(session => selectionOf(session.account) !== null))
     const [device, limits, accounts] = await Promise.all([
-      account.deviceId(), account.cloudFinLimits?.(), [parent, ...children].some(member => member.sessions.some(session => session.account)) ? account.moveAccounts?.() : [],
+      account.deviceId(), account.cloudFinLimits?.(), needsAccounts ? account.moveAccounts?.() : [],
     ])
     const quote = groupQuote(limits)
     if (!device || !quote || quote.available < children.length + 1 || quote.centsPerHour !== parent.centsPerHour)
       throw new Error("Cloud capacity or cost changed. Check the selection and try again.")
     parent.groupDevice = device
-    for (const member of [parent, ...children]) {
+    for (const member of members) {
       member.groupDevice = device
       if (threads.threadSessions(member.thread).length !== member.sessions.length) throw new Error("Every Session must move with its Thread.")
       for (const session of member.sessions) {
-        if (session.account && !accounts?.some(row => row.harness === session.harness && row.account === session.account && (!row.expiresAt || Date.parse(row.expiresAt) > Date.now())))
+        const selected = selectionOf(session.account)
+        if (selected !== null && !accounts?.some(row => row.harness === session.harness && row.account === selected && (!row.expiresAt || Date.parse(row.expiresAt) > Date.now())))
           throw new Error(`Reconnect the selected ${session.harness} account before moving these Fins.`)
       }
     }
@@ -1737,7 +1741,7 @@ export class CloudMoves {
         plan.takesAccount = ready?.account === true
         if (!plan.takesAccount && plan.sessions.some((session) => session.account))
           throw new Error(`Update Mako on ${whereTo(plan)} before moving. This version can’t keep the selected account.`)
-        const missing = plan.sessions.find((session) => !session.account && ready?.missingSignIns?.includes(session.harness))
+        const missing = plan.sessions.find((session) => selectionOf(session.account) === null && ready?.missingSignIns?.includes(session.harness))
         if (missing) {
           const label = this.#options.harnessCloud?.label(missing.harness) ?? missing.harness
           throw new Error(`Mako Cloud has no sign-in for ${label}. Check Devices & sync in Settings before moving.`)

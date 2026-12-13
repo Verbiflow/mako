@@ -3,6 +3,12 @@ import type { AccountSwitchWait } from "./live-conversations.js"
 /** Account discovery is registry-driven, so provider modules may add more ids. */
 export type AccountHarness = string
 export type AccountProvider = string
+
+/** The CLI's own login needs no named selection. Keep the original binding for launch and change checks. */
+export function selectionOf(account: string | undefined): string | null {
+  return account === "default" ? null : account ?? null
+}
+
 /** A native sign-in Mako is running into an isolated profile. Contains no credentials. */
 export interface AccountLogin {
   id: string
