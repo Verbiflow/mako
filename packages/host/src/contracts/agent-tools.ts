@@ -415,7 +415,7 @@ export interface WaitSubscription {
   state: "registered" | "claimed" | "unsupported" | "unavailable" | "inactive"
   why?: string
 }
-export type AgentsReportResult = { id: string; deduped?: true; /** The wait this Fin armed before its result, which the result ended: arm it again to keep it. */ waitEnded?: string; delivered: "notice" | "none"; followUp?: ReportAction; subscriptions?: WaitSubscription[]; superseded?: string[]; /** Host-owned audit: repo-relative files edited outside declared `touches` when reporting `done`. */ outsideTouches?: string[] } | AgentRefused
+export type AgentsReportResult = { id: string; questionRef?: string; deduped?: true; /** The wait this Fin armed before its result, which the result ended: arm it again to keep it. */ waitEnded?: string; delivered: "notice" | "none"; followUp?: ReportAction; subscriptions?: WaitSubscription[]; superseded?: string[]; /** Host-owned audit: repo-relative files edited outside declared `touches` when reporting `done`. */ outsideTouches?: string[] } | AgentRefused
 
 /** Silent exact disposition; this never sends a reply, wakes a Fin, or grants approval. */
 export interface AgentsSettleInput {
@@ -663,6 +663,13 @@ export interface CloudHarnessStanding {
 export interface AgentsStatus {
   /** Fins by where each stands: `rollup`'s counts, with a Fin waiting out a usage limit counted queued. */
   fins: Rollup
+  /** Pending follow-ups of your Fins or entrusted to you. Use the oldest one's read arguments in your own scope. */
+  actions?: {
+    total: number
+    oldest: Pick<ReportAction, "report" | "owner" | "version"> & {
+      agents_read: { child: string; report: string } | { child: string; view: "actions" }
+    }
+  }
   /** Why the queued ones wait, by reason. */
   waits?: Partial<Record<StatusWait, number>>
   /**
@@ -1066,6 +1073,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_status",
       description: [
         `How your work stands, in one read: your ${FIN_WORD}s by state (needs someone, working, queued and why, idle, failed, done), each named one's harness and model, where it runs, age, last report and open PRs; your tree's room and the cloud's machines; what your ${SHIVER_WORD} spent by model and billing route; how much each harness has left before it runs out; and your own context left.`,
+        `Pending actions include finished work. Pass actions.oldest.agents_read to agents_read to inspect the oldest.`,
         `Call it before planning more ${FIN_WORD}s (start where there's room, on a harness with headroom) and when asked how it's going. Reading wakes nobody; reports wake you, so never poll it.`,
       ].join(" "),
       fields: {

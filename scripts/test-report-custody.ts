@@ -33,6 +33,16 @@ try {
   const sourceCaller = () => world.caller(source.conversation!)
   const A = kept(await world.agents.report(sourceCaller(), { status: "done", summary: "Review needed.", action: "Review the exact fixture PR and return a verdict.", followUp: target, clientKey: "A" }))
   const B = kept(await world.agents.report(sourceCaller(), { status: "done", summary: "Independent sibling action.", action: "Inspect the other target.", followUp: { ...target, version: "other-sha" }, clientKey: "B" }))
+  const checkSummary = async (total: number, report: string) => {
+    const actions = kept(await world.agents.status(apex.caller, {})).actions!
+    assert.equal(actions.total, total)
+    assert.equal(actions.oldest.report, report)
+    const exact = kept(await world.agents.read(apex.caller, actions.oldest.agents_read))
+    assert.equal(exact.followUp?.report, report)
+    assert.equal(actions.oldest.owner, exact.followUp?.owner)
+    assert.equal(actions.oldest.version, exact.followUp?.version)
+  }
+  await checkSummary(2, A.id)
   const settle = (version: number, disposition: Parameters<typeof world.agents.settle>[1]["disposition"], clientKey: string) => world.agents.settle(apex.caller, { to: "source", report: A.id, version, target, disposition, clientKey })
   for (const kind of ["dispatch", "handoff"] as const) {
     const before = world.store.reportAction(A.id)!
@@ -42,6 +52,7 @@ try {
     const transfer = { kind, to: "receiver", request: sent.request }
     const changed = kept(await settle(before.version, transfer, `custody-${kind}`))
     assert.equal(changed.action.owner, receiver.child)
+    await checkSummary(2, A.id)
     assert.ok((await actions()).some(a => a.report === A.id), "accepted dispatch/handoff retains original pending work")
     world.release(receiver.conversation!)
     await until(() => request().status === "failed")
@@ -54,6 +65,12 @@ try {
     assert.equal(custody.actions?.items[0]?.report, A.id)
     assert.ok("refused" in await world.agents.read(world.caller(stranger.conversation!), { child: receiver.child!, view: "actions" }), "custody view grants no sibling access")
     await world.restart()
+    await checkSummary(2, A.id)
+    const delegated = kept(await world.agents.status(world.caller(receiver.conversation!), {})).actions!
+    assert.equal(delegated.total, 1)
+    assert.deepEqual(delegated.oldest.agents_read, { child: receiver.child, view: "actions" })
+    assert.equal(kept(await world.agents.read(world.caller(receiver.conversation!), delegated.oldest.agents_read)).actions?.items[0]?.report, A.id)
+    assert.equal(kept(await world.agents.status(world.caller(stranger.conversation!), {})).actions, undefined)
     assert.ok(front(apex.conversation).includes(`action ${JSON.stringify(A.id)}`))
     assert.ok(front(receiver.conversation!).includes(`action ${JSON.stringify(A.id)}`))
     assert.ok("refused" in await world.agents.settle(world.caller(receiver.conversation!), { to: source.child!, report: A.id, version: changed.action.version, target, disposition: { kind: "dismiss", reason: "Custodian cannot decide for source Apex." }, clientKey: "wrong-custodian-authority" }))
@@ -65,6 +82,7 @@ try {
     assert.ok("refused" in await settle(before.version, transfer, `stale-${kind}`))
     kept(await settle(deferred.action.version, { kind: "reclaim", reason: "Apex will decide the retry." }, `reclaim-${kind}`))
     assert.equal(world.store.reportAction(A.id)!.owner, world.store.journalPlacement(apex.conversation)!.thread)
+    assert.equal(kept(await world.agents.status(world.caller(receiver.conversation!), {})).actions, undefined)
     assert.equal(kept(await world.agents.read(world.caller(receiver.conversation!), { child: receiver.child!, view: "actions" })).actions?.total, 0)
   }
   const sent = kept(await world.agents.send(apex.caller, { to: "receiver", text: `Successful review request for ${A.id} ${JSON.stringify(target)}`, reply: "none", clientKey: "success" }))
@@ -86,6 +104,8 @@ try {
   const page = kept(await world.agents.read(world.caller(receiver.conversation!), { child: receiver.child!, view: "actions" })).actions!
   assert.equal(page.items.length, 8)
   assert.equal(page.total, 10)
+  await checkSummary(11, A.id)
+  assert.equal(kept(await world.agents.status(world.caller(receiver.conversation!), {})).actions?.total, 10)
   const tail = kept(await world.agents.read(world.caller(receiver.conversation!), { child: receiver.child!, view: "actions", afterAction: page.next })).actions!
   assert.equal(tail.items.length, 2)
   assert.equal(new Set([...page.items, ...tail.items].map(item => item.report)).size, 10)
@@ -102,8 +122,10 @@ try {
   kept(await world.agents.stop(apex.caller, { child: "source", reason: "Stop source fixture; retain silent action recovery." }))
   await world.restart()
   assert.equal((await actions()).length, 2, "source and recipient lifecycle do not erase explicit obligations")
+  await checkSummary(2, A.id)
   const terminal = kept(await settle(world.store.reportAction(A.id)!.version, { kind: "resolve", evidence: verdict.id }, "finally-resolve"))
   assert.deepEqual((await actions()).map(a => a.report), [B.id])
+  await checkSummary(1, B.id)
   assert.ok(world.store.edges().of(source.child!)!.closedAt !== undefined, "silent resolution cannot resume stopped source native work")
   assert.ok(world.store.edges().of(receiver.child!)!.closedAt !== undefined, "silent resolution cannot resume stopped custodian native work")
   assert.ok("refused" in await settle(terminal.action.version, { kind: "reclaim", reason: "Cannot reopen resolved work." }, "cannot-reopen"))

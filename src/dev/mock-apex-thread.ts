@@ -246,6 +246,12 @@ export function apexFin(index: number, state: ChildState = CHILDREN[index]!.stat
     },
     journal
   )
+  if (fixture.name === "swipe" && entry.child && new URLSearchParams(globalThis.location?.search).get("fins") === "decisions") {
+    entry.child.questions = [371, 372].map(number => ({
+      question: "Include archived Threads in the swipe test?", done: true,
+      ask: { kind: "report", id: `report:swipe:${number}`, subject: `#${number}`, options: [{ label: "Include" }, { label: "Skip" }] },
+    }))
+  }
   const limited = LIMIT_SCENE && entry.child ? LIMIT_FINS.get(fixture.name) : undefined
   // What it waits on comes from its report, which this fixture doesn't write: said on the entry as its host would say it.
   if (state.kind === "idle" && state.waitingOn && entry.child) return { ...entry, since: state.since, child: { ...entry.child, state } }

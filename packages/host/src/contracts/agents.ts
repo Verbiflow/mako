@@ -1009,7 +1009,7 @@ export function childState(edge: ThreadParent, thread: ChildThread, journal: Chi
   // A current host-owned wait takes precedence over a progress report from the previous turn.
   const phase = latest?.status === "progress" && !thread.awaiting ? reportPhase(latest) : undefined
   // By identity, never by time: an answer settles the ask it names, and a newer ask is open whatever the clocks say.
-  const answered = journal.answered && latest && journal.answered.ask === reportAsk(latest).id ? { by: journal.answered.by, answer: journal.answered.answer } : undefined
+  const answered = journal.answered && latest && journal.answered.ask === latest.id ? { by: journal.answered.by, answer: journal.answered.answer } : undefined
   // Set aside unanswered (`AskAside`): the Fin went on past it, so it neither blocks it nor leaves a decision open.
   const aside = journal.aside !== undefined && latest !== undefined && journal.aside.ask === latest.id
   if (thread.working && !stopped) return { kind: "working", ...(thread.step && { step: thread.step }), ...(phase && { phase }), ...(answered && answerShown(journal, thread) && { answered }), ...(thread.quiet && { quiet: thread.quiet }) }
@@ -1073,12 +1073,24 @@ export function stuckWords(run: FollowedRun | undefined, name: string): string |
   return run.stopping?.stuck ? `Mako couldn't stop it: its process (${run.process.pid}) is still running, so it keeps its place until it exits.` : undefined
 }
 
+/** Never insert file names, labels, links or arbitrary artifact text into a person's answer. */
+export function reportSubject(report: Report): string | undefined {
+  const targets = report.artifacts?.filter(({ kind }) => kind === "commit" || kind === "pull-request")
+  if (targets?.length !== 1) return undefined
+  const target = targets[0]!
+  if (target.kind === "commit" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(target.ref)) return target.ref
+  if (target.kind === "pull-request" && /^(?:[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100})?#[1-9]\d{0,12}$/i.test(target.ref)) return target.ref
+  return undefined
+}
+
 /** A report's question as an ask: what it offers, keyed by the report. */
 export function reportAsk(report: Report): FinAsk {
+  const subject = reportSubject(report)
   const recommended = report.recommended !== undefined && report.recommended < (report.options?.length ?? 0) ? report.recommended : undefined
   return {
     kind: "report",
     id: report.id,
+    ...(subject && { subject }),
     ...(report.options?.length && { options: report.options }),
     ...(recommended !== undefined && { recommended }),
     ...(report.action && { action: report.action }),

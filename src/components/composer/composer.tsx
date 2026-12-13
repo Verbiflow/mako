@@ -1478,7 +1478,7 @@ export function Composer() {
     : unbriefed && liveOwnsComposer && !held
     ? `What is ${unbriefed} for, and what should it start on?`
     : addressee && liveOwnsComposer && !held
-    ? `Message ${addressee.title}`
+    ? `Send a note to ${addressee.title}`
     : planDecision && !held
     ? `Tell ${harnessTitle(planDecision.harness ?? newHarness)} what to change in the plan`
     : planning && !held && !turnRunning

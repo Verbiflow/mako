@@ -98,7 +98,7 @@ export function ChildComposerNote() {
       <div data-child-note="direct" data-addressee={addressee.name} className="flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint">
         <span title={`Straight to ${addressee.title}, with no turn of ${apexTitle ?? STARTED_IT}; it sees what you said`} className="flex h-6 min-w-0 shrink items-center gap-1.5 bg-fill-hover pr-0.5 pl-2 text-ui text-foreground">
           <StillMark harness={addressee.provider} size={16} cut="var(--fill-hover)" />
-          <span className="min-w-0 truncate">To {addressee.title}</span>
+          <span className="min-w-0 truncate">Note to {addressee.title}</span>
           <button
             type="button"
             aria-label={`Write to ${apexTitle ?? STARTED_IT} instead`}

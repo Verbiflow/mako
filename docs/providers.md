@@ -868,7 +868,18 @@ from that turn's reply, as before. While the ask waits the Fin reads as working,
 so a `wait` start and what waits `after` it hold
 (`test:fin-turn-ends`; `AgentsDeps.reportAsks`, which `AgentsWorld` leaves
 off unless a test passes `reportAsks`, so a script of one turn per Fin keeps
-its subject). A Fin whose word is progress
+its subject).
+
+A wait armed by a Fin records the request that armed it (`originRequest`).
+When that turn completes without a report, Mako keeps the wait's description
+as quiet progress, even for an empty reply or a wake already queued. This
+survives restart. A cancelled wait no longer counts, and a replacement belongs
+to the turn that armed the replacement. Explicit reports still stand. The
+wake starts a separate turn whose result can release Fins queued `after` it.
+A result reported while the Fin is idle or blocked also rechecks the queue
+immediately, even when its Apex requested no wake (`test:turn-waits`).
+
+A Fin whose word is progress
 (said this turn, or before a turn Mako's note started) that ends a turn with a
 reply and no result hasn't said it's done: its end is a report marked
 `unfinished` (kept as `failed`, so an older build never reads it as done) that
@@ -1339,7 +1350,16 @@ the account's last reading says (`room.machines`, `CloudFinLimits.running`);
 what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
-reset and how old the reading is; and its own context left. All of it is what
+reset and how old the reading is; and its own context left.
+
+In both compact and detailed status, `actions.total` counts open follow-ups
+from its Fins and those entrusted to it, even after a Fin finishes. Each
+report counts once. Pass `actions.oldest.agents_read` to `agents_read` to see
+the oldest one. The source can read the exact report. A custodian sees the
+action in its own inbox without gaining access to the source conversation.
+With no open follow-ups the `actions` field is absent.
+
+Spend and usage come from what
 memory holds: a conversation's measured turns (`conversationBuckets`, the
 composer meter's sums by model) or, out of memory, its harness's own session
 totals, else it's counted `unread` and never read in; an account's last good

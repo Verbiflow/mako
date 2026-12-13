@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { AgentsWorld, type Script } from "./lib/agents-world.ts"
+import { AgentsWorld, STARTABLE, type Script } from "./lib/agents-world.ts"
 
 /*
  * A Fin's result ends the wait it armed before it (`npm run test:turn-waits`). Seen on 2026-11-29: a Fin armed a
@@ -69,4 +70,176 @@ try {
   console.log("fin result ends its wait: ok")
 } finally {
   rmSync(root, { recursive: true, force: true })
+}
+
+// A wait can be the only thing a Fin says before yielding. A consumer queued behind it must hear the actual
+// result, whether the turn ends with a promise or with no words at all.
+const dir = mkdtempSync(join(tmpdir(), "mako-fin-wait-origin-"))
+let advance = 0
+const producers = new Map<string, { conversation: string; child: string; request: string }>()
+const yielded = new Set<string>()
+const wakes: string[] = []
+let queued = Promise.resolve()
+const batch = new AgentsWorld({ root: dir, now: () => Date.now() + advance, reportAsks: true, holdMs: 0, script: async turn => {
+  await queued
+  const name = Array.from(producers).find(([, fin]) => fin.conversation === turn.conversation)?.[0]
+  if (!name) return "ok"
+  if (turn.text.includes("Verify the result")) {
+    wakes.push(name)
+    if (name === "no-result") return ""
+    await turn.world.agents.report(turn.caller, { status: "done", summary: "Verified.", clientKey: "verified" })
+    return "Verified."
+  }
+  if (yielded.has(name)) return name === "no-result" ? "" : "ok"
+  yielded.add(name)
+  if (name === "questions") {
+    for (const status of ["blocked", "needs-input"] as const) {
+      const ask = await turn.world.agents.report(turn.caller, {
+        clientKey: status, status, summary: "Waiting.", question: `Include ${status}?`, options: [{ label: "Yes" }, { label: "No" }],
+      })
+      assert.ok(!("refused" in ask))
+    }
+    return "Waiting for both answers."
+  }
+  const arm = (key: string, seconds: number) => turn.world.agents.turnWait(turn.caller, { description: "Verify the result", seconds, clientKey: key })
+  const armed = await arm("first", 600)
+  assert.ok("outcome" in armed && armed.outcome === "armed")
+  if (name === "replace") await arm("second", 1200)
+  if (name === "cancel") await turn.world.agents.turnWait(turn.caller, { action: "cancel", clientKey: "cancel" })
+  if (name === "early") turn.world.agents.turnWaits.fireNow(armed.wait)
+  if (name === "explicit" || name === "progress") {
+    await turn.world.agents.report(turn.caller, { status: name === "explicit" ? "done" : "progress", summary: "Measurement saved.", clientKey: "measurement" })
+  }
+  return name.startsWith("empty-") ? "" : "I'll report after verification."
+} })
+try {
+  const apex = await batch.apex("codex", "full")
+  const launches = (name: string) => batch.prompts.filter(prompt => prompt.text.includes(`You're fin:use-${name},`)).length
+  const cases = [
+    ...STARTABLE.flatMap(harness => [`worker-${harness}`, `empty-${harness}`].map(name => ({ name, harness }))),
+    ...["replace", "cancel", "explicit", "progress", "early", "resume", "pause", "no-result", "reply", "questions"].map(name => ({ name, harness: "codex" })),
+  ]
+  for (const { name, harness } of cases) {
+    const start = (fin: string, after?: string[]) => batch.agents.start(apex.caller, {
+      name: fin, clientKey: fin, harness, wake: "never", brief: { objective: fin }, cwd: dir, after,
+    })
+    const { promise, resolve } = Promise.withResolvers<void>()
+    queued = promise
+    const producer = await start(name)
+    assert.ok(!("refused" in producer) && producer.conversation && producer.child)
+    const child = await start(`use-${name}`, [name])
+    assert.ok(!("refused" in child) && child.state === "queued")
+    const request = batch.live.snapshot(producer.conversation)!.requests[0]!.id
+    producers.set(name, { conversation: producer.conversation, child: producer.child, request })
+    resolve()
+    await batch.settle(300, 10_000, "ignore")
+    assert.ok(yielded.has(name), harness)
+    assert.equal(batch.prompts.find(prompt => prompt.conversation === producer.conversation)?.harness, harness)
+  }
+  const check = (elapsed: number) => {
+    for (const [name, fin] of producers) {
+      if (name === "questions") {
+        assert.equal(batch.store.armedTurnWaitOf(fin.conversation), undefined)
+        assert.equal(launches(name), elapsed > 0 ? 1 : 0)
+        assert.equal(batch.store.openReportAsks(fin.child).length, elapsed > 0 ? 0 : 2)
+        continue
+      }
+      const immediate = name === "cancel" || name === "explicit"
+      const resumed = (name === "resume" || name === "pause") && elapsed > 0
+      const woke = !immediate && !resumed && (name === "early" || elapsed > (name === "replace" ? 1200 : 600))
+      const reports = batch.store.reportsOf(fin.child)
+      const first = reports[0]!
+      assert.equal(first.status, immediate ? "done" : "progress", name)
+      assert.equal(Boolean(first.implicit), name !== "explicit" && name !== "progress", name)
+      const success = immediate || (woke && name !== "no-result") || resumed
+      assert.equal(launches(name), success ? 1 : 0, name)
+      assert.equal(wakes.filter(each => each === name).length, woke ? 1 : 0, name)
+      const wait = batch.store.turnWaitFrom(fin.conversation, fin.request)
+      assert.equal(wait?.state, immediate || resumed ? undefined : woke ? "fired" : "armed", name)
+      if (woke || resumed) {
+        const questions = name === "reply" ? ["needs-input", "needs-input"] : []
+        assert.deepEqual(reports.map(report => report.status), ["progress", ...questions, success ? "done" : "failed"])
+      }
+    }
+  }
+  check(0)
+  await batch.restart()
+  await batch.settle(300, 10_000, "ignore")
+  check(0)
+  // Acknowledging a direct note and answering one exact question leave the timer's work outstanding.
+  const reply = producers.get("reply")!
+  const ids = []
+  for (const key of ["one", "two"]) {
+    const ask = await batch.agents.report(batch.caller(reply.conversation), {
+      clientKey: key, status: "needs-input", summary: "Waiting.", question: `Include ${key}?`, options: [{ label: "Yes" }, { label: "No" }],
+    })
+    assert.ok(!("refused" in ask))
+    ids.push(ask.id)
+  }
+  const pending = () => batch.store.openReportAsks(reply.child).map(report => report.id)
+  const note = await batch.agents.direct(apex.conversation, { to: reply.child, request: randomUUID(), text: "Keep the examples." })
+  assert.ok(!("refused" in note))
+  await batch.settle(300, 10_000, "ignore")
+  assert.deepEqual(pending(), ids)
+  assert.equal(launches("reply"), 0)
+  const answer = await batch.agents.respond(apex.conversation, { fin: reply.child, request: randomUUID(), ask: ids[0], option: 1 })
+  assert.ok(!("refused" in answer))
+  await batch.settle(300, 10_000, "ignore")
+  assert.deepEqual(pending(), ids.slice(1))
+  assert.equal(launches("reply"), 0)
+  const last = await batch.agents.respond(apex.conversation, { fin: reply.child, request: randomUUID(), ask: ids[1], option: 1 })
+  assert.ok(!("refused" in last))
+  await batch.settle(300, 10_000, "ignore")
+  assert.deepEqual(pending(), [])
+  assert.equal(launches("reply"), 0, "even the final answer leaves the timer armed")
+
+  // With no timer, the older question alone must still hold the dependent after the newest is answered.
+  const questions = producers.get("questions")!
+  const open = () => batch.store.openReportAsks(questions.child).map(report => report.id)
+  const [older, newer] = open()
+  assert.ok(older && newer)
+  const side = await batch.agents.direct(apex.conversation, { to: questions.child, request: randomUUID(), text: "Keep the examples." })
+  assert.ok(!("refused" in side))
+  await batch.settle(300, 10_000, "ignore")
+  assert.deepEqual(open(), [older, newer])
+  assert.equal(launches("questions"), 0)
+  for (const ask of [newer, older]) {
+    const result = await batch.agents.respond(apex.conversation, { fin: questions.child, request: randomUUID(), ask, option: 1 })
+    assert.ok(!("refused" in result))
+    await batch.settle(300, 10_000, "ignore")
+    assert.deepEqual(open(), ask === newer ? [older] : [])
+    assert.equal(launches("questions"), ask === newer ? 0 : 1, "only the final answer can finish the untimed work")
+  }
+  assert.deepEqual(batch.store.reportsOf(questions.child).map(report => report.status), ["blocked", "needs-input", "done"])
+  // The old timer is still armed. A fresh turn that didn't arm it can finish normally.
+  const resumed = producers.get("resume")!
+  batch.live.submit(resumed.conversation, randomUUID(), "Finish now.", [])
+  await batch.settle(300, 10_000, "ignore")
+  assert.equal(launches("resume"), 1)
+  await batch.agents.turnWait(batch.caller(resumed.conversation), { action: "cancel", clientKey: "cancel-old" })
+  // Stop waiting is silent. It can't manufacture a result or lose the queued start.
+  const paused = producers.get("pause")!
+  const wait = batch.store.turnWaitFrom(paused.conversation, paused.request)!
+  assert.ok(batch.agents.stopWaiting(paused.conversation, wait.id))
+  await batch.settle(300, 10_000, "ignore")
+  assert.equal(launches("pause"), 0)
+  await batch.agents.report(batch.caller(paused.conversation), { status: "done", summary: "Finished separately.", clientKey: "finish" })
+  await batch.settle(300, 10_000, "ignore")
+  assert.equal(launches("pause"), 1, "an out-of-turn result must release the start before any unrelated activity")
+  for (const elapsed of [610, 1210]) {
+    advance = elapsed * 1000
+    batch.agents.turnWaits.check()
+    batch.agents.turnWaits.check()
+    await batch.agents.turnWaits.settled()
+    await batch.settle(300, 10_000, "ignore")
+    check(elapsed)
+  }
+  await batch.restart()
+  batch.agents.turnWaits.check()
+  await batch.settle(300, 10_000, "ignore")
+  check(1210)
+  console.log(`Fin waits across ${STARTABLE.length} harnesses and ${cases.length} pairs hold dependents through restart, replacement and expiry, with one launch per success`)
+} finally {
+  await batch.close()
+  rmSync(dir, { recursive: true, force: true })
 }

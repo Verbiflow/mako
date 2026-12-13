@@ -4152,6 +4152,14 @@ export function installMockBridge() {
         emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: conversation, revision: next.revision, updates: [], nativeAgents })) })
         return { answered: "person", child: agent.child.thread, name: agent.child.name ?? agent.title }
       }
+      if (agent.child.questions?.some(q => q.ask.id === input.ask)) {
+        const child = { ...agent.child, questions: agent.child.questions.filter(q => q.ask.id !== input.ask) }
+        const nativeAgents = { ...snapshot.nativeAgents, agents: snapshot.nativeAgents.agents.map(each => each === agent ? { ...agent, child } : each) }
+        const next = { ...snapshot, revision: snapshot.revision + 1, nativeAgents }
+        liveSnapshots.set(conversation, next)
+        emit({ type: "live-batch", batch: { id: conversation, revision: next.revision, updates: [], nativeAgents } })
+        return { answered: "report", child: child.thread, name: child.name ?? agent.title, ask: input.ask, delivery: "turn" }
+      }
       if (!open?.ask || open.ask.id !== input.ask) return { refused: "conflict", why: `${agent.child.name ?? agent.title} no longer waits on that: it was answered.` }
       const picked = input.option === undefined ? input.answer : open.ask.options?.[input.option]?.label
       const going: ChildState = { kind: "working", step: "Read your answer", ...(open.ask.kind === "report" && picked && { answered: { by: "person" as const, answer: picked } }) }

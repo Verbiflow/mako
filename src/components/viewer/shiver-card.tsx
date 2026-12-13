@@ -25,7 +25,7 @@ import {
   GitPullRequestIcon,
   SquareIcon,
 } from "lucide-react"
-import { CHILD_GROUPS, askWords, childGroup, childStateOf, finLine, openAsk, rollup, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type Rollup } from "@mako/host/contracts/children"
+import { CHILD_GROUPS, askWords, childGroup, childStateOf, finLine, openAsk, rollup, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type OpenAsk, type Rollup } from "@mako/host/contracts/children"
 import { FIN_WORD, finsWord } from "@mako/host/contracts/agents"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -126,12 +126,14 @@ function ShiverBar({
 /** A Fin needing the person: its question or command, its options as buttons, the recommended one first and labelled. */
 export const NeedsRow = memo(function NeedsRow({
   agent,
+  question,
   apex,
   apexTitle,
   onOpen,
   compact,
 }: {
   agent: NativeAgent
+  question?: OpenAsk
   apex: string
   apexTitle: string
   onOpen: (agent: NativeAgent) => void
@@ -140,8 +142,8 @@ export const NeedsRow = memo(function NeedsRow({
   useHarnessIdentity()
   const state = childStateOf(agent)
   const openable = useFinOpenable(agent)
-  const open = openAsk(state)
-  const { sent, send } = useFinAnswer(agent, apex)
+  const open = question ?? openAsk(state)
+  const { sent, send } = useFinAnswer(agent, apex, open)
   if (!open || !agent.child) return null
   const ask = open.ask
   return (
@@ -177,7 +179,7 @@ export const NeedsRow = memo(function NeedsRow({
         <span className="flex-1" />
         <ShiverElapsed agent={agent} className="text-label text-faint" />
       </div>
-      <p className="mt-1.5 pl-7 text-ui text-foreground/90">{askWords(open)}</p>
+      <p className="mt-1.5 pl-7 text-ui break-words text-foreground/90">{askWords(open)}</p>
       {ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} hint={!compact} onReview={reviewProposal} className="mt-2 pl-7" /> : null}
     </div>
   )
@@ -415,7 +417,7 @@ function ShiverCardBody({
         : row?.kind === "settled"
           ? "settled"
           : row
-          ? `child:${row.agent.nativeId}`
+          ? `child:${row.agent.nativeId}:${row.question?.ask?.id ?? ""}`
           : index
     },
   })
@@ -530,6 +532,7 @@ function ShiverCardBody({
                   </h4>
                 ) : row.group === "needs" ? (
                   <NeedsRow
+                    question={row.question}
                     agent={row.agent}
                     apex={conversation}
                     apexTitle={apexTitle}

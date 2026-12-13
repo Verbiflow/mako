@@ -860,6 +860,8 @@ CREATE TABLE IF NOT EXISTS turn_waits (
 CREATE INDEX IF NOT EXISTS turn_waits_armed ON turn_waits(conversation) WHERE state = 'armed';
 CREATE INDEX IF NOT EXISTS turn_waits_unsent ON turn_waits(at) WHERE state = 'fired' AND delivered_at IS NULL;
 CREATE INDEX IF NOT EXISTS turn_waits_request ON turn_waits(request) WHERE request IS NOT NULL;
+CREATE INDEX IF NOT EXISTS turn_waits_origin ON turn_waits(conversation, json_extract(record, '$.originRequest'))
+  WHERE json_extract(record, '$.originRequest') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS apex_messages (
   request TEXT PRIMARY KEY, sender_thread TEXT NOT NULL, thread TEXT NOT NULL, steered TEXT, record TEXT NOT NULL,
   at INTEGER NOT NULL, heard_at INTEGER);
@@ -2489,6 +2491,16 @@ export class ThreadStore {
   armedTurnWaitOf(conversation: string): TurnWait | undefined {
     this.syncVersion()
     const row = this.sql("SELECT record FROM turn_waits WHERE conversation = ? AND state = 'armed' ORDER BY at DESC, id DESC").get(conversation)
+    return row ? keptTurnWait(row) : undefined
+  }
+
+  /** A wait can fire while its originating turn is still running. Its queued note still carries the work on. */
+  turnWaitFrom(conversation: string, request: string): TurnWait | undefined {
+    this.syncVersion()
+    const row = this.sql(`SELECT record FROM turn_waits
+      WHERE conversation = ? AND json_extract(record, '$.originRequest') = ?
+      AND state IN ('armed', 'fired') AND json_extract(record, '$.cancelled') IS NULL
+      ORDER BY rowid DESC LIMIT 1`).get(conversation, request)
     return row ? keptTurnWait(row) : undefined
   }
 

@@ -54,7 +54,7 @@ assert.equal(renderToStaticMarkup(<ChildComposerNote />), "", "no hint line over
 address(APEX_CONVERSATION, dictation)
 const note = renderToStaticMarkup(<ChildComposerNote />)
 assert.match(note, /data-child-note="direct" data-addressee="dictation"/)
-assert.match(text(note), /^To Dictation fallback$/)
+assert.match(text(note), /^Note to Dictation fallback$/)
 assert.match(note, /aria-label="Write to Mobile polish instead"/)
 // `@` offers each Fin with its name and that a pick writes to it; the pick addresses the message, never a mention in it.
 assert.equal(finMentionHint(addresseeOf(fin("token-refresh"))!), "Fin · token-refresh · straight to it")

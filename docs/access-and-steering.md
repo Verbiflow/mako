@@ -251,6 +251,28 @@ the transcript then rather than at its hour. Each Fin's result woke its Apex alr
 Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose
 one Fin was done. `test-shiver-wait.ts` (in `test:turn-waits`) holds it.
 
+### Notes and answers to a Fin
+
+A Fin can ask several questions in one turn. The Inbox on the desk and phone and the Shiver show each question
+the person can answer, even after the Fin resumes work or its newest question is answered. The roster carries
+the other open questions alongside each Fin's current activity. A Fin still counts once in the activity totals.
+The Overview lists that Fin once under Needs you until its last question for the person is answered, even if
+its latest turn has finished. Each question keeps its own answer field as the roster changes. Once those questions
+are settled, a recent result can appear under New. A placed Fin's questions stay on the device that can answer them.
+
+Answer on the question itself. The answer goes to that Fin under the exact question ID. The Fin's report receipt
+and the answer share an opaque reference so identical questions can be told apart. When a report identifies one
+commit by its full hash or one pull request by number, the card and answer include that reference too.
+
+A routed reply or a Fin chosen with `@` puts **Note to** and the recipient above the composer. A note sent this
+way answers no question. A report in the turn started by a note or an exact answer does not retire the other
+questions. A Fin can still withdraw specific questions with `supersedes`. Ordinary messages inside the Fin's
+own Thread and messages from the Thread that started it keep the rules below.
+
+A Fin can acknowledge a note or answer while a timer or another blocking question still holds up the work.
+That acknowledgement leaves dependent Fins queued. Once the last blocking question is answered and no timer
+remains, the turn can finish normally. An explicit result still counts.
+
 ### When a question stops waiting
 
 A Fin's question (a report's `question`, `done` with a decision or `blocked`/`needs-input`) is live until one of
