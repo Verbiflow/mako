@@ -44,7 +44,7 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 | Concepts checked against the build | yes | yes | yes | yes | yes | yes | yes |
 | Native tool definitions | yes | yes | yes | yes | yes | yes | yes |
 | Versions | declared | declared | declared | declared | declared | declared | declared |
-| Pinned build | yes | **missing**: `harness-builds.ts` doesn't pin its tested version | declared | yes | yes | yes | yes |
+| Pinned build | yes | yes | declared | yes | yes | yes | yes |
 | Cloud sign-in | yes | yes | yes | yes | yes | yes | yes |
 | Runs in the cloud | yes | yes | **gap** | yes | yes | yes | yes |
 | Headless CLI from a shell | yes | yes | yes | yes | yes | yes | yes |
@@ -181,9 +181,9 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Entry | Asks | Declared in | Proven by | Claude Code | Codex | Cursor | OpenCode | Grok | Devin | Antigravity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Install and availability | Finding the harness here, and installing the tested build where it's missing; the person's own install is never run, updated or changed. | `live.available`, `updates` (`pinned`, `install`, `versions.bundled`) | `scripts/test-own-harness-builds.ts`; `test-runtime-updates.ts` | proven | proven | proven | proven | proven | proven | proven |
-| Pinned build | Where the vendor publishes each release's build per target, so Mako runs its own copy of `tested`, and the switch that keeps that copy from updating itself. | `updates.pinned` (`<harness>/pinned-build.ts`) | `harness-builds.ts`, written by `npx tsx scripts/pin-harness-builds.ts <harness>` and held to `tested` by its `--check` | proven | declared | default | proven | proven | proven | proven |
+| Pinned build | Where the vendor publishes each release's build per target, so Mako runs its own copy of `tested`, and the switch that keeps that copy from updating itself. | `updates.pinned` (`<harness>/pinned-build.ts`) | `harness-builds.ts`, written by `npx tsx scripts/pin-harness-builds.ts <harness>` and held to `tested` by its `--check` | proven | proven | default | proven | proven | proven | proven |
 | Cloud sign-in | The sign-in a device runs it under, exported to a cloud machine, refresh token withheld. | `accounts.cloudSignIn` | `test-cloud-sign-ins.ts` | proven | proven | proven | proven | proven | proven | proven |
-| Cloud machine | A cloud machine runs it at its tested build, as Mako's copy runs on a device. | `updates.versions.tested`, `updates.pinned` | the machine image's build; `scripts/test-own-harness-builds.ts` | proven | declared | proven | proven | proven | proven | proven |
+| Cloud machine | A cloud machine runs it at its tested build, as Mako's copy runs on a device. | `updates.versions.tested`, `updates.pinned` | the machine image's build; `scripts/test-own-harness-builds.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Runs in the cloud | A Mako Cloud machine runs it as the person: its build in the machine image, their sign-in carried, a session there proven. Every place that puts work in the cloud reads this (a cloud start, a move, a Fin placed or moved there, a fallback, an automation's cloud run) and never takes a harness without it. The expectation is yes: a harness without it is a gap to close. | `cloud` (`cloudAvailable(via, verified)`, or `cloudMakoLacks`/`cloudHarnessLacks` with why) | the run `cloud.verified` names | proven | proven | **gap** | proven | proven | proven | proven |
 
 ## Families
