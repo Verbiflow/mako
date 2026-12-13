@@ -83,9 +83,11 @@ export function machineCloudFinsPath(machine: string): string {
   return `/v1/machines/${encodeURIComponent(machine)}/cloud-fins`
 }
 
+const OriginalStart = z.string().startsWith("start:").max(512)
+
 /** The source owns these generations. Release adds one and the destination claim adds another. */
 export const CloudFinMoveSchema = z.object({
-  op: z.string().startsWith("start:").max(512),
+  op: OriginalStart,
   parent: z.uuid(), session: z.uuid(), generation: Count, cloud: CloudThreadId, group: z.uuid(),
   child: z.uuid(), move: z.uuid(),
   sessions: z.array(z.object({ id: z.uuid(), generation: Count }).strict()).min(1).max(256),
@@ -97,7 +99,7 @@ export function finMoveOp(moving: Pick<CloudFinMove, "session" | "move">): strin
   return `start:${moving.session}:move:${moving.move}`
 }
 
-export const CloudFinRouteSchema = z.object({ thread: CloudThreadId, move: z.uuid(), child: z.uuid(), op: CloudFinMoveSchema.shape.op }).strict()
+export const CloudFinRouteSchema = z.object({ thread: CloudThreadId, move: z.uuid(), child: z.uuid(), op: OriginalStart }).strict()
 export type CloudFinRoute = z.infer<typeof CloudFinRouteSchema>
 export const CloudFinLocationSchema = z.enum(["source", "cloud", "pending"])
 export type CloudFinLocation = z.infer<typeof CloudFinLocationSchema>
