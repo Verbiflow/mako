@@ -4120,8 +4120,10 @@ export class Agents implements AgentOperations, ConversationChildren {
         (now.machine && (now.machine.name !== proof.machine || now.machine.generation > proof.generation))) return
     const standing = proof.standing
     const epoch = now.epoch ?? 1
+    // A passive list can advance this writer's mark after the report was taken.
+    // Idle must still be newer than every mark the parent saw on this turn.
     if (standing && reportSha256 && !standing.working && now.working && standing.heard === epoch &&
-        now.said?.owner === standing.before.owner && now.said.seq === standing.before.seq &&
+        now.said?.owner === standing.before.owner && now.said.seq >= standing.before.seq &&
         standing.owner === standing.before.owner && newerSaid(now.said, standing) && (now.machine?.generation ?? 1) === proof.generation) {
       this.placedStands(edge.child, false, epoch, { owner: standing.owner, seq: standing.seq },
         { name: proof.machine, generation: proof.generation }, true)

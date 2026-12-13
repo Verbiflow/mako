@@ -924,7 +924,7 @@ async function separateMachines(): Promise<void> {
   } finally { await world.close() }
 }
 
-async function savedStanding(): Promise<void> {
+async function savedStanding(listBetween = false): Promise<void> {
   const world = await placed()
   const { mac, apex, child, cloud, account, there } = world
   try {
@@ -938,14 +938,17 @@ async function savedStanding(): Promise<void> {
     const report = await world.report("one", "Keep the question open.")
     await until("the parent to take the report", () => summaries(mac, child).length === 1)
     const digest = createHash("sha256").update(treeNoticeIdentity({ id: noticeIdOf(child, report.id), child, parent: account.apex!, report })).digest("hex")
+    const before = mac.world.store.edges().of(child)!.placed!.said!
+    if (listBetween) await mac.world.agents.list(apex.caller, {})
     mac.offline()
     await mac.world.restart()
     cloud.asleep = true
-    const placed = mac.world.store.keepPlaced(child, { recorded: true })!.placed!
-    const before = placed.said!
-    const standing = { before, owner: before.owner, seq: before.seq + 1, working: false, heard: 1 }
+    const current = mac.world.store.keepPlaced(child, { recorded: true })!.placed!.said!
+    assert.equal(current.owner, before.owner)
+    if (listBetween) assert.ok(current.seq > before.seq, "a passive list advanced the same writer's mark")
+    const standing = { before, owner: before.owner, seq: current.seq + 2, working: false, heard: 1 }
     const answer = (ask: TreeEvidenceAsk) => ({ ask, machine: cloud.name, generation: 1, standing })
-    for (const wrong of ["digest", "session", "child", "generation", "owner", "turn", "mark", "writer"]) {
+    for (const wrong of ["digest", "session", "child", "generation", "owner", "turn", "mark", "writer", "same", "older"]) {
       account.evidence = async ask => {
         assert.equal(ask.reportSha256, digest)
         const result = answer(ask)
@@ -956,7 +959,9 @@ async function savedStanding(): Promise<void> {
         if (wrong === "owner") result.machine = "m-ffffffffffffffff"
         if (wrong === "writer") result.standing = { ...standing, owner: before.owner + 1 }
         if (wrong === "turn") result.standing = { ...standing, heard: 2 }
-        if (wrong === "mark") result.standing = { ...standing, before: { ...before, seq: before.seq + 1 } }
+        if (wrong === "mark") result.standing = { ...standing, before: { ...before, seq: current.seq + 1 } }
+        if (wrong === "same") result.standing = { ...standing, seq: current.seq }
+        if (wrong === "older") result.standing = { ...standing, seq: current.seq - 1 }
         return result
       }
       await saved()
@@ -968,7 +973,10 @@ async function savedStanding(): Promise<void> {
       return answer(ask)
     }
     const wakes = wakesOf(mac, apex.conversation).length
-    mac.world.agents.knock()
+    if (listBetween) {
+      await saved()
+      assert.equal(mac.world.store.edges().of(child)?.placed?.working, false, "idle follows both the receipt and the passive list")
+    } else mac.world.agents.knock()
     await until("the parent to verify the earlier receipt", () => !mac.world.store.edges().of(child)?.placed?.working)
     assert.equal(compared, true)
     await saved()
@@ -1208,6 +1216,7 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["reordered", reorderedStanding],
   ["incomplete", incompleteStanding],
   ["saved", savedStanding],
+  ["saved-list", () => savedStanding(true)],
   ["knock", knockLeavesMachinesAsleep],
   ["devices", deviceToDeviceUnchanged],
 ]

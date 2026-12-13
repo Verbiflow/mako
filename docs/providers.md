@@ -1192,8 +1192,10 @@ runtime link nor its version changes.
 
 On reconnect, if a passive list cannot confirm a working cloud Fin,
 the original parent can compare the last report it kept with the update.
-The same writer must have advanced the exact mark the parent took on
-that turn. A conflicting listing, changed owner, revoked device or missing
+The parent's mark may have advanced since the report through a passive
+list. It must be at least the mark on the report and still older than
+the idle update from the same writer on that turn.
+A conflicting listing, changed owner, revoked device or missing
 report leaves the work unconfirmed. A verified idle update changes the
 cached standing once. It cannot answer a question, replay a brief or
 start queued work.
