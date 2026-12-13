@@ -2189,10 +2189,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     moves: live.moves,
     tree: (thread, planning) => late.conversations?.agents?.treePlace(thread, planning) ?? {},
     movableFins: (thread) => late.conversations?.agents?.movableFins(thread) ?? [],
-    checkMovingFin: (parent, child, op, device, following) => {
+    checkMovingFins: (parent, selected, device, following) => {
       const agents = late.conversations?.agents
       if (!agents) throw new Error("Reconnect this device to move the Fins.")
-      agents.checkMovingFin(parent, child, op, device, following)
+      agents.checkMovingFins(parent, selected, device, following)
     },
     prepareTree: async (thread, destination) => {
       const agents = late.conversations?.agents

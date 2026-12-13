@@ -1907,40 +1907,49 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** A child may follow only the parent whose exact start is already at the selected destination. */
-  checkMovingFin(parent: string, child: string, op: string, device: string, following: boolean): void {
+  checkMovingFins(parent: string, selected: readonly { child: string; op: string }[], device: string, following: boolean): void {
     const store = this.store()
-    const edge = store?.edges().of(child)
     const source = this.deps.tree?.source?.()
     const changed = "The selection or device access changed. Check the Thread and its Fins before moving them again."
-    if (!store || !edge || !source || edge.parent !== parent || edge.op !== op || edge.closedAt !== undefined || edge.placed || edge.run || edge.origin !== "started" || this.stopped) throw new Error(changed)
-    if (device.startsWith("t-")) {
-      const ceiling = following ? edge.remote?.access : this.tierOf(this.apexOfEdge(edge))
-      const allowed = ceiling && childAccess(ceiling, edge.asked.access)
-      for (const id of this.conversationsOfThread(child)) {
-        const tier = this.tierOfConversation(id)
-        if (!allowed || !tier || !childAccess(allowed, tier) || !childAccess(this.placedCeiling(), tier))
-          throw new Error("Check the access granted to " + edge.name + " before moving it.")
-      }
-    }
-    if (following) {
-      if (edge.remote?.source?.account !== source || edge.remote.device !== device || store.execution(edge.parentSession)?.state !== "elsewhere" ||
-          !childAccess(this.placedCeiling(), edge.remote.access)) throw new Error(changed)
-    } else if (!this.canRoute(edge)) throw new Error(changed)
-    if (store.edges().children(child).some((entry) => entry.closedAt === undefined) || this.queuedOf(child).length || [...this.starts.values()].some((start) => start.thread === child))
-      throw new Error(`${edge.name} leads other Fins. Move only the parent while they work.`)
-    const work = new Set(following ? [child] : [parent, child])
+    if (!store || !source || this.stopped) throw new Error(changed)
+    const edges = store.edges()
     const pending = store.pendingActionThreads()
-    if (store.armedTurnWaits().some((wait) => work.has(wait.thread)) || [...work].some((id) => pending.has(id)) ||
-        store.openReportAsks(child).length || store.undeliveredReports().some(({ report }) => report.child === child && !quietProgress(report)))
-      throw new Error(`Finish the wait or answer the pending report for ${edge.name} before moving its work.`)
-    for (const id of work) {
+    const waits = new Set(store.armedTurnWaits().map(wait => wait.thread))
+    const starts = new Set([...this.starts.values()].map(start => start.thread))
+    const reports = new Set<string>(store.undeliveredReports().filter(({ report }) => !quietProgress(report)).map(({ report }) => report.child))
+    const work = new Map<string, string>()
+    for (const { child, op } of selected) {
+      const edge = edges.of(child)
+      if (!edge || edge.parent !== parent || edge.op !== op || edge.closedAt !== undefined || edge.placed || edge.run || edge.origin !== "started") throw new Error(changed)
+      if (device.startsWith("t-")) {
+        const ceiling = following ? edge.remote?.access : this.tierOf(this.apexOfEdge(edge))
+        const allowed = ceiling && childAccess(ceiling, edge.asked.access)
+        for (const id of this.conversationsOfThread(child)) {
+          const tier = this.tierOfConversation(id)
+          if (!allowed || !tier || !childAccess(allowed, tier) || !childAccess(this.placedCeiling(), tier))
+            throw new Error("Check the access granted to " + edge.name + " before moving it.")
+        }
+      }
+      if (following) {
+        if (edge.remote?.source?.account !== source || edge.remote.device !== device || store.execution(edge.parentSession)?.state !== "elsewhere" ||
+            !childAccess(this.placedCeiling(), edge.remote.access)) throw new Error(changed)
+      } else if (!this.canRoute(edge)) throw new Error(changed)
+      if (edges.children(child).some((entry) => entry.closedAt === undefined) || this.queuedOf(child).length || starts.has(child))
+        throw new Error(`${edge.name} leads other Fins. Move only the parent while they work.`)
+      if (store.openReportAsks(child).length || reports.has(child))
+        throw new Error(`Finish the wait or answer the pending report for ${edge.name} before moving its work.`)
+      if (!following) work.set(parent, edge.name)
+      work.set(child, edge.name)
+    }
+    for (const [id, name] of work) {
+      if (pending.has(id) || waits.has(id)) throw new Error(`Finish the wait or answer the pending report for ${name} before moving its work.`)
       for (const conversation of this.conversationsOfThread(id)) {
         const live = this.deps.live
         const held = live.held(conversation) ?? live.snapshot(conversation)
         if (!held || live.switching(conversation) || held.permissions.length || live.waitingOn(conversation) || live.pendingAsk(conversation) ||
             held.requests.some((request) => request.status === "queued" || request.status === "held") ||
             pendingWake({ ...held.session, status: "ready" }, held.nativeAgents, this.now()))
-          throw new Error(`Finish approvals, queued messages and background work before moving ${edge.name} with its parent.`)
+          throw new Error(`Finish approvals, queued messages and background work before moving ${name} with its parent.`)
       }
     }
   }

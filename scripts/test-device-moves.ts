@@ -381,9 +381,9 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
   // routes with the real checkpoint, device dispatcher, handover journal and both stores.
   const hooks: Partial<CloudMovesOptions> = {
     movableFins: () => fins,
-    checkMovingFin: (_parent, child, _op, target, following) => {
+    checkMovingFins: (_parent, selected, target, following) => {
       assert.equal(target, destination.id)
-      if (child === refused) throw new Error("A Fin has a pending approval")
+      if (selected.some(({ child }) => child === refused)) throw new Error("A Fin has a pending approval")
       assert.equal(source.store.execution(parent.session)?.state === "elsewhere", following)
     },
     tree: (thread, planning) => thread === parent.thread ? { fins: planning ? [] : fins.map(() => ({ state: { kind: "working" } })) } : { apex: {} },

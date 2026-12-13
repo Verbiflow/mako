@@ -383,7 +383,7 @@ export type CloudMovesOptions = {
   finEdge?(child: ThreadId): ThreadParent | undefined
   nativeVersion?(harness: string): string | null
   movableFins?(thread: ThreadId): Array<{ child: ThreadId; name: string; op: string; conversation: string }>
-  checkMovingFin?(parent: ThreadId, child: ThreadId, op: string, device: string, following: boolean): void
+  checkMovingFins?(parent: ThreadId, selected: readonly { child: ThreadId; op: string }[], device: string, following: boolean): void
   /** Register local reporters only for a real move to a host that accepts them. */
   prepareTree?(thread: ThreadId, destination: string): Promise<FinDeparture>
   resumeTree?(thread: ThreadId): void
@@ -1185,7 +1185,7 @@ export class CloudMoves {
       if (target?.withFins) {
         const ids = new Set(target.withFins)
         const selected = (this.#options.movableFins?.(plan.thread) ?? []).filter((fin) => ids.has(fin.child))
-        if (!selected.length || ids.size !== target.withFins.length || selected.length !== ids.size || !this.#options.checkMovingFin || !this.#cut(plan.thread))
+        if (!selected.length || ids.size !== target.withFins.length || selected.length !== ids.size || !this.#options.checkMovingFins || !this.#cut(plan.thread))
           throw new Error("The selection of local Fins changed. Choose which Fins to move again.")
         if (!groupAccount || groupAccount !== this.#options.account()?.accountId?.()) throw new Error("Reconnect the account that started the move.")
         plan.groupAccount = groupAccount
@@ -1448,10 +1448,11 @@ export class CloudMoves {
   }
 
   #checkGroup(plan: Plan, children: Plan[]): void {
-    const check = this.#options.checkMovingFin
+    const check = this.#options.checkMovingFins
     this.#checkAccount(plan)
     if (!check) throw new Error("This host cannot move the selected Fins.")
-    for (const child of plan.following ? [plan] : children) {
+    const selected = plan.following ? [plan] : children
+    const members = selected.map(child => {
       if (!child.following) throw new Error("A selected Fin has no parent.")
       const binding = child.binding
       if (binding) {
@@ -1466,8 +1467,9 @@ export class CloudMoves {
               return current?.generation !== generation || (current.state !== "here" && !(current.state === "leaving" && current.move === child.move))
             })) throw new Error("A Session changed owners during the move.")
       }
-      check(child.following.parent, child.thread, child.following.op, plan.to?.device ?? child.binding?.cloud ?? plan.cloudThread, !!plan.following)
-    }
+      return { child: child.thread, op: child.following.op }
+    })
+    check(plan.following?.parent ?? plan.thread, members, plan.to?.device ?? plan.binding?.cloud ?? plan.cloudThread, !!plan.following)
     for (const member of [plan, ...children]) {
       for (const session of member.sessions) {
         const live = this.#options.session(session.conversationId)

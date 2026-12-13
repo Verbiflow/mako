@@ -26,6 +26,7 @@ import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { MoveNotQuietError } from "@mako/host/conversations/live-moves"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runtime-value"
+import type { ThreadId } from "@mako/host/contracts/thread-identity"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
@@ -269,7 +270,7 @@ const ReadyFolderSchema = z.object({ folder: z.string() })
 
 async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost" | "race") {
   const device = randomUUID()
-  const fins: Array<{ conversation: string; child: string; name: string; op: string; cwd: string }> = []
+  const fins: Array<{ conversation: string; child: ThreadId; name: string; op: string; cwd: string }> = []
   const paused: string[] = []
   const cancelled: string[] = []
   const placed: string[] = []
@@ -323,15 +324,15 @@ async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost"
       } },
       nativeVersion: () => "1",
       movableFins: () => fins,
-      finEdge: child => base.threads()?.edges().of(child),
-      checkMovingFin: (_parent, child, _op, _target, following) => {
-        if ((scenario === "partial" && following && child === fins[1]!.child) || (scenario === "race" && placed.length)) throw new Error("A message arrived.")
+      finEdge: child => s.threads.edges().of(child),
+      checkMovingFins: (_parent, selected, _target, following) => {
+        if ((scenario === "partial" && following && selected[0]?.child === fins[1]!.child) || (scenario === "race" && placed.length)) throw new Error("A message arrived.")
       },
       tree: (thread, planning) => thread === s.thread ? { fins: planning ? [] : fins.map(() => ({ state: { kind: "working" } })) } : { apex: {} },
       prepareTree: async (_thread, destination) => () => fins.map(({ child, op }) => ({ child, op, remote: { account: true, device: destination, access: "ask", source: { account: "fixture", device, name: "Source" } } })),
       carriesTree: () => true,
       carriedTree: thread => {
-        const edges = base.threads()!.edges().children(thread)
+        const edges = s.threads.edges().children(thread)
         if (!edges[0]?.remote) return undefined
         return { fins: edges.map(({ remote: _remote, ...edge }) => ({ ...edge, placed: { recorded: true, routed: true, working: true, target: { kind: "device", device, name: "Source" } } })) }
       },
