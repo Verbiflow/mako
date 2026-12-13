@@ -15,6 +15,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import { decodeOperation, ThreadFileHistorySchema } from "@mako/protocol"
+import type { CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { MoveCarrySchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest } from "@mako/protocol/moves"
 import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
@@ -264,7 +265,117 @@ const plan = (s: Setup, id: string) => PlanSchema.parse(JSON.parse(readFileSync(
 const CarryArrivalSchema = z.object({ carry: z.object({ sha256: z.string() }).loose().optional() }).loose()
 const CarryPlanSchema = z.object({ carry: z.object({ ref: z.object({ sha256: z.string() }).loose(), manifest: MoveCarrySchema }).optional() }).loose()
 
+async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost" | "race") {
+  const device = randomUUID()
+  const fins: Array<{ conversation: string; child: string; name: string; op: string; cwd: string }> = []
+  const paused: string[] = []
+  const cancelled: string[] = []
+  const placed: string[] = []
+  const limits: CloudFinStatus = { moves: true, at: clock, day: "2026-01-01", runningSandboxes: 0, reservedTodayCents: 0, planSandboxes: 5, sandboxCentsPerHour: 4, dailySpendCents: 500, spentTodayCents: 0 }
+  const held = (start: CloudFinStart, phase: "reserved" | "running" | "cancelled") => ({
+    ...start, by: device, phase, cancel: phase === "cancelled", at: clock, generation: 1, planRevision: 1, leaseUntil: clock + 1000, retireUntil: 0, reservedCents: 1,
+  })
+  let lost = scenario === "lost"
+  let reserves = 0
+  const s = setup("group-" + scenario, { make: base => {
+    const account = base.account()!
+    return {
+      ...base,
+      account: () => ({
+        ...account, accountId: () => "fixture", deviceId: async () => device, cloudFinLimits: async () => limits,
+        reserveCloudFin: async start => scenario === "limit" && ++reserves === 2
+          ? { ok: false, reason: "slots", limits } : { ok: true, reservation: held(start, "reserved"), limits },
+        startCloudFin: async start => {
+          placed.push(start.thread)
+          return { ok: true, reservation: held(start, "running"), thread: start.thread, machine: "m-0000000000000001", folder: start.folder! }
+        },
+        cancelCloudFin: async start => {
+          cancelled.push(start.thread)
+          return { ok: true, reservation: held(start, "cancelled"), limits }
+        },
+        moveAnswer: async (thread, id, wait) => {
+          const answer = await account.moveAnswer(thread, id, wait)
+          if (lost && answer && thread === placed[0]) throw new CloudRecoveryError(true)
+          return answer
+        },
+      }),
+      session: id => {
+        const fin = fins.find(each => each.conversation === id)
+        return fin ? { harness: "codex", nativeId: fin.name, nativePath: "/codex/" + fin.name + ".jsonl", cwd: fin.cwd, currentMode: "access:auto" } : base.session(id)
+      },
+      remembered: () => ({ modeId: "access:auto" }),
+      checkout: id => {
+        const fin = fins.find(each => each.conversation === id)
+        return fin ? { path: fin.cwd, worktrees: [{ path: fin.cwd }] } : base.checkout(id)
+      },
+      sendRecords: async (link, paths) => (await base.sendRecords(link, paths)).map((record, i) => ({ ...record, nativeId: paths[i]!.split("/").at(-1)!.split(".")[0]! })),
+      cloud: { ...base.cloud, callThread: async (thread, channel, args, id, options) => {
+        if (channel !== "mako:move-ready") return base.cloud.callThread(thread, channel, args, id, options)
+        const { folder } = z.object({ folder: z.string() }).parse(args[0])
+        return encodeRuntimeValue({ folder, tree: true, carry: true, promptActor: true, promptHold: true, account: true,
+          ...scenario !== "old" && { nativeGroup: { codex: "1" } } })
+      } },
+      live: { ...base.live, handOff: async id => {
+        paused.push(id)
+        return { requestId: randomUUID(), stopped: [] }
+      } },
+      nativeVersion: () => "1",
+      movableFins: () => fins,
+      finEdge: child => base.threads()?.edges().of(child),
+      checkMovingFin: (_parent, child, _op, _target, following) => {
+        if ((scenario === "partial" && following && child === fins[1]!.child) || (scenario === "race" && placed.length)) throw new Error("A message arrived.")
+      },
+      tree: (thread, planning) => thread === s.thread ? { fins: planning ? [] : fins.map(() => ({ state: { kind: "working" } })) } : { apex: {} },
+      prepareTree: async (_thread, destination) => () => fins.map(({ child, op }) => ({ child, op, remote: { account: true, device: destination, access: "ask", source: { account: "fixture", device, name: "Source" } } })),
+      carriesTree: () => true,
+      carriedTree: thread => {
+        const edges = base.threads()!.edges().children(thread)
+        if (!edges[0]?.remote) return undefined
+        return { fins: edges.map(({ remote: _remote, ...edge }) => ({ ...edge, placed: { recorded: true, routed: true, working: true, target: { kind: "device", device, name: "Source" } } })) }
+      },
+    }
+  } })
+  const parent = s.threads.journalPlacement(s.conversation)!
+  for (const name of ["one", "two", "three"]) {
+    const conversation = randomUUID()
+    const { thread: child } = s.threads.registerJournal({ conversationId: conversation, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: name, path: "/codex/" + name + ".jsonl" }] }, s.threads.person())
+    const cwd = join(s.folder, name)
+    sh(root, "clone", "--quiet", join(s.folder, "remote.git"), cwd)
+    sh(cwd, "checkout", "--quiet", "-b", "mako/" + name)
+    const op = "start:" + parent.session + ":" + name
+    s.threads.keepEdge({ parent: parent.thread, parentSession: parent.session, child, op, name, role: "worker", origin: "started", asked: { brief: { objective: name } }, createdAt: clock++, startedBy: { kind: "agent", session: parent.session } })
+    fins.push({ conversation, child, op, name, cwd })
+  }
+  const id = move()
+  const before = performance.now()
+  const cpu = process.cpuUsage()
+  const result = await s.moves.move(s.conversation, id, { why: "asked" }, { to: { cloud: true, withFins: fins.map(fin => fin.child), centsPerHour: 4 } })
+  const usage = process.cpuUsage(cpu)
+  console.log("group", scenario, Math.round(performance.now() - before), "ms", Math.round((usage.user + usage.system) / 1000), "ms CPU")
+  if (scenario === "limit" || scenario === "old" || scenario === "race") {
+    assert.equal(result.kind, "kept-here", JSON.stringify(result))
+    assert.deepEqual(paused, [])
+    assert.equal(cancelled.length, scenario === "limit" ? 2 : 3, JSON.stringify(result))
+    return
+  }
+  assert.ok(result.kind === "moved", JSON.stringify(result))
+  assert.equal(new Set(placed).size, 3)
+  assert.equal(s.gateway.made.length, 1, "only the parent needs a separate create")
+  assert.deepEqual(result.fins?.map(fin => fin.at), scenario === "lost" ? ["unconfirmed", "source", "source"] :
+    scenario === "partial" ? ["destination", "source", "destination"] : ["destination", "destination", "destination"], JSON.stringify(result))
+  assert.equal(cancelled.length, scenario === "lost" ? 2 : scenario === "partial" ? 1 : 0)
+  if (lost) {
+    lost = false
+    const fresh = s.fresh()
+    await fresh.settle()
+    const recovered = await fresh.move(s.conversation, id)
+    assert.ok(recovered.kind === "moved" && recovered.fins?.[0]?.at === "destination", JSON.stringify(recovered))
+    assert.equal(s.gateway.handOvers.size, 2)
+  }
+}
+
 try {
+  for (const scenario of ["all", "old", "limit", "partial", "lost", "race"] as const) await cloudGroup(scenario)
   {
     const s = setup("group-selection")
     s.work.running = "active"

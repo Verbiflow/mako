@@ -970,7 +970,7 @@ export class CloudMoves {
       }
       this.#leaving.set(plan.move, plan.thread)
       this.#milestones.set(plan.move, { released: deferred(), handed: deferred() })
-      const work = this.#resume(plan).finally(() => this.#ended(plan.move))
+      const work = (plan.binding && plan.recovery ? this.#checkRecovery(plan) : this.#resume(plan)).finally(() => this.#ended(plan.move))
       this.#running.set(plan.move, work)
       await work.catch((error: Error) => hostWarn("moves", "a move a stopped host left couldn't be settled yet", { move: plan.move, error: error.message }))
     }
@@ -1386,7 +1386,7 @@ export class CloudMoves {
       if (owner?.state !== "here" || owner.owner.kind !== "device") throw new Error("The owner of a selected Session changed.")
       return owner.generation
     }
-    const placements = await mapLimit(children, 3, async child => {
+    const placements = await mapLimit(children.map((child, i) => ({ child, fin: group[i]! })), 3, async ({ child, fin }) => {
       const edge = this.#options.finEdge?.(child.thread)
       if (!edge || edge.op !== child.following?.op || edge.parent !== parent.thread || !parent.sessions.some(session => session.session === edge.parentSession))
         throw new Error("The Fin selection changed. Choose the Fins again.")
@@ -1399,20 +1399,26 @@ export class CloudMoves {
       const op = finMoveOp(moving)
       child.cloudThread = await cloudFinThread(op)
       const start = { thread: child.cloudThread, op, inputSha256: await finMoveDigest(where) }
-      return { child, start, where }
+      return { child, start, where, fin }
     })
     this.#checkGroup(parent, children)
-    for (const [index, placement] of placements.entries()) group[index]!.reservation = placement.start
-    await this.#write(parent)
     const owns = (request: typeof placements[number]["start"], held: typeof placements[number]["start"] & { by: string; cancel: boolean }) =>
       held.by === device && !held.cancel && request.op === held.op && request.thread === held.thread && request.inputSha256 === held.inputSha256
-    await mapLimit(placements, 3, async ({ start }) => {
-      this.#checkAccount(parent)
-      const answer = await account.reserveCloudFin!(start)
-      if (!answer.ok) throw new Error(`Mako Cloud couldn’t reserve the selected Fins (${answer.reason}). Check your limits or choose fewer Fins.`)
-      if (!owns(start, answer.reservation) || answer.reservation.phase !== "reserved" || groupQuote(answer.limits)?.centsPerHour !== parent.centsPerHour)
-        throw new Error("The Fin reservation or price changed. Check the selection again.")
-    })
+    for (let first = 0; first < placements.length; first += 3) {
+      const batch = placements.slice(first, first + 3)
+      for (const { start, fin } of batch) fin.reservation = start
+      await this.#write(parent)
+      await mapLimit(batch, 3, async ({ start, fin }) => {
+        this.#checkAccount(parent)
+        const answer = await account.reserveCloudFin!(start)
+        if (!answer.ok || !owns(start, answer.reservation) || answer.reservation.phase !== "reserved") {
+          delete fin.reservation
+          throw new Error("Mako Cloud couldn’t reserve the selected Fins. Check your limits or choose fewer Fins.")
+        }
+        if (groupQuote(answer.limits)?.centsPerHour !== parent.centsPerHour)
+          throw new Error("The Fin price changed. Check the selection again.")
+      })
+    }
     await this.#ahead(parent)
     await mapLimit(placements, 3, async ({ child, start, where }) => {
       this.#checkAccount(parent)
@@ -1767,7 +1773,7 @@ export class CloudMoves {
     // Staging reads the immutable checkpoint already sent. The local refresh can overlap that round trip.
     await Promise.all([
       stageFin ? stageFin(stage) : stage(),
-      this.#refreshAhead(plan).catch((error: Error) => hostWarn("moves", "a move's checkout wasn't brought up to date before the release", { move: plan.move, error: error.message })),
+      !plan.groupDevice && this.#refreshAhead(plan).catch((error: Error) => hostWarn("moves", "a move's checkout wasn't brought up to date before the release", { move: plan.move, error: error.message })),
     ])
     plan.timings.ahead = Date.now() - plan.began
     if (!stageFin) await this.#write(plan)
@@ -2135,7 +2141,8 @@ export class CloudMoves {
       const { read, left } = await readOutside(this.#options.outside?.(plan.thread) ?? [], plan.project ?? plan.folder)
       const history = this.#options.history?.(plan.thread)
       const tree = plan.takesTree || this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
-      if (tree && plan.groupDevice && plan.group) {
+      if (plan.groupDevice && plan.group && plan.handoff && !tree) throw new Error("The selected Fin report routes are missing.")
+      if (tree && plan.groupDevice && plan.group && plan.handoff) {
         const selected = new Map(plan.group.map(fin => [fin.child, fin]))
         tree.fins = tree.fins.map(raw => {
           const edge = ThreadParentSchema.parse(raw)
@@ -2229,6 +2236,7 @@ export class CloudMoves {
     })
     for (const session of plan.sessions) {
       const went = sent.find((each) => each.harness === session.harness && each.nativeId === session.nativeId)
+      if (plan.groupDevice && !went?.holdings) throw new Error("A selected Session has no confirmed records. Check it before moving again.")
       if (went) session.holdings = went.holdings
     }
   }
