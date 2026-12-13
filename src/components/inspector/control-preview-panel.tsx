@@ -120,7 +120,8 @@ export function ControlPreviewPanel() {
           >
             {preview?.window ? (
               <NativeControlPreview
-                key={`${conversationId}:${preview.window.pid}:${preview.window.windowId}`}
+                key={controlPreviewKey(preview)}
+                sourceId={preview.activity.sourceId}
                 id={conversationId}
                 poster={frame ?? undefined}
                 className="block h-auto w-full object-contain"
@@ -135,7 +136,8 @@ export function ControlPreviewPanel() {
               />
             ) : preview?.page !== undefined && !preview.paused ? (
               <DeskControlPreview
-                key={`${conversationId}:${preview.page}`}
+                key={controlPreviewKey(preview)}
+                sourceId={preview.activity.sourceId}
                 id={conversationId}
                 page={preview.page}
                 frame={frame ?? undefined}
@@ -153,7 +155,7 @@ export function ControlPreviewPanel() {
               />
             ) : null}
             {/* Every kind: a tab's pointer comes from its input, an app window's from the driver's clicks. */}
-            {activity ? <ControlPreviewPointer id={conversationId} live={!preview?.paused} /> : null}
+            {activity ? <ControlPreviewPointer key={activity.sourceId} sourceId={activity.sourceId} id={conversationId} live={!preview?.paused} /> : null}
             <span
               aria-hidden
               className="glass-control absolute right-2 bottom-2 flex h-6 items-center gap-1 rounded-full px-2 text-label text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"

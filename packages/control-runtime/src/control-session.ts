@@ -1468,7 +1468,7 @@ export function createControlSession(
       windowId: args.window_id,
     }).data
     const target = `Window ${String(args.window_id ?? "selected")} · app ${String(args.pid ?? "selected")}`
-    observations.submit({
+    const visit = observations.submit({
       operation: tool.name,
       target,
       status: "running",
@@ -1580,7 +1580,7 @@ export function createControlSession(
       status: result.isError ? "error" : "observed",
       image,
       window: capturedWindow,
-    })
+    }, visit)
     return result
   }
   const invokeTool = driverInvoker()

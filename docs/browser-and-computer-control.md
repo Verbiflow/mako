@@ -736,11 +736,46 @@ in the transcript's top-right corner (`ControlPreviewOverlay`, the `transcript.o
   card was. Every picture path paints the device pixels it occupies: frames through the painter
   (`control-preview-painter.ts`) and the cloud stream onto canvases sized by `device-pixel-content-box`, desk and
   native captures as video fitted to the same box.
-- **When the source changes.** The panel and the card replace the canvas when the conversation, target or frame
-  stream changes. A remote viewer can also receive a new poster or a key that restarts the sequence on the same
+- **One visit to one source.** The host gives each visit a random `sourceId` scoped to the conversation. A change
+  of grant, tab lease, browser generation or window starts a new visit. Returning to the same handle starts
+  another. The native client marks visits before it combines pending observations, so even a visit too short
+  to deliver breaks the chain. The host keeps the grant, lease and native visit marker private. A pause alone
+  keeps the same source. A window replacement that reports exactly the same handles without a lifetime event
+  is indistinguishable to the producer.
+- **When the source changes.** The activity, JPEG envelope and pointer identify their visit. A viewer pins its
+  capture or media watch to that visit. On a switch the host retires that watch, including its unread packets.
+  The panel and card replace the canvas, decoder and capture even when the title, size and sequence agree.
+  Each frame server subscription owns its stream and cannot paint a later visit. A remote viewer can also
+  receive a new poster or a key that restarts the sequence on the same
   canvas. It clears that canvas and retires the old decoder, even if the new picture has the same dimensions and
   codec. Once live video paints, a pending poster cannot cover it or a later stream. A simulator streaming JPEGs
   can keep painting them in order. The player discards a late completion if a newer picture already painted.
+- **Across builds.** The native visit travels in an optional loopback header so older hosts can keep checking
+  the same body. Only a preview advertising `sourceId` gets a pinned page, window or video request. Only a
+  pinned video read opts into the reset bit (mask 2) in the local batch flags. A lost watch sets it so the
+  viewer clears pending output before accepting another key, regardless of sequence. Legacy readers keep
+  the original flags. The link carries the same opaque request and unchanged video packets, so its version
+  stays the same. Without producer support the viewer can only distinguish changes to the old target or
+  stream fields. The mixed cases run in `test-control-video.ts`, `test-control-preview-media.ts` and
+  `test-control-preview-state.ts`.
+- **A remote viewer catching up.** Each window has its own unread video queue. When it fills, an incoming key frame
+  that fits starts the new queue immediately. The viewer skips deltas until it has the key they need. The host
+  still acknowledges bytes on arrival so one slow window cannot stall the others. With all eight viewer slots taken,
+  another window waits for the next one-second sweep before trying again. Ending the preview wakes those reads too.
+  Changing the target closes the old media watch and retires its queues. Hiding a live window retires its decoder
+  and reads. On return it joins as a fresh viewer. A pause between turns keeps the last picture. If the decoder was
+  full when the turn paused, the viewer takes its remaining queued pictures once, even if the window hides
+  while it draws them. A different viewer cannot take that queue. If the agent
+  has already acted again on the same target when a pause arrives, the window takes its final pictures and
+  immediately reads for the new action.
+- **Pacing the remote canvas.** An isolated decoded picture paints immediately. If the player gets several
+  pictures between animation callbacks it keeps one pending picture, closing each one it replaces. A final
+  picture can paint even when the source goes still. The player decodes every key and delta in order. It
+  pauses its own packet reader when 6 to 12 pictures are outstanding, taking smaller steps when drawing is
+  expensive so intermediate results can still appear. A full decoder without progress for a second restarts
+  with a fresh viewer. Hiding or replacing a live viewer releases the wait and cancels its pending paint.
+  Animation callbacks estimate when the window can paint. Draw time includes synchronous stalls and cannot
+  tell us the GPU's actual load. The rate label counts draws against the source sequences they represent.
 - **What each picture costs.** A desk page plays as a tab capture in a `<video>`, decoded by the GPU. A tab in a Chrome
   reached over its debugging port arrives as JPEGs from the frame server's own screencast, which the painter decodes
   with `ImageDecoder` off the main thread and draws into the canvas. At the card the two cost the same; enlarged, the

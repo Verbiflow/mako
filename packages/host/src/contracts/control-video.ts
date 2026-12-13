@@ -8,15 +8,13 @@ export const ControlVideoBoxSchema = z.lazy(() => z.object({
 }).strict())
 
 /**
- * What a client asks a host for when it watches a conversation's preview through the conversation's Thread: live
- * video of the tab its agent drives, or, on a Mac with its desktop app open, the app window, no larger than `box` when
- * it gives one. Each message of the stream is one encoded `ControlVideoPacket`. Asked again on the same stream, the
- * host takes the new box and sends a fresh picture (a poster, when it has the screencast's, then a key frame) for a
- * viewer that lost what it had.
+ * A pinned watch ends when the preview changes source. Repeating a watch on the same stream updates
+ * its maximum size and requests a fresh picture. Each message carries one ControlVideoPacket.
  */
 export const ControlVideoWatchSchema = z.lazy(() => z.object({
   kind: z.literal("control-video"),
   conversationId: z.string().min(1).max(1024),
+  sourceId: z.string().uuid().optional(),
   box: ControlVideoBoxSchema.optional(),
 }).strict())
 export type ControlVideoWatch = z.infer<typeof ControlVideoWatchSchema>
