@@ -941,6 +941,19 @@ Apex that arrives on the device its Fin runs on makes that Fin the device's own
 Apex there, and one the account delivers that it posted on the way is taken as
 its own.
 
+A cloud Fin also needs the record of **who started it**. Its machine saves that
+record and any API run limits with the Thread identity, even without a Git
+checkpoint. If the brief would overflow the save, the record keeps its opening
+and the conversation keeps the brief. A later machine generation checks the
+child and the start against the saved Thread and its journals. It keeps the
+parent in the same transaction that claims the Sessions, before opening them.
+This neither repeats the start nor grants a new caller access.
+
+Only machine recovery reads this optional part of the save's existing JSON
+handoff. Older hosts ignore it, and an older save without it still opens the
+conversation. The replacement cannot infer a missing parent from a name or a
+call. See the replacement cases in `scripts/test-fins-notices.ts`.
+
 An explicit move from a worktree can leave a Thread’s local Fins running on
 their device, whether or not the parent is an Apex. Keep that device online.
 By default only the parent’s Sessions and checkout move. In the device picker,

@@ -233,14 +233,16 @@ try {
     const [a, b, c, d] = ["7", "8", "9", "a"].map((digit) => digit.repeat(40))
     const builder = fakeBuilder(a, () => false)
     const { lifecycle, hooks } = fakeLifecycle()
-    let release: (outcome: { failed?: string }) => void = () => {}
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<{ failed?: string }>()
     let holding = false
     const held: AutoUpdateLifecycle = {
       ...hooks,
       install: () => {
         if (!holding) return hooks.install()
         lifecycle.installs += 1
-        return new Promise((resolve) => { release = resolve })
+        entered.resolve()
+        return release.promise
       },
     }
     const { auto } = make(builder, held, join(root, "newer/auto.json"))
@@ -286,11 +288,12 @@ try {
     advance(timing.quietMs)
     holding = true
     const installing = auto.tick()
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    // The scheduler saves state before it invokes the installer. Wait for that handoff even on a busy disk.
+    await entered.promise
     assert.equal(auto.state().step.kind, "installing")
     await auto.look()
     assert.equal(builder.started.length, 3, "never replaced while it installs")
-    release({})
+    release.resolve({})
     await installing
     assert.equal(lifecycle.installs, 1, "quiet past the safe point: the newest built installs")
     await auto.stop()

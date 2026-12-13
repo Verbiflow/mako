@@ -5,12 +5,13 @@ import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { RecordsLink, SentRecords } from "@mako/sessions/record-sync"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { LiveActivity } from "../attribution/index.js"
+import type { ThreadStore } from "../threads/index.js"
+import type { ThreadParent } from "../contracts/agents.js"
 import type { LiveBatch, LiveSummary } from "../contracts/live-conversations.js"
-import { HandoffSchema, RuntimeIdSchema, type Handoff } from "../contracts/thread-execution.js"
-import type { ThreadId } from "../contracts/thread-identity.js"
+import { HandoffSchema, RuntimeIdSchema } from "../contracts/thread-execution.js"
 import { namedUuid } from "./cloud-moves.js"
 import { MachineSaves, type MachineSaveLink, type MachineSavesDeps } from "./machine-saves.js"
-import { restoreSave, type MachineRestoreDeps } from "./machine-restore.js"
+import type { MachineRestoreDeps } from "./machine-restore.js"
 import type { MoveArrivalDeps } from "./move-arrival.js"
 import { sendThreadCarry, type ThreadCarryDeps } from "./move-departure.js"
 
@@ -39,6 +40,7 @@ export type MachineTrackerDeps = {
   /** The mode and settings a conversation ran with, as the Thread store's memory keeps them. */
   remembered(harness: string, nativeId: string): { modeId?: string; settings?: SessionSettings } | null | undefined
   store(): TrackerStore | undefined
+  redactFin(edge: ThreadParent): ThreadParent
   sendRecords(link: RecordsLink, paths: string[]): Promise<SentRecords[]>
   reconcile?(gateway: MachineGateway): MachineRestoreDeps["reconcile"]
   arrival: MoveArrivalDeps
@@ -46,12 +48,8 @@ export type MachineTrackerDeps = {
   carry?: ThreadCarryDeps
 }
 
-/** What the tracker reads of the machine's Thread store. */
-export type TrackerStore = {
-  journalPlacement(conversationId: string): { thread: ThreadId } | undefined
-  threadHandoff(thread: ThreadId): Pick<Handoff, "thread" | "sessions">
-  readonly self: Handoff["source"]
-}
+/** The tracker reads the Thread's identity and restores its parent when claiming the saved Sessions. */
+export type TrackerStore = Pick<ThreadStore, "journalPlacement" | "threadHandoff" | "self" | "edges" | "keepEdge" | "apiRun" | "keepApiRun">
 
 export type MachineTracker = {
   saves: MachineSaves
@@ -113,7 +111,7 @@ export function openMachineTracker(deps: MachineTrackerDeps): MachineTracker {
       const { thread, sessions } = store.threadHandoff(placed.thread)
       // As a release would name it, each Session one generation on, without releasing anything: what a new machine's
       // store takes under these IDs, the restore naming the move.
-      return HandoffSchema.parse({
+      const handoff = HandoffSchema.parse({
         move: namedUuid(`mako save\0${gateway.machine}\0${thread.id}`),
         source: store.self,
         target: { kind: "cloud", runtime: RuntimeIdSchema.parse(namedUuid(`mako machine\0${gateway.machine}`)) },
@@ -121,6 +119,11 @@ export function openMachineTracker(deps: MachineTrackerDeps): MachineTracker {
         thread,
         sessions: sessions.map((session) => ({ ...session, generation: session.generation + 1 })),
       })
+      // The carry describes this Thread's children. Its own parent goes with its identity, even without a checkout.
+      const edge = store.edges().of(thread.id)
+      if (!edge?.remote || edge.remote.source) return handoff
+      const bound = store.apiRun(thread.id)
+      return { ...handoff, fin: { edge: deps.redactFin(edge), ...(bound && { bound }) } }
     },
     flushRecords: async () => {
       const gateway = deps.gateway()
@@ -153,7 +156,18 @@ export function openMachineTracker(deps: MachineTrackerDeps): MachineTracker {
     async restore(gateway, generation) {
       // Held until it's done; a restore that fails stays held, and the runtime tries it again before it speaks.
       saves.hold()
-      const restored = await restoreSave({ arrival: deps.arrival, reconcile: deps.reconcile?.(gateway), continueTurn: deps.live.continueTurn }, saveLink(gateway, deps.records(gateway)), gateway.machine, generation)
+      const { restoreSave } = await import("./machine-restore.js")
+      const restored = await restoreSave({
+        arrival: deps.arrival, reconcile: deps.reconcile?.(gateway), continueTurn: deps.live.continueTurn,
+        restoreFin: ({ edge, bound }) => {
+          const store = deps.store()
+          const edges = store?.edges()
+          if (!store || !edges || edges.of(edge.child) || edges.byOp(edge.op) || store.apiRun(edge.child))
+            throw new Error("The saved Fin cannot be claimed in this Thread store.")
+          store.keepEdge(edge)
+          if (bound) store.keepApiRun(edge.child, bound)
+        },
+      }, saveLink(gateway, deps.records(gateway)), gateway.machine, generation)
       if (!restored) {
         saves.released("nothing to restore")
         return undefined

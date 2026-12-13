@@ -4109,6 +4109,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     remembered: (harness, nativeId) => threads.memory?.recall(harness, nativeId),
     store: () => threads.store ?? undefined,
     sendRecords: (link, paths) => catalog.sendRecords(link, paths),
+    redactFin: (edge) => redactHeld(edge, variableValues.redaction()),
     arrival,
     carry: { git, scratch: join(environment.dataRoot, "moves"), outside: threadOutside, history: threadHistory, tree: threadTree, notes: threadNotes },
   })
