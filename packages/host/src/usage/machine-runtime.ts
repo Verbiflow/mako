@@ -181,15 +181,17 @@ function onTimeline(line: HostLogLine): boolean {
  * Waking is fast on purpose: a connection from before a pause is dead, so a clock that jumped, or the agent saying
  * so, reconnects at once rather than at the next missed ping.
  */
-/** How long a held call waits for what the Thread borrows to be placed before it goes on all the same, said in the log. */
+/** How long a held call waits for placement. A checkout cannot safely run at the deadline. */
 export const BORROW_HOLD_MS = 90_000
 
-/**
- * A call of the gateway's that goes on while what the Thread borrows is still being placed: one that only reads, a
- * move's own steps (its machine getting ready, staging, arriving, following, departing), and a session opened to
- * resume, with no message to send. Any other may start a turn, a recipe step or an app, which read what's borrowed.
- */
+/** Both steps can clean the checkout or verify its files while a carried file is being linked and excluded from Git. */
+function appliesCheckout(channel: string): boolean {
+  return channel === "mako:move-stage" || channel === "mako:move-arrive"
+}
+
+/** Reads, move coordination and a session opened without a first message can run during placement. */
 export function goesOnWhilePlacing(channel: string, args: readonly unknown[], reads: ReadonlySet<string>): boolean {
+  if (appliesCheckout(channel)) return false
   if (reads.has(channel) || channel.startsWith("mako:move-")) return true
   if (channel !== "mako:live-start") return false
   const options = LiveStartPeekSchema.safeParse(args[2])
@@ -289,15 +291,16 @@ export class MachineRuntime {
 
   /**
    * What a call of the gateway's waits for before it runs: undefined at once, unless the agent is still placing what
-   * the Thread borrows and the call may start a turn (`goesOnWhilePlacing`); then until it's placed, or `BORROW_HOLD_MS`.
+   * the Thread borrows and the call may apply a checkout or start a turn (`goesOnWhilePlacing`); then until it's placed, or `BORROW_HOLD_MS`.
    */
   held(channel: string, args: readonly unknown[], reads: ReadonlySet<string>): Promise<void> | undefined {
     const placing = this.#placing
     if (!placing || goesOnWhilePlacing(channel, args, reads)) return undefined
     const began = this.#now()
     let timer: NodeJS.Timeout | undefined
-    const late = new Promise<void>((resolve) => {
+    const late = new Promise<void>((resolve, reject) => {
       timer = setTimeout(() => {
+        if (appliesCheckout(channel)) return reject(new Error("The machine is still placing this Thread’s files. The checkout hasn’t started."))
         hostWarn("machine", "what the Thread borrows wasn't placed in time; the call goes on", { channel, waitedMs: BORROW_HOLD_MS })
         resolve()
       }, BORROW_HOLD_MS)
@@ -395,7 +398,7 @@ export class MachineRuntime {
         let end = () => {}
         const done = new Promise<void>((resolve) => (end = resolve))
         this.#placing = { done, end, since: this.#now() }
-        hostLog("machine", "linked while what the Thread borrows is placed; a call that may start a turn waits for it")
+        hostLog("machine", "linked while what the Thread borrows is placed; checkouts and turns wait for it")
         return
       }
       case "borrow-placed": {
