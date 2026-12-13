@@ -1,3 +1,6 @@
+import type { surveyFrame } from "./frozen-frame.js"
+import { scanReview } from "./review-privacy.js"
+
 /**
  * The element picker a person uses to point Mako at something in a web page.
  *
@@ -6,8 +9,8 @@
  * `installReactProbe` in the page's main world (the only world that can see
  * React's fibers), and `resolveScriptPosition` back in the isolated world,
  * where it fetches a script and its source map with the page's own origin.
- * Each page function is self-contained, because it crosses CDP as its source
- * text (`pageFunctionSource`); none may reach a module binding.
+ * Page functions cross CDP as source text. The isolated review tools receive
+ * the same privacy scan as an explicit argument.
  *
  * The rest runs in Node and is pure: reading a V8 stack, choosing the frame
  * that is the component's own JSX, naming a source file from what a bundler
@@ -106,6 +109,13 @@ export function pageFunctionSource(source: string, ...args: PageArgument[]): str
   return `(() => { const __name = (target) => target; return (${source})(${args.map((arg) => JSON.stringify(arg)).join(", ")}) })()`
 }
 
+/** Include the scan only in the isolated review tools, never in the page's main world. */
+export function reviewFunctionSource(
+  ...[run, arg]: [typeof surveyFrame, string] | [typeof installElementPicker, ElementPickOptions]
+): string {
+  return pageFunctionSource(`arg => (${run})(arg, ${scanReview})`, arg)
+}
+
 /**
  * Runs in the page's main world. Answers the isolated world's questions about
  * an element's React fiber through two events named for this pick, and leaves
@@ -197,7 +207,7 @@ export function installReactProbe(token: string): void {
  * every pointer press and click from the page while it runs, and leaves
  * nothing behind when it ends: no node, listener, style or global.
  */
-export function installElementPicker(options: ElementPickOptions): void {
+export function installElementPicker(options: ElementPickOptions, scan: typeof scanReview): void {
   const scope: Window & ElementPickScope = window
   scope.__makoElementPick?.end()
 
@@ -573,58 +583,41 @@ export function installElementPicker(options: ElementPickOptions): void {
   let sendChosen = false
   // A list can reuse a connected node for a different record while a person writes.
   // Keep the original reference, and retire the selection on a content or attribute change.
-  const chosen: { element: Element; box: HTMLDivElement; observer: MutationObserver; changed: boolean }[] = []
-  const fields = "input, textarea, select, [contenteditable], [data-private]"
+  const chosen: { element: Element; box: HTMLDivElement; observer: MutationObserver; slots: AbortController; changed: boolean }[] = []
   const valid = (index: number) => {
     const entry = chosen[index]
     if (!entry?.element.isConnected) return false
     if (entry.observer.takeRecords().length) entry.changed = true
-    if (entry.changed || entry.element.querySelector(fields)) return false
-    let node = entry.element
-    while (!node.closest(fields)) {
-      const root = node.getRootNode()
-      if (!(root instanceof ShadowRoot)) return true
-      node = root.host
-    }
-    return false
+    if (entry.changed) return false
+    // Markup, innerText and accessible names can include content projected into a host.
+    return scan(entry.element, (_, hidden) => !hidden)
   }
-  // Hit testing misses fields behind a transparent element and overlays that ignore pointer
-  // events. Bound both the walk and the layout reads. Give up the image if either runs out.
-  const clearOfFields = (left: number, top: number, right: number, bottom: number) => {
-    const roots: (Document | ShadowRoot)[] = [document]
-    // A marker can wrap an absolutely positioned child outside its own box.
-    const privateNodes = new Set<Node>()
-    let nodes = 20_000
-    let boxes = 256
-    const overlaps = (box: DOMRect) =>
-      box.width > 0 && box.height > 0 && box.left < right && box.right > left && box.top < bottom && box.bottom > top
-    for (const root of roots) {
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const inherited = node.parentNode && privateNodes.has(node.parentNode)
-        // A marked element can paint text past its own bounds, even without a box.
-        if (node instanceof Text && inherited) {
-          if (--boxes < 0) return false
-          const range = document.createRange()
-          range.selectNodeContents(node)
-          if (overlaps(range.getBoundingClientRect())) return false
-          continue
-        }
-        if (!(node instanceof Element)) continue
-        if (--nodes < 0) return false
-        if (node.shadowRoot) roots.push(node.shadowRoot)
-        if (!node.matches(fields) && !inherited) continue
-        if (--boxes < 0) return false
-        privateNodes.add(node)
-        if (node.shadowRoot) privateNodes.add(node.shadowRoot)
-        if (overlaps(node.getBoundingClientRect())) return false
-      }
-    }
-    return true
+  // Hit testing misses fields behind a transparent element and overlays that ignore pointer events.
+  let capture: AbortController | undefined
+  const clearOfFields = (left: number, top: number, right: number, bottom: number, before: boolean) => {
+    const changed = capture?.signal.aborted
+    capture?.abort()
+    capture = undefined
+    if (!before && changed) return false
+    const watch = before ? new AbortController() : undefined
+    capture = watch
+    return scan(document, (source, hidden) => {
+      if (!hidden) return true
+      const box = source.getBoundingClientRect()
+      return !(box.width > 0 && box.height > 0 && box.left < right && box.right > left && box.top < bottom && box.bottom > top)
+    }, {
+      shadow(root) {
+        if (watch) root.addEventListener("slotchange", () => watch.abort(), { capture: true, signal: watch.signal })
+      },
+    })
+  }
+  const disconnect = (entry: typeof chosen[number]) => {
+    entry.observer.disconnect()
+    entry.slots.abort()
   }
   const removeChoice = (index: number) => {
     const entry = chosen.splice(index, 1)[0]!
-    entry.observer.disconnect()
+    disconnect(entry)
     entry.box.remove()
   }
   const waiters = new Set<(progress: ElementPickProgress) => void>()
@@ -773,9 +766,19 @@ export function installElementPicker(options: ElementPickOptions): void {
         badge.className = "index"
         box.append(badge)
         layer.insertBefore(box, hover)
-        const observer = new MutationObserver(() => { entry.changed = true })
-        const entry = { element, box, observer, changed: false }
-        observer.observe(element, { attributes: true, childList: true, characterData: true, subtree: true })
+        const changed = () => { entry.changed = true }
+        const observer = new MutationObserver(changed)
+        const slots = new AbortController()
+        const entry = { element, box, observer, slots, changed: false }
+        const changes = { attributes: true, childList: true, characterData: true, subtree: true }
+        observer.observe(element, changes)
+        // Never let an initially private pick become eligible by moving it to another slot.
+        entry.changed = !scan(element, (_, hidden) => !hidden, {
+          shadow(root) {
+            observer.observe(root, changes)
+            root.addEventListener("slotchange", changed, { capture: true, signal: slots.signal })
+          },
+        })
         chosen.push(entry)
       }
     }
@@ -917,7 +920,8 @@ export function installElementPicker(options: ElementPickOptions): void {
     if (frame) cancelAnimationFrame(frame)
     for (const [target, type, listener, listenOptions] of listeners) target.removeEventListener(type, listener, listenOptions)
     listeners.length = 0
-    for (const entry of chosen) entry.observer.disconnect()
+    capture?.abort()
+    for (const entry of chosen) disconnect(entry)
     host.remove()
     baselineFrame = undefined
     document.dispatchEvent(new CustomEvent(endProbe))
@@ -961,7 +965,7 @@ export function installElementPicker(options: ElementPickOptions): void {
       const y = Math.max(0, Math.ceil(rect.top))
       const right = Math.floor(Math.min(rect.right, view?.width ?? document.documentElement.clientWidth))
       const bottom = Math.floor(Math.min(rect.bottom, view?.height ?? document.documentElement.clientHeight))
-      if (right - x < 2 || bottom - y < 2 || !clearOfFields(x, y, right, bottom)) return null
+      if (right - x < 2 || bottom - y < 2 || !clearOfFields(x, y, right, bottom, scroll)) return null
       return { x, y, width: right - x, height: bottom - y }
     },
     busy,

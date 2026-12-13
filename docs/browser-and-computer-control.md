@@ -633,9 +633,15 @@ picker checks its bounds against fields and private markers in the page
 and open shadow roots, including overlays that ignore pointer events.
 The crop and frozen review both measure private text separately because
 it can extend past its parent or render when the parent has no box.
-It leaves out the image if a field intersects, the bounds move, the page
-exceeds the scan budget (20,000 elements or 256 field boxes), or capture
-fails. An incomplete pick keeps the remaining chips, images and comment
+They visit each open shadow tree before the host’s light children so a
+private slot also hides the text and elements it displays. A chip checks
+its own subtree and follows slots and shadow hosts back to the document.
+If that path exceeds 256 nodes, or a slot pulls in content the chip cannot
+check, the picker skips the chip. Reassigning a slot invalidates a selection
+that depends on it and any crop or frozen review in progress.
+The picker leaves out the image if a field intersects, the bounds move, the
+scan exceeds 20,000 elements and text nodes combined, 256 open shadow roots
+or 256 field boxes, or capture fails. An incomplete pick keeps the remaining chips, images and comment
 in order as a draft for review. The send shortcut requires every image.
 
 These checks cannot rule out unmarked sensitive text, content in embedded
@@ -678,7 +684,8 @@ looks up a replacement element or takes another picture to send.
 The host masks form fields, editable and private areas, embedded frames,
 canvas, video, embedded objects and opaque custom elements before the
 desk receives the picture. It scans open shadow roots and refuses crops
-touching a mask. It stops at 20,000 elements, 512 protected nodes, 1,200
+touching a mask. It stops at 20,000 elements and text nodes combined,
+256 open shadow roots, 512 protected nodes, 1,200
 element targets and 1,600 pixels on the picture’s long side. A page
 that exceeds the privacy scan budget or uses pinch zoom cannot be frozen.
 The host keeps the source check, the desk holds the masked image and only

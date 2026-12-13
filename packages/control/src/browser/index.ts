@@ -24,6 +24,7 @@ export {
   installElementPicker,
   installReactProbe,
   pageFunctionSource,
+  reviewFunctionSource,
   parseStack,
   resolveScriptPosition,
   sourceFileName,

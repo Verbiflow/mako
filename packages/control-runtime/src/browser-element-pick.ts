@@ -6,6 +6,7 @@ import {
   installElementPicker,
   installReactProbe,
   pageFunctionSource,
+  reviewFunctionSource,
   parseStack,
   resolveScriptPosition,
   sourceFileName,
@@ -191,7 +192,7 @@ export async function startElementPick(tab: BorrowedTab, settings: ElementPickSe
       await call("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "Mako element pick" })
     ).executionContextId
     await evaluate(pageFunctionSource(installReactProbe.toString(), token), { world: "main" })
-    await evaluate(pageFunctionSource(installElementPicker.toString(), { token, limit: settings.limit, platform: settings.platform }))
+    await evaluate(reviewFunctionSource(installElementPicker, { token, limit: settings.limit, platform: settings.platform }))
     installed = true
   } catch (error) {
     await teardown()

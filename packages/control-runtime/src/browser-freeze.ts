@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { pageFunctionSource, surveyFrame } from "@mako/control/browser"
+import { reviewFunctionSource, surveyFrame } from "@mako/control/browser"
 import type { BorrowedTab } from "./browser-service.js"
 import type { FreezeStatus, FrozenFrame } from "./contracts/element-pick.js"
 import { heavy } from "./heavy-packages.js"
@@ -43,7 +43,7 @@ async function observe(tab: BorrowedTab, setup: AbortSignal) {
     return response.parse(reply).result.value
   }
   return {
-    layout: async (timeout: AbortSignal) => layout.parse(await read(pageFunctionSource(surveyFrame.toString(), key), timeout)),
+    layout: async (timeout: AbortSignal) => layout.parse(await read(reviewFunctionSource(surveyFrame, key), timeout)),
     check: async (lifetime: AbortSignal): Promise<FreezeStatus> => {
       if (!tab.current() || lifetime.aborted) return "gone"
       const deadline = AbortSignal.any([lifetime, AbortSignal.timeout(3000)])

@@ -16,7 +16,7 @@ import { mock } from "node:test"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import sharp from "sharp"
-import { installElementPicker, pageFunctionSource } from "@mako/control/browser"
+import { installElementPicker, reviewFunctionSource } from "@mako/control/browser"
 import { BrowserService, startElementPick, type BorrowedTab, type ElementPickSession } from "@mako/control-runtime/browser"
 import { BrowserCommandSchema, type ElementPickOutcome } from "@mako/control-runtime/contracts"
 import { HEADLESS_CHROME_ARGS } from "./lib/headless-chrome.ts"
@@ -264,7 +264,7 @@ try {
     const world = z.object({ executionContextId: z.number() }).parse(
       await probe.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "orphan" }, signal())
     )
-    await probe.send("Runtime.evaluate", { contextId: world.executionContextId, expression: pageFunctionSource(installElementPicker.toString(), { token: "orphan", limit: 10, platform: "mac", abandonMs: 600 }) }, signal())
+    await probe.send("Runtime.evaluate", { contextId: world.executionContextId, expression: reviewFunctionSource(installElementPicker, { token: "orphan", limit: 10, platform: "mac", abandonMs: 600 }) }, signal())
     assert.equal((await clean()).overlay, 1)
     const counted = await clicks()
     await new Promise((settle) => setTimeout(settle, 1_200))
@@ -522,6 +522,100 @@ try {
   // One immutable picture in the desk, with the marked fields already gone.
   const reviewSource = previews.read("task", false)?.pickSource
   assert.ok(reviewSource)
+  const freeze = (id: string) => picks.freeze({ id, conversation: "task", source: reviewSource })
+  // Neither the slot nor its private wrapper has a box. The light DOM has no marker.
+  const slotChecks = []
+  for (const dpr of [1, 2]) {
+    await probe.send("Emulation.setDeviceMetricsOverride", { width: 800, height: 600, mobile: false, deviceScaleFactor: dpr }, signal())
+    await page(`(() => {
+      document.body.innerHTML = '<button id="behind" style="position:absolute;left:10px;top:60px;width:230px;height:70px">Behind</button>' +
+        '<slot-card style="position:absolute;left:160px;top:70px;color:#f0f;font:bold 28px monospace">PRIVATE_TEXT' +
+        '<span id="secret" style="display:block;width:250px;background:#f0f;color:white">PRIVATE_SPAN</span>' +
+        '<span slot="public" id="visible" style="display:block;margin-top:40px;width:200px;background:#187456;color:white">Public</span></slot-card>'
+      document.querySelector("slot-card").attachShadow({mode:"open"}).innerHTML =
+        '<div data-private style="display:contents"><slot></slot></div><slot name="public"></slot>'
+    })()`)
+    const frame = await freeze(`slots-${dpr}`)
+    if (shots) await writeFile(join(shots, `slots-${dpr}.png`), Buffer.from(frame.png, "base64"))
+    const pickSlot = async (target: string) => {
+      probe = await borrowed()
+      const selection = await start()
+      if (target === "text") await press({ x: 172, y: 85 })
+      else await click(target)
+      await key("Enter", "Enter", 13, "\r", 4)
+      return settled(selection)
+    }
+    const text = await pickSlot("text")
+    const span = await pickSlot("#secret")
+    const behind = await pickSlot("#behind")
+    const visible = await pickSlot("#visible")
+    assert.ok(visible.status === "picked" && visible.pick.send && visible.pick.elements[0]?.image)
+    assert.match(visible.pick.elements[0].html, /Public/)
+    assert.doesNotMatch(JSON.stringify(visible.pick), /PRIVATE_TEXT|PRIVATE_SPAN/)
+    assert.ok(behind.status === "picked")
+    const check = {
+      dpr, marked: await magenta(frame.png), targets: frame.targets.filter((t) => t.tag === "span").map((t) => t.width),
+      text: text.status, span: span.status, privateChip: /PRIVATE_TEXT|PRIVATE_SPAN/.test(JSON.stringify([text, span])),
+      overlap: Boolean(behind.pick.elements[0]?.image), sent: behind.pick.send,
+    }
+    console.log("Slotted content", JSON.stringify(check))
+    slotChecks.push(check)
+  }
+  assert.deepEqual(slotChecks, [1, 2].map((dpr) => ({
+    dpr, marked: 0, targets: [200], text: "cancelled", span: "cancelled", privateChip: false, overlap: false, sent: false,
+  })))
+  // The outer slot is itself assigned to an inner, manually controlled slot.
+  // Both destinations have the same geometry. Reassignment doesn't mutate the light DOM.
+  await page(`(() => {
+    document.body.innerHTML = '<outer-card><span id="forwarded" style="display:block;width:180px;background:magenta">Forwarded</span></outer-card>'
+    const outer = document.querySelector("outer-card").attachShadow({mode:"open"})
+    outer.innerHTML = '<inner-card><slot></slot></inner-card>'
+    const inner = outer.querySelector("inner-card").attachShadow({mode:"open",slotAssignment:"manual"})
+    inner.innerHTML = '<slot></slot><div data-private style="display:contents"><slot></slot></div>'
+    window.route = index => inner.querySelectorAll("slot")[index].assign(outer.querySelector("slot"))
+    window.route(0)
+  })()`)
+  const forwarded = await freeze("forwarded")
+  assert.ok(await magenta(forwarded.png) > 0, "the public slot is visible before reassignment")
+  await page("window.route(1)")
+  assert.equal(await picks.check(forwarded.id), "changed")
+  const privateFrame = await freeze("forwarded-private")
+  assert.equal(await magenta(privateFrame.png), 0)
+  assert.deepEqual(privateFrame.targets, [])
+  for (const [from, to] of [[1, 0], [0, 1], [0, 0]]) {
+    await page(`window.route(${from})`)
+    probe = await borrowed()
+    session = await start()
+    await click("#forwarded")
+    await page(`window.route(1); window.route(${to})`)
+    await key("Enter", "Enter", 13, "\r", 4)
+    assert.equal((await settled(session)).status, "cancelled", "a reassigned selection releases neither a chip nor a crop")
+  }
+  await page(`window.route(0)
+    document.body.insertAdjacentHTML("afterbegin", '<button id="under" style="position:absolute;left:160px;top:24px;width:180px;height:32px">Under</button>')
+    document.querySelector("#forwarded").style.cssText += ";position:relative;pointer-events:none"`)
+  probe = await borrowed()
+  const capture = probe.screenshot
+  let captures = 0
+  probe.screenshot = async (region, requestSignal) => {
+    captures++
+    await page("window.route(1)")
+    const image = await capture(region, requestSignal)
+    await page("window.route(0)")
+    return image
+  }
+  session = await start()
+  await click("#under")
+  await key("Enter", "Enter", 13, "\r", 4)
+  const raced = await settled(session)
+  assert.equal(captures, 1)
+  assert.ok(raced.status === "picked" && !raced.pick.send && !raced.pick.elements[0]?.image,
+    "a slot reassigned during capture cannot pass two identical bounds checks")
+  await page(`document.body.innerHTML = "<slot-card></slot-card>".repeat(257)
+    for (const card of document.querySelectorAll("slot-card")) card.attachShadow({mode:"open"})`)
+  await assert.rejects(freeze("over-root-budget"), /freeze this view safely/)
+  await page(`document.body.innerHTML = "<i></i>".repeat(20001)`)
+  await assert.rejects(freeze("over-node-budget"), /freeze this view safely/)
   await page(`document.body.innerHTML = '<div style="height:1300px"></div>'
     const container = document.body.firstElementChild
     for (let i = 0; i < 10; i++) {
@@ -546,7 +640,6 @@ try {
     }
     container.insertAdjacentHTML("beforeend", '<div data-private style="position:absolute;left:60px;top:470px;width:1px;color:magenta;font:bold 32px monospace">PRIVATE</div>')
     scrollTo(0, 100)`)
-  const freeze = (id: string) => picks.freeze({ id, conversation: "task", source: reviewSource })
   // Expire the actual deadlines used by the host and runtime without making every test wait 15 seconds.
   const deadlines = new Map<number, AbortController[]>()
   const timeout = AbortSignal.timeout
