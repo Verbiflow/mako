@@ -15,32 +15,51 @@ export function surveyFrame(key: string) {
   const masks: Box[] = []
   const roots: (Document | ShadowRoot)[] = [document]
   const hidden = new Set<Node>()
-  const tracked = new Map<Element, DOMRect>()
+  const tracked = new Map<Element | Range, DOMRect>()
   const fields = "input,select,textarea,[contenteditable],[data-private],iframe,frame,object,embed,video,canvas,foreignObject"
+  // Text can paint outside a narrow box, or have no parent box at all with display: contents.
+  const hide = (source: Element | Range) => {
+    const r = source.getBoundingClientRect()
+    tracked.set(source, r)
+    const x = Math.max(0, Math.floor(r.left) - 4)
+    const y = Math.max(0, Math.floor(r.top) - 4)
+    const width = Math.min(view.width, Math.ceil(r.right) + 4) - x
+    const height = Math.min(view.height, Math.ceil(r.bottom) + 4) - y
+    if (r.width && r.height && width > 0 && height > 0) masks.push({ x, y, width, height })
+  }
   let remaining = 20_000
   for (const root of roots) {
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-      if (--remaining < 0) return null
+      const inherited = node.parentNode && hidden.has(node.parentNode)
+      if (node instanceof Text && inherited) {
+        hidden.add(node)
+        if (hidden.size > 512) return null
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        hide(range)
+        continue
+      }
       if (!(node instanceof Element)) continue
+      if (--remaining < 0) return null
       const tag = node.localName
       if (node.shadowRoot) roots.push(node.shadowRoot)
-      const mask = node.matches(fields) || (tag.includes("-") && !node.shadowRoot) ||
-        (node.parentNode && hidden.has(node.parentNode))
+      const mask = node.matches(fields) || (tag.includes("-") && !node.shadowRoot) || inherited
       if (mask) {
         hidden.add(node)
         if (node.shadowRoot) hidden.add(node.shadowRoot)
         if (hidden.size > 512) return null
-      } else if (targets.length >= 1200 || !/^(a|button|label|h[1-6]|p|li|img|article|section|nav|header|footer|td|th|span|div|svg)$/.test(tag)) continue
+        hide(node)
+        continue
+      }
+      if (targets.length >= 1200 || !/^(a|button|label|h[1-6]|p|li|img|article|section|nav|header|footer|td|th|span|div|svg)$/.test(tag)) continue
       const r = node.getBoundingClientRect()
-      if (mask) tracked.set(node, r)
       if (!r.width || !r.height || r.bottom <= 0 || r.right <= 0 || r.left >= view.width || r.top >= view.height) continue
-      const x = Math.max(0, mask ? Math.floor(r.left) - 4 : Math.ceil(r.left))
-      const y = Math.max(0, mask ? Math.floor(r.top) - 4 : Math.ceil(r.top))
-      const width = Math.min(view.width, mask ? Math.ceil(r.right) + 4 : Math.floor(r.right)) - x
-      const height = Math.min(view.height, mask ? Math.ceil(r.bottom) + 4 : Math.floor(r.bottom)) - y
-      if (mask) masks.push({ x, y, width, height })
-      else if (width >= 6 && height >= 6 && width * height < view.width * view.height * 0.6) {
+      const x = Math.max(0, Math.ceil(r.left))
+      const y = Math.max(0, Math.ceil(r.top))
+      const width = Math.min(view.width, Math.floor(r.right)) - x
+      const height = Math.min(view.height, Math.floor(r.bottom)) - y
+      if (width >= 6 && height >= 6 && width * height < view.width * view.height * 0.6) {
         tracked.set(node, r)
         targets.push({ x, y, width, height, tag })
       }

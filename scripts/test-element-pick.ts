@@ -466,7 +466,7 @@ try {
   for (const dpr of [1, 2]) {
     await probe.send("Emulation.setDeviceMetricsOverride", { width: 800, height: 600, mobile: false, deviceScaleFactor: dpr }, signal())
     assert.equal(await page("devicePixelRatio"), dpr)
-    for (const kind of ["adjacent", "overlap", "shadow", "late", "empty", "failure", "mixed", "wrapped", "budget"]) {
+    for (const kind of ["adjacent", "overlap", "shadow", "late", "empty", "failure", "mixed", "wrapped", "overflow", "budget"]) {
       probe = await borrowed()
       await page(`document.body.innerHTML = '<button id="save" style="position:absolute;left:30px;top:40px;width:140px;height:80px;border:0;background:#315949">Save</button><button id="other" style="position:absolute;left:320px;top:40px;width:80px;height:80px">Other</button><div id="host"></div>'`)
       const shadow = kind === "shadow"
@@ -476,6 +476,8 @@ try {
       await page(`${parent}.innerHTML = '<${marker} id="field" style="appearance:none;position:absolute;pointer-events:none;top:50px;left:${overlap ? 150 : 172}px;box-sizing:border-box;width:60px;height:42px;background:#ff00ff;border:0">' `)
       if (kind === "wrapped")
         await page('document.querySelector("#host").setAttribute("data-private", "")')
+      if (kind === "overflow")
+        await page(`document.querySelector("#host").innerHTML = '<div data-private style="position:absolute;pointer-events:none;top:50px;left:10px;width:1px;color:magenta;font:bold 32px monospace">PRIVATE</div>'`)
       if (kind === "budget")
         await page(`document.body.insertAdjacentHTML("beforeend", '<input hidden>'.repeat(256))`)
       if (shots && dpr === 1 && (kind === "adjacent" || kind === "overlap")) await shot(`11-${kind}.png`)
@@ -513,7 +515,7 @@ try {
         const dimensions = imageSize(Buffer.from(image.data, "base64"))
         assert.deepEqual([dimensions.width, dimensions.height], [140, 80])
       }
-      assert.equal(attempts, ["empty", "overlap", "shadow", "wrapped", "budget"].includes(kind) ? 0 : 1, "never capture a known unsafe region or retry")
+      assert.equal(attempts, ["empty", "overlap", "shadow", "wrapped", "overflow", "budget"].includes(kind) ? 0 : 1, "never capture a known unsafe region or retry")
     }
   }
 
@@ -542,6 +544,7 @@ try {
       }
       container.append(marker)
     }
+    container.insertAdjacentHTML("beforeend", '<div data-private style="position:absolute;left:60px;top:470px;width:1px;color:magenta;font:bold 32px monospace">PRIVATE</div>')
     scrollTo(0, 100)`)
   const freeze = (id: string) => picks.freeze({ id, conversation: "task", source: reviewSource })
   // Expire the actual deadlines used by the host and runtime without making every test wait 15 seconds.
@@ -567,7 +570,7 @@ try {
   assert.equal(frozen.width, 800)
   assert.equal(frozen.targets.filter((target) => target.tag === "button").length, 10)
   assert.equal(frozen.targets.find((target) => target.tag === "button")?.y, 60)
-  assert.equal(frozen.masks.length, 5)
+  assert.equal(frozen.masks.length, 8)
   assert.equal(await magenta(frozen.png), 0, "no private pixels reach the review")
   assert.doesNotMatch(JSON.stringify(frozen), /PRIVATE_MARKER|FIELD_MARKER|tile-0/)
   assert.equal(await picks.check("frame-1"), "same")

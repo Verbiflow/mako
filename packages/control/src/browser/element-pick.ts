@@ -596,19 +596,28 @@ export function installElementPicker(options: ElementPickOptions): void {
     const privateNodes = new Set<Node>()
     let nodes = 20_000
     let boxes = 256
+    const overlaps = (box: DOMRect) =>
+      box.width > 0 && box.height > 0 && box.left < right && box.right > left && box.top < bottom && box.bottom > top
     for (const root of roots) {
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (--nodes < 0) return false
+        const inherited = node.parentNode && privateNodes.has(node.parentNode)
+        // A marked element can paint text past its own bounds, even without a box.
+        if (node instanceof Text && inherited) {
+          if (--boxes < 0) return false
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          if (overlaps(range.getBoundingClientRect())) return false
+          continue
+        }
         if (!(node instanceof Element)) continue
+        if (--nodes < 0) return false
         if (node.shadowRoot) roots.push(node.shadowRoot)
-        if (!node.matches(fields) && !(node.parentNode && privateNodes.has(node.parentNode))) continue
+        if (!node.matches(fields) && !inherited) continue
         if (--boxes < 0) return false
         privateNodes.add(node)
         if (node.shadowRoot) privateNodes.add(node.shadowRoot)
-        const box = node.getBoundingClientRect()
-        if (box.width > 0 && box.height > 0 && box.left < right && box.right > left && box.top < bottom && box.bottom > top)
-          return false
+        if (overlaps(node.getBoundingClientRect())) return false
       }
     }
     return true

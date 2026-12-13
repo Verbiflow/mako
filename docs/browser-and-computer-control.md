@@ -631,6 +631,8 @@ looks up a replacement by selector.
 A crop stays inside the selected element. Before and after capture, the
 picker checks its bounds against fields and private markers in the page
 and open shadow roots, including overlays that ignore pointer events.
+The crop and frozen review both measure private text separately because
+it can extend past its parent or render when the parent has no box.
 It leaves out the image if a field intersects, the bounds move, the page
 exceeds the scan budget (20,000 elements or 256 field boxes), or capture
 fails. An incomplete pick keeps the remaining chips, images and comment
