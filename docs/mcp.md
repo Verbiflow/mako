@@ -67,7 +67,15 @@ Each look compares the list here, the account's and what the two last agreed on
 in the account comes down, and where both changed the account's stands. It runs
 on the ten-minute look and five seconds after the list changes here
 (`McpList.changed`, a demand), never on a turn's path; a look asked for while one
-runs joins it. Its own key, not `mcp.servers`: a build before it reads that as
+runs joins it. Background repair keeps the changes that succeeded and leaves failed entries pending.
+A move checks that the whole list applied, even when it joins background repair. A missing
+change, a newer definition or a list that exceeds the account limits stops the move.
+The source follows the list before checking the account. A receiving device checks the account
+first and applies the definitions before warming a harness. Local edits need an account receipt,
+including edits discovered on the receiving device. A cloud machine reads the account
+directly. An unchanged list needs one account read and no write. The local list stays usable
+offline. The next check can retry missing changes without replacing successful ones.
+Its own key, not `mcp.servers`: a build before it reads that as
 harness servers to install and writes it back as it read it
 (`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`). A
 cloud machine serves the account's list read-only (`McpList.followed`,
@@ -94,9 +102,13 @@ anything else, uses it once, and answers a page with no code or token that
 clears its address. The tokens are kept in `Secrets` (kind `mcp-oauth`, by the
 server's key), with the issuer and resource that are their identity: a server
 that later names another authorization server needs a fresh sign-in. The proxy
-sets `Authorization` itself, refreshing within a minute of expiry, one refresh
-at a time, and once on a 401; a refused refresh ends the sign-in and raises the
-card again. Sign out and removal delete the record before they revoke. Nothing
+sets `Authorization` itself, refreshing within a minute of expiry and once on
+a 401. Only requests for the same record version share a refresh. A new login
+gets a random ID. Refresh preserves that ID, using the existing record version
+for older logins. The store checks the expected version under the write lock,
+so late callbacks, refreshes and issuer changes cannot replace or delete a
+newer login. Sign out cancels pending sign-ins and removes this login before
+revocation. A refused refresh ends this sign-in and raises the card. Nothing
 of it goes to the account or a cloud machine (`test-mcp-oauth.ts`,
 `test-agent-ask-cards.tsx`, `scripts/prove-mcp-oauth-live.ts`).
 
@@ -219,3 +231,74 @@ tools routes nothing, and what runs natively is in the roster as before.
 case that must go ahead; `test:native-routing-live` runs each harness that
 takes the scripted model on an ordinary Thread, an Apex and with no Mako
 tools, and `test:native-routing-cursor` runs Cursor against its own service.
+
+A move starts the destination’s refresh alongside checkout preparation. It waits for the
+definitions before warming harnesses. If either host reports a refresh failure, a worktree
+handoff stops before the running turn pauses. This check concerns the list of definitions.
+It cannot verify that each server is reachable or signed in.
+
+## Using a tool on a paired desktop
+
+A Windows Thread can ask a named Mac to run one shared tool with the Mac's sign-in.
+The same call works between other desktop hosts. In Control, for example,
+
+```js
+await control.device("Studio").mcp({
+  server: "issues", tool: "lookup", args: { id: 42, project: "desk" },
+  reason: "Read issue 42", key: "read-issue-42-1"
+})
+```
+
+Nothing is shared by default. Pair both desktops and sign in to the named
+server on the receiving desktop. In Settings › Devices there, turn on Use
+from elsewhere and set protection to Enforce. A command grant is unnecessary.
+Account membership, command access and cloud runners cannot authorize a tool.
+
+1. The first signed call for an unshared tool is refused without contacting
+   the server or prompting anyone. It can leave a request in memory for up to
+   ten minutes. Only the latest 32 pending requests are kept.
+2. On the receiving desktop, refresh **MCP tools** in Devices. Review the
+   sending device, Thread, connection, tool and exact inputs. **Share tool**
+   allows that Thread to use those inputs again. For an integer or boolean
+   you can explicitly allow other values of its type. Strings stay fixed.
+   Dismiss removes the request. Neither action runs it.
+3. After sharing, call the tool again. Below full access, existing approval
+   rules apply. A prompt for this call offers allow once or decline. A device
+   or Thread denial still wins. **Stop sharing** withdraws access immediately
+   for subsequent calls, including answer recovery. No restart is needed.
+
+The local host seals up to 64 shares per owner in its device operations
+database. It binds each to the receiving account and device, signed source
+key, Thread and Apex context, server, tool, resource URL, issuer and login.
+A new sign-in always needs fresh consent, even if the clock has moved back.
+Checks run before each outbound request and before returning data. A change
+cannot recall an operation the server already received.
+
+This first version accepts only global, enabled OAuth servers on Mako's own
+list with an exact HTTPS resource URL, no extra headers, redirects, session
+IDs or event streams. The server must return JSON, advertise tools and list
+the named tool exactly once in one page of up to 256 tools. Each request
+must supply exactly the reviewed fields, up to 12 booleans, safe integers
+or short identifiers.
+No connection settings come from the caller. Only share tools whose text is
+safe for this Thread. The receiver rejects direct token echoes and auth headers,
+but cannot recognize arbitrary sensitive data or a malicious server's encoding.
+Only text comes back, up to 32 KiB. Each HTTP reply is limited to 256 KiB.
+At most four tools execute at once. The audit records server and tool names,
+caller and outcome without arguments, credentials or returned content.
+
+Use a unique non-secret key per intended effect. The receiver spends it before
+execution. If the link drops, use only the identical call and key from the same
+Thread and device to recover a sealed answer for up to 24 hours. An answered
+receipt means the host recorded a result. A status lookup requires the original
+request and the same live share. Re-sharing cannot recover an old answer or
+free its key. An unknown receipt proves nothing about the effect. Check independently and never try another key to repeat it.
+The spent key survives restart and answer expiry. Caller cancellation after
+send may leave work running within the receiver's own deadline. No automatic
+transport or authentication retry runs the tool again.
+
+This uses the existing desktop `device-call` envelope. Older receivers reject
+the unknown ticketed action. The only new host method, `mako:device-mcp`,
+is for local windows. It is unavailable through the gateway and never
+automatically replayed. No protocol or cloud receipt changes are needed.
+Run `npx tsx scripts/test-device-mcp.ts` for the in-process proof and timings.

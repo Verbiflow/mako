@@ -1,5 +1,5 @@
 import { DEVICE_OPERATIONS_HEADER, type DeviceReceipt } from "@mako/protocol/device-control"
-import { fetch as fetchWith } from "undici"
+import { heavy } from "../base/heavy-packages.js"
 import { KeptSaveSchema, type MachineSave } from "@mako/protocol/saves"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -31,6 +31,7 @@ export type Restored = { from: number; ms: number; conversations: number; contin
 
 /** The save the Thread's object keeps, and the generation that took it. */
 export async function readSave(link: MachineSaveLink): Promise<{ save: MachineSave; generation: number } | undefined> {
+  const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const response = await fetchWith(link.save.url, { headers: { authorization: link.save.authorization, [DEVICE_OPERATIONS_HEADER]: "1" }, signal: AbortSignal.timeout(30_000) })
   if (response.status === 404) return undefined
   if (!response.ok) throw new Error(`the Thread's save couldn't be read: the cloud answered ${response.status}`)
@@ -65,13 +66,14 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
   // or none of its conversations started).
   // The checkout and, where the save took one, the rest as a move carries it (other repositories, outside files, file
   // history): the save's checkpoint governs the first repository, the carry the others.
-  const checkout: Restored["checkout"] = save.checkpoint
-    ? (await applyArrivalCheckout(deps.arrival, { move, folder, checkpoint: save.checkpoint, ...save.carry && { carry: save.carry }, ...handoff?.success && { handoff: handoff.data }, restoring: true }, records)).checkout
-    : "none"
+  const applied = save.checkpoint
+    ? await applyArrivalCheckout(deps.arrival, { move, folder, checkpoint: save.checkpoint, ...save.carry && { carry: save.carry }, ...handoff?.success && { handoff: handoff.data }, restoring: true }, records)
+    : undefined
+  const checkout: Restored["checkout"] = applied?.checkout ?? "none"
   const arriving: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff"> = { folder, sessions }
   // Under the restore's move: a repeat takes the Thread once.
   if (handoff?.success) arriving.handoff = { ...handoff.data, move }
-  if (sessions.length) await openArrivedSessions(deps.arrival, arriving, records)
+  if (sessions.length) await openArrivedSessions(deps.arrival, { ...arriving, tree: applied?.tree }, records)
   let continued = 0
   for (const conversation of save.conversations) {
     if (!conversation.turn) continue

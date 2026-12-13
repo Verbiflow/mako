@@ -1,3 +1,4 @@
+import { cloudHold, holdCloud } from "./cloud-recovery"
 import { getMako } from "@/lib/bridge"
 import { acpStore, activeAcp, activeLiveAcp } from "@/state/acp"
 import { store as sessionStore } from "@/state/session"
@@ -49,8 +50,10 @@ export function noteComposing(text: string, now = Date.now()): void {
     // its start ahead of the switch, which waits for it.
     if (threadsStore.get().composerHarness !== live.session.harness) return
     const asleep = live.session.connection === "hibernated" || live.session.connection === "disconnected"
-    if (live.session.status === "closed" || !due(live.key, now, asleep ? WAKE_EVERY_MS : PREWARM_EVERY_MS)) return
-    void getMako().livePrewarm(live.key).catch(() => signalled.delete(live.key))
+    if (cloudHold(live.key) || live.session.status === "closed" || !due(live.key, now, asleep ? WAKE_EVERY_MS : PREWARM_EVERY_MS)) return
+    void getMako().livePrewarm(live.key).catch(error => {
+      if (!holdCloud(live.key, { error })) signalled.delete(live.key)
+    })
     return
   }
   if (activeAcp(acpState)) return

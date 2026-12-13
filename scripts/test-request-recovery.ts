@@ -110,6 +110,9 @@ assert.equal(usageLimitReset(failed("rate-limited"), now - 1, now), undefined, "
 // The composer's button: Continue turn for a turn Mako's exit cut short, a repeat when one can work, nothing otherwise.
 const quit: LiveRequest = { id: "quit", text: "Refactor", attachments: [], status: "interrupted", interruption: { reason: "host-quit", at: 1 } }
 assert.deepEqual(composerResume([quit], turnStops([quit], false), context), { kind: "continue", reason: "host-quit", label: "Continue turn" })
+const paused: LiveRequest = { ...quit, interruption: { reason: "handed-off", at: 1 } }
+assert.equal(turnStops([paused], false, true).size, 0, "the move owns the pause while the provider reads idle")
+assert.equal(turnStops([paused], false).get(paused.id)?.continuable, true, "a stranded turn can still be recovered")
 const stopped: LiveRequest = { ...quit, interruption: { reason: "stopped", at: 1 } }
 assert.equal(composerResume([stopped], turnStops([stopped], false), context), null, "a user's Stop offers nothing")
 const automatic: LiveRequest = { ...quit, interruption: { reason: "connection-lost", at: 1, autoContinue: { at: 2 } } }

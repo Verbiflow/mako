@@ -1,3 +1,4 @@
+import { useStopNotice } from "@/components/composer/stop-notice"
 import { useElementPickNotice } from "@/components/composer/element-pick-notice"
 import { useProviderConnectionNotice } from "@/components/composer/connection-notice"
 import { useAccountLimitNotice, useAccountRoomNotice, useAccountSwitchNotice, useLimitBackNotice, useLimitContinueNotice } from "@/components/composer/account-notice"
@@ -32,6 +33,7 @@ import { registerNotice } from "@/extend/notices"
 export function installComposerNotices(): Array<() => void> {
   return [
     registerNotice("element-pick", useElementPickNotice),
+    registerNotice("stop-status", useStopNotice, -12),
     registerNotice("stale-send", useStaleSendNotice, -11),
     registerNotice("harness-install", useHarnessInstallNotice, -10),
     registerNotice("runtime-version", useRuntimeVersionNotice, -10),

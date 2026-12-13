@@ -1,3 +1,4 @@
+import { DeviceMcpPanel } from "./device-mcp"
 import { useEffect } from "react"
 import type { DeviceAuditEntry } from "@mako/host/contracts/device-access"
 import { Eyebrow, ListCard, ListCardRow, Toggle } from "@/components/ui/kit"
@@ -77,6 +78,7 @@ export function DeviceAccessPanel({ devices, label }: { devices: readonly CloudD
           </ListCardRow>
         ))}
       </ListCard>
+      <DeviceMcpPanel on={on} />
       {failure ? <p className="text-label text-faint">{failure}</p> : null}
     </div>
   )

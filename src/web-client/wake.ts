@@ -1,3 +1,4 @@
+import { cloudHold, holdCloud } from "@/state/cloud-recovery"
 import { getMako } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
@@ -36,6 +37,7 @@ function said(thread: string, waking: boolean): void {
  * that waits on it is sent anyway, and its own repeats and refusal say what happened.
  */
 export function wakeThread(thread: string, conversation: string, now = Date.now()): Promise<void> {
+  if (cloudHold(conversation)) return Promise.resolve()
   const held = wakes.get(thread)
   if (held && (held.done === undefined || now - held.done < AWAKE_FOR_MS)) return held.promise
   const wake: Wake = { startedAt: now, promise: Promise.resolve() }
@@ -44,7 +46,8 @@ export function wakeThread(thread: string, conversation: string, now = Date.now(
     .livePrewarm(conversation)
     .then(
       () => undefined,
-      () => {
+      error => {
+        holdCloud(conversation, { error })
         // Not answered: the next key asks again.
         wakes.delete(thread)
       }

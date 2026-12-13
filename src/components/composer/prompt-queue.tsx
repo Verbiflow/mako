@@ -1,3 +1,4 @@
+import { useCloudHold } from "@/state/cloud-recovery"
 import { usageLimitWait } from "@/state/usage-limit-wait"
 import { clockText } from "@/state/request-recovery"
 import { retryWords, waitsForReset } from "@mako/host/contracts/delivery-retry"
@@ -62,6 +63,7 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
           item.signIn === right[index]?.signIn &&
           item.retry === right[index]?.retry &&
           item.waiting === right[index]?.waiting &&
+          item.checking === right[index]?.checking &&
           item.steering === right[index]?.steering &&
           item.attachments === right[index]?.attachments
       )
@@ -238,7 +240,8 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
  * waiting in the outbox and why, which it leaves by itself, in order, once the host can take it.
  */
 function OutboxLine({ conversation, request }: { conversation: string; request: PendingPrompt }) {
-  const words = request.waiting
+  const held = useCloudHold(conversation)
+  const words = request.refused ? "This message wasn’t sent." : held ? request.checking ? "Delivery hasn’t been confirmed" : "Waiting for recovery" : request.checking ? "Delivery hasn’t been confirmed. Mako won’t send this again." : request.waiting
     ? `${request.waiting.replace(/\.$/, "")}. It goes by itself${request.steering ? ", into the turn or after it" : ""}.`
     : request.steering ? "Steering into the running turn…" : "Sending…"
   return (
@@ -246,11 +249,11 @@ function OutboxLine({ conversation, request }: { conversation: string; request: 
       <span className="min-w-0 flex-1 truncate" title={words}>{words}</span>
       {request.waiting ? (
         <>
-          <button type="button" data-outbox-action="send" className="pressable px-2 py-0.5 text-foreground hover:bg-fill-hover" onClick={() => void sendWaitingNow(conversation)}>
-            Send now
-          </button>
+          {!held && <button type="button" data-outbox-action="send" className="pressable px-2 py-0.5 text-foreground hover:bg-fill-hover" onClick={() => void sendWaitingNow(conversation, request.id)}>
+            {request.checking ? "Check status" : "Send now"}
+          </button>}
           <button type="button" data-outbox-action="remove" className="pressable px-2 py-0.5 hover:bg-fill-hover hover:text-foreground" onClick={() => discardWaiting(conversation, request.id)}>
-            Remove
+            {request.checking ? "Dismiss" : "Remove"}
           </button>
         </>
       ) : null}

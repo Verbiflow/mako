@@ -1883,6 +1883,63 @@ describe("client frames", () => {
     assert.equal(reply.problem.outcome, "unknown")
     assert.deepEqual(heard, [["thread", "urn:mako:problem:forbidden"]])
   })
+  test("ending one wait leaves the socket and the other calls alive, including a repeat of the same id", async () => {
+    const [near, far] = socketPair()
+    const session = clientSessionOverSockets(() => near)
+    const asked = { ...operation, input: Payload.of({}) }
+    const received = []
+    far.addEventListener("message", ({ data }) => received.push(decodeClientFrame(data).operation.id))
+    try {
+      const beforeOpen = new AbortController()
+      const early = session.call(asked, beforeOpen.signal)
+      beforeOpen.abort()
+      await assert.rejects(early, { name: "AbortError" })
+      const stop = new AbortController()
+      const lost = session.call(asked, stop.signal)
+      const repeat = session.call({ ...asked, attempt: 2 })
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.deepEqual(received, [asked.id, asked.id], "no dispatch after the first caller gave up")
+      far.send(PONG)
+      stop.abort()
+      await assert.rejects(lost, { name: "AbortError" })
+      const answer = (id) => far.send(encodeGatewayClientFrame({ type: "reply", reply: { v: PROTOCOL_VERSION, id, ok: true } }))
+      answer(asked.id)
+      assert.equal((await repeat).ok, true)
+      const id = crypto.randomUUID()
+      const restored = session.call({ ...asked, id })
+      answer(asked.id)
+      answer(id)
+      assert.equal((await restored).id, id, "a late reply never satisfies the next read")
+      assert.equal(near.readyState, 1)
+    } finally {
+      session.close()
+    }
+  })
+  test("closing after an expired read handles both a late socket and a failed opening", async (t) => {
+    for (const fails of [false, true]) {
+      const opening = Promise.withResolvers()
+      const session = clientSessionOverSockets(() => opening.promise)
+      const subscription = session.subscribe({ stream: "thread:th-1", after: 0 })
+      const stop = new AbortController()
+      const read = session.call({ ...operation, input: Payload.of({}) }, stop.signal)
+      stop.abort()
+      await assert.rejects(read, { name: "AbortError" })
+      subscription.close()
+      session.close()
+      if (fails) {
+        opening.reject(new Error("The socket failed to open"))
+        // A second rejection from either cleanup callback would escape the caller at this turn.
+        await new Promise((resolve) => setImmediate(resolve))
+      } else {
+        const [near] = socketPair()
+        const sent = t.mock.method(near, "send")
+        opening.resolve(near)
+        await new Promise((resolve) => setImmediate(resolve))
+        assert.equal(near.readyState, 3)
+        assert.ok(sent.mock.calls.every(({ arguments: [data] }) => decodeClientFrame(data).type !== "call"))
+      }
+    }
+  })
   test("a connection that goes silent, as after a sleep on a network the wake didn't keep, ends at the next heartbeat", async () => {
     let far
     const session = clientSessionOverSockets(

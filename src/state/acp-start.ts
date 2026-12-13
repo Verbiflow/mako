@@ -1,3 +1,4 @@
+import { cloudHold, holdCloud, releaseCloud } from "./cloud-recovery"
 import { MARKER, readMessage } from "@/lib/context/wire"
 import { takeStartAccount } from "@/state/start-account"
 import { readLiveSnapshot } from "@/state/live-history"
@@ -13,7 +14,7 @@ import {
 import { applyLiveSnapshot, readLive } from "@/state/live-recovery"
 import { getMako } from "@/lib/bridge"
 import type { Entry } from "@mako/sessions/entries"
-import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
+import { hostInterruption, isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import type { ThreadPurposeKind } from "@mako/host/contracts/thread-purposes"
 import type { WorktreeStep } from "@mako/host/contracts/thread-worktrees"
 import { startFailure, type CloudStartStep } from "@mako/host/contracts/cloud-threads"
@@ -31,7 +32,7 @@ import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { draftText, projectDraftKey, rememberDraft } from "@/state/drafts"
 import { restorePendingPlan, takePendingPlan, withNativePlan } from "@/state/plan-choice"
-import { commandId, durableAttachments, pendingMessages, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
+import { beginDelivery, commandId, deliveryState, durableAttachments, pendingMessages, refusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
 
 export type AcpStartOptions = Omit<
   NonNullable<Parameters<ReturnType<typeof getMako>["liveStart"]>[2]>,
@@ -265,7 +266,11 @@ export async function restorePendingStart(command: Extract<OutboxCommand, { kind
     settingsTarget: currentSettingsTarget(harness), harness, cwd, threadPath: input.threadPath, sessionId: input.session, title: input.title,
     blocks: [], queued: [], hiddenUserPrompt: null, createdAt: Date.now(), updatedAt: Date.now(), unconfirmedStart: input }
   const existing = acpStore.get().conversations[input.conversationId]
-  if (existing?.kind === "live") {
+  if (cloudHold(input.conversationId)) {
+    if (!existing) replaceAcpConversation(starting.key, starting)
+    return
+  }
+  if (existing?.kind === "live" && deliveryState(commandId(command)) === "ready") {
     const snapshot = await readLive(existing.key, () => readLiveSnapshot(existing.key).catch(() => null), (snapshot) => {
       if (startAccepted(snapshot, input)) adoptStart(starting, snapshot, input)
     })
@@ -306,65 +311,92 @@ function adoptStart(starting: StartingAcpConversation, snapshot: LiveSnapshot, i
   if (selected) acpStore.set({ activeKey: snapshot.session.id })
 }
 
-function deliverStart(starting: StartingAcpConversation, input: LiveStartOptions): Promise<boolean> {
+function deliverStart(starting: StartingAcpConversation, input: LiveStartOptions, check = false): Promise<boolean> {
   const existing = startDeliveries.get(starting.key)
   if (existing) return existing
-  const delivery = attemptStart(starting, input).finally(() => startDeliveries.delete(starting.key))
+  const delivery = attemptStart(starting, input, check).finally(() => startDeliveries.delete(starting.key))
   startDeliveries.set(starting.key, delivery)
   return delivery
 }
 
-async function attemptStart(starting: StartingAcpConversation, input: LiveStartOptions): Promise<boolean> {
+/** The first message is part of liveStart. An absent startup receipt cannot authorize a new start. */
+export function checkStart(key: string): void {
+  const current = acpStore.get().conversations[key]
+  if (current?.kind === "starting" && current.unconfirmedStart) void deliverStart(current, current.unconfirmedStart, true)
+}
+
+async function attemptStart(starting: StartingAcpConversation, input: LiveStartOptions, check: boolean): Promise<boolean> {
   clearTimeout(startRetries.get(starting.key))
   startRetries.delete(starting.key)
+  const id = input.initialRequest?.id ?? input.conversationId
+  if (!deliveryState(id) || (!check && cloudHold(starting.key))) return true
+  let failure: Error | undefined
   try {
-    await readLive(input.conversationId, () => getMako().liveStart(starting.harness, starting.cwd, input), (snapshot) => adoptStart(starting, snapshot, input))
-    settleMessage(input.initialRequest?.id ?? input.conversationId)
-    retryDelays.delete(starting.key)
-    return true
-  } catch (error) {
-    // The receipt confirms the operation separately from whether its snapshot can update the window's state.
-    // A newer batch may overtake it while it is out; that must not turn a durably accepted start into a failure.
-    const adopt = (snapshot: LiveSnapshot) => {
-      if (startAccepted(snapshot, input)) adoptStart(starting, snapshot, input)
-    }
-    let snapshot = await readLive(starting.key, () => readLiveSnapshot(starting.key).catch(() => null), adopt)
-    if (!startAccepted(snapshot, input) && input.resume && input.threadPath) {
-      const path = input.threadPath
-      snapshot = await readLive(undefined, async () => {
-        const resolved = await getMako().resolveContinuation(path).catch(() => null)
-        return resolved?.transport === "attached" ? resolved.snapshot : null
-      }, adopt)
-    }
-    if (startAccepted(snapshot, input)) {
-      settleMessage(input.initialRequest?.id ?? input.conversationId)
+    if (!check && await beginDelivery(id)) {
+      await readLive(input.conversationId, () => getMako().liveStart(starting.harness, starting.cwd, input), (snapshot) => adoptStart(starting, snapshot, input))
+      settleMessage(id)
       retryDelays.delete(starting.key)
       return true
     }
-    if (starting.unconfirmedStart || (error instanceof Error && isHostReconnectingError(error))) {
-      updateAcpConversation(starting.key, (current) => current.kind === "starting"
-        ? { ...current, unconfirmedStart: input } : current)
-      // Retain the complete original command. The owner may have accepted it
-      // under a different conversation ID while two hosts raced to resume.
-      const delay = retryDelays.get(starting.key) ?? 2_000
-      retryDelays.set(starting.key, Math.min(delay * 2, 30_000))
-      const timer = setTimeout(() => {
-        const current = acpStore.get().conversations[starting.key]
-        if (current) void deliverStart({ ...starting, unconfirmedStart: input }, input)
-      }, delay)
-      startRetries.set(starting.key, timer)
-      return true
+  } catch (error) {
+    const held = holdCloud(starting.key, { error }, true)
+    if (held) {
+      if (held.unconfirmed) {
+        updateAcpConversation(starting.key, current => current.kind === "starting" ? { ...current, unconfirmedStart: input } : current)
+        return true
+      }
+      return restoreStartDraft(starting, input)
     }
-    settleMessage(input.initialRequest?.id ?? input.conversationId)
-    failStart(starting.key)
-    restorePendingPlan(starting.settingsTarget, starting.key)
-    // The person's message goes back where they wrote it, unless they've written something there since.
-    const text = input.initialRequest?.text
-    const draft = projectDraftKey(starting.cwd)
-    if (text?.trim() && !draftText(draft).trim()) rememberDraft(draft, text)
-    toastStartFailure(error instanceof Error ? error.message : String(error))
-    return false
+    failure = error instanceof Error ? error : new Error(String(error))
+    if (hostInterruption(failure)?.unconfirmed === false) refusedDelivery(id, "start")
   }
+  // The receipt confirms the operation separately from whether its snapshot can update the window's state.
+  // A newer batch may overtake it while it is out; that must not turn a durably accepted start into a failure.
+  const adopt = (snapshot: LiveSnapshot) => {
+    if (startAccepted(snapshot, input)) adoptStart(starting, snapshot, input)
+  }
+  let snapshot = await readLive(starting.key, () => readLiveSnapshot(starting.key, check ? "check" : false).catch(() => null), adopt)
+  if (!cloudHold(starting.key) && !startAccepted(snapshot, input) && input.resume && input.threadPath) {
+    const path = input.threadPath
+    snapshot = await readLive(undefined, async () => {
+      const resolved = await getMako().resolveContinuation(path).catch(() => null)
+      return resolved?.transport === "attached" ? resolved.snapshot : null
+    }, adopt)
+  }
+  if (startAccepted(snapshot, input)) {
+    if (cloudHold(starting.key)) releaseCloud(starting.key)
+    settleMessage(id)
+    retryDelays.delete(starting.key)
+    return true
+  }
+  if (!failure || hostInterruption(failure) || isHostReconnectingError(failure)) {
+    updateAcpConversation(starting.key, (current) => current.kind === "starting"
+      ? { ...current, unconfirmedStart: input } : current)
+    // Retain the complete original command. The owner may have accepted it
+    // under a different conversation ID while two hosts raced to resume.
+    const delay = retryDelays.get(starting.key) ?? 2_000
+    if (cloudHold(starting.key) || (delay > 8_000 && deliveryState(id) === "checking")) return true
+    retryDelays.set(starting.key, Math.min(delay * 2, 30_000))
+    const timer = setTimeout(() => {
+      const current = acpStore.get().conversations[starting.key]
+      if (current) void deliverStart({ ...starting, unconfirmedStart: input }, input)
+    }, delay)
+    startRetries.set(starting.key, timer)
+    return true
+  }
+  toastStartFailure(failure.message)
+  return restoreStartDraft(starting, input)
+}
+
+function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOptions): false {
+  settleMessage(input.initialRequest?.id ?? input.conversationId)
+  failStart(starting.key)
+  restorePendingPlan(starting.settingsTarget, starting.key)
+  // The person's message goes back where they wrote it, unless they've written something there since.
+  const text = input.initialRequest?.text
+  const draft = projectDraftKey(starting.cwd)
+  if (text?.trim() && !draftText(draft).trim()) rememberDraft(draft, text)
+  return false
 }
 
 /**

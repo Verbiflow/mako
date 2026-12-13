@@ -628,6 +628,7 @@ export class HarnessAccounts {
       const resolved = isApiKeyAccount(name) ? accountEnv : await this.routed(provider, accountEnv)
       const revision = options.trackCredential === false ? undefined : await capability.credentialRevision(store, env, this.revisions.holder(provider))
       if (before !== revision) throw new ExecutionAccountChanged("credentials")
+      if (capability.mode === "selectable") this.machine?.confirm(provider, pinned ?? null, capability.label)
       const launch: AccountLaunch = { env: resolved, account: capability.selectedAccount(selection, resolved), selection: capability.mode === "selectable"
         ? { kind: "selectable" as const, name: selection, ...(pinned !== undefined && { pinned: true as const }) }
         : { kind: "observed" as const }, credential: revision === undefined ? undefined : { name: store, revision } }
@@ -671,7 +672,7 @@ export class HarnessAccounts {
         continue
       }
       if (!await selected()) throw new ExecutionAccountChanged("selection")
-      if (!launch.credential) return
+      if (!launch.credential) break
       if (!capability || await capability.credentialRevision(launch.credential.name, launch.env, this.revisions.holder(provider)) !== launch.credential.revision)
         throw new ExecutionAccountChanged("credentials")
       if (!changing().length) break
@@ -679,6 +680,7 @@ export class HarnessAccounts {
     // Read again last: a switch another Mako on this root made while the revision was read must not let this input
     // out under the account switched away from.
     if (!await selected()) throw new ExecutionAccountChanged("selection")
+    if (capability) this.machine?.confirm(provider, wanted ?? null, capability.label)
   }
 
   /**

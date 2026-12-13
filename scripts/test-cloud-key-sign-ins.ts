@@ -96,10 +96,22 @@ try {
   const fake = cloud()
   // Claude Code was signed in before, and Mako Cloud keeps that sign-in's chain for this Mac.
   fake.kept.set("claude", { harness: "claude", label: "claude@example.invalid", state: "connected", expiresAt: null, connectedAt: new Date().toISOString(), refreshedAt: null, problem: null, token: "AbCdEfGh", source: "shared", mine: true })
-  const sync = new CloudSignInSync({ accounts, capabilities: registry, store: fake.store, dataRoot: join(root, "data"), onChange: () => {} })
+  let scope: string | undefined
+  const sync = new CloudSignInSync({ accounts, capabilities: registry, store: {
+    ...fake.store,
+    scope: () => scope,
+    // The first check waits for the account to finish restoring this device.
+    blocked: async () => { scope ??= "account/device"; return undefined },
+  }, dataRoot: join(root, "data"), onChange: () => {} })
 
   // Signed in to Antigravity with Google alone (no key): nothing goes, and Settings says why in one quiet line.
   let state = await sync.check()
+  assert.ok((await sync.current()).harnesses.length)
+  scope = "another/device"
+  assert.equal((await sync.current()).harnesses.length, 0)
+  scope = "account/another"
+  assert.equal((await sync.current()).harnesses.length, 0)
+  scope = "account/device"
   assert.equal(row(state, "antigravity")?.status, "signed-out")
   assert.match(row(state, "antigravity")?.note ?? "", /Gemini API key; a Google, Gemini Enterprise or Agent Platform sign-in stays on this (Mac|computer)/)
   assert.ok(!fake.put.has("antigravity"))
@@ -245,6 +257,7 @@ try {
   while (told.at(-1)?.[0]?.account !== "work") await new Promise((resolve) => setTimeout(resolve, 5))
   machineAccounts.given([claudeOwn], [{ harness: "claude", account: "work", missing: true, away: true }])
   await assert.rejects(away, (error: Error) => /work's Claude Code sign-in is on your (Mac|computer), which isn't reachable now/.test(error.message), "never run on another account")
+  await assert.rejects(pinned.accounts.assertLaunch("claude", onPinned, pinnedTo), /sign-in changed/)
   // Not there yet, a device there to send it: the launch waits for it a moment, then is held until it comes.
   machineAccounts.given([claudeOwn], [{ harness: "claude", account: "work", missing: true, away: false }])
   await assert.rejects(machineAccounts.pinned("claude", "work", "Claude Code", 20), /getting work's Claude Code sign-in from your (Mac|computer)/)

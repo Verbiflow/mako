@@ -315,6 +315,10 @@ and what replaced each wall-clock wait:
   had down. Its `wheel` and `gesture` return once the record shows all of it. Then read the state.
 - **Wait on the state that means done**, not on a moment: the picture at rest (`will-change` cleared and its fit
   attribute set), the dialog gone, the row present. `until` polls it on the page's own frames.
+- **Compare motion in CSS pixels on both sides.** In `test:follow-ui`, “Jump to latest” reverses while paused halfway
+  through its entrance. Chromium on a 2× display reported the exit's first keyframe as 0.309 px while the element
+  stayed at 0.154 px. Read the computed transform as the exit starts. The emulated pixel ratio can differ from the
+  display scale, so dividing a raw keyframe value by it won't recover the position.
 - **Where the input's effect removes its own target**, as a release that closes a viewer does, the page never sees that
   event's end: wait on the effect (the viewer closed) instead.
 - **Something must not happen?** First wait until the page handled the input that could have caused it, then let the

@@ -63,6 +63,31 @@ try {
   }
   console.log("pieces: cut by content, an insert and an edit change a few")
 
+  // Validate the entire tree and stage every changed file before replacing any originals.
+  {
+    const dest = join(root, "checked")
+    mkdirSync(dest)
+    const store = new TransferStore(join(root, "checked-pieces"))
+    const file = join(dest, "first")
+    writeFileSync(file, "first")
+    writeFileSync(join(dest, "second"), "second")
+    const { entries } = await store.manifest(dest)
+    const swapped = entries.map((entry) => ({ ...entry, path: entry.path === "first" ? "second" : "first" }))
+    await store.assemble(dest, swapped, false)
+    assert.equal(readFileSync(file, "utf8"), "second")
+    assert.equal(readFileSync(join(dest, "second"), "utf8"), "first")
+    const fresh = await store.manifest(dest)
+    const original = fresh.entries.find((entry) => entry.kind === "file" && entry.path === "second")
+    assert.ok(original?.kind === "file")
+    await assert.rejects(store.assemble(dest, [{ ...original, path: "first" }, { ...original, pieces: [["0".repeat(64), original.size]] }], true), /Missing or damaged/)
+    assert.equal(readFileSync(file, "utf8"), "second", "a missing piece leaves the whole destination alone")
+    assert.deepEqual(readdirSync(dest).sort(), ["first", "second"])
+    await assert.rejects(store.assemble(dest, [{ ...original, path: "A" }, { ...original, path: "a" }], false), /Two transfer entries/)
+    await assert.rejects(store.assemble(dest, [{ ...original, path: "NUL.txt" }], false), /portable/)
+    await assert.rejects(store.assemble(dest, [{ kind: "link", path: "link", target: ".." }], true), /leaves/)
+    await assert.rejects(store.assemble(dest, [{ ...original, size: original.size + 1 }], false), /file size/)
+  }
+
   // ── The Mac: its host, its store, its switch and audit.
   const macRoot = join(root, "mac")
   mkdirSync(macRoot, { recursive: true })
@@ -74,6 +99,20 @@ try {
     stop: async () => {},
   }
   const mac = new RemoteControlHost(sessions, () => "Mac", { store: new TransferStore(join(macRoot, "transfers")), access })
+
+  {
+    const file = join(macRoot, "scope")
+    writeFileSync(file, "one approved file")
+    const who = { thread: "scope", label: "Scope", tier: "full" as const }
+    const scoped = new RemoteControlHost(sessions, () => "Mac", { store: new TransferStore(join(root, "scoped")) })
+    const run = (command: JsonObject) => scoped.run("cloud:scope", who, command, new AbortController().signal)
+    await run({ action: "xfer-manifest", path: file })
+    const hash = (await cutFile(file))[0]![0]
+    await run({ action: "xfer-get", hashes: [hash] })
+    await assert.rejects(run({ action: "xfer-get", hashes: ["0".repeat(64)] }), /isn't one/)
+    await assert.rejects(run({ action: "xfer-put", pieces: [[hash, ""]] }), /isn't one/)
+    scoped.close()
+  }
 
   // ── The account: the Mac's devices, and each operation relayed to the Mac as the account's call for one cloud Thread.
   let relayed = 0

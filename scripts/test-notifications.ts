@@ -31,7 +31,10 @@ import {
   type NotificationItem,
   type NotificationSubject,
 } from "../src/state/notifications.ts"
-import { lastReplyText, noteListedOutcome, syncThreadStatus } from "../src/state/acp-live.ts"
+import { applyThreadTitles, loadThreadTitles } from "../src/state/thread-titles.ts"
+import { notificationTitle } from "../src/state/notification-title.ts"
+import { threadSubject } from "../src/state/thread-status.ts"
+import { lastReplyText, liveSubject, noteListedOutcome, syncThreadStatus } from "../src/state/acp-live.ts"
 import type { LiveAcpConversation } from "../src/state/acp-state.ts"
 import { prefsStore, setPref } from "../src/state/prefs.ts"
 import { applyThreadActivity, threadsStore } from "../src/state/threads.ts"
@@ -398,6 +401,103 @@ function liveConversation(overrides: Partial<LiveAcpConversation> = {}): LiveAcp
     canceling: false,
     ...overrides,
   }
+}
+
+// A Session can still report its original title after the person named the Thread.
+for (const { provider } of harnessDescriptors) {
+  reset()
+  const fake = fakeEnvironment()
+  const uninstall = installNotificationEnvironment(fake.env)
+  const thread = "renamed"
+  const ready = liveConversation({ harness: provider, session: { ...liveConversation().session, harness: provider }, threadId: thread, threadTitle: "Older listing" })
+  applyThreadTitles([{ thread, title: "Release review" }])
+  syncThreadStatus(ready, "running")
+  const card = fake.log.toasts[0]!
+  assert.equal(card.subject.title, "Release review", provider)
+  fake.setFocused(false)
+  const next = { ...ready, revision: 8 }
+  syncThreadStatus(next, "running")
+  applyThreadTitles([{ thread, title: "Ship it" }])
+  syncThreadStatus(next, "running")
+  await fake.advance(BURST_SETTLE_MS)
+  assert.deepEqual(fake.log.desktop.map((banner) => banner.title), ["Ship it"], "a rename during the burst and a repeated completion")
+  applyThreadTitles([{ thread, title: "Published" }])
+  await fake.advance(BURST_SETTLE_MS)
+  assert.equal(fake.log.desktop.length, 1, "a rename alone never rings again")
+  assert.equal(notificationTitle(card.subject, card.thread), "Published", "a mounted card can reread its name")
+  openItem(notificationsStore.get().items[0]!)
+  assert.deepEqual(fake.log.opened[0]?.target, { kind: "thread", path: ready.threadPath })
+  applyThreadTitles([{ thread, title: null }])
+  uninstall()
+}
+
+{
+  reset()
+  const fake = fakeEnvironment()
+  fake.setFocused(false)
+  const uninstall = installNotificationEnvironment(fake.env)
+  const first = liveConversation({ key: "first", threadId: "one", threadPath: undefined, title: "Shared" })
+  const second = liveConversation({ key: "second", threadId: "two", threadPath: undefined, title: "Shared" })
+  syncThreadStatus(first, "running")
+  syncThreadStatus(second, "running")
+  applyThreadTitles([{ thread: "two", title: "Fin review" }])
+  await fake.advance(BURST_SETTLE_MS)
+  assert.deepEqual(fake.log.desktop.map(({ subject, title }) => [subject, title]), [["live:first", "Shared"], ["live:second", "Fin review"]])
+  const ref = { path: "/native", title: "Native", threadId: "two", harness: first.harness, nativeId: "native" }
+  noteOutcome({ kind: "finished", subject: threadSubject(ref.path, ref.harness, ref), marker: "native" })
+  applyThreadTitles([{ thread: "two", title: null }])
+  await fake.advance(BURST_SETTLE_MS)
+  assert.equal(fake.log.desktop.at(-1)?.title, "Native", "removing a name also takes effect during a burst")
+  noteOutcome({ kind: "finished", subject: liveSubject({ ...first, threadTitle: "Owner's name" }), marker: "listed" })
+  await fake.advance(BURST_SETTLE_MS)
+  assert.equal(fake.log.desktop.at(-1)?.title, "Owner's name")
+  assert.equal(liveSubject({ ...first, title: " " }).title, "Claude Code session")
+  const overrides = prefsStore.get().titleOverrides
+  setPref("titleOverrides", { ...overrides, [ref.path]: "Window name" })
+  assert.equal(liveSubject({ ...first, threadPath: ref.path, threadId: undefined }).title, "Window name")
+  setPref("titleOverrides", overrides)
+  uninstall()
+}
+
+{
+  reset()
+  const fake = fakeEnvironment()
+  fake.setFocused(false)
+  const uninstall = installNotificationEnvironment(fake.env)
+  for (let index = 0; index < BURST_SUMMARY_FROM; index++) {
+    const key = `burst-${index}`
+    syncThreadStatus(liveConversation({ key, threadId: key, threadPath: undefined }), "running")
+  }
+  applyThreadTitles([{ thread: "burst-1", title: "Before delivery" }])
+  fake.env.desktop = async (banner) => {
+    assert.match(banner.body, /Before delivery/)
+    applyThreadTitles([{ thread: "burst-1", title: "While refused" }])
+    return false
+  }
+  await fake.advance(BURST_SETTLE_MS)
+  assert.equal(fake.log.toasts[1]?.subject.title, "While refused", "the fallback toast reads again after the platform answers")
+  uninstall()
+}
+
+{
+  reset()
+  const fake = fakeEnvironment()
+  fake.setFocused(false)
+  const uninstall = installNotificationEnvironment(fake.env)
+  const thread = "loading"
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
+    threadTitles: async () => [{ thread, title: "Original" }],
+  } } })
+  const loading = loadThreadTitles()
+  Reflect.deleteProperty(globalThis, "window")
+  applyThreadTitles([{ thread, title: "Intermediate" }])
+  applyThreadTitles([{ thread, title: "Original" }])
+  await loading
+  syncThreadStatus(liveConversation({ threadId: thread }), "running")
+  await fake.advance(BURST_SETTLE_MS)
+  assert.equal(fake.log.desktop[0]?.title, "Original", "a reload replays renames in order even if the last restores the first name")
+  applyThreadTitles([{ thread, title: null }])
+  uninstall()
 }
 
 assert.equal(
@@ -855,7 +955,7 @@ assert.equal(notificationHeadline("finished", "Codex", []), "Codex finished")
   const fake = fakeEnvironment()
   const uninstall = installNotificationEnvironment(fake.env)
   fake.setFocused(false)
-  const apex = subjectFor("/apex", "Mobile polish")
+  const apex = liveSubject(liveConversation({ threadId: "mobile", threadPath: "/apex" }))
   const other = subjectFor("/other", "Billing")
   const ask = (subject: NotificationSubject, fin: string) =>
     noteOutcome({ kind: "question", subject, marker: `fin:${fin}`, detail: `${fin}: which one?`, fin })
@@ -864,6 +964,7 @@ assert.equal(notificationHeadline("finished", "Codex", []), "Codex finished")
   assert.equal(fake.log.desktop.at(-1)?.body, "Sheet motion: which one?", "one Fin's ask says itself")
   await fake.advance(2_000)
   ask(apex, "Push wording")
+  applyThreadTitles([{ thread: "mobile", title: "Mobile polish" }])
   await fake.advance(BURST_SETTLE_MS)
   assert.equal(fake.log.desktop.at(-1)?.title, "Mobile polish")
   assert.equal(fake.log.desktop.at(-1)?.body, "2 Fins need you: Sheet motion and Push wording", "a second within the window joins the first")

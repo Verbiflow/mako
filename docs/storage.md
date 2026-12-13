@@ -39,6 +39,14 @@ Ignored files don't hold a worktree when a build or tool makes them again:
 
 Anything else ignored keeps the worktree.
 
+A running turn reserves space for its checkpoint while capturing the files.
+Reading other journals and retiring old checkpoints can proceed independently,
+so a handoff waits only for its own saves. Even after Stop, the journal must record
+both checkpoint results before departure. A failed write keeps the Thread here
+until the journal retry succeeds. The budget still checks the current
+workspace holds and settlement evidence before each retirement. An active
+workspace protects its parents and children on every platform.
+
 ## Cold, on the cloud plan
 
 Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).

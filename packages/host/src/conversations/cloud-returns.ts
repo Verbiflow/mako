@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { MoveCheckpointSchema, ReturnDepartureSchema, type MoveCheckpoint, type MoveCarryRepository, type ReturnState } from "@mako/protocol/moves"
+import { MoveTreeSchema, MoveCheckpointSchema, ReturnDepartureSchema, type MoveTree, type MoveCheckpoint, type MoveCarryRepository, type ReturnState } from "@mako/protocol/moves"
 import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
 import { describeGatewayFailure } from "@mako/protocol/gateway-http"
 import { describeSync, withFreshLink, type ReceivedRecords, type ReceivingSession, type RecordsLink, type StagedRecords } from "@mako/sessions/record-sync"
@@ -122,6 +122,7 @@ const ReturnPlanSchema = z.lazy(() => z.object({
       kept: z.string().optional(),
     }),
   }).optional(),
+  tree: MoveTreeSchema.optional(),
   /** What the agents hear on their next turn here about how its work landed (`notices`), and which have heard it. */
   note: z.string().optional(),
   told: z.array(z.string()).optional(),
@@ -218,6 +219,7 @@ export type CloudReturnsOptions = {
   followed?: { laid(cloudThread: string, path: string): Promise<MoveCheckpoint | undefined>; forget(cloudThread: string): Promise<void> }
   /** This Mac's journal takes the Thread's file history from the cloud (`Attribution.carryThreadHistory`); false while it isn't open. */
   carryHistory?(history: ThreadFileHistory): Promise<boolean>
+  carryTree?(thread: ThreadId, tree: MoveTree): void
   /** This Mac takes the Thread's notes files as the cloud kept them (`Apexes.adoptNotes`): its plan and rules came back with it. */
   carryNotes?(thread: string, notes: CarriedNotes): void
   /** The owner of the Thread's worktree writes, which the follow writes through too: every write here is one of its. */
@@ -669,6 +671,7 @@ export class CloudReturns {
         // Each session goes on here in the mode it ran in there, which the person may have changed meanwhile.
         for (const session of plan.sessions) if (session.modeId) this.#options.rememberMode?.(session.harness, session.nativeId, session.modeId)
         this.#claim(plan)
+        if (plan.tree) this.#options.carryTree?.(plan.thread, plan.tree)
         plan.phase = "claimed"
         plan.timings.claimed = Date.now() - plan.began
         await this.#write(plan)
@@ -976,6 +979,7 @@ export class CloudReturns {
       if (done.failed.length) hostWarn("returns", "files outside the worktree didn't come back to their places", { move: plan.move, failed: done.failed.map((each) => `${each.path}: ${each.why}`).join("; ").slice(0, 2_000) })
       const history = carried?.history ? (await this.#options.carryHistory?.(carried.history)) ?? false : undefined
       // Its plan and rules as the cloud left them; a machine from before carries none, and those here stand.
+      if (carried?.tree) plan.tree = carried.tree
       if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files, ...(carried.notes.apiRun !== undefined && { apiRun: carried.notes.apiRun }) })
       const mine = landed.find((each) => each.mine)?.mine
       const apart = done.waiting.length + done.unsent.length > 0
@@ -1114,6 +1118,7 @@ export class CloudReturns {
         }, await planOutsideReturn(opened.carry, new Map()), waiting)
         : { placed: [], removed: [], waiting: [], unsent: [], failed: [] }
       if (carried?.history) await this.#options.carryHistory?.(carried.history)
+      if (carried?.tree) plan.tree = carried.tree
       if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files, ...(carried.notes.apiRun !== undefined && { apiRun: carried.notes.apiRun }) })
       if (done.unsent.length || done.waiting.length || done.failed.length) {
         const result: ReturnLanded = { merged: [], conflicts: [], outside: { placed: [], removed: [], waiting: done.waiting, ...done.unsent.length && { unsent: done.unsent }, ...done.failed.length && { failed: done.failed }, kept: waiting } }

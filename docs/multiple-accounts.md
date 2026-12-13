@@ -406,3 +406,13 @@ what proves it.
    (proof, thread release, throwaway sign-in), Antigravity, Cursor, Grok, Devin.
 6. Identity by account id; cloud: the pinned account's sign-in on the machine, refresh ownership, the cloud click.
 7. The accounts table, the meter, and the health states, proven on the mock desk.
+
+When a cloud machine receives a replacement set, it invalidates the previous installation
+before the harness stores change. A missing named account leaves its slot empty. A launch
+checks the pin again after reading credentials, so a replacement during that read cannot
+admit a launch under another account. These checks apply only to cloud machines.
+
+A desk’s sign-in report belongs to its current account and device. A switch invalidates
+the previous listing and the record of what was already sent. The next report comes
+from the new context. A cloud machine discards expired entries before installing a set
+and rechecks a named account before a running Session accepts new input.

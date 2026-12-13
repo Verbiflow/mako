@@ -244,10 +244,12 @@ export class AgentHost implements GitTab {
 
   /** `elsewhere`: the folder is a conversation's on another host, read and changed there. */
   async setCwd(cwd: string, elsewhere?: ElsewhereFolder): Promise<void> {
+    this.gitPushGeneration += 1
     this.elsewhereFolder = elsewhere
     await this.setWorkspace(cwd)
     this.pushState()
-    void this.pushGit()
+    // The window reads status when setCwd answers. A second call here would wake the same machine twice.
+    if (!elsewhere) void this.pushGit()
   }
 
   setName(name: string): void {

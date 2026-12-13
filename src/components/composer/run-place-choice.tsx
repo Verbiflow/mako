@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { CarriedFilesView } from "@mako/host/contracts/cloud-carried-files"
 import { ArrowRightLeftIcon, CloudDownloadIcon, CloudIcon, CloudUploadIcon, LaptopIcon, ServerIcon, TriangleAlertIcon } from "lucide-react"
+import { pathInside, worktreeAt } from "@mako/host/contracts/worktree-paths"
+import { openSettings } from "@/lib/open-settings"
+import { readMoveSetup, variableSummary, type MoveSetup } from "@/state/move-setup"
 import { Spinner } from "@/components/ui/spinner"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { conversationRoster, conversationWork } from "@/state/acp-state"
@@ -176,7 +179,7 @@ function DeviceRunPlace({ name, kind, cloud }: { name: string; kind: string | un
 function ThreadRunPlace({ thread }: { thread: string }) {
   const live = useAcp((state) => {
     const active = activeLiveAcp(state)
-    return active ? { key: active.key, cwd: active.cwd, elsewhere: Boolean(active.elsewhere), placedOn: active.placedOn, via: active.via, running: active.session.status === "running", background: conversationWork(state, active) !== null, started: Boolean(active.session.nativeId) } : null
+    return active ? { key: active.key, cwd: active.cwd, harness: active.session.harness, elsewhere: Boolean(active.elsewhere), placedOn: active.placedOn, via: active.via, running: active.session.status === "running", background: conversationWork(state, active) !== null, started: Boolean(active.session.nativeId) } : null
   }, shallowEqual)
   // Its place in a tree of agents, as this window holds it (`TreePlace`): how each Fin its Thread leads stands, by its
   // roster, and the Apex it's filed under, if it's a Fin. Each a line, so the chip wakes only when one of them changes.
@@ -190,17 +193,40 @@ function ThreadRunPlace({ thread }: { thread: string }) {
     const led = Object.values(state.conversations).find((each) => each.kind === "live" && each.threadId === active.parent?.thread)
     return (led?.kind === "live" && (led.threadTitle ?? led.title)) || ""
   })
-  const worktree = useWorktrees((state) => state.worktrees.find((entry) => entry.thread === thread)?.path)
-  const moveStep = useCloudMoves((state) => (live ? state.moving[live.key]?.step.kind : undefined))
-  const moving = moveStep !== undefined
-  const unconfirmed = moveStep === "unsettled"
+  const worktree = useWorktrees((state) => {
+    const own = worktreeAt(state.worktrees, live?.cwd)?.worktree
+    return own?.thread === thread ? own.path : undefined
+  })
+  const outbound = useCloudMoves((state) => (live ? state.moving[live.key] : undefined))
+  const moving = outbound !== undefined
+  const unconfirmed = outbound?.step.kind === "unsettled"
+  const movingLabel = outbound?.to?.name ? `Moving to ${outbound.to.name}` : "Moving to the cloud"
   const returning = useCloudMoves((state) => (live ? Boolean(state.returning[live.key]) : false))
   const check = useCloudMoves((state) => (live ? state.harnesses[live.key] : undefined))
   const [open, setOpen] = useOpenWithPlaces()
   const [now, setNow] = useState(() => Date.now())
   /** The carried-files question, asked before the move it was asked for. */
   const [asking, setAsking] = useState(false)
-  const carried = useCarriedFiles((state) => (worktree ? state.byFolder[worktree] : undefined))
+  const scope = useCloudAccount((state) => {
+    const current = state.account?.state
+    return current?.status === "signed-in" ? `${current.account.id}/${current.device.id}/${current.connection}` : undefined
+  })
+  const online = useCloudAccount((state) => state.account?.state.status === "signed-in" && state.account.state.connection === "connected")
+  const folder = worktree ?? live?.cwd
+  const harness = live?.harness
+  const request = JSON.stringify([scope, folder, thread, harness, now])
+  const [checked, setChecked] = useState<{ request: string; reading: MoveSetup; carried?: CarriedFilesView }>()
+  const setup = checked?.request === request ? checked : undefined
+  useEffect(() => {
+    if (!open || !scope || !folder || !harness || live?.elsewhere) return
+    let current = true
+    void Promise.all([readMoveSetup(folder, thread, harness, online), worktree ? readCarriedFiles(worktree) : undefined]).then(([reading, carried]) => {
+      if (current) setChecked({ request, reading, carried })
+    })
+    return () => { current = false }
+  }, [open, scope, folder, thread, harness, live?.elsewhere, worktree, request, online])
+  const carried = setup?.carried
+  const [selected, setSelected] = useState<string[]>([])
   const carriedBusy = useCarriedFiles((state) => (worktree ? state.busy[worktree] : undefined))
   // A cloud Thread's machine is read as its chip draws, its code with it, so the popover opens with its lines in place.
   // Read only as it opened, they arrived under the person's pointer: the popover opens upward, and each line that came
@@ -251,8 +277,8 @@ function ThreadRunPlace({ thread }: { thread: string }) {
       </Popover>
     )
   }
-  const inWorktree = worktree !== undefined && (live.cwd === worktree || live.cwd.startsWith(`${worktree}/`))
-  // A Fin, or an Apex with Fins that haven't ended, stays with its tree: said in place of the offer, never after a press.
+  const inWorktree = worktree !== undefined && pathInside(worktree, live.cwd)
+  // Only the host knows which open Fins can report to a moved parent.
   const place: TreePlace = { fins: finKinds.split(" ").filter(Boolean).map((kind) => ({ state: { kind } })), ...apex !== undefined && { apex: { ...apex && { title: apex } } } }
   const kept = treeKept(place, check)
   // A Session on a harness a cloud machine doesn't run keeps the Thread here (`HarnessDefinition.cloud`): said in place
@@ -268,6 +294,9 @@ function ThreadRunPlace({ thread }: { thread: string }) {
   // At work, it's handed off: its turn pauses, goes along, and continues in the cloud; what it left running in the
   // background stops, and the agent is told there what stopped.
   const handOff = live.running || live.background
+  const local = !kept && check?.kind === "moves" && inWorktree && place.fins?.some((fin) => fin.state.kind !== "ended") ? check.local : undefined
+  const taking = selected.length > 0
+  const changed = selected.some((id) => !local?.some((fin) => fin.child === id))
   const move = () => {
     setOpen(false)
     setAsking(false)
@@ -284,23 +313,23 @@ function ThreadRunPlace({ thread }: { thread: string }) {
       open={open}
       onOpenChange={(next) => {
         setAsking(false)
+        setSelected([])
         setOpen(next, () => {
           setNow(Date.now())
-          if (inWorktree && worktree) void readCarriedFiles(worktree)
           if (live.started) void checkHarnesses(live.key)
           void cloudAccount.loadDevices()
         })
       }}
     >
       <PopoverTrigger asChild>
-        <button type="button" data-run-place="local" disabled={moving} aria-label={unconfirmed ? "Move not confirmed. Check its status above the composer." : moving ? "Moving to the cloud" : localWords("Runs on this Mac. Move it to the cloud")} title={unconfirmed ? "Move not confirmed" : moving ? "Moving to the cloud" : localWords("Runs on this Mac")} className={triggerClass}>
+        <button type="button" data-run-place="local" disabled={moving} aria-label={unconfirmed ? "Move not confirmed. Check its status above the composer." : moving ? movingLabel : localWords("Runs on this Mac. Move it to the cloud")} title={unconfirmed ? "Move not confirmed" : moving ? movingLabel : localWords("Runs on this Mac")} className={triggerClass}>
           {unconfirmed ? <TriangleAlertIcon className="size-3 shrink-0 text-caution" /> : moving ? <Spinner className="size-3 shrink-0" /> : <LaptopIcon className="size-3 shrink-0" />}
           <span data-collapse="1" className="truncate">
             {unconfirmed ? "Move not confirmed" : moving ? "Moving…" : "Local"}
           </span>
         </button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" sideOffset={8} className="w-80 p-1">
+      <PopoverContent side="top" align="start" sideOffset={8} className="max-h-[var(--radix-popover-content-available-height)] w-80 overflow-y-auto p-1">
         {asking && unasked ? (
           <CarriedFilesQuestion view={unasked} busy={carriedBusy} onAnswer={async (allowed) => {
             if (await decideCarriedFiles(unasked.project, allowed)) move()
@@ -308,6 +337,24 @@ function ThreadRunPlace({ thread }: { thread: string }) {
         ) : (
         <>
         <p className="px-2 py-1.5 text-label text-faint">Where this thread runs</p>
+        {!kept && check?.kind === "moves" && check.fins && place.fins?.some((fin) => fin.state.kind !== "ended") ? (
+          <div className="px-2 pb-1.5 text-label text-muted-foreground" data-fin-move>
+            <p>{taking ? "Each selected Fin moves separately after the Thread. Keep both devices online until each move is confirmed." :
+              check.fins === 1 ? "Your Fin keeps running where it is. Keep its device online for reports." : `Your ${check.fins} Fins keep running where they are. Keep their devices online for reports.`}</p>
+            {local?.length ? (
+              <fieldset className="mt-2">
+                <legend className="text-foreground">Move worktrees to the same device</legend>
+                {local.map(({ child, name }) => (
+                  <label className="flex cursor-pointer items-center gap-2 py-1" key={child}>
+                    <input type="checkbox" data-move-fin={child} checked={selected.includes(child)}
+                      onChange={(event) => setSelected(event.target.checked ? [...selected, child] : selected.filter((id) => id !== child))} />
+                    <span className="truncate">{name}</span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : null}
+          </div>
+        ) : null}
         {/* The devices first: the popover opens upward, so the list they load into grows above the cloud's row, never
             moving it under the pointer. */}
         <CodePiece code={threadMovePlacesCode} what="Its places">
@@ -316,10 +363,12 @@ function ThreadRunPlace({ thread }: { thread: string }) {
               conversation={live.key}
               open={open}
               now={now}
-              blocked={blocked}
+              setup={setup?.reading}
+              blocked={changed ? "The Fin list changed. Close this menu and choose again." : blocked}
               onMove={(to) => {
+                if (changed || (taking && !to)) return
                 setOpen(false)
-                void moveToCloud(live.key, handOff, to)
+                void moveToCloud(live.key, handOff, taking && to ? { ...to, withFins: selected } : to)
               }}
             />
           )}
@@ -328,17 +377,20 @@ function ThreadRunPlace({ thread }: { thread: string }) {
           data={{ "data-thread-move-offer": true, "data-thread-handoff": handOff || undefined, "data-thread-move-kept": kept !== undefined || undefined }}
           icon={<CloudUploadIcon className="mt-0.5 size-3 shrink-0" />}
           title={handOff && !kept ? "Hand off to the cloud" : "Move to the cloud"}
-          detail={blocked ??
-            (!inWorktree
-              ? localWords("It goes onto its own branch first, taking only its own changes; the project folder keeps yours. Then its worktree and every session go to a cloud machine, at the same folder. Your Mac can close.")
+          detail={taking ? "Only a named device can take Fin worktrees. Clear the selection to move just the Thread to the cloud." : blocked ??
+            (check?.kind === "moves" && check.fins && place.fins?.some((fin) => fin.state.kind !== "ended")
+              ? localWords("The Thread and its worktree move to the cloud. Fin reports follow the Thread. Wait for confirmation before closing this Mac.")
+              : !inWorktree
+              ? localWords("It goes onto its own branch first, taking only its own changes; the project folder keeps yours. Then its worktree and every session go to a cloud machine, at the same folder. Wait for confirmation before closing this Mac.")
               : live.running
-              ? localWords("Its turn pauses, and its worktree and every session go to a cloud machine at the same folder. The turn goes on there from where it paused. Your Mac can close.")
+              ? localWords("The turn pauses after setup. It goes on there automatically. Keep this Mac awake until the move is confirmed.")
               : handOff
-              ? localWords("What it left running in the background stops, and its worktree and every session go to a cloud machine at the same folder, where it's told what stopped. Your Mac can close.")
-              : localWords("Its worktree and every session go to a cloud machine, at the same folder, and pick up where they left off. Your Mac can close."))}
-          disabled={blocked !== undefined}
+              ? localWords("What it left running in the background stops, and its worktree and every session go to a cloud machine at the same folder, where it's told what stopped. Wait for confirmation before closing this Mac.")
+              : localWords("Its worktree and every session go to a cloud machine, at the same folder, and pick up where they left off. Wait for confirmation before closing this Mac."))}
+          disabled={blocked !== undefined || !setup || taking}
           onClick={start}
         />
+        {!blocked && <SetupLine setup={setup?.reading} harness={harnessLabel(live.harness)} />}
         {instead ? (
           <OfferRow
             data={{ "data-thread-move-switch": true }}
@@ -355,6 +407,16 @@ function ThreadRunPlace({ thread }: { thread: string }) {
         )}
       </PopoverContent>
     </Popover>
+  )
+}
+
+function SetupLine({ setup, harness }: { setup: MoveSetup | undefined; harness: string }) {
+  const login = setup?.signIn
+  const words = login === "reconnect" ? `Reconnect ${harness}` : login === "expired" ? `Check expired ${harness} sign-in` : login === "local" ? "Sign-in sharing off" : login === "configured" ? `${harness} sign-in saved` : `${harness} sign-in unverified`
+  return (
+    <div data-move-setup className="px-2 py-1.5 text-label text-faint">
+      {setup ? <>{variableSummary(setup.count)} · <button type="button" className="pressable underline decoration-hairline underline-offset-2 hover:text-foreground" onClick={() => openSettings("account#devices")}>{words}</button></> : "Checking variables and sign-ins…"}
+    </div>
   )
 }
 

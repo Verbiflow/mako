@@ -56,6 +56,7 @@ import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@mako/protocol/tree-notices"
 import { QuietNoteSchema, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_REASON_MAX, MoveHandOverRequestSchema, MoveRefuseRequestSchema } from "@mako/protocol/moves"
+import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { HandoffSchema, type Handoff } from "@mako/host/contracts/thread-execution"
 import { accountEventClock, FileAccountEventCursors, memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
@@ -114,6 +115,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
   /** Repositories asked for project bases. */
   const bases: unknown[] = []
   /** What each move's claim and refusal carried, as the cloud took them. */
+  const moveProblems: ReturnType<typeof problem>[] = []
   const moves: Array<{ move: string; step: string; body: unknown }> = []
   /** The browsers signed in to the account, as the cloud lists them. */
   const browsers: Array<Omit<CloudBrowserSession, "method"> & { method: string | null }> = []
@@ -298,6 +300,12 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
       const ready = body.prepare === true && threads.filter((made) => made.threadId === body.threadId).length > 1
       return send(201, JSON.stringify({ threadId: body.threadId, home: "cloud", machine: "m-0123456789abcdef", ready }))
     }
+    if (url.pathname.includes("/moves/") && moveProblems.length) {
+      const failure = moveProblems.shift()!
+      request.resume()
+      response.writeHead(failure.status ?? 500, { "content-type": "application/problem+json" }).end(JSON.stringify(failure))
+      return
+    }
     // A move's answers, its bodies held to the protocol's own schemas, as the gateway holds them.
     const moving = /^\/v1\/threads\/([\w-]+)\/moves\/([\w-]+)\/(hand-over|refuse)$/.exec(url.pathname)
     if (request.method === "POST" && moving) {
@@ -435,6 +443,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
     loseAuthorshipAnswers: (lost: boolean) => { authorshipUnreadable = lost },
     url,
     moves,
+    moveProblems,
     browsers,
     calls,
     borrowReaders,
@@ -1447,6 +1456,23 @@ test("a move handed over goes as JSON carries its handoff, and its refusal withi
   const { reason } = MoveRefuseRequestSchema.parse(cloud.moves[1]?.body)
   assert.equal(reason.length, MOVE_REASON_MAX)
   assert.ok(reason.startsWith("The arrival failed: ") && reason.endsWith("…"))
+
+  const thread = "t-0123456789abcdef"
+  for (const outcome of ["unknown", "not-applied"] as const) {
+    for (const ask of [
+      () => mac.accounts.moveAnswer(thread, move),
+      () => mac.accounts.handOverMove(thread, move, { claim, operations: ["an operation"] }),
+      () => mac.accounts.refuseMove(thread, move, "could not arrive"),
+    ]) {
+      cloud.moveProblems.push(problem("owner-unavailable", "Held", "c", outcome, { status: 409 }))
+      await assert.rejects(ask(), (error) => error instanceof CloudRecoveryError && error.unconfirmed === (outcome === "unknown"))
+    }
+  }
+  for (const failure of [problem("owner-unavailable", "Temporary", "c", "unknown", { status: 503 }), problem("failed", "Conflict", "c", "not-applied", { status: 409 })]) {
+    cloud.moveProblems.push(failure)
+    await assert.rejects(mac.accounts.moveAnswer(thread, move), { message: failure.title })
+  }
+  assert.equal(cloud.moves.length, 2, "no held operation was retried")
 })
 
 test("a base the cloud can't read says where on GitHub to give it access, and only ever a GitHub page", async () => {

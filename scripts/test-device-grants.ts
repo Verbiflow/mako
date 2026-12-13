@@ -480,6 +480,24 @@ try {
   {
     const command = { action: "observe" }
     const local: RemoteCaller = { thread: "journal-linux", label: "Release notes", tier: "full" }
+    const checkTool = async () => {
+      const digest = () => remoteCallDigest(local, { action: "device-call", command: { action: "mcp-call" } })
+      const carried = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "device-call", digest: await digest() })
+      return mac.trust.check({ via: "desktop:linux", thread: local.thread, label: local.label, carried, action: "device-call", digest, needs: undefined, deviceTool: true })
+    }
+    const beforeTool = prompts.length
+    assert.deepEqual(await checkTool(), { run: true, trust: "free" }, "only the signature is checked, no command grant is requested")
+    assert.equal(prompts.length, beforeTool)
+    // The exact same signed source still needs permission to run a command, and a denial also blocks MCP.
+    promptAnswer = "deny"
+    const exec = { action: "exec", cmd: "fixture" }
+    const carried = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "exec", digest: await remoteCallDigest(local, exec) })
+    const source = carried?.hybrid?.cert.issuer
+    assert.ok(source?.kind === "device" && !carried?.hybrid?.grant)
+    await assert.rejects(mac.host.run("desktop:linux", { ...local, ...carried }, exec, AbortSignal.timeout(5_000)), /denied/)
+    assert.equal(mac.trust.deviceToolCaller(linux.id, source.key, local.thread), undefined)
+    await mac.trust.act({ kind: "allow-again", key: `thread:${local.thread}` })
+    promptAnswer = "thread"
     const first = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "observe", digest: await remoteCallDigest(local, command) })
     assert.equal(first?.hybrid?.cert.issuer.kind, "device", "a hybrid device's runner is hybrid, carried as such")
     assert.equal(first?.auth, undefined)
@@ -487,6 +505,10 @@ try {
     await linux.trust.refresh()
     const second = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "observe", digest: await remoteCallDigest(local, command) })
     assert.equal(second?.hybrid?.grant?.scope.kind, "thread")
+    const sender = second?.hybrid?.cert.issuer
+    assert.ok(sender?.kind === "device" && mac.trust.deviceToolCaller(linux.id, sender.key, local.thread))
+    assert.equal(mac.trust.deviceToolCaller("other", sender.key, local.thread), undefined)
+    assert.deepEqual(await checkTool(), { run: true, trust: "free" })
     await mac.host.run("desktop:linux", { ...local, ...second }, command, AbortSignal.timeout(5_000))
     assert.equal((await mac.access.recent(1))[0]?.trust, "granted")
   }

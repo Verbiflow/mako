@@ -404,3 +404,50 @@ test("a cloud machine reads its person's preferences through its gateway link, w
     server.close()
   }
 })
+
+test("move readiness needs a fresh account answer and a failed check does not poison the next one", async () => {
+  const cloud = account()
+  const preferences = store(scratch(), cloud)
+  await preferences.syncForMove()
+  cloud.state.reachable = false
+  await assert.rejects(preferences.syncForMove(), /offline/)
+  await preferences.sync()
+  cloud.state.reachable = true
+  await preferences.syncForMove()
+  await assert.rejects(store(scratch(), undefined).syncForMove(), /didn’t answer/)
+})
+
+test("a late preferences read cannot replace the account that took over during a move", async () => {
+  const entered = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<AccountPreferences>()
+  const preferences = new PreferenceStore({
+    file: join(scratch(), "preferences.json"),
+    account: async () => ({ read: async () => { entered.resolve(); return reply.promise }, write: async () => undefined }),
+    announce: () => {},
+  })
+  const checking = preferences.syncForMove()
+  await entered.promise
+  preferences.heard({ account: "new", revision: 1, preferences: {} }, true)
+  reply.resolve({ account: "old", revision: 5, preferences: {} })
+  await assert.rejects(checking, /account changed/)
+})
+
+test("an edit made during a move check cannot be mistaken for a confirmed MCP list", async () => {
+  const cloud = account()
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const read = cloud.end.read
+  cloud.end.read = async () => {
+    const result = await read()
+    entered.resolve()
+    await release.promise
+    return result
+  }
+  const preferences = store(scratch(), cloud)
+  const checking = preferences.syncForMove()
+  await entered.promise
+  preferences.change("mcp.list", {})
+  release.resolve()
+  await assert.rejects(checking, /definitions changed/)
+  await preferences.syncForMove()
+})

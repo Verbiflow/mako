@@ -86,6 +86,49 @@ async function check() {
     await until("![...document.querySelectorAll('[role=status]')].some(e=>e.textContent.includes('Reconnecting to Mako'))")
     assert.equal(await evaluate("document.querySelectorAll('[data-sonner-toast]').length"),0)
     await capture('recovered-conversation.png')
+    // The preload has lost the prototype. A timeout still belongs to this pane and its retry only reads.
+    await evaluate(`(async()=>{
+      const {hydrateLive}=await import('/src/state/live-recovery.ts');
+      const {HostCallTimeoutError}=await import('/packages/host/src/contracts/host-connection.ts');
+      const read=window.mako.liveSnapshot;
+      window.refreshReads=0;
+      window.mako.liveSnapshot=async id=>{
+        if (++window.refreshReads===1) throw Error(String(new HostCallTimeoutError(false)));
+        window.mako.liveSnapshot=read;
+        return read(id);
+      };
+      await hydrateLive(window.refreshFixture[0].session.id);
+    })()`)
+    const retryRead = "document.querySelector('[data-live-conversation] [data-mend] button')"
+    await until(`${retryRead}?.textContent.includes('Try again')`)
+    assert.equal(await evaluate("document.querySelectorAll('[data-sonner-toast]').length"),0)
+    await evaluate(`${retryRead}.click()`)
+    await until(`window.refreshReads===2 && !${retryRead}`)
+
+    // A typed refusal survives context isolation as data. Only an explicit check can refresh this Thread.
+    await evaluate(`(async()=>{
+      const {hydrateLive}=await import('/src/state/live-recovery.ts');
+      const id=window.refreshFixture[0].session.id;
+      const read=window.mako.liveSnapshot;
+      window.refreshReads=0;
+      window.mako.liveSnapshot=async key=>{
+        if (++window.refreshReads===1) throw {interruption:'held',unconfirmed:false};
+        return read(key);
+      };
+      await hydrateLive(id);
+      await Promise.all(Array.from({length:32},()=>hydrateLive(id)));
+    })()`)
+    const checkHeld = "document.querySelector('[data-cloud-recovery] button')"
+    await until(`${checkHeld}?.textContent.includes('Check status')`)
+    assert.equal(await evaluate("document.querySelectorAll('[data-sonner-toast], [data-cloud-recovery] button').length"),1)
+    assert.equal(await evaluate("window.refreshReads"),1)
+    await evaluate("document.querySelector('.composer-input').focus()")
+    await page.insertText("Keep this draft")
+    await until("document.querySelector('.composer-input').value.includes('Keep this draft')")
+    await evaluate(`${checkHeld}.click()`)
+    await until(`window.refreshReads===2 && !${checkHeld}`)
+    assert.ok(await evaluate("document.querySelector('.composer-input').value.includes('Keep this draft')"))
+
     await evaluate(`(async()=>{
       const {hydrateLive,applyLiveBatch}=await import('/src/state/live-recovery.ts');
       window.refreshReads=0;window.mako.liveSnapshot=async()=>{window.refreshReads++;throw Error('The host response is too large to load in this version of Mako.')};
@@ -96,9 +139,8 @@ async function check() {
     assert.equal(await evaluate('window.refreshReads'),1)
     assert.equal(await evaluate("document.querySelectorAll('[data-sonner-toast]').length"),1)
     await capture('size-error-once.png')
-    // Dismissal follows the same Sonner API as the close button; later retries
-    // must not recreate an unchanged occurrence after it has been dismissed.
-    await evaluate(`(async()=>{const {toast}=await import('/node_modules/.vite/deps/sonner.js');toast.dismiss('live-restore:'+window.refreshFixture[0].session.id)})()`)
+    // The toast may have expired while the screenshot settled. Otherwise use its own close button.
+    await evaluate("document.querySelector('[data-sonner-toast]')?.querySelector('[data-close-button]').click()")
     await until("!document.querySelector('[data-sonner-toast]')")
     await evaluate(`(async()=>{const {hydrateLive}=await import('/src/state/live-recovery.ts');for(let i=0;i<5;i++)await hydrateLive(window.refreshFixture[0].session.id)})()`)
     assert.equal(await evaluate("document.querySelectorAll('[data-sonner-toast]').length"),0)

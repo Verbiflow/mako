@@ -93,8 +93,8 @@ async function checkout(): Promise<string> {
   return root
 }
 
-function variablesFor(account: ReturnType<typeof memoryAccount>, now = () => Date.now(), values = new VariableValues()) {
-  return new ProjectVariables({ git, values, account: async () => ({ store: account.store, device: DEVICE }), repositoryOf: async () => REPOSITORY, now })
+function variablesFor(account: ReturnType<typeof memoryAccount>, values = new VariableValues()) {
+  return new ProjectVariables({ git, values, account: async () => ({ store: account.store, device: DEVICE }), repositoryOf: async () => REPOSITORY })
 }
 
 /** Nothing in `text` (a view, an answer, an update as JSON) holds any of the test's values. */
@@ -149,9 +149,8 @@ test("the window's methods, through the host's method table and its argument sch
 
 test("a Thread here of a project turned on gets the values in its processes' environment; off, none", async () => {
   const account = memoryAccount()
-  let clock = 1_000_000
   const values = new VariableValues()
-  const variables = variablesFor(account, () => clock, values)
+  const variables = variablesFor(account, values)
   const root = await checkout()
   await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.project })
   await variables.write(root, { name: "MY_KEY", scope: "personal", value: VALUES.personal })
@@ -174,13 +173,45 @@ test("a Thread here of a project turned on gets the values in its processes' env
   assert.equal(nested.MY_KEY, undefined)
 
   await variables.prepare(root, LOCAL_THREAD)
-  assert.equal(account.takes(), 1, "a burst of starts takes once")
+  assert.equal(account.takes(), 2, "a later launch renews its lease")
   await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.replaced })
-  clock += 10_000
   assert.equal((await variables.prepare(root, LOCAL_THREAD)).SHOP_KEY, VALUES.replaced, "a replaced value reaches the next process")
 
   await variables.setHere(root, false)
   assert.deepEqual(await variables.prepare(root, LOCAL_THREAD), {}, "turned off, it holds none")
+  assert.deepEqual(values.held(), [])
+})
+
+test("a variable read belongs to one project and device, even across concurrent launches and revocation", async () => {
+  const account = memoryAccount()
+  const root = await checkout()
+  const values = new VariableValues()
+  let device = DEVICE
+  const variables = new ProjectVariables({ git, values, account: async () => ({ store: account.store, device }), repositoryOf: async () => REPOSITORY })
+  await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.project })
+  await variables.setHere(root, true)
+  const original = account.store.take
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  account.store.take = async (...args) => {
+    const reply = await original(...args)
+    entered.resolve()
+    await release.promise
+    return reply
+  }
+  const starting = variables.prepare(root, LOCAL_THREAD)
+  await entered.promise
+  await variables.setHere(root, false)
+  release.resolve()
+  assert.deepEqual(await starting, {}, "an old reply cannot restore access")
+  assert.deepEqual(values.held(), [])
+  account.store.take = original
+  await account.store.here(REPOSITORY, true)
+  const results = await Promise.all(Array.from({ length: 5 }, () => variables.prepare(root, LOCAL_THREAD)))
+  assert.ok(results.every((result) => result.SHOP_KEY === VALUES.project))
+  assert.equal(account.takes(), 2, "the burst takes once after the first invalidated take")
+  device = "another-device"
+  assert.deepEqual(await variables.prepare(root, LOCAL_THREAD), {}, "the cache cannot cross devices")
   assert.deepEqual(values.held(), [])
 })
 
@@ -232,6 +263,9 @@ test("on a cloud machine, the values its agent placed are hidden too, and named,
   const values = new VariableValues()
   await values.readPlaced(dir)
   assert.equal(redactHeld(`key=${VALUES.project}`, values.redaction()), `key=${hiddenValue("STRIPE_KEY")}`)
+  await writeFile(join(dir, "EMPTY"), "")
+  await mkdir(join(dir, "FOLDER"))
+  await assert.rejects(placedVariableNames(join(dir, "absent")))
   assert.deepEqual(await placedVariableNames(dir), ["STRIPE_KEY"])
   await values.readPlaced(join(scratch, "none"))
   assert.equal(redactHeld(`key=${VALUES.project}`, values.redaction()), `key=${VALUES.project}`)
@@ -291,7 +325,7 @@ test("an agent's request is one ask only the person answers; the card's values a
   const account = memoryAccount()
   const records = join(scratch, "records-request")
   const values = new VariableValues(heldPrintsWriter(records, join(scratch, "data-root-request")))
-  const variables = variablesFor(account, () => Date.now(), values)
+  const variables = variablesFor(account, values)
   const root = await checkout()
   await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.project })
   const agent = await requestingAgent(variables, root)
@@ -314,21 +348,22 @@ test("an agent's request is one ask only the person answers; the card's values a
   await assert.rejects(agent.gate.answer("c-1", ask.id, true), /STRIPE_KEY has no value yet/)
   assert.equal(agent.kept.length, 1)
 
-  // The card (a phone's, say): the value written to the account by the ask's repository, then the ask allowed. The host
-  // turns the project on here as it allows, since the person gave the value for this Thread.
+  // A phone answers the card. Device approval is a separate choice.
   await variables.put({ name: "STRIPE_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread })
   assert.equal((await variables.view(root)).here, false)
   const answer = await agent.gate.answer("c-1", ask.id, true)
   assert.equal(answer.outcome, "answered")
-  assert.equal((await variables.view(root)).here, true, "this Mac's Threads of the project take it")
+  assert.equal((await variables.view(root)).here, false, "a card on another device grants no access here")
   assert.equal(agent.kept.length, 0)
   assert.equal(agent.told.length, 1)
-  assert.match(agent.told[0]!.text, /^Provided STRIPE_KEY\. Apps you start from now on have it/)
+  assert.match(agent.told[0]!.text, /^Provided STRIPE_KEY\. It reaches this project/)
   holdsNoValue(JSON.stringify([answer, agent.told, ask]), "the ask, its answer and the note")
   // Hidden from the write on, and in the processes of the Thread's next app.
   await values.settled()
   assert.equal(redactHeld(`token ${VALUES.thread}`, values.redaction()), `token ${hiddenValue("STRIPE_KEY")}`)
   const thread = ThreadIdSchema.parse(LOCAL_THREAD)
+  assert.deepEqual(await variables.prepare(root, thread), {})
+  await variables.setHere(root, true)
   assert.equal((await variables.prepare(root, thread)).STRIPE_KEY, VALUES.thread)
 
   // Not now: the agent hears so, and nothing is written.
@@ -368,8 +403,12 @@ test("a cloud machine's agent asks the same way: the card writes to the account 
     },
   })
   const told: string[] = []
+  let checked = false
   let placed = ["DATABASE_URL"]
-  const asks = new MachineVariableAsks({ ask: (id, want, same) => gate.ask(id, want, same), tell: async (_id, _key, text) => void told.push(text), repositoryOf: async () => REPOSITORY, placed: async () => placed, waitMs: 300 })
+  const asks = new MachineVariableAsks({ ask: (id, want, same) => gate.ask(id, want, same), tell: async (_id, _key, text) => void told.push(text), repositoryOf: async () => REPOSITORY, placed: async () => {
+    if (!checked) throw new Error("not mounted")
+    return placed
+  }, waitMs: 300 })
   gate.runs = { variables: (id, want, ask) => asks.provided(id, want, ask) }
   gate.declined = async (id, want, ask) => { if (want.kind === "variables") await asks.declined(id, want, ask) }
   const server = new McpServer({ name: "mako-test", version: "1" })
@@ -380,6 +419,9 @@ test("a cloud machine's agent asks the same way: the card writes to the account 
   after(() => client.close())
   const call = async (args: { action?: "list" | "request"; names?: string[]; why?: string; scope?: "thread" | "project" }) => CallSchema.parse(await client.callTool({ name: "environment_variables", arguments: args })).content.map((part) => part.text).join("\n")
 
+  assert.match(await call({ action: "request", names: ["STRIPE_KEY"], why: "Charges" }), /verify the machine/)
+  assert.equal(kept.length, 0)
+  checked = true
   const asked = await call({ action: "request", names: ["STRIPE_KEY", "DATABASE_URL"], why: "Charges in the checkout tests", scope: "thread" })
   assert.match(asked, /DATABASE_URL is already set/)
   assert.match(asked, /Asked the person for STRIPE_KEY\..*kept as the project's\./)
@@ -429,4 +471,183 @@ test("what the host writes beside its records masks a held value, each as long a
   })
   // Another host's work, or none, never masks with this host's values.
   assert.equal(maskWritten(VALUES.thread), VALUES.thread)
+})
+
+test("a new launch fails closed on remote revocation or offline, even immediately after success", async () => {
+  const account = memoryAccount()
+  const root = await checkout()
+  const values = new VariableValues()
+  const variables = variablesFor(account, values)
+  await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.project })
+  await variables.setHere(root, true)
+  const read = () => variables.prepare(root, LOCAL_THREAD).then(Object.keys)
+  assert.deepEqual(await read(), ["SHOP_KEY"])
+  await account.store.here(REPOSITORY, false)
+  assert.deepEqual(await read(), [])
+  assert.equal(values.held().length, 0)
+  await account.store.here(REPOSITORY, true)
+  assert.deepEqual(await read(), ["SHOP_KEY"])
+  account.store.take = async () => { throw new Error("offline") }
+  assert.deepEqual(await read(), [])
+  assert.equal(values.held().length, 0)
+})
+
+test("an outstanding read cannot follow an account, device or repository change", async () => {
+  const root = await checkout()
+  for (const changed of ["account", "device", "repository"] as const) {
+    const { store } = memoryAccount()
+    const values = new VariableValues()
+    const scope = { account: "one", device: DEVICE, repository: REPOSITORY }
+    store.accountId = () => scope.account
+    const variables = new ProjectVariables({ git, values, account: async () => ({ store, device: scope.device }), repositoryOf: async () => scope.repository })
+    await store.put({ name: "SHOP_KEY", scope: "project", repository: REPOSITORY, value: VALUES.project })
+    await store.here(REPOSITORY, true)
+    const take = store.take
+    store.take = async (...args) => {
+      const taken = await take(...args)
+      scope[changed] = "another"
+      return taken
+    }
+    assert.equal(Object.keys(await variables.prepare(root, LOCAL_THREAD)).length, 0, changed)
+    assert.equal(values.held().length, 0)
+  }
+})
+
+test("changing repository during a delayed launch cannot evict the newer project", async () => {
+  const [first, next] = await Promise.all([checkout(), checkout()])
+  const { store } = memoryAccount()
+  await store.put({ name: "SHOP_KEY", scope: "project", repository: REPOSITORY, value: VALUES.project })
+  await store.here(REPOSITORY, true)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const values = new VariableValues()
+  const variables = new ProjectVariables({
+    git, values, account: async () => ({ store, device: DEVICE }),
+    repositoryOf: async (project) => {
+      if (project === await realpath(first)) {
+        entered.resolve()
+        await release.promise
+        return "https://github.com/other/shop"
+      }
+      return REPOSITORY
+    },
+  })
+  const old = variables.prepare(first, LOCAL_THREAD)
+  await entered.promise
+  assert.deepEqual(Object.keys(await variables.prepare(next, LOCAL_THREAD)), ["SHOP_KEY"])
+  release.resolve()
+  assert.equal(Object.keys(await old).length, 0)
+  assert.deepEqual(Object.keys(values.of(LOCAL_THREAD)), ["SHOP_KEY"])
+})
+
+test("a launch after authorization checks again even while the first launch is persisting prints", async () => {
+  const root = await checkout()
+  const account = memoryAccount()
+  await account.store.put({ scope: "project", repository: REPOSITORY, name: "SHOP_KEY", value: VALUES.project })
+  await account.store.here(REPOSITORY, true)
+  const records = join(scratch, "delayed-prints")
+  const prints = heldPrintsWriter(records, root)
+  const values = new VariableValues(prints)
+  const variables = variablesFor(account, values)
+  const writing = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const hold = prints.hold.bind(prints)
+  prints.hold = async (held) => {
+    if (held.length) {
+      writing.resolve()
+      await release.promise
+    }
+    await hold(held)
+  }
+  const first = variables.prepare(root, LOCAL_THREAD)
+  await writing.promise
+  await account.store.here(REPOSITORY, false)
+  const next = variables.prepare(root, LOCAL_THREAD)
+  release.resolve()
+  await first
+  assert.equal(Object.keys(await next).length, 0)
+  assert.equal(values.held().length, 0)
+  await values.settled()
+  const restarted = new VariableValues(heldPrintsWriter(records, root))
+  await restarted.settled()
+  assert.ok(redactHeld(VALUES.project, restarted.redaction()) === hiddenValue("SHOP_KEY"))
+})
+
+test("a newer authorization supersedes an earlier reply still checking its repository", async () => {
+  const root = await checkout()
+  const { store, takes } = memoryAccount()
+  const values = new VariableValues()
+  const checking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let listings = 0
+  let lookups = 0
+  const list = store.list
+  store.list = (...args) => { listings += 1; return list(...args) }
+  const variables = new ProjectVariables({
+    git, values, account: async () => ({ store, device: DEVICE }),
+    repositoryOf: async () => {
+      if (++lookups === 2) {
+        checking.resolve()
+        await release.promise
+      }
+      return REPOSITORY
+    },
+  })
+  const put = (value: string) => store.put({ scope: "project", repository: REPOSITORY, name: "SHOP_KEY", value })
+  await put(VALUES.project)
+  await store.here(REPOSITORY, true)
+  const first = variables.prepare(root, LOCAL_THREAD)
+  await checking.promise
+  await put(VALUES.replaced)
+  const next = await variables.prepare(root, LOCAL_THREAD)
+  release.resolve()
+  assert.equal(Object.keys(await first).length, 0)
+  assert.ok(next.SHOP_KEY === VALUES.replaced && values.of(LOCAL_THREAD).SHOP_KEY === VALUES.replaced)
+  assert.equal(takes(), 2)
+  assert.equal(listings, 1)
+})
+
+test("a launch cannot follow a different account on the same store while Git is resolving the project", async () => {
+  const root = await checkout()
+  const { store, takes } = memoryAccount()
+  await store.here(REPOSITORY, true)
+  let account = "first"
+  store.accountId = () => account
+  const variables = new ProjectVariables({
+    git, values: new VariableValues(), account: async () => ({ store, device: DEVICE }),
+    repositoryOf: async () => { account = "second"; return REPOSITORY },
+  })
+  await variables.prepare(root, LOCAL_THREAD)
+  assert.equal(takes(), 0)
+  await variables.prepare(root, LOCAL_THREAD)
+  assert.equal(takes(), 1, "the new account can start its own process")
+})
+
+test("a warm start renews all variables together and avoids rebuilding unchanged redaction", async () => {
+  const { store } = memoryAccount()
+  const root = await checkout()
+  const values = new VariableValues()
+  const variables = new ProjectVariables({ git, values, account: async () => ({ store, device: DEVICE }), repositoryOf: async () => REPOSITORY })
+  let listings = 0
+  let takes = 0
+  const list = store.list
+  store.list = (...args) => { listings += 1; return list(...args) }
+  const take = store.take
+  store.take = (...args) => { takes += 1; return take(...args) }
+  await store.here(REPOSITORY, true)
+  for (let index = 0; index < 128; index++)
+    await store.put({ name: `OPTION_${index}`, scope: "project", repository: REPOSITORY, value: crypto.randomUUID() })
+  await variables.prepare(root, LOCAL_THREAD)
+  const before = values.redaction()
+  const times: number[] = []
+  for (let index = 0; index < 20; index++) {
+    const at = performance.now()
+    assert.equal(Object.keys(await variables.prepare(root, LOCAL_THREAD)).length, 128)
+    times.push(performance.now() - at)
+  }
+  assert.equal(listings, 1)
+  assert.equal(takes, 21)
+  assert.ok(values.redaction() === before)
+  times.sort((a, b) => a - b)
+  console.log(`128 variables, 20 warm starts, memory store and local Git, median ${times[10]!.toFixed(2)} ms, p95 ${times[18]!.toFixed(2)} ms`)
 })

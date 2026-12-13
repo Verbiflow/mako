@@ -8,6 +8,7 @@ import { useCloudAccount } from "@/state/cloud-account"
 import { chosenKey, installOnDevice, useDeviceHarnesses } from "@/state/device-harnesses"
 import { signInOnDevice } from "@/state/device-sign-in"
 import { DeviceSignInAnchor } from "./device-sign-in"
+import { deviceSetupLine, type MoveSetup } from "@/state/move-setup"
 import type { MoveTo } from "@/state/cloud-moves"
 import { moveCheckKey, useDeviceMoveChecks, weighDeviceMoves } from "@/state/device-move-checks"
 import { shallowEqual } from "@/state/store"
@@ -52,7 +53,7 @@ function useDevicePlaces(owner: string | undefined, now: number): DevicePlace[] 
  * Thread's picker does. `blocked`: what keeps the Thread where it is, wherever to, said on every row. `cloud`: the
  * cloud's row last, with what a move there does, for a Thread another device runs (`onMove` with no device).
  */
-export function ThreadMovePlaces({ conversation, open, now, owner, blocked, cloud, onMove }: { conversation: string; open: boolean; now: number; owner?: string | undefined; blocked?: string | undefined; cloud?: string | undefined; onMove: (to?: MoveTo) => void }) {
+export function ThreadMovePlaces({ conversation, open, now, owner, blocked, cloud, setup, onMove }: { conversation: string; open: boolean; now: number; owner?: string | undefined; blocked?: string | undefined; cloud?: string | undefined; setup?: MoveSetup | undefined; onMove: (to?: MoveTo) => void }) {
   const places = useDevicePlaces(owner, now)
   const devicesRead = useCloudAccount((state) => state.account?.state.status !== "signed-in" || state.devices !== undefined)
   const checks = useDeviceMoveChecks((state) => state.checks)
@@ -73,7 +74,7 @@ export function ThreadMovePlaces({ conversation, open, now, owner, blocked, clou
     if (blocked !== undefined) return { ...base, line: blocked, disabled: true }
     const check = checks[moveCheckKey(conversation, device)]
     if (!check) return { ...base, line: "Checking what it needs there…", disabled: true }
-    if (check.kind === "ready") return { ...base, line: localWords(`Its worktree and every session go to ${name} and pick up where they left off.`) }
+    if (check.kind === "ready") return { ...base, line: localWords(`The worktree and every session go to ${name}. ${deviceSetupLine(setup, device)}`) }
     if (check.kind !== "harness") return { ...base, line: check.reason, disabled: true }
     const { block } = check
     if (block.kind === "install") {

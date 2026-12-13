@@ -1,3 +1,4 @@
+import { cloudHold, holdCloud } from "./cloud-recovery"
 import { readLiveSnapshot } from "@/state/live-history"
 import { toast } from "sonner"
 import { getMako } from "@/lib/bridge"
@@ -8,16 +9,19 @@ import { applyLiveSnapshot, readLive } from "./live-recovery"
 import { leaveViewerForLive } from "./thread-viewing"
 
 export async function submitTransfer(id: string, input: TransferInput): Promise<boolean> {
+  if (cloudHold(id)) return false
   try {
     await readLive(id, () => getMako().liveTransfer(id, input), (snapshot) => applyLiveSnapshot(snapshot, null))
     if (acpStore.get().activeKey === id) leaveViewerForLive(input.provider)
     return true
   } catch (error) {
+    if (holdCloud(id, { error }, true)) return false
     const tookIt = (snapshot: LiveSnapshot | null) => Boolean(snapshot?.control?.transfers.some((transfer) => transfer.input.id === input.id))
     const snapshot = await readLive(id, () => readLiveSnapshot(id).catch(() => null), (read) => {
       if (tookIt(read)) applyLiveSnapshot(read)
     })
     if (tookIt(snapshot)) return true
+    if (cloudHold(id)) return false
     toast.error(error instanceof Error ? error.message : String(error))
     return false
   }

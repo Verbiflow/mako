@@ -1,3 +1,4 @@
+import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import { compactionRecovering } from "../contracts/conversation-control.js"
 import type { LiveCompactions } from "./live-compactions.js"
 import { isDeepStrictEqual } from "node:util"
@@ -244,21 +245,21 @@ export class LiveActions {
     )
     if (existing) {
       if (existing.digest !== digest)
-        throw new Error("This action ID was already used for different input")
+        throw new AdmissionRefusedError("This action ID was already used for different input")
       return existing
     }
     // A steer whose words already came as a message of their own, under the same ID (`LiveConversations.submit`).
     if (input.kind !== "compact" && resident.snapshot.requests.some((request) => request.id === input.id))
-      throw new Error("This message was already sent after the turn.")
+      throw new AdmissionRefusedError("This message was already sent after the turn.")
     if (input.kind === "compact" && !resident.driver && this.host.dependencies.driver(this.provider(resident))?.compaction?.kind === "supported") {
       await this.host.reopen(resident)
       if (!resident.driver)
-        throw new Error(resident.snapshot.session.error ?? "This conversation could not reconnect to compact")
+        throw new AdmissionRefusedError(resident.snapshot.session.error ?? "This conversation could not reconnect to compact")
     }
     if (recoveryId) {
       const plan = this.host.control(resident).compactionRecovery
       if (input.kind !== "compact" || plan?.id !== recoveryId || plan.origin === "native" || plan.state.kind !== "retry" || plan.retryActionId !== input.id || plan.bindingId !== this.host.control(resident).activeBindingId)
-        throw new Error("The compaction recovery no longer owns this retry")
+        throw new AdmissionRefusedError("The compaction recovery no longer owns this retry")
     }
     const driver = resident.driver
     if (
@@ -272,7 +273,7 @@ export class LiveActions {
       resident.checkpointReading ||
       resident.storageFault
     )
-      throw new Error(
+      throw new AdmissionRefusedError(
         "Wait for this conversation to connect and finish its pending operation"
       )
     if (
@@ -284,11 +285,11 @@ export class LiveActions {
           (action.state.kind === "uncertain" && (input.kind === "compact" || action.input.kind === "compact"))
       )
     )
-      throw new Error(
+      throw new AdmissionRefusedError(
         "Resolve the previous provider action before sending another"
       )
     if ((control.actions?.length ?? 0) >= 2000)
-      throw new Error(
+      throw new AdmissionRefusedError(
         "This conversation has reached its provider-action limit. Continue in a new fork."
       )
     const bindingId = control.activeBindingId
@@ -306,7 +307,7 @@ export class LiveActions {
       if (input.kind === "steer-queued" && input.requestId === HARNESS_TURN) {
         const queuedNow = resident.snapshot.requests.find((item) => item.id === input.queuedRequestId)
         if (!queuedNow || (queuedNow.status !== "queued" && queuedNow.status !== "held"))
-          throw new Error("This queued message is no longer available for steering")
+          throw new AdmissionRefusedError("This queued message is no longer available for steering")
         const ownTurn = resident.snapshot.session.status === "running" && !resident.snapshot.requests.some((item) => item.status === "dispatching")
         const landing = steering.kind === "supported" ? (sender === "person" ? steering.landing ?? "native" : "native") : undefined
         const runId = resident.snapshot.session.nativeRunId
@@ -324,7 +325,7 @@ export class LiveActions {
         }
       }
       if (steering.kind !== "supported")
-        throw new Error(`This provider can't steer an active turn: ${steering.reason}`)
+        throw new AdmissionRefusedError(`This provider can't steer an active turn: ${steering.reason}`)
       const steer = steering.steer
       const harnessRun = input.kind === "steer-queued" && input.requestId === HARNESS_TURN ? resident.snapshot.session.nativeRunId : undefined
       if (harnessRun === undefined && (
@@ -332,17 +333,17 @@ export class LiveActions {
         !request?.nativeRun ||
         request.nativeRun.bindingId !== bindingId
       ))
-        throw new Error(
+        throw new AdmissionRefusedError(
           "The selected turn is no longer running or has not started yet"
         )
       if (input.kind === "steer-queued") {
         queued = resident.snapshot.requests.find((item) => item.id === input.queuedRequestId)
         if (!queued || (queued.status !== "queued" && queued.status !== "held"))
-          throw new Error("This queued message is no longer available for steering")
+          throw new AdmissionRefusedError("This queued message is no longer available for steering")
         if (queued.targetBindingId && queued.targetBindingId !== bindingId)
-          throw new Error("This queued message belongs to a different agent session")
+          throw new AdmissionRefusedError("This queued message belongs to a different agent session")
         if (queued.text !== input.text || !isDeepStrictEqual(queued.attachments, input.attachments))
-          throw new Error("This queued message changed. Review it before steering")
+          throw new AdmissionRefusedError("This queued message changed. Review it before steering")
       }
       const landing = sender === "person" ? steering.landing ?? "native" : "native"
       const running = request?.id
@@ -353,7 +354,7 @@ export class LiveActions {
         return this.receipt(resident, { input, digest, bindingId, createdAt: Date.now(), sender, state: { kind: "accepted" } })
       }
       const expectedRunId = harnessRun ?? request?.nativeRun?.runId
-      if (!expectedRunId) throw new Error("The selected turn is no longer running or has not started yet")
+      if (!expectedRunId) throw new AdmissionRefusedError("The selected turn is no longer running or has not started yet")
       const attachments = this.host.retainAttachments(input.attachments, input.id)
       retained = { ...input, attachments }
       const send = () => stagedCall(id, "driver.steer", () =>
@@ -394,12 +395,12 @@ export class LiveActions {
             request.id === input.requestId && request.status === "failed"
         )
       )
-        throw new Error(
+        throw new AdmissionRefusedError(
           "The failed message is no longer available for recovery"
         )
       const compact = driver.compaction
       if (compact?.kind !== "supported")
-        throw new Error(
+        throw new AdmissionRefusedError(
           compact?.reason ??
             "This provider does not support verified compaction"
         )
@@ -414,7 +415,7 @@ export class LiveActions {
           bindingId
         )
       )
-        throw new Error(
+        throw new AdmissionRefusedError(
           "Wait for the conversation and queued messages to finish before compacting"
         )
       perform = async () => {

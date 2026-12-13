@@ -63,6 +63,10 @@ function fakeDaemon({ snapshotScope, contract = "0.8.0" } = {}) {
             state.leases.set(lease, false)
             for (const [label, owner] of state.sessions) if (owner === lease) state.sessions.delete(label)
           })
+          if (state.holdLease) {
+            state.holdLease.entered.resolve()
+            await state.holdLease.ready.promise
+          }
           reply(connection, { ok: true, result: { session_begin: true } })
         } else if (request.method === "call") {
           const { name, args, session_id } = request
@@ -115,6 +119,31 @@ const lines = []
 const broker = new DriverBroker({ socket: async () => socket, own: () => [7], log: (message, fields) => lines.push({ message, ...fields }) })
 const ms = (since) => performance.now() - since
 try {
+  const listen = broker.listen.bind(broker)
+  broker.listen = async () => {
+    broker.listen = listen
+    throw new Error("fixture listen failure")
+  }
+  await assert.rejects(broker.grant("agent unavailable"), /fixture listen failure/)
+
+  // Revoke before the broker has listened. The same label can be used immediately by another launch.
+  const previous = new AbortController()
+  const interruptedWake = broker.grant("agent early", previous.signal)
+  previous.abort()
+  await assert.rejects(interruptedWake, DriverNotDispatchedError)
+  await assert.rejects(broker.grant("agent early", previous.signal), DriverNotDispatchedError)
+  const starting = broker.grant("agent early")
+  broker.revoke("agent early")
+  const replacement = broker.grant("agent early")
+  await assert.rejects(starting, DriverNotDispatchedError)
+  const renewed = await connectBrokeredDriver(await replacement)
+  await renewed.close()
+  broker.revoke("agent early")
+  const closing = new DriverBroker({ socket: async () => null })
+  const interrupted = closing.grant("agent closing")
+  await Promise.all([assert.rejects(interrupted, DriverNotDispatchedError), closing.close()])
+  await assert.rejects(closing.grant("agent late"), DriverNotDispatchedError)
+
   /* Leases are identities ----------------------------------------------------- */
   const first = await broker.connect({ kind: "agent", label: "agent one" })
   const second = await broker.connect({ kind: "agent", label: "agent two" })
@@ -216,6 +245,20 @@ try {
   await remoteClosed
   await assert.rejects(connectBrokeredDriver(grant), DriverNotDispatchedError, "a revoked grant leases nothing")
   await assert.rejects(remote.callTool("list_windows", {}), DriverNotDispatchedError)
+
+  // The grant was current at the start of a lease and withdrawn before its reply.
+  const pendingGrant = await broker.grant("agent delayed")
+  const hold = { entered: Promise.withResolvers(), ready: Promise.withResolvers() }
+  daemon.state.holdLease = hold
+  const delayed = connectBrokeredDriver(pendingGrant)
+  await hold.entered.promise
+  broker.revoke("agent delayed")
+  daemon.state.holdLease = undefined
+  const successor = await connectBrokeredDriver(await broker.grant("agent delayed"))
+  hold.ready.resolve()
+  await assert.rejects(delayed, DriverNotDispatchedError)
+  assert.equal((await successor.listTools()).length, 6)
+  broker.revoke("agent delayed")
 
   /* The daemon restarts --------------------------------------------------------- */
   const closedLeases = []

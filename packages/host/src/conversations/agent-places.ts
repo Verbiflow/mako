@@ -157,6 +157,9 @@ export interface NoticePost {
  * has, nothing is asked or posted, and a notice goes to its Apex's device.
  */
 export interface TreeAccount extends NoticePost {
+  /** The signed-in account while this device accepts calls from elsewhere and supports return calls. */
+  source?(): string | undefined
+  loadConsent?(): Promise<void>
   open(): boolean
   /**
    * Whether a move of an Apex takes the records of its Fins that report through the account (`carriedTree`), which
@@ -455,12 +458,13 @@ export class AgentPlaces {
       () => hostLog("agents", "standing sent", { notice: input.id, device, working: input.standing?.working ?? false }),
       (error: Error) => hostLog("agents", "standing not sent", { notice: input.id, device, why: errorMessage({ error }) }),
     )
+    if (notice.edge.remote?.source && !post) return
     if (!post) return void direct()
     // Admitted before: the account puts the newer standing on the notice it holds, or sends it on to the owner once.
     this.posted(post, input).then(
       (sent) => {
         // No record of the Fin there, so nothing of its is held there: its Apex's device is told itself.
-        if (sent.kind === "unrecorded") return direct()
+        if (sent.kind === "unrecorded") return notice.edge.remote?.source ? undefined : direct()
         hostLog("agents", sent.kind === "taken" ? "standing sent" : "standing not sent", { notice: input.id, working: input.standing?.working ?? false, ...(sent.kind === "taken" ? sent.fields : { why: sent.kind === "refused" ? sent.reason : sent.why }) })
       },
       (error: Error) => hostLog("agents", "standing not sent", { notice: input.id, why: errorMessage({ error }) }),
@@ -474,6 +478,7 @@ export class AgentPlaces {
    * device or an older account, the notice goes as it always did.
    */
   private way(edge: ThreadParent): NoticePost | undefined {
+    if (edge.remote?.source && this.deps.account?.source?.() !== edge.remote.source.account) return undefined
     if (this.deps.post) return this.deps.post
     return edge.remote?.account && !this.pathless && this.deps.account?.open() ? this.deps.account : undefined
   }
@@ -575,6 +580,9 @@ export class AgentPlaces {
       const began = this.now()
       const post = this.way(edge)
       const posted = post ? await this.posted(post, input) : undefined
+      // A moved parent has no permanent fallback address. Its Session may already have moved again.
+      if (edge.remote.source && (!posted || posted.kind === "unrecorded"))
+        return this.wait(device, id, "waiting for the original account to take the Fin’s reports")
       if (posted?.kind === "unrecorded") this.unrecorded(edge.child, id, device, posted.why)
       const sent = !posted || posted.kind === "unrecorded" ? await this.called(device, input) : posted
       if (sent.kind === "waits" && !sent.fin) return this.wait(device, id, sent.why, sent.waitMs)

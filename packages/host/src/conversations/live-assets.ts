@@ -9,12 +9,15 @@ import {
   mkdirSync,
   utimesSync,
 } from "node:fs"
-import { chmod, copyFile, mkdir, open, rename, rm, stat, utimes, type FileHandle } from "node:fs/promises"
-import { join, relative, isAbsolute } from "node:path"
+import { chmod, copyFile, lstat, mkdir, open, rename, rm, utimes, type FileHandle } from "node:fs/promises"
+import { basename, join, relative, isAbsolute } from "node:path"
 import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import type { AttachmentContent } from "@mako/sessions"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
+import { mapLimit } from "@mako/protocol/map-limit"
+import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
+import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import { fileSha256 } from "../base/file-hash.js"
 import { hostWarn } from "../base/host-log.js"
 
@@ -108,7 +111,14 @@ const HASHES_KEPT = 256
 /** One of a prompt's attachments as `hold` kept it: what it came as, and where its bytes are now. */
 interface HeldAttachment {
   from: PromptAttachment
-  path: string
+  path?: string
+  failure?: string
+}
+
+/** Only the local sender can name a local file. A remote attachment must bring its bytes. */
+function checkSource(attachment: PromptAttachment): void {
+  if (attachment.data === undefined && attachment.path && hostClient().startsWith(GATEWAY_CLIENT))
+    throw new AdmissionRefusedError("Attach the file from this device before sending the message.")
 }
 
 const storedName = (name: string) => name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100)
@@ -140,7 +150,7 @@ async function decodeInto(file: FileHandle, data: string): Promise<string> {
 export class LiveAssets {
   private readonly root: string
   private readonly did: (work: AssetWork) => void
-  private readonly held = new Map<string, (HeldAttachment | undefined)[]>()
+  private readonly held = new Map<string, HeldAttachment[]>()
   private readonly hashes = new Map<string, string>()
   /** `did`: told of each piece of work on a file, for a test that counts it. */
   constructor(root: string, did: (work: AssetWork) => void = () => undefined) {
@@ -161,12 +171,16 @@ export class LiveAssets {
    */
   async hold(key: string, attachments: readonly PromptAttachment[]): Promise<void> {
     if (!attachments.length) return
-    const kept = await Promise.all(attachments.map((attachment) =>
-      this.keep(attachment).then(
-        (path): HeldAttachment | undefined => (path ? { from: attachment, path } : undefined),
-        () => undefined
-      )
-    ))
+    for (const attachment of attachments) checkSource(attachment)
+    const kept = await mapLimit(attachments, 4, async (from): Promise<HeldAttachment> => {
+      try {
+        return { from, path: await this.keep(from) }
+      } catch (error) {
+        // Admission cannot fall back to whatever has since appeared at a failed source path.
+        const code = error instanceof Error && "code" in error ? ` (${String(error.code)})` : ""
+        return { from, failure: `${from.name} could not be read${code}` }
+      }
+    })
     this.held.delete(key)
     this.held.set(key, kept)
     if (this.held.size > HELD_PROMPTS) {
@@ -180,6 +194,36 @@ export class LiveAssets {
     this.held.delete(key)
   }
 
+  /** Only the exact content this store retained can travel. A journal path alone grants no file access. */
+  async forMove(attachment: PromptAttachment, limit: number): Promise<Buffer | "too-large" | undefined> {
+    const { path, name } = attachment
+    if (!path) return undefined
+    const digest = basename(path).slice(0, 64)
+    if (!/^[0-9a-f]{64}$/.test(digest) || path !== join(this.root, `${digest}-${storedName(name)}`)) return undefined
+    if (!(await lstat(this.root)).isDirectory()) return undefined
+    const named = await lstat(path)
+    if (!named.isFile()) return undefined
+    if (named.size > limit) return "too-large"
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const info = await file.stat()
+      if (!info.isFile() || info.dev !== named.dev || info.ino !== named.ino || info.size !== named.size) return undefined
+      // A file growing after stat cannot grow the allocation or extend the read.
+      const bytes = Buffer.alloc(info.size)
+      const hash = createHash("sha256")
+      for (let offset = 0; offset < bytes.length;) {
+        const { bytesRead } = await file.read(bytes, offset, Math.min(1 << 20, bytes.length - offset), offset)
+        if (!bytesRead) return undefined
+        hash.update(bytes.subarray(offset, offset + bytesRead))
+        offset += bytesRead
+      }
+      if ((await file.stat()).size !== bytes.length || hash.digest("hex") !== digest) return undefined
+      return bytes
+    } finally {
+      await file.close()
+    }
+  }
+
   private async keep(attachment: PromptAttachment): Promise<string | undefined> {
     if (attachment.data !== undefined) return this.keepInline(attachment.name, attachment.data)
     if (!attachment.path) return undefined
@@ -189,13 +233,15 @@ export class LiveAssets {
 
   /** A file by its hash: read once to hash it, then cloned, or only its times moved when the store holds it already. */
   private async keepFile(name: string, source: string): Promise<string> {
-    const before = await stat(source)
+    const before = await lstat(source)
+    if (!before.isFile()) throw new Error("The staged attachment is not a regular file.")
     const identity = JSON.stringify([source, before.dev, before.ino, before.size, before.mtimeMs])
     let digest = this.hashes.get(identity)
     if (!digest) {
       digest = await fileSha256(source)
       this.did({ kind: "hash", path: source })
-      const after = await stat(source)
+      const after = await lstat(source)
+      if (!after.isFile()) throw new Error("The staged attachment changed while it was read.")
       // Written while it was read: the hash names nothing that exists, so it's kept as a copy of its own.
       if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ino !== before.ino) digest = undefined
       else {
@@ -287,9 +333,12 @@ export class LiveAssets {
     const held = key === undefined ? undefined : this.held.get(key)
     if (key !== undefined) this.held.delete(key)
     return attachments.map((attachment, index) => {
+      checkSource(attachment)
       const kept = held?.[index]
-      if (kept && kept.from.name === attachment.name && kept.from.path === attachment.path && kept.from.data === attachment.data)
-        return { ...attachment, path: kept.path }
+      if (kept && kept.from.name === attachment.name && kept.from.path === attachment.path && kept.from.data === attachment.data) {
+        if (kept.failure) throw new AdmissionRefusedError(kept.failure)
+        if (kept.path) return { ...attachment, path: kept.path }
+      }
       if (attachment.data !== undefined) {
         const retained = this.save(
           attachment.name,

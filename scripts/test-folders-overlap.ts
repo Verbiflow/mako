@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { join, resolve } from "node:path"
+import { overlapsScopes } from "@mako/host/workspaces/snapshot-budget"
 import { foldersOverlap } from "@mako/host/workspaces/snapshots"
 import { onWindows } from "@mako/host/base/platform"
 
@@ -16,7 +17,13 @@ assert.equal(foldersOverlap(join(app, "src"), root), true, "either way round")
 assert.equal(foldersOverlap(app, join(root, "api")), false, "siblings")
 assert.equal(foldersOverlap(app, join(root, "app-two")), false, "a sibling whose name starts with the other's")
 assert.equal(foldersOverlap(join(root, "..app"), app), false, "a sibling whose name starts with dots")
+const scopes = [app, join(root, "..app", "src"), join(root, "api", "db")]
+for (const path of [root, app, join(root, "api"), join(root, "app-two"), join(app, "src"), join(root, "..app"), join(root, "api", "web")])
+  assert.equal(overlapsScopes(scopes)(path), scopes.some((scope) => foldersOverlap(path, scope)))
+assert.equal(overlapsScopes([])(app), false)
 if (onWindows()) {
+  assert.equal(overlapsScopes(["C:\\Work"])("c:\\work\\app"), true)
+  assert.equal(overlapsScopes(["C:\\work"])("D:\\work"), false)
   assert.equal(foldersOverlap("C:\\work\\app", "D:\\work\\app"), false, "folders on two drives")
   assert.equal(foldersOverlap("C:\\work", "c:\\work\\app"), true, "a drive letter in either case")
 }

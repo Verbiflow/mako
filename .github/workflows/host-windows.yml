@@ -34,6 +34,11 @@ on:
       - packages/lazy/src/**
       - packages/control-runtime/src/**
       - packages/host/src/control/launch.ts
+      - packages/host/src/control/device-exec.ts
+      - packages/host/src/control/device-transfer*.ts
+      - packages/host/src/base/shell-command.ts
+      - packages/host/src/control/remote-control.ts
+      - packages/host/src/harnesses/codex/accounts.ts
       - packages/control-runtime/src/executable.ts
       - packages/sessions/src/private-pipe.ts
       - packages/sessions/src/daemon.ts
@@ -54,6 +59,7 @@ on:
       - packages/host/src/harnesses/cloud-sign-ins.ts
       - scripts/test-idle-helpers.mjs
       - scripts/measure-idle-processes.mjs
+      - scripts/test-control-activation.mjs
       - scripts/test-windows-launch.ts
       - scripts/test-windows-pipes.ts
       - electron/secret-key-link.ts
@@ -74,6 +80,7 @@ on:
       - native/windows-helper/**
       - scripts/build-windows-helper.mjs
       - scripts/windows-host/**
+      - scripts/test-control-activation.mjs
       - scripts/test-windows-launch.ts
       - scripts/test-windows-pipes.ts
 
@@ -108,6 +115,9 @@ jobs:
       - name: Executables, batch-file launches and process trees
         if: success() || failure()
         run: npx tsx scripts/test-windows-launch.ts
+      - name: Device commands, file transfers and sign-in in a fresh profile
+        if: success() || failure()
+        run: npx tsx scripts/windows-host/prove-device.ts
       - name: Typed project paths
         if: success() || failure()
         run: npx tsx scripts/test-host-paths.ts
@@ -117,6 +127,9 @@ jobs:
       - name: An impostor on each pipe hears nothing; no planted program runs
         if: success() || failure()
         run: npx tsx scripts/test-windows-pipes.ts
+      - name: Local Control starts, cancels and retires workers over Windows pipes
+        if: success() || failure()
+        run: node scripts/test-control-activation.mjs
       - name: The control relay and process-tree membership
         if: success() || failure()
         run: npx tsx scripts/test-control-relay.ts

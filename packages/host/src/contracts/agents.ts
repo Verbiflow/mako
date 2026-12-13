@@ -105,10 +105,15 @@ export const RemoteParentSchema = z.lazy(() => z.object({
    * device is off, and go to the device itself only when the account says it has no record of the Fin.
    */
   account: z.literal(true).optional(),
+  /** A local Fin whose parent departed. Only the original account may take its reports. */
+  source: z.object({ account: z.string().min(1), device: z.uuid(), name: z.string().min(1).max(200) }).optional(),
   /** The rules its Apex's device sent with the start (`PlacedRules`), read where this device has none of its own. */
   rules: PlacedRulesSchema.optional(),
 }))
 export type RemoteParent = z.infer<typeof RemoteParentSchema>
+
+/** Checked again inside the release transaction, after the last provider closed. */
+export type FinDeparture = () => ReadonlyArray<{ child: string; op: string; remote: RemoteParent }>
 
 /** Where a placed Fin runs, as a call is addressed to it: a device's runtime, or a cloud Thread's machine. */
 export const PlaceTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
@@ -150,6 +155,8 @@ export const PlacedSchema = z.lazy(() => z.object({
    * place: set once the account answered, and dropped once it answered the record's end.
    */
   recorded: z.literal(true).optional(),
+  /** This Fin stayed behind during a move. Its source supports selecting a report question by ID. */
+  routed: z.literal(true).optional(),
   /**
    * When this device last took a report of it, by this device's own clock: what its closing and its record's idle
    * time count from (`Agents.placedIdle`), never the report's own time, which is its device's clock.

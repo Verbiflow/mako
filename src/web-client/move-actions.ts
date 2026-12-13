@@ -7,7 +7,7 @@ import type { ListedSession } from "@mako/protocol/thread-listing"
 import { whileBusy } from "./busy"
 import type { WebClient } from "./client"
 import type { MoveWay } from "./move-progress"
-import { endMove, movesStore, putMove, settledEnd, type MoveEnd } from "./moves"
+import { endMove, movesStore, putMove, type MoveEnd } from "./moves"
 import { macCall } from "./start"
 import type { WebThread } from "./threads"
 
@@ -108,10 +108,16 @@ export function askAgain(move: string): void {
  * started nothing, and says so as a failure.
  */
 export async function followAnswer(ask: MoveAsk, call: (attempt: number) => Promise<MoveEnd>, wait: (ms: number, move: string) => Promise<void> = pause): Promise<void> {
+  // An owner that already said the move is unsettled may need explicit recovery. Its step outranks a lost reply.
+  const waiting = () => {
+    const held = movesStore.get().moves.get(ask.thread)
+    return held?.move === ask.move && (!held.end || held.end.kind === "unconfirmed")
+  }
   for (let attempt = 0; ; attempt++) {
     try {
       return endMove(ask.thread, ask.move, await call(attempt))
     } catch (error) {
+      if (!waiting()) return
       const reason = error instanceof Error ? error.message : String(error)
       if (!(error instanceof RuntimeDisconnectedError)) return endMove(ask.thread, ask.move, { kind: "failed", reason })
       if (attempt === 0 && error instanceof OwnerUnavailableError && !error.unconfirmed) return endMove(ask.thread, ask.move, { kind: "failed", reason })
@@ -119,8 +125,7 @@ export async function followAnswer(ask: MoveAsk, call: (attempt: number) => Prom
     }
     await wait(ASK_AGAIN_MS[Math.min(attempt, ASK_AGAIN_MS.length - 1)]!, ask.move)
     // Heard meanwhile from its steps, put away, or followed by another move: nothing more to ask.
-    const held = movesStore.get().moves.get(ask.thread)
-    if (!held || held.move !== ask.move || settledEnd(held.end)) return
+    if (!waiting()) return
   }
 }
 

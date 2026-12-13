@@ -582,6 +582,8 @@ const codexMirror: CloudSignInMirror = {
     const store = await codexCredentialStore(home)
     if (!store) throw new Error("Codex keeps no sign-in on disk in this configuration (ephemeral)")
     const raw = await readCodexCredentials(home)
+    // A CLI login made while the account answered can be an API key with no refresh token to compare.
+    if (expected === null && raw && hasCredentials(raw)) return false
     const current = raw ? (objectValue(JSON.parse(raw)) ?? {}) : {}
     const held = codexRefreshToken({ auth: current })
     if ((held ? chainFingerprint(held) : null) !== expected) return false

@@ -30,6 +30,27 @@ Windows shows its SmartScreen warning for an installer downloaded today.
 | The desktop app | Yes | Yes | Yes: per-user installer, login item, `mako:` links, updates feed | `windows-release.yml`'s smoke, which also drives the window |
 | Arm64 | Apple silicon | x64 and arm64 hosts | Not built by CI | Nothing: GitHub's hosted Windows runners used here are x64 |
 
+## Joining an account from Windows
+
+Sign in to the same Mako account on both computers. With cloud access and sign-in sharing enabled, a fresh
+Windows profile can receive [supported agent logins](device-network.md) and follow refreshes. Codex supports
+its default file store here. Mako cannot import a Windows Codex login configured for keyring or auto storage.
+An existing CLI key stays in place. MCP server definitions can follow the account, but their secret values
+and OAuth sessions stay on the computer where they were added. Browser sessions stay in that browser.
+
+For commands on Windows, Local Control uses cmd.exe with delayed expansion off. Quoted paths with spaces
+work as one argument. The home shortcut accepts either slash. A pull from Windows uses the last part of the
+Windows path as its default name even when the requesting Thread runs on a Mac. Give a drive root an explicit
+local destination.
+
+The Windows host workflow runs `scripts/windows-host/prove-device.ts`. The caller and receiver share a
+process and a temporary filesystem. On Windows the proof pulls by absolute path and again by a home
+shortcut, then pushes the file back. Elsewhere it maps Windows names to a local fixture. The command
+uses the runner’s shell, with spaces in the executable, script and working folder. The proof follows
+output through exit and checks that only the originating Thread can stop a running command. Generated
+data exercises the Codex file store. The fixture supplies a device list and bypasses the account link
+and trust exchange. It cannot establish real sign-in, cross-device consent or handoff performance.
+
 ## The installed app, end to end
 
 `scripts/smoke-windows-install.mjs` installs the release workflow's installer
@@ -142,6 +163,24 @@ of one core.
 | Host: Git helper | 61 MB | 34 MB | Runs Git reads off the host's thread |
 | Host: Local Control worker | 80 MB | 76 MB | A loaded spare, kept ten quiet minutes after a task used control |
 | `cua-driver.exe` | 33 MB | 11 MB | Started at the first use of the computer; stays while the host runs |
+
+The pool now retires its spare when the last active session or last waiting session closes. The Windows numbers above predate that change.
+
+The Windows host workflow runs `scripts/test-control-activation.mjs` against the built runtime. It calls the
+batch launcher from a shell with delayed expansion enabled, checks that the CLI and host share one worker
+and times the first status call with a cold worker and a preloaded one. The memory sample is for one
+serving worker at rest. It excludes the app and native driver. Closing during native startup refuses queued
+requests before dispatch, releases the worker and listener and skips browser setup even if native access
+arrives later. This test uses deferred grants and never drives a desktop.
+
+A grant belongs to one launch. Closing a launch cancels pending access before the host releases its grants.
+A worker that fails during startup releases its listener even if access is still loading. A provider that
+hibernates keeps a running worker and its existing tabs and program state. Pending access is cancelled.
+An unbound launch closes and the provider gets a fresh one on wake. If the previous session expired,
+the next launch waits for its browser leases to be released. Stopping the wake cancels that launch.
+Reusing the same binding name cannot
+revive old requests or let an earlier failed launch revoke the new worker’s access. The broker also
+rechecks a grant when the driver finishes opening a lease.
 
 Before any Thread has used the computer there is no worker and no driver: 9
 processes, about 860 MB (run 44915311620). Electron's five processes are

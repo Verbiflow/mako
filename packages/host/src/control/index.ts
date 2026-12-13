@@ -45,6 +45,7 @@ import { prepareBrowserExtension } from "./browser-extension-setup.js"
 import { BrowserIcons } from "./browser-icon.js"
 import { ControlSessions } from "./sessions.js"
 import { startControlService, type DeviceRoutes } from "./service.js"
+import { DeviceMcpActSchema, type DeviceMcpAct, type DeviceMcp } from "../contracts/device-mcp.js"
 import { RemoteCallerSchema, RemoteControlHost, REMOTE_CONTROL_MS, type RemoteCaller } from "./remote-control.js"
 import { DeviceAccess } from "./device-access.js"
 import type { DeviceTrustParts } from "./device-trust-open.js"
@@ -106,12 +107,12 @@ export interface Control {
   /** An agent is using the desk browser: connected, with a page open or waiting for one. It holds a profile host up. */
   deskBrowsing(): boolean
   /** A binding's grant on the driver broker, where Mako runs a driver, and its end: what a session's worker starts with. */
-  grantDriver(bindingId: string): Promise<{ broker: string; token: string } | undefined>
+  grantDriver(bindingId: string, signal: AbortSignal): Promise<{ broker: string; token: string } | undefined>
   /**
    * On a cloud machine, a binding's grant at its agent's first computer use: the machine's desktop, started now if it
    * isn't and its Thread's Desktop switch is on, then the grant; or why there's none, in one line (`ControlSessions`).
    */
-  wantNative(bindingId: string): Promise<NativeAnswer>
+  wantNative(bindingId: string, signal: AbortSignal): Promise<NativeAnswer>
   revokeDriver(bindingId: string): void
   /** Mako's own computer-use driver, started once and shared. */
   ensureLocalControl(): Promise<string | null>
@@ -160,6 +161,7 @@ export interface ControlConfig {
   simulatorTools?: SimulatorTools
   /** This device's switch, audit and grants for Threads elsewhere, made as the host started (`openDeviceTrust`). */
   deviceTrust?: DeviceTrustParts
+  deviceMcp?: DeviceMcp
   deviceAnswers?(): SecretSealer
   wakePeer?(device: string): Promise<void>
   /** On a cloud machine: its desktop for its agents' computer use, started by its agent if it isn't (`MachineRuntime.desktop`). */
@@ -412,17 +414,19 @@ export function openControl(
   const elementPicks = new ElementPicks(browser, previews, onMac() ? "mac" : "other")
   // A task's computer use goes through the embedded driver where Mako runs one: a Mac's, a Windows desktop's or a
   // Linux desktop's.
-  const grantDriver = async (bindingId: string) => (driverExecutable() && (onMac() || onWindows() || linuxDesktop()) ? driver.grant(`agent ${bindingId}`) : undefined)
+  const grantDriver = async (bindingId: string, signal: AbortSignal) => (driverExecutable() && (onMac() || onWindows() || linuxDesktop()) ? driver.grant(`agent ${bindingId}`, signal) : undefined)
   const revokeDriver = (bindingId: string) => driver.revoke(`agent ${bindingId}`)
   // A cloud machine's agent using the computer: its machine agent says whether the Thread's Desktop switch allows it and
   // starts the desktop if none runs; this host takes its display then, as one started on it would have, and the agent's
   // call waits for it. Its line goes into that call's output, once.
-  const wantNative = async (bindingId: string): Promise<NativeAnswer> => {
+  const wantNative = async (bindingId: string, signal: AbortSignal): Promise<NativeAnswer> => {
+    signal.throwIfAborted()
     const asked = config.desktopOnDemand ? await config.desktopOnDemand() : { refused: "This machine has no desktop for computer use." }
+    signal.throwIfAborted()
     if ("refused" in asked) return asked
     Object.assign(process.env, asked.env, { MAKO_DESKTOP_CONTROL: "1" })
     if (asked.started) hostLog("computer", "a desktop started for an agent's computer use", { ms: asked.ms, display: asked.env.DISPLAY })
-    const native = await grantDriver(bindingId)
+    const native = await grantDriver(bindingId, signal)
     if (!native) return { refused: "Computer use needs Mako's computer-use driver, which this machine's image doesn't carry." }
     return { native, ...(asked.started && { note: `Started a desktop for computer use (${(asked.ms / 1000).toFixed(1)} s).` }) }
   }
@@ -468,6 +472,7 @@ export function openControl(
     store: transfers, access: deviceAccess, wakePeer: config.wakePeer,
     ...(config.deviceTrust && {
       trust: config.deviceTrust.trust,
+      mcp: config.deviceMcp,
       operations: new DeviceOperations(join(environment.userRoot, "devices", "operations.sqlite"), config.deviceAnswers?.()),
     }),
   })
@@ -552,6 +557,10 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
     if (!cloud && !client.startsWith(`${GATEWAY_CLIENT}desktop:`)) throw new Error("Only a Thread on another of your devices, or one in the cloud through your account, controls this one this way.")
     const via = cloud ? `cloud:${cloud}` : client.slice(GATEWAY_CLIENT.length)
     return control.remoteHost.run(via, RemoteCallerSchema.parse(caller), command, AbortSignal.timeout(REMOTE_CONTROL_MS))
+  })
+  methods.handle("mako:device-mcp", (act: DeviceMcpAct) => {
+    if (hostClient().startsWith(GATEWAY_CLIENT)) throw new Error("Only this device’s own windows manage its MCP shares.")
+    return control.remoteHost.mcp.settings(DeviceMcpActSchema.parse(act))
   })
   methods.handle("mako:device-access", () => control.deviceAccess.view())
   methods.handle("mako:device-access-set", async (elsewhere: boolean) => {
