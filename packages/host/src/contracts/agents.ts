@@ -708,6 +708,8 @@ export const ArtifactSchema = z.lazy(() => z.object({
   kind: z.enum(["branch", "commit", "pull-request", "file", "screenshot", "test-run", "link"]),
   ref: z.string().min(1).max(4096),
   label: z.string().max(200).optional(),
+  /** Digest supplied on this file by the producing Fin. It never authorizes a file read. */
+  sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }))
 export type Artifact = z.infer<typeof ArtifactSchema>
 export const ReportSchema = z.lazy(() => z.object({
@@ -852,7 +854,7 @@ export interface ChildThread {
   /** Its model, reasoning and fast lane in words, from its harness's catalog. */
   runsOn?: FinTuningWords
   /** The admission queue holds it: for a place, and for the Fins it starts after (`after`, `held`). */
-  queued?: { reason: QueueReason; ahead: number; after?: string[]; held?: string; refused?: string; apexStopped?: true }
+  queued?: { reason: QueueReason; ahead: number; after?: string[]; evidence?: string; held?: string; refused?: string; apexStopped?: true }
   starting?: "placing" | "preparing" | "booting" | "launching"
   /** A turn or its process is at work. */
   working?: boolean
@@ -991,8 +993,8 @@ export function reportPhase(report: Report | undefined): string | undefined {
  */
 export function childState(edge: ThreadParent, thread: ChildThread, journal: ChildJournal): ChildState {
   if (thread.queued) {
-    const { reason, ahead, after, held, refused, apexStopped } = thread.queued
-    return { kind: "queued", reason, ahead, ...(after?.length && { after }), ...(held && { held }), ...(refused && { refused }), ...(apexStopped && { apexStopped }) }
+    const { reason, ahead, after, evidence, held, refused, apexStopped } = thread.queued
+    return { kind: "queued", reason, ahead, ...(after?.length && { after }), ...(evidence && { evidence }), ...(held && { held }), ...(refused && { refused }), ...(apexStopped && { apexStopped }) }
   }
   const latest = journal.latest
   // One Mako closed for having finished reads as it finished: done or failed, by its last report, never as stopped.
@@ -1172,6 +1174,7 @@ export function queuedWords(state: Extract<ChildState, { kind: "queued" }>): str
   if (state.refused) return `Not started: ${state.refused.replace(/^It didn't start: /, "")}`
   if (state.held) return `Not started: ${state.held} didn't finish, so ${STARTED_IT} decides`
   if (state.apexStopped) return `Waiting: ${STARTED_IT} was stopped`
+  if (state.evidence) return state.evidence
   if (state.after?.length) return `Starts after ${state.after.join(", ")} ${state.after.length === 1 ? "finishes" : "finish"}`
   if (state.reason === "tree-running") return `Queued: ${state.ahead} ahead, the tree's running budget is in use`
   if (state.reason === "place-full") return `Queued: ${state.ahead} ahead, your limit of Fins at once is in use`
@@ -1347,6 +1350,8 @@ export interface AgentsRedirected {
  * the first delivery and sends nothing again.
  */
 export interface AgentsDirectInput {
+  /** Groups separate deliveries in the sending conversation only. A reply links to a message there. */
+  exchange?: { group: string; replyTo?: string }
   /** The Fin, by name or Thread. */
   to: string
   request: string
@@ -1373,10 +1378,27 @@ export interface AgentsRespondInput {
   fin: string
   /** The ask (`FinAsk.id`). */
   ask: string
+  /** A reviewed answer may take only a still-open report question for the person. */
+  staged?: true
   option?: number
   answer?: string
   allow?: boolean
   request: string
+}
+
+// If an older receiver drops staged or exchange, it must see neither a report key
+// (even in history) nor a valid Fin name or Thread ID.
+const REVIEWED = "reviewed:v1:"
+export function reviewedTarget(id: string): string {
+  return REVIEWED + id
+}
+
+export function unwrapReviewedNote(input: AgentsDirectInput): AgentsDirectInput {
+  return input.exchange && input.to.startsWith(REVIEWED) ? { ...input, to: input.to.slice(REVIEWED.length) } : input
+}
+
+export function unwrapReviewed(input: AgentsRespondInput): AgentsRespondInput {
+  return input.staged && input.ask.startsWith(REVIEWED) ? { ...input, ask: input.ask.slice(REVIEWED.length) } : input
 }
 
 /** Who calls an orchestration operation: the door stamps it, and through the socket it's a label, not a grant. */

@@ -332,7 +332,7 @@ const FinRow = memo(function FinRow({
               {where ? <span data-fin-place={where} className="shrink-0 text-label text-faint">{where}</span> : null}
               {ticking ? null : <ShiverElapsed agent={agent} end={!quiet} className="text-label text-faint" />}
             </span>
-            {needs ? null : <span className="truncate text-label text-muted-foreground">{line}</span>}
+            {needs ? null : <span className={cn("text-label text-muted-foreground", state.kind === "queued" && state.evidence ? "wrap-anywhere" : "truncate")}>{line}</span>}
             <FinMovedLine agent={agent} />
             <FinSharingLine agent={agent} />
             {agent.runsOn?.note ? (

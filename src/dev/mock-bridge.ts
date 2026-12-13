@@ -18,7 +18,7 @@ import { mockAuthoring } from "./mock-authoring"
 import { encodeControlVideoBatch } from "@mako/control-runtime/contracts"
 import { planContinuation } from "@mako/host/contracts/thread-continuation"
 import { workDefault } from "@mako/host/contracts/harness-defaults"
-import { TREE_BUDGET, type AgentRefused, type AgentsDirected, type AgentsDirectInput, type AgentsRespondInput, type ChildState } from "@mako/host/contracts/agents"
+import { TREE_BUDGET, unwrapReviewed, unwrapReviewedNote, type AgentRefused, type AgentsDirected, type AgentsDirectInput, type AgentsRespondInput, type ChildState } from "@mako/host/contracts/agents"
 import type { AgentsAnswered } from "@mako/host/contracts/agent-tools"
 import { fixtureUsageSummary } from "./usage-fixture"
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
@@ -4093,11 +4093,12 @@ export function installMockBridge() {
     agentsThreadSpend: async (conversation: string) => (conversation === APEX_CONVERSATION ? apexThreadSpend() : null),
     agentsRedirect: async (_conversation: string, input: { to: string }) => ({ to: input.to, withdrawn: true, delivery: "turn" as const }),
     // As the host draws it: an event in the Apex's conversation, and no turn of the Apex's.
-    agentsDirect: async (conversation: string, input: AgentsDirectInput): Promise<AgentsDirected | AgentRefused> => {
+    agentsDirect: async (conversation: string, wire: AgentsDirectInput): Promise<AgentsDirected | AgentRefused> => {
+      const input = unwrapReviewedNote(wire)
       const snapshot = liveSnapshots.get(conversation)
       const agent = snapshot?.nativeAgents?.agents.find((each) => each.child?.thread === input.to)
       if (!snapshot || !agent?.child?.name) return { refused: "unknown-child", why: "That isn't one of this Thread's Fins." }
-      const direct = { to: agent.child.name, fin: agent.child.thread, request: input.request, received: crypto.randomUUID(), delivery: "turn" as const, at: Date.now() }
+      const direct = { exchange: input.exchange, to: agent.child.name, fin: agent.child.thread, request: input.request, received: crypto.randomUUID(), delivery: "turn" as const, at: Date.now() }
       if (!snapshot.blocks.some((block) => block.type === "event" && block.direct?.request === input.request)) {
         const event = { kind: "event" as const, label: `You wrote to ${direct.to} directly`, body: input.text, direct }
         const next = { ...snapshot, revision: snapshot.revision + 1, blocks: [...snapshot.blocks, { type: "event" as const, label: event.label, body: event.body, direct }] }
@@ -4175,7 +4176,8 @@ export function installMockBridge() {
       return true
     },
     // As the host answers it: the Fin goes on, and its entry says so in the Apex's next batch.
-    agentsRespond: async (conversation: string, input: AgentsRespondInput): Promise<AgentsAnswered | AgentRefused> => {
+    agentsRespond: async (conversation: string, wire: AgentsRespondInput): Promise<AgentsAnswered | AgentRefused> => {
+      const input = unwrapReviewed(wire)
       respondCalls.push({ conversation, ...input })
       const snapshot = liveSnapshots.get(conversation)
       const agent = snapshot?.nativeAgents?.agents.find((each) => each.child?.thread === input.fin)
@@ -4191,6 +4193,8 @@ export function installMockBridge() {
         emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: conversation, revision: next.revision, updates: [], nativeAgents })) })
         return { answered: "person", child: agent.child.thread, name: agent.child.name ?? agent.title }
       }
+      if (input.staged && input.ask === "report:swipe:372" && new URLSearchParams(location.search).has("decisionConflict"))
+        return { refused: "conflict", why: "This question was answered on another device." }
       if (agent.child.questions?.some(q => q.ask.id === input.ask)) {
         const child = { ...agent.child, questions: agent.child.questions.filter(q => q.ask.id !== input.ask) }
         const nativeAgents = { ...snapshot.nativeAgents, agents: snapshot.nativeAgents.agents.map(each => each === agent ? { ...agent, child } : each) }
@@ -4203,11 +4207,21 @@ export function installMockBridge() {
       const picked = input.option === undefined ? input.answer : open.ask.options?.[input.option]?.label
       const going: ChildState = { kind: "working", step: "Read your answer", ...(open.ask.kind === "report" && picked && { answered: { by: "person" as const, answer: picked } }) }
       const moved: NativeAgent = { ...agent, state: { kind: "working" }, child: { ...agent.child, state: going } }
-      const nativeAgents = { ...snapshot.nativeAgents, agents: snapshot.nativeAgents.agents.map((each) => (each === agent ? moved : each)) }
+      // The decisions scene models a host that delivered this exact selection. Typing "Plain" is a different answer.
+      const decidedTone = input.ask === "report:push-wording:tone" && new URLSearchParams(location.search).get("fins") === "decisions"
+      const agents = snapshot.nativeAgents.agents.map((each): NativeAgent => {
+        if (each === agent) return moved
+        if (!decidedTone || each.child?.name !== "haptics" || each.child.state?.kind !== "queued") return each
+        const state: ChildState = input.option === 0
+          ? { kind: "starting", step: "launching" }
+          : { kind: "queued", ahead: 0, reason: "tree-running", refused: "A different choice answered the question. Review the result." }
+        return { ...each, child: { ...each.child, state } }
+      })
+      const nativeAgents = { ...snapshot.nativeAgents, agents }
       const next = { ...snapshot, revision: snapshot.revision + 1, nativeAgents }
       liveSnapshots.set(conversation, next)
       emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: conversation, revision: next.revision, updates: [], nativeAgents })) })
-      return { child: agent.child.thread, name: agent.child.name ?? agent.title, answered: open.ask.kind, ...(open.ask.kind === "report" && { delivery: "turn" as const }) }
+      return { child: agent.child.thread, name: agent.child.name ?? agent.title, answered: open.ask.kind, ...(open.ask.kind === "report" && { delivery: "turn" as const, ask: input.ask }) }
     },
     nativeRouting: async () => [
       { harness: "claude", state: "control", via: "The PreToolUse callback Mako registers denies a routed `Agent` or `Workflow` call with a message naming `agents_start`.", verified: { version: "2.1.314", how: "test:native-routing-live" }, installed: "2.1.314" },

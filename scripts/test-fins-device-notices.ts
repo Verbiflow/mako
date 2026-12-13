@@ -21,7 +21,7 @@ import { DeviceIdSchema, MoveIdSchema, RuntimeIdSchema } from "@mako/host/contra
 import { treeCut } from "@mako/protocol/moves"
 import { linkAdvertisement } from "@mako/host/base/advertiser"
 import { unwatchedWork } from "@mako/host/base/event-loop"
-import { FINISHED_CLOSE, HOUR_MS, TREE_BUDGET, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsRespondInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
+import { reviewedTarget, FINISHED_CLOSE, HOUR_MS, TREE_BUDGET, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsRespondInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
 import { FINISHED_CLOSE_MS, FINISHED_SWEEP_MS } from "@mako/host/conversations/agents"
 import type { AgentsStarted, AgentsStartResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
@@ -1158,8 +1158,8 @@ async function localDeparture(): Promise<void> {
       options: [{ label: "Main" }, { label: "Preview" }],
     })
     assert.ok(!("refused" in staged))
-    const wire: AgentsRespondInput = { fin: local[2]!.child, ask: staged.id, option: 1, request: randomUUID() }
-    assert.ok("refused" in await agents.respond(parent.conversation, wire), "an in-transit parent cannot take an answer")
+    const wire: AgentsRespondInput = { fin: local[2]!.child, ask: reviewedTarget(staged.id), option: 1, request: randomUUID(), staged: true }
+    assert.ok("refused" in await agents.respond(parent.conversation, wire), "an in-transit parent cannot take a staged answer")
     await report(0, "refusing")
     assert.equal(account.posts.length, 0, "nobody owns the parent yet")
     store.reclaim({ operationId: randomUUID(), actor: store.person(), refusal: pc.world.store.refuse({ handoff: refused, operationId: randomUUID(), actor: pc.world.store.person(), reason: "not here" }) })

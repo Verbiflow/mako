@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentsReadResult, AgentsReportResult, AgentsStarted } from "@mako/host/contracts/agent-tools"
-import type { AgentRefused } from "@mako/host/contracts/agents"
+import { reviewedTarget, type AgentRefused } from "@mako/host/contracts/agents"
 import { FOCUS_MS, openAsk } from "@mako/host/contracts/children"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
@@ -109,6 +109,7 @@ try {
   assert.equal((await read(2)).pending, undefined, "C's question no longer waits")
   assert.equal(world.store.answerOf(asking[0]!), undefined, "set aside, not answered")
   assert.equal(world.store.asideOf(asking[0]!)?.why, "message")
+  assert.ok("refused" in await world.agents.respond(apex.conversation, { fin: child(2), request: randomUUID(), ask: asking[0]!, option: 0, staged: true }), "review cannot send a historical answer")
   assert.equal((await read(0)).pending?.more, 2, "A's questions aren't touched by C's message")
   await world.restart()
   assert.equal((await read(2)).pending, undefined)
@@ -142,12 +143,23 @@ try {
     }
     const expected = questions.map(q => q.id).sort()
     assert.deepEqual(ids(), expected)
-    kept(await fixture.agents.direct(apex.conversation, { to: fin.child!, request: randomUUID(), text: "Keep the examples too." }))
+    const exchange = { group: randomUUID(), replyTo: "report:fixture" }
+    assert.ok("refused" in await fixture.agents.direct(apex.conversation, { to: fin.name, request: randomUUID(), text: "Do not route by name", exchange }))
+    const note = { to: reviewedTarget(fin.child!), request: randomUUID(), text: "Keep the examples too." }
+    assert.ok("refused" in await fixture.agents.direct(apex.conversation, note), "dropping exchange cannot turn a reviewed note into an ordinary message")
+    kept(await fixture.agents.direct(apex.conversation, { ...note, exchange }))
     await fixture.settle(150, 20_000, "ignore")
     assert.deepEqual(ids(), expected)
     await fixture.restart()
     assert.deepEqual(ids(), expected)
-    const answer = (id: string) => fixture.agents.respond(apex.conversation, { fin: fin.child!, request: randomUUID(), ask: id, option: 1 })
+    const direct = fixture.live.snapshot(apex.conversation)?.blocks.find(block => block.type === "event" && block.direct?.exchange)
+    assert.deepEqual(direct?.type === "event" && direct.direct?.exchange, exchange)
+    // A receiver that stripped the unfamiliar staged flag cannot treat this as an ordinary selection.
+    const target = reviewedTarget(questions[3]!.id)
+    assert.ok("refused" in await fixture.agents.respond(apex.conversation, { fin: fin.child!, request: randomUUID(), ask: target, option: 1 }))
+    assert.deepEqual(ids(), expected)
+    const answer = (id: string) => fixture.agents.respond(apex.conversation, { fin: fin.child!, request: randomUUID(), ask: reviewedTarget(id), option: 1, staged: true })
+    assert.ok("refused" in await fixture.agents.respond(apex.conversation, { fin: fin.child!, request: randomUUID(), ask: questions[3]!.id, allow: true, staged: true }))
     const [one, two] = await Promise.all([answer(questions[3]!.id), answer(questions[3]!.id)])
     assert.equal([one, two].filter(r => "refused" in r).length, 1)
     kept(await answer(questions[8]!.id))

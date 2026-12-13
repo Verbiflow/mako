@@ -7,6 +7,7 @@ import type { BillingRoute } from "./account-usage.js"
 import type { BilledUnits } from "./usage-ledger.js"
 import type { HostCallReplay } from "./host-call-policy.js"
 import { AFTER_LIMIT, type AskOption, type FinAsk } from "./native-agents.js"
+import type { FinRequirement } from "./fin-requirements.js"
 import { TOUCHES_LIMIT } from "./fin-overlap.js"
 
 /**
@@ -54,6 +55,8 @@ export interface AgentsStartInput extends DoorFilled {
   timeoutMs?: number
   /** The caller's own Fins, by name or Thread, queued ones too, that it starts after: once each has finished. */
   after?: string[]
+  /** All must hold, in addition to ordinary completion. */
+  requires?: FinRequirement[]
   /**
    * The repo-relative files or directories it will edit, at most `TOUCHES_LIMIT` of at most `TOUCH_CHARS` each: an
    * agent's start that overlaps what its other Fins at work touch or changed, or what it changed itself, is refused
@@ -369,6 +372,8 @@ export type AgentsReadResult = {
   name: string
   state: ChildState
   text: string
+  /** All requested evidence on a queued start. State says what is still missing. */
+  requires?: FinRequirement[]
   pending?: { asks: PendingReportQuestion[]; more?: number; next?: string }
   actions?: ReportActionsPage
   /** Exact selected report follow-up, including a terminal disposition; inspection changes nothing. */
@@ -938,7 +943,7 @@ function askedWords(state: ChildState, report: FrontDoorChild["report"], now: nu
     case "starting":
       return "starting"
     case "queued":
-      return state.refused ? `not started: ${state.refused.replace(/^It didn't start: /, "")}` : state.held ? `not started: ${state.held} didn't finish` : state.after?.length ? `starts after ${state.after.join(", ")}` : `queued, ${state.ahead} ahead`
+      return state.refused ? `not started: ${state.refused.replace(/^It didn't start: /, "")}` : state.held ? `not started: ${state.held} didn't finish` : state.evidence ? state.evidence : state.after?.length ? `starts after ${state.after.join(", ")}` : `queued, ${state.ahead} ahead`
     case "idle":
       return state.waitingOn?.length ? waitingStateWords(state.waitingOn, state.since, now) : "idle"
     case "blocked":
@@ -1019,6 +1024,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",
         wake: "decisions (default): its result, a block or a question wakes you. finish: only its result. never: nothing. With finish or never, its questions go to the person.",
         timeoutMs: `For wait: at most ${WAIT_LIMIT_MS} (the default).`,
+        requires: "Optional, all required. Each fin must be your existing local Fin and finish. decision uses an exact report ID, option label and by person (desk selection) or apex (agents_answer with ask and exact label). file matches ref and lowercase sha256 on one final file artifact. commit requires a full lowercase SHA in its final commit artifact. merge requires a github.com PR URL in its final artifacts and GitHub verification of the exact merged head. A mismatch stops this start. Use a new clientKey to retry.",
         after: `${FIN_WORD}s (at most ${AFTER_LIMIT}) that must finish first; if one fails, this doesn't start and you're woken.`,
         touches: `Repo-relative paths it will edit (at most ${TOUCHES_LIMIT}); a start that overlaps your working ${FIN_WORD}s' is refused with options.`,
         proceed: "Only after an overlap refusal: why these don't collide.",
@@ -1125,7 +1131,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       fields: {
         status: "done, failed, blocked, needs-input or progress.",
         summary: "What happened, first sentence first; where to read more.",
-        artifacts: "What it made, each by ref.",
+        artifacts: "What it made, each by ref. On a file, sha256 is the exact lowercase digest of the delivered bytes.",
         question: "blocked or needs-input: the decision you need. done: the decision your work leaves (a merge, a pick), with options.",
         decides: "With a done question: apex (default: your lead) or person, who decides it. Only for a choice that changes the outcome (design, scope, ship or not). Never to ask permission: your access mode already decides what you may do.",
         handoff: "{to}: another Fin of your lead you hand work to. Progress with it, or fin:<name> in the summary, wakes your lead to pass it on; a bare mention doesn't.",

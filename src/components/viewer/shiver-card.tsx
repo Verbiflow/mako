@@ -1,6 +1,8 @@
 import { LimitNoticeRow } from "./limit-notice"
 import {
+  lazy,
   memo,
+  Suspense,
   use,
   useCallback,
   useLayoutEffect,
@@ -23,6 +25,7 @@ import {
   ChevronRightIcon,
   CornerUpLeftIcon,
   GitPullRequestIcon,
+  MessagesSquareIcon,
   SquareIcon,
 } from "lucide-react"
 import { CHILD_GROUPS, askWords, childGroup, childStateOf, finLine, openAsk, rollup, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type OpenAsk, type Rollup } from "@mako/host/contracts/children"
@@ -52,6 +55,25 @@ import {
   useThreadChildren,
 } from "@/state/apex-fins"
 import { mountShiverCard, unmountShiverCard } from "@/state/shiver-card-view"
+
+const ShiverConversation = lazy(() => import("./shiver-conversation"))
+
+function ConversationButton({ thread, conversation, title, compact }: { thread: string; conversation: string; title: string; compact: boolean }) {
+  const anchor = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button ref={anchor} type="button" aria-label="Shiver conversation and decisions" title="Shiver conversation and decisions"
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
+        className={cn("pressable flex h-7 shrink-0 items-center justify-center gap-1 px-2 text-label text-foreground hover:bg-fill-hover", ASK_TOUCH)}>
+        <MessagesSquareIcon aria-hidden className="size-3.5" />{compact ? null : "Discuss & review"}
+      </button>
+      {open ? <Suspense fallback={<span role="status" className="sr-only">Opening conversation</span>}>
+        <ShiverConversation scope={{ thread, conversation }} title={title} anchor={anchor} close={() => setOpen(false)} />
+      </Suspense> : null}
+    </>
+  )
+}
 
 const HEADINGS = {
   needs: "Needs you",
@@ -233,6 +255,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
   const ticking = waiting || quiet
   const waited = useTickingText(ticking, (now) => (ticking ? finLine(state, now) ?? "" : ""))
   const line = ticking ? waited : finLine(state)
+  const evidence = state.kind === "queued" ? state.evidence : undefined
   const live = (state.kind === "working" && !quiet) || state.kind === "starting"
   const lead = openAsk(state)?.on === "lead"
   const moved = finMoved(agent)
@@ -252,13 +275,14 @@ export const ShiverLineRow = memo(function ShiverLineRow({
       data-quiet={quiet || undefined}
       data-openable={openable}
       aria-disabled={openable ? undefined : true}
-      title={openable ? undefined : NOT_OPENABLE}
+      title={evidence ?? (openable ? undefined : NOT_OPENABLE)}
       onClick={() => onOpen(agent)}
       className={cn(
         "pressable group flex w-full items-center gap-2 px-1.5 text-left",
         !acts && "hover:bg-fill-hover",
         compact ? "min-h-8 py-1.5 pointer-coarse:min-h-11" : "h-8",
-        !openable && "cursor-default opacity-60 hover:bg-transparent",
+        !openable && "cursor-default hover:bg-transparent",
+        !openable && !evidence && "opacity-60",
       )}
     >
       <FinMark agent={agent} state={state} cut="var(--surface)" />
@@ -302,7 +326,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
           {live && line ? (
             <Shimmer text={line} className="min-w-0 truncate" />
           ) : (
-            <span className="min-w-0 truncate" title={line}>
+            <span className={cn("min-w-0", evidence && compact ? "break-words" : "truncate", evidence && "text-muted-foreground")} title={line}>
               {line}
             </span>
           )}
@@ -410,6 +434,9 @@ function ShiverCardBody({
       return compact ? 52 : 32
     },
     overscan: 6,
+    // The card can collapse while Review becomes a sheet. Resizing its rows during
+    // observer delivery can change the transcript and popover sizes in that same pass.
+    useAnimationFrameWithResizeObserver: true,
     getItemKey: (index) => {
       const row = rows[index]
       return row?.kind === "heading"
@@ -463,6 +490,7 @@ function ShiverCardBody({
           {rollupLine(counts)}
         </span>
         <ShiverBar counts={counts} className={compact ? "w-14" : "w-24"} />
+        {thread ? <ConversationButton key={conversation} thread={thread} conversation={conversation} title={apexTitle} compact={compact} /> : null}
         {stoppable ? (
           <button
             type="button"

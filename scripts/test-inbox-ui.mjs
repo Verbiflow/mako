@@ -389,6 +389,40 @@ async function checkOverviewQuestions({ window, page, base, evaluate, until, cli
   assert.deepEqual(await evaluate(received), [["report:swipe:372", 1], ["report:swipe:371", "Only the original case"]])
   assert.deepEqual(await evaluate(fields), [])
   console.log("PASS: Overview keeps one Fin, two keyed questions and the right draft through reorder, refresh and both answers")
+
+  // The other Fin still needs an option. Reviewing it must leave both the question and the dependent in place.
+  const haptics = "window.apexScene.children().find(agent => agent.child?.name === 'haptics').child.state"
+  await click('[aria-label="Shiver conversation and decisions"]')
+  await until(`Boolean(document.querySelector('nav[aria-label="Shiver"]'))`, "the Shiver conversation")
+  await press(page, 'nav[aria-label="Shiver"] button', { text: "Decisions" })
+  await press(page, 'fieldset[aria-label*="@push-wording"] button', { text: "Plain" })
+  await press(page, "footer button", { text: "Review answers" })
+  // Keep Review mounted while the card behind it collapses and expands. Its row measurements
+  // must settle without a resize loop, both with a draft and after the receipt clears it.
+  const [width, height] = window.getContentSize()
+  const resizeReview = async (footer) => {
+    for (const [w, h, form] of [[390, 844, "sheet"], [width, height, "popover"]]) {
+      window.setContentSize(w, h)
+      await until(`(() => {
+        const review = document.querySelector('[data-anchored-form="${form}"]:has(nav[aria-label="Shiver"])')
+        const box = review?.getBoundingClientRect()
+        return innerWidth === ${w} && box && box.left >= 0 && box.right <= innerWidth &&
+          review.querySelector('nav [aria-pressed="true"]')?.textContent.startsWith("Review") &&
+          review.querySelector('footer')?.innerText.includes(${JSON.stringify(footer)})
+      })()`, `Review stays open as a ${form} with ${footer}`)
+    }
+  }
+  await resizeReview("Send 1 answer")
+  assert.equal(await evaluate(`${haptics}.kind`), "queued")
+  assert.equal(await evaluate(count), 2)
+  assert.equal((await evaluate(received)).length, 2)
+  await press(page, "footer button", { text: "Send 1 answer" })
+  await until(`${haptics}.kind === 'starting' && ${count} === 1`, "the option releases Haptics and leaves the approval")
+  await resizeReview("No answers ready")
+  assert.deepEqual((await evaluate(received)).slice(2), [["report:push-wording:tone", 0]])
+  await click('header:has(+ nav[aria-label="Shiver"]) button[aria-label="Close"]')
+  await until(`!document.querySelector('nav[aria-label="Shiver"]') && Boolean(document.querySelector('${needs} [data-fin-answer="allow"]'))`, "closing Review leaves the approval in Overview")
+  console.log("PASS: staging leaves the dependent queued until the mock host accepts the exact selection")
 }
 
 /**

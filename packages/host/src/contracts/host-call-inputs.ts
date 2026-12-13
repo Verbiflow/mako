@@ -665,6 +665,9 @@ const inputs = {
     z.tuple([
       z.string(),
       z.object({
+        exchange: z
+          .object({ group: z.string(), replyTo: z.string().optional() })
+          .optional(),
         to: z.string(),
         request: z.string(),
         text: z.string(),
@@ -791,6 +794,7 @@ const inputs = {
                 ]),
                 ref: z.string(),
                 label: z.string().optional(),
+                sha256: z.string().optional(),
               })
             )
             .optional(),
@@ -1238,6 +1242,7 @@ const inputs = {
               ]),
               ref: z.string(),
               label: z.string().optional(),
+              sha256: z.string().optional(),
             })
           )
           .optional(),
@@ -1282,6 +1287,7 @@ const inputs = {
       z.object({
         fin: z.string(),
         ask: z.string(),
+        staged: z.literal(true).optional(),
         option: z.number().optional(),
         answer: z.string().optional(),
         allow: z.boolean().optional(),
@@ -1414,6 +1420,36 @@ const inputs = {
           .optional(),
         timeoutMs: z.number().optional(),
         after: z.array(z.string()).optional(),
+        requires: z
+          .array(
+            z.union([
+              z.object({
+                kind: z.literal("decision"),
+                fin: z.string(),
+                report: z.string(),
+                option: z.string(),
+                by: z.union([z.literal("person"), z.literal("apex")]),
+              }),
+              z.object({
+                kind: z.literal("file"),
+                fin: z.string(),
+                ref: z.string(),
+                sha256: z.string(),
+              }),
+              z.object({
+                kind: z.literal("commit"),
+                fin: z.string(),
+                revision: z.string(),
+              }),
+              z.object({
+                kind: z.literal("merge"),
+                fin: z.string(),
+                url: z.string(),
+                head: z.string(),
+              }),
+            ])
+          )
+          .optional(),
         touches: z.array(z.string()).optional(),
         proceed: z.string().optional(),
         queue: z.boolean().optional(),

@@ -121,6 +121,7 @@ export const ChildStateSchema = z.lazy(() => z.discriminatedUnion("kind", [
     ahead: z.number().int().nonnegative(),
     /** The Fins it starts after that haven't finished, by name: while any is listed, `reason` is what it waits for next. */
     after: z.array(note).max(AFTER_LIMIT).optional(),
+    evidence: note.optional(),
     /** The one of them that failed or was stopped: it won't start, and its Apex is told to decide. */
     held: note.optional(),
     /** Why it couldn't start once released: it stays, saying so, until its Apex has heard. */
