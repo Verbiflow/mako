@@ -2404,7 +2404,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     for (const hold of this.holds) if (hold.apex === conversation) hold.end()
     this.apexReplied(conversation, request)
     // A turn its Fins' news alone started isn't one of its own: what's held for the Fins still at work stays held through it.
-    this.wakes.settled(conversation, !this.deps.live.held(conversation)?.requests.find((asked) => asked.id === request)?.digest)
+    const ended = this.deps.live.held(conversation)?.requests.find((asked) => asked.id === request)
+    this.wakes.settled(conversation, !ended?.digest)
     // It can take input again: a turn wait's note it couldn't take goes now.
     this.turnWaits.retry(conversation)
     const child = this.childOfConversation(conversation)
@@ -2421,7 +2422,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!edge) this.apexLimit(conversation, request)
     // Read before Mako's own check-in is armed, which is no wait of the agent's.
     void this.leftUnwaited(conversation)
-    this.shiverCheckIn(conversation, request)
+    // A handoff continues this turn. A new check-in here would block the move that paused it.
+    if (ended?.interruption?.reason !== "handed-off") this.shiverCheckIn(conversation, request)
     // What an Apex holds, owes and queues moves at a turn's end: its rail row counts it.
     this.apexes?.healthMoved()
     void this.drain()
