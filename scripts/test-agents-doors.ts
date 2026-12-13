@@ -98,8 +98,13 @@ try {
   const cwd = world.root
 
   const inThread = new McpServer({ name: "mako", version: "1.0.0" }, { instructions: ORCHESTRATION_INSTRUCTIONS })
+  const olderStart = hostCallSchema("mako:agents-start").def.items[1].omit({ requires: true })
+  let olderHost = false
   registerAgentTools(inThread, {
-    invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))),
+    invoke: async (channel, args) => {
+      const wire = olderHost && channel === "mako:agents-start" ? [args[0], olderStart.parse(args[1])] : args
+      return AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, wire)))
+    },
     caller: () => apex.caller,
     filled: () => ({ cwd }),
   })
@@ -152,6 +157,14 @@ try {
   const refusal = await call(thread, "agents_start", { brief, place: "cloud", clientKey: "cloud" })
   assert.equal(refusal.refused, "place-unavailable")
   assert.deepEqual(await call(stdio, "agents_start", { brief, place: "cloud", clientKey: "cloud" }), refusal, "a refusal reads the same through every door")
+
+  // A newer MCP client can be connected to a host whose schema strips unknown fields.
+  const gated = { brief, name: "dependent", clientKey: "guarded", requires: [{ kind: "commit", fin: "missing", revision: "a".repeat(40) }] }
+  olderHost = true
+  assert.equal((await call(thread, "agents_start", gated)).refused, "place-unavailable")
+  olderHost = false
+  assert.equal((await call(stdio, "agents_start", gated)).refused, "conflict")
+  assert.equal((await call(thread, "agents_start", { ...gated, place: "cloud" })).refused, "unsupported")
 
   world.release(first.conversation)
   await world.settle()

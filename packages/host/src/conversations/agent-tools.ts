@@ -36,6 +36,10 @@ const UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Children need 
 
 const MACHINE_AS_PERSON: AgentRefused = { refused: "access", why: NOT_THE_PERSON }
 
+// A newer stdio client can reach a host whose schema drops requires. Such a host must
+// see an invalid place, never an ordinary start. Only unwrap it with the requirements intact.
+const REQUIRED_PLACE = "requires:v1:"
+
 /**
  * `mako:agents-<verb>`: every door's one way in, each the engine's operation of the same name. A machine runtime's call
  * that names the person as its caller is refused before the engine hears it (`machineCall`).
@@ -60,7 +64,12 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
   // Mail from another host's Apex: only the account delivers it, so who's calling is read the same way.
   methods.handle("mako:apex-mail", (input: ApexMailCall): Promise<ApexMailAcked> | ApexMailAcked => agents()?.mail(input, accountCall()) ?? { refused: "unknown-recipient", why: "This host keeps no Threads." })
   methods.handle("mako:agents-cancel", async (input: AgentsCancelInput) => (await held("mako:agents-cancel", [input])) ?? agents()?.cancel(input) ?? UNAVAILABLE)
-  methods.handle("mako:agents-start", (caller: AgentCaller, input: AgentsStartInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.start(caller, hidden(input)) ?? UNAVAILABLE)
+  methods.handle("mako:agents-start", (caller: AgentCaller, input: AgentsStartInput) => {
+    if (machineAsPerson(caller)) return MACHINE_AS_PERSON
+    const start = input.requires && input.place?.startsWith(REQUIRED_PLACE)
+      ? { ...input, place: input.place.slice(REQUIRED_PLACE.length) } : input
+    return agents()?.start(caller, hidden(start)) ?? UNAVAILABLE
+  })
   methods.handle("mako:agents-move", async (caller: AgentCaller, input: AgentsMoveInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-move", [caller, input])) ?? agents()?.move(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-link", (caller: AgentCaller, input: AgentsLinkInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.link(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-list", async (caller: AgentCaller, input: AgentsListInput) => {
@@ -193,7 +202,9 @@ export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?
         try {
           const known = door.filled()
           const filled = Object.fromEntries(tool.filled.map((field) => [field, known[field]]))
-          const answer = await door.invoke(tool.channel, [door.caller(), { ...filled, ...ToolArgumentsSchema.parse(input) }])
+          const args = ToolArgumentsSchema.parse(input)
+          if (tool.verb === "start" && args.requires !== undefined) args.place = REQUIRED_PLACE + (args.place ?? "here")
+          const answer = await door.invoke(tool.channel, [door.caller(), { ...filled, ...args }])
           return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text: agentToolText(answer, tool.mcp.name) }] }
         } catch (error) {
           return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] }

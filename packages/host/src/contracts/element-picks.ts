@@ -1,6 +1,6 @@
 import type { ElementPick, ElementPickEnd } from "@mako/control-runtime/contracts"
 
-export type { ElementPick, ElementPickEnd, PickedElement } from "@mako/control-runtime/contracts"
+export type { ElementPick, ElementPickEnd, PickedElement, FrozenFrame, FrozenBox, FreezeStatus } from "@mako/control-runtime/contracts"
 
 /**
  * Picking an element in a browser tab for the composer: the tabs Mako can
@@ -41,7 +41,7 @@ export interface ElementPickTargets {
 /** A pick to start, under an id the client minted: in a tab, or in the tab a conversation's agent shows. */
 export type ElementPickRequest =
   | { id: string; target: ElementPickTarget }
-  | { id: string; conversation: string }
+  | { id: string; conversation: string; source: string }
 
 export type ElementPickState =
   | { status: "picking"; title: string; url: string }

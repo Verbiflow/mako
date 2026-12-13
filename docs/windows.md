@@ -7,8 +7,19 @@ one 1024×768 display, no GPU), so "checked" means on that machine: nothing here
 has been run on a person's Windows 10 or 11 PC by these workflows.
 
 Builds are unsigned until signing is set up (the release workflow signs only a
-version tag's build, and only when the repository holds a certificate), so
-Windows shows its SmartScreen warning for an installer downloaded today.
+version tag's build), so Windows can show a SmartScreen warning. The
+[desktop signing checklist](desktop-signing.md) covers enrollment, the
+publisher name, required signing and how the installer is verified.
+
+## A checkout from Mac to Windows and back
+
+`device-roundtrip.yml` passes a synthetic Git checkpoint and Thread handoff
+between separate macOS, Windows and macOS runners. The Windows runner edits
+the checkout and sends it back. The last Mac reopens the first Mac's store
+and checks that a lost receipt cannot create a second owner. Both receivers
+reject a truncated bundle before accepting the full one. The jobs exchange
+artifacts, so they check file fidelity and ownership across operating systems.
+Live [device connections](device-network.md) and provider resume need separate checks.
 
 ## What works, and where it's checked
 

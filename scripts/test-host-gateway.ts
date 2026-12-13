@@ -286,6 +286,16 @@ try {
       assert.equal(lost, 1)
       assert.equal(runs, 2)
     }
+    for (const [channel, input] of [
+      ["mako:agents-respond", { request: randomUUID(), fin: randomUUID(), ask: "reviewed:v1:report:test", staged: true, option: 0 }],
+      ["mako:agents-direct", { request: randomUUID(), to: randomUUID(), text: "Ship", exchange: { group: randomUUID() } }],
+    ] as const) {
+      const lost = await dropMidCall(channel, ["conversation", input])
+      assert.ok("error" in lost.outcome && lost.outcome.error instanceof RuntimeDisconnectedError && lost.outcome.error.unconfirmed)
+      assert.equal(lost.runs, 1, channel)
+      assert.equal(lost.lost, 0)
+      served = await serveHostThroughGateway(await gateway.connectRuntime(), laptop)
+    }
     const commit = await dropMidCall("mako:git-commit", ["message"])
     assert.ok("error" in commit.outcome && commit.outcome.error instanceof RuntimeDisconnectedError && commit.outcome.error.unconfirmed)
     assert.equal(commit.outcome.error.message, HOST_CALL_UNCONFIRMED_MESSAGE)

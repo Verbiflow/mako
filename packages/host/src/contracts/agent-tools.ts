@@ -7,6 +7,7 @@ import type { BillingRoute } from "./account-usage.js"
 import type { BilledUnits } from "./usage-ledger.js"
 import type { HostCallReplay } from "./host-call-policy.js"
 import { AFTER_LIMIT, type AskOption, type FinAsk } from "./native-agents.js"
+import type { FinRequirement } from "./fin-requirements.js"
 import { TOUCHES_LIMIT } from "./fin-overlap.js"
 
 /**
@@ -54,6 +55,8 @@ export interface AgentsStartInput extends DoorFilled {
   timeoutMs?: number
   /** The caller's own Fins, by name or Thread, queued ones too, that it starts after: once each has finished. */
   after?: string[]
+  /** All must hold, in addition to ordinary completion. */
+  requires?: FinRequirement[]
   /**
    * The repo-relative files or directories it will edit, at most `TOUCHES_LIMIT` of at most `TOUCH_CHARS` each: an
    * agent's start that overlaps what its other Fins at work touch or changed, or what it changed itself, is refused
@@ -369,6 +372,8 @@ export type AgentsReadResult = {
   name: string
   state: ChildState
   text: string
+  /** All requested evidence on a queued start. State says what is still missing. */
+  requires?: FinRequirement[]
   pending?: { asks: PendingReportQuestion[]; more?: number; next?: string }
   actions?: ReportActionsPage
   /** Exact selected report follow-up, including a terminal disposition; inspection changes nothing. */
@@ -415,7 +420,7 @@ export interface WaitSubscription {
   state: "registered" | "claimed" | "unsupported" | "unavailable" | "inactive"
   why?: string
 }
-export type AgentsReportResult = { id: string; deduped?: true; /** The wait this Fin armed before its result, which the result ended: arm it again to keep it. */ waitEnded?: string; delivered: "notice" | "none"; followUp?: ReportAction; subscriptions?: WaitSubscription[]; superseded?: string[]; /** Host-owned audit: repo-relative files edited outside declared `touches` when reporting `done`. */ outsideTouches?: string[] } | AgentRefused
+export type AgentsReportResult = { id: string; questionRef?: string; deduped?: true; /** The wait this Fin armed before its result, which the result ended: arm it again to keep it. */ waitEnded?: string; delivered: "notice" | "none"; followUp?: ReportAction; subscriptions?: WaitSubscription[]; superseded?: string[]; /** Host-owned audit: repo-relative files edited outside declared `touches` when reporting `done`. */ outsideTouches?: string[] } | AgentRefused
 
 /** Silent exact disposition; this never sends a reply, wakes a Fin, or grants approval. */
 export interface AgentsSettleInput {
@@ -663,6 +668,13 @@ export interface CloudHarnessStanding {
 export interface AgentsStatus {
   /** Fins by where each stands: `rollup`'s counts, with a Fin waiting out a usage limit counted queued. */
   fins: Rollup
+  /** Pending follow-ups of your Fins or entrusted to you. Use the oldest one's read arguments in your own scope. */
+  actions?: {
+    total: number
+    oldest: Pick<ReportAction, "report" | "owner" | "version"> & {
+      agents_read: { child: string; report: string } | { child: string; view: "actions" }
+    }
+  }
   /** Why the queued ones wait, by reason. */
   waits?: Partial<Record<StatusWait, number>>
   /**
@@ -931,7 +943,7 @@ function askedWords(state: ChildState, report: FrontDoorChild["report"], now: nu
     case "starting":
       return "starting"
     case "queued":
-      return state.refused ? `not started: ${state.refused.replace(/^It didn't start: /, "")}` : state.held ? `not started: ${state.held} didn't finish` : state.after?.length ? `starts after ${state.after.join(", ")}` : `queued, ${state.ahead} ahead`
+      return state.refused ? `not started: ${state.refused.replace(/^It didn't start: /, "")}` : state.held ? `not started: ${state.held} didn't finish` : state.evidence ? state.evidence : state.after?.length ? `starts after ${state.after.join(", ")}` : `queued, ${state.ahead} ahead`
     case "idle":
       return state.waitingOn?.length ? waitingStateWords(state.waitingOn, state.since, now) : "idle"
     case "blocked":
@@ -1012,6 +1024,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",
         wake: "decisions (default): its result, a block or a question wakes you. finish: only its result. never: nothing. With finish or never, its questions go to the person.",
         timeoutMs: `For wait: at most ${WAIT_LIMIT_MS} (the default).`,
+        requires: "Optional, all required. Each fin must be your existing local Fin and finish. decision uses an exact report ID, option label and by person (desk selection) or apex (agents_answer with ask and exact label). file matches ref and lowercase sha256 on one final file artifact. commit requires a full lowercase SHA in its final commit artifact. merge requires a github.com PR URL in its final artifacts and GitHub verification of the exact merged head. A mismatch stops this start. Use a new clientKey to retry.",
         after: `${FIN_WORD}s (at most ${AFTER_LIMIT}) that must finish first; if one fails, this doesn't start and you're woken.`,
         touches: `Repo-relative paths it will edit (at most ${TOUCHES_LIMIT}); a start that overlaps your working ${FIN_WORD}s' is refused with options.`,
         proceed: "Only after an overlap refusal: why these don't collide.",
@@ -1066,6 +1079,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_status",
       description: [
         `How your work stands, in one read: your ${FIN_WORD}s by state (needs someone, working, queued and why, idle, failed, done), each named one's harness and model, where it runs, age, last report and open PRs; your tree's room and the cloud's machines; what your ${SHIVER_WORD} spent by model and billing route; how much each harness has left before it runs out; and your own context left.`,
+        `Pending actions include finished work. Pass actions.oldest.agents_read to agents_read to inspect the oldest.`,
         `Call it before planning more ${FIN_WORD}s (start where there's room, on a harness with headroom) and when asked how it's going. Reading wakes nobody; reports wake you, so never poll it.`,
       ].join(" "),
       fields: {
@@ -1117,7 +1131,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       fields: {
         status: "done, failed, blocked, needs-input or progress.",
         summary: "What happened, first sentence first; where to read more.",
-        artifacts: "What it made, each by ref.",
+        artifacts: "What it made, each by ref. On a file, sha256 is the exact lowercase digest of the delivered bytes.",
         question: "blocked or needs-input: the decision you need. done: the decision your work leaves (a merge, a pick), with options.",
         decides: "With a done question: apex (default: your lead) or person, who decides it. Only for a choice that changes the outcome (design, scope, ship or not). Never to ask permission: your access mode already decides what you may do.",
         handoff: "{to}: another Fin of your lead you hand work to. Progress with it, or fin:<name> in the summary, wakes your lead to pass it on; a bare mention doesn't.",

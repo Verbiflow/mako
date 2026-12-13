@@ -573,3 +573,8 @@ the desk's and the touch form without a window: each device's row, Add a
 machine joining, its code run out and a removal failing, Wake, trusted devices
 and browsers (`web-desk.html?machine` and `phone-apex.html?machine` still run
 Threads on a machine).
+
+For a completed tool result longer than 12,000 characters, Show end jumps to
+its final line. Show start restores the beginning, including any recovery
+instructions. Show all reveals the whole available result. Show less returns
+to the start. Copy always uses the whole result. Running output continues to follow the latest text.

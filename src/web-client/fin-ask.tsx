@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react"
-import { FIN_WORD } from "@mako/host/contracts/agents"
 import { approvalWords, askWords, REVIEW_ON_MAC } from "@mako/host/contracts/children"
 import { answerFin, type FinAnswer, type PersonAsk } from "@/state/fin-asks"
 import { VARIABLES_ON_MAC } from "./variables-words"
@@ -18,9 +17,8 @@ import { noteAnswered } from "./install"
 /**
  * In an Apex's dock, where its own ask would be: what one of its Fins asks the person, in the desk's Inbox card's
  * anatomy (`inbox-view.tsx`): the Fin's mark, where it is and its harness, the question, and its answers in a row, the
- * one it recommends filled, each a thumb's height. Words typed in the composer answer it too, so a word from the phone
- * is enough. The answer is the person's own, and reaches the Fin as its next step. In the Inbox (`from`, its Apex's
- * name) the same card sits in the page, the Apex named before the Fin, with its own field and Open, as on the desk.
+ * one it recommends filled, each a thumb's height. The card owns its answer field so an arriving question
+ * cannot turn a draft addressed to a different Fin into an answer.
  */
 export function FinAskCard(props: Parameters<typeof AnswerableFinAskCard>[0]) {
   if (props.ask.limit?.waiting) return props.from ? <div className="web-ask flex flex-col gap-2 px-3.5 py-3" data-limit-inbox={props.ask.ask.id}>
@@ -34,7 +32,7 @@ export function FinAskCard(props: Parameters<typeof AnswerableFinAskCard>[0]) {
   return <AnswerableFinAskCard {...props} />
 }
 
-function AnswerableFinAskCard({ apex, ask, more, answerTyped, from, onOpen }: { apex: string; ask: PersonAsk; more: number; answerTyped: (answer: ((text: string) => boolean) | null) => void; from?: string; onOpen?: () => void }) {
+function AnswerableFinAskCard({ apex, ask, more, from, onOpen }: { apex: string; ask: PersonAsk; more: number; from?: string; onOpen?: () => void }) {
   const [sent, setSent] = useState<FinAnswer | undefined>(undefined)
   const send = (answer: FinAnswer) => {
     if (sent) return
@@ -45,15 +43,6 @@ function AnswerableFinAskCard({ apex, ask, more, answerTyped, from, onOpen }: { 
     })
   }
   const approval = ask.ask.kind === "approval"
-  useEffect(() => {
-    if (approval) return
-    answerTyped((text) => {
-      if (sent) return false
-      send({ answer: text })
-      return true
-    })
-    return () => answerTyped(null)
-  })
   const options = ask.ask.options ?? []
   const busy = Boolean(sent)
   return (
@@ -74,7 +63,7 @@ function AnswerableFinAskCard({ apex, ask, more, answerTyped, from, onOpen }: { 
             <span aria-hidden className="shrink-0 opacity-60">·</span>
             <span className="shrink-0">{webHarnessLabel(ask.harness)}</span>
           </span>
-          {more ? <span className="shrink-0 text-label text-faint">{more === 1 ? `1 more ${FIN_WORD} asks` : `${more} more ${FIN_WORD}s ask`}</span> : null}
+          {more ? <span className="shrink-0 text-label text-faint">{more} more</span> : null}
         </div>
         <p data-ask-question className="pl-7 text-ui break-words text-foreground">{askWords(ask)}</p>
         {ask.ask.action ? <p className="-mt-1 max-h-40 overflow-y-auto pl-7 text-label text-muted-foreground">{ask.ask.action}</p> : null}
@@ -126,8 +115,7 @@ function AnswerableFinAskCard({ apex, ask, more, answerTyped, from, onOpen }: { 
               )
             })
           )}
-          {/* In the Inbox there's no dock composer under the card: its own field, as the desk's Inbox has. */}
-          {from && !approval && !ask.ask.review && !ask.ask.provide ? <FinTypedAnswer title={ask.title} options={options.length} disabled={busy} onAnswer={(words) => send({ answer: words })} className="min-w-40" /> : null}
+          {!approval && !ask.ask.review && !ask.ask.provide ? <FinTypedAnswer title={ask.title} options={options.length} disabled={busy} onAnswer={(words) => send({ answer: words })} className="min-w-40" /> : null}
           {from && onOpen ? (
             <>
               <span className="flex-1" />

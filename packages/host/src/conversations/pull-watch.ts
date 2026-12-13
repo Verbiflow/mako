@@ -34,6 +34,8 @@ export interface PullWait {
   failedOn?: string
   /** The head/check completion observation, independent of report narration. Filled by the reader before firing. */
   observation?: string
+  /** A launch condition needs the complete reading, including its URL, even while open. */
+  observed?(reading: PullReading | null): void
 }
 
 export interface PullWatchDeps {
@@ -140,14 +142,21 @@ export class PullWatch {
           // A custom reader may throw arbitrary output. Log only the failure, never its command, stderr or response.
           hostWarn("agents", "a watched pull request could not be read", { pull: key })
         }
-        for (const wait of waits) if (wait.target.key === key && now - Math.max(wait.since, watched.failedSince) >= PULL_READ_FAILED_MS)
-          await this.fire(wait, { kind: "unreadable", minutes: PULL_READ_FAILED_MS / 60_000 }, watched.last)
+        for (const wait of waits) {
+          if (wait.target.key !== key || now - Math.max(wait.since, watched.failedSince) < PULL_READ_FAILED_MS) continue
+          if (wait.observed) wait.observed(null)
+          else await this.fire(wait, { kind: "unreadable", minutes: PULL_READ_FAILED_MS / 60_000 }, watched.last)
+        }
         continue
       }
       watched.failedSince = undefined
       watched.last = reading
       for (const wait of waits) {
         if (wait.target.key !== key) continue
+        if (wait.observed) {
+          wait.observed(reading)
+          continue
+        }
         const head = `${wait.key}@${reading.head ?? ""}`
         if (!this.seenHeads.has(head)) this.seenHeads.set(head, this.deps.now())
         const outcome = pullOutcome(reading, wait.until, wait.since, this.deps.now(), this.seenHeads.get(head))

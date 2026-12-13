@@ -1,4 +1,7 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { memo, useMemo, type ReactNode } from "react"
+import { DIFF_COMMENT_CHARS } from "@mako/host/contracts/diff-comments"
+import { useDraftField } from "@/components/inspector/use-draft-field"
+import { ownerKey, type ReviewDraft } from "@/state/review-drafts"
 import { Action } from "@/components/ui/kit"
 import {
   addReviewToMessage,
@@ -24,41 +27,36 @@ import { CheckIcon, MessageSquarePlusIcon, PencilIcon, RotateCcwIcon, Trash2Icon
 
 /** The comment shown under a line, or the field for writing one, and picked lines ending on it. */
 export function Annotation({
-  workspace,
-  path,
   line,
   side,
   comments,
+  editing,
   selection,
 }: {
-  workspace: string
-  path: string
   line: number
   side: "additions" | "deletions"
   comments: ReviewComment[]
+  editing?: { view: string; revision: string; drafts: readonly ReviewDraft[] }
   /** Lines picked in the diff that end on this line, ready to add to the message. */
   selection?: ReactNode
 }) {
-  const draft = useReview((state) => state.draft)
-  const editing =
-    draft?.workspace === workspace &&
-    draft.path === path &&
-    draft.line === line &&
-    draft.side === side
+  const drafts = editing?.drafts.filter(({ anchor }) => anchor.line === line && anchor.side === side)
+  const edits = (draft: ReviewDraft, comment: ReviewComment) => draft.edit?.id === comment.id && ownerKey(draft.owner) === ownerKey(comment.owner)
   const mine = comments.filter(
     (comment) => comment.line === line && comment.side === side
   )
 
   return (
     <div className="bg-raised/60 px-3 py-1.5">
-      {mine.map((comment) =>
-        editing && draft?.id === comment.id ? (
-          <Editor key={comment.id} initial={comment.body} />
-        ) : (
-          <SavedComment key={comment.id} comment={comment} />
-        )
-      )}
-      {editing && !draft?.id ? <Editor initial="" /> : null}
+      {mine.map((comment) => drafts?.some((draft) => edits(draft, comment)) ? null : (
+        <SavedComment key={`${ownerKey(comment.owner)}:${comment.id}`} comment={comment} onEdit={editing && (() => review.edit(comment, editing.view, editing.revision))} />
+      ))}
+      {drafts?.map((draft) => {
+        // A note can be changed or removed in another window. Keep the person's unsaved words available to copy.
+        const original = mine.find((comment) => edits(draft, comment))
+        const stale = draft.edit !== undefined && (!original || original.body !== draft.edit.original || !noteToSend(original))
+        return <Editor key={`${ownerKey(draft.owner)}:${draft.edit?.id ?? "new"}`} draft={draft} stale={stale} />
+      })}
       {selection ? <div className="py-0.5">{selection}</div> : null}
     </div>
   )
@@ -66,7 +64,9 @@ export function Annotation({
 
 const SavedComment = memo(function SavedComment({
   comment,
+  onEdit,
 }: {
+  onEdit?: () => void
   comment: ReviewComment
 }) {
   const target = useCommentTarget()
@@ -97,9 +97,9 @@ const SavedComment = memo(function SavedComment({
             <Hover label="Add this note to the message" title="Add to message" onClick={() => addReviewToMessage([comment], target.cwd(), target.conversation)}>
               <MessageSquarePlusIcon className="size-3" />
             </Hover>
-            <Hover label="Edit" onClick={() => review.edit(comment)}>
+            {onEdit && <Hover label="Edit" onClick={onEdit}>
               <PencilIcon className="size-3" />
-            </Hover>
+            </Hover>}
           </>
         ) : (
           <Hover label={resolved ? "Reopen" : "Resolve"} onClick={() => review.resolve(comment, !resolved)}>
@@ -132,44 +132,40 @@ function Hover({ label, title, danger, onClick, children }: { label: string; tit
   )
 }
 
-function Editor({ initial }: { initial: string }) {
-  const [body, setBody] = useState(initial)
-  const field = useRef<HTMLTextAreaElement>(null)
-
-  useEffect(() => {
-    field.current?.focus()
-    field.current?.setSelectionRange(initial.length, initial.length)
-  }, [initial.length])
-
+function Editor({ draft, stale = false }: { draft: ReviewDraft; stale?: boolean }) {
+  const field = useDraftField<HTMLTextAreaElement>(draft.field)
+  const save = () => {
+    if (!stale && field.ref.current?.isConnected) review.save(draft)
+  }
   return (
     <div className="py-0.5">
       <textarea
-        ref={field}
-        value={body}
+        {...field}
+        maxLength={DIFF_COMMENT_CHARS}
         rows={2}
-        onChange={(event) => setBody(event.target.value)}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
           // ⌘↩ saves and ⎋ abandons, matching every other field in the app.
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
             event.preventDefault()
-            review.save(body)
+            save()
           }
           if (event.key === "Escape") {
             event.preventDefault()
-            review.cancel()
+            review.cancel(draft)
           }
         }}
         placeholder="What is wrong with this line?"
         className="w-full resize-none bg-raised px-2 py-1.5 text-ui leading-relaxed placeholder:text-faint focus:outline-none focus-visible:ring-1 focus-visible:ring-border"
       />
       <div className="mt-1 flex items-center gap-2">
-        <Action tone="tonal" onClick={() => review.save(body)}>
+        <Action tone="tonal" disabled={stale} onClick={save}>
           Save
         </Action>
-        <Action tone="ghost" onClick={() => review.cancel()}>
+        <Action tone="ghost" onClick={() => review.cancel(draft)}>
           Cancel
         </Action>
-        <span className="ml-auto text-label text-faint">⌘↩ to save</span>
+        <span className="ml-auto text-label text-faint">{stale ? "Note changed. Copy your draft before cancelling." : "⌘↩ to save"}</span>
       </div>
     </div>
   )

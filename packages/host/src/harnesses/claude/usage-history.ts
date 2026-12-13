@@ -11,7 +11,7 @@ import {
   type JsonlReader,
   type ProviderUsageHistory,
   type UsageEvent,
-  type UsageTokenCounts,
+  usageCounts,
 } from "../../usage/index.js"
 
 export const claudeUsageHistory: ProviderUsageHistory = {
@@ -39,7 +39,7 @@ function parseClaudeEvent(
   if (!root || stringValue(root.type) !== "assistant" || !message || !fields)
     return null
   const usage = ClaudeUsage.parse(fields)
-  const counts: UsageTokenCounts = claudeTokens(usage)
+  const counts = usageCounts(claudeTokens(usage), usage.cache_read_input_tokens, usage.cache_creation_input_tokens)
   if (tokenTotal(counts) === 0) return null
   const hour = claudeHourCacheWrites(usage)
   if (hour) counts.cacheWrite1h = hour

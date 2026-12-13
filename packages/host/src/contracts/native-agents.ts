@@ -42,6 +42,8 @@ export const FinAskSchema = z.lazy(() => z.object({
   kind: z.enum(["report", "question", "approval"]),
   id: z.string().min(1).max(600),
   options: z.array(AskOptionSchema).max(ASK_OPTIONS).optional(),
+  /** A single, validated revision or pull request the report identifies. */
+  subject: z.string().max(160).optional(),
   /** The option it recommends, by its place in `options`. */
   recommended: z.number().int().nonnegative().optional(),
   /** What whoever answers does, in one sentence. */
@@ -119,6 +121,7 @@ export const ChildStateSchema = z.lazy(() => z.discriminatedUnion("kind", [
     ahead: z.number().int().nonnegative(),
     /** The Fins it starts after that haven't finished, by name: while any is listed, `reason` is what it waits for next. */
     after: z.array(note).max(AFTER_LIMIT).optional(),
+    evidence: note.optional(),
     /** The one of them that failed or was stopped: it won't start, and its Apex is told to decide. */
     held: note.optional(),
     /** Why it couldn't start once released: it stays, saying so, until its Apex has heard. */
@@ -203,6 +206,8 @@ export const NativeAgentObservationSchema = z.object({
       place: z.string().max(220).optional(),
       /** Why Mako put it there when its Apex named no place ("on Studio: here is full"): its row's tip says it. */
       placedBecause: z.string().max(300).optional(),
+      /** Other open report questions for the person, independent of the current activity. */
+      questions: z.array(z.object({ question: note, ask: FinAskSchema, done: z.literal(true).optional() })).optional(),
       /** The person's questions it went on from unanswered, newest last (`SetAsideAsk`): its history's quiet lines. */
       asides: z.array(SetAsideAskSchema).max(SET_ASIDE_LIMIT).optional(),
       /** The one notice of a limit its tree hit, on the first Fin it touched, until the person has seen it (`limitNoticeLine`). */

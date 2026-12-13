@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useMemo } from "react"
 import type { DiffCommentOwner } from "@mako/host/contracts/diff-comments"
 import { activeLiveAcp, useAcp } from "@/state/acp-state"
+import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
+import { draftView } from "@/state/review-drafts"
 import { loadComments } from "@/state/review"
 import { store, useSession } from "@/state/session"
 
@@ -59,4 +61,10 @@ export function useCommentOwner(workspace: string): DiffCommentOwner {
 function related(cwd: string, workspace: string): boolean {
   const inside = (outer: string, inner: string) => inner === outer || inner.startsWith(outer.endsWith("/") ? outer : `${outer}/`)
   return Boolean(workspace) && (inside(workspace, cwd) || inside(cwd, workspace))
+}
+
+/** Two Threads viewing the same folder can share saved folder notes, but never an unfinished edit. */
+export function useDraftView(owner: DiffCommentOwner, workspace: string, head: string | null | undefined, scope = "uncommitted", only = false): string {
+  const focus = useWorkspaceFocus()
+  return draftView(owner, workspace, head, scope, only, focus.identity)
 }

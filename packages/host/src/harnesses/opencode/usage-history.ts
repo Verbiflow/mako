@@ -156,7 +156,7 @@ function parseOpenCodeEvent(source: string, row: OpenCodeRow): UsageEvent | null
   const assistant = objectValue(objectValue(data.metadata)?.assistant)
   const tokens = OpenCodeSavedTokens.parse(data.tokens ?? assistant?.tokens)
   if (!tokens) return null
-  const counts = usageCounts(openCodeTokens(tokens))
+  const counts = usageCounts(openCodeTokens(tokens), tokens.cache?.read, tokens.cache?.write)
   const cost = numberValue(data.cost) ?? numberValue(assistant?.cost)
   if (tokenTotal(counts) === 0 && (cost === undefined || cost < 0)) return null
   const timestamp = openCodeTimestamp(
@@ -165,6 +165,7 @@ function parseOpenCodeEvent(source: string, row: OpenCodeRow): UsageEvent | null
   )
   const event: UsageEvent = {
     ...counts,
+    revision: row.time_updated ?? undefined,
     key: `${source}:${row.id}`,
     source,
     session: row.session_id,

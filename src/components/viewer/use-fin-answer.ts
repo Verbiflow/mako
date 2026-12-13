@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { childStateOf, openAsk } from "@mako/host/contracts/children"
+import type { OpenAsk } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { answerFin, type FinAnswer } from "@/state/fin-asks"
 
@@ -13,11 +13,10 @@ export interface FinAnswering {
  * The person's answer to a Fin's ask, from its press until the roster moves on: sent once through the Apex's host
  * (`answerFin`), and open to another press only when it didn't reach the Fin.
  */
-export function useFinAnswer(agent: NativeAgent, apex: string): FinAnswering {
+export function useFinAnswer(agent: NativeAgent, apex: string | undefined, open: OpenAsk | undefined): FinAnswering {
   const [sent, setSent] = useState<FinAnswer | undefined>(undefined)
   const send = (answer: FinAnswer) => {
-    const open = openAsk(childStateOf(agent))
-    if (sent || !open?.ask || !agent.child) return
+    if (sent || !apex || !open?.ask || open.on === "lead" || !agent.child) return
     setSent(answer)
     void answerFin(
       apex,

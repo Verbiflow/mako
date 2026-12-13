@@ -16,7 +16,10 @@ const projects = [
 ]
 for (const project of projects) {
   console.log(`Typecheck ${project}`)
-  const result = spawnSync(process.execPath, [tsgo, "--project", project], {
+  // The scripts project also checks the host and renderer sources. A single checker
+  // cut its cold peak from 8.3 GB to 5.4 GB on arm64, leaving room for the OS.
+  const mode = project === "./tsconfig.scripts.json" ? ["--singleThreaded"] : []
+  const result = spawnSync(process.execPath, [tsgo, "--project", project, ...mode], {
     cwd: root,
     stdio: "inherit",
     timeout: 120_000,
