@@ -72,7 +72,7 @@ async function checkWindows() {
   const shell = (window) => evaluate(window, "getComputedStyle(document.documentElement).getPropertyValue('--shell').trim()")
   const capture = async (window, name) => {
     await evaluate(window, "document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))")
-    await writeFile(join(shots, name), (await capturedPage(first.webContents)).toPNG())
+    await writeFile(join(shots, name), (await capturedPage(window.webContents)).toPNG())
   }
 
   for (const window of [first, second]) {
@@ -158,8 +158,10 @@ async function checkWindows() {
   await until(second, "!!document.querySelector('.window-backdrop[data-background=engraving]')", "Driftwood's engraving")
   const colour = (selector) => evaluate(second, `getComputedStyle(document.querySelector('${selector}')).backgroundColor`)
   const clear = "rgba(0, 0, 0, 0)"
-  for (const selector of ["[data-workbench]", ".workbench-pane[data-chat]", "[data-slide-chrome]", "[data-live-conversation]", ".companion-panel"]) {
+  await capture(second, "appearance-engraving.png")
+  for (const selector of ["[data-rail]", "[data-rail-footer]", "[data-workbench]", ".workbench-pane[data-chat]", "[data-slide-chrome]", "[data-live-conversation]", ".companion-panel"]) {
     assert.equal(await colour(selector), clear, `${selector} lets the artwork through`)
+    assert.equal(await evaluate(second, `getComputedStyle(document.querySelector('${selector}')).backgroundImage`), "none", `${selector} adds no gradient over the scene`)
   }
   assert.match(await colour(".agent-surface"), /\/ 0\.66\)/, "the reading surface dims the artwork")
   for (const selector of ["[data-rail-scroller]", "[data-transcript-viewport]"]) {
