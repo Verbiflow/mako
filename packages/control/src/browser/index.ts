@@ -37,3 +37,4 @@ export {
   type ScriptPosition,
   type StackFrame,
 } from "./element-pick.js"
+export { surveyFrame } from "./frozen-frame.js"

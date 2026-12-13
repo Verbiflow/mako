@@ -44,3 +44,21 @@ export type ElementPickEnd = "person" | "page" | "mako"
 export type ElementPickOutcome =
   | { status: "picked"; pick: ElementPick }
   | { status: "cancelled"; by: ElementPickEnd; reason: string }
+
+/** Viewport CSS pixels, on this frozen frame only. */
+export interface FrozenBox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** The trusted desk sees a masked PNG. Only individual crops enter the draft. */
+export interface FrozenFrame extends FrozenBox {
+  id: string
+  png: string
+  targets: Array<FrozenBox & { tag: string }>
+  masks: FrozenBox[]
+}
+
+export type FreezeStatus = "same" | "changed" | "gone"

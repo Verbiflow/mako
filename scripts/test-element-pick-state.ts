@@ -3,7 +3,8 @@
  * element, the comment once), and the start, wait and settle loop over a
  * stand-in bridge. Run: tsx --tsconfig tsconfig.app.json scripts/test-element-pick-state.ts */
 import assert from "node:assert/strict"
-import type { ElementPick, ElementPickState } from "@mako/host/contracts/element-picks"
+import { pinInputs, pinProblem, targetAt } from "@/lib/frozen-pins"
+import type { ElementPick, ElementPickState, FreezeStatus } from "@mako/host/contracts/element-picks"
 import type { PickGuard } from "@/state/element-picks"
 import type { ContextInput } from "@/lib/context-detail"
 
@@ -14,6 +15,10 @@ let accept = true
 let text = ""
 const destinations: Array<string | undefined> = []
 const sends: PickGuard[] = []
+let frameStatus: FreezeStatus = "same"
+let capture: Promise<void> | undefined
+const button = { tag: "button", x: 10, y: 10, width: 20, height: 20 }
+const region = { tag: "region", x: 40, y: 20, width: 12, height: 40 }
 let hostSource = "a"
 let startGate: Promise<ElementPickState> | undefined
 let finish: ((state: ElementPickState) => void) | undefined
@@ -23,6 +28,12 @@ Object.defineProperty(globalThis, "window", {
   value: Object.assign(events, {
     mako: {
       elementPickSource: async (conversation: string, source: string) => conversation === "c1" && source === hostSource,
+      checkElementFrame: async () => frameStatus,
+      freezeElementPick: async ({ id }: { id: string }) => {
+        await capture
+        return { id, x: 0, y: 100, width: 100, height: 100, png: "FRAME_BYTES",
+          targets: [button], masks: [{ x: 75, y: 25, width: 20, height: 30 }] }
+      },
       startElementPick: async (request: { id: string }) => {
         calls.push(`start ${"target" in request ? "tab" : "conversation"}`)
         if (startGate) return startGate
@@ -245,3 +256,77 @@ assert.equal(sends.length, 4, "a later complete pick still sends once")
 assert.ok(destinations.every((id) => id === "c1"))
 release()
 console.log("Element pick state: ordered chips, cancellation, supersession, preview and draft switches, refused, partial and missing-image picks")
+
+const { attachmentReference } = await import("../src/lib/attachment-references.ts")
+const { writeDraft } = await import("../src/lib/context/draft.ts")
+preview("a")
+const end = bindPickComposer(destination)
+text = ""
+await elementPicks.freeze(source, "Preview")
+const review = elementPicksStore.get().frozen!
+const { frame } = review
+const pins = [button, region].map((target, index) => ({
+  id: String(index), frame: frame.id, target, image: new Blob([Buffer.from(png, "base64")], { type: "image/png" }),
+  note: index ? "Lower this" : "Raise this",
+}))
+assert.equal(targetAt([{ ...button, width: 30 }, button], 11, 11), button)
+assert.match(pinProblem(frame, { ...button, x: 60 }, [])!, /hidden/)
+assert.match(pinProblem(frame, { ...button, x: -1 }, [])!, /inside/)
+assert.match(pinProblem(frame, { ...button, x: 0, width: 70, height: 90 }, [])!, /smaller/)
+assert.match(pinProblem(frame, button, pins)!, /already/)
+assert.match(pinProblem(frame, button, Array(5).fill(pins).flat())!, /Remove/)
+await assert.rejects(review.deliver([{ ...pins[0]!, frame: "wrong" }], "same", true))
+const inputs = pinInputs(frame, pins)
+assert.deepEqual(inputs[0]!.detail.box, { x: 10, y: 110, width: 20, height: 20 })
+const records = inputs.map(({ detail, image, label }, i) => ({
+  id: String(i), index: i + 1, name: image.name, mimeType: image.type, detail, contextLabel: label,
+  kind: "image" as const, stagedPath: "/tmp/" + image.name,
+}))
+const message = writeDraft({ draft: records.map(attachmentReference).join(" "), records })
+assert.deepEqual(message.files.map((file) => file.name), ["pin-1.png", "pin-2.png"])
+assert.match(message.text, /pin-1.png.*Raise this.*pin-2.png.*Lower this/s)
+assert.doesNotMatch(message.text, /FRAME_BYTES|selector|https?:/)
+assert.ok(!message.text.includes(frame.id))
+const count = added.length
+frameStatus = "changed"
+assert.equal(await review.deliver(pins, "same", true), "changed")
+assert.equal(added.length, count, "a late change needs explicit review")
+await Promise.all([review.deliver(pins, "changed", true), review.deliver(pins, "changed", true)])
+assert.equal(elementPicksStore.get().frozen, undefined)
+assert.equal(sends.length, 5)
+assert.equal(added.length, count + 2)
+for (const [i, chip] of added.slice(count).entries()) {
+  assert.deepEqual(chip.detail, inputs[i]!.detail)
+  assert.deepEqual(await chip.image!.arrayBuffer(), await inputs[i]!.image.arrayBuffer())
+}
+assert.ok(await sends[4].verify())
+preview("b")
+assert.equal(await sends[4].verify(), false, "source changed during staging")
+sends[4].finish?.()
+preview("a")
+frameStatus = "same"
+await elementPicks.freeze(tab, "App")
+const draft = elementPicksStore.get().frozen!
+assert.ok(draft.hasDraft)
+const moved = pins.map((pin) => ({ ...pin, frame: draft.frame.id }))
+assert.equal(await draft.deliver(moved, "same", true), "gone", "cannot send over an existing draft")
+assert.equal(await draft.deliver(moved.slice(1), "same", false), "same")
+assert.equal(added.at(-1)?.label, "Pin 1 · region", "removing a pin keeps the rest in order")
+assert.equal(sends.length, 5)
+text = ""
+await elementPicks.freeze(source, "Preview")
+const stale = elementPicksStore.get().frozen!
+preview("b")
+assert.equal(await stale.deliver(pins.map((pin) => ({ ...pin, frame: stale.frame.id })), "same", true), "gone")
+const delayed = Promise.withResolvers<void>()
+capture = delayed.promise
+const lateFreeze = elementPicks.freeze(tab, "App")
+end()
+const releaseOther = bindPickComposer({ ...destination, conversation: "c2" })
+delayed.resolve()
+await lateFreeze
+assert.equal(elementPicksStore.get().frozen, undefined)
+assert.equal(added.length, count + 3)
+assert.ok(destinations.every((id) => id === "c1"))
+releaseOther()
+console.log("Frozen pins: bounds and masks, exact message and files, duplicate send, existing draft, delayed capture and preview switch")

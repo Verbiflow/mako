@@ -1002,6 +1002,10 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<import("./element-picks.js").ElementPickTargets>("mako:element-pick-targets"),
     elementPickSource: (conversation: string, source: string) =>
       invokeTrustedHost<boolean>("mako:element-pick-source", conversation, source),
+    freezeElementPick: (request: import("./element-picks.js").ElementPickRequest) =>
+      invokeTrustedHost<import("./element-picks.js").FrozenFrame>("mako:element-pick-freeze", request),
+    checkElementFrame: (id: string) =>
+      invokeTrustedHost<import("./element-picks.js").FreezeStatus>("mako:element-pick-check", id),
     startElementPick: (request: import("./element-picks.js").ElementPickRequest) =>
       invokeTrustedHost<import("./element-picks.js").ElementPickState>("mako:element-pick-start", request),
     waitElementPick: (id: string, waitMs: number) =>

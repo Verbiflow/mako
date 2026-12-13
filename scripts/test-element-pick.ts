@@ -12,6 +12,7 @@ import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
+import { mock } from "node:test"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import sharp from "sharp"
@@ -515,6 +516,105 @@ try {
       assert.equal(attempts, ["empty", "overlap", "shadow", "wrapped", "budget"].includes(kind) ? 0 : 1, "never capture a known unsafe region or retry")
     }
   }
+
+  // One immutable picture in the desk, with the marked fields already gone.
+  const reviewSource = previews.read("task", false)?.pickSource
+  assert.ok(reviewSource)
+  await page(`document.body.innerHTML = '<div style="height:1300px"></div>'
+    const container = document.body.firstElementChild
+    for (let i = 0; i < 10; i++) {
+      const button = document.createElement("button")
+      button.id = "tile-" + i
+      button.textContent = "Tile " + i
+      button.style.cssText = "position:absolute;left:" + (24 + i % 5 * 143) + "px;top:" + (160 + Math.floor(i / 5) * 94) + "px;width:120px;height:64px;border:0;background:#187456;color:white"
+      container.append(button)
+    }
+    const hidden = "display:block;position:absolute;top:370px;width:60px;height:40px;border:0;background:#ff00ff;pointer-events:none"
+    for (const [i, tag] of ["input","section","iframe","my-widget","div"].entries()) {
+      const marker = document.createElement(tag)
+      marker.style.cssText = hidden + ";left:" + (i * 100 + 30) + "px"
+      if (i === 0) marker.value = "FIELD_MARKER"
+      if (i === 1) marker.setAttribute("data-private", "PRIVATE_MARKER")
+      if (i === 3) marker.attachShadow({mode:"closed"})
+      if (i === 4) {
+        marker.style.background = "none"
+        marker.attachShadow({mode:"open"}).innerHTML = '<span data-private style="display:block;background:#f0f;width:60px;height:40px">PRIVATE_MARKER</span>'
+      }
+      container.append(marker)
+    }
+    scrollTo(0, 100)`)
+  const freeze = (id: string) => picks.freeze({ id, conversation: "task", source: reviewSource })
+  // Expire the actual deadlines used by the host and runtime without making every test wait 15 seconds.
+  const deadlines = new Map<number, AbortController[]>()
+  const timeout = AbortSignal.timeout
+  const timers = mock.method(AbortSignal, "timeout", (ms: number) => {
+    if (![15_000, 12_000, 3000].includes(ms)) return timeout(ms)
+    const controller = new AbortController()
+    const calls = deadlines.get(ms) ?? []
+    calls.push(controller)
+    deadlines.set(ms, calls)
+    return AbortSignal.any([controller.signal, timeout(ms)])
+  })
+  const frozen = await freeze("frame-1").finally(() => timers.mock.restore())
+  for (const ms of [3000, 12_000, 15_000]) {
+    const calls = deadlines.get(ms)
+    assert.ok(calls?.length, `missing ${ms} ms deadline`)
+    for (const controller of calls) controller.abort()
+    assert.equal(await picks.check("frame-1"), "same", `the ${ms} ms deadline ended a ready review`)
+  }
+  console.log("Frozen review: completed checks and capture and borrow deadlines leave the review active")
+  assert.equal(frozen.y, 100)
+  assert.equal(frozen.width, 800)
+  assert.equal(frozen.targets.filter((target) => target.tag === "button").length, 10)
+  assert.equal(frozen.targets.find((target) => target.tag === "button")?.y, 60)
+  assert.equal(frozen.masks.length, 5)
+  assert.equal(await magenta(frozen.png), 0, "no private pixels reach the review")
+  assert.doesNotMatch(JSON.stringify(frozen), /PRIVATE_MARKER|FIELD_MARKER|tile-0/)
+  assert.equal(await picks.check("frame-1"), "same")
+  if (shots) await writeFile(join(shots, "frozen.json"), JSON.stringify(frozen))
+  await agent({ action: "click", target: after, at: { x: 4, y: 4 } })
+  await page('document.querySelector("#tile-0").textContent = "Recycled"')
+  assert.equal(await picks.check("frame-1"), "changed")
+  const next = await freeze("frame-2")
+  assert.notEqual(next.id, frozen.id)
+  assert.equal(await picks.check("frame-1"), "gone")
+  await page("scrollTo(0, 160)")
+  assert.equal(await picks.check("frame-2"), "changed")
+  await freeze("frame-3")
+  await probe.send("Emulation.setDeviceMetricsOverride", { width: 750, height: 600, mobile: false, deviceScaleFactor: 1 }, signal())
+  assert.equal(await picks.check("frame-3"), "changed")
+  await freeze("frame-4")
+  await probe.send("Emulation.setDeviceMetricsOverride", { width: 750, height: 600, mobile: false, deviceScaleFactor: 2 }, signal())
+  assert.equal(await picks.check("frame-4"), "changed", "a density change alone invalidates the review")
+  await freeze("frame-5")
+  await page('document.querySelector("#tile-1").replaceWith(document.querySelector("#tile-1").cloneNode(true))')
+  assert.equal(await picks.check("frame-5"), "changed", "even an identical replacement needs review")
+  await freeze("frame-6")
+  previews.browserTarget("task", { ...after, tab: "other" }, () => {}, "agent")
+  assert.equal(await picks.check("frame-6"), "gone")
+  await assert.rejects(freeze("stale-frame"), /preview changed/)
+  previews.browserTarget("task", after, () => {}, "agent")
+  const closing = picks.freeze({ id: "discard", target: { browser: "live", tab } })
+  picks.cancel("discard")
+  await assert.rejects(closing)
+  assert.equal(await picks.check("discard"), "gone")
+  for (const ms of [15_000, 12_000, 3000]) {
+    const id = `timeout-${ms}`
+    const request = { id, target: { browser: "live", tab } }
+    if (ms === 3000) await picks.freeze(request)
+    const expired = mock.method(AbortSignal, "timeout", (delay: number) => delay === ms ? AbortSignal.abort() : timeout(delay))
+    try {
+      if (ms !== 3000) await assert.rejects(picks.freeze(request))
+      assert.equal(await picks.check(id), "gone", "an expired operation still fails closed")
+    } finally {
+      expired.mock.restore()
+    }
+  }
+  await picks.freeze({ id: "before-navigation", target: { browser: "live", tab } })
+  await agent({ action: "navigate", target: after, url: origin })
+  await waitFor("document.querySelectorAll('article').length === 2", "the new document")
+  assert.equal(await picks.check("before-navigation"), "gone", "never reuse a frame in the next document")
+  console.log("Frozen review: marked and opaque areas masked, isolated pin map, free agent input, scroll, reuse, scale, preview switch and cancellation")
 
   const current = previews.read("task", false)?.pickSource
   assert.ok(current && picks.sourceMatches("task", current))

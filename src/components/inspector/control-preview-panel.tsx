@@ -8,7 +8,7 @@ import {
   controlPreviewRateDescription,
   type ControlPreviewRate,
 } from "@/lib/control-preview-painter"
-import { MonitorIcon, GlobeIcon, Maximize2Icon, SquareDashedMousePointerIcon } from "lucide-react"
+import { MonitorIcon, GlobeIcon, Maximize2Icon, SnowflakeIcon, SquareDashedMousePointerIcon } from "lucide-react"
 import { Blank, IconAction } from "@/components/ui/kit"
 import { Shimmer } from "@/components/ui/shimmer"
 import { cn } from "@/lib/utils"
@@ -97,17 +97,23 @@ export function ControlPreviewPanel() {
           </span>
         ) : null}
         {browser && conversationId && pickSource && !error ? (
-          <IconAction
-            size="xs"
-            label={picking ? "Picking an element…" : "Pick an element"}
-            tip={picking ? "Picking an element…" : "Pick an element: point at something in this tab to add it to your message"}
-            data-control-pick
-            data-on={picking || undefined}
-            disabled={picking}
-            onClick={() => void elementPicks.start({ conversation: conversationId, source: pickSource }, "this task’s tab")}
-          >
-            <SquareDashedMousePointerIcon />
-          </IconAction>
+          <div className="flex items-center gap-0.5">
+            <IconAction size="xs" label="Freeze and annotate" disabled={picking}
+              onClick={() => void elementPicks.freeze({ conversation: conversationId, source: pickSource }, "This tab")}>
+              <SnowflakeIcon />
+            </IconAction>
+            <IconAction
+              size="xs"
+              label={picking ? "Picking an element…" : "Pick an element"}
+              tip={picking ? "Picking an element…" : "Pick an element: point at something in this tab to add it to your message"}
+              data-control-pick
+              data-on={picking || undefined}
+              disabled={picking}
+              onClick={() => void elementPicks.start({ conversation: conversationId, source: pickSource }, "this task’s tab")}
+            >
+              <SquareDashedMousePointerIcon />
+            </IconAction>
+          </div>
         ) : null}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-1 pb-4">

@@ -1464,6 +1464,10 @@ export function Composer() {
   const apexAddressee = useApexAddressee((state) => state.to[draftKey])
   // An element pick can outlive a render, a draft or a Thread. Bind to this mount and
   // recheck the stores as well, since navigation can precede the next layout effect.
+  const draftOnly = useRef(false)
+  useLayoutEffect(() => {
+    draftOnly.current = Boolean(hasContent || draftPlans?.length || queuedEdit || apexAddressee || addressee || planDecision)
+  }, [hasContent, draftPlans, queuedEdit, apexAddressee, addressee, planDecision])
   const pendingPick = useRef<PickGuard | null>(null)
   const [pickNumber, setPickNumber] = useState(0)
   useLayoutEffect(() => {
@@ -1471,6 +1475,7 @@ export function Composer() {
     return bindPickComposer({
       conversation: liveKey,
       text: () => draftText(draftKey),
+      draftOnly: () => draftOnly.current,
       current() {
         const here = currentOnScreen()
         const live = activeAcp(acpStore.get())
@@ -1497,8 +1502,11 @@ export function Composer() {
     const pickSend = pendingPick.current
     if (!pickSend) return
     pendingPick.current = null
-    if (queuedEdit || apexAddressee || addressee || planDecision || !pickSend.current() || draft !== draftText(draftKey)) return
-    void submit(undefined, pickSend)
+    if (queuedEdit || apexAddressee || addressee || planDecision || !pickSend.current() || draft !== draftText(draftKey)) {
+      pickSend.finish?.()
+      return
+    }
+    void submit(undefined, pickSend).finally(pickSend.finish)
   }, [pickNumber, queuedEdit, apexAddressee, addressee, planDecision, draft, draftKey, submit])
 
   // A deliberate Apex that hasn't heard from the person yet: its first message is what it's for.

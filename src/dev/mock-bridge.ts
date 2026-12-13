@@ -1917,6 +1917,44 @@ export function installMockBridge() {
         { browser: "chrome", tab: "t3", title: "Design tokens – Docs", url: "https://docs.example.com/tokens", inUse: false },
       ],
     }),
+    freezeElementPick: async ({ id }: { id: string }) => {
+      pickStarted.set(id, Date.now())
+      const canvas = document.createElement("canvas")
+      canvas.width = 980
+      canvas.height = 600
+      const ctx = canvas.getContext("2d")
+      if (!ctx) throw new Error("No fixture canvas")
+      const targets = [{ x: 60, y: 68, width: 530, height: 62, tag: "h1" }]
+      const box = (x: number, y: number, width: number, height: number, fill: string) => {
+        ctx.fillStyle = fill
+        ctx.beginPath()
+        ctx.roundRect(x, y, width, height, 12)
+        ctx.fill()
+      }
+      const text = (line: string, x: number, y: number, size: number, color = "#292933") => {
+        ctx.font = `550 ${size}px system-ui`
+        ctx.fillStyle = color
+        ctx.fillText(line, x, y)
+      }
+      box(0, 0, 980, 600, "#f3f2ef")
+      text("Northwind   /   Pricing", 60, 48, 17, "#706b64")
+      text("Find your workspace", 60, 114, 44)
+      for (const [i, name] of ["Starter", "Team", "Studio"].entries()) {
+        const x = 60 + i * 292
+        box(x, 164, 276, 290, "#ffffff")
+        text(name, x + 24, 212, 24)
+        text(["$9", "$24", "$48"][i]!, x + 24, 283, 40)
+        text(["1 project", "12 projects", "Unlimited projects"][i]!, x + 24, 328, 16, "#706b64")
+        box(x + 24, 372, 228, 56, i === 1 ? "#5448ba" : "#292933")
+        text("Start a trial", x + 89, 406, 17, "#ffffff")
+        targets.push({ x: x + 24, y: 182, width: 174, height: 42, tag: "h2" }, { x: x + 24, y: 234, width: 125, height: 60, tag: "p" },
+          { x: x + 24, y: 372, width: 228, height: 56, tag: "button" })
+      }
+      text("Billing email", 60, 532, 17)
+      box(194, 498, 310, 52, "#323232")
+      return { id, width: 980, height: 600, x: 0, y: 0, targets, masks: [{ x: 194, y: 498, width: 310, height: 52 }], png: canvas.toDataURL("image/png").split(",")[1]! }
+    },
+    checkElementFrame: async (id: string) => pickStarted.has(id) ? "same" as const : "gone" as const,
     startElementPick: async (request: { id: string }) => {
       pickStarted.set(request.id, Date.now())
       return { status: "picking" as const, title: "Pricing · Fixture app", url: "http://rail-re-render-audit.thread.localhost:20140/pricing" }

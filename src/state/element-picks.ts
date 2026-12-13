@@ -1,5 +1,6 @@
 import { toast } from "sonner"
 import { ElementDetailSchema, type ContextInput, type ElementDetail } from "@/lib/context-detail"
+import { pinInputs, type FrozenPin } from "@/lib/frozen-pins"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
 import { addContext } from "@/state/composer-context"
@@ -8,6 +9,8 @@ import { createHook, createStore } from "@/state/store"
 import {
   ELEMENT_PICK_WAIT_MS,
   type ElementPick,
+  type FrozenFrame,
+  type FreezeStatus,
   type ElementPickBrowser,
   type ElementPickState,
   type ElementPickTab,
@@ -40,7 +43,17 @@ export interface ActivePick {
   starting: boolean
 }
 
+export interface FrozenReview {
+  frame: FrozenFrame
+  place: string
+  hasDraft: boolean
+  check(): Promise<FreezeStatus>
+  deliver(pins: readonly FrozenPin[], reviewed: FreezeStatus, send: boolean): Promise<FreezeStatus>
+}
+
 interface ElementPicksState {
+  frozen?: FrozenReview
+  freezing?: string
   targets: Targets
   /** The palette's chooser is open. */
   choosing: boolean
@@ -139,6 +152,7 @@ export interface PickGuard {
   current(): boolean
   /** Check the host too. Its source may have changed since the last frame reached the desk. */
   verify(): Promise<boolean>
+  finish?(): void
 }
 
 /** A mounted draft owns the whole selection, including a send that waits for image staging. */
@@ -146,11 +160,13 @@ interface PickComposer {
   conversation?: string
   current(): boolean
   text(): string
+  draftOnly?(): boolean
   send(guard: PickGuard): void
 }
 
 let composer: PickComposer | undefined
 let latest: string | undefined
+let releaseFrame: (() => void) | undefined
 
 export function bindPickComposer(destination: PickComposer) {
   composer = destination
@@ -215,7 +231,98 @@ async function follow(id: string, first: ElementPickState, destination: PickComp
   if (latest === id && state.status !== "picking") settle(state, destination, guard, original)
 }
 
+function frozenReview(
+  frame: FrozenFrame, place: string, original: string, destination: PickComposer, current: () => boolean
+): FrozenReview {
+  const id = frame.id
+  const hasDraft = Boolean(original.trim() || destination.draftOnly?.())
+  let sending = false
+  const check = async (): Promise<FreezeStatus> => {
+    if (!current()) return "gone"
+    const result = await getMako().checkElementFrame(id).catch(() => "gone" as const)
+    return current() ? result : "gone"
+  }
+  const finish = () => {
+    if (latest !== id) return
+    releaseFrame?.()
+  }
+  return {
+    frame, place, check, hasDraft,
+    async deliver(pins, reviewed, send) {
+      if (sending || reviewed === "gone" || !pins.length || (send && hasDraft)) return "gone"
+      const inputs = pinInputs(frame, pins)
+      sending = true
+      const status = await check()
+      if (status !== reviewed || !current()) {
+        sending = false
+        return current() ? status : "gone"
+      }
+      // Consume once before posting the first event. A late response cannot re-open the editor.
+      elementPicksStore.set({ frozen: undefined })
+      const untouched = destination.text() === original && !destination.draftOnly?.()
+      if (!inputs.every((input) => current() && addContext(input, destination.conversation))) {
+        finish()
+        toast("Some pins couldn’t be added. Check the draft before sending.")
+        return "gone"
+      }
+      if (!send || !untouched || !current()) {
+        finish()
+        toast("Feedback added to the draft. Review it before sending.")
+        return status
+      }
+      const text = destination.text()
+      destination.send({
+        current: () => current() && destination.text() === text,
+        async verify() {
+          if (await check() === reviewed) return true
+          toast("The source changed. Review the frozen feedback in your draft before sending.")
+          return false
+        },
+        finish,
+      })
+      return status
+    },
+  }
+}
+
 export const elementPicks = {
+  async freeze(target: PickTarget, place: string) {
+    const destination = composer
+    if (!destination || !unchanged(target, destination)) return
+    elementPicks.cancel()
+    const id = crypto.randomUUID()
+    latest = id
+    const original = destination.text()
+    const current = () => latest === id && unchanged(target, destination)
+    const expiry = setTimeout(() => {
+      if (latest !== id) return
+      elementPicks.cancel()
+      toast("This review expired. Freeze the page again.")
+    }, 600_000)
+    releaseFrame = () => {
+      clearTimeout(expiry)
+      releaseFrame = undefined
+      void getMako().cancelElementPick(id).catch(() => undefined)
+    }
+    elementPicksStore.set({ choosing: false, freezing: place })
+    try {
+      const frame = await getMako().freezeElementPick("conversation" in target ? { id, ...target } : { id, target })
+      if (latest !== id) {
+        void getMako().cancelElementPick(id).catch(() => undefined)
+        return
+      }
+      if (!current() || frame.id !== id) {
+        elementPicks.cancel()
+        return
+      }
+      elementPicksStore.set({ freezing: undefined, frozen: frozenReview(frame, place, original, destination, current) })
+    } catch {
+      if (latest !== id) return
+      elementPicks.cancel()
+      toast.error("Couldn’t freeze this view safely. Try again when the page is still.")
+    }
+  },
+
   async loadTargets(): Promise<void> {
     if (!hasBridge()) return
     if (elementPicksStore.get().targets.kind !== "ready") elementPicksStore.set({ targets: { kind: "loading" } })
@@ -287,6 +394,8 @@ export const elementPicks = {
   /** End the running pick from Mako; the overlay leaves the page and nothing is added. */
   cancel(): void {
     latest = undefined
+    releaseFrame?.()
+    elementPicksStore.set({ frozen: undefined, freezing: undefined })
     const active = elementPicksStore.get().active
     if (!active) return
     elementPicksStore.set({ active: undefined })

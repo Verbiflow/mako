@@ -1,6 +1,6 @@
 import type { ElementPick, ElementPickEnd } from "@mako/control-runtime/contracts"
 
-export type { ElementPick, ElementPickEnd, PickedElement } from "@mako/control-runtime/contracts"
+export type { ElementPick, ElementPickEnd, PickedElement, FrozenFrame, FrozenBox, FreezeStatus } from "@mako/control-runtime/contracts"
 
 /**
  * Picking an element in a browser tab for the composer: the tabs Mako can

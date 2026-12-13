@@ -635,6 +635,45 @@ to the draft that accepted every chip. A later edit, a different target,
 a routed message, a queue edit or a plan decision leaves sending to the
 person. A cancelled or superseded pick cannot add chips on a late reply.
 
+**Freeze & annotate** in the tab chooser, or **Freeze and annotate** in a
+browser preview, takes one picture of the visible page. The page keeps
+running. The desk marks elements by their rectangles in that picture.
+Click to pin an element, drag a region, or use the arrow keys to choose
+an element and Enter to pin it. R starts a region. Move it with arrows
+and resize it with Shift and arrows. Write a note for each pin. Select
+its number to edit it, or remove it to renumber the remaining notes.
+
+Review shows each PNG and its note, tag, position in the original page
+and size in CSS pixels. The message pairs these through numbered element
+chips and identifies the frozen viewport size. It contains no page URL,
+selector, markup, styles or whole frame. Pins use at most 60% of the
+frame in total, up to ten per review. A draft with content accepts pins
+for later sending. An empty draft can also send the reviewed pins once.
+Escape or Cancel discards the review. It expires after ten minutes.
+Connecting to the tab and capturing the picture have separate deadlines
+of 15 and 12 seconds. Once the picture is ready, each source check has
+three seconds to answer within the remaining review time.
+
+The host checks the original document and preview before capture returns,
+on review, on acceptance and again before a direct send. A page that
+changes during capture needs a fresh freeze. A later edit, scroll, zoom,
+resize or change of tracked bounds requires confirmation to use the
+original picture. Navigation to another document, losing the tab or a
+preview switch prevents delivery from the editor. A late change during
+staging leaves the chips for review in the original draft. Mako never
+looks up a replacement element or takes another picture to send.
+
+The host masks form fields, editable and private areas, embedded frames,
+canvas, video, embedded objects and opaque custom elements before the
+desk receives the picture. It scans open shadow roots and refuses crops
+touching a mask. It stops at 20,000 elements, 512 protected nodes, 1,200
+element targets and 1,600 pixels on the picture’s long side. A page
+that exceeds the privacy scan budget or uses pinch zoom cannot be frozen.
+The host keeps the source check, the desk holds the masked image and only
+accepted crops enter attachment staging. Check the crops before sharing.
+Unmarked text, closed shadow roots on ordinary elements, visual overflow
+and changes between checks can escape detection.
+
 An Appshot (a window's picture and its outline, attached from the + menu or
 the Appshot shortcut) is a Mako control read, not a system of its own. The
 outline is `@mako/control/computer/outline`, a sibling of the view
@@ -650,6 +689,12 @@ Screen Recording) as it connects, and again when the chooser opens or the
 shortcut is turned on if that was skipped. `packages/control/test/outline.mjs`
 covers the projection and `scripts/test-appshot-live.mjs` a real capture, the
 SDK and the CLI.
+
+An Appshot in a sent prompt opens where the reader pressed its chip. The
+preview stays there while a late picture or reply moves the transcript,
+so the reader can still turn on the element outlines. Escape gives focus
+back to the chip without scrolling to it. Opening the preview leaves the
+transcript free to follow the answer or keep the reader's place.
 
 One process talks to the driver daemon: the host's `DriverBroker`
 (`packages/control-runtime/src/driver-broker.ts`). It speaks the daemon's
