@@ -18,7 +18,7 @@ export type DeviceMcpCall = z.infer<typeof DeviceMcpCommand>
 export type DeviceLogin = { url: string; issuer: string; login: string }
 export interface DeviceMcp {
   connection(server: string): Promise<DeviceLogin | undefined>
-  run(call: DeviceMcpCall, connection: DeviceLogin, signal: AbortSignal, check: () => Promise<void>): Promise<string>
+  run(call: DeviceMcpCall, connection: DeviceLogin, signal: AbortSignal, check: (effect?: boolean) => Promise<void>): Promise<string>
 }
 
 export const DeviceMcpActSchema = z.lazy(() => z.discriminatedUnion("kind", [

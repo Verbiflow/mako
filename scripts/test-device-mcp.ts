@@ -1,3 +1,4 @@
+import { cloudMcp } from "./test-device-mcp-cloud.js"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
@@ -364,6 +365,7 @@ try {
     assert.rejects(client.mcp({ ...request, tool: `request-${n}` }), /no matching/)))
   assert.equal((await rows()).filter((row) => !row.shared).length, 32)
   assert.equal(calls, total)
+  await cloudMcp(join(root, "cloud"), proxy.deviceTools(), { calls: () => calls, afterList: (fn) => { afterList = fn }, sensitive: (text) => text.includes(marker) || text.includes(endpointMarker) })
   console.log("Device MCP passed. Local signed calls in ms, 30 each, mock HTTP", { cold: cold.toFixed(2), unique, recovered })
 } finally {
   host.close()

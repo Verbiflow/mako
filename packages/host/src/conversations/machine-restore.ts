@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { ApiRunBoundSchema } from "@mako/protocol/device-runs"
-import { DEVICE_OPERATIONS_HEADER, type DeviceReceipt } from "@mako/protocol/device-control"
+import { DEVICE_MCP_HEADER, DEVICE_OPERATIONS_HEADER, type DeviceReceipt } from "@mako/protocol/device-control"
 import { heavy } from "../base/heavy-packages.js"
 import { KeptSaveSchema, type MachineSave } from "@mako/protocol/saves"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
@@ -38,7 +38,7 @@ export type Restored = { from: number; ms: number; conversations: number; contin
 /** The save the Thread's object keeps, and the generation that took it. */
 export async function readSave(link: MachineSaveLink): Promise<{ save: MachineSave; generation: number } | undefined> {
   const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
-  const response = await fetchWith(link.save.url, { headers: { authorization: link.save.authorization, [DEVICE_OPERATIONS_HEADER]: "1" }, signal: AbortSignal.timeout(30_000) })
+  const response = await fetchWith(link.save.url, { headers: { authorization: link.save.authorization, [DEVICE_OPERATIONS_HEADER]: "1", [DEVICE_MCP_HEADER]: "1" }, signal: AbortSignal.timeout(30_000) })
   if (response.status === 404) return undefined
   if (!response.ok) throw new Error(`the Thread's save couldn't be read: the cloud answered ${response.status}`)
   const kept = KeptSaveSchema.parse(await response.json())
