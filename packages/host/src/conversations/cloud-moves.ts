@@ -317,6 +317,18 @@ export const MovePlanSchema = z.lazy(() => z.object({
 const PlanSchema = MovePlanSchema
 type Plan = z.infer<typeof PlanSchema>
 
+/** A failed group move can reclaim a Thread or cancel its reservation. Finish every transfer first. */
+async function finishTransfers(plan: Plan, work: Promise<unknown>[]): Promise<void> {
+  if (!plan.groupDevice) {
+    await Promise.all(work)
+    return
+  }
+  const failures = (await Promise.allSettled(work)).filter(result => result.status === "rejected")
+  // A second failure must never turn an unconfirmed operation into a refusal.
+  const failure = failures.find(result => result.reason instanceof CloudRecoveryError) ?? failures[0]
+  if (failure) throw failure.reason
+}
+
 function groupQuote(limits: CloudFinStatus | null | undefined) {
   if (!limits?.moves || limits.unavailable || limits.sandboxCentsPerHour === undefined || limits.planSandboxes === undefined) return undefined
   return { centsPerHour: limits.sandboxCentsPerHour, available: Math.max(0, limits.planSandboxes - limits.runningSandboxes) }
@@ -1424,13 +1436,26 @@ export class CloudMoves {
           throw new Error("The Fin price changed. Check the selection again.")
       })
     }
-    await this.#ahead(parent)
-    await mapLimit(placements, 3, async ({ child, start, where }) => {
-      this.#checkAccount(parent)
-      const placed = await account.startCloudFin!({ ...start, ...where })
-      if (!placed.ok || !owns(start, placed.reservation) || placed.reservation.phase !== "running" || placed.thread !== child.cloudThread || placed.folder !== child.folder)
-        throw new Error("Mako Cloud couldn’t prepare a selected Fin. Check the worktrees and try again.")
-      await this.#ahead(child, apply => apply())
+    parent.timings.reserved = Date.now() - parent.began
+    await this.#ahead(parent, async stageParent => {
+      // The parent passed readiness and sent its files. Save the cleanup receipt before starting Fins.
+      // Its machine can apply that checkpoint while up to three Fins prepare on separate machines.
+      await this.#write(parent)
+      this.#checkGroup(parent, children)
+      let failed = false
+      const staged = stageParent().catch(error => {
+        failed = true
+        throw error
+      })
+      const preparing = mapLimit(placements, 3, async ({ child, start, where }) => {
+        if (failed) return
+        this.#checkAccount(parent)
+        const placed = await account.startCloudFin!({ ...start, ...where })
+        if (!placed.ok || !owns(start, placed.reservation) || placed.reservation.phase !== "running" || placed.thread !== child.cloudThread || placed.folder !== child.folder)
+          throw new Error("Mako Cloud couldn’t prepare a selected Fin. Check the worktrees and try again.")
+        if (!failed) await this.#ahead(child, apply => apply())
+      })
+      await finishTransfers(parent, [staged, preparing])
     })
     this.#checkGroup(parent, children)
   }
@@ -1599,6 +1624,7 @@ export class CloudMoves {
             fins()
           }
           if (plan.handingOff) {
+            plan.timings.pausing = Date.now() - plan.began
             step({ kind: "pausing" })
             await this.#pause(plan, fins)
           }
@@ -1625,7 +1651,7 @@ export class CloudMoves {
         if (!answer) {
           // What only this Mac has goes first, a few files and lines at most: nothing runs the Thread now, so the
           // machine arrives with that and never with what went before the release. Then the cloud carries the rest.
-          await Promise.all([
+          await finishTransfers(plan, [
             named("Its worktree couldn't be sent after the release", this.#sendCheckout(plan)),
             named("Its sessions' records couldn't be sent after the release", this.#sendRecords(plan)),
           ])
@@ -1703,7 +1729,7 @@ export class CloudMoves {
    * and its machine up with the folder cloned (`mako:move-ready`). A machine that can't start (the cloud is full) or
    * can't clone keeps the Thread here, never released, rather than in transit until it can.
    */
-  async #ahead(plan: Plan, stageFin?: (apply: () => Promise<void>) => Promise<void>): Promise<void> {
+  async #ahead(plan: Plan, runStage?: (apply: () => Promise<void>) => Promise<void>): Promise<void> {
     const account = this.#account()
     const destination = await this.#destination(plan)
     // A device says first whether it takes a Thread from another at all: one from before says nothing, and is updated;
@@ -1727,7 +1753,7 @@ export class CloudMoves {
     // can't clone keeps the Thread here. A machine from before carries takes none of these, and says so by refusing.
     const repositories = plan.others.map(({ path, url, branch }) => ({ path, url, ...branch && { branch } }))
     const moving = [...new Set(plan.sessions.map((session) => session.harness))]
-    await Promise.all([
+    await finishTransfers(plan, [
       named("Its worktree couldn't be sent ahead", this.#sendCheckout(plan)),
       named("Its sessions' records couldn't be sent ahead", this.#sendRecords(plan)),
       // Never queued: a cloud that can't start the machine now says so now, and the Thread stays here. A device gets
@@ -1773,17 +1799,17 @@ export class CloudMoves {
         await destination.call("mako:move-stage", [{ move: plan.move, folder: plan.folder, checkpoint, sessions: plan.sessions.map(({ harness, nativeId }) => ({ harness, nativeId })) }], { refuseUnstarted: true })
         plan.timings.staged = Date.now() - plan.began
       } catch (error) {
-        if (stageFin || plan.group || error instanceof CloudRecoveryError) throw error
+        if (runStage || plan.group || error instanceof CloudRecoveryError) throw error
         hostWarn("moves", "a move couldn't be staged ahead; its hand-over does it whole", { move: plan.move, error: errorMessage({ error }) })
       }
     }
     // Staging reads the immutable checkpoint already sent. The local refresh can overlap that round trip.
     await Promise.all([
-      stageFin ? stageFin(stage) : stage(),
+      runStage ? runStage(stage) : stage(),
       !plan.groupDevice && this.#refreshAhead(plan).catch((error: Error) => hostWarn("moves", "a move's checkout wasn't brought up to date before the release", { move: plan.move, error: error.message })),
     ])
     plan.timings.ahead = Date.now() - plan.began
-    if (!stageFin) await this.#write(plan)
+    if (!runStage) await this.#write(plan)
   }
 
   /**
