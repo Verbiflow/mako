@@ -1,13 +1,13 @@
 {
   "harness": "grok",
   "native": {
-    "version": "1.0.106"
+    "version": "1.0.112"
   },
   "about": "What do the attached files say? Don't run commands. A prompt that carries a text file, a CSV, a PDF and a source file, answered without a tool.",
   "stores": [
     {
       "reader": "grok",
-      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a2597a-fad9-7021-a846-0eb5b4d99e39/updates.jsonl",
+      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a26c50-9a20-7580-b0ff-4642739d2015/updates.jsonl",
       "known": [
         {
           "side": "-",
