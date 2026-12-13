@@ -114,6 +114,7 @@ const MovesSpokenSchema = z.lazy(() => z.object({ moves: z.number().optional() }
 const DeviceHandOverStateSchema = z.lazy(() => z.object({ phase: z.string() }).loose())
 
 /** `owner`: a device's answer, the owner its Thread store is, which the release names as its target. */
+const CarriedFinSchema = z.json()
 const ReadyAnswerSchema = z.lazy(() => z.object({ folder: z.string(), carry: z.boolean().optional(), tree: z.boolean().optional(), following: z.boolean().optional(), nativeGroup: z.record(z.string(), z.string()).optional(), promptActor: z.boolean().optional(), promptHold: z.boolean().optional(), account: z.boolean().optional(), missingSignIns: z.array(z.string()).optional(), runtimes: z.record(z.string(), z.unknown()).optional(), owner: ExecutionOwnerSchema.optional() }).loose())
 
 /**
@@ -2149,7 +2150,7 @@ export class CloudMoves {
           const fin = selected.get(edge.child)
           if (!fin?.reservation || !edge.placed?.routed || fin.op !== edge.op) return raw
           selected.delete(edge.child)
-          return z.json().parse({ ...edge, placed: { ...edge.placed, moving: { thread: fin.reservation.thread, move: fin.move } } })
+          return CarriedFinSchema.parse({ ...edge, placed: { ...edge.placed, moving: { thread: fin.reservation.thread, move: fin.move } } })
         })
         if (selected.size) throw new Error("A selected Fin has no confirmed report route.")
       }

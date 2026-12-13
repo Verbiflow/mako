@@ -265,6 +265,8 @@ const plan = (s: Setup, id: string) => PlanSchema.parse(JSON.parse(readFileSync(
 const CarryArrivalSchema = z.object({ carry: z.object({ sha256: z.string() }).loose().optional() }).loose()
 const CarryPlanSchema = z.object({ carry: z.object({ ref: z.object({ sha256: z.string() }).loose(), manifest: MoveCarrySchema }).optional() }).loose()
 
+const ReadyFolderSchema = z.object({ folder: z.string() })
+
 async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost" | "race") {
   const device = randomUUID()
   const fins: Array<{ conversation: string; child: string; name: string; op: string; cwd: string }> = []
@@ -311,7 +313,7 @@ async function cloudGroup(scenario: "all" | "old" | "limit" | "partial" | "lost"
       sendRecords: async (link, paths) => (await base.sendRecords(link, paths)).map((record, i) => ({ ...record, nativeId: paths[i]!.split("/").at(-1)!.split(".")[0]! })),
       cloud: { ...base.cloud, callThread: async (thread, channel, args, id, options) => {
         if (channel !== "mako:move-ready") return base.cloud.callThread(thread, channel, args, id, options)
-        const { folder } = z.object({ folder: z.string() }).parse(args[0])
+        const { folder } = ReadyFolderSchema.parse(args[0])
         return encodeRuntimeValue({ folder, tree: true, carry: true, promptActor: true, promptHold: true, account: true,
           ...scenario !== "old" && { nativeGroup: { codex: "1" } } })
       } },
