@@ -524,6 +524,7 @@ export interface BorrowedTab {
   tab: string
   /** An agent's binding holds the tab and this rides its session. */
   shared: boolean
+  current(): boolean
   send(method: string, params: JsonObject, signal: AbortSignal): Promise<JsonObject>
   /** This tab's session events, its detach and its destruction. */
   onEvent(listener: (event: BrowserProtocolEvent) => void): () => void
@@ -1413,6 +1414,12 @@ export class BrowserService {
       }))
   }
 
+  /** A retained preview can outlive its tab's binding. Checking it must never claim the tab again. */
+  hasBinding(target: BrowserTarget): boolean {
+    const held = this.bindings.get(this.key(target))?.target
+    return held?.generation === target.generation && held.lease === target.lease
+  }
+
   /**
    * A person's way into a tab, beside whatever agent drives it: the element
    * picker reads and draws through this. A tab an agent's binding holds is
@@ -1422,9 +1429,11 @@ export class BrowserService {
    * the borrow ends. A tab nobody holds is claimed under `owner` and released
    * when the borrow ends.
    */
-  async borrow(owner: string, browser: string, tab: string, signal: AbortSignal): Promise<BorrowedTab> {
+  async borrow(owner: string, browser: string, tab: string, signal: AbortSignal, expected?: BrowserTarget, mode: "pick" | "review" = "pick"): Promise<BorrowedTab> {
     const key = this.key({ browser, tab })
     let binding = this.bindings.get(key)
+    if (expected && (browser !== expected.browser || tab !== expected.tab || !this.hasBinding(expected)))
+      fault("stale-target", "The preview changed. Pick the element again.")
     const shared = Boolean(binding && binding.owner !== owner)
     if (!binding) {
       // A temporary tab an agent opened and released stays that agent's to
@@ -1440,13 +1449,15 @@ export class BrowserService {
     }
     if (!binding) fault("target-closed", "The tab closed before Mako could reach it.")
     const held = binding
-    held.borrowed++
+    // A frozen review observes the source but draws in the desk. It never owns page input.
+    if (mode === "pick") held.borrowed++
     let released = false
     const unsubscribers = new Set<() => void>()
     return {
       browser,
       tab,
       shared,
+      current: () => !released && this.bindings.get(key) === held,
       send: (method, params, requestSignal) =>
         held.connection.send(method, params, requestSignal, held.sessionId),
       onEvent: (listener) => {
@@ -1475,7 +1486,7 @@ export class BrowserService {
       release: async () => {
         if (released) return
         released = true
-        held.borrowed = Math.max(0, held.borrowed - 1)
+        if (mode === "pick") held.borrowed = Math.max(0, held.borrowed - 1)
         for (const stop of unsubscribers) stop()
         unsubscribers.clear()
         if (!shared) await this.releaseOwner(owner).catch(() => undefined)

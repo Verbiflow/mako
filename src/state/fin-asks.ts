@@ -1,7 +1,7 @@
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { toast } from "sonner"
-import type { AgentsRespondInput, ChildState } from "@mako/host/contracts/agents"
-import { askWords, childGroup, childLine, childStateOf, finAskWaiting, finLine, openAsk, rosterChildren } from "@mako/host/contracts/children"
+import type { AgentsRespondInput } from "@mako/host/contracts/agents"
+import { askWords, childGroup, childLine, childStateOf, finAskWaiting, finLine, personQuestions, questionWords, rosterChildren } from "@mako/host/contracts/children"
 import type { FinAsk, NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native-agents"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { conversationRoster, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
@@ -28,9 +28,11 @@ export function personAsks(children: readonly NativeAgent[]): PersonAsk[] {
     const notice = agent.child?.limitNotice
     if (agent.child && notice?.waiting)
       notices.push({ fin: agent.child.thread, title: "Usage", harness: notice.harness, question: notice.line, limit: notice, ask: { kind: "report", id: notice.id, options: [] } })
-    const open = agent.child?.state && openAsk(agent.child.state)
-    if (!agent.child || !open || open.on === "lead" || !open.ask) continue
-    asks.push({ fin: agent.child.thread, title: agent.title, harness: agent.provider, question: open.question, ask: open.ask, ...(open.done && { done: true as const }) })
+    if (!agent.child) continue
+    const owner = { fin: agent.child.thread, title: agent.title, harness: agent.provider }
+    for (const open of personQuestions(agent)) {
+      if (open.ask) asks.push({ ...owner, question: open.question, ask: open.ask, ...(open.done && { done: true as const }) })
+    }
   }
   return [...asks, ...notices]
 }
@@ -73,9 +75,9 @@ const NO_ASKS: readonly PersonAsk[] = []
  * What a Fin's rail row says under its name: what it asks, as the question alone (the fin already says it needs the
  * person, "Done · needs you" included), else its line.
  */
-export function finRowLine(state: ChildState): string | undefined {
-  const ask = openAsk(state)
-  return ask ? ask.question : finLine(state)
+export function finRowLine(agent: NativeAgent): string | undefined {
+  const ask = personQuestions(agent)[0]
+  return ask ? questionWords(ask) : finLine(childStateOf(agent))
 }
 
 /** How the person answers: one of its options by its place, their own words, or for an approval, allow or refuse. */

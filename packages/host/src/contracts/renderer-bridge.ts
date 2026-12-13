@@ -943,10 +943,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     setDaemonLogin: (enabled: boolean) =>
       invokeTrustedHost<void>("mako:daemon-login-set", enabled),
 
-    controlPreviewSource: (conversationId: string) =>
+    controlPreviewSource: (conversationId: string, sourceId?: string) =>
       invokeTrustedHost<string | null>(
         "mako:control-preview-source",
-        conversationId
+        conversationId, ...(sourceId ? [sourceId] : [])
       ),
     appshotWindows: () =>
       invokeTrustedHost<import("@mako/control-runtime/contracts").AppshotWindow[]>(
@@ -987,8 +987,8 @@ export function createMakoBridge(transport: BridgeTransport) {
      * A capture of the desk page a conversation's preview shows (`page`), which the desktop that made it names for
      * this window (a `chromeMediaSource: "tab"` id); none when the preview no longer shows it, or another app made it.
      */
-    controlPreviewPage: (conversationId: string, page: string) =>
-      invokeTrustedHost<string | null>("mako:control-preview-page", conversationId, page),
+    controlPreviewPage: (conversationId: string, page: string, sourceId?: string) =>
+      invokeTrustedHost<string | null>("mako:control-preview-page", conversationId, page, ...(sourceId ? [sourceId] : [])),
     /**
      * A tapped tab's next frame newer than `after` (a sequence), from the host's frame server: a frame packet
      * (`decodeFramePacket`), `none` when no newer one came within a second, or `ended`.
@@ -996,10 +996,16 @@ export function createMakoBridge(transport: BridgeTransport) {
     controlPreviewFrame: (stream: string, key: string, after: number) =>
       invokeTrustedHost<Uint8Array<ArrayBuffer> | "none" | "ended">("mako:control-preview-frame", stream, key, after),
     /** A viewer's next packets of a cloud conversation's preview video, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
-    controlVideo: (conversationId: string, viewer: string, box?: { width: number; height: number }) =>
-      invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:control-video", conversationId, viewer, ...(box ? [box] : [])),
+    controlVideo: (conversationId: string, viewer: string, box?: { width: number; height: number }, sourceId?: string) =>
+      invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:control-video", conversationId, viewer, ...(sourceId ? [box ?? null, sourceId] : box ? [box] : [])),
     elementPickTargets: () =>
       invokeTrustedHost<import("./element-picks.js").ElementPickTargets>("mako:element-pick-targets"),
+    elementPickSource: (conversation: string, source: string) =>
+      invokeTrustedHost<boolean>("mako:element-pick-source", conversation, source),
+    freezeElementPick: (request: import("./element-picks.js").ElementPickRequest) =>
+      invokeTrustedHost<import("./element-picks.js").FrozenFrame>("mako:element-pick-freeze", request),
+    checkElementFrame: (id: string) =>
+      invokeTrustedHost<import("./element-picks.js").FreezeStatus>("mako:element-pick-check", id),
     startElementPick: (request: import("./element-picks.js").ElementPickRequest) =>
       invokeTrustedHost<import("./element-picks.js").ElementPickState>("mako:element-pick-start", request),
     waitElementPick: (id: string, waitMs: number) =>

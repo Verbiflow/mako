@@ -3,8 +3,11 @@ import { z } from "zod"
 import type { DiffComment, DiffCommentAnchor, DiffCommentOwner, DiffCommentWrite } from "@mako/host/contracts/diff-comments"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { CommentDetail, ContextInput } from "@/lib/context-detail"
+import type { LineRange } from "@/lib/line-comments"
 import { commentInput, commentSide, workspacePath } from "@/lib/line-comments"
+import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { addContext } from "@/state/composer-context"
+import { draftField, ownerKey, sameDraft, type ReviewDraft } from "@/state/review-drafts"
 import { createHook, createStore } from "@/state/store"
 
 /**
@@ -35,11 +38,11 @@ export interface ReviewComment extends DiffComment {
   owner: DiffCommentOwner
 }
 
-export interface Draft extends DiffCommentAnchor {
-  /** Whose list a new comment goes into. */
-  owner: DiffCommentOwner
-  /** Set when editing an existing comment rather than writing a new one. */
-  id?: string
+interface PickedLines {
+  id: string
+  range: LineRange
+  revision: string
+  field: ReturnType<typeof draftField>
 }
 
 interface ReviewState {
@@ -47,19 +50,18 @@ interface ReviewState {
   held: Readonly<Record<string, readonly DiffComment[]>>
   /** Every held owner's comments, each with its owner. */
   comments: ReviewComment[]
-  draft?: Draft
+  drafts: readonly ReviewDraft[]
+  picks: ReadonlyMap<string, PickedLines>
 }
 
 /** Where a window kept its notes before the host did; read once, handed to the host, then removed. */
 const KEY = "mako.review.v1"
 const LEGACY_KEY = "pi.review.v1"
 
-export const reviewStore = createStore<ReviewState>({ held: {}, comments: [] })
+export const reviewStore = createStore<ReviewState>({ held: {}, comments: [], drafts: [], picks: new Map() })
 export const useReview = createHook(reviewStore)
 
-export function ownerKey(owner: DiffCommentOwner): string {
-  return "conversation" in owner ? `conversation:${owner.conversation}` : `folder:${owner.folder}`
-}
+export { ownerKey }
 
 function ownerOf(key: string): DiffCommentOwner {
   return key.startsWith("conversation:") ? { conversation: key.slice("conversation:".length) } : { folder: key.slice("folder:".length) }
@@ -76,6 +78,8 @@ function hold(key: string, comments: readonly DiffComment[]): void {
 }
 
 const reading = new Map<string, Promise<void>>()
+// Until a read succeeds the optimistic copy on screen is no evidence that the host saved it.
+const uncertain = new Map<ReviewDraft, { id: string; body: string }>()
 
 let following = false
 
@@ -94,7 +98,13 @@ export function loadComments(owner: DiffCommentOwner): Promise<void> {
   const read = (async () => {
     await adoptKept()
     try {
-      hold(key, await getMako().diffComments(owner))
+      const notes = await getMako().diffComments(owner)
+      hold(key, notes)
+      for (const [draft, change] of uncertain) {
+        if (ownerKey(draft.owner) !== key) continue
+        uncertain.delete(draft)
+        if (!notes.some((note) => note.id === change.id && note.body === change.body)) openDraft(draft)
+      }
     } catch {
       // Unreachable (a cloud Thread's machine asleep): what was shown stays until the next read.
     } finally {
@@ -110,15 +120,25 @@ function diffCommentsChanged(owner: DiffCommentOwner): void {
   if (ownerKey(owner) in reviewStore.get().held) void loadComments(owner)
 }
 
-async function write(owner: DiffCommentOwner, change: DiffCommentWrite): Promise<void> {
+async function write(owner: DiffCommentOwner, change: DiffCommentWrite, recover?: ReviewDraft): Promise<void> {
   // A page with no host (a check of the components alone) keeps what it shows.
   if (!hasBridge()) return
   const key = ownerKey(owner)
   try {
     hold(key, await getMako().diffCommentWrite(owner, change))
   } catch (error) {
-    toast.error("The comment wasn't saved", { description: error instanceof Error ? error.message : String(error) })
+    // A read already in flight may predate the write. Check again without ever repeating the write.
+    if (recover && (change.op === "add" || change.op === "edit")) {
+      await reading.get(key)
+      uncertain.set(recover, change)
+      await loadComments(owner)
+      if (uncertain.has(recover)) {
+        toast.error("Couldn't confirm the note was saved", { duration: ACTION_TOAST_MS, action: { label: "Check again", onClick: () => void loadComments(owner) } })
+      }
+      return
+    }
     await loadComments(owner)
+    toast.error("The comment wasn't saved", { description: error instanceof Error ? error.message : String(error) })
   }
 }
 
@@ -180,37 +200,56 @@ const KeptSchema = z.object({
 let counter = 0
 const nextId = () => `c${Date.now().toString(36)}${(counter += 1).toString(36)}`
 
+function openDraft(draft: ReviewDraft): ReviewDraft {
+  const { drafts } = reviewStore.get()
+  const existing = drafts.find((other) => sameDraft(other, draft))
+  if (existing) return existing
+  reviewStore.set({ drafts: [...drafts, draft] })
+  return draft
+}
+
+function cancel(draft: ReviewDraft) {
+  reviewStore.set(({ drafts }) => ({ drafts: drafts.filter((other) => other !== draft) }))
+}
+
 export const review = {
-  start(draft: Draft) {
-    reviewStore.set({ draft })
+  /** A review has one active range. Its input lives until the person adds, replaces or releases the range. */
+  pick(view: string, selection: Omit<PickedLines, "field"> | null) {
+    const picks = new Map(reviewStore.get().picks)
+    if (selection) picks.set(view, { ...selection, field: draftField() })
+    else picks.delete(view)
+    reviewStore.set({ picks })
   },
 
-  cancel() {
-    reviewStore.set({ draft: undefined })
+  start({ owner, ...anchor }: DiffCommentAnchor & { owner: DiffCommentOwner }, view: string, revision: string) {
+    return openDraft({ owner, anchor, view, revision, field: draftField() })
   },
 
-  /** Save the draft. An empty body deletes rather than storing a blank note. */
-  save(body: string) {
-    const draft = reviewStore.get().draft
-    if (!draft) return
-    const text = body.trim()
-    reviewStore.set({ draft: undefined })
-    const { owner, id, ...anchor } = draft
-    if (id) {
-      if (!text) return review.remove({ id, owner })
-      shown(owner, (comments) => comments.map((comment) => (comment.id === id ? { ...comment, body: text } : comment)))
-      void write(owner, { op: "edit", id, body: text })
+  cancel,
+
+  /** Only the editor holding this exact draft can submit it. No local field state enters the wire anchor. */
+  save(draft: ReviewDraft) {
+    const { drafts, comments } = reviewStore.get()
+    if (!drafts.includes(draft)) return
+    const { owner, anchor, edit } = draft
+    const text = draft.field.get().text.trim()
+    if (edit && !comments.some((c) => c.id === edit.id && ownerKey(c.owner) === ownerKey(owner) && c.body === edit.original && noteToSend(c))) return
+    cancel(draft)
+    if (edit) {
+      if (!text) return review.remove({ id: edit.id, owner })
+      shown(owner, (notes) => notes.map((comment) => (comment.id === edit.id ? { ...comment, body: text } : comment)))
+      void write(owner, { op: "edit", id: edit.id, body: text }, draft)
       return
     }
     if (!text) return
     const comment: DiffComment = { ...anchor, id: nextId(), body: text, by: { kind: "person" }, at: Date.now() }
-    shown(owner, (comments) => [...comments, comment])
-    void write(owner, { op: "add", id: comment.id, anchor, body: text })
+    shown(owner, (notes) => [...notes, comment])
+    void write(owner, { op: "add", id: comment.id, anchor, body: text }, draft)
   },
 
-  edit(comment: ReviewComment) {
-    const { owner, id, workspace, path, line, side, code, base } = comment
-    reviewStore.set({ draft: { owner, id, workspace, path, line, side, code, base } })
+  edit(comment: ReviewComment, view: string, revision: string) {
+    const { owner, id, workspace, path, line, side, code, base, body } = comment
+    return openDraft({ owner, anchor: { workspace, path, line, side, code, base }, view, revision, edit: { id, original: body }, field: draftField(body) })
   },
 
   remove(comment: Pick<ReviewComment, "id" | "owner">) {

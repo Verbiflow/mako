@@ -27,7 +27,7 @@ async function scan(stores: NativeStores, scan: UsageScan): Promise<void> {
       let unnamed = 0
       for (const calls of provider.calls(file.path)) {
         for (const call of calls) scan.record({
-          ...usageCounts(call.tokens),
+          ...usageCounts(call.tokens, call.read, call.write),
           // A call with no id of its own is keyed by its place in the database.
           key: `${scan.source}:${call.ids[0] ?? `${session}:${unnamed++}`}`,
           source: scan.source,

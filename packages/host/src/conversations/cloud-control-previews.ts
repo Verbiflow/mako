@@ -32,6 +32,7 @@ interface Viewer {
   /** It has a key frame, so deltas decode; until then only a poster or a key frame is worth sending it. */
   keyed: boolean
   painted: boolean
+  reset?: boolean
   /** Resolves a read waiting for packets. */
   waiting?: () => void
 }
@@ -59,6 +60,9 @@ interface Preview {
   retries: number
   retry?: NodeJS.Timeout
   sweep?: NodeJS.Timeout
+  /** Readers without a slot share one wait until the next viewer sweep or the preview ends. */
+  capacity?: Promise<void>
+  wakeCapacity?: () => void
 }
 
 export interface CloudControlPreviewsOptions {
@@ -84,7 +88,11 @@ export class CloudControlPreviews {
 
   /** The agent acted on its machine: a preview that ended streams again when next watched. */
   activity(threadId: string, activity: ControlActivity): void {
-    const preview = this.#preview(activity.conversationId, threadId)
+    if (activity.sourceEnded) {
+      if (this.#previews.get(activity.conversationId)?.activity?.sourceId === activity.sourceId) this.forget(activity.conversationId)
+      return
+    }
+    const preview = this.#preview(activity, threadId)
     preview.activity = activity
     if (preview.ended) hostLog("cloud-control-previews", "the agent acted; the preview's video can stream again", { conversationId: preview.conversationId, after: preview.ended })
     preview.ended = undefined
@@ -105,12 +113,22 @@ export class CloudControlPreviews {
   }
 
   /** What `viewer` was sent since it last read, waiting a moment for a packet when there's none yet. */
-  async read(conversationId: string, viewer: string, box?: Box): Promise<ControlVideoBatch> {
+  async read(conversationId: string, viewer: string, box?: Box, sourceId?: string): Promise<ControlVideoBatch> {
     const preview = this.#previews.get(conversationId)
-    if (!preview?.activity || preview.ended) return { live: false, packets: [] }
-    const watching = this.#viewer(preview, viewer, box)
-    if (!watching) return { live: false, packets: [] }
-    if (!watching.queue.length) {
+    if (sourceId && (preview?.activity?.sourceId !== sourceId || preview.ended === "gone"))
+      return { live: false, reset: true, packets: [] }
+    if (!preview?.activity || (preview.ended && preview.ended !== "paused")) return { live: false, packets: [] }
+    // A decoder can be full when the last packets arrive. Only their original viewer can finish that chain.
+    const watching = preview.ended ? preview.viewers.get(viewer) : this.#viewer(preview, viewer, box)
+    if (!watching) {
+      if (preview.ended) return { live: false, packets: [] }
+      // A full viewer list is temporary. An ended batch would put the window to sleep until the agent acts.
+      preview.capacity ??= new Promise<void>((resolve) => { preview.wakeCapacity = resolve })
+      await preview.capacity
+      if (sourceId && this.#previews.get(conversationId) !== preview) return { live: false, reset: true, packets: [] }
+      return { live: !preview.ended && this.#previews.get(conversationId) === preview, packets: [] }
+    }
+    if (!preview.ended && !watching.queue.length && !watching.reset) {
       watching.waiting?.()
       await new Promise<void>((resolve) => {
         const timer = setTimeout(done, READ_MS)
@@ -122,10 +140,15 @@ export class CloudControlPreviews {
         watching.waiting = done
       })
     }
+    // The source may have changed between delivery and this read resuming.
+    if (this.#previews.get(conversationId) !== preview)
+      return sourceId ? { live: false, reset: true, packets: [] } : { live: false, packets: [] }
     const packets = watching.queue
     watching.queue = []
     watching.bytes = 0
-    return { live: !preview.ended && this.#previews.get(conversationId) === preview, packets }
+    const reset = sourceId && watching.reset
+    watching.reset = false
+    return reset ? { live: !preview.ended, reset: true, packets } : { live: !preview.ended, packets }
   }
 
   /** The conversation is no longer this Mac's to show. */
@@ -142,9 +165,10 @@ export class CloudControlPreviews {
     for (const id of this.#previews.keys()) this.forget(id)
   }
 
-  #preview(conversationId: string, threadId: string): Preview {
+  #preview({ conversationId, sourceId, kind, target }: ControlActivity, threadId: string): Preview {
     let preview = this.#previews.get(conversationId)
-    if (preview && preview.threadId !== threadId) {
+    // A new target needs a new media watch. A late packet on the old one carries no target of its own.
+    if (preview && (preview.threadId !== threadId || preview.activity?.kind !== kind || preview.activity.sourceId !== sourceId || (!sourceId && preview.activity.target !== target))) {
       this.forget(conversationId)
       preview = undefined
     }
@@ -186,12 +210,19 @@ export class CloudControlPreviews {
     else this.#ask(preview, false)
   }
 
+  #wakeCapacity(preview: Preview): void {
+    preview.wakeCapacity?.()
+    preview.wakeCapacity = undefined
+    preview.capacity = undefined
+  }
+
   /** Viewers that stopped reading leave; with none left, the watch closes. */
   #sweep(preview: Preview): void {
     if (preview.sweep) return
     preview.sweep = setInterval(() => {
       for (const [id, viewer] of preview.viewers)
         if (Date.now() - viewer.readAt > VIEWER_MS) this.#leave(preview, id)
+      this.#wakeCapacity(preview)
       if (!preview.viewers.size) {
         clearInterval(preview.sweep)
         preview.sweep = undefined
@@ -201,15 +232,16 @@ export class CloudControlPreviews {
   }
 
   #request(preview: Preview): ControlVideoWatch {
+    const sourceId = preview.activity?.sourceId
+    const request: ControlVideoWatch = { kind: "control-video", conversationId: preview.conversationId, ...(sourceId && { sourceId }) }
     let width = 0, height = 0
     for (const viewer of preview.viewers.values()) {
-      if (!viewer.box) return { kind: "control-video", conversationId: preview.conversationId }
+      if (!viewer.box) return request
       width = Math.max(width, viewer.box.width)
       height = Math.max(height, viewer.box.height)
     }
-    return width && height
-      ? { kind: "control-video", conversationId: preview.conversationId, box: { width, height } }
-      : { kind: "control-video", conversationId: preview.conversationId }
+    if (width && height) request.box = { width, height }
+    return request
   }
 
   /** The machine hears the viewers' combined size when it changed, or is asked for a fresh picture; at most every `ASK_MS`. */
@@ -291,8 +323,11 @@ export class CloudControlPreviews {
         viewer.queue = []
         viewer.bytes = 0
         viewer.keyed = viewer.painted = false
-        behind = true
-        continue
+        // A fitting key already starts a decodable chain, even if the old backlog left it no room.
+        if (kind !== "key" || data.byteLength > QUEUE_BYTES) {
+          behind = true
+          continue
+        }
       }
       viewer.queue.push(data)
       viewer.bytes += data.byteLength
@@ -320,17 +355,32 @@ export class CloudControlPreviews {
     this.#close(preview, watch)
     const ending = controlVideoEnding(problem)
     if (ending === "lost") return this.#lost(preview, problem ? `${problem.title}${problem.detail ? `: ${problem.detail}` : ""}` : (error ?? "the stream closed"))
+    if (ending === "gone") this.#reset(preview)
     preview.ended = ending
+    this.#wakeCapacity(preview)
     if (ending === "failed") hostWarn("cloud-control-previews", "the machine stopped a preview's video", { conversationId: preview.conversationId, detail: problem?.detail })
     for (const viewer of preview.viewers.values()) viewer.waiting?.()
+  }
+
+  /** A replacement watch may start at any sequence, even on the same tab. Retire pending decodes before it draws. */
+  #reset(preview: Preview): void {
+    for (const viewer of preview.viewers.values()) {
+      viewer.queue = []
+      viewer.bytes = 0
+      viewer.keyed = viewer.painted = false
+      viewer.reset = true
+      viewer.waiting?.()
+    }
   }
 
   /** The link ended the watch, not the machine: opened again shortly, and after a few tries left until the agent acts. */
   #lost(preview: Preview, reason: string): void {
     if (this.#closed || this.#previews.get(preview.conversationId) !== preview) return
+    this.#reset(preview)
     if (preview.retries >= RETRIES) {
       hostWarn("cloud-control-previews", "a preview's video couldn't be watched; waiting for the agent to act", { conversationId: preview.conversationId, reason })
       preview.ended = "paused"
+      this.#wakeCapacity(preview)
       for (const viewer of preview.viewers.values()) viewer.waiting?.()
       return
     }
@@ -350,6 +400,7 @@ export class CloudControlPreviews {
   }
 
   #stop(preview: Preview): void {
+    this.#wakeCapacity(preview)
     clearTimeout(preview.retry)
     preview.retry = undefined
     clearInterval(preview.sweep)
@@ -360,6 +411,6 @@ export class CloudControlPreviews {
 
 /** `mako:control-video`: a window's viewer of a cloud conversation's preview reads its packets. */
 export function declareCloudControlPreviewMethods(methods: MethodTable, previews: () => CloudControlPreviews | undefined): void {
-  methods.handle("mako:control-video", async (conversationId: string, viewer: string, box?: { width: number; height: number }) =>
-    encodeControlVideoBatch(await previews()?.read(conversationId, viewer, box) ?? { live: false, packets: [] }))
+  methods.handle("mako:control-video", async (conversationId: string, viewer: string, box?: { width: number; height: number } | null, sourceId?: string) =>
+    encodeControlVideoBatch(await previews()?.read(conversationId, viewer, box ?? undefined, sourceId) ?? { live: false, packets: [] }))
 }

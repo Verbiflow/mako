@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
+import { draftField, type DraftField } from "@/state/review-drafts"
+import { useDraftField } from "@/components/inspector/use-draft-field"
 import { MessageSquarePlusIcon } from "lucide-react"
 import { Action } from "@/components/ui/kit"
 import { COMMENT_TEXT_LIMIT } from "@/lib/line-comments"
@@ -13,13 +15,12 @@ import { cn } from "@/lib/utils"
  * the diff's own annotation slot, where notes sit, so it moves with the
  * lines when hunks expand or the stream scrolls.
  */
-export function LineCommentField({
-  label,
-  focus = false,
-  onAdd,
-  onClose,
-  className,
-}: {
+export function LineCommentField(props: LineCommentProps) {
+  return <Field key={props.label} {...props} />
+}
+
+interface LineCommentProps {
+  draft?: DraftField
   /** `review.ts:200–208`, the label the chip will read. */
   label: string
   /** Take focus as it appears. Not after a text selection, whose highlight focus would clear. */
@@ -27,13 +28,11 @@ export function LineCommentField({
   onAdd: (comment: string) => void
   onClose: () => void
   className?: string
-}) {
-  const [comment, setComment] = useState("")
-  const field = useRef<HTMLInputElement>(null)
+}
 
-  useEffect(() => {
-    if (focus) field.current?.focus({ preventScroll: true })
-  }, [focus, label])
+function Field({ draft, label, focus = false, onAdd, onClose, className }: LineCommentProps) {
+  const [local] = useState(draftField)
+  const field = useDraftField<HTMLInputElement>(draft ?? local, focus)
 
   return (
     <div
@@ -51,20 +50,18 @@ export function LineCommentField({
     >
       <span className="shrink-0 font-mono text-label text-faint">{label}</span>
       <input
-        ref={field}
-        value={comment}
+        {...field}
         maxLength={COMMENT_TEXT_LIMIT}
-        onChange={(event) => setComment(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing) return
           event.preventDefault()
-          onAdd(comment)
+          onAdd(field.value)
         }}
         aria-label={`Comment on ${label}`}
         placeholder="Comment (optional)"
         className="h-6 min-w-40 flex-1 bg-raised px-2 text-ui placeholder:text-faint focus:outline-none focus-visible:ring-1 focus-visible:ring-border"
       />
-      <Action size="xs" tone="tonal" aria-label={`Add ${label} to message`} onClick={() => onAdd(comment)}>
+      <Action size="xs" tone="tonal" aria-label={`Add ${label} to message`} onClick={() => onAdd(field.value)}>
         <MessageSquarePlusIcon />
         Add to message
       </Action>

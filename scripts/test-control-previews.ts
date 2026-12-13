@@ -10,6 +10,8 @@ import {
   type ControlPreview,
 } from "@mako/control-runtime/contracts"
 import { ControlPreviews, previewThumbnail } from "@mako/host/control/previews"
+import { ComputerObservationClient } from "../packages/control-runtime/src/computer-observation-client.js"
+import { startControlService } from "@mako/host/control/service"
 import { browserFixture } from "./browser-control-fixture.js"
 
 const fixture = await browserFixture()
@@ -247,11 +249,21 @@ try {
     await settle()
     streams[0](frame(red))
     tabs.observe(activity, jpegImage(red))
+    const lifetime = card()?.activity.sourceId
+    assert.ok(lifetime)
+    const source = card()?.pickSource
+    assert.ok(source)
+    const pick = tabs.browserTab("task", source)
+    assert.ok(pick)
     const first = card()?.frame
     assert.ok(first)
     assert.deepEqual(first.image.bytes, red)
     const waiting = tabs.next("task", "card", first.id).then(card)
     tabs.browserTarget("task", nextTarget, () => {}, owner)
+    assert.equal(pick.signal.aborted, true, `A pick ends on a new ${change}`)
+    assert.equal(tabs.browserTab("task", source), null)
+    assert.notEqual(card()?.pickSource, source)
+    assert.notEqual(card()?.activity.sourceId, lifetime)
     const answer = await Promise.race([waiting, settle()])
     assert.ok(answer, "The switch must wake a held reader")
     assert.equal(answer.frame, null, `A held read cannot carry A across a new ${change}`)
@@ -265,8 +277,66 @@ try {
     streams[1](frame(blue))
     mock.timers.tick(17)
     assert.deepEqual((await next)?.frame?.image.bytes, blue, `The new ${change} supplies its own frame`)
+    const middle = card()?.activity.sourceId
+    tabs.browserTarget("task", target, () => {})
+    const returned = card()?.activity.sourceId
+    assert.ok(returned && returned !== lifetime && returned !== middle, "A second visit has a distinct lifetime")
+    streams[0](frame(red))
+    streams[1](frame(blue))
+    mock.timers.tick(17)
+    assert.equal(card()?.frame, null, "Reused handles cannot revive either retired stream")
+    tabs.closed("task", { ...target, lease: "retired" })
+    assert.ok(tabs.isCurrent("task", returned))
     tabs.close()
     mock.timers.reset()
+  }
+
+  // The window server can reuse both handles. A new grant to the same binding starts from no pixels.
+  const delayed = Promise.withResolvers<ControlImage>()
+  const grants = new ControlPreviews(browser, () => delayed.promise, () => {})
+  const handle = { pid: 42, windowId: 70 }
+  const showWindow = (session: symbol, image?: ControlImage) => {
+    const id = grants.observe({ ...activity, kind: "computer" }, image, { window: handle, owner: "task", session })
+    grants.computerTarget("task", handle, () => {}, "task", session)
+    return id
+  }
+  const grant = Symbol()
+  const original = showWindow(grant, jpegImage(red))
+  assert.equal(showWindow(grant), original)
+  const renamed = grants.observe({ ...activity, kind: "computer", target: "Renamed" }, undefined, {
+    window: handle, owner: "task", session: grant,
+  })
+  assert.equal(renamed, original, "A title change leaves the same lifetime in place")
+  const replacement = showWindow(Symbol())
+  assert.notEqual(original, replacement)
+  delayed.resolve(jpegImage(red))
+  await settle()
+  assert.equal(grants.read("task", true)?.frame, null)
+  assert.equal(grants.isCurrent("other", replacement), false)
+  grants.revoked("task", "task")
+  assert.notEqual(showWindow(grant), original)
+  grants.close()
+
+  // Hold the event loop across three submissions so only the first and last reach the host.
+  const visits = new ControlPreviews(browser, async image => image, () => {})
+  const service = await startControlService(new BrowserService([]), () => {}, visits)
+  const access = service.mint("visit", "task")
+  const client = new ComputerObservationClient({ MAKO_CONTROL_URL: access.url, MAKO_CONTROL_TOKEN: access.token })
+  try {
+    const a = { operation: "observe", target: "Window", status: "running" as const, window: handle }
+    const original = client.submit(a)
+    assert.ok(original)
+    client.submit({ ...a, window: { ...handle, windowId: 71 } })
+    const again = client.submit(a)
+    assert.ok(again && again !== original)
+    assert.equal(client.submit({ ...a, image: jpegImage(red) }, original), undefined)
+    assert.equal(client.submit({ ...a, image: jpegImage(blue) }, again), again)
+    for (let i = 0; i < 100 && !visits.read("visit", false)?.frame; i++) await delay(10)
+    assert.deepEqual(visits.read("visit", false)?.frame?.image.bytes, blue)
+    assert.notEqual(visits.sourceId("visit"), again, "The host only exposes its own opaque id")
+  } finally {
+    client.close()
+    service.close()
   }
 
   // A held read: the viewer names the frame it has and the host answers with the next, with no event per frame.

@@ -19,6 +19,8 @@ const RawCodexUsageSchema = z.lazy(() => z.object({
   output: z.number().nonnegative(),
   cachedInput: z.number().nonnegative(),
   cacheWrite: z.number().nonnegative(),
+  readKnown: z.boolean().optional(),
+  writeKnown: z.boolean().optional(),
 }))
 type RawCodexUsage = z.infer<typeof RawCodexUsageSchema>
 
@@ -43,7 +45,16 @@ export const codexUsageHistory: ProviderUsageHistory = {
       // 350 rollouts (6.2 GB) put every one within 94 bytes; reading only that far skips the images and outputs a line carries after it.
       within: 256,
       start: (file) => ({ session: basename(plainRecordPath(file.path), ".jsonl"), cwd: "unknown", model: "unknown", previous: null }),
-      restore: (state) => CodexContextSchema.parse(state),
+      restore: (state) => {
+        const context = CodexContextSchema.parse(state)
+        // Earlier cursors only recorded numbers. A positive count was supplied, zero is ambiguous.
+        const previous = context.previous
+        if (previous) {
+          previous.readKnown ??= previous.cachedInput > 0
+          previous.writeKnown ??= previous.cacheWrite > 0
+        }
+        return context
+      },
       line: (line, context, file) => parseCodexRecord(scan.source, line, context, file.mtimeMs),
     }
     await scan.jsonl([join(scan.homeRoot, ".codex", "sessions"), join(scan.homeRoot, ".codex", "archived_sessions")], reader)
@@ -89,7 +100,7 @@ function parseCodexRecord(
   const timestamp = validTimestamp(root.timestamp, fallbackTime)
   const model = codexModel(payload) ?? context.model
   return {
-    ...usageCounts(codexTokens({ ...delta, reasoning: 0 })),
+    ...usageCounts(codexTokens({ ...delta, reasoning: 0 }), delta.readKnown ? delta.cachedInput : undefined, delta.writeKnown ? delta.cacheWrite : undefined),
     ...context.fast && { fast: true },
     key: `${source}:${timestamp}:${rawCodexTuple(total)}:${rawCodexTuple(last)}`,
     source,
@@ -144,7 +155,13 @@ function codexDelta(
 
 function rawCodexUsage(value: JsonValue | undefined): RawCodexUsage | null {
   const usage = CodexRolloutUsage.safeParse(value).data
-  return usage ? { input: usage.input, output: usage.output, cachedInput: usage.cachedInput, cacheWrite: usage.cacheWrite } : null
+  const raw = objectValue(value)
+  if (!usage || !raw) return null
+  return {
+    input: usage.input, output: usage.output, cachedInput: usage.cachedInput, cacheWrite: usage.cacheWrite,
+    readKnown: raw.cached_input_tokens === usage.cachedInput,
+    writeKnown: raw.cache_write_input_tokens === usage.cacheWrite,
+  }
 }
 
 function codexModel(payload: JsonObject): string | undefined {
@@ -172,8 +189,8 @@ function rawCodexMonotonic(left: RawCodexUsage, right: RawCodexUsage): boolean {
   return (
     left.input >= right.input &&
     left.output >= right.output &&
-    left.cachedInput >= right.cachedInput &&
-    left.cacheWrite >= right.cacheWrite
+    (!left.readKnown || !right.readKnown || left.cachedInput >= right.cachedInput) &&
+    (!left.writeKnown || !right.writeKnown || left.cacheWrite >= right.cacheWrite)
   )
 }
 
@@ -184,8 +201,10 @@ function subtractCodex(
   return {
     input: Math.max(left.input - right.input, 0),
     output: Math.max(left.output - right.output, 0),
-    cachedInput: Math.max(left.cachedInput - right.cachedInput, 0),
-    cacheWrite: Math.max(left.cacheWrite - right.cacheWrite, 0),
+    cachedInput: left.readKnown && right.readKnown ? Math.max(left.cachedInput - right.cachedInput, 0) : 0,
+    cacheWrite: left.writeKnown && right.writeKnown ? Math.max(left.cacheWrite - right.cacheWrite, 0) : 0,
+    readKnown: left.readKnown && right.readKnown,
+    writeKnown: left.writeKnown && right.writeKnown,
   }
 }
 
@@ -195,6 +214,8 @@ function addCodex(left: RawCodexUsage, right: RawCodexUsage): RawCodexUsage {
     output: left.output + right.output,
     cachedInput: left.cachedInput + right.cachedInput,
     cacheWrite: left.cacheWrite + right.cacheWrite,
+    readKnown: left.readKnown && right.readKnown,
+    writeKnown: left.writeKnown && right.writeKnown,
   }
 }
 

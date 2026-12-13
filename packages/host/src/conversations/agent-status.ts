@@ -286,6 +286,7 @@ export function harnessRow(harness: string, standing: HarnessStanding, working: 
 
 export interface StatusFacts {
   fins: readonly StatusFinFacts[]
+  actions?: AgentsStatus["actions"]
   room: AgentsStatus["room"]
   spend: { models: StatusModelSpend[]; byRole?: StatusRoleSpend[]; threads: number; unread: number }
   harnesses: StatusHarness[]
@@ -330,6 +331,7 @@ export function statusAnswer(facts: StatusFacts, detail: boolean, now: number): 
   const context = usage?.used !== undefined && usage.size ? { used: usage.used, size: usage.size, left: Math.max(0, Math.round(100 - (usage.used / usage.size) * 100)) } : undefined
   return {
     fins,
+    ...(facts.actions && { actions: facts.actions }),
     ...(Object.keys(waits).length && { waits }),
     room: facts.room,
     list,

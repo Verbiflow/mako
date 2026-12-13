@@ -510,7 +510,7 @@ export class LiveDispatch {
       ...resident.snapshot,
       ...spentThrough && { spentThrough },
       control: {
-        ...(request.continues?.auto ? control : retireQuestionsForInput(control, request.id)),
+        ...(request.continues?.auto || request.preserveQuestions ? control : retireQuestionsForInput(control, request.id)),
         merges: asWritten ? control.merges : control.merges.map((merge) =>
           merge.status === "pending" ? { ...merge, status: "consumed" } : merge
         ),

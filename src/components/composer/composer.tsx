@@ -53,6 +53,7 @@ import {
   restoreAttachmentReferences,
 } from "@/lib/attachment-references"
 import { recordLabel, writeDraft } from "@/lib/context/draft"
+import { bindPickComposer, type PickGuard } from "@/state/element-picks"
 import { ComposerActionButton } from "@/components/composer/composer-action-button"
 import { useComposerResume } from "@/components/composer/use-composer-resume"
 import { ComposerPlace, ComposerRouting } from "@/components/composer/composer-routing"
@@ -694,7 +695,7 @@ export function Composer() {
   // a picked element, a quote, a pull request. It goes where the person
   // was typing, or at the end, with a space either side.
   const addRecord = attachments.addRecord
-  useEffect(() => {
+  useLayoutEffect(() => {
     const add = (event: WindowEventMap["mako:add-context"]) => {
       // A chip about one conversation is that conversation's composer's alone.
       if (event.conversation !== undefined && event.conversation !== activeAcp(acpStore.get())?.key) return
@@ -716,10 +717,6 @@ export function Composer() {
       keptSelection.current = { draft: next, start: at + inserted.length, end: at + inserted.length }
       setMention(null)
       focusComposerSoon(textarea, at + inserted.length, viewRef, activeAttachmentDraft)
-      // Sent once the draft holding the chip has rendered; staging is waited
-      // out by the send itself.
-      if (event.detail.send)
-        requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new Event("mako:composer-send"))))
     }
     window.addEventListener("mako:add-context", add)
     return () => window.removeEventListener("mako:add-context", add)
@@ -778,7 +775,7 @@ export function Composer() {
      * `deliver` takes the message instead of the routing below; false keeps the draft. `addressee`
      * sends it from the Apex's conversation straight to that Fin, which was handed nothing yet.
      */
-    async (mode?: "steer" | "followUp", deliver?: (message: string, files: PromptAttachment[]) => Promise<boolean>, addressee?: { conversation: string; to: Addressee }) => {
+    async (mode?: "steer" | "followUp", deliver?: (message: string, files: PromptAttachment[]) => Promise<boolean>, addressee?: { conversation: string; to: Addressee }, pick?: PickGuard) => {
       if (addressee) {
         const request = crypto.randomUUID()
         deliver = async (message, files) => Boolean(await sendDirect(addressee.conversation, addressee.to, request, message, files))
@@ -804,7 +801,7 @@ export function Composer() {
         sayOpeningHolds(opening)
         return
       }
-      if (!(await settleViewedRoute(setConfirmingRoute))) return
+      if (!(await settleViewedRoute(setConfirmingRoute)) || (pick && !pick.current())) return
       if (!deliver && asksBeforeSend()) return
 
       const goalLine = deliver ? null : readGoalLine(text)
@@ -869,6 +866,7 @@ export function Composer() {
       const settledItems = attachments.items.some((item) => item.pending)
         ? await attachments.settled()
         : attachments.items
+      if (pick && !pick.current()) return
       // A file needs its staged copy; a comment, quote or pull request is its detail.
       if (
         settledItems.some(
@@ -907,6 +905,7 @@ export function Composer() {
         prepareThreadReferences(text, threadsStore.get().threads),
         skills.resolve(text, harness, skillKey, liveCommands),
       ])
+      if (pick && (!pick.current() || !(await pick.verify()) || !pick.current())) return
       if (resolvedSkills.failed !== undefined) {
         toast.error(
           `The skills in this message could not be resolved: ${resolvedSkills.failed.replace(/\.?$/, ".")} Your draft is saved.`
@@ -1096,10 +1095,14 @@ export function Composer() {
   }, [ownDraftKey, submitDraft])
 
   const planDecision = usePlanDecision()
-  const submit = useCallback(async (mode?: "steer" | "followUp") => {
+  const submit = useCallback(async (mode?: "steer" | "followUp", pick?: PickGuard) => {
     if (preparingSends.current.has(draftKey)) return
     preparingSends.current.add(draftKey)
     try {
+      if (pick) {
+        if (pick.current()) await submitDraft(mode, undefined, undefined, pick)
+        return
+      }
       if (queuedEditOf(ownDraftKey)) {
         await saveEdit(mode)
         return
@@ -1142,7 +1145,7 @@ export function Composer() {
       preparingSends.current.delete(draftKey)
     }
   }, [draftKey, ownDraftKey, saveEdit, submitDraft, planDecision, draft, attachments.items.length, cwd])
-  // A chip that asked to be sent (`ContextInput.send`) sends the draft it joined.
+  // An explicit confirmation to send here uses the current draft.
   useEffect(() => {
     const send = () => void submit()
     window.addEventListener("mako:composer-send", send)
@@ -1456,8 +1459,56 @@ export function Composer() {
   // A session whose records a newer version of its harness wrote goes on from its transcript until the harness is updated (`RestorePlan`).
   const viewingOutdated = useRestorePlans((state) => viewingPath !== undefined && state.plans[viewingPath]?.kind === "update")
   const newHarness = useThreads((state) => state.composerHarness)
-  const finsHere = addressableFins(useThreadChildren(useOnScreen().thread)).length > 0
+  const { thread, session: shownSession } = useOnScreen()
+  const finsHere = addressableFins(useThreadChildren(thread)).length > 0
   const apexAddressee = useApexAddressee((state) => state.to[draftKey])
+  // An element pick can outlive a render, a draft or a Thread. Bind to this mount and
+  // recheck the stores as well, since navigation can precede the next layout effect.
+  const draftOnly = useRef(false)
+  useLayoutEffect(() => {
+    draftOnly.current = Boolean(hasContent || draftPlans?.length || queuedEdit || apexAddressee || addressee || planDecision)
+  }, [hasContent, draftPlans, queuedEdit, apexAddressee, addressee, planDecision])
+  const pendingPick = useRef<PickGuard | null>(null)
+  const [pickNumber, setPickNumber] = useState(0)
+  useLayoutEffect(() => {
+    if (!draftReady || held) return
+    return bindPickComposer({
+      conversation: liveKey,
+      text: () => draftText(draftKey),
+      draftOnly: () => draftOnly.current,
+      current() {
+        const here = currentOnScreen()
+        const live = activeAcp(acpStore.get())
+        const view = threadsStore.get()
+        const edit = queuedEditOf(ownDraftKey)
+        return !composing.current && !openingHoldsSend(view) &&
+          here.thread === thread && here.session === shownSession && live?.key === liveKey &&
+          (live?.draftKey ?? view.opening?.ref.path ?? view.viewing?.ref.path ??
+            sessionDraftKey(openSessionDraft(threadGroupsStore.get())) ?? projectDraftKey(sessionStore.get().meta?.cwd ?? "")) === ownDraftKey &&
+          (edit ? queuedEditKey(edit) : ownDraftKey) === draftKey && view.composerHarness === newHarness &&
+          apexAddresseeStore.get().to[draftKey] === apexAddressee &&
+          (liveKey ? addresseeStore.get().to[liveKey] : undefined) === addressee
+      },
+      send(guard) {
+        pendingPick.current = guard
+        setPickNumber((number) => number + 1)
+      },
+    })
+  }, [draftReady, held, draftKey, ownDraftKey, liveKey, thread, shownSession, newHarness, apexAddressee, addressee])
+
+  // Wait for the render containing every chip. A routed message, queue edit or
+  // plan decision needs its own confirmation in the composer.
+  useEffect(() => {
+    const pickSend = pendingPick.current
+    if (!pickSend) return
+    pendingPick.current = null
+    if (queuedEdit || apexAddressee || addressee || planDecision || !pickSend.current() || draft !== draftText(draftKey)) {
+      pickSend.finish?.()
+      return
+    }
+    void submit(undefined, pickSend).finally(pickSend.finish)
+  }, [pickNumber, queuedEdit, apexAddressee, addressee, planDecision, draft, draftKey, submit])
+
   // A deliberate Apex that hasn't heard from the person yet: its first message is what it's for.
   const liveThread = useAcp((state) => (activeLiveAcp(state)?.requests?.length ? undefined : activeLiveAcp(state)?.threadId))
   const unbriefed = useApexes((state) => (liveThread ? state.byThread[liveThread]?.name : undefined))
@@ -1478,7 +1529,7 @@ export function Composer() {
     : unbriefed && liveOwnsComposer && !held
     ? `What is ${unbriefed} for, and what should it start on?`
     : addressee && liveOwnsComposer && !held
-    ? `Message ${addressee.title}`
+    ? `Send a note to ${addressee.title}`
     : planDecision && !held
     ? `Tell ${harnessTitle(planDecision.harness ?? newHarness)} what to change in the plan`
     : planning && !held && !turnRunning

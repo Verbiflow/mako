@@ -525,6 +525,29 @@ export function openAsk(state: ChildState): OpenAsk | undefined {
   return undefined
 }
 
+/** A retained question keeps the Fin in Needs you, even when its latest turn is working or finished. */
+export function finGroup(agent: NativeAgent): ChildGroup {
+  const state = childStateOf(agent)
+  if (!agent.child?.questions?.length) return childGroup(state)
+  const current = openAsk(state)
+  if (current?.on === "lead" && agent.child.questions.every(question => question.ask.id === current.ask?.id)) return childGroup(state)
+  return "needs"
+}
+
+/** The person's questions on this Fin. A roster refresh can carry the same ask in both places. */
+export function personQuestions(agent: NativeAgent): OpenAsk[] {
+  const current = openAsk(childStateOf(agent))
+  const questions = current && current.on !== "lead" ? [current] : []
+  if (!agent.child?.questions?.length) return questions
+  const seen = new Set(current?.ask ? [current.ask.id] : [])
+  for (const question of agent.child.questions) {
+    if (seen.has(question.ask.id)) continue
+    seen.add(question.ask.id)
+    questions.push({ ...question, on: "person" })
+  }
+  return questions
+}
+
 /**
  * A proposal's first answer (`FinAsk.review`): the way to where its change is shown, in an allow's place, since it's
  * never approved from its ask.
@@ -552,9 +575,15 @@ export function approvalWords(ask: Pick<FinAsk, "named" | "options" | "review">)
 /** How a done Fin's decision for the person reads, before its question: "Done · needs you: Merge #371?". */
 export const DONE_NEEDS_YOU = "Done · needs you"
 
+/** Keep the subject visible even when the Inbox folds a long question to one line. */
+export function questionWords({ question, ask }: Pick<OpenAsk, "question" | "ask">): string {
+  return ask?.subject ? `${ask.subject} · ${question}` : question
+}
+
 /** An open ask's words where the person reads it: its question, after `DONE_NEEDS_YOU` for a decision. */
-export function askWords(ask: Pick<OpenAsk, "question" | "done">): string {
-  return ask.done ? `${DONE_NEEDS_YOU}: ${ask.question}` : ask.question
+export function askWords(ask: Pick<OpenAsk, "question" | "done" | "ask">): string {
+  const question = questionWords(ask)
+  return ask.done ? `${DONE_NEEDS_YOU}: ${question}` : question
 }
 
 /**
@@ -616,6 +645,7 @@ function listedFinState(state: ChildState): ListedFinState {
         kind: "queued",
         reason: state.reason,
         ahead: state.ahead,
+        ...(state.evidence && { evidence: finNote(state.evidence) }),
         ...(state.after?.length && { after: state.after.slice(0, LISTED_AFTER).map(finNote) }),
         ...(state.held && { held: finNote(state.held) }),
         ...(state.refused && { refused: finNote(state.refused) }),
@@ -720,7 +750,7 @@ export function rosterChildren(roster: NativeAgentRoster | undefined): readonly 
 
 /** Children grouped in `CHILD_GROUPS`' order, the oldest first within each, as the strip's tabs and the panel's sections stand. */
 export function orderedChildren(children: readonly NativeAgent[]): NativeAgent[] {
-  const rank = (agent: NativeAgent) => CHILD_GROUPS.indexOf(childGroup(childStateOf(agent)))
+  const rank = (agent: NativeAgent) => CHILD_GROUPS.indexOf(finGroup(agent))
   return [...children].sort((left, right) => rank(left) - rank(right) || (left.startedAt ?? left.observedAt) - (right.startedAt ?? right.observedAt))
 }
 
@@ -744,7 +774,8 @@ export function rollup(children: readonly NativeAgent[]): Rollup {
   const held = rollups.get(children)
   if (held) return held
   const counts = { ...EMPTY_ROLLUP, total: children.length }
-  for (const child of children) counts[childGroup(childStateOf(child))] += 1
+  // A cold Inbox uses this count to fetch rosters. Count each Fin once even if its latest turn is settled.
+  for (const child of children) counts[finGroup(child)] += 1
   rollups.set(children, counts)
   return counts
 }
@@ -846,6 +877,7 @@ export function childLine(state: ChildState, now?: number): string | undefined {
     case "queued":
       if (state.refused) return "Not started: it couldn't start"
       if (state.held) return `Not started: ${state.held} didn't finish`
+      if (state.evidence) return state.evidence
       if (state.after?.length) return `Starts after ${state.after.join(", ")}`
       return state.ahead ? `Queued: ${state.ahead} ahead` : "Queued: next to start"
     case "starting":

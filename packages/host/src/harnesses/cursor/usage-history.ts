@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { cursorSdkIndexPath, cursorSdkStateRoot } from "@mako/sessions/cursor-sdk-paths"
-import { inclusiveTokens } from "@mako/sessions/harnesses"
+import { inclusiveTokens, tokenCount } from "@mako/sessions/harnesses"
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { z } from "zod"
 import { parseObject, tokenTotal, usageCounts, yieldToMain, type ProviderUsageHistory, type UsageEvent, type UsageScan } from "../../usage/index.js"
@@ -25,8 +25,8 @@ export function cursorUsageHistory(stores: NativeStores): ProviderUsageHistory {
 const UsageSchema = z.lazy(() => z.object({
   inputTokens: z.number(),
   outputTokens: z.number(),
-  cacheReadTokens: z.number(),
-  cacheWriteTokens: z.number(),
+  cacheReadTokens: tokenCount,
+  cacheWriteTokens: tokenCount,
   reasoningTokens: z.number().optional(),
 }))
 const RunSchema = z.lazy(() => z.object({
@@ -119,10 +119,11 @@ function cursorEvent(source: string, run: z.infer<typeof RunSchema>): UsageEvent
     cacheWrite: usage.cacheWriteTokens,
     output: usage.outputTokens,
     reasoning: usage.reasoningTokens,
-  }))
+  }), usage.cacheReadTokens, usage.cacheWriteTokens)
   if (tokenTotal(counts) === 0) return undefined
   return {
     ...counts,
+    revision: Date.parse(run.updated_at),
     // One run is one turn's calls summed, so long-context pricing never reads it as one call.
     summed: true,
     key: `${source}:${run.run_id}`,

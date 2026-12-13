@@ -61,7 +61,15 @@ async function command(args, { stdin, code = 0, partial = false } = {}) {
 }
 try {
   assert.ok(sessionFile)
-  assert.ok(await command(["api"]))
+  const api = await command(["api"])
+  const start = await command(["record", "start", "--help", "--json"])
+  for (const help of [api.recording, start.notes]) {
+    assert.match(help, /isolated click.*clicked point fixed/)
+    assert.match(help, /Rapid taps.*pointer fades/)
+    assert.match(help, /zoom:false/)
+    assert.match(help, /Native recordings and live previews have no automatic zoom/)
+    assert.doesNotMatch(help, /follows the pointer/)
+  }
   assert.equal((await stat(sessionFile)).mode & 0o777, 0o600)
   await command(["connect", "--browser", "fixture"])
   const opened = await command(["open", "--browser", "fixture"])

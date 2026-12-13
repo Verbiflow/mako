@@ -19,8 +19,7 @@ const resultSchema = z.lazy(() => z.object({
   _meta: z.record(z.string(), z.json()).optional(),
 }))
 import {
-  JS_REPORT_META,
-  failedJsReport,
+  failedJsAnswer,
   type ControlAgentRequest,
   type ControlAgentOperation,
 } from "./control-agent.js"
@@ -45,17 +44,8 @@ export function createControlMcpServer(
     try {
       return resultSchema.parse(await request(operation, signal))
     } catch (error) {
-      return {
-        isError: true,
-        content: [{ type: "text" as const, text: programErrorText(error) }],
-        ...(operation.method === "js" && {
-          _meta: {
-            [JS_REPORT_META]: failedJsReport(
-              error instanceof Error ? error : new Error(String(error))
-            ),
-          },
-        }),
-      }
+      if (operation.method === "js") return failedJsAnswer(error)
+      return { isError: true, content: [{ type: "text" as const, text: programErrorText(error) }] }
     }
   }
   server.registerTool(

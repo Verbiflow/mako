@@ -6,6 +6,9 @@ import { elementPicks, useElementPicks } from "@/state/element-picks"
 import { useSession } from "@/state/session"
 import { CodePiece } from "@/components/ui/code-piece"
 import { elementPickCode } from "@/desk/pieces"
+import { chunk } from "@/lib/code-chunk"
+
+const feedbackCode = chunk(() => import("./frozen-feedback"))
 
 /**
  * "Pick an element…" in the composer's + menu. The + menu closes and the
@@ -42,9 +45,16 @@ export function ElementPickButton({ disabled, dismiss }: ComposerControlSlotProp
  * it draws nothing until it opens), so the palette has one chooser to open.
  */
 export function ElementPickDialog() {
+  const frozen = useElementPicks((state) => state.frozen)
+  const freezing = useElementPicks((state) => state.freezing)
   const choosing = useElementPicks((state) => state.choosing)
   const anchor = useElementPicks((state) => state.anchor)
   const cwd = useSession((state) => state.meta?.cwd)
+  if (frozen || freezing) return (
+    <CodePiece code={feedbackCode} what="Frozen feedback">
+      {({ FrozenFeedback }) => <FrozenFeedback key={frozen?.frame.id} review={frozen} place={freezing} />}
+    </CodePiece>
+  )
   return (
     <AnchoredPopover open={choosing} onOpenChange={(open) => elementPicks.choose(open)} anchor={anchor} side="top" aria-label="Pick an element" className="w-[min(26rem,calc(100vw-24px))]">
       <CodePiece code={elementPickCode} what="The element chooser">

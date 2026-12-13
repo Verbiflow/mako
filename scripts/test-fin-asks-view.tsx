@@ -54,9 +54,9 @@ const pull = fin("f-pull", "Pull to refresh", led)
 const children = [quiet, sheet, swipe, pull]
 
 // 1. The rail: each asking Fin's row says on what, under its name; a folded Apex hangs none.
-assert.equal(finRowLine(tone), QUESTION)
-assert.equal(finRowLine(approval), "Approve: npm ci")
-assert.equal(finRowLine(decided), "Merge #371 into main?", "the question alone: the fin already says it needs you")
+assert.equal(finRowLine(quiet), QUESTION)
+assert.equal(finRowLine(sheet), "Approve: npm ci")
+assert.equal(finRowLine(swipe), "Merge #371 into main?", "the question alone: the fin already says it needs you")
 assert.equal(html(<ApexAsks apex="apex" apexTitle="Mobile polish" />), "", "a folded Apex hangs no Fins")
 // Its tab names what it waits on.
 assert.equal(childLine(tone), QUESTION)
@@ -106,6 +106,9 @@ assert.deepEqual(shownFinAsks(asks, children, undefined, false), { asks: [] }, "
   assert.match(row, /<p data-ask-question="true"[^>]*>Merge #371 into main\?<\/p>/, "its question in its own words")
   assert.doesNotMatch(row.replace(/<[^>]+>/g, " "), /Done · needs you/, "without the state the mark and the section say")
   assert.deepEqual(answersOf(row, "data-inbox-answer"), [["0", "Merge Recommended"], ["1", "Leave open"]], "its options as buttons, the recommended one labelled")
+  const retained = { ...asked, question: "Include the old format?", ask: { ...asked.ask, subject: "#372" } }
+  assert.match(html(<AskRow item={{ ...item, ask: retained }} selected onSelect={() => {}} />), /#372 · Include the old format\?/)
+  assert.match(html(<FinAskRow apex={APEX} ask={retained} />), /#372 · Include the old format\?/)
   assert.equal(await answerFin(APEX, asked, { option: 0 }), true)
   assert.deepEqual(responds.at(-1), { apex: APEX, fin: "f-swipe", ask: "r-371", option: 0 }, "the answer reaches the Apex's host")
 }

@@ -23,7 +23,7 @@ import { randomUUID } from "node:crypto"
 import { performance } from "node:perf_hooks"
 import { heavy } from "./heavy-packages.js"
 import { imageSize } from "image-size"
-import { RecordingRenderer, poseKey, roundPose, type RecordingOverlay } from "./recording-render.js"
+import { RecordingRenderer, poseKey, recordingPoint, roundPose, type RecordingOverlay } from "./recording-render.js"
 import {
   HINT_LOOKAHEAD_MS,
   MOTION_LOOKAHEAD_MS,
@@ -32,6 +32,7 @@ import {
   captionAt,
   nextMotionAt,
   pointerAt,
+  recordingPointerAt,
   zoomAt,
   type KeySample,
 } from "./recording-motion.js"
@@ -102,9 +103,10 @@ function differs(thumbnail: Buffer, reference: Buffer) {
 function overlayKey(overlay: RecordingOverlay, at: number) {
   const pose = overlay.pose ? roundPose(overlay.pose) : undefined
   const pointer = pose ? `${Math.round(pose.x * 4)},${Math.round(pose.y * 4)},${poseKey(pose)}` : ""
-  const age = overlay.press ? at - overlay.press.at : -1
-  const press = overlay.press ? `${Math.floor((age / PRESS_MS) * 16)},${age < PRESS_SQUASH_MS}` : ""
-  const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 200)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
+  const press = [...(overlay.earlierTaps ?? []), overlay.press].map((tap) =>
+    tap ? `${tap.at},${Math.floor(((at - tap.at) / PRESS_MS) * 16)},${at - tap.at < PRESS_SQUASH_MS}` : ""
+  ).join("/")
+  const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 2000)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
   return `${pointer}|${press}|${overlay.caption ?? ""}|${zoom}`
 }
 
@@ -122,7 +124,7 @@ interface ShownOverlay {
 function activityKey(overlay: RecordingOverlay, shown: ShownOverlay) {
   const pose = overlay.pose
   const pointer = pose ? `${Math.round(pose.x * 4)},${Math.round(pose.y * 4)},${Math.round(pose.opacity * 8)}` : ""
-  const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 200)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
+  const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 2000)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
   return `${pointer}|${overlay.press?.at ?? shown.pressAt ?? ""}|${overlay.caption ?? shown.caption}|${zoom}`
 }
 interface IncomingFrame {
@@ -154,6 +156,8 @@ export class ControlRecording {
   private error: string | undefined
   private readonly frames: Frame[] = []
   private readonly pointers: Pointer[] = []
+  /** Browser inputs in the fixed picture, separate from the unmodified dispatch journal. */
+  private readonly picturePointers: Pointer[] = []
   private readonly keys: KeySample[] = []
   /** The thumbnail of the last picture that counted as a change, for idle trimming. */
   private reference: Buffer | undefined
@@ -215,12 +219,9 @@ export class ControlRecording {
   }
   private dropped = 0
   private writing: Promise<void> | undefined
-  /**
-   * The time of a frame taken in and not yet in the video's queue, its timeline line still being written: the video
-   * waits for it at any slot from then on, rather than show the picture before it there and this one only once its
-   * line is written (40 ms and more late on a loaded Linux runner, 2026-12-09).
-   */
-  private storingAt: number | undefined
+  /** A validated picture waiting for its journal write. Its geometry already applies to new input,
+   * and the encoder waits for its pixels from the capture timestamp onward. */
+  private storingFrame: Frame | undefined
   private pendingFrame: IncomingFrame | undefined
   private frameTimer: ReturnType<typeof setTimeout> | undefined
   private nextWriteAt = -Infinity
@@ -433,12 +434,18 @@ export class ControlRecording {
       void this.stop("Recording reached its action limit")
       return
     }
-    this.pointers.push({
+    const sample = {
       at: Math.max(0, (point.dispatchedAt ?? performance.now()) - this.start),
       x: point.x,
       y: point.y,
       pressed: point.pressed,
-    })
+    }
+    this.pointers.push(sample)
+    const frame = this.storingFrame ?? this.frames.at(-1)
+    const size = this.dimensions
+    this.picturePointers.push(frame && size
+      ? { ...sample, ...recordingPoint(frame, sample, size.width, size.height) }
+      : sample)
   }
   /** A key the agent pressed or text it inserted, for the recording's key hints. Secret text arrives masked. */
   key(event: { text?: string; key?: string; dispatchedAt?: number }) {
@@ -523,7 +530,6 @@ export class ControlRecording {
       return Promise.resolve()
     }
     const bytes = data
-    this.storingAt = at
     this.writing = (async () => {
       const metadataStart = performance.now()
       // Capture already uses this bounded header reader. Do not dispatch a
@@ -549,6 +555,7 @@ export class ControlRecording {
         viewportHeight: height,
         ...metadata,
       }
+      this.storingFrame = frame
       if (!this.dimensions) {
         let resolve!: () => void, reject!: (error: Error) => void
         const promise = new Promise<void>((yes, no) => {
@@ -622,7 +629,7 @@ export class ControlRecording {
         this.videoQueue.push(queued)
         this.queuedVideoBytes += bytes.length
       }
-      this.storingAt = undefined
+      this.storingFrame = undefined
       this.encodingTiming.maxQueuedFrames = Math.max(
         this.encodingTiming.maxQueuedFrames,
         this.videoQueue.length
@@ -648,8 +655,8 @@ export class ControlRecording {
       })
       .finally(() => {
         this.writing = undefined
-        if (this.storingAt !== undefined) {
-          this.storingAt = undefined
+        if (this.storingFrame !== undefined) {
+          this.storingFrame = undefined
           this.videoWake?.()
         }
         void this.flushFrame()
@@ -757,23 +764,14 @@ export class ControlRecording {
     await this.finishing
     return this.receipt()
   }
-  /** The pointer, click, key hint and zoom drawn over `frame` at `at`. */
-  private overlayAt(at: number, frame: Frame, pointers: readonly Pointer[] = this.pointers, zoom = this.options.zoom): RecordingOverlay {
-    const view = { width: frame.viewportWidth ?? frame.width, height: frame.viewportHeight ?? frame.height }
-    const motion = pointerAt(pointers, at, view)
-    const overlay: RecordingOverlay = {}
-    if (motion.pose) overlay.pose = motion.pose
-    if (motion.press) overlay.press = motion.press
-    const caption = this.options.keys ? captionAt(this.keys, at) : undefined
-    if (caption) overlay.caption = caption
-    const zoomed = zoom ? zoomAt(pointers, at, motion, view) : undefined
-    if (zoomed) overlay.zoom = zoomed
+  /** Browser samples already live in the fixed output picture. Native overlays use the driver's clock and size. */
+  private overlayAt(at: number, view: { width: number; height: number }, native?: readonly Pointer[]): RecordingOverlay {
+    const overlay: RecordingOverlay = native
+      ? pointerAt(native, at, view)
+      : recordingPointerAt(this.picturePointers, at, view)
+    if (this.options.keys) overlay.caption = captionAt(this.keys, at)
+    if (!native && this.options.zoom) overlay.zoom = zoomAt(this.picturePointers, at)
     return overlay
-  }
-  /** When the overlay next starts to move, from `after` on. */
-  private nextMotion(after: number, frame: Frame) {
-    const view = { width: frame.viewportWidth ?? frame.width, height: frame.viewportHeight ?? frame.height }
-    return nextMotionAt(this.pointers, this.options.keys ? this.keys : [], after, view, this.options.zoom)
   }
   /**
    * Whether a picture is a change worth showing in a trimmed recording. A blinking caret or a turning spinner alters a
@@ -814,9 +812,10 @@ export class ControlRecording {
     if (!last || !this.dimensions) return
     try {
       const at = this.endedAt ?? last.frame.at
-      const overlay = this.overlayAt(at, last.frame)
+      const overlay = this.overlayAt(at, this.dimensions)
       delete overlay.press
-      const pixels = await this.renderer.render(last.bytes, last.frame, at, overlay, this.dimensions.width, this.dimensions.height, "rgb")
+      delete overlay.earlierTaps
+      const pixels = await this.renderer.render(last.bytes, this.dimensions, at, overlay, this.dimensions.width, this.dimensions.height, "rgb")
       const sharp = await heavy.sharp.load("recording frame")
       const poster = join(this.directory, "poster.jpg")
       await sharp(pixels, { raw: { width: this.dimensions.width, height: this.dimensions.height, channels: 3 } })
@@ -833,8 +832,9 @@ export class ControlRecording {
    * before the input it leads into. */
   private async encodeLive() {
     const encoder = this.encoder!
+    const dimensions = this.dimensions!
     const interval = 1000 / this.options.fps
-    // The pointer's glides are drawn before the input they show; a zoom's lead-in shortly before, key hints after.
+    // The pointer glides into each input before it lands.
     const lookahead = this.options.cursor ? MOTION_LOOKAHEAD_MS : this.options.keys || this.options.zoom ? HINT_LOOKAHEAD_MS : 0
     let current: QueuedImage | undefined
     const shown: ShownOverlay = { caption: "" }
@@ -886,7 +886,7 @@ export class ControlRecording {
         // for the whole backlog.
         const nextChangeAt = Math.min(
           this.videoQueue[0]?.frame.at ?? Infinity,
-          current ? this.nextMotion(nextOrdinal * interval, current.frame) : Infinity
+          current ? nextMotionAt(this.picturePointers, this.options.keys ? this.keys : [], nextOrdinal * interval, dimensions, this.options.zoom) : Infinity
         )
         if (current && Number.isFinite(nextChangeAt)) {
           const changeOrdinal = Math.max(nextOrdinal, Math.ceil(nextChangeAt / interval))
@@ -908,8 +908,8 @@ export class ControlRecording {
           await wait(remaining)
           continue
         }
-        // A frame from this slot's time or before is still on its way into the queue: wait for it (`storingAt`).
-        if (!this.sourceEnded && this.storingAt !== undefined && this.storingAt <= at) {
+        // A frame from this slot's time or before is still on its way into the queue: wait for it (`storingFrame`).
+        if (!this.sourceEnded && this.storingFrame !== undefined && this.storingFrame.at <= at) {
           await wait(interval)
           continue
         }
@@ -946,11 +946,13 @@ export class ControlRecording {
           current = next
         }
         if (!current) throw new Error("No video frame was available")
-        const overlay = this.overlayAt(at, current.frame)
-        const overlayState = overlayKey(overlay, at)
+        // The final picture already includes the last source frame. Include taps in that fractional slot too.
+        const finalFrame = this.sourceEnded && ordinal === finalCount - 1
+        const sampleAt = finalFrame ? this.endedAt ?? at : at
+        const overlay = this.overlayAt(sampleAt, dimensions)
+        const overlayState = overlayKey(overlay, sampleAt)
         const activity = activityKey(overlay, shown)
         const state = `${imageRevision}:${overlayState}`
-        const finalFrame = this.sourceEnded && ordinal === finalCount - 1
         const still = at - lastChangeAt
         // Pointer, click, key and zoom motion is always activity; a picture is activity only when it changed enough.
         // A small change inside a still stretch that is being trimmed is not drawn, so the stretch can be cut.
@@ -983,10 +985,15 @@ export class ControlRecording {
         this.lastPicture = current
         const write = encoder
           .write(
-            frameAt,
+            finalFrame ? sampleAt : frameAt,
             frameAt - trimmed,
             changed
-              ? { bytes: current.bytes, frame: current.frame, ...overlay }
+              ? {
+                  bytes: current.bytes,
+                  // The helper still needs the real JPEG size to choose its scaling path.
+                  frame: { width: recordedFrame.width, height: recordedFrame.height, viewportWidth: dimensions.width, viewportHeight: dimensions.height },
+                  ...overlay,
+                }
               : undefined
           )
           .then(async (timing) => {
@@ -1248,7 +1255,7 @@ export class ControlRecording {
       const at = (index * 1000) / this.options.fps
       // The whole journal is known here, so every glide is drawn ahead of the click it leads into. Zoom needs the
       // picture itself, which the helper draws under this sheet.
-      const overlay = this.overlayAt(at, frame, pointers, false)
+      const overlay = this.overlayAt(at, frame, pointers)
       yield { at, overlay }
     }
   }
