@@ -43,7 +43,11 @@ jobs:
           fi
 
       - uses: ./.github/actions/install-dependencies
+      # The child-process check resolves the host's full TypeScript graph. On this runner
+      # Node's default 2 GiB heap ran out before the check could finish.
       - run: npm run lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
       # `typecheck:all` and `backend:test` went with packages/backend (9a4208f00): `typecheck` is the whole typecheck
       # now, as main's gate (checks.yml) runs it, and there's no backend left to test.
       - run: npm run typecheck
