@@ -1084,6 +1084,58 @@ async function placedByFacts(): Promise<void> {
   }
 }
 
+/** The parent pauses before the selected Fin. Its turn is continuing, so no new wait should block release. */
+async function pausedDeparture(): Promise<void> {
+  const account = accountOf()
+  let resuming = false
+  const mac = device(account, "MacBook", async turn => {
+    if (resuming) return "Carried on here."
+    await turn.world.hold(turn.conversation)
+    const session = turn.world.live.snapshot(turn.conversation)!.session
+    turn.world.live.observe({ type: "live-session", session: { ...session, status: "ready", lastStop: "cancelled" } })
+    return new Promise<string>(() => {})
+  })
+  const { store, agents, live } = mac.world
+  try {
+    const parent = await mac.world.apex("claude")
+    const { thread, session } = store.journalPlacement(parent.conversation)!
+    mac.owns.push(session)
+    await mac.online()
+    const fin = started(await agents.start(parent.caller, { access: "ask", brief: { objective: "Write the docs" }, harness: "codex", name: "docs", clientKey: "docs", cwd: mac.world.root }))
+    assert.ok(fin.child && fin.conversation)
+    await until("the Fin to run", () => mac.world.prompts.some(turn => turn.conversation === fin.conversation))
+    const request = mac.world.say(parent.conversation, "Check the docs")
+    await until("the parent to run", () => mac.world.prompts.some(turn => turn.conversation === parent.conversation))
+    const selected = [store.edges().of(fin.child)!]
+    const check = () => agents.checkMovingFins(thread, selected, "t-0000000000000001", false)
+    check()
+    assert.equal((await live.handOff(parent.conversation))?.requestId, request)
+    await until("the parent to pause", () => !live.atWork(parent.conversation))
+    assert.equal(live.held(parent.conversation)?.requests.find(row => row.id === request)?.interruption?.reason, "handed-off")
+    assert.ok(live.atWork(fin.conversation))
+    check()
+    assert.equal(store.armedTurnWaitOf(parent.conversation), undefined)
+
+    // If release fails, the source continues the same turn here. Its real end schedules the check-in.
+    resuming = true
+    const resumed = randomUUID()
+    live.continueTurn(parent.conversation, { requestId: resumed, reason: "handed-off", continues: request, stayed: true, actor: { kind: "service", name: "handoff" } })
+    await until("the resumed turn to finish", () => live.held(parent.conversation)?.requests.some(row => row.id === resumed && row.status === "completed") === true)
+    assert.equal(store.armedTurnWaitOf(parent.conversation)?.armedBy, "mako")
+    assert.throws(check, /wait/, "a pre-existing check-in still blocks departure")
+    const own = await agents.turnWait(parent.caller, { description: "Waiting for docs", on: [{ fin: "docs" }], clientKey: "docs-wait" })
+    assert.ok("outcome" in own && own.outcome === "armed")
+    assert.throws(check, /wait/, "an agent's own wait still prevents moving")
+    await agents.turnWait(parent.caller, { action: "cancel", clientKey: "cancel-docs-wait" })
+    check()
+    void mac.world.ask(fin.conversation, "Approve the docs change?")
+    assert.throws(check, /approvals/, "a Fin awaiting permission must stay here")
+  } finally {
+    await mac.close()
+    await account.close()
+  }
+}
+
 /** A normal Thread, never made an Apex. Its execution moves. Its three running providers do not. */
 async function localDeparture(): Promise<void> {
   const account = accountOf()
@@ -1258,6 +1310,7 @@ async function localDeparture(): Promise<void> {
 }
 
 const cases: Array<[string, () => Promise<void>]> = [
+  ["paused-departure", pausedDeparture],
   ["local-departure", localDeparture],
   ["placed-by-facts", placedByFacts],
   ["moved-at-once", movedAtOnce],

@@ -144,6 +144,9 @@ original start still identifies the Fin’s reports. The parent carries the rout
 device while the Fin carries the route to its parent. The parent checks the account for the exact
 claim before sending work to the new machine. A missing answer leaves work on hold.
 
+Pausing the parent for handoff leaves its turn open to continue. Mako waits until that turn ends
+before scheduling its next automatic Shiver check-in. Existing waits still block the move.
+
 Before reserving any machines, the source checks that each named account is available for the right
 harness and has not expired. Sessions using the default login rely on the destination’s sign-in check.
 The source keeps each Session’s exact account binding through launch, including an explicit default.
