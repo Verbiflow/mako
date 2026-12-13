@@ -285,6 +285,8 @@ export interface AgyStoredCall {
   ids: string[]
   model: string
   at?: number
+  read?: number
+  write?: number
   tokens: HarnessTokens
 }
 
@@ -313,7 +315,7 @@ export function agyStoredCalls(blob: Uint8Array, row: "step" | "generation"): Ag
   return usages.flatMap((usage) => {
     const tokens = agyStoredTokens(usage)
     if (!tokenSum(tokens)) return []
-    return [{ ids: [11, 12, 7].map((field) => textAt(usage, field)).filter(Boolean), model: agyModelName(names, numbered ?? AGY_MODEL_IDS.get(numberAt(usage, 1))), ...(at && { at }), tokens }]
+    return [{ ids: [11, 12, 7].map((field) => textAt(usage, field)).filter(Boolean), model: agyModelName(names, numbered ?? AGY_MODEL_IDS.get(numberAt(usage, 1))), ...(at && { at }), read: usage.varints.get(5), write: usage.varints.get(4), tokens }]
   })
 }
 

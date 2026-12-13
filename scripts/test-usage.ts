@@ -403,6 +403,7 @@ async function antigravityUsage(homeRoot: string): Promise<void> {
   assert.equal(antigravity?.messages, 3, "a call its step and generation both record counts once; a retry is a call; a database untouched since June is not read")
   assert.equal(antigravity?.input, 1_045, "input the cache didn't supply")
   assert.equal(antigravity?.cacheRead, 800)
+  assert.deepEqual(antigravity?.cacheCoverage, { reads: 1, writes: 1, input: 1_900 })
   assert.equal(antigravity?.cacheWrite, 100)
   assert.equal(antigravity?.output, 65, "a retry that gives reasoning and reply apart counts both")
   assert.ok(summary.projects.some((project) => project.cwd === "/work/agy"), "the project is the conversation's workspace")

@@ -1,6 +1,7 @@
 import type { UsageTotals } from "@mako/host/contracts/automations-usage-updates"
 import { formatTokens, formatUsd } from "@/lib/format"
-import { formatShare } from "@mako/sessions/amount-shares"
+import { formatCount, formatShare } from "@mako/sessions/amount-shares"
+import { cacheShare } from "./usage-figures"
 import { cn } from "@/lib/utils"
 
 /** One part of a whole: its name, its size, how it reads, and its swatch. */
@@ -64,6 +65,22 @@ const TYPE_INK = {
 const TYPE_LABEL = { input: "Input", cacheRead: "Cache read", cacheWrite: "Cache write", output: "Output" } as const
 const TYPES = ["input", "cacheRead", "cacheWrite", "output"] as const
 
+function CacheCoverage({ totals }: { totals: UsageTotals }) {
+  const coverage = totals.cacheCoverage
+  if (!totals.messages) return null
+  const share = cacheShare(totals)
+  const count = (n: number) => `${formatCount(n)} of ${formatCount(totals.messages)}`
+  return (
+    <p className="mt-2 text-label text-faint tabular-nums" data-cache-coverage>
+      {!coverage ? "Cache reporting coverage unknown" : <>
+        {share ?? (coverage.reads ? "No measured input" : "Cache reads unreported")}
+        {coverage.reads > 0 && coverage.reads < totals.messages ? ` · ${count(coverage.reads)} records reported reads` : null}
+        {!coverage.writes ? " · Writes unreported" : coverage.writes < totals.messages ? ` · ${count(coverage.writes)} records reported writes` : !totals.cacheWrite ? " · 0 writes" : null}
+      </>}
+    </p>
+  )
+}
+
 /**
  * A total's cost and tokens by type of token, side by side where there's room and one above the other where there
  * isn't. The cost's split is Mako's (each call's cost shared out by its types' list prices), so its parts are marked
@@ -82,20 +99,23 @@ export function TypeSplit({ totals, className }: { totals: UsageTotals; classNam
           : []),
       ]
     : []
-  const input = totals.input + totals.cacheRead + totals.cacheWrite
+  const share = cacheShare(totals)
   const tokens: ShareSegment[] = TYPES.map((type) => ({
     key: type,
     label: TYPE_LABEL[type],
     value: totals[type],
     words: formatTokens(totals[type]),
     ink: TYPE_INK[type],
-    ...(type === "cacheRead" && input > 0 && { title: `${formatShare(totals.cacheRead, input)} of input read from the cache` }),
+    ...(type === "cacheRead" && share && { title: share }),
   }))
   return (
     <div className={cn("@container", className)} data-type-split>
       <div className="grid gap-x-8 gap-y-4 @xl:grid-cols-2">
         {cost.length ? <ShareBar label="Cost by type" segments={cost} /> : null}
-        <ShareBar label="Tokens by type" segments={tokens} />
+        <div>
+          <ShareBar label="Tokens by type" segments={tokens} />
+          <CacheCoverage totals={totals} />
+        </div>
       </div>
     </div>
   )

@@ -2194,7 +2194,12 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(pending.length > 8 ? [`${pending.length - 8} more: agents_list gives pendingQuestions counts; agents_read pages exact ask IDs with afterAsk.`] : []),
       "agents_answer with to and ask resolves only that question; use an explicit answer/park decision. Progress stays quiet."] : []
     const actions = store.reportActionInbox(thread)
-    const actionLines = actions.items.map(action => this.actionLine(action))
+    // Only a uniform page of the source's own actions can share its routing. A handoff keeps every owner inline.
+    const first = actions.items[0]
+    const common = first && actions.items.length > 1 && actions.items.every(action =>
+      action.parent === first.parent && action.owner === first.parent && !action.custody)
+    const actionLines = actions.items.map(action => this.actionLine(action, common))
+    if (common) actionLines.unshift(`For all ${actions.items.length} actions below · source lead ${first.parent} · owner ${first.owner}`)
     const followUps = actionLines.length ? ["Pending action-only reports (delivery/read is not disposition):", ...actionLines,
       `${actions.total} pending; the source lead uses agents_read on the source Fin with afterAction. Custodian uses agents_read {child: its own Thread ID, view: actions, afterAction} for full targets and more pages.`,
       "The source lead alone records exact agents_settle dispositions. Dispatch/handoff/defer stay pending; receiver outcome alone resolves nothing. Reclaim returns custody to the lead. No automatic reminder/reply."] : []
@@ -4942,15 +4947,20 @@ export class Agents implements AgentOperations, ConversationChildren {
     return { fin: first.edge.child, name: first.edge.name, line, ask: first.ask, more: asks.length - 1 }
   }
 
-  private actionLine(action: ReportAction): string {
+  private actionLine(action: ReportAction, common = false): string {
     const store = this.store()!
     const source = store.edges().of(action.child)
-    const receiver = this.conversationOf(action.owner)
-    const receiverEdge = store.edges().of(action.owner)
-    const request = action.custody && receiver ? this.deps.live.snapshot(receiver)?.requests.find(item => item.id === action.custody!.request) : undefined
-    const state = receiverEdge?.closedAt !== undefined ? "stopped" : receiver && this.deps.archived?.(receiver) ? "archived" : "present"
-    const custody = action.custody ? ` · custodian ${state} · request ${request?.status ?? "unavailable"}` : ""
-    return `fin:${source?.name ?? action.child} · source lead ${action.parent} · action ${JSON.stringify(action.report)} · v${action.version} · owner ${action.owner} · ${action.disposition.kind}${action.disposition.kind === "defer" ? ` until ${noteLine(action.disposition.resume, 120)}` : ""}${custody}: ${noteLine(action.action, 180)} · target ${noteLine(action.target.ref, 120)} @ ${noteLine(action.target.version, 80)}`
+    const sourceLead = common ? "" : ` · source lead ${action.parent}`
+    const owner = common ? "" : ` · owner ${action.owner}`
+    let custody = ""
+    if (action.custody) {
+      const receiver = this.conversationOf(action.owner)
+      const receiverEdge = store.edges().of(action.owner)
+      const request = receiver ? this.deps.live.snapshot(receiver)?.requests.find(item => item.id === action.custody!.request) : undefined
+      const state = receiverEdge?.closedAt !== undefined ? "stopped" : receiver && this.deps.archived?.(receiver) ? "archived" : "present"
+      custody = ` · custodian ${state} · request ${request?.status ?? "unavailable"}`
+    }
+    return `fin:${source?.name ?? action.child}${sourceLead} · action ${JSON.stringify(action.report)} · v${action.version}${owner} · ${action.disposition.kind}${action.disposition.kind === "defer" ? ` until ${noteLine(action.disposition.resume, 120)}` : ""}${custody}: ${noteLine(action.action, 180)} · target ${actionReference(action.target.ref)} @ ${actionReference(action.target.version)}`
   }
 
   private pendingActions(parent: string, child?: string, after?: string) {
@@ -11821,6 +11831,11 @@ function closesNote(reports: readonly Report[]): string {
   const asked = reports.map((report) => `"${noteLine(report.question ?? "", 200)}"`).join("; ")
   const one = reports.length === 1
   return `[mako] This message closes your open question${one ? "" : "s"} ${asked}. If it doesn't settle ${one ? "it" : "one"} and you still need an answer, ask again with agents_report.`
+}
+
+/** A target is already bounded by the report schema. Shortening it could point at a different revision. */
+function actionReference(value: string): string {
+  return /\s/.test(value) ? JSON.stringify(value) : value
 }
 
 function noteLine(text: string, max: number): string {
