@@ -24,7 +24,7 @@ import { FinTargetSchema } from "./contracts/fin-tuning.js"
 import { machinePullsPath, type CloudRun, type CloudRunStart, type CloudRunStarted } from "@mako/protocol/automations-cloud"
 import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
-import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions, type ThreadReturnOutcome } from "./contracts/cloud-threads.js"
+import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadMoveTarget, type ThreadHandOff, type ThreadReturnOptions, type ThreadReturnOutcome } from "./contracts/cloud-threads.js"
 import { existsSync, watch, type FSWatcher } from "node:fs"
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
@@ -2268,6 +2268,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await preferences.syncForMove()
     },
     ...harnessSkewLog && { skew: (moving: readonly string[]) => harnessSkewLog.note(moving) },
+    nativeVersion: (harness) => harnesses.updates.restoreRuntime(harness).version,
+    finEdge: (child) => threads.store?.edges().of(child),
     interchangeable: (harness) => harnesses.updates.restoreRuntime(harness).interchangeable,
   })
   late.cloudMoves = cloudMoves || undefined
@@ -3972,6 +3974,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     warm: async (harness, folder, tuning) => {
       await harnesses.profiles.resolveLaunch(harness, folder, tuning)
     },
+    takeFin: (edge) => {
+      const kept = threads.store?.keepEdge(edge)
+      if (!kept || kept.child !== edge.child || kept.parent !== edge.parent || kept.op !== edge.op || kept.parentSession !== edge.parentSession ||
+          kept.closedAt !== undefined || kept.remote?.device !== edge.remote?.device || kept.remote?.access !== edge.remote?.access)
+        throw new Error("The moving Fin conflicts with a Thread already on this machine.")
+    },
     signedIn: (harness) => machineSignIns?.some((install) => install.harness === harness && install.status === "installed"),
     refreshCarried: async () => shell.refreshMachineCarried?.(),
     label: (harness) => opened.harnessLabel(harness),
@@ -4522,7 +4530,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       }
       if (channel === "mako:thread-move" && cloudMoves) {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move`'s schema before routing it.
-        const [conversationId, move, handOff, to] = args as [string, string, ThreadHandOff | undefined, MoveTarget | undefined]
+        const [conversationId, move, handOff, to] = args as [string, string, ThreadHandOff | undefined, ThreadMoveTarget | undefined]
         if (!to?.withFins) late.agentAsks?.retire(conversationId, "move")
         return { handled: true, value: encodeRuntimeValue(await cloudMoves.move(conversationId, move, handOff, to ? { to } : {})) }
       }

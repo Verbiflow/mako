@@ -3756,6 +3756,9 @@ const inputs = {
                   }),
                   z.object({ kind: z.literal("cloud"), thread: z.string() }),
                 ]),
+                moving: z
+                  .object({ thread: z.string(), move: z.string() })
+                  .optional(),
                 session: z.string().optional(),
                 conversation: z.string().optional(),
                 working: z.boolean().optional(),
@@ -4294,6 +4297,8 @@ const inputs = {
             ),
           })
           .optional(),
+        nativeGroup: z.literal(true).optional(),
+        fin: z.string().optional(),
         carry: z.object({ sha256: z.string(), bytes: z.number() }).optional(),
         others: z
           .array(
@@ -5239,11 +5244,18 @@ const inputs = {
         })
         .optional(),
       z
-        .object({
-          device: z.string(),
-          name: z.string().optional(),
-          withFins: z.array(z.string()).optional(),
-        })
+        .union([
+          z.object({
+            device: z.string(),
+            name: z.string().optional(),
+            withFins: z.array(z.string()).optional(),
+          }),
+          z.object({
+            cloud: z.literal(true),
+            withFins: z.array(z.string()),
+            centsPerHour: z.number(),
+          }),
+        ])
         .optional(),
     ]),
   "mako:thread-move-check": () =>

@@ -1913,6 +1913,15 @@ export class Agents implements AgentOperations, ConversationChildren {
     const source = this.deps.tree?.source?.()
     const changed = "The selection or device access changed. Check the Thread and its Fins before moving them again."
     if (!store || !edge || !source || edge.parent !== parent || edge.op !== op || edge.closedAt !== undefined || edge.placed || edge.run || edge.origin !== "started" || this.stopped) throw new Error(changed)
+    if (device.startsWith("t-")) {
+      const ceiling = following ? edge.remote?.access : this.tierOf(this.apexOfEdge(edge))
+      const allowed = ceiling && childAccess(ceiling, edge.asked.access)
+      for (const id of this.conversationsOfThread(child)) {
+        const tier = this.tierOfConversation(id)
+        if (!allowed || !tier || !childAccess(allowed, tier) || !childAccess(this.placedCeiling(), tier))
+          throw new Error("Check the access granted to " + edge.name + " before moving it.")
+      }
+    }
     if (following) {
       if (edge.remote?.source?.account !== source || edge.remote.device !== device || store.execution(edge.parentSession)?.state !== "elsewhere" ||
           !childAccess(this.placedCeiling(), edge.remote.access)) throw new Error(changed)
@@ -6069,7 +6078,10 @@ export class Agents implements AgentOperations, ConversationChildren {
       else if (!this.starts.has(op) && store.queuedSpawns().some((spawn) => spawn.away && spawn.op === op)) await this.askRooms()
       await this.starts.get(op)?.answer.catch(() => undefined)
     }
-    const edge = known()
+    let edge = known()
+    if (edge?.placed?.moving && from?.place.kind === "cloud" && edge.placed.moving.thread === from.place.thread &&
+        edge.child === input.child && edge.parentSession === input.parent.session && edge.parent === input.parent.thread)
+      edge = store.keepPlaced(edge.child, { target: { kind: "cloud", thread: from.place.thread }, moving: undefined })
     const unknown: AgentsNoticed = { refused: "unknown-child", why: `This device placed no ${FIN_WORD} with that Thread under that lead: its start's answer may not have reached it yet.` }
     if (from) {
       // A start this device knows nothing of may yet answer. A child it knows under another start never will.
@@ -9451,7 +9463,20 @@ export class Agents implements AgentOperations, ConversationChildren {
     const caller = await this.callerOf(edge.placed?.routed ? { ...apex, session: edge.parentSession } : apex, forwards, epoch)
     if ("refused" in caller) return caller
     if (!this.places || !edge.placed) return { refused: "unavailable", why: `${edge.name} isn't placed anywhere this device can reach.` }
-    return this.places.ask<Answer>(edge.placed.target, channel, caller, input, what, passive, edge.child)
+    let target = edge.placed.target
+    if (edge.placed.moving) {
+      const route = { ...edge.placed.moving, child: edge.child, op: edge.op }
+      const location = await this.deps.tree?.location?.(route)
+      if (!location || location === "pending") return { refused: "unavailable", why: "Mako is confirming where " + edge.name + " runs. Check its status again before sending work." }
+      const store = this.store()
+      const current = store?.edges().of(edge.child)
+      if (!current?.placed || current.op !== edge.op || current.closedAt !== edge.closedAt)
+        return { refused: "unavailable", why: "The Fin changed while it was moving. Check its status again." }
+      if (location === "cloud" && current.placed.moving?.move === route.move)
+        store?.keepPlaced(edge.child, { target: { kind: "cloud", thread: route.thread }, moving: undefined })
+      target = location === "cloud" ? { kind: "cloud", thread: route.thread } : current.placed.target
+    }
+    return this.places.ask<Answer>(target, channel, caller, input, what, passive, edge.child)
   }
 
   /** The Apex of a Fin, from its edge: the Session that started it, and that Session's conversation here. */

@@ -296,11 +296,15 @@ function ThreadRunPlace({ thread }: { thread: string }) {
   const handOff = live.running || live.background
   const local = !kept && check?.kind === "moves" && inWorktree && place.fins?.some((fin) => fin.state.kind !== "ended") ? check.local : undefined
   const taking = selected.length > 0
+  const quote = check?.kind === "moves" ? check.cloudFins : undefined
   const changed = selected.some((id) => !local?.some((fin) => fin.child === id))
+  const machines = selected.length + 1
+  const group = taking && quote && quote.available >= machines && !changed ? { cloud: true as const, withFins: selected, centsPerHour: quote.centsPerHour } : undefined
   const move = () => {
+    if (taking && !group) return
     setOpen(false)
     setAsking(false)
-    void moveToCloud(live.key, handOff)
+    void moveToCloud(live.key, handOff, undefined, group)
   }
   // The project's files Git leaves out go too once the person says so, asked here the first time, once per project.
   const unasked = carriedFilesToAsk(carried)
@@ -339,11 +343,11 @@ function ThreadRunPlace({ thread }: { thread: string }) {
         <p className="px-2 py-1.5 text-label text-faint">Where this thread runs</p>
         {!kept && check?.kind === "moves" && check.fins && place.fins?.some((fin) => fin.state.kind !== "ended") ? (
           <div className="px-2 pb-1.5 text-label text-muted-foreground" data-fin-move>
-            <p>{taking ? "Each selected Fin moves separately after the Thread. Keep both devices online until each move is confirmed." :
+            <p>{taking ? "Selected Fins move after the Thread. Keep this device online until each move is confirmed. Unselected Fins stay where they are." :
               check.fins === 1 ? "Your Fin keeps running where it is. Keep its device online for reports." : `Your ${check.fins} Fins keep running where they are. Keep their devices online for reports.`}</p>
             {local?.length ? (
               <fieldset className="mt-2">
-                <legend className="text-foreground">Move worktrees to the same device</legend>
+                <legend className="text-foreground">Move these worktrees with the Thread</legend>
                 {local.map(({ child, name }) => (
                   <label className="flex cursor-pointer items-center gap-2 py-1" key={child}>
                     <input type="checkbox" data-move-fin={child} checked={selected.includes(child)}
@@ -377,7 +381,10 @@ function ThreadRunPlace({ thread }: { thread: string }) {
           data={{ "data-thread-move-offer": true, "data-thread-handoff": handOff || undefined, "data-thread-move-kept": kept !== undefined || undefined }}
           icon={<CloudUploadIcon className="mt-0.5 size-3 shrink-0" />}
           title={handOff && !kept ? "Hand off to the cloud" : "Move to the cloud"}
-          detail={taking ? "Only a named device can take Fin worktrees. Clear the selection to move just the Thread to the cloud." : blocked ??
+          detail={blocked ?? (taking ? changed ? "The Fin list changed. Close this menu and choose again."
+            : group ? `${machines} cloud machines cost up to ${(machines * group.centsPerHour / 100).toLocaleString("en-US", { style: "currency", currency: "USD" })} per hour while running. Each uses a slot on your plan.`
+            : quote ? `Only ${quote.available} cloud slots are available. Select fewer Fins or move just the Thread.`
+            : "Cloud group moves are unavailable. Clear the selection to move just the Thread." :
             (check?.kind === "moves" && check.fins && place.fins?.some((fin) => fin.state.kind !== "ended")
               ? localWords("The Thread and its worktree move to the cloud. Fin reports follow the Thread. Wait for confirmation before closing this Mac.")
               : !inWorktree
@@ -386,8 +393,8 @@ function ThreadRunPlace({ thread }: { thread: string }) {
               ? localWords("The turn pauses after setup. It goes on there automatically. Keep this Mac awake until the move is confirmed.")
               : handOff
               ? localWords("What it left running in the background stops, and its worktree and every session go to a cloud machine at the same folder, where it's told what stopped. Wait for confirmation before closing this Mac.")
-              : localWords("Its worktree and every session go to a cloud machine, at the same folder, and pick up where they left off. Wait for confirmation before closing this Mac."))}
-          disabled={blocked !== undefined || !setup || taking}
+              : localWords("Its worktree and every session go to a cloud machine, at the same folder, and pick up where they left off. Wait for confirmation before closing this Mac.")))}
+          disabled={blocked !== undefined || !setup || (taking && !group)}
           onClick={start}
         />
         {!blocked && <SetupLine setup={setup?.reading} harness={harnessLabel(live.harness)} />}

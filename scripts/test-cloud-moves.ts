@@ -265,6 +265,14 @@ const CarryArrivalSchema = z.object({ carry: z.object({ sha256: z.string() }).lo
 const CarryPlanSchema = z.object({ carry: z.object({ ref: z.object({ sha256: z.string() }).loose(), manifest: MoveCarrySchema }).optional() }).loose()
 
 try {
+  {
+    const s = setup("group-selection")
+    s.work.running = "active"
+    const outcome = await s.moves.move(s.conversation, move(), { why: "asked" }, { to: { cloud: true, withFins: [randomUUID()], centsPerHour: 4 } })
+    assert.ok(outcome.kind === "kept-here" && /selection/.test(outcome.reason), JSON.stringify(outcome))
+    assert.equal(s.work.running, "active")
+    assert.equal(s.gateway.made.length, 0)
+  }
   // The real live index supplies both resident and recovered session metadata without journal reads or commits.
   {
     const world = new AgentsWorld({ root: join(root, "metadata-world"), script: () => "Done." })

@@ -128,6 +128,8 @@ export type PlaceTarget = z.infer<typeof PlaceTargetSchema>
  */
 export const PlacedSchema = z.lazy(() => z.object({
   target: PlaceTargetSchema,
+  /** Still on the source until the account confirms this particular handoff. */
+  moving: z.object({ thread: z.string().regex(/^t-[0-9a-f]{16}$/), move: z.uuid() }).optional(),
   /** Its Session and conversation where it runs, as its start answered them. */
   session: z.string().min(1).max(160).optional(),
   conversation: z.string().min(1).max(512).optional(),
