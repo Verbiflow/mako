@@ -2553,6 +2553,7 @@ export function installMockBridge() {
     return {
     useResetCredit: async (harness: string, name: string): Promise<ResetCreditOutcome> => {
       await new Promise((resolve) => setTimeout(resolve, 600))
+      if (harness === "claude" && name === "default") return "busy"
       if (harness !== "codex" || name !== "personal") return "no-credit"
       personalReset = true
       return "reset"
@@ -2581,6 +2582,16 @@ export function installMockBridge() {
             { usedPercent: 81, windowMinutes: 10_080, resetsAt: now + 3 * day, scope: "Opus" },
           ],
           balances: [{ label: "Extra usage", remaining: 37.6, total: 50, unit: "usd" }],
+          // Claude's kinds: a 5-hour reset it takes only at a limit, a model's own, and a weekly one.
+          resetCredits: {
+            available: 4,
+            expiresAt: loadedAt + 9 * day,
+            options: [
+              { id: "session-gift", kind: "session", label: "5-hour reset", description: "Refills the 5-hour limit.", available: 2, expiresAt: loadedAt + 9 * day, atLimitOnly: true },
+              { id: "launch-opus", kind: "model", scope: "Opus", label: "Opus reset", description: "Refills the Opus limit and gives back what it used of the week. It doesn't reset the whole week.", available: 1, expiresAt: loadedAt + 80 * day },
+              { id: "weekly-gift", kind: "weekly", label: "Weekly reset", description: "Refills the weekly limit.", available: 1, expiresAt: null },
+            ],
+          },
         },
         "claude:account-team": {
           status: "ok",
@@ -2604,7 +2615,7 @@ export function installMockBridge() {
           status: "ok",
           plan: "pro",
           windows: [{ usedPercent: 23, windowMinutes: 10_080, resetsAt: now + 4 * day }],
-          balances: [{ label: "Credits", remaining: 62_494, unit: "credits" }],
+          balances: [{ label: "Credits", remaining: 62_494, unit: "credits", prepaid: true }],
         },
         "codex:personal": personalReset
           ? {
@@ -2623,7 +2634,11 @@ export function installMockBridge() {
                 { usedPercent: 34, windowMinutes: 300, resetsAt: loadedAt + 48 * 60_000 },
                 { usedPercent: 92, windowMinutes: 10_080, resetsAt: loadedAt + 1.5 * day },
               ],
-              resetCredits: { available: 2, expiresAt: loadedAt + 22 * day },
+              resetCredits: {
+                available: 2,
+                expiresAt: loadedAt + 22 * day,
+                options: [{ id: "RateLimitResetCredit_mock", kind: "full", label: "Full reset", description: "Thanks for using Codex! You've been granted one free rate limit reset.", available: 2, expiresAt: loadedAt + 22 * day }],
+              },
             },
         "cursor:default": {
           status: "ok",

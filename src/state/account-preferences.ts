@@ -25,7 +25,7 @@ export function undoAppearance(): void {
 
 /** One preference this window keeps in its own prefs and the account keeps for every device. */
 type Followed = {
-  name: "theme" | "appearance" | "appearance.saved" | "keybindings" | "models.defaults" | "rail.apexes" | AgentSwitch
+  name: "theme" | "appearance" | "appearance.saved" | "keybindings" | "models.defaults" | "rail.apexes" | "limits.autoReset" | AgentSwitch
   read: () => JsonValue
   apply: (values: PreferenceValues) => void
   /** Whether this window's value is the person's to offer the account: an empty one is Mako's defaults. */
@@ -93,6 +93,13 @@ const FOLLOWED: Followed[] = [
   agentSwitch("agents.addServers", "agentsAddServers"),
   agentSwitch("agents.editRules", "agentsEditRules"),
   agentSwitch("agents.editHooks", "agentsEditHooks"),
+  {
+    // On by default: only the person's Off is theirs to offer the account.
+    name: "limits.autoReset",
+    read: () => prefsStore.get().autoResetCredits,
+    apply: (values) => values["limits.autoReset"] !== undefined && setIfChanged("autoResetCredits", values["limits.autoReset"]),
+    chosen: () => !prefsStore.get().autoResetCredits,
+  },
 ]
 
 /** What the host said last of each, as JSON: a change to prefs that only applies it isn't the person's, and isn't sent. */

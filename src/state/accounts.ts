@@ -8,7 +8,8 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { providers } from "@/state/providers"
 import { confirmAction } from "@/state/confirm"
 import { desktop } from "@/state/desktop"
-import { hasReset, nextReset, type AccountLimitOffer } from "@mako/host/contracts/account-usage"
+import { hasReset, nextReset, resetWords, type AccountLimitOffer } from "@mako/host/contracts/account-usage"
+import { openSettings } from "@/lib/open-settings"
 
 /**
  * Provider accounts — several logins per CLI, switchable.
@@ -38,6 +39,7 @@ import type {
   AccountUsage,
   AccountProviderInfo,
   HarnessAccount,
+  ResetCreditOption,
 } from "@/lib/types"
 import { accountIdentity } from "@/lib/account-identity"
 import { removalConfirmation } from "@/lib/account-removal"
@@ -236,6 +238,24 @@ export const accounts = {
     accountsStore.set((state) => ({ limitOffers: { ...state.limitOffers, [offer.harness]: offer } }))
   },
 
+  /**
+   * Mako spent `name`'s reset by itself at a limit that would have held work for hours (Settings › Usage): said once,
+   * with the wait it saved, since a reset is the person's to know about. Its new reading comes as any other.
+   */
+  autoReset(harness: string, name: string, reset: string, until: number | null) {
+    const account = accountsStore.get().accounts.find((entry) => entry.harness === harness && entry.name === name)
+    const provider = accountsStore.get().providers.find((entry) => entry.provider === harness)?.label ?? harness
+    const who = account ? accountIdentity(account) : provider
+    const saved = until !== null ? ` instead of waiting until ${resetWords(until, Date.now())}` : ""
+    toast(`Used a ${reset.toLowerCase()} on ${who}`, {
+      duration: ACTION_TOAST_MS,
+      description: `${provider} hit its limit, so its work goes on now${saved}.`,
+      action: { label: "Settings", onClick: () => openSettings("usage") },
+    })
+    // The limit's offer to switch is moot now: the account has its room back.
+    accounts.declineOffer(harness)
+  },
+
   /** Not now: the offer goes until the host makes the next one. */
   declineOffer(harness: string) {
     accountsStore.set((state) => {
@@ -303,16 +323,17 @@ export const accounts = {
   },
 
   /**
-   * Spend a reset credit, after the user confirms. One attempt id per
-   * confirmation: retrying a lost answer repeats it and spends nothing more.
+   * Spend a reset credit, after the user confirms: `option`, one of the reading's kinds, or the provider's next. One
+   * attempt id per confirmation: retrying a lost answer repeats it and spends nothing more. Held work on the account
+   * goes as soon as the host hears the reset.
    */
-  async useReset(harness: AccountProvider, name: string, label: string, attempt?: string) {
+  async useReset(harness: AccountProvider, name: string, label: string, option?: ResetCreditOption, attempt?: string) {
     const key = usageKey(harness, name)
     if (accountsStore.get().resetting) return
     if (!attempt) {
       const confirmed = await confirmAction({
-        title: "Use a reset credit?",
-        body: `This empties every ${label} limit on this account now. The credit is spent and can't be given back.`,
+        title: option ? `Use a ${option.label.toLowerCase()}?` : "Use a reset credit?",
+        body: `${option?.description ?? `This empties every ${label} limit on this account now.`} The reset is spent and can't be given back.`,
         confirm: "Use reset",
       })
       if (!confirmed) return
@@ -320,18 +341,26 @@ export const accounts = {
     const id = attempt ?? crypto.randomUUID()
     accountsStore.set({ resetting: key })
     try {
-      const outcome = await getMako().useResetCredit(harness, name, id)
-      if (outcome === "reset") toast.success(`${label} limits reset`, { duration: ACTION_TOAST_MS })
+      const outcome = await getMako().useResetCredit(harness, name, id, option?.id || undefined)
+      if (outcome === "reset") toast.success(`${label} limits reset`, { duration: ACTION_TOAST_MS, description: "Work waiting on this account goes on now." })
       else if (outcome === "nothing-to-reset")
-        toast(`Nothing to reset`, { duration: ACTION_TOAST_MS, description: `${label} had no limit to empty, so the credit wasn't spent.` })
+        toast(`Nothing to reset`, { duration: ACTION_TOAST_MS, description: `${label} had no limit to empty, so the reset wasn't used.` })
       else if (outcome === "no-credit")
-        toast.error("No reset credits left", { duration: ACTION_TOAST_MS })
+        toast.error("No resets left", { duration: ACTION_TOAST_MS })
+      else if (outcome === "busy")
+        toast(`${label} can't take a reset this minute`, {
+          duration: ACTION_TOAST_MS,
+          description: "Another reset may be going through. Nothing was used.",
+          action: { label: "Try again", onClick: () => void accounts.useReset(harness, name, label, option, crypto.randomUUID()) },
+        })
+      else if (outcome === "changed")
+        toast(`That reset is no longer on offer`, { duration: ACTION_TOAST_MS, description: "Nothing was used. The account's resets are read again." })
       else toast(`That reset was already used`, { duration: ACTION_TOAST_MS })
     } catch (error) {
       toast.error("The reset may not have gone through", {
         duration: ACTION_TOAST_MS,
         description: error instanceof Error ? error.message : String(error),
-        action: { label: "Try again", onClick: () => void accounts.useReset(harness, name, label, id) },
+        action: { label: "Try again", onClick: () => void accounts.useReset(harness, name, label, option, id) },
       })
     } finally {
       accountsStore.set({ resetting: undefined })

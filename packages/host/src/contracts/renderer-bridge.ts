@@ -904,8 +904,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** What an account's limits hold it to now (`HarnessAccounts.cooldowns`): out until a reset, checking again, or a throttle; per model where one model's. */
     accountCooldowns: (harness: AccountProvider, name: string) =>
       invokeTrustedHost<{ model?: string; reading: CooldownReading }[]>("mako:account-cooldowns", harness, name),
-    useResetCredit: (harness: AccountProvider, name: string, attempt: string) =>
-      invokeTrustedHost<ResetCreditOutcome>("mako:account-reset", harness, name, attempt),
+    useResetCredit: (harness: AccountProvider, name: string, attempt: string, credit?: string) =>
+      invokeTrustedHost<ResetCreditOutcome>("mako:account-reset", harness, name, attempt, credit),
 
     /* Model connections: gateways, local servers and endpoints, kept once and served through OpenCode. */
     modelConnections: () => invokeTrustedHost<ModelConnectionsSnapshot>("mako:model-connections"),

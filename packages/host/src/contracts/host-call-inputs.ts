@@ -427,7 +427,8 @@ const inputs = {
   "mako:account-login-wait": () => z.tuple([z.string()]),
   "mako:account-removal-plan": () => z.tuple([z.string(), z.string()]),
   "mako:account-remove": () => z.tuple([z.string(), z.string()]),
-  "mako:account-reset": () => z.tuple([z.string(), z.string(), z.string()]),
+  "mako:account-reset": () =>
+    z.tuple([z.string(), z.string(), z.string(), z.string().optional()]),
   "mako:account-select": () =>
     z.tuple([z.string(), z.union([z.null(), z.string()])]),
   "mako:account-usage": () => z.tuple([z.string(), z.string()]),

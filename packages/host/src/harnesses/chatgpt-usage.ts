@@ -58,7 +58,8 @@ function parseCredits(value: JsonValue | undefined): UsageBalance | null {
     stringValue(fields.get("balance")) ?? numberValue(fields.get("balance"))
   )
   if (!Number.isFinite(balance) || balance <= 0) return null
-  return { label: "Credits", remaining: balance, unit: "credits" }
+  // Prepaid: ChatGPT spends them by itself once the plan's windows are used up.
+  return { label: "Credits", remaining: balance, unit: "credits", prepaid: true }
 }
 
 /** The scope of the code review window, which the usage endpoint reads beside the plan's own. */

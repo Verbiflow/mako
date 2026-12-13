@@ -386,6 +386,10 @@ function apply(event: HostEvent) {
     accounts.offered(event.offer)
     return
   }
+  if (event.type === "account-auto-reset") {
+    accounts.autoReset(event.harness, event.name, event.reset, event.until)
+    return
+  }
   if (event.type === "account-removal") {
     // The window that asked already said it is waiting.
     if (event.event.status !== "pending") accounts.removal(event.harness, event.name, event.event)

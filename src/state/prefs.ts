@@ -132,6 +132,8 @@ export interface Prefs {
   agentsAddServers: boolean
   agentsEditRules: boolean
   agentsEditHooks: boolean
+  /** Settings › Usage: spend an account's reset by itself at a limit that would hold work for hours (`limits.autoReset`). */
+  autoResetCredits: boolean
   /**
    * The palette the theme wears (`appearance`, which follows the account; `contracts/appearance.ts`): none for Mako's
    * own. Kept here too, so a window paints it before the host answers.
@@ -264,6 +266,7 @@ const defaults: Prefs = {
   agentsAddServers: false,
   agentsEditRules: false,
   agentsEditHooks: false,
+  autoResetCredits: true,
   appearance: null,
   savedThemes: [],
   railNav: { search: true, inbox: true, pulls: true, automations: true, setup: false },
@@ -533,6 +536,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     agentsAddServers: readBoolean(value.agentsAddServers, defaults.agentsAddServers),
     agentsEditRules: readBoolean(value.agentsEditRules, defaults.agentsEditRules),
     agentsEditHooks: readBoolean(value.agentsEditHooks, defaults.agentsEditHooks),
+    autoResetCredits: readBoolean(value.autoResetCredits, defaults.autoResetCredits),
     // Parsed only when one is kept: Mako's own palette, the default, reads nothing at start.
     appearance: value.appearance === undefined || value.appearance === null ? null : (AppearanceSchema.safeParse(value.appearance).data ?? null),
     savedThemes: value.savedThemes === undefined ? [] : (SavedThemesSchema.safeParse(value.savedThemes).data ?? []),
