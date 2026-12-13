@@ -949,10 +949,11 @@ async function serveWindows() {
       // A desk page this app made, captured here for the window whose preview shows it: on the host's word that it does,
       // so its pixels never cross the host. None for a page another app made.
       if (channel === "mako:control-preview-page") {
-        const [conversationId, page] = own.of(channel).parse(raw)
+        const pageRequest = own.of(channel).parse(raw)
+        const [, page] = pageRequest
         const contents = deskPages?.(page)
         if (!contents || !runtime.info.previewPages) return encodeRuntimeValue(null)
-        const shown = PageShownSchema.parse(decodeRuntimeValue(await invokeRuntimeEncoded(runtime.socket, client.id, channel, [conversationId, page])))
+        const shown = PageShownSchema.parse(decodeRuntimeValue(await invokeRuntimeEncoded(runtime.socket, client.id, channel, pageRequest)))
         return encodeRuntimeValue(shown && !contents.isDestroyed() ? contents.getMediaSourceId(event.sender) : null)
       }
       // A tapped tab's frames, from the host's frame server beside its socket: never through the host's thread.

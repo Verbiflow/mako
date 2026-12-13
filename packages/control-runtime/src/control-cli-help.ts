@@ -1,4 +1,5 @@
 import { ControlFault } from "@mako/control/control"
+import { recordingMotionHelp } from "./control-agent-docs.js"
 import { CONTROL_HELP_TOPICS as controlHelpTopics } from "./control-session-protocol.js"
 
 interface CommandHelp {
@@ -182,7 +183,7 @@ export const controlCommands = new Map<string, CommandHelp>(
       output:
         "JSON recording receipt with id and target. Save it to stop/status later; command exit does not stop recording. Its timeline is timeline.jsonl, a journal appended during capture; the finished receipt names timeline.json instead.",
       notes:
-        "--input accepts {options:{cursor,keys,zoom,idle,maxDurationMs,...}}. The pointer glides into each target and clicks ripple; typed text shows as a hint (keys); zoom (on by default; zoom:false turns it off) eases toward the action and follows the pointer. Still stretches play for at most 0.7 s unless idle is \"keep\"; the timeline lists every cut. Rates depend on the backend; unsupported requests refuse. Requested/output fps does not establish distinct source fps. The receipt’s frames field counts source frames or retained samples, not encoded constant-rate frames; the encoder may duplicate frames.",
+        `--input accepts {options:{cursor,keys,zoom,idle,maxDurationMs,...}}. Clicks ripple and typed text appears in a hint (keys). ${recordingMotionHelp} Still stretches play for at most 0.7 s unless idle is "keep"; the timeline lists every cut. Rates depend on the backend; unsupported requests refuse. Requested/output fps does not establish distinct source fps. The receipt’s frames field counts source frames or retained samples, not encoded constant-rate frames; the encoder may duplicate frames.`,
       examples: [
         "mako-control record start --target-file target.json --directory ./recordings > recording.json",
       ],

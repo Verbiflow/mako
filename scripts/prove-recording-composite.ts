@@ -7,7 +7,7 @@
 // A scratch Chromium (its own profile, headless, with ownProfileChromiumFlags) draws a busy page, and its screencast
 // sends JPEGs as a recording receives them: 1920×1080 at a device pixel ratio of 1, and 1280×800 at 2 (whose JPEGs
 // Chrome sends larger than the video, so every picture is resized). One timeline of pointer moves, a click, typed keys
-// and the zoom that follows a click runs over each, through the product's own motion code (pointerAt, captionAt,
+// and the zoom that follows a click runs over each, through the product's own motion code (recordingPointerAt, captionAt,
 // zoomAt). Each frame is rendered twice: by RecordingRenderer as the TypeScript path does, and by the helper's `draw`
 // mode, which composes exactly as it does before encoding and writes the RGB out instead. The helper is driven by the
 // product's own wire code (HelperSprites, composedPictureBody).
@@ -26,7 +26,7 @@ import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 import { RECORDING_BACKGROUND, RecordingRenderer, type RecordingOverlay } from "../packages/control-runtime/src/recording-render.js"
 import { HelperSprites, premultiply } from "../packages/control-runtime/src/recording-encoder-process.js"
 import { againBody, composedPictureBody, helperCommandHeader, releaseBody, spriteBody } from "../packages/control-runtime/src/video-helper-composite.js"
-import { captionAt, pointerAt, zoomAt, type KeySample, type PointerSample } from "../packages/control-runtime/src/recording-motion.js"
+import { captionAt, recordingPointerAt, zoomAt, type KeySample, type PointerSample } from "../packages/control-runtime/src/recording-motion.js"
 
 const flag = (name: string) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.split("=").slice(1).join("=")
 const repo = resolve(import.meta.dirname, "..")
@@ -303,13 +303,13 @@ async function prove(name: string, frames: Captured[], viewport: { width: number
     const frame = { width: captured.width, height: captured.height, viewportWidth: captured.viewportWidth, viewportHeight: captured.viewportHeight, pageScaleFactor: captured.pageScaleFactor, offsetTop: captured.offsetTop }
     const view = { width: captured.viewportWidth, height: captured.viewportHeight }
     // As ControlRecording.overlayAt builds it.
-    const motion = pointerAt(pointers, at, view)
+    const motion = recordingPointerAt(pointers, at, view)
     const overlay: RecordingOverlay = {}
     if (motion.pose) overlay.pose = motion.pose
     if (motion.press) overlay.press = motion.press
     const caption = captionAt(keys, at)
     if (caption) overlay.caption = caption
-    const zoom = zooms ? zoomAt(pointers, at, motion, view) : undefined
+    const zoom = zooms ? zoomAt(pointers, at) : undefined
     if (zoom) overlay.zoom = zoom
     const layout = await renderer.layout(frame, at, overlay, width, height)
     const ids = sprites.place(layout, (id, sprite) => drawer.send("S", spriteBody(id, sprite.width, sprite.height, premultiply(sprite))), (id) => drawer.send("X", releaseBody(id)))

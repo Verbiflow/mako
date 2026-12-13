@@ -40,3 +40,12 @@ test("a start's launch digest is the same whatever order its fields come in, and
   for (const changed of [{ op: "start:other" }, { brief: { objective: "Fix the lexer" } }, { harness: "claude" }, { access: "auto" }, { source: "c".repeat(64) }, { model: "gpt-6" }, { fast: true }, { folder: "/Users/someone/project/app" }, { parentThread: "22222222-2222-4222-8222-222222222222" }])
     assert.notEqual(await cloudFinInputSha256({ ...launch(), ...changed }), digest, `${Object.keys(changed)[0]} changes it`)
 })
+
+test("a Fin move names the original start, both moves and the source generations", () => {
+  const id = "00000000-0000-4000-8000-000000000001"
+  const moving = { op: launch().op, parent: id, session: id, generation: 1, cloud: "t-1111111111111111", group: id, child: id, move: id, sessions: [{ id, generation: 2 }] }
+  const place = { op: `start:${id}:move:${id}`, inputSha256: "b".repeat(64), thread: "t-0123456789abcdef", repository: { url: "https://github.com/octocat/Hello-World" }, harness: "codex", moving }
+  assert.equal(CloudFinPlaceSchema.safeParse(place).success, true)
+  for (const change of [{ sessions: [] }, { generation: -1 }, { cloud: id }, { group: "missing" }])
+    assert.equal(CloudFinPlaceSchema.safeParse({ ...place, moving: { ...moving, ...change } }).success, false)
+})

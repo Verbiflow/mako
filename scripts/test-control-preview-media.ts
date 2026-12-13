@@ -27,6 +27,7 @@ const preview: ControlPreview = {
     target: "Owned tab",
     status: "running",
     updatedAt: 123,
+    sourceId: randomUUID(),
   },
   frame: {
     id: randomUUID(),
@@ -46,6 +47,10 @@ assert.ok(
   "Metadata stays small; image bytes do not expand"
 )
 const decoded = decodePreviewMedia(Uint8Array.from(packet))
+assert.equal(decoded?.activity.sourceId, preview.activity.sourceId)
+const legacy = { ...preview, activity: { ...preview.activity, sourceId: undefined } }
+assert.equal(decodePreviewMedia(Uint8Array.from(encode(legacy)))?.activity.sourceId, undefined)
+assert.throws(() => decodePreviewMedia(Uint8Array.from(encode({ ...preview, activity: { ...preview.activity, sourceId: "invalid" } }))))
 assert.deepEqual(
   Buffer.from(decoded!.frame!.image.bytes),
   preview.frame!.image.bytes

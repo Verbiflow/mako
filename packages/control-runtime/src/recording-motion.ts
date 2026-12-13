@@ -8,6 +8,7 @@ import {
   GLIDE_MAX_MS,
   PRESS_MS,
   glideStart,
+  easeOut,
   lastAt,
   pointerAt,
   type PointerFrame,
@@ -30,24 +31,17 @@ export interface KeySample {
 export const CAPTION_HOLD_MS = 1400
 /** Keys closer than this join one hint. */
 const CAPTION_JOIN_MS = 1500
-/** Zoom: how far in, how long before a click it starts and how long it stays after the last one. */
-export const ZOOM_SCALE = 1.6
-const ZOOM_IN_MS = 450
+/** Give an isolated click a little emphasis without moving its target across the screen. */
+export const ZOOM_SCALE = 1.18
+const ZOOM_IN_MS = 600
 const ZOOM_HOLD_MS = 1500
 const ZOOM_OUT_MS = 600
-/** The zoomed view follows the pointer through a low-pass of this long, so it pans smoothly rather than jumping. */
-const ZOOM_FOLLOW_MS = 320
-/**
- * How far ahead of the picture the timeline must be known: the longest glide, and a zoom's lead-in, start before the
- * input they show.
- */
-export const MOTION_LOOKAHEAD_MS = Math.max(GLIDE_MAX_MS, ZOOM_IN_MS) + 50
-/**
- * How far a recording that draws key hints or a zoom but no pointer trails capture: enough for the zoom's lead-in, the
- * lead every recording had before glides grew to 650 ms. A hint never shows ahead of its key, and a longer lead only
- * holds more source history; under an encoder stall it turned skipped slots into idle cuts in the receipt.
- */
-export const HINT_LOOKAHEAD_MS = ZOOM_IN_MS + 50
+/** A short sequence of different targets should read as taps on a single still picture. */
+const BURST_MS = 450
+const TAP_FADE_MS = 80
+/** The encoder needs to see the longest glide before drawing it. */
+export const MOTION_LOOKAHEAD_MS = GLIDE_MAX_MS + 50
+export const HINT_LOOKAHEAD_MS = 500
 
 /** Minimum-jerk easing, for the zoom: quick in the middle and settling at both ends. */
 export function ease(u: number) {
@@ -83,39 +77,91 @@ export interface ZoomFrame {
   y: number
 }
 
+const samePoint = (a: PointerSample, b: PointerSample) => a.x === b.x && a.y === b.y
+
+/** Keep recent rings visible across fast taps, without drawing a trail along a drag. */
+export const MAX_EARLIER_TAPS = 3
+
 /**
- * Optional zoom toward the action: it eases in before a click, follows the pointer while clicks keep coming, and
- * eases out once they stop.
+ * A fast script can cross the page between adjacent video frames. When even a straight flight would exceed
+ * the speed of a full-screen glide, dissolve at the endpoints. Keep the press on its own clock and never
+ * replace the path of a held drag. A move, down and up at one location count as one arrival.
  */
-export function zoomAt(samples: readonly PointerSample[], at: number, frame: PointerFrame, view: PointerView): ZoomFrame | undefined {
+export function recordingPointerAt(samples: readonly PointerSample[], at: number, view: PointerView): PointerFrame & { earlierTaps?: PointerSample[] } {
+  const frame = pointerAt(samples, at, view)
+  if (!frame.pose) return frame
+  const origin = { x: view.width / 2, y: view.height / 2 }
+  const diagonal = Math.hypot(view.width, view.height)
+  const cut = (index: number) => {
+    const target = samples[index]
+    const previous = samples[index - 1]
+    if (!target || previous?.pressed) return false
+    // Browser drags send ordinary move samples between down and up. Only dissolve on arrival at a tap.
+    const down = samples[index + 1]
+    if (!target.pressed && !(down?.pressed && samePoint(target, down) && down.at - target.at <= TAP_FADE_MS)) return false
+    const start = glideStart(samples, index, origin, diagonal)
+    if (start === undefined) return false
+    const from = previous ?? origin
+    const distance = Math.hypot(target.x - from.x, target.y - from.y)
+    return distance > 8 && target.at - start < GLIDE_MAX_MS * distance / diagonal
+  }
+  const index = lastAt(samples, at)
+  const current = samples[index]
+  const next = samples[index + 1]
+  if (next && cut(index + 1)) {
+    if (!current) return {}
+    const fade = Math.min(TAP_FADE_MS, next.at - current.at)
+    frame.pose = {
+      ...frame.pose, x: current.x, y: current.y, lean: 0, stretch: 1, travel: 0,
+      opacity: frame.pose.opacity * ease((next.at - at) / fade),
+    }
+  }
+  if (current) {
+    let arrival = index
+    while (arrival > 0 && at - samples[arrival]!.at < TAP_FADE_MS && samePoint(current, samples[arrival - 1]!)) arrival--
+    const age = at - samples[arrival]!.at
+    if (age < TAP_FADE_MS && cut(arrival)) frame.pose.opacity *= easeOut(age / TAP_FADE_MS)
+  }
+  if (frame.press) {
+    const earlierTaps: PointerSample[] = []
+    for (let i = index - 1; i >= 0 && earlierTaps.length < MAX_EARLIER_TAPS; i--) {
+      const tap = samples[i]!
+      if (at - tap.at >= PRESS_MS) break
+      if (tap.pressed && tap !== frame.press && !samples[i + 1]!.pressed && !samePoint(tap, frame.press)) earlierTaps.push(tap)
+    }
+    if (earlierTaps.length) return { ...frame, earlierTaps }
+  }
+  return frame
+}
+
+/**
+ * Anchor the camera to an isolated press, never to the travelling pointer. Start at the press so even an
+ * input in the first frame has a complete ease-in. The next move is visible within the encoder's lookahead.
+ * Pull back before it lands, without starting a zoom at either end of a burst.
+ */
+export function zoomAt(samples: readonly PointerSample[], at: number): ZoomFrame | undefined {
+  const index = lastAt(samples, at)
+  const current = samples[index]
+  if (!current) return
+  let next = index + 1
+  while (samples[next] && samples[next]!.at <= at + GLIDE_MAX_MS && samePoint(current, samples[next]!)) next++
+  const nextMove = samples[next]?.at ?? Infinity
+  let first = index
+  const oldest = at - ZOOM_HOLD_MS - ZOOM_OUT_MS - BURST_MS
+  while (first > 0 && samples[first]!.at > oldest && samePoint(current, samples[first - 1]!)) first--
+  const previous = samples[first - 1]
   let amount = 0
-  for (let i = lastAt(samples, at + ZOOM_IN_MS); i >= 0; i--) {
+  for (let i = index; i >= first; i--) {
     const sample = samples[i]!
-    if (at - sample.at > ZOOM_HOLD_MS + ZOOM_OUT_MS) break
-    if (!sample.pressed) continue
-    const lead = sample.at - at
-    const level = lead > 0
-      ? 1 - lead / ZOOM_IN_MS
-      : -lead <= ZOOM_HOLD_MS
-        ? 1
-        : 1 - (-lead - ZOOM_HOLD_MS) / ZOOM_OUT_MS
-    amount = Math.max(amount, ease(level))
-    if (amount >= 1) break
+    const age = at - sample.at
+    if (age >= ZOOM_HOLD_MS + ZOOM_OUT_MS) break
+    if (!sample.pressed || nextMove - sample.at < BURST_MS) continue
+    if (previous && sample.at - previous.at < BURST_MS) break
+    amount = Math.max(amount, ease(Math.min(age / ZOOM_IN_MS, (ZOOM_HOLD_MS + ZOOM_OUT_MS - age) / ZOOM_OUT_MS)))
+    if (amount === 1) break
   }
-  if (amount <= 0 || !frame.pose) return
-  // Follow the pointer through the average of where it was over the last moments: the camera trails and settles.
-  let x = 0,
-    y = 0,
-    weight = 0
-  for (let step = 0; step <= 4; step++) {
-    const pose = step ? pointerAt(samples, at - (ZOOM_FOLLOW_MS * step) / 4, view).pose : frame.pose
-    if (!pose) break
-    const w = 5 - step
-    x += pose.x * w
-    y += pose.y * w
-    weight += w
-  }
-  return { scale: 1 + (ZOOM_SCALE - 1) * amount, x: x / weight, y: y / weight }
+  amount *= ease((nextMove - at) / GLIDE_MAX_MS)
+  if (amount > 0) return { scale: 1 + (ZOOM_SCALE - 1) * amount, x: current.x, y: current.y }
 }
 
 /**
@@ -126,15 +172,15 @@ export function nextMotionAt(samples: readonly PointerSample[], keys: readonly K
   const origin = { x: view.width / 2, y: view.height / 2 },
     diagonal = Math.hypot(view.width, view.height)
   const index = lastAt(samples, after)
+  if (index >= 0 && after - samples[index]!.at < TAP_FADE_MS) return after
   const press = lastPress(samples, index)
-  if (press >= 0 && after - samples[press]!.at < Math.max(PRESS_MS, zoom ? ZOOM_HOLD_MS + ZOOM_OUT_MS + ZOOM_FOLLOW_MS : 0)) return after
+  if (press >= 0 && after - samples[press]!.at < Math.max(PRESS_MS, zoom ? ZOOM_HOLD_MS + ZOOM_OUT_MS : 0)) return after
   const keyIndex = lastAt(keys, after)
   if (keyIndex >= 0 && after - keys[keyIndex]!.at < CAPTION_HOLD_MS) return after
   let next = keys[keyIndex + 1]?.at ?? Infinity
   for (let i = index + 1; i < samples.length; i++) {
     const start = glideStart(samples, i, origin, diagonal) ?? samples[i]!.at
-    const lead = zoom && samples[i]!.pressed ? samples[i]!.at - ZOOM_IN_MS : Infinity
-    next = Math.min(next, start, lead)
+    next = Math.min(next, start)
     if (samples[i]!.at > next) break
   }
   return Math.max(after, next)

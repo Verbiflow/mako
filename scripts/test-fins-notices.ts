@@ -4,11 +4,15 @@
 // tables on both ends; no network beyond this process, and no provider, account or machine.
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
+import { Git } from "@mako/git"
+import { MACHINE_SAVE_MAX_BYTES, MachineSaveSchema, type MachineSave } from "@mako/protocol/saves"
+import { openMachineTracker } from "@mako/host/conversations/machine-tracker"
+import { openArriving } from "@mako/host/conversations/move-arrival"
 import type { Actor, ClientSession, Json, Operation, ServedRuntime } from "@mako/protocol"
 import { type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinReservation, type CloudFinStart } from "@mako/protocol/cloud-fins"
 import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway"
@@ -18,8 +22,9 @@ import {
 } from "@mako/protocol/tree-notices"
 import { APEX_MAIL_CAPABILITY } from "@mako/protocol/apex-mail"
 import { linkAdvertisement } from "@mako/host/base/advertiser"
+import { isJsonObject } from "@mako/host/base/json-values"
 import { unwatchedWork } from "@mako/host/base/event-loop"
-import { ReportSchema, type AgentsNoticeCall, type AgentsNoticeFrom, type AgentsNoticeInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
+import { ORCHESTRATION_VERSION, ReportSchema, type AgentsNoticeCall, type AgentsNoticeFrom, type AgentsNoticeInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
 import type { AgentsStarted, AgentsStartResult } from "@mako/host/contracts/agent-tools"
 import { GATEWAY_RUNTIME_ALLOWED, MACHINE_ALLOWED, runtimeAllows } from "@mako/host/contracts/gateway-allowed"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
@@ -75,6 +80,7 @@ interface Posted {
 
 /** One account: its gateway, an Apex's device, its cloud machines, and its machine route for notices. */
 interface Tree {
+  saved?: MachineSave
   gateway: FakeGateway
   /** The machine route's base, as a machine's link names its gateway. */
   url: string
@@ -117,6 +123,10 @@ async function tree(): Promise<Tree> {
   const server: Server = createServer((request, response) => {
     void (async () => {
       const text = await body(request)
+      if (request.url?.endsWith("/save")) {
+        if (request.method === "PUT") made.saved = MachineSaveSchema.parse(JSON.parse(text.toString("utf8")))
+        return void response.writeHead(200).end(JSON.stringify({ generation: 1, save: made.saved ?? null }))
+      }
       const machine = [...made.machines.keys()].find((name) => request.url === machineNoticesPath(name))
       const authorized = machine !== undefined && request.headers.authorization === `Bearer ${made.credentials.get(machine)}`
       const seen: Posted = { machine: machine ?? "", notice: TreeNoticeSchema.safeParse(JSON.parse(text.toString("utf8"))).data?.id ?? "", contentLength: request.headers["content-length"], bytes: text.length, authorized }
@@ -178,6 +188,7 @@ function machine(account: Tree, name: string, script: Script): Machine {
     root: join(root, `${name}-${randomUUID().slice(0, 8)}`),
     script,
     noRoomWatch: true,
+    transcripts: true,
     // As a machine's host has it: a place link with nobody signed in, which every call through it says.
     away: { self: async () => undefined, devices: async () => [], call: async () => { throw new Error("This device isn't signed in to Mako.") } },
     post: accountNotices(() => link),
@@ -303,7 +314,7 @@ const held: Script = async (turn) => {
 }
 
 /** A started tree: an Apex on its device, online and advertising, and one Fin of its own on a cloud machine, linked. */
-async function placed(how: { online?: boolean; linked?: boolean } = {}) {
+async function placed(how: { online?: boolean; linked?: boolean; objective?: string } = {}) {
   const account = await tree()
   const mac = apexDevice(account)
   const cloud = machine(account, "m-00000000000000a1", held)
@@ -313,7 +324,7 @@ async function placed(how: { online?: boolean; linked?: boolean } = {}) {
   mac.owns.push(session)
   if (how.online !== false) await mac.online()
   account.next = cloud
-  const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the parser." }, harness: "codex", name: "parser", place: "cloud", clientKey: "k1", cwd: mac.world.root }))
+  const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: how.objective ?? "Fix the parser." }, harness: "codex", name: "parser", place: "cloud", clientKey: "k1", cwd: mac.world.root }))
   assert.ok(fin.child, "the start answered its Fin")
   const there = cloud.world.store.edges().of(fin.child)
   assert.ok(there?.remote, "the machine's host wrote its edge, naming its Apex elsewhere")
@@ -356,6 +367,90 @@ async function deliver(to: ApexDevice, delivery: Delivered, actor: Actor = { kin
 /** The notice the Fin's host posts for `report`, stamped as the account stamps it for a cloud machine. */
 function deliveryOf(edge: ThreadParent, report: Report, cloud: Machine, seq = 1): Delivered {
   return { id: noticeIdOf(edge.child, report.id), parent: { thread: edge.parent, session: edge.parentSession }, child: edge.child, report, from: { op: edge.op, place: { kind: "cloud", thread: cloud.thread, machine: cloud.name, generation: 1 }, seq, at: 1 } }
+}
+
+/** A replacement gets only the machine save and the harness records. Its store starts empty. */
+async function replaced(large = false): Promise<void> {
+  const world = await placed({ linked: false, ...large && { objective: "語".repeat(100_000) } })
+  const { cloud, mac, account, apex, there, conversation } = world
+  const git = new Git()
+  const gateway = { machine: cloud.name, gatewayUrl: account.url, credential: "test" }
+  const records = () => ({ id: account.url, base: account.url, authorization: "Bearer test" })
+  const tracker = ({ world: host }: Machine) => openMachineTracker({
+    git, jobs: host.jobs, dataRoot: host.root, gateway: () => gateway, records, workspace: () => host.root,
+    store: () => host.store, redactFin: (edge) => edge, remembered: () => null, sendRecords: async () => [],
+    live: { summaries: () => host.live.summaries(), activeRequest: () => null, continueTurn: () => assert.fail("no saved turn") },
+    arrival: {
+      git, records, workspace: () => host.root, savedFolder: () => host.root, workspaceProblem: () => undefined,
+      workspaceSettled: async () => ({ path: host.root }), warm: async () => {}, stage: async () => [],
+      installed: () => null, signedIn: () => true, label: (name) => name, scratch: host.root,
+      receive: async (_link, sessions) => sessions.map(({ harness, nativeId }) => ({
+        harness, nativeId, pulled: { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 },
+        restored: { kind: "restored", path: join(host.root, nativeId), files: 1, rows: 0, ms: 1 },
+      })),
+      take: (handoff, adopt) => { host.store.takeArrival({ handoff, adopt, operationId: handoff.move, actor: host.store.person() }) },
+      open: (session) => {
+        writeFileSync(session.path, "")
+        return openArriving(host.live, async () => undefined, session)
+      },
+    },
+  })
+  try {
+    const bound = { key: "run-id", name: "limited", places: ["cloud"] }
+    cloud.world.store.keepApiRun(there.child, bound)
+    const first = tracker(cloud)
+    await first.saves.settle("before replacement")
+    first.saves.stop()
+    assert.ok(account.saved?.handoff, first.saves.state().failing)
+    assert.ok(Buffer.byteLength(JSON.stringify(account.saved)) <= MACHINE_SAVE_MAX_BYTES)
+    assert.equal(cloud.world.agents.carriedTree(there.child), undefined)
+    await cloud.close()
+    const next = machine(account, cloud.name, held)
+    next.thread = cloud.thread
+    account.gateway.finMachine({ op: there.op, thread: next.thread, machine: next.name, generation: 2, apex: account.apex! })
+    const second = tracker(next)
+    assert.equal(await second.restore(gateway, 1), undefined)
+    const saved = account.saved.handoff
+    assert.ok(isJsonObject(saved))
+    // A different child, another start under the same Session, or a local route cannot acquire this Thread.
+    const { remote, ...local } = there
+    for (const edge of [
+      { ...there, child: randomUUID() }, { ...there, op: there.op + "-other" }, local,
+      { ...there, remote: { ...remote, access: "deny" }, asked: { ...there.asked, access: "full" } },
+    ]) {
+      account.saved.handoff = { ...saved, fin: { edge } }
+      await assert.rejects(second.restore(gateway, 2), /saved Fin does not match/)
+    }
+    assert.equal(next.world.store.thread(there.child), undefined)
+    assert.equal(next.world.starts.length, 0)
+    account.saved.handoff = saved
+    assert.equal((await second.restore(gateway, 2))?.from, 1)
+    second.saves.stop()
+    assert.equal(next.world.store.journalPlacement(conversation)?.thread, there.child)
+    const read = await mac.world.agents.read(apex.caller, { child: there.name })
+    assert.ok("text" in read, JSON.stringify(read))
+    const kept = next.world.store.edges().byOp(there.op)
+    assert.deepEqual(next.world.store.apiRun(there.child), bound)
+    if (!large) assert.deepEqual(kept, there)
+    const parent = { device: mac.id, thread: there.parent, session: there.parentSession, access: "auto" as const }
+    const stranger = await next.world.agents.read({ kind: "apex", ...parent, device: randomUUID() }, { child: there.child })
+    assert.ok("refused" in stranger && stranger.refused === "unknown-child")
+    const repeat = await next.world.agents.place({
+      version: ORCHESTRATION_VERSION, op: there.op, clientKey: "k1", parent, brief: there.asked.brief, name: there.name,
+      harness: "codex", access: parent.access, workspace: { folder: next.world.root, source: SOURCE },
+    })
+    assert.ok("deduped" in repeat && repeat.deduped && repeat.child === there.child && repeat.sourceSha256 === SOURCE.sha256)
+    assert.equal(next.world.starts.length, 1)
+    assert.equal(next.world.prompts.length, 0, "the start was not replayed")
+    next.link("credential-2")
+    const told = await next.world.agents.report(next.world.caller(conversation), { status: "done", summary: "Restored.", question: "Proceed?", clientKey: "after" })
+    assert.ok(!("refused" in told), JSON.stringify(told))
+    await until("the restored Fin's report", () => summaries(mac, there.child).includes("Restored."))
+    const sent = await mac.world.agents.send(apex.caller, { to: there.name, text: "Continue.", clientKey: "continue" })
+    assert.ok(!("refused" in sent), JSON.stringify(sent))
+    await until("the restored Fin to hear its parent", () => next.world.prompts.some((prompt) => prompt.text.includes("Continue.")))
+    console.log("replacement: the parent read and directed its Fin, and heard its report under the original start")
+  } finally { await world.close() }
 }
 
 /** A cloud Fin's reports reach its Apex's device once each, in order, as the account's delivery, and the machine holds nothing after. */
@@ -794,6 +889,8 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["order", reachesInOrder],
   ["apex-off", apexOffThenOn],
   ["restart", finHostRestarts],
+  ["replacement", replaced],
+  ["replacement-large", () => replaced(true)],
   ["repeat", repeatAndStaleOwner],
   ["impostor", impostor],
   ["trust", onlyTheAccountSaysFrom],

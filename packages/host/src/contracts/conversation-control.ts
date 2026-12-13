@@ -242,6 +242,8 @@ export const ContextTransferSchema = z.lazy(() => z.object({
   /** Internal same-harness transcript replacement; never a caller-supplied resume/fork verdict. */
   compaction: z.object({ recoveryId: z.string().uuid(), bindingId: z.string().uuid() }).optional(),
   input: TransferInputSchema,
+  /** Whether the host marked this delivery to leave other questions open. */
+  preserveQuestions: z.literal(true).optional(),
   /** Who asked for the handoff; kept beside the caller's input, never read from it. */
   actor: ActorSchema.optional(),
   /** The cut-short turn a reconnect carries on, set by the host and never by the caller. */

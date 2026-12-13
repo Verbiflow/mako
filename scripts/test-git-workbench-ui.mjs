@@ -518,6 +518,38 @@ async function check() {
     console.log("Files list: twelve files flat with their folders, letters only for a conflict, deleted struck through, the staging box under the pointer; a thirteenth folds into the tree, by folder or nested")
 
     window.setContentSize(1200, 900)
+    // The first status has no loaded entry to mark stale. Four edits with the same counts still need a fresh read.
+    await fixture(`
+      m.selectProject('/fixture/refresh', 1)
+      window.originalDiff = window.mako.gitDiff
+      window.reads = []
+      window.mako.gitDiff = async (path) => {
+        const contents = window.revision
+        window.reads.push(contents)
+        if (contents === "old") await new Promise(resolve => { window.releaseDiff = resolve })
+        return { path, binary: false, oldFile: { name: path, contents: "start" }, newFile: { name: path, contents } }
+      }
+      window.revision = "old"
+      m.setPref('changesView', 'review')
+    `)
+    await until("Boolean(window.releaseDiff)")
+    const refresh = (revision) => fixture(`
+      window.revision = ${JSON.stringify(revision)}
+      m.store.set({ git: { ...m.store.get().git } })
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    `)
+    for (const version of ["one", "two", "three", "four"]) await refresh(version)
+    await evaluate("window.releaseDiff()")
+    const added = (text) => `[...document.querySelectorAll('[data-review-stream] diffs-container')].some(node => [...node.shadowRoot.querySelectorAll('[data-line]')].some(line => line.textContent.includes(${JSON.stringify(text)})))`
+    await until(added("four"))
+    assert.deepEqual(await evaluate("window.reads"), ["old", "four"])
+    await evaluate("document.querySelector('[data-review-file] input').click()")
+    await refresh("five")
+    await until(added("five"))
+    assert.equal(await evaluate("document.querySelector('[data-review-file] input').checked"), false, "different contents clear Viewed")
+    await fixture("window.mako.gitDiff = window.originalDiff; m.setPref('changesView', 'files')")
+    await until("!document.querySelector('[data-review-stream]')")
+
     await fixture("m.selectProject('/fixture/review', 5000)")
     const diffsBefore = await fixture("return m.calls.diffs")
     await evaluate("import('/src/dev/git-workbench-check.tsx').then(m => m.setPref('changesView', 'review'))")

@@ -1,4 +1,4 @@
-import { startElementPick, type BrowserService, type ElementPickSession } from "@mako/control-runtime/browser"
+import { freezeFrame, startElementPick, type BrowserService, type ElementPickSession } from "@mako/control-runtime/browser"
 import type { MethodTable } from "../base/methods.js"
 import { hostWarn } from "../base/host-log.js"
 import {
@@ -7,7 +7,8 @@ import {
   type ElementPickRequest,
   type ElementPickState,
   type ElementPickTab,
-  type ElementPickTarget,
+  type FreezeStatus,
+  type FrozenFrame,
   type ElementPickTargets,
 } from "../contracts/element-picks.js"
 import type { ControlPreviews } from "./previews.js"
@@ -24,6 +25,7 @@ interface Entry {
   owner: string
   state: ElementPickState
   session?: ElementPickSession
+  stop: AbortController
   changed: Set<() => void>
   expiry?: NodeJS.Timeout
 }
@@ -36,6 +38,7 @@ interface Entry {
  */
 export class ElementPicks {
   private readonly picks = new Map<string, Entry>()
+  private review?: { id: string; stop: AbortController; check?: () => Promise<FreezeStatus> }
   private readonly browser: BrowserService
   private readonly previews: ControlPreviews
   private readonly platform: "mac" | "other"
@@ -80,30 +83,93 @@ export class ElementPicks {
     return { browsers, tabs }
   }
 
+  /** A held preview frame in the desk can predate a tab switch on the host. */
+  sourceMatches(conversation: string, source: string): boolean {
+    const preview = this.previews.browserTab(conversation, source)
+    return preview !== null && this.browser.hasBinding(preview.target)
+  }
+
+  /** Each deliberate freeze gets its own frame. A dropped call cannot silently capture a later one. */
+  async freeze(request: ElementPickRequest): Promise<FrozenFrame> {
+    const preview = "conversation" in request ? this.previews.browserTab(request.conversation, request.source) : null
+    const target = "target" in request ? request.target : preview?.target
+    if (!target) throw new Error("The preview changed. Freeze it again.")
+    this.review?.stop.abort()
+    for (const entry of this.picks.values()) this.stop(entry, "A review started.")
+    const stop = new AbortController()
+    const { signal } = stop
+    this.review = { id: request.id, stop }
+    const expiry = setTimeout(() => stop.abort(), 10 * 60_000)
+    expiry.unref()
+    signal.addEventListener("abort", () => {
+      clearTimeout(expiry)
+      if (this.review?.stop === stop) this.review = undefined
+    }, { once: true })
+    preview?.signal.addEventListener("abort", () => stop.abort(), { signal })
+    try {
+      const setup = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      const tab = await this.browser.borrow(`mako:review:${request.id}`, target.browser, target.tab,
+        setup, preview?.target, "review")
+      if (setup.aborted || !tab.current()) {
+        await tab.release()
+        throw new Error("The review closed.")
+      }
+      const result = await freezeFrame(tab, request.id, signal)
+      signal.throwIfAborted()
+      this.review.check = result.check
+      return result.frame
+    } catch {
+      stop.abort()
+      throw new Error("Couldn’t freeze this view safely. Try again when the page is still.")
+    }
+  }
+
+  async check(id: string): Promise<FreezeStatus> {
+    const review = this.review
+    if (review?.id !== id || !review.check) return "gone"
+    const status = await review.check()
+    if (status === "gone") review.stop.abort()
+    return this.review === review ? status : "gone"
+  }
+
   /** Start a pick and resolve once its overlay is up in the page; a repeated id answers with that pick's state. */
   async start(request: ElementPickRequest): Promise<ElementPickState> {
     const known = this.picks.get(request.id)
     if (known) return known.state
-    const target = "target" in request ? request.target : this.conversationTab(request.conversation)
+    const preview = "conversation" in request ? this.previews.browserTab(request.conversation, request.source) : null
+    const target = "target" in request ? request.target : preview?.target
+    if (!target) return { status: "cancelled", by: "page", reason: "The preview changed. Pick the element again." }
+    this.review?.stop.abort()
     for (const other of this.picks.values())
-      if (other.state.status === "picking") other.session?.cancel("Another pick started.")
+      if (other.state.status === "picking") this.stop(other, "Another pick started.")
     const entry: Entry = {
       id: request.id,
       owner: `mako:element-pick:${request.id}`,
       state: { status: "picking", title: "", url: "" },
       changed: new Set(),
+      stop: new AbortController(),
     }
     this.picks.set(request.id, entry)
+    const signal = entry.stop.signal
+    preview?.signal.addEventListener("abort", () => this.stop(entry, "The preview changed. Pick the element again."), { signal })
     try {
-      const tab = await this.browser.borrow(entry.owner, target.browser, target.tab, AbortSignal.timeout(15_000))
-      const listed = await this.browser.pageTabs(target.browser, AbortSignal.timeout(5_000)).catch(() => [])
+      const listed = await this.browser.pageTabs(target.browser, AbortSignal.any([signal, AbortSignal.timeout(5_000)])).catch(() => [])
       const found = listed.find((page) => page.tab === target.tab)
+      if (signal.aborted) return entry.state
+      const tab = await this.browser.borrow(entry.owner, target.browser, target.tab, AbortSignal.any([signal, AbortSignal.timeout(15_000)]), preview?.target)
+      if (signal.aborted) {
+        await tab.release()
+        return entry.state
+      }
       entry.session = await startElementPick(tab, { limit: PICK_LIMIT, platform: this.platform })
+      if (signal.aborted) {
+        entry.session.cancel("The pick ended.")
+        return entry.state
+      }
       entry.state = { status: "picking", title: found?.title ?? "", url: found?.url ?? "" }
-      void entry.session.outcome.then((outcome) =>
-        this.settle(entry, outcome.status === "picked" ? outcome : { status: "cancelled", by: outcome.by, reason: outcome.reason })
-      )
+      void entry.session.outcome.then((outcome) => this.settle(entry, outcome))
     } catch (error) {
+      if (signal.aborted) return entry.state
       const reason = error instanceof Error ? error.message : String(error)
       hostWarn("browser", "element pick failed to start", { reason })
       this.settle(entry, { status: "cancelled", by: "mako", reason: `Mako couldn’t start the pick: ${reason}` })
@@ -130,27 +196,32 @@ export class ElementPicks {
 
   /** End a pick from Mako; repeating it changes nothing. */
   cancel(id: string): ElementPickState | null {
+    if (this.review?.id === id) this.review.stop.abort()
     const entry = this.picks.get(id)
-    entry?.session?.cancel("Cancelled in Mako.")
+    if (entry) this.stop(entry, "Cancelled in Mako.")
     return entry?.state ?? null
   }
 
   close(): void {
+    this.review?.stop.abort()
     for (const entry of this.picks.values()) {
-      entry.session?.cancel("Mako closed.")
+      this.stop(entry, "Mako closed.")
       clearTimeout(entry.expiry)
     }
     this.picks.clear()
   }
 
-  private conversationTab(conversationId: string): ElementPickTarget {
-    const target = this.previews.browserTab(conversationId)
-    if (!target) throw new Error("This conversation isn’t showing a browser tab.")
-    return target
+  private stop(entry: Entry, reason: string) {
+    if (entry.state.status !== "picking") return
+    entry.session?.cancel(reason)
+    this.settle(entry, { status: "cancelled", by: "mako", reason })
   }
 
   private settle(entry: Entry, state: ElementPickState) {
+    if (entry.state.status !== "picking") return
     entry.state = state
+    entry.stop.abort()
+    entry.session = undefined
     for (const wake of entry.changed) wake()
     clearTimeout(entry.expiry)
     entry.expiry = setTimeout(() => {
@@ -163,6 +234,9 @@ export class ElementPicks {
 /** Element picks: the tabs, a pick, its wait and its cancel. */
 export function declareElementPickMethods(methods: MethodTable, picks: ElementPicks): void {
   methods.handle("mako:element-pick-targets", () => picks.targets())
+  methods.handle("mako:element-pick-source", (conversation: string, source: string) => picks.sourceMatches(conversation, source))
+  methods.handle("mako:element-pick-freeze", (request: ElementPickRequest) => picks.freeze(request))
+  methods.handle("mako:element-pick-check", (id: string) => picks.check(id))
   methods.handle("mako:element-pick-start", (request: ElementPickRequest) => picks.start(request))
   methods.handle("mako:element-pick-wait", (id: string, waitMs: number) => picks.wait(id, waitMs))
   methods.handle("mako:element-pick-cancel", (id: string) => picks.cancel(id))

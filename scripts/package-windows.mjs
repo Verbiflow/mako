@@ -9,6 +9,8 @@ import { basename, dirname, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build, Platform, Arch } from "electron-builder"
 import { extractFile, listPackage } from "@electron/asar"
+import { releaseSigning } from "./release-signing.mjs"
+import { verifySignedHelper, verifyWindowsSigning } from "./verify-windows-signing.mjs"
 import { auditPackage } from "./audit-package.mjs"
 import { assertPackagedImports } from "./test-packaged-imports.mjs"
 import { assertCursorSdkPatched } from "./patch-cursor-sdk.mjs"
@@ -45,6 +47,12 @@ assert.ok(
   args.every((arg) => arg === "--dir" || arg === "--sign-untagged" || arg.startsWith("--output=") || arg.startsWith("--arch=")),
   "Use --dir, --arch=x64|arm64, --sign-untagged and/or --output=<directory>"
 )
+const signing = releaseSigning("windows", process.env, args.includes("--sign-untagged"))
+const signed = signing.kind !== "unsigned"
+assert.ok(
+  !signed || process.env.GITHUB_REF?.startsWith("refs/tags/v") || args.includes("--sign-untagged"),
+  "Signing credentials are set, but this build isn't a version tag's: only a release is signed. Pass --sign-untagged to sign it anyway."
+)
 assert.equal(process.platform, "win32", "Package Windows on Windows: the native modules installed are this machine's")
 const arch = args.find((arg) => arg.startsWith("--arch="))?.slice(7) ?? process.arch
 assert.ok(arch === "x64" || arch === "arm64", `Mako for Windows is x64 or arm64, not ${arch}`)
@@ -53,11 +61,6 @@ const output = resolve(args.find((arg) => arg.startsWith("--output="))?.slice(9)
 
 const FileSetSchema = z.object({ from: z.string(), to: z.string(), filter: z.array(z.string()).optional() }).passthrough()
 const NoticeSchema = z.enum(["LICENSE", "NOTICE"])
-const signing = windowsSigning(process.env)
-assert.ok(
-  signing.kind === "unsigned" || process.env.GITHUB_REF?.startsWith("refs/tags/v") || args.includes("--sign-untagged"),
-  "Signing credentials are set, but this build isn't a version tag's: only a release is signed. Pass --sign-untagged to sign it anyway."
-)
 const pkgSource = JSON.parse(await readFile(join(project, "package.json"), "utf8"))
 /** Windows's helpers beside `Mako.exe`, as `build.win.extraFiles` declares them (the video helper, the control driver). */
 /** The helpers built here, each by its script with `--require`: the host's native security helper, which it runs from beside `Mako.exe`. */
@@ -156,7 +159,7 @@ try {
   const makoCloud = process.env.MAKO_CLOUD_URL ? new URL(process.env.MAKO_CLOUD_URL).origin : undefined
   if (makoCloud) assert.match(makoCloud, /^https:\/\//, "MAKO_CLOUD_URL must be an https origin to bake into a package")
   else if (!args.includes("--dir")) console.warn("::warning::MAKO_CLOUD_URL is unset: this release can't sign in to the Mako cloud or send telemetry")
-  const extraMetadata = { ...pkg.build.extraMetadata, makoDistribution: signing.kind === "unsigned" ? "unsigned" : "signed", makoBuild, ...(makoCloud && { makoCloud }) }
+  const extraMetadata = { ...pkg.build.extraMetadata, makoDistribution: signed ? "signed" : "unsigned", makoBuild, ...(makoCloud && { makoCloud }) }
   const buildConfig = { ...pkg.build, extraMetadata }
   const workspaceFiles = buildConfig.files.flatMap((entry) => {
     const parsed = FileSetSchema.safeParse(entry)
@@ -169,6 +172,7 @@ try {
     config,
     JSON.stringify({
       ...buildConfig,
+      forceCodeSigning: signed,
       // The app speaks English; Chromium's other 54 UI locales are 40 MB nothing reads.
       electronLanguages: ["en-US"],
       npmRebuild: false,
@@ -204,7 +208,7 @@ try {
         // A per-user install: no administrator, and none asked for at launch.
         requestedExecutionLevel: "asInvoker",
         extraFiles: helpers.map((helper) => ({ from: join(stage, helper.from), to: helper.to })),
-        ...signing.win,
+        ...(signed ? signing.win : { signExecutable: false }),
       },
       nsis: {
         oneClick: true,
@@ -228,6 +232,7 @@ try {
     config,
   })
 
+  const installer = args.includes("--dir") ? undefined : join(output, artifactName.replace("${productName}", pkg.build.productName).replace("${arch}", arch).replace("${ext}", "exe"))
   const app = join(output, arch === "x64" ? "win-unpacked" : `win-${arch}-unpacked`)
   const resources = join(app, "resources")
   const archive = join(resources, "app.asar")
@@ -235,6 +240,10 @@ try {
   // electron-updater reads its feed from here; without it a signed build can't update.
   const feed = await readFile(join(resources, "app-update.yml"), "utf8")
   assert.match(feed, /provider: github/, "app-update.yml must name the GitHub release feed the Mac app reads")
+  if (signed) {
+    const executables = helpers.filter(({ to }) => to.endsWith(".exe")).map(({ to }) => join(app, to))
+    verifyWindowsSigning([join(app, `${pkg.build.productName}.exe`), ...executables, ...(installer ? [installer] : [])], signing.publisher, feed)
+  }
   // The archive's paths are looked up with the platform's separator.
   const extract = (path) => extractFile(archive, path.split("/").join(sep))
   const metadata = JSON.parse(extract("package.json").toString("utf8"))
@@ -254,7 +263,14 @@ try {
     }
     const helper = helpers.find((entry) => entry.from === file.path)
     if (helper) {
-      assert.equal(await digest(join(app, helper.to)), file.sha256, `Packaged helper differs: ${helper.to}`)
+      const packaged = join(app, helper.to)
+      if (signed && helper.to.endsWith(".exe")) {
+        const original = await readFile(join(stage, helper.from))
+        assert.equal(createHash("sha256").update(original).digest("hex"), file.sha256)
+        verifySignedHelper(original, await readFile(packaged))
+      } else {
+        assert.equal(await digest(packaged), file.sha256, `Packaged helper differs: ${helper.to}`)
+      }
       verified++
       continue
     }
@@ -273,7 +289,6 @@ try {
   }
   const report = await auditPackage(app, `win32-${arch}`, join(output, "package-size.json"))
   const imports = assertPackagedImports(app, resources)
-  const installer = args.includes("--dir") ? undefined : join(output, artifactName.replace("${productName}", pkg.build.productName).replace("${arch}", arch).replace("${ext}", "exe"))
   if (installer) assert.ok((await readFile(join(output, "latest.yml"), "utf8")).includes(basename(installer)), "latest.yml must point at this installer")
   const installerBytes = installer ? (await stat(installer)).size : undefined
   await writeFile(
@@ -283,33 +298,4 @@ try {
   console.log(`Packaged ${verified} verified build files with ${imports} resolved host imports: ${(report.bytes / 2 ** 20).toFixed(1)} MB unpacked${installerBytes ? `, installer ${(installerBytes / 2 ** 20).toFixed(1)} MB` : ""}, ${signing.kind}`)
 } finally {
   await rm(stage, { recursive: true, force: true })
-}
-
-/** How this build is signed, from the environment: all of one set, or nothing. */
-function windowsSigning(env) {
-  const azure = ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "MAKO_AZURE_SIGNING_ENDPOINT", "MAKO_AZURE_SIGNING_ACCOUNT", "MAKO_AZURE_SIGNING_PROFILE"]
-  const certificate = ["WIN_CSC_LINK", "WIN_CSC_KEY_PASSWORD"]
-  const set = (names) => names.filter((name) => env[name])
-  const publisher = env.MAKO_WINDOWS_PUBLISHER
-  if (set(azure).length) {
-    assert.equal(set(azure).length, azure.length, `Azure Trusted Signing needs every one of ${azure.join(", ")}`)
-    assert.ok(publisher, "MAKO_WINDOWS_PUBLISHER names the signing certificate's subject; the updater checks updates against it")
-    return {
-      kind: "azure-trusted-signing",
-      win: {
-        azureSignOptions: {
-          publisherName: publisher,
-          endpoint: env.MAKO_AZURE_SIGNING_ENDPOINT,
-          codeSigningAccountName: env.MAKO_AZURE_SIGNING_ACCOUNT,
-          certificateProfileName: env.MAKO_AZURE_SIGNING_PROFILE,
-        },
-      },
-    }
-  }
-  if (set(certificate).length) {
-    assert.equal(set(certificate).length, certificate.length, `Certificate signing needs both ${certificate.join(" and ")}`)
-    assert.ok(publisher, "MAKO_WINDOWS_PUBLISHER names the signing certificate's subject; the updater checks updates against it")
-    return { kind: "certificate", win: { signtoolOptions: { publisherName: publisher, signingHashAlgorithms: ["sha256"] } } }
-  }
-  return { kind: "unsigned", win: {} }
 }

@@ -37,7 +37,6 @@ export function RemoteControlPreview({
     if (!element || !context) return
     let closed = false
     let box: Size | undefined
-    let received = 0
     let paints = 0
     let visible = false
     const rates = createControlPreviewRate((next) => rate.current?.(next))
@@ -53,7 +52,7 @@ export function RemoteControlPreview({
       }
       context.imageSmoothingQuality = size.width * 2 < width ? "high" : "low"
       context.drawImage(picture, 0, 0, size.width, size.height)
-      rates.painted({ id: String(++paints), sequence: received, capturedAt })
+      if ("timestamp" in picture) rates.painted({ id: String(++paints), sequence: picture.timestamp, capturedAt })
       if (!visible) {
         visible = true
         setPainted(true)
@@ -82,10 +81,8 @@ export function RemoteControlPreview({
     }
     const watch = watchControlVideo(id, {
       box: () => box,
-      packet(bytes) {
-        received++
-        player.push(bytes)
-      },
+      reset: () => player.restart(),
+      packet: (bytes) => player.push(bytes),
     })
     return () => {
       closed = true

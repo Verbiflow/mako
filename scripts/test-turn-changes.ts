@@ -15,6 +15,9 @@ import { residentOf } from "@mako/host/conversations/live-runtime"
 import { LiveTurnChanges, type TurnLedger } from "@mako/host/conversations/live-turn-changes"
 import { changeCounts } from "../src/state/thread-changes.ts"
 import { recordedTurnChanges, turnChangeSummary, turnChangeWords, UNSURE_LABEL, unsureWords } from "../src/lib/turn-changes.ts"
+import { diffQueue, type ReviewRead } from "../src/lib/review-diffs.ts"
+import type { GitDiff } from "../src/lib/types.ts"
+import type { TurnFileWriters } from "@mako/host/contracts/turn-review"
 import { writerLabel } from "../src/lib/turn-writers.ts"
 import { undoneWords } from "../src/lib/turn-undone.ts"
 import { requestedTurn, type TurnReviewRequest } from "../src/state/review-scope.ts"
@@ -227,3 +230,163 @@ try {
 }
 
 console.log("turn changes record: ok")
+
+// A refreshed status can reach the same mounted header before its very first read returns.
+const path = "app.ts"
+const body = (contents: string): GitDiff => ({
+  path, binary: false, oldFile: { name: path, contents: "before\n" }, newFile: { name: path, contents },
+})
+const shared: TurnFileWriters = { path, body: "journal", runs: [{ side: "additions", start: 1, length: 1, writer: "person" }] }
+const afterReads = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+for (const fails of [false, true]) {
+  const first = Promise.withResolvers<GitDiff>()
+  const calls: number[] = []
+  const visible: ReviewRead[] = []
+  const queue = diffQueue((_, read) => visible.push(read))
+  queue.use(Symbol(), () => first.promise)
+  queue.need(path)
+  for (let i = 1; i <= 4; i++) {
+    queue.use(Symbol(), async () => { calls.push(i); return body(String(i)) })
+    queue.need(path)
+    queue.need(path)
+  }
+  assert.deepEqual(calls, [])
+  if (fails) first.reject(new Error("obsolete"))
+  else first.resolve(body("obsolete"))
+  await afterReads()
+  assert.deepEqual(calls, [4])
+  assert.equal(visible.length, 1)
+  assert.equal(visible[0]?.loaded.kind, "diff")
+}
+
+for (const outcome of ["shared", "failed", "closed", "replaced", "wrong file"]) {
+  const notes = Promise.withResolvers<TurnFileWriters>()
+  const visible: ReviewRead[] = []
+  const queue = diffQueue((_, read) => visible.push(read))
+  queue.use(Symbol(), async () => body("after"), () => notes.promise)
+  queue.need(path)
+  await afterReads()
+  assert.equal(visible.length, 1, "the body is readable before its writers")
+  const content = visible[0]!.loaded
+  assert.equal(content.kind, "diff")
+  if (outcome === "closed") queue.close()
+  if (outcome === "replaced") {
+    queue.use(Symbol(), async () => body("newer"))
+    queue.need(path)
+  }
+  if (outcome === "failed") notes.reject(new Error("writers unavailable"))
+  else notes.resolve(outcome === "wrong file" ? { ...shared, path: "other.ts" } : shared)
+  await afterReads()
+  if (outcome === "shared") {
+    assert.equal(visible[1]?.loaded, content, "attribution preserves the diff and its Viewed signature")
+    assert.equal(visible[1]?.writers?.get("additions:1")?.writer, "person")
+  } else if (outcome === "replaced") {
+    const latest = visible[1]!.loaded
+    assert.equal(latest.kind, "diff")
+    assert.notEqual(content.signature, latest.signature)
+    assert.ok(visible.every((read) => !read.writers))
+  } else assert.equal(visible.length, 1)
+}
+
+{
+  const gate = Promise.withResolvers<GitDiff>()
+  const calls: string[] = []
+  const queue = diffQueue(() => assert.fail("a closed review received an answer"))
+  queue.use(Symbol(), (file) => { calls.push(file); return gate.promise })
+  for (const file of ["a", "b", "c", "d", "e"]) queue.need(file)
+  queue.drop("e")
+  queue.use(Symbol(), async () => body("removed"))
+  queue.need("a")
+  queue.drop("a")
+  assert.deepEqual(calls, ["a", "b", "c", "d"])
+  gate.resolve(body("obsolete"))
+  await afterReads()
+  queue.close()
+}
+console.log("ok  Review refreshes the newest body and late writers leave it intact")
+
+// Compare raw changed lines, including their terminators. A later duplicate must retract both ends.
+{
+  const { parseDiffFromFile, getSingularPatch } = await import("@pierre/diffs")
+  const { matchIndex, reviewMatches } = await import("../src/lib/review-matches.ts")
+  function finish<T>(steps: Generator<void, T>): T {
+    let next = steps.next()
+    while (!next.done) next = steps.next()
+    return next.value
+  }
+  const code = [
+    "export function formatPrice(order: Order) {",
+    "  const subtotal = order.subtotal",
+    "  const currency = order.currency",
+    "  return displayPrice(subtotal, currency)",
+    "}", "",
+  ].join("\n")
+  const file = (contents: string) => ({ name: "file.ts", contents })
+  const removed = (text: string) => parseDiffFromFile(file(text), null)
+  const added = (text: string) => parseDiffFromFile(null, file(text))
+  const index = matchIndex()
+  finish(index.add("price.ts", added("// region\n" + code)))
+  finish(index.add("order.ts", removed(code)))
+  const results = finish(index.results())
+  const forward = results?.get("order.ts")?.[0]
+  const reverse = results?.get("price.ts")?.[0]
+  assert.deepEqual(forward?.there, { path: "price.ts", side: "additions", start: 2 })
+  assert.deepEqual(reverse?.there, { path: "order.ts", side: "deletions", start: 1 })
+  assert.equal(forward?.length, 5)
+  finish(index.add("copy.ts", added(code)))
+  assert.equal(finish(index.results())?.size, 0)
+  const patch = getSingularPatch("diff --git a/order.ts b/order.ts\n--- a/order.ts\n+++ b/order.ts\n@@ -49,5 +48,0 @@\n-" + code.trimEnd().replaceAll("\n", "\n-") + "\n")
+  const partial = matchIndex()
+  finish(partial.add("order.ts", patch))
+  finish(partial.add("price.ts", added(code)))
+  assert.equal(finish(partial.results())?.get("price.ts")?.[0]?.there.start, 49)
+  for (const [a, b, name] of [
+    [code, code.replaceAll("\n", "\r\n"), "price.ts"],
+    [code, code, "order.ts"],
+    [code, code, "price.generated.ts"],
+    [code, "// Code generated. Do not edit.\n" + code, "price.ts"],
+    [code, code + code, "price.ts"],
+    [code, code.split("\n").slice(0, 3).join("\n"), "price.ts"],
+    [code, code.replace("order.currency", "other.currency"), "price.ts"],
+    [code, code.replace("formatPrice", "formatTax"), "price.ts"],
+    ...["// a comment that people repeat\n".repeat(9), "import {\n  originalFirstHelper,\n  originalSecondHelper,\n  originalThirdHelper,\n} from 'example'\n"].map((text) => [text, text, "price.ts"]),
+  ]) {
+    assert.ok(a && b && name)
+    const candidate = matchIndex()
+    finish(candidate.add("order.ts", removed(a)))
+    finish(candidate.add(name, added(b)))
+    assert.equal(finish(candidate.results())?.size ?? 0, 0, name)
+  }
+  const jobs = new Set<() => void>()
+  const live = reviewMatches((run) => {
+    jobs.add(run)
+    return () => { jobs.delete(run) }
+  })
+  const revision = Symbol()
+  const next = Symbol()
+  live.reset(revision)
+  live.add(revision, "order.ts", removed(code))
+  live.add(revision, "price.ts", added(code))
+  assert.equal(jobs.size, 1, "previews share one deferred job")
+  assert.equal(live.get(revision, "order.ts"), undefined)
+  live.reset(next)
+  live.add(revision, "other.ts", added(code))
+  assert.equal(jobs.size, 0, "a new revision retires queued and late work")
+  live.add(next, "price.ts", added(code))
+  live.add(next, "order.ts", removed(code))
+  for (const job of jobs) {
+    jobs.delete(job)
+    job()
+  }
+  assert.equal(live.get(next, "order.ts")?.length, 1)
+  assert.equal(live.get(revision, "order.ts"), undefined)
+  const blank = added(" ")
+  for (let i = 0; i < 511; i++) live.add(next, i + ".ts", blank)
+  assert.equal(jobs.size, 0)
+  assert.equal(live.get(next, "order.ts"), undefined, "the preview cap releases both links")
+  finish(index.add("too-many.ts", added("x\n".repeat(20_001))))
+  assert.ok(index.exhausted())
+  assert.equal(finish(index.results())?.size, 0)
+}
+console.log("ok  Exact matches in both directions, patch positions, ambiguous and generated lines, limits")

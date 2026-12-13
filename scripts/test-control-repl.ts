@@ -187,6 +187,9 @@ try {
   const stop = programErrorText(new ControlProgramError([], new ControlFault("person-stopped", "The person stopped control.", "not-dispatched"), [{ call: "click", outcome: "completed" }]))
   assert.match(stop, /Stop here. Do not rerun the cell/)
   assert.doesNotMatch(stop, /Observe/)
+  const paused = programErrorText(new ControlFault("person-paused", "Paused.", "unknown"))
+  assert.match(paused, /Stop here. Do not rerun the cell/)
+  assert.doesNotMatch(paused, /Check|Observe/)
   const guessed = await js('await tab.fill("e1", "x")')
   assert.equal(guessed.isError, true)
   assert.match(text(guessed), /^Error: tab\.fill is not a function\. Use setValue\(ref, text\)/)
@@ -262,10 +265,13 @@ try {
   const docs = await js("await control.rewriteDocumentation()")
   assert.match(text(docs), /Mako browser and computer use/)
   assert.match(text(docs), /observations/)
-  assert.match(
-    text(await js('await control.help({topic:"recording"})')),
-    /record/
-  )
+  assert.match(text(docs), /Only tab recordings zoom.*tab\.record\(\{zoom:false\}\)/)
+  const recordingHelp = text(await js('await control.help({topic:"recording"})'))
+  assert.match(recordingHelp, /Recording never slows input/)
+  assert.match(recordingHelp, /live view, watched input can wait/)
+  assert.match(recordingHelp, /isolated click.*clicked point fixed/)
+  assert.match(recordingHelp, /Rapid taps.*pointer fades/)
+  assert.match(recordingHelp, /zoom:false/)
   const timeout = await js("while(true) {}", 100)
   assert.equal(timeout.isError, true)
   assert.match(text(timeout), /timed-out/)

@@ -57,7 +57,8 @@ const inputs = {
   "mako:clear-crashes": () => z.tuple([]),
   "mako:control-preview-frame": () =>
     z.tuple([z.string(), z.string(), z.number()]),
-  "mako:control-preview-page": () => z.tuple([z.string(), z.string()]),
+  "mako:control-preview-page": () =>
+    z.tuple([z.string(), z.string(), z.string().optional()]),
   "mako:copy": () => z.tuple([z.string()]),
   "mako:crashes": () => z.tuple([]),
   "mako:crashes-dir": () => z.tuple([]),

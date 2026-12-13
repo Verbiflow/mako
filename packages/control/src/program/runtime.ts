@@ -181,6 +181,8 @@ export function programErrorText(cause: unknown): string {
   if (effects.length) {
     const next = recovery?.next === "stop" ? "Stop here. Do not rerun the cell." : "Observe before acting again; do not rerun the cell."
     lines.push(`Before failing, this cell ran: ${effects.map(effectText).join(", ")}. ${next}`)
+  } else if (recovery?.next === "stop") {
+    lines.push("Stop here. Do not rerun the cell.")
   } else if (recovery?.dispatch === "unknown") {
     lines.push("Do not repeat the action. Check the exact target to see what happened.")
   }

@@ -118,6 +118,7 @@ export type Retries = z.infer<typeof RetriesSchema>
  * harness's record holds it.
  */
 export const DirectRouteSchema = z.lazy(() => z.object({
+  exchange: z.object({ group: z.string().uuid(), replyTo: z.string().max(900).optional() }).optional(),
   to: z.string().min(1).max(512),
   fin: z.string().uuid(),
   request: z.string().min(1).max(512),

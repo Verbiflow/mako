@@ -22,10 +22,12 @@ import type { PreviewFrames } from "./preview-frames.js"
 
 interface PreviewEntry {
   preview: ControlPreview
+  /** Private binding facts, including the grant marker. Only the random lifetime id leaves this host. */
+  source?: PreviewSource
   /** Stops the live pointer on the shown tab, while a watcher watches it (`point`). */
   unpoint?: () => void
-  /** The tab and owner the pointer follows, as JSON, while it is starting or running. */
-  pointing?: string
+  /** The lifetime the pointer follows, while it is starting or running. */
+  pointing?: { sourceId: string }
   generation: number
   watchers: Map<string, number>
   /** The host client each watcher reads through. */
@@ -37,6 +39,7 @@ interface PreviewEntry {
   /** Coalesces a viewer's resize drag into one screencast restart. */
   resizeTimer?: NodeJS.Timeout
   target?: BrowserTarget
+  picking?: AbortController
   owner?: string
   starting?: Promise<void>
   stopStream?: () => Promise<void>
@@ -77,17 +80,18 @@ interface PreviewEntry {
   tap?: { stream: string; outKey: string; owner: string; target: BrowserTarget; cast: boolean }
 }
 type PreviewFrame = NonNullable<ControlPreview["frame"]>
-type PreviewSource = { tab: BrowserTarget; owner: string } | { window: AppshotTarget }
+type PreviewSource = ({ tab: BrowserTarget; owner: string } | { window: AppshotTarget; owner?: string; visit?: string }) & { session?: symbol }
 
 /** A label can stay the same across a new lease, a reconnect or a different window. */
 function sourceChanged(entry: PreviewEntry, source: PreviewSource): boolean {
-  if ("window" in source) {
-    const shown = entry.preview.window
-    return !!shown && (shown.pid !== source.window.pid || shown.windowId !== source.window.windowId)
-  }
-  const shown = entry.target
-  return !!shown && (
-    entry.owner !== source.owner ||
+  const prior = entry.source
+  if (!prior) return false
+  if (prior.session !== source.session || prior.owner !== source.owner) return true
+  if ("window" in source)
+    return !("window" in prior) || prior.visit !== source.visit || prior.window.pid !== source.window.pid || prior.window.windowId !== source.window.windowId
+  if (!("tab" in prior)) return true
+  const shown = prior.tab
+  return (
     shown.browser !== source.tab.browser ||
     shown.tab !== source.tab.tab ||
     shown.generation !== source.tab.generation ||
@@ -195,12 +199,12 @@ export class ControlPreviews {
    * when known so the previous one leaves before we start the new thumbnail.
    */
   observe(
-    activity: Omit<ControlActivity, "updatedAt">,
+    activity: Omit<ControlActivity, "updatedAt" | "sourceId" | "sourceEnded">,
     image?: ControlImage,
     surface: boolean | PreviewSource = activity.status !== "error"
   ) {
     let entry = this.entries.get(activity.conversationId)
-    let next = { ...activity, updatedAt: Date.now() }
+    let next = { ...activity, updatedAt: Date.now(), sourceId: entry?.preview.activity.sourceId ?? randomUUID() }
     if (entry && !surface)
       next = { ...next, kind: entry.preview.activity.kind, target: entry.preview.activity.target }
     if (!entry) {
@@ -224,30 +228,52 @@ export class ControlPreviews {
       }
       this.entries.set(activity.conversationId, entry)
     }
-    if (
-      entry.preview.activity.kind !== next.kind ||
-      entry.preview.activity.target !== next.target ||
-      (surface && surface !== true && sourceChanged(entry, surface))
-    ) this.leaveSource(entry)
+    const source = surface && surface !== true ? surface : undefined
+    const changed = entry.preview.activity.kind !== next.kind ||
+      (source && entry.source ? sourceChanged(entry, source) : entry.preview.activity.target !== next.target)
+    if (changed) next.sourceId = this.leaveSource(entry)
+    if (source) entry.source = source
     entry.preview.activity = next
     if (image && surface) void this.snapshot(activity.conversationId, entry, image)
     this.wake(entry)
-    this.publish(entry)
+    this.publish(entry, changed)
+    return next.sourceId
+  }
+
+  sourceId(conversationId: string): string | undefined {
+    return this.entries.get(conversationId)?.preview.activity.sourceId
+  }
+
+  isCurrent(conversationId: string, sourceId: string): boolean {
+    return this.sourceId(conversationId) === sourceId
   }
 
   /** Stop alone keeps the last frame for a pause. Only a source change retires it and any unfinished thumbnails. */
   private leaveSource(entry: PreviewEntry) {
     this.stop(entry)
+    entry.picking?.abort()
+    entry.picking = undefined
     entry.target = undefined
     entry.owner = undefined
     entry.authorize = undefined
-    entry.preview = { activity: entry.preview.activity, frame: null }
+    entry.source = undefined
+    const sourceId = randomUUID()
+    entry.preview = { activity: { ...entry.preview.activity, sourceId }, frame: null }
+    entry.painting.clear()
+    entry.sourceFrames = 0
+    entry.sourceSlot = entry.nextFrameAt = undefined
     entry.oversized = false
     entry.snapshots++
-    entry.video?.show(undefined)
+    entry.video?.retire()
+    return sourceId
   }
 
-  private publish(entry: PreviewEntry) {
+  private publish(entry: PreviewEntry, immediate = false) {
+    if (immediate) {
+      clearTimeout(entry.publish)
+      entry.publish = undefined
+      return this.changed(entry.preview.activity)
+    }
     if (entry.publish) return
     entry.publish = setTimeout(() => {
       entry.publish = undefined
@@ -271,28 +297,39 @@ export class ControlPreviews {
     conversationId: string,
     target: BrowserTarget,
     authorize: () => void,
-    owner = conversationId
+    owner = conversationId,
+    session?: symbol
   ) {
     const entry = this.entries.get(conversationId)
     if (!entry || entry.preview.activity.kind !== "browser") return
-    if (sourceChanged(entry, { tab: target, owner })) this.leaveSource(entry)
-    entry.target ??= target
+    const source = { tab: target, owner, session }
+    const changed = sourceChanged(entry, source)
+    if (changed) this.leaveSource(entry)
+    entry.source = source
+    if (!entry.target) {
+      entry.target = target
+      entry.picking = new AbortController()
+      entry.preview.pickSource = randomUUID()
+    }
     entry.owner = owner
     entry.authorize = authorize
     this.capture(entry)
     this.showVideo(entry)
+    if (changed) this.publish(entry, true)
   }
 
   /**
    * A remote viewer watches a conversation's preview as live video of its tab (`preview-video.ts`), or watches again
    * with another box. Its stream ends when no turn drives the tab, the preview ends, or the video fails.
    */
-  watchVideo(conversationId: string, stream: string, box: VideoBox | undefined, sender: PreviewVideoSender) {
+  watchVideo(conversationId: string, stream: string, box: VideoBox | undefined, sender: PreviewVideoSender, sourceId?: string) {
     const watching = this.videoStreams.get(stream)
     if (watching !== undefined && watching !== conversationId)
       return sender.end({ kind: "failed", reason: "This stream watches another conversation" })
     const entry = this.entries.get(conversationId)
     if (!entry) return sender.end({ kind: "gone", reason: NOTHING_SHOWN })
+    if (sourceId && sourceId !== entry.preview.activity.sourceId)
+      return sender.end({ kind: "gone", reason: NOTHING_SHOWN })
     if (entry.preview.activity.kind !== "browser" && !(entry.preview.activity.kind === "computer" && this.videoCapture))
       return sender.end({ kind: "failed", reason: "Only a browser tab's preview streams as video here; an app's window needs Mako's desktop app, or an X display" })
     const video = (entry.video ??= new PreviewVideo(() => this.paused(entry), this.videoOptions))
@@ -303,7 +340,7 @@ export class ControlPreviews {
         if (this.videoStreams.get(stream) === conversationId) this.videoStreams.delete(stream)
         sender.end(why)
       },
-    })
+    }, sourceId !== undefined)
     this.showVideo(entry)
   }
 
@@ -346,13 +383,14 @@ export class ControlPreviews {
     const { target } = entry
     const owner = entry.owner ?? entry.preview.activity.conversationId
     if (!target || !entry.authorize) return video.show(undefined)
+    const sourceId = entry.preview.activity.sourceId
     const encoded = this.videoCapture?.tab(target)
     video.show({
       key: JSON.stringify([owner, target]),
       sources: {
         frames: async (consumer) => {
           const stop = await this.browser.previewStream(owner, target, () => {
-            if (entry.target !== target) throw new Error("Preview target changed")
+            if (entry.target !== target || entry.preview.activity.sourceId !== sourceId) throw new Error("Preview target changed")
             entry.authorize?.()
           }, consumer.frame, consumer.ended, consumer.size)
           return { stop, resized: () => this.browser.previewResized(owner, target) }
@@ -360,7 +398,7 @@ export class ControlPreviews {
         encoded,
         // A capture that encodes for itself has no frame here to paint while its first key frame is made.
         poster: encoded && ((size) => this.browser.previewPoster(owner, target, () => {
-          if (entry.target !== target) throw new Error("Preview target changed")
+          if (entry.target !== target || entry.preview.activity.sourceId !== sourceId) throw new Error("Preview target changed")
           entry.authorize?.()
         }, size)),
       },
@@ -370,14 +408,22 @@ export class ControlPreviews {
   computerTarget(
     conversationId: string,
     target: AppshotTarget,
-    authorize: () => void
+    authorize: () => void,
+    owner?: string,
+    session?: symbol,
+    visit?: string
   ) {
     const entry = this.entries.get(conversationId)
     if (!entry || entry.preview.activity.kind !== "computer") return
-    if (sourceChanged(entry, { window: target })) this.leaveSource(entry)
+    const source = { window: target, owner, session, visit }
+    const changed = sourceChanged(entry, source)
+    if (changed) this.leaveSource(entry)
+    entry.source = source
+    entry.owner = owner
     entry.preview.window = target
     entry.authorize = authorize
     this.showVideo(entry)
+    if (changed) this.publish(entry, true)
   }
 
   /** Whether someone watches a conversation's preview of an app's window now, for the agent's pointer there. */
@@ -390,9 +436,10 @@ export class ControlPreviews {
   }
 
   /** The browser tab a conversation's preview shows, for a person to pick in. */
-  browserTab(conversationId: string): { browser: string; tab: string } | null {
-    const target = this.entries.get(conversationId)?.target
-    return target ? { browser: target.browser, tab: target.tab } : null
+  browserTab(conversationId: string, source: string): { target: BrowserTarget; signal: AbortSignal } | null {
+    const entry = this.entries.get(conversationId)
+    if (!entry?.target || !entry.picking || entry.preview.pickSource !== source) return null
+    return { target: entry.target, signal: entry.picking.signal }
   }
 
   nativeWindow(conversationId: string): AppshotTarget | null {
@@ -708,10 +755,11 @@ export class ControlPreviews {
     const { target, authorize } = entry
     const follow = this.browser.previewPointer
     const owner = entry.owner ?? entry.preview.activity.conversationId
-    const key = target && JSON.stringify([owner, target])
-    if (entry.pointing === key) return
+    const sourceId = target && entry.preview.activity.sourceId
+    if (entry.pointing?.sourceId === sourceId) return
     this.unpoint(entry)
-    if (!follow || !target || !authorize || !this.pointed || !entry.watchers.size || !key) return
+    if (!follow || !target || !authorize || !this.pointed || !entry.watchers.size || !sourceId) return
+    const key = { sourceId }
     entry.pointing = key
     const conversationId = entry.preview.activity.conversationId
     const pointed = this.pointed
@@ -719,7 +767,9 @@ export class ControlPreviews {
       .call(this.browser, owner, target, () => {
         if (entry.pointing !== key) throw new Error("Preview target changed")
         entry.authorize?.()
-      }, (sample) => pointed({ conversationId, ...sample }))
+      }, (sample) => {
+        if (entry.pointing === key) pointed({ conversationId, ...sample, sourceId })
+      })
       .then(
         (stop) => {
           if (entry.pointing === key) entry.unpoint = stop
@@ -892,9 +942,11 @@ export class ControlPreviews {
   }
 
   /** The agent closed a tab: a preview showing it ends. */
-  closed(conversationId: string, target: { browser: string; tab: string }) {
+  closed(conversationId: string, target: Pick<BrowserTarget, "browser" | "tab"> & Partial<Pick<BrowserTarget, "lease" | "generation">>) {
     const shown = this.entries.get(conversationId)?.target
-    if (shown?.browser === target.browser && shown.tab === target.tab) this.end(conversationId)
+    if (shown?.browser === target.browser && shown.tab === target.tab &&
+      (target.lease === undefined || shown.lease === target.lease) &&
+      (target.generation === undefined || shown.generation === target.generation)) this.end(conversationId)
   }
 
   /** A binding's grant ended with its Local Control session: what it was showing ends too. */
@@ -907,12 +959,13 @@ export class ControlPreviews {
   private end(conversationId: string) {
     const activity = this.entries.get(conversationId)?.preview.activity
     this.remove(conversationId)
-    if (activity) this.changed({ ...activity, updatedAt: Date.now() })
+    if (activity) this.changed({ ...activity, sourceEnded: true, updatedAt: Date.now() })
   }
 
   remove(conversationId: string) {
     const entry = this.entries.get(conversationId)
     if (entry) {
+      entry.picking?.abort()
       entry.target = undefined
       entry.watchers.clear()
       entry.clients.clear()
