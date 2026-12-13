@@ -197,7 +197,7 @@ import type { PendingAsk } from "../contracts/live-questions.js"
 import { RESTART_RETIRED_MOVE, type ContextTransfer } from "../contracts/conversation-control.js"
 import type { LiveRequest, LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
 import type { LivePermissionResponse, LiveSessionMode, PromptAttachment } from "../contracts/providers-acp.js"
-import { isMakoNote, SessionIdSchema, ThreadIdSchema, type Actor, type ThreadId } from "../contracts/thread-identity.js"
+import { isMakoNote, SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
 import { answersAnotherThread } from "./thread-replies.js"
@@ -396,6 +396,7 @@ interface Attaching {
   passedOn?: string[]
   notification?: true
   preserveQuestions?: true
+  directFrom?: { session: SessionId; generation: number }
   expects?: "answer"
 }
 
@@ -2302,6 +2303,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const store = this.store()
     const placed = store?.journalPlacement(conversation)
     if (!store || !placed) return { refused: "unavailable", why: "That conversation isn't a Thread here." }
+    const owner = store.execution(placed.session)
+    if (owner?.state !== "here") return { refused: "conflict", why: "Write where this Thread now runs." }
     const edge = this.resolve({ session: placed.session, thread: placed.thread, conversation }, input.to, false)
     if (!edge) return unknownFin(input.to)
     if (!input.text.trim() && !input.attachments?.length) return { refused: "conflict", why: "A message needs words or an attachment." }
@@ -2311,7 +2314,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       return { refused: "conflict", why: "Choose a current Fin in this Thread." }
     const received = namedUuid(`direct:${input.request}`)
     const attachments = input.attachments ?? []
-    const sent = await this.deliver(edge, received, input.text, attachments, undefined, "steer", false, { preserveQuestions: true })
+    const directFrom = { session: placed.session, generation: owner.generation }
+    const sent = await this.deliver(edge, received, input.text, attachments, undefined, "steer", false, { preserveQuestions: true, directFrom })
     if ("refused" in sent) return sent
     if (sent.delivery === "steer") this.steered.set(received, { text: input.text, attachments })
     const kept = this.deps.live.recordDirect(conversation, { to: edge.name, fin: edge.child, request: input.request, received, delivery: sent.delivery, at: Date.now(), ...(input.exchange && { exchange: input.exchange }) }, input.text)
@@ -10796,6 +10800,12 @@ export class Agents implements AgentOperations, ConversationChildren {
       return held.status === "queued" || held.status === "held"
         ? { ...this.queuedDelivery(conversation, name, this.ready(conversation)), deduped: true }
         : { delivery: "turn", hears: `${name} already has it.`, deduped: true }
+    // Preparing the Fin may have yielded while the parent changed hands. Only its original owner can enqueue this note.
+    if (attaching.directFrom) {
+      const owner = this.store()?.execution(attaching.directFrom.session)
+      if (owner?.state !== "here" || owner.generation !== attaching.directFrom.generation)
+        return { refused: "conflict", why: "The Thread moved. Check the Fin before writing again." }
+    }
     const queue = (why?: string): Delivered => {
       this.deps.live.submit(conversation, request, message, attachments, undefined, undefined, undefined, actor, marks)
       // A Stop's pause is the person's or the Apex's to lift, never Mako's own message's.

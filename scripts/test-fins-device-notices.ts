@@ -1129,8 +1129,7 @@ async function localDeparture(): Promise<void> {
     assert.ok(store.edges().children(thread).every((edge) => !edge.remote))
     const began = performance.now()
     const prepare = () => agents.prepareTree(thread, pc.id)
-    const release = async () => {
-      const fins = await prepare()
+    const release = (fins: Awaited<ReturnType<typeof prepare>>) => {
       assert.ok(fins)
       const move = MoveIdSchema.parse(randomUUID())
       const actor = store.person()
@@ -1150,7 +1149,11 @@ async function localDeparture(): Promise<void> {
     const restricted = prepare()
     ceiling = "auto"
     await assert.rejects(restricted, /changed/, "a change while registration is pending requires a fresh preparation")
-    const refused = await release()
+    const prepared = await prepare()
+    const note = { to: reviewedTarget(local[2]!.child), text: "Check the preview", request: randomUUID(), exchange: { group: randomUUID() } }
+    const crossing = agents.direct(parent.conversation, { ...note, request: randomUUID() })
+    const refused = release(prepared)
+    assert.ok("refused" in await crossing, "a note still preparing at release cannot reach the Fin")
     console.log("Three idempotent route acknowledgements and release (ms)", Math.round(performance.now() - began))
     assert.deepEqual(levels(), original)
     const staged = await agents.report(mac.world.caller(conversations[2]!), {
@@ -1160,6 +1163,7 @@ async function localDeparture(): Promise<void> {
     assert.ok(!("refused" in staged))
     const wire: AgentsRespondInput = { fin: local[2]!.child, ask: reviewedTarget(staged.id), option: 1, request: randomUUID(), staged: true }
     assert.ok("refused" in await agents.respond(parent.conversation, wire), "an in-transit parent cannot take a staged answer")
+    assert.ok("refused" in await agents.direct(parent.conversation, note), "an in-transit parent cannot deliver a reviewed note")
     await report(0, "refusing")
     assert.equal(account.posts.length, 0, "nobody owns the parent yet")
     store.reclaim({ operationId: randomUUID(), actor: store.person(), refusal: pc.world.store.refuse({ handoff: refused, operationId: randomUUID(), actor: pc.world.store.person(), reason: "not here" }) })
@@ -1170,7 +1174,7 @@ async function localDeparture(): Promise<void> {
     assert.ok(!("refused" in delivered) && delivered.ask === staged.id)
     assert.deepEqual(await agents.respond(parent.conversation, wire), { ...delivered, deduped: true })
     assert.deepEqual(levels(), original)
-    const handoff = await release()
+    const handoff = release(await prepare())
     const staleStart = await agents.start(parent.caller, { brief: { objective: "Too late" }, harness: "codex", name: "late", clientKey: "late", cwd: mac.world.root })
     assert.ok("refused" in staleStart)
     await report(1, "crossing")

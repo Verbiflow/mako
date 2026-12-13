@@ -956,7 +956,9 @@ device, under its original parent Session. Unconfirmed routes, pending actions,
 queued starts or changes during preparation hold the move. A shutdown or sleep
 never sets up new routes.
 
-Only the release transaction switches delivery. Questions already heard travel
+The parent Session must still run here when a direct note is submitted and
+when it enters the Fin’s queue. A change of owner during preparation leaves
+the note unsent. Only the release transaction switches delivery. Questions already heard travel
 as history. Reports during transit wait at the source until a confirmed claim
 or refusal. A changed account or disabled device holds delivery there too.
 Existing device grants and access ceilings still govern calls back to the Fin.
