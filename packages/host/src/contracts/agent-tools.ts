@@ -193,6 +193,8 @@ export interface AgentsThreads {
   threads: { ref: string; title?: string; harness: string; updatedAt?: string }[]
 }
 export interface AgentStrip {
+  /** When present, the state is the last one held here. The cloud did not confirm it. */
+  unconfirmed?: string
   child: string
   name: string
   /** Its Apex's name for it, for a descendant listed with `scope: tree`. */
@@ -368,6 +370,8 @@ export interface AgentsPullsReadResult {
   pulls: { snapshot: string; offset: number; total: number; next?: number }
 }
 export type AgentsReadResult = {
+  /** Why this is a saved reading instead of a reply from the Fin. */
+  unconfirmed?: string
   child: string
   name: string
   state: ChildState
@@ -555,9 +559,9 @@ export interface StatusFin {
   name: string
   /**
    * Where it stands, as every surface groups it (`childGroup`), except that a Fin waiting out its harness's usage limit
-   * is `queued` here, since nothing of it runs until the reset.
+   * is `queued` here. A cached claim of work the cloud could not confirm counts separately.
    */
-  state: ChildGroup
+  state: ChildGroup | "unconfirmed"
   /** A queued one's reason (`StatusWait`), and what it waits on, asks or failed with, in words. */
   wait?: StatusWait
   why?: string
@@ -667,7 +671,7 @@ export interface CloudHarnessStanding {
 
 export interface AgentsStatus {
   /** Fins by where each stands: `rollup`'s counts, with a Fin waiting out a usage limit counted queued. */
-  fins: Rollup
+  fins: Rollup & { unconfirmed?: number }
   /** Pending follow-ups of your Fins or entrusted to you. Use the oldest one's read arguments in your own scope. */
   actions?: {
     total: number
@@ -1057,7 +1061,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_list",
       description: [
         `How this Thread's ${FIN_WORD}s stand: name, harness, state, last step and last report. Reports wake you on their own, so read this for the whole picture, never to wait. Each answer carries a mark: pass it as since next time to list only the ${FIN_WORD}s that changed.`,
-        `scope apexes before work that may be an ${APEX_WORD}'s, or files or branches one may own; scope shiver, from a ${FIN_WORD}, before work another may be doing. Reading wakes nobody.`,
+        `scope apexes before work that may be an ${APEX_WORD}'s, or files or branches one may own; scope shiver, from a ${FIN_WORD}, before work another may be doing. Reading wakes nobody. An unconfirmed row gives the last known state.`,
         "Pull requests: Every PR fact stays inline by default; presentation summary counts large lists and gives a read object for agents_read view pulls, kept at most 30 minutes, after which the original facts cannot be recovered.",
       ].join(" "),
       fields: {
@@ -1078,7 +1082,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_status",
       description: [
-        `How your work stands, in one read: your ${FIN_WORD}s by state (needs someone, working, queued and why, idle, failed, done), each named one's harness and model, where it runs, age, last report and open PRs; your tree's room and the cloud's machines; what your ${SHIVER_WORD} spent by model and billing route; how much each harness has left before it runs out; and your own context left.`,
+        `How your work stands, in one read: your ${FIN_WORD}s by state (needs someone, working, queued and why, idle, failed, done, unconfirmed), each named one's harness and model, where it runs, age, last report and open PRs; your tree's room and the cloud's machines; what your ${SHIVER_WORD} spent by model and billing route; how much each harness has left before it runs out; and your own context left.`,
         `Pending actions include finished work. Pass actions.oldest.agents_read to agents_read to inspect the oldest.`,
         `Call it before planning more ${FIN_WORD}s (start where there's room, on a harness with headroom) and when asked how it's going. Reading wakes nobody; reports wake you, so never poll it.`,
       ].join(" "),
@@ -1115,7 +1119,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_read",
-      description: `One ${FIN_WORD}'s last report in full, or the end of its transcript: a quick, bounded read for when its digest line isn't enough (thread_history with its Thread ID reads it whole). view outcome: its latest result alone, without later progress. search: words anywhere in its history, a page of hits at a time. view pulls with the read object agents_list gave: the PR details a summary list left out, as a JSON array in text; follow pulls.next as offset until it's absent. Every page checks your access to the ${FIN_WORD} again; reading never changes anything and never answers a question.`,
+      description: `One ${FIN_WORD}'s last report in full, or the end of its transcript: a quick, bounded read for when its digest line isn't enough (thread_history with its Thread ID reads it whole). view outcome: its latest result alone, without later progress. search: words anywhere in its history, a page of hits at a time. view pulls with the read object agents_list gave: the PR details a summary list left out, as a JSON array in text; follow pulls.next as offset until it's absent. Every page checks your access to the ${FIN_WORD} again; reading never changes anything and never answers a question. An unconfirmed reading gives only what the parent already holds.`,
       fields: { child: "Its name or Thread ID; with view actions, your own exact Thread ID only, to page delegated custody without accessing source transcripts. PR details require the exact ID in the list's read object.", view: "report (default): its last report; outcome: its latest result (done, failed, blocked or needs-input) and how it stands, without later progress; transcript; pulls with the list's snapshot; or actions for your own delegated custody.", search: "Words to find in its whole history, every Session and harness it ran on, as thread_history searches its Thread; leave view out, and use offset to page on.", snapshot: "With view pulls: explicit summary's same-Session snapshot, lost at expiresAt or host restart. Unavailable snapshots refuse; relisting gives current facts, not the original array.", offset: "With pulls: the preceding page's pulls.next; with search, the hit to start at, as its More line says. Zero by default.", limit: "With pulls: integer from 1 to 20, 20 by default; each page also fits 16000 UTF-8 bytes of JSON. Records are never cut; an array with an oversized fact stays inline in the list.", maxChars: "Report/transcript only: at most this many characters (default 8000).", report: "Exact stored report ID to inspect instead of latest narration. Reading never resolves its question.", afterAction: "Page pending action-only follow-ups after this exact report ID, including an already resolved cursor. Reads never resolve them.", afterAsk: "Page pending report questions after this exact report ID. Reading does not answer them." },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

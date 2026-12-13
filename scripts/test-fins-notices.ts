@@ -28,7 +28,7 @@ import { ORCHESTRATION_VERSION, ReportSchema, type AgentsNoticeCall, type Agents
 import type { AgentsStarted, AgentsStartResult } from "@mako/host/contracts/agent-tools"
 import { GATEWAY_RUNTIME_ALLOWED, MACHINE_ALLOWED, runtimeAllows } from "@mako/host/contracts/gateway-allowed"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
-import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import { OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { OUTBOX_JOB, OUTBOX_RETRY_MAX_MS, type PlaceLink } from "@mako/host/conversations/agent-places"
@@ -64,6 +64,7 @@ interface Machine {
   link(credential: string | null): void
   /** Asleep, a passive call finds nobody and any other wakes it. */
   asleep: boolean
+  disconnected?: boolean
   wakes: number
   close(): Promise<void>
 }
@@ -244,6 +245,7 @@ function apexDevice(account: Tree, script: Script = () => "Noted."): ApexDevice 
       const there = [...account.machines.values()].find((each) => each.thread === target.thread) ?? account.next
       assert.ok(there, `no machine runs ${target.thread}`)
       account.calls.push({ channel, thread: target.thread, passive: how?.passive === true })
+      if (there.disconnected) throw new RuntimeDisconnectedError(true)
       if (there.asleep) {
         // A passive look leaves it asleep and answers at once that it is; anything else wakes it.
         if (how?.passive) throw new OwnerUnavailableError(false)
@@ -253,7 +255,7 @@ function apexDevice(account: Tree, script: Script = () => "Noted."): ApexDevice 
       return decodeRuntimeValue(await there.methods.invoke(channel, [...args], `gateway:desktop:${id}`))
     },
   }
-  const world = new AgentsWorld({ root: join(root, `apex-${id.slice(0, 8)}`), script, noRoomWatch: true, away, remoteOf: async () => REMOTE, checkoutOf: async (remote) => (remoteKey(remote) === remoteKey(REMOTE) ? { folder: world.root } : { refused: "not found" }), cloudFins: cloudFins(account) })
+  const world = new AgentsWorld({ root: join(root, `apex-${id.slice(0, 8)}`), script, noRoomWatch: true, away, remoteOf: async () => REMOTE, checkoutOf: async (remote) => (remoteKey(remote) === remoteKey(REMOTE) ? { folder: world.root } : { refused: "not found" }), cloudFins: cloudFins(account), cloudLimits: () => ({ atOnce: 4, running: [...account.machines.values()].filter(each => !each.asleep).length }) })
   const methods = methodsOf(world)
   let served: ServedRuntime | undefined
   const made: ApexDevice = {
@@ -370,8 +372,8 @@ function deliveryOf(edge: ThreadParent, report: Report, cloud: Machine, seq = 1)
 }
 
 /** A replacement gets only the machine save and the harness records. Its store starts empty. */
-async function replaced(large = false): Promise<void> {
-  const world = await placed({ linked: false, ...large && { objective: "語".repeat(100_000) } })
+async function replaced(large = false, legacy = false): Promise<void> {
+  const world = await placed({ linked: legacy, ...large && { objective: "語".repeat(100_000) } })
   const { cloud, mac, account, apex, there, conversation } = world
   const git = new Git()
   const gateway = { machine: cloud.name, gatewayUrl: account.url, credential: "test" }
@@ -396,6 +398,10 @@ async function replaced(large = false): Promise<void> {
     },
   })
   try {
+    if (legacy) {
+      await world.report("prior", "Result retained by the parent.")
+      await until("the parent to keep the result", () => summaries(mac, world.child).length === 1)
+    }
     const bound = { key: "run-id", name: "limited", places: ["cloud"] }
     cloud.world.store.keepApiRun(there.child, bound)
     const first = tracker(cloud)
@@ -423,12 +429,25 @@ async function replaced(large = false): Promise<void> {
     }
     assert.equal(next.world.store.thread(there.child), undefined)
     assert.equal(next.world.starts.length, 0)
-    account.saved.handoff = saved
+    account.saved.handoff = { ...saved }
+    if (legacy) delete account.saved.handoff.fin
     assert.equal((await second.restore(gateway, 2))?.from, 1)
     second.saves.stop()
     assert.equal(next.world.store.journalPlacement(conversation)?.thread, there.child)
     const read = await mac.world.agents.read(apex.caller, { child: there.name })
     assert.ok("text" in read, JSON.stringify(read))
+    if (legacy) {
+      assert.match(read.unconfirmed ?? "", /did not recognize/)
+      assert.match(read.text, /Result retained by the parent/)
+      assert.ok(!read.next)
+      const transcript = await mac.world.agents.read(apex.caller, { child: there.child, view: "transcript" })
+      assert.ok("refused" in transcript && transcript.refused === "unknown-child")
+      assert.equal(next.world.store.edges().byOp(there.op), undefined)
+      assert.equal(next.world.starts.length, 1, "restore opened the session once")
+      assert.equal(next.world.prompts.length, 0, "no brief replayed")
+      return
+    }
+    assert.equal(read.unconfirmed, undefined)
     const kept = next.world.store.edges().byOp(there.op)
     assert.deepEqual(next.world.store.apiRun(there.child), bound)
     if (!large) assert.deepEqual(kept, there)
@@ -785,6 +804,114 @@ async function restated(): Promise<void> {
   }
 }
 
+/** A turn can end while a report's original working notice is the only one its parent has. */
+async function finalStanding(): Promise<void> {
+  const world = await placed()
+  const { account, mac, cloud, child, conversation } = world
+  const gate = Promise.withResolvers<void>()
+  try {
+    await world.report("one", "Finished.")
+    await until("the first notice", () => summaries(mac, child).length === 1 && !cloud.world.agents.posting())
+    account.holdAnswer.set(noticeIdOf(child, `report:${child}:one`), gate.promise)
+    cloud.world.release(conversation)
+    await until("the final standing in flight", () => account.posts.length === 2)
+    assert.ok(cloud.world.agents.posting(), "hold the machine while its final standing is in flight")
+    gate.resolve()
+    await until("the final standing to settle", () => !cloud.world.agents.posting())
+    assert.deepEqual(summaries(mac, child), ["Finished."])
+  } finally {
+    gate.resolve()
+    await world.close()
+  }
+}
+
+async function waitingStanding(): Promise<void> {
+  const world = await placed()
+  const { cloud, mac, child, conversation } = world
+  try {
+    const wait = { kind: "person" as const, what: "review" }
+    const sent = await cloud.world.agents.report(cloud.world.caller(conversation), { clientKey: "review", status: "progress", summary: "Ready for review.", waitingOn: [wait] })
+    assert.ok("delivered" in sent && sent.delivered === "notice")
+    await until("the wait to arrive", () => summaries(mac, child).length === 1 && !cloud.world.agents.posting())
+    assert.equal(mac.world.store.edges().of(child)?.placed?.working, true)
+    cloud.world.release(conversation)
+    await until("the turn to finish", () => !cloud.world.live.atWork(conversation))
+    await until("the wait to release its slot", () => mac.world.store.edges().of(child)?.placed?.working === false)
+    const status = await mac.world.agents.status(world.apex.caller, { detail: true })
+    assert.ok("list" in status)
+    assert.equal(status.list[0]?.state, "idle")
+    assert.match(status.list[0]?.why ?? "", /waiting/)
+    assert.deepEqual(summaries(mac, child), ["Ready for review."])
+  } finally { await world.close() }
+}
+
+/** A fresh machine knows nothing about a sibling's Thread. Each machine answers for its own Fin. */
+async function separateMachines(): Promise<void> {
+  const world = await placed()
+  const { account, mac, cloud, apex } = world
+  try {
+    cloud.asleep = true
+    const other = machine(account, "m-00000000000000a2", held)
+    account.next = other
+    const second = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the lexer." }, harness: "codex", name: "lexer", place: "cloud", clientKey: "k2", cwd: mac.world.root }))
+    account.calls.length = 0
+    const list = await mac.world.agents.list(apex.caller, {})
+    assert.ok("children" in list)
+    assert.deepEqual(account.calls.map(each => each.thread).sort(), [cloud.thread, other.thread].sort())
+    assert.ok(account.calls.every(each => each.passive))
+    assert.equal(cloud.wakes, 0, "neither admission nor listing wakes a sibling")
+    assert.equal(list.children.find(row => row.child === second.child)?.state.kind, "working")
+    assert.ok(list.children.find(row => row.child === world.child)?.unconfirmed)
+    const mixed = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in mixed && mixed.fins.working === 1 && mixed.fins.unconfirmed === 1)
+    cloud.asleep = false
+    const changed = await mac.world.agents.list(apex.caller, { since: list.mark })
+    assert.ok("children" in changed)
+    assert.deepEqual(changed.children.map(row => row.child), [world.child], "confirmation alone changes the row")
+    const awake = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in awake && awake.fins.working === 2 && !awake.fins.unconfirmed)
+  } finally { await world.close() }
+}
+
+async function lostStanding(): Promise<void> {
+  const world = await placed()
+  const { account, mac, cloud, child, conversation, apex } = world
+  try {
+    await world.report("one", "The parser is ready.")
+    await until("the first notice", () => summaries(mac, child).length === 1 && !cloud.world.agents.posting())
+    const running = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in running && running.fins.working === 1, "a report can arrive during a running turn")
+    await until("the original notice to leave the mailbox", () => !account.gateway.heldNotices(world.session).length)
+    mac.offline()
+    cloud.world.release(conversation)
+    await until("the lost restatement", () => account.posts.length === 2 && !cloud.world.agents.posting())
+    assert.ok(account.posts[1]?.answer?.admitted, "the newer standing was accepted but had no connected recipient")
+    assert.deepEqual(account.gateway.heldNotices(world.session), [])
+    cloud.asleep = true
+    await mac.online()
+    account.calls.length = 0
+    const before = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in before && before.fins.unconfirmed === 1 && !before.fins.working)
+    assert.equal(account.calls.length, 0, "the contradictory readings alone are enough")
+    const read = await mac.world.agents.read(apex.caller, { child })
+    assert.equal(cloud.wakes, 0, "a read must not provision a replacement")
+    assert.ok("text" in read && read.text.includes("The parser is ready.") && read.unconfirmed && !read.next)
+    const status = await mac.world.agents.status(apex.caller, {})
+    assert.ok("fins" in status)
+    assert.equal(status.room.machines?.running, 0)
+    assert.equal(status.fins.working, 0)
+    assert.equal(status.list[0]?.state, "unconfirmed")
+    assert.equal(status.next, undefined)
+    assert.equal(status.room.tree.running, 1, "keep the slot until the owner confirms")
+    assert.equal(account.calls.length, 1, "status adds no calls")
+    cloud.asleep = false
+    const list = await mac.world.agents.list(apex.caller, {})
+    assert.ok("children" in list && list.children[0]?.state.kind === "ended")
+    assert.equal(mac.world.store.edges().of(child)?.placed?.working, false)
+    assert.equal(cloud.world.starts.length, 1)
+  } finally { await world.close() }
+}
+
 /** The Apex's device back on its account asks a cloud Thread how its Fins stand only while its machine is up: one asleep isn't woken. */
 async function knockLeavesMachinesAsleep(): Promise<void> {
   const world = await placed()
@@ -799,10 +926,21 @@ async function knockLeavesMachinesAsleep(): Promise<void> {
     mac.world.agents.knock()
     await until("the look at a machine asleep", () => account.calls.length === 1)
     assert.deepEqual([account.calls[0]?.passive, cloud.wakes, cloud.asleep], [true, 0, true], "left asleep")
-    // The Apex asking for its Fins itself still reaches them: that isn't a knock.
     const listed = await mac.world.agents.list(world.apex.caller, {})
-    assert.ok(!("refused" in listed))
-    assert.equal(cloud.wakes, 1, "an Apex's own list wakes it, as before")
+    assert.ok("children" in listed)
+    assert.equal(cloud.wakes, 0, "listing a sleeping Fin must leave it asleep")
+    const read = await mac.world.agents.read(world.apex.caller, { child: world.child })
+    assert.ok("text" in read)
+    assert.equal(cloud.wakes, 0, "reading a sleeping Fin must leave it asleep")
+    assert.match(read.unconfirmed ?? "", /No connected owner/)
+    cloud.asleep = false
+    cloud.disconnected = true
+    const lost = await mac.world.agents.read(world.apex.caller, { child: world.child })
+    assert.ok("text" in lost)
+    assert.match(lost.unconfirmed ?? "", /connection was lost/)
+    assert.doesNotMatch(lost.text, /It is working/)
+    assert.equal(mac.world.store.edges().of(world.child)?.placed?.working, true)
+    assert.equal(account.calls.filter(call => call.channel === "mako:agents-read").length, 2)
     console.log("knock: a device back on its account looked at its cloud Fins passively and left a machine asleep where it was")
   } finally { await world.close() }
 }
@@ -890,6 +1028,7 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["apex-off", apexOffThenOn],
   ["restart", finHostRestarts],
   ["replacement", replaced],
+  ["legacy", () => replaced(false, true)],
   ["replacement-large", () => replaced(true)],
   ["repeat", repeatAndStaleOwner],
   ["impostor", impostor],
@@ -897,6 +1036,10 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["refusals", refusals],
   ["credential", credentialRenewed],
   ["restate", restated],
+  ["final", finalStanding],
+  ["waiting", waitingStanding],
+  ["siblings", separateMachines],
+  ["lost", lostStanding],
   ["knock", knockLeavesMachinesAsleep],
   ["devices", deviceToDeviceUnchanged],
 ]
