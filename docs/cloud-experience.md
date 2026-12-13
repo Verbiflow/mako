@@ -169,6 +169,17 @@ and arrival wait for the agent to finish. Otherwise Git could remove a newly lin
 as an unexpected file during verification. If placement misses the existing deadline, the host refuses the checkout
 before touching the clone. Every checkout still has to match its checkpoint.
 
+**While writing a new Thread.** Choosing Cloud or opening a tab makes nothing. At eight trimmed characters the
+composer asks for a machine without sending the draft. The explicit Start button during setup also asks. Each draft
+gets its own clock. Continued writing renews the request every 30 seconds, subject to the host's limit on unused
+preparations.
+
+Send checks the repository, signed-in account and device, and the revision of the files to carry. If the machine is
+still reporting its folder, Send takes that read over and starts the harness with the message. If the harness has
+already started with the same settings, Send supplies the message under the same conversation ID. Changed settings,
+a one-time account, a separate launch mode or **Bring them** require a fresh conversation on the same machine.
+The first message always goes through the ordinary outbox.
+
 **Cloud Fins from a project folder of several repositories** start from every repository in it, each at its committed, pushed tip (`CommittedFinSource.project`): the machine makes the folder at its own path, clones each repository at its place as a project folder's move does (`mako:move-ready`), verifies every one, and the Fin works in the folder; uncommitted or unpushed work in any of them refuses the start, naming which, and nothing uncommitted is carried. A `cwd` inside one repository starts it in that one alone.
 
 **A cloud Fin with a workspace branch** (`workspace: { branch }`) starts from that branch's pushed tip in each repository (`captureFinSource` with a branch, `branchTip`), not from the lead's checkout: its machine clones each at the branch, so the lead's own work on other branches, or someone else's untracked files in a sibling repository, doesn't hold it back, and its checkouts are left as they are. What the Fin's branch would need still refuses it, naming the repository: a branch its remote lacks, a branch here with commits its remote lacks, or a checkout with the branch checked out that has uncommitted work. **A base and no branch** (`workspace: { base }`) is never ignored: as a local start makes the Fin's worktree from base's commits, a cloud Fin starts from the pushed tip of the branch base names in each repository (`origin/main` and `refs/heads/main` name `main`), and uncommitted work in a checkout on base isn't the Fin's either way, so it doesn't refuse it. Commits on base its remote lacks do, since a Fin started here would have them, and so does a base that isn't a pushed branch (a tag or a commit): its machine clones a branch. With both, the branch is what it starts from. The host passes the start to the capture whole (`accountCloudFins`), which `test-fin-source.ts` checks through that wiring. With no workspace, the folder's own checkouts are the source, as above, and a dirty or unpushed one refuses it.
