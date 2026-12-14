@@ -1,7 +1,5 @@
 import assert from "node:assert/strict"
-import { join } from "node:path"
 import { mock } from "node:test"
-import pkg from "../package.json" with { type: "json" }
 
 // The window's words for a lost host link, by stage, on a mocked clock: quiet, then Try now, then Restart Mako.
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 })
@@ -192,19 +190,7 @@ console.log("host reconnect stages: quiet at first, Try now past 10 s, Restart M
 
 // Windows login settings are synthetic. Never write the machine's registry to test sign-in.
 {
-  const { desktopLaunch, installedDesktop, needsLoginItem, restartArgs, menuRecovery, windowsTaskbar } = await import("../electron/desktop-launch.ts")
-  const exe = "C:\\Program Files\\Mako\\Mako.exe"
-  const taskbar = windowsTaskbar("app.asar", exe)
-  assert.equal(taskbar.icon, join("app.asar", pkg.build.win.icon))
-  assert.deepEqual(taskbar.details, {
-    appId: pkg.build.appId, appIconPath: exe, appIconIndex: 0,
-    relaunchCommand: `"${exe}"`, relaunchDisplayName: pkg.build.productName,
-  }, "pinning a window starts Mako without a login switch or link")
-  const dev = windowsTaskbar("checkout")
-  assert.equal(dev.icon, join("checkout", pkg.build.win.icon))
-  assert.deepEqual(dev.details, {
-    appId: pkg.build.appId, appIconPath: dev.icon, appIconIndex: 0,
-  }, "a group uses the checkout's icon without a bare Electron relaunch command")
+  const { desktopLaunch, installedDesktop, needsLoginItem, restartArgs, menuRecovery } = await import("../electron/desktop-launch.ts")
   assert.ok(installedDesktop(true, false, {}))
   assert.ok(!installedDesktop(false, false, {}))
   assert.ok(!installedDesktop(true, true, {}))

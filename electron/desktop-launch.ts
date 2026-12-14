@@ -1,21 +1,8 @@
-import { join } from "node:path"
 import type { LifecycleState } from "@mako/host/contracts/app-lifecycle"
 import { DEEP_LINK_SCHEME, deepLinkInArgv } from "./desktop-deep-link.js"
 
 /** Windows adds this switch to its Startup apps launch. A later interactive launch takes precedence. */
 export const SIGN_IN = "--at-login"
-
-/** Explorer needs a group icon outside app.asar. Only the installed app can relaunch without its dev server. */
-export function windowsTaskbar(root: string, executable?: string) {
-  const icon = join(root, "dist-electron/Mako.ico")
-  return {
-    icon,
-    details: {
-      appId: "dev.mako.app", appIconPath: executable ?? icon, appIconIndex: 0,
-      ...(executable && { relaunchCommand: `"${executable}"`, relaunchDisplayName: "Mako" }),
-    },
-  }
-}
 
 /** An isolated desktop must not claim the installed app's sign-in item or URL scheme. */
 export function installedDesktop(packaged: boolean, background: boolean, env: NodeJS.ProcessEnv): boolean {

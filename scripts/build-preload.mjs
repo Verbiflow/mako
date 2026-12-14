@@ -2,7 +2,6 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build, context } from "esbuild"
-import { icoFile } from "./lib/ico.mjs"
 
 /**
  * The renderer preload as one classic script.
@@ -181,20 +180,9 @@ export function bundledOutputs(base = root) {
   return bundles().map((options) => join(base, relative(root, options.outfile)))
 }
 
-/** Explorer groups development windows under electron.exe, so it needs the current fin as a separate icon resource. */
-export async function buildWindowsIcon(base) {
-  const { default: sharp } = await import("sharp")
-  const source = sharp(join(base, "public/icons/app-icon.png"))
-  const frames = []
-  for (const size of [16, 20, 24, 32, 40, 48, 64, 256])
-    frames.push({ size, png: await source.clone().resize(size).png().toBuffer() })
-  writeFileSync(join(base, "dist-electron/Mako.ico"), icoFile(frames))
-}
-
 /** Build once, or keep rebuilding while `electron/` changes; returns the disposer. */
 export async function buildPreload({ watch = false } = {}) {
   writeLiveVideoPage()
-  if (process.platform === "win32") await buildWindowsIcon(root)
   if (!watch) {
     await Promise.all(bundles().map((options) => build(options)))
     return async () => {}

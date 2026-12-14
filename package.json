@@ -775,7 +775,6 @@
       ]
     },
     "win": {
-      "icon": "dist-electron/Mako.ico",
       "target": [
         "nsis"
       ],
