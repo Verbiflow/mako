@@ -183,6 +183,8 @@ const PlanSessionSchema = z.lazy(() => z.object({
   /** The folder it works in, when it isn't the move's `folder`: a project of several repositories, or a folder inside one. */
   cwd: z.string().optional(),
   modeId: z.string().optional(),
+  /** The live mode at planning can differ from the remembered grant sent on arrival. Keep both across restarts. */
+  currentMode: z.string().nullable().optional(),
   tuning: SessionSettingsSchema.optional(),
   /**
    * Its title here, which its start there names: a harness whose own session keeps none (Codex's) would otherwise go
@@ -1283,7 +1285,7 @@ export class CloudMoves {
       const root = project ?? folder
       if (own && !withinFolder(cwd, root)) throw new Error(`A tab in this Thread works in ${cwd ?? "another folder"}, outside its worktree, so the Thread can't move.`)
       const { modeId, tuning } = this.#settings(session, nativeId)
-      const planned: PlanSession = { session: moving.session, conversationId: conversation, harness, nativeId, path: nativePath }
+      const planned: PlanSession = { session: moving.session, conversationId: conversation, harness, nativeId, path: nativePath, currentMode: session.currentMode }
       if (own && cwd && !sameFolder(cwd, folder)) planned.cwd = cwd
       if (modeId) planned.modeId = modeId
       if (tuning) planned.tuning = structuredClone(tuning)
@@ -1501,7 +1503,9 @@ export class CloudMoves {
       if (!live || live.nativeId !== session.nativeId || live.harness !== session.harness)
         throw new Error("A tab changed during the move. Check the Thread and try again.")
       const { modeId, tuning } = this.#settings(live, session.nativeId)
-      if (modeId !== session.modeId || ((plan.group || plan.following) && live.currentMode && live.currentMode !== modeId) ||
+      // Before plans kept the live mode, only agreement with the saved grant can confirm it.
+      const observed = session.currentMode === undefined ? session.modeId ?? null : session.currentMode
+      if (live.currentMode !== observed || modeId !== session.modeId || ((plan.group || plan.following) && live.currentMode && live.currentMode !== modeId) ||
           !isDeepStrictEqual(tuning, session.tuning) || this.#options.live.pinnedAccount?.(session.conversationId, session.harness) !== session.account)
         throw new Error("A tab’s account, model, tuning or permissions changed. Check the Thread and try moving it again.")
     }

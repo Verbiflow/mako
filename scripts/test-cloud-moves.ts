@@ -6,6 +6,8 @@ import { DatabaseSync } from "node:sqlite"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveRecords } from "@mako/host/conversations/live-records"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
+import { syncMemory } from "@mako/host/conversations/live-ledger"
+import { SessionMemory } from "@mako/host/threads/session-memory"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -16,7 +18,7 @@ import { z } from "zod"
 import { Git } from "@mako/git"
 import { decodeOperation, ThreadFileHistorySchema } from "@mako/protocol"
 import type { CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
-import { MoveCarrySchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest } from "@mako/protocol/moves"
+import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest } from "@mako/protocol/moves"
 import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
 import { CloudMoves, MovePlanSchema, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
@@ -25,6 +27,7 @@ import { HarnessSkewLog, skewText } from "@mako/host/conversations/harness-skew"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { MoveNotQuietError } from "@mako/host/conversations/live-moves"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runtime-value"
 import type { ThreadId } from "@mako/host/contracts/thread-identity"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
@@ -260,11 +263,9 @@ function setup(name: string, options: { threads?: ThreadStore; worktree?: boolea
 const move = (): MoveId => MoveIdSchema.parse(randomUUID())
 const ArgsSchema = z.array(z.unknown())
 const state = (s: Setup) => s.threads.execution(s.threads.journalPlacement(s.conversation)!.session)
-const PlanSchema = z.object({ phase: z.string(), checkpoint: z.object({ sha256: z.string() }).loose().optional(), carry: z.object({ ref: z.object({ sha256: z.string() }) }).loose().optional() }).loose()
-const plan = (s: Setup, id: string) => PlanSchema.parse(JSON.parse(readFileSync(join(s.folder, "moves", `${id}.json`), "utf8")))
+const plan = (s: Setup, id: string) => MovePlanSchema.parse(JSON.parse(readFileSync(join(s.folder, "moves", `${id}.json`), "utf8")))
 /** A move's arrival as it names its carry, if it does. */
 const CarryArrivalSchema = z.object({ carry: z.object({ sha256: z.string() }).loose().optional() }).loose()
-const CarryPlanSchema = z.object({ carry: z.object({ ref: z.object({ sha256: z.string() }).loose(), manifest: MoveCarrySchema }).optional() }).loose()
 
 const ReadyFolderSchema = z.object({ folder: z.string() })
 
@@ -426,14 +427,13 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
     scenario === "partial" ? ["destination", "source", "destination"] : ["destination", "destination", "destination"], JSON.stringify(result))
   assert.equal(cancelled.length, scenario === "lost" ? 2 : scenario === "partial" ? 1 : 0)
   if (scenario === "all") {
-    const saved = (key: string) => MovePlanSchema.parse(JSON.parse(readFileSync(join(s.folder, "moves", key + ".json"), "utf8")))
-    const departed = saved(id).handoff!
+    const departed = plan(s, id).handoff!
     const back = { ...departed, move: move(), source: departed.target, target: departed.source,
       sessions: departed.sessions.map(session => ({ ...session, generation: session.generation + 2 })) }
     s.threads.claim({ handoff: back, actor: s.threads.person(), operationId: randomUUID(), adopt: () => {
       for (const fin of fins) {
         const edge = s.threads.edges().of(fin.child)!
-        const child = saved(namedUuid("mako fin move\0" + id + "\0" + fin.child))
+        const child = plan(s, namedUuid("mako fin move\0" + id + "\0" + fin.child))
         assert.throws(() => s.threads.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "cloud", thread: result.cloudThread } } }, cloudRuntimeOf), /confirm/)
         s.threads.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "cloud", thread: child.cloudThread } } }, cloudRuntimeOf)
       }
@@ -568,6 +568,62 @@ try {
     assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
     assert.equal(s.gateway.handOvers.size, 0)
     s.threads.close()
+  }
+  // A live restriction can outlast a failed ledger write. A restart must compare against what the tab
+  // reported when the move was planned, even if it already differed from the saved grant then.
+  for (const restart of [false, true]) {
+    const ledger = new SessionMemory(join(root, `mode-${restart}.sqlite`), { pid: process.pid, startedAt: Date.now(), label: "move fixture" })
+    ledger.remember("codex", "n-1", { modeId: "access:full" })
+    const failed = mock.method(ledger, "remember", () => { throw new Error("ledger write failed") })
+    const id = move()
+    let saved: string | undefined
+    let currentMode = restart ? "access:auto" : "access:full"
+    const restrict = () => {
+      const before: LiveSnapshot["session"] = {
+        id: s.conversation, harness: "codex", nativeId: "n-1", cwd: s.checkout, connection: "connected",
+        status: "ready", modes: [], configOptions: [], currentMode,
+      }
+      currentMode = "access:ask"
+      syncMemory(ledger, before, { ...before, currentMode })
+    }
+    const s: Setup = setup("late-mode-" + restart, { make: (base) => ({
+      ...base,
+      remembered: (harness, nativeId) => ledger.recall(harness, nativeId),
+      session: (key) => {
+        const session = base.session(key)
+        return session && { ...session, currentMode }
+      },
+      step: (conversation, moveId, step) => {
+        if (restart && step.kind === "packing" && !saved) {
+          saved = readFileSync(join(s.folder, "moves", id + ".json"), "utf8")
+          throw new Error("Stopped before preparation")
+        }
+        base.step(conversation, moveId, step)
+      },
+      moves: { ...base.moves, release: async (input) => {
+        if (!restart) restrict()
+        return base.moves.release(input)
+      } },
+    }) })
+    try {
+      const first = await s.moves.move(s.conversation, id)
+      if (restart) {
+        assert.ok(saved && first.kind === "kept-here" && /Stopped before preparation/.test(first.reason))
+        assert.equal(s.gateway.made.length, 0)
+        assert.equal(MovePlanSchema.parse(JSON.parse(saved)).sessions[0]?.currentMode, currentMode)
+        writeFileSync(join(s.folder, "moves", id + ".json"), saved)
+        restrict()
+        await s.fresh().settle()
+      }
+      assert.equal(failed.mock.callCount(), 1)
+      assert.equal(ledger.recall("codex", "n-1")?.modeId, "access:full")
+      assert.match(plan(s, id).reason ?? "", /permissions changed/)
+      assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
+      assert.equal(s.gateway.handOvers.size, 0)
+    } finally {
+      ledger.close()
+      s.threads.close()
+    }
   }
   // The whole way: ahead, released, arrived with what was sent after, claimed, confirmed, resumed under its own id.
   {
@@ -783,7 +839,7 @@ try {
       assert.equal(asks, route === "old" ? 0 : 1)
       if (route === "ready") {
         assert.equal(result.kind, "moved")
-        assert.equal(CarryPlanSchema.parse(plan(moving, id)).carry?.manifest.tree, true, "the final capture includes the newly registered routes")
+        assert.equal(plan(moving, id).carry?.manifest.tree, true, "the final capture includes the newly registered routes")
       } else {
         assert.equal(result.kind, "kept-here")
         assert.equal(moving.work.running, "running")
@@ -1667,7 +1723,7 @@ try {
     s.gateway.readyAnswer = { folder: s.checkout, carry: true }
     const id = move()
     assert.equal((await s.moves.move(s.conversation, id)).kind, "moved")
-    const carry = CarryPlanSchema.parse(plan(s, id)).carry
+    const carry = plan(s, id).carry
     const arrival = CarryArrivalSchema.parse(ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === "mako:move-arrive")?.args)[0])
     assert.equal(arrival.carry?.sha256, carry?.ref.sha256, "the arrival names the carry")
     assert.deepEqual(carry?.manifest.outside.map((entry) => entry.path), [join(tmp, "notes.md")])
@@ -1708,7 +1764,7 @@ try {
     assert.equal(s.gateway.made[0]?.folder, s.checkout, "made at the first repository's worktree")
     const ready = z.object({ repositories: z.array(z.object({ path: z.string(), url: z.string() })).optional() }).loose().parse(ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === "mako:move-ready")?.args)[0])
     assert.deepEqual(ready.repositories, [{ path: api, url: "https://github.com/octocat/Hello-World" }], "the machine clones the other as it gets ready")
-    const carry = CarryPlanSchema.parse(plan(s, id)).carry
+    const carry = plan(s, id).carry
     assert.deepEqual(carry?.manifest.repositories.map((repository) => repository.path), [s.checkout, api])
     assert.equal(carry?.manifest.folder, project)
     const arrival = z.object({ sessions: z.array(z.object({ open: z.object({ cwd: z.string().optional() }).loose().optional() }).loose()) }).loose().parse(ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === "mako:move-arrive")?.args)[0])

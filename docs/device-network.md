@@ -298,8 +298,10 @@ A paired device needs no cloud subscription for these checks.
 
 An open Thread takes its model and tuning from its owner. A matching local folder or native session ID says
 nothing about that remote Session. A move carries the running model and its options ahead of older saved settings.
-The source checks each tab’s settings and account again when it releases ownership. After restart or eviction,
-it reads the pin from the active binding in the journal listing, without opening the transcript. The pin stays
+The source checks each tab’s settings and account again when it releases ownership. The move plan keeps the
+live access mode separately from the remembered grant. A change to either stops the move, even if the
+ledger missed the change or the host restarted during preparation. After restart or eviction, the host
+reads the pin from the active binding in the journal listing, without opening the transcript. The pin stays
 on the host. A missing binding stops the move until the tab reconnects.
 
 A named account is local to one device. Switch the Thread to the harness’s default account before moving

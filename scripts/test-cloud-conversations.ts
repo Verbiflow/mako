@@ -2558,6 +2558,16 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   // Return to the listing without opening the parent. Its compact roster has no Session or conversation.
   acpStore.set({ activeKey: null })
   apexViewStore.set({ open: null })
+  // Only the account list can grant an independent row. A later snapshot can update its owner, never restore
+  // that row after withdrawal, even if the snapshot was made while the row was still listed.
+  listLive([{ ...fin, elsewhere: "previous device", elsewhereKind: "runtime", accountListed: true }])
+  const current = { ...fin, elsewhere: where, elsewhereKind: destination === "device" ? "desktop" : undefined }
+  applyLiveSnapshot(current)
+  const independent = acpStore.get().conversations[conversation]!
+  assert.deepEqual([independent.accountListed, independent.elsewhere, independent.elsewhereKind], [true, where, current.elsewhereKind])
+  listLive([current])
+  applyLiveSnapshot({ ...current, accountListed: true })
+  assert.equal(acpStore.get().conversations[conversation]?.accountListed, undefined)
   const start = calls.length
   const lookups = passive.length
   listLive(router.summaries().filter((summary) => summary.session.id === parent))
