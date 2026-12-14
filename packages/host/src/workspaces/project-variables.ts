@@ -489,12 +489,12 @@ export function registerVariableTools(
     "environment_variables",
     {
       description:
-        "List the person's variables for this project (names and scopes, never values), or request a key, token or password. Look for it yourself first: your environment, this list, .env files and config you may read, signed-in CLIs (gh auth token, aws, gcloud, op), the keychain. Request only when none has it, never in chat. Read one as $NAME; never print it or write it to a file, a commit or your reply.",
+        "List variable names and scopes, never values. Prefer an existing connection or running the CLI on its signed-in device with d.run. Look for it yourself first in this list, your environment, permitted .env files, config and the keychain. Check access without printing secrets, e.g. gh auth status. Request only when none has it, never in chat. For any CLI, request its variable by name (e.g. HF_TOKEN) and purpose, then use a fresh shell. Never print or save a value or pass it to another device.",
       inputSchema: z.object({
         action: z.enum(["list", "request"]).optional().describe("list (the default) or request: the person types each value on a secure card; you never see it, and Mako tells you once it's provided or declined."),
         names: z.array(z.string().max(64)).max(VARIABLES_ASKED_MAX).optional().describe(`request: the names, up to ${VARIABLES_ASKED_MAX}.`),
         why: z.string().max(300).optional().describe("request: one sentence the person reads, what it's for."),
-        scope: z.enum(["project", "thread"]).optional().describe("request: project (every Thread of it, the default) or thread (this Thread only)."),
+        scope: z.enum(["project", "thread"]).optional().describe(deps.onMachine ? "Cloud requests apply to the project, even if you specify thread. Confirm that scope before requesting." : "Use project for every Thread of this project (default) or thread for this Thread only."),
       }).strict(),
       annotations: { readOnlyHint: false, openWorldHint: false },
     },

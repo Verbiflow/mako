@@ -87,9 +87,13 @@ try {
   mkdirSync(machineData)
   let tier: "full" | "auto" = "full"
   const answers: string[] = []
+  let calls = 0
   const machine = new RemoteControl({
     devices: async () => ({ devices: [{ id: "mac-id", name: "Mac", kind: "desktop", link: { up: true, at: new Date().toISOString(), quiet: false } }], current: "" }),
-    call: async (_device, _channel, args) => mac.run("cloud:cloud-thread-1", RemoteCallerSchema.parse(args[0]), Command.parse(args[1]), AbortSignal.timeout(30_000)),
+    call: async (_device, _channel, args) => {
+      calls++
+      return mac.run("cloud:cloud-thread-1", RemoteCallerSchema.parse(args[0]), Command.parse(args[1]), AbortSignal.timeout(30_000))
+    },
     caller: () => ({ thread: "thread-1", label: "Checkout flow", tier }),
     dataDir: () => machineData,
     vault,
@@ -101,6 +105,16 @@ try {
     answers.push(JSON.stringify(answer))
     return answer
   }
+
+  // A CLI outside the two supported copies stays on its device. Neither a key nor a value belongs in the error.
+  const unsupported: JsonObject[] = [{ [FAKE.gh]: FAKE.awsSecret }, { aws: "work", gh: "github.com" }]
+  for (const selector of unsupported) {
+    await assert.rejects(onMac({ action: "credential", ...selector }), (error: Error) => {
+      assert.match(error.message, /d\.run.*environment_variables/)
+      return !error.message.includes(FAKE.gh) && !error.message.includes(FAKE.awsSecret)
+    })
+  }
+  assert.equal(calls, 0)
 
   // One site's cookies and local storage.
   const site = Summary.parse(await onMac({ action: "cookies", site: "example.com" }))

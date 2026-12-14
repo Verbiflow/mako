@@ -723,7 +723,7 @@ type Progress = { bytes: number; sent: number }
 type HeldTransfer = { owner: string; what: string; began: number; progress: Progress; done: Promise<Moved>; moved?: Moved; failed?: string }
 const CookiesAskSchema = z.lazy(() => z.object({ action: z.literal("cookies"), site: SiteSchema, browser: z.string().max(200).optional(), ttlMinutes: z.number().int().positive().optional() }).strict())
 const CredentialAskSchema = z.lazy(() => z.object({ action: z.literal("credential"), aws: z.string().max(64).optional(), gh: z.string().max(253).optional(), ttlMinutes: z.number().int().positive().optional() }).strict()
-  .refine((asked) => (asked.aws === undefined) !== (asked.gh === undefined), "Name one credential: {aws: profile} or {gh: host}."))
+  .refine((asked) => (asked.aws === undefined) !== (asked.gh === undefined)))
 const ForgetSchema = z.lazy(() => z.object({ action: z.literal("forget"), name: z.string().max(300).optional() }).strict())
 /** A copy's time to live: an hour unless asked, at most eight. */
 const copyMs = (minutes: number | undefined) => {
@@ -1156,7 +1156,9 @@ export class RemoteControl {
       }
       case "credential": {
         const vault = this.#vaultOr()
-        const asked = CredentialAskSchema.parse(command)
+        // Unknown keys may themselves contain a secret. Never repeat parser details to the caller.
+        const asked = CredentialAskSchema.safeParse(command).data
+        if (!asked) throw new Error("Choose one AWS profile or GitHub host, with an optional positive whole number of minutes. For another CLI, use d.run on the signed-in device or environment_variables by name in a fresh shell here.")
         // Where the account's cloud access gives this Thread an AWS role, that's how it reaches AWS: nothing is asked of the device.
         const note = asked.aws !== undefined ? await awsCopyNote() : undefined
         const copy = CredentialCopySchema.parse(await send({ action: "secret-credential", ...(asked.aws !== undefined ? { aws: asked.aws } : { gh: asked.gh ?? "" }) }))
