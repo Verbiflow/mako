@@ -45,6 +45,7 @@ const git = new Git()
 after(() => git.close())
 const REPOSITORY = "https://github.com/acme/shop"
 const DEVICE = "device-mac"
+const OWNER = { account: "owner", device: DEVICE }
 /** Values that must never come back out of anything here but a Thread's held values and its processes' environment. */
 const VALUES = { project: "project-secret-41c9a7", personal: "personal-secret-8d2f10", thread: "thread-secret-c03e55", replaced: "replaced-secret-77ab21" }
 
@@ -94,7 +95,7 @@ async function checkout(): Promise<string> {
 }
 
 function variablesFor(account: ReturnType<typeof memoryAccount>, values = new VariableValues()) {
-  return new ProjectVariables({ git, values, account: async () => ({ store: account.store, device: DEVICE }), repositoryOf: async () => REPOSITORY })
+  return new ProjectVariables({ git, values, account: async () => ({ store: account.store, ...OWNER }), repositoryOf: async () => REPOSITORY })
 }
 
 /** Nothing in `text` (a view, an answer, an update as JSON) holds any of the test's values. */
@@ -140,12 +141,31 @@ test("the window's methods, through the host's method table and its argument sch
   holdsNoValue(JSON.stringify(account.puts.at(-1)), "a write's own fields: anything more is left out before it reaches the account")
   await assert.rejects(methods.invoke("mako:project-variables-write", [root, { name: "A", scope: "project", value: "x".repeat(4_097) }]))
   // A card's value, by the repository or Thread its ask named (a cloud Thread's folder isn't this Mac's): answered with nothing.
-  assert.equal(await methods.invoke("mako:variables-put", [{ name: "CARD_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread }]), undefined)
-  assert.deepEqual(account.puts.at(-1), { name: "CARD_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread }, "it goes up once, in the put")
-  await methods.invoke("mako:variables-put", [{ name: "CARD_KEY", scope: "thread", thread: LOCAL_THREAD, value: VALUES.thread }])
+  const card = { name: "CARD_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread }
+  await assert.rejects(methods.invoke("mako:variables-put", [card]))
+  await assert.rejects(methods.invoke("mako:variables-put", [card, { ...OWNER, device: "previous" }]), /changed/)
+  await assert.rejects(methods.invoke("mako:variables-put", [card, { ...OWNER, account: "previous" }]), /changed/)
+  assert.equal(account.puts.length, 3, "a stale desk sends nothing to the store")
+  assert.equal(await methods.invoke("mako:variables-put", [card, OWNER]), undefined)
+  assert.deepEqual(account.puts.at(-1), card, "the owner stays out of the value")
+  await methods.invoke("mako:variables-put", [{ name: "CARD_KEY", scope: "thread", thread: LOCAL_THREAD, value: VALUES.thread }, OWNER])
   assert.equal(account.puts.at(-1)?.thread, LOCAL_THREAD)
-  await assert.rejects(methods.invoke("mako:variables-put", [{ name: "CARD_KEY", scope: "project", value: VALUES.thread }]), /names its repository/)
-  await assert.rejects(methods.invoke("mako:variables-put", [{ name: "MAKO_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread }]), /Mako's own/)
+  await assert.rejects(methods.invoke("mako:variables-put", [{ name: "CARD_KEY", scope: "project", value: VALUES.thread }, OWNER]), /names its repository/)
+  await assert.rejects(methods.invoke("mako:variables-put", [{ name: "MAKO_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread }, OWNER]), /Mako's own/)
+})
+
+test("a switch during the final response leaves the card unanswered without replaying the write", async () => {
+  const account = memoryAccount()
+  const variables = variablesFor(account)
+  const save = account.store.put
+  account.store.put = async (put, expected) => {
+    assert.deepEqual(expected, OWNER)
+    const listing = await save(put)
+    account.store.accountId = () => "other"
+    return listing
+  }
+  await assert.rejects(variables.put({ name: "CARD_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread }, OWNER), /changed/)
+  assert.equal(account.puts.length, 1)
 })
 
 test("a Thread here of a project turned on gets the values in its processes' environment; off, none", async () => {
@@ -492,7 +512,7 @@ test("an agent's request is one ask only the person answers; the card's values a
   assert.equal(agent.kept.length, 1)
 
   // A phone answers the card. Device approval is a separate choice.
-  await variables.put({ name: "STRIPE_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread })
+  await variables.put({ name: "STRIPE_KEY", scope: "project", repository: REPOSITORY, value: VALUES.thread }, OWNER)
   assert.equal((await variables.view(root)).here, false)
   const answer = await agent.gate.answer("c-1", ask.id, true)
   assert.equal(answer.outcome, "answered")
@@ -529,7 +549,7 @@ test("a provided value is in the agent's shell from its next message when its ha
     return "next-message"
   })
   await agent.call({ action: "request", names: ["OPENAI_API_KEY"], why: "The summary test calls the model." })
-  await variables.put({ name: "OPENAI_API_KEY", scope: "project", repository: REPOSITORY, value: VALUES.project })
+  await variables.put({ name: "OPENAI_API_KEY", scope: "project", repository: REPOSITORY, value: VALUES.project }, OWNER)
   await agent.gate.answer("c-1", agent.kept[0]!.id, true)
   assert.deepEqual(refreshed, ["c-1"], "the conversation's harness starts again on its values before the note")
   assert.equal(agent.told.at(-1)?.text, "Provided OPENAI_API_KEY. Your shell has it from this message on: read it as $NAME, and never print it.")

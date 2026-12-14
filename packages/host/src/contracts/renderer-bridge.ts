@@ -122,7 +122,7 @@ import type { GitHubCliInstall, GitHubCloudAccount, GitHubConnectAnswer, GitHubD
 import type { SignInHolders } from "./sign-in-holders.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
 import type { GlobalInstructionsView } from "./cloud-global-instructions.js"
-import type { ProjectVariableRemove, ProjectVariableTarget, ProjectVariablesView, ProjectVariableWrite, VariablePut } from "./project-variables.js"
+import type { ProjectVariableOwner, ProjectVariableRemove, ProjectVariableTarget, ProjectVariablesView, ProjectVariableWrite, VariablePut } from "./project-variables.js"
 import type { EnvironmentSetupView } from "./environment-setup.js"
 import type { GitHubTokenListing } from "./github-person.js"
 import type { CloudAccessAnswer, CloudAccessTest, CloudConnection, CloudConnectionInput } from "./cloud-access.js"
@@ -849,7 +849,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     projectVariables: (folder: string) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables", folder),
     projectVariablesWrite: (folder: string, write: ProjectVariableWrite, target?: ProjectVariableTarget) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-write", folder, write, ...(target ? [target] : [])),
     /** A value an agent asked for, typed on its card: written to the account by the repository or Thread its ask named, never read back. */
-    variablesPut: (put: VariablePut) => invokeTrustedHost<void>("mako:variables-put", put),
+    variablesPut: (put: VariablePut, owner: ProjectVariableOwner) => invokeTrustedHost<void>("mako:variables-put", put, owner),
     /** A value an agent's MCP server asked for, typed on its card: kept for that server alone (a Thread's own with `thread`), never read back. */
     provideMcpSecret: (server: string, secret: string, value: string, thread?: string) => invokeTrustedHost<void>("mako:mcp-secret-provide", server, secret, value, thread),
     /** The person's Sign in to a server on Mako's list that signs in with OAuth: opens their default browser, answers once it's finished. */

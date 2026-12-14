@@ -10,8 +10,6 @@ import { holdInstallPrompt } from "./install"
 import { applyShownPalette, applyTheme, followSystemTheme } from "./theme"
 import { webPreferencesStore } from "./account-preferences"
 import { applyProjectIcons } from "@/state/repo-avatars"
-import { setVariablesWriter } from "@/state/project-variables"
-import { webVariablesWriter } from "./variables-writer"
 
 export { SignedOutError, type WebAccount, type WebConnection } from "./gateway"
 export type { WebClientOptions } from "./client"
@@ -41,7 +39,5 @@ export async function startWebApp(element: HTMLElement, options: WebClientOption
     root.render(createElement(Unreachable, { message: error instanceof Error ? error.message : String(error) }))
     return
   }
-  // A value an agent asked for, typed here, goes to the account under this browser's sign-in: no Mac carries it.
-  setVariablesWriter(webVariablesWriter(client.gateway, client.account.id))
   root.render(createElement(StrictMode, null, createElement(WebClientContext, { value: client }, createElement(WebApp))))
 }

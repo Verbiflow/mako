@@ -7,6 +7,7 @@ import { approvalWords, REVIEW_ON_MAC, REVIEW_THE_CHANGE } from "@mako/host/cont
 import { PROPOSAL_KINDS, ProposalChangeSchema } from "@mako/host/contracts/config-proposals"
 import { LiveAsks } from "../packages/host/src/conversations/live-asks"
 import { serverSecretsDetail, serverSignInDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
+import type { ProjectVariableOwner, ProjectVariableTarget } from "@mako/host/contracts/project-variables"
 import type { FinInboxItem } from "../src/state/inbox"
 
 /**
@@ -30,6 +31,8 @@ const responds: Array<{ apex: string; fin: string; option?: number; allow?: bool
 let refuseNext = false
 let here = false
 const asks = new Map<string, AgentAsk>()
+const owner = { account: "first", device: "computer" }
+const repository = "https://github.com/acme/mako"
 const bridge = {
   answerAgentAsk: async (conversation: string, ask: string, allow: boolean) => {
     if (refuseNext) {
@@ -45,8 +48,9 @@ const bridge = {
     responds.push({ apex, fin: input.fin, ...(input.option !== undefined && { option: input.option }), ...(input.allow !== undefined && { allow: input.allow }) })
     return { ok: true }
   },
-  projectVariables: async (folder: string) => ({ folder, variables: [], here }),
-  projectVariablesWrite: async (folder: string, write: { name: string; scope: string }) => {
+  projectVariables: async (folder: string) => ({ folder, state: "ready", repository, variables: [], here }),
+  projectVariablesWrite: async (folder: string, write: { name: string; scope: string }, target: ProjectVariableTarget) => {
+    assert.deepEqual(target, { ...owner, repository })
     log.push(`write ${write.scope}:${write.name}`)
     return { folder, variables: [], here }
   },
@@ -55,7 +59,8 @@ const bridge = {
     here = on
     return { folder, variables: [], here }
   },
-  variablesPut: async (put: { name: string; scope: string; repository?: string }) => {
+  variablesPut: async (put: { name: string; scope: string; repository?: string }, expected: ProjectVariableOwner) => {
+    assert.deepEqual(expected, owner)
     log.push(`put ${put.scope}:${put.repository}:${put.name}`)
   },
   provideMcpSecret: async (server: string, name: string) => {
@@ -70,7 +75,7 @@ Object.defineProperty(globalThis, "window", { value: { mako: bridge }, configura
 Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 16), cancelAnimationFrame: clearTimeout })
 const { agentAskCard } = await import("../src/state/agent-ask-cards")
 const { runChoice, wantLine } = await import("../src/lib/ask-card")
-const { answerVariables, answerSignIn, setVariablesWriter } = await import("../src/state/project-variables")
+const { answerVariables, answerSignIn, canProvideHere, setVariablesWriter } = await import("../src/state/project-variables")
 const { answerFin, personAsks } = await import("../src/state/fin-asks")
 const { byCause, answerCause } = await import("../src/components/inbox/inbox-causes")
 const { VariablesAsk } = await import("../src/components/composer/variables-ask")
@@ -135,6 +140,16 @@ const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g,
   assert.deepEqual(pressed, [CONVERSATION], "allowed, it's the surface's Bring it back")
 }
 
+const { cloudAccountStore } = await import("../src/state/cloud-account")
+function signIn(id: string, device = "computer") {
+  cloudAccountStore.set({ account: { cloud: "example.com", state: {
+    status: "signed-in", kept: "fixture", connection: "connected",
+    account: { id, name: "Example", email: "test@example.com", image: null, entitlements: ["devices"] },
+    device: { id: device, name: "Computer", kind: "desktop", platform: "linux", appVersion: null, enrolledBy: "browser", createdAt: "", lastSeenAt: "" },
+  } } })
+}
+signIn("first")
+
 // 4. Values for the project: the card's words, a secure field each, Provide waiting for every value.
 const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "variables", names: ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"], why: "Charges in the checkout tests", scope: "project", cwd: "/Users/you/mako" }
 {
@@ -178,14 +193,68 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
   // An ask that names its repository goes to the account by it; the phone writes through its own sign-in.
   log.length = 0
   here = true
-  const repository = { ...STRIPE, repository: "https://github.com/acme/mako" }
-  assert.equal(await answerVariables(repository, { STRIPE_KEY: "a", STRIPE_WEBHOOK_SECRET: "b" }, true, async () => true), true)
+  const request = { ...STRIPE, repository }
+  assert.equal(await answerVariables(request, { STRIPE_KEY: "a", STRIPE_WEBHOOK_SECRET: "b" }, true, async () => true), true)
   assert.deepEqual(log, ["put project:https://github.com/acme/mako:STRIPE_KEY", "put project:https://github.com/acme/mako:STRIPE_WEBHOOK_SECRET"], "each value goes to the account by the ask's repository")
   const phone: string[] = []
   setVariablesWriter(async (put) => void phone.push(`${put.scope}:${put.repository}:${put.name}`))
-  assert.equal(await answerVariables(repository, { STRIPE_KEY: "sk_test_mock_value_6", STRIPE_WEBHOOK_SECRET: "whsec_mock_value_7" }, true, async () => true), true)
+  assert.equal(await answerVariables(request, { STRIPE_KEY: "sk_test_mock_value_6", STRIPE_WEBHOOK_SECRET: "whsec_mock_value_7" }, true, async () => true), true)
   assert.deepEqual(phone, ["project:https://github.com/acme/mako:STRIPE_KEY", "project:https://github.com/acme/mako:STRIPE_WEBHOOK_SECRET"], "the phone writes each value to the account by the ask's repository")
   setVariablesWriter(undefined)
+}
+
+// Losing the card or its sign-in stops a batch, even if the account comes back before the reply.
+{
+  const direct = { ...STRIPE, repository }
+  const fields = { STRIPE_KEY: "one", STRIPE_WEBHOOK_SECRET: "two" }
+  const allow = async () => { log.push("allowed"); return true }
+  log.length = 0
+  assert.equal(await answerVariables(direct, fields, true, allow, () => false), false)
+  const stale = answerVariables(direct, fields, true, allow)
+  signIn("second")
+  assert.equal(await stale, false)
+  assert.equal(log.length, 0, "a change before dispatch writes nothing")
+
+  for (const route of ["desktop", "folder", "browser"]) {
+    for (const stopAt of [1, 2]) {
+      signIn("first")
+      const waiting = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const original = bridge.variablesPut
+      const write = bridge.projectVariablesWrite
+      log.length = 0
+      const sent = async () => {
+        log.push("sent")
+        if (log.length === stopAt) {
+          waiting.resolve()
+          await release.promise
+        }
+      }
+      bridge.variablesPut = sent
+      bridge.projectVariablesWrite = async (folder) => { await sent(); return { folder, variables: [], here } }
+      const stop = setVariablesWriter(route === "browser" ? sent : undefined)
+      const saving = answerVariables(route === "folder" ? STRIPE : direct, fields, true, allow)
+      await waiting.promise
+      if (route === "browser") {
+        if (stopAt === 1) setVariablesWriter(async () => { log.push("replacement") })
+        stop()
+        assert.equal(canProvideHere(direct), stopAt === 1, "only the current browser can write")
+      } else if (stopAt === 2) cloudAccountStore.set(route === "folder" ? { account: undefined } : { busy: "sign-out" })
+      else if (route === "folder") signIn("first", "other")
+      else {
+        signIn("second")
+        signIn("first")
+      }
+      release.resolve()
+      assert.equal(await saving, false)
+      assert.deepEqual(log, Array(stopAt).fill("sent"), `${route}: no further write, retry or allow`)
+      cloudAccountStore.set({ busy: undefined })
+      bridge.variablesPut = original
+      bridge.projectVariablesWrite = write
+      setVariablesWriter(undefined)
+    }
+  }
+  signIn("first")
 }
 
 // 5. An MCP server's values: the same card, kept for that server alone; one that signs in has one button and no field.

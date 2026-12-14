@@ -20,6 +20,9 @@ export type ProjectVariablesState = "ready" | "signed-out" | "no-cloud" | "no-re
 /** An Environment form can only change the account, device and repository it opened on. */
 export type ProjectVariableTarget = { account: string; device: string; repository: string | null }
 
+/** The sign-in that opened a variable request. */
+export type ProjectVariableOwner = Pick<ProjectVariableTarget, "account" | "device">
+
 export type ProjectVariablesView = {
   target?: ProjectVariableTarget
   /** The project's main checkout. */

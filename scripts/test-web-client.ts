@@ -11,6 +11,7 @@ import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
 import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
 import { typedRepository } from "../src/web-client/account"
+import { webVariablesWriter } from "../src/web-client/variables-writer"
 import { Gateway, GatewayError } from "../src/web-client/gateway"
 import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
@@ -236,6 +237,35 @@ function signedToken(asked: number, issuedAt: number, lifeSeconds: number) {
   const claims = Buffer.from(JSON.stringify({ sub: uuid(2), did: uuid(1), iat: issuedAt, exp: issuedAt + lifeSeconds, n: asked })).toString("base64url")
   return { token: `${head}.${claims}.sig${asked}`, expiresAt: (issuedAt + lifeSeconds) * 1000 }
 }
+
+test("a variable write cannot follow a renewed browser connection onto another device", async () => {
+  let requests = 0
+  const gateway = new Gateway({
+    origin: "https://example.test",
+    connect: async () => ({
+      ...signedToken(requests, Math.floor(Date.now() / 1000), 300),
+      deviceId: requests ? uuid(3) : uuid(1),
+      account: { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] },
+    }),
+  })
+  const before = globalThis.fetch
+  globalThis.fetch = async () => {
+    requests++
+    return new Response(null, { status: 401 })
+  }
+  try {
+    const write = webVariablesWriter(gateway, uuid(2), uuid(1))
+    const field = { name: "CARD_KEY", value: "fixture", scope: "thread" as const, thread: uuid(4) }
+    await assert.rejects(write(field, () => false), /sign-in changed/)
+    await assert.rejects(webVariablesWriter(gateway, uuid(5), uuid(1))(field, () => true), /sign-in changed/)
+    assert.equal(requests, 0)
+    await assert.rejects(write(field, () => true), /sign-in changed/)
+    assert.equal(requests, 1)
+  } finally {
+    globalThis.fetch = before
+    gateway.close()
+  }
+})
 
 test("a connection token is renewed before it runs out, never on every ask, however short it lives or wrong the phone's clock", async () => {
   // A gateway once sent `expiresAt` in seconds. Read as milliseconds, every token looked due at once: a phone

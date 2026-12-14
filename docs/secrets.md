@@ -72,6 +72,11 @@ To receive values it needs explicit permission under Settings › Projects & Git
 request saves the value at its chosen scope. It leaves device permissions alone, including when a phone
 answers a request from another computer.
 
+The card keeps a draft only for its request and the sign-in that opened it. Switching accounts,
+devices or browser sessions clears the fields. Each write checks the original sign-in, including
+after token renewal. A change while saving stops subsequent fields and withholds approval. A write
+already sent may have landed. Check Environment before entering it again.
+
 Launches for the same account, device, repository and Thread can share a read only if they started
 before the account answered. A later launch asks for fresh authorization for the whole set, even while
 the first launch is saving redaction prints. An earlier success saves the preliminary listing only.

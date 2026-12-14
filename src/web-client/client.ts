@@ -11,6 +11,8 @@ import { loadReadState } from "./read-state"
 import { RETURNED_EVENT, watchReturns, type Returned, type ReturnKind } from "./resume"
 import { setWakeDriver } from "@/lib/wake-device"
 import { setShareBridge } from "@/state/thread-shares"
+import { setVariablesWriter } from "@/state/project-variables"
+import { webVariablesWriter } from "./variables-writer"
 import { webWakeDriver } from "./wake-web"
 
 /** What the page that hosts the client gives it: where the gateway is, and this browser's sign-in. */
@@ -74,10 +76,15 @@ export class WebClient {
     const remembered = rememberedWho()
     const who = remembered ?? whoOf(await connecting)
     const client = new WebClient(options, gateway, who)
+    const endWriter = setVariablesWriter(webVariablesWriter(gateway, who.account.id, who.deviceId))
+    client.#stops.push(endWriter, gateway.onSignedOut(endWriter))
     void connecting.then(
       (connection) => {
         remember(whoOf(connection))
-        if (connection.account.id !== who.account.id || connection.deviceId !== who.deviceId) location.reload()
+        if (connection.account.id !== who.account.id || connection.deviceId !== who.deviceId) {
+          endWriter()
+          location.reload()
+        }
       },
       // Signed out: the list finds it too, and the app goes to sign-in. Unreachable: the list follows again.
       () => undefined

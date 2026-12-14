@@ -849,7 +849,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     variables: {
       accountId: () => cloud.accountId(),
       list: (repository, thread) => cloud.variables(repository, thread),
-      put: (put) => cloud.putVariable(put),
+      put: (put, owner) => cloud.putVariable(put, owner),
       remove: (name, scope, where) => cloud.removeVariable(name, scope, where),
       here: (repository, on) => cloud.variablesHere(repository, on),
       take: (repository, thread) => cloud.takeVariables(repository, thread),

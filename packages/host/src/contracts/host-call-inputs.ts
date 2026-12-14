@@ -5580,6 +5580,7 @@ const inputs = {
         repository: z.string().optional(),
         thread: z.string().optional(),
       }),
+      z.object({ device: z.string(), account: z.string() }),
     ]),
   "mako:view-hints": () => z.tuple([]),
   "mako:wake-device": () => z.tuple([z.string()]),

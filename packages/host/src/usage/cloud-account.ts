@@ -11,6 +11,7 @@ import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako
 import { TREE_EVIDENCE_PATH, TreeEvidenceAskSchema, TreeEvidenceSchema, type TreeEvidenceAsk, TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
 import { heavy } from "../base/heavy-packages.js"
+import type { ProjectVariableOwner } from "../contracts/project-variables.js"
 import { CloudRecoveryError } from "../contracts/host-connection.js"
 import { isRecoveryProblem } from "../contracts/host-operations.js"
 import { stoppingSignal } from "../base/host-stopping.js"
@@ -1471,8 +1472,9 @@ export class CloudAccounts {
   }
 
   /** Writes one variable, new or replacing; answered with its listing. The value goes up once and never comes back. */
-  async putVariable(put: VariablePut): Promise<VariableListing> {
-    const response = await this.#call("variables.put", "PUT", VARIABLES_PATHS.list(this.#accountId()), put)
+  async putVariable(put: VariablePut, owner: ProjectVariableOwner | undefined): Promise<VariableListing> {
+    if (!owner) throw new CloudAccountError("Check your sign-in before saving.")
+    const response = await this.#call("variables.put", "PUT", VARIABLES_PATHS.list(owner.account), put, false, [], undefined, owner)
     return VariablePutAnswerSchema.parse(await response.json()).variable
   }
 
@@ -2582,10 +2584,13 @@ export class CloudAccounts {
    * A call as this Mac; a status in `answers` (any, for `"any"`) is an answer to read, not a refusal. `correlationId`:
    * the one a caller keeps, else a fresh one.
    */
-  async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string): Promise<CloudResponse> {
+  async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, owner?: ProjectVariableOwner): Promise<CloudResponse> {
     const token = await this.#connectionToken().catch((error) => {
       throw error instanceof Removed ? new CloudAccountError(localWords("This Mac isn't signed in to Mako.")) : error
     })
+    // A sign-in can change while obtaining a token, including after an explicit refusal.
+    if (owner && (this.#stored?.account.id !== owner.account || this.#stored.device.id !== owner.device))
+      throw new CloudAccountError("The account changed. Check Environment before saving.")
     const init: CloudRequest = {
       method,
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
@@ -2610,7 +2615,7 @@ export class CloudAccounts {
     // The token can lapse between being handed out and arriving; one fresh one settles it.
     if (response.status === 401 && !retried) {
       if (this.#token?.token === token) this.#token = undefined
-      return this.#call(route, method, path, body, true, answers, correlationId)
+      return this.#call(route, method, path, body, true, answers, correlationId, owner)
     }
     if (!response.ok && answers !== "any" && !answers.includes(response.status)) {
       const document = await response.json().catch(() => undefined)

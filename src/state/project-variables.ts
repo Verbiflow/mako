@@ -28,14 +28,23 @@ export const projectVariablesStore = createStore<ProjectVariablesState>({ sessio
 export const useProjectVariables = createHook(projectVariablesStore)
 
 /** Writes one variable to the account: the desk's host (`mako:variables-put`), or a browser's own sign-in. */
-export type VariablesWriter = (put: VariablePut) => Promise<void>
+export type VariablesWriter = (put: VariablePut, current: () => boolean) => Promise<void>
 
-/** A browser's and the phone's writer (`setVariablesWriter`): the gateway, under their own sign-in. None on the desk. */
-let browserWriter: VariablesWriter | undefined
+/** Undefined on the desk. A signed-out browser (null) must never fall back to its remote bridge. */
+let browserWriter: VariablesWriter | null | undefined
 
 /** The web app writes a card's values through the gateway itself, sealed in the account as a Mac's are. */
-export function setVariablesWriter(writer: VariablesWriter | undefined): void {
-  browserWriter = writer
+export function setVariablesWriter(writer: VariablesWriter | undefined) {
+  if (browserWriter !== writer) {
+    browserWriter = writer
+    newSession()
+  }
+  return () => {
+    if (writer && browserWriter === writer) {
+      browserWriter = null
+      newSession()
+    }
+  }
 }
 
 function settled(folder: string, view: ProjectVariablesView | undefined, failure?: string) {
@@ -59,8 +68,13 @@ function said(text: string): string {
 
 const pending = new Map<string, symbol>()
 
+function deskSignIn() {
+  const { account, busy } = cloudAccountStore.get()
+  return busy === "sign-out" ? undefined : account?.state
+}
+
 function owner() {
-  const state = cloudAccountStore.get().account?.state
+  const state = deskSignIn()
   return state?.status === "signed-in" ? JSON.stringify([state.account.id, state.device.id]) : state?.status
 }
 
@@ -73,13 +87,17 @@ cloudAccountStore.subscribe(() => {
   const next = owner()
   if (next === currentOwner) return
   currentOwner = next
+  newSession()
+})
+
+function newSession() {
   pending.clear()
   projectVariablesStore.set(({ session }) => ({ session: session + 1, byFolder: {}, busy: {}, failed: {}, said: {} }))
-})
+}
 
 /** Reads the project's variables again. Browsers only write cards through their own sign-in. */
 export async function readProjectVariables(folder: string): Promise<ProjectVariablesView | undefined> {
-  if (!hasBridge() || browserWriter) return undefined
+  if (!hasBridge() || browserWriter !== undefined) return undefined
   return request(folder, () => getMako().projectVariables(folder))
 }
 
@@ -188,36 +206,25 @@ function putTarget(provide: VariablesProvide): Pick<VariablePut, "repository" | 
 
 /** Whether a card here can take the ask's values: an MCP server's stay on the Mac that runs it, and a browser needs the ask's repository. */
 export function canProvideHere(provide: VariablesProvide): boolean {
-  if (provide.server) return hasBridge() && !browserWriter
-  return Boolean(browserWriter ? putTarget(provide) : hasBridge())
+  if (browserWriter === undefined) return hasBridge()
+  return Boolean(browserWriter && !provide.server && putTarget(provide))
 }
 
-/** Providing values never enables a project on the answering device or the one running the Thread. */
-export async function provideVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>): Promise<boolean> {
-  if (!variablesReady(provide.names, values) && !provide.server) return false
-  if (provide.server) return provideServerValues(provide.server, provide, values)
-  const target = putTarget(provide)
-  const writer = browserWriter ?? (target && hasBridge() ? (put: VariablePut) => getMako().variablesPut(put) : undefined)
-  if (target && writer) {
-    try {
-      for (const name of provide.names) {
-        const value = values[name]
-        if (!value) return false
-        await writer({ name, scope: provide.scope, value, ...target })
-      }
-    } catch (error) {
-      toast.error("Mako couldn't save that", { description: said(error instanceof Error ? error.message : "The account didn't take it. Try again.") })
-      return false
-    }
-    return true
+/** The browser owns its sign-in. On the desk the host checks the identity shown when the person answered. */
+async function cardWriter(provide: VariablesProvide, target: ReturnType<typeof putTarget>): Promise<VariablesWriter | undefined> {
+  if (browserWriter !== undefined) return target && browserWriter ? browserWriter : undefined
+  const state = deskSignIn()
+  if (!hasBridge() || state?.status !== "signed-in") return
+  const owner = { account: state.account.id, device: state.device.id }
+  if (target) return (put) => getMako().variablesPut(put, owner)
+  // Older project requests gave only a folder. Pin the same checkout for every field.
+  if (provide.scope !== "project" || provide.machine) return
+  const view = await readProjectVariables(provide.cwd)
+  if (!view?.repository || view.problem || view.state !== "ready") return
+  const expected = { ...owner, repository: view.repository }
+  return async (put) => {
+    if (!await writeProjectVariable(provide.cwd, put, expected)) throw new Error("Check Environment before saving again.")
   }
-  const folder = provide.cwd
-  for (const name of provide.names) {
-    const value = values[name]
-    if (!value) return false
-    if (!(await writeProjectVariable(folder, { name, scope: provide.scope, value, ...(provide.thread && { thread: provide.thread }) }))) return failedToast(folder)
-  }
-  return true
 }
 
 /** Provide is ready once every name has a value Settings would take. */
@@ -229,8 +236,29 @@ export function variablesReady(names: readonly string[], values: Readonly<Record
  * A `variables` card's answer, wherever it's drawn: Provide writes every value first and allows only once they all
  * landed; Not now declines and writes nothing. True once the answer landed; the card is answerable again otherwise.
  */
-export async function answerVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>, allow: boolean, onAnswer: (allow: boolean) => Promise<boolean>): Promise<boolean> {
-  return allow ? (await provideVariables(provide, values)) && (await onAnswer(true)) : await onAnswer(false)
+export async function answerVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>, allow: boolean, onAnswer: (allow: boolean) => Promise<boolean>, active = () => true): Promise<boolean> {
+  if (!active()) return false
+  if (!allow) return onAnswer(false)
+  if (provide.server) return await provideServerValues(provide.server, provide, values) && active() && onAnswer(true)
+  if (!variablesReady(provide.names, values)) return false
+  const { session } = projectVariablesStore.get()
+  const current = () => session === projectVariablesStore.get().session && active()
+  const target = putTarget(provide)
+  const writer = await cardWriter(provide, target)
+  if (!writer) {
+    if (current()) toast.error("Check your sign-in and project in Environment before saving.")
+    return false
+  }
+  try {
+    for (const name of provide.names) {
+      if (!current()) return false
+      await writer({ name, scope: provide.scope, value: values[name]!, ...target }, current)
+    }
+  } catch {
+    if (current()) toast.error("Check which values were saved in Environment before trying again.")
+    return false
+  }
+  return current() && onAnswer(true)
 }
 
 /** A server's Sign in card's answer: the person's sign-in first, then the allow; Not now declines. */
@@ -267,9 +295,4 @@ async function provideServerValues(server: string, provide: VariablesProvide, va
     toast.error("Mako couldn't save that", { description: error instanceof Error ? error.message : "Try again." })
     return false
   }
-}
-
-function failedToast(folder: string): false {
-  toast.error("Mako couldn't save that", { description: projectVariablesStore.get().failed[folder] ?? "The account didn't take it. Try again." })
-  return false
 }
