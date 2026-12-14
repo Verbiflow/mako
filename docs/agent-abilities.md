@@ -299,8 +299,8 @@ reach their Apex and the person once.
     limits left and resets. What's missing is machine slots: add `room.machines` (used of allowed).
 12. **Versioned `show` artifacts.** `show {files, name}`: the same name records a new version (`media/show-tool.ts`'s
     `shown` table gains `name`, `version`), and the earlier card links the newer.
-13. **Cross-Thread search.** `thread_history` with `action: "search", thread: "project"` searches this device's
-    project with the same `SEARCH_CHARS` budget. For a date range or work on other devices, use the project pages below.
+13. **Cross-Thread search.** `thread_history search {tree: "project"}` over the person's Threads in this project,
+    read-only, excerpts and refs, the same `SEARCH_CHARS` budget.
 14. **Captions on browser and app actions.** A `say` option on control-SDK actions, shown in the person's live view
     and the transcript.
 15. **One retained-output helper.** Over 32,000 characters, a tool's text goes to the Thread's scratch folder and the
@@ -348,28 +348,3 @@ without raising a ceiling; `npm run harness:checklist` and each harness's contra
 with the scripted model in scratch HOMEs on pinned builds for every harness the part changes (a skill made with
 `skill create` loaded by each harness; a server added once called from each); UI by mock-desk tests and screenshots
 from a scratch HOME, kept local.
-
-## Project history pages
-
-Use `thread_history` with `thread: "project"` for both steps. The current Session supplies the project. The agent
-cannot supply a path, device or account. Archived Sessions stay out of the results.
-
-1. `action: "list"` reads the local listing and the signed-in account's known rows, without opening transcripts.
-   Optional ISO timestamps `since` (inclusive) and `until` (exclusive) select each Session by its **last activity**.
-   A Session created in March and active yesterday belongs to yesterday. The range selects Sessions, not messages.
-   The list includes each Session once, with its Thread ID. It orders by last activity, then Session ID. Pass
-   `next` as `cursor` without dates to continue the same selection. A new arrival appears on a fresh list.
-   The default and maximum `limit` are 20. Narrow the dates if the selection exceeds 8,192 Sessions.
-2. `action: "batch"` accepts `sessions: [{session: "…"}, {session: "…"}]` with up to four IDs. Each returns a page
-   of newest-first excerpts. An optional literal `query` matches case-insensitively. For each Session with a
-   `next`, pass it as that item's `cursor` and repeat the same query. An empty page can have a next page.
-   Results say `limited` when a tool preview left content out. `unavailable` means the page could not be read.
-   Keep that Session's cursor for a retry. An expired view needs a fresh read. The host keeps up to 32 cursors
-   for five minutes, scoped to the calling conversation, project and account. Each page checks access again.
-
-The owner serves a retained history page (up to 80 entries, normally 192 Ki characters, at most four 256 Ki
-character frames). A passive read never wakes a sleeping machine. A paired device needs a current file grant for
-the Thread or its Apex. Hosted machines also require access to Cloud. A missing journal or an offline device can
-use a listed reading copy, two chunks per step after checking its header. The reader never restores raw originals
-or fills an archive in the background. Discovery depends on the metadata available here and on the account.
-A missing listing, sleeping owner or missing copy can leave gaps. `partial` signals known gaps in a response.

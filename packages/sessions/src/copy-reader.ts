@@ -194,15 +194,6 @@ function copyUnit(units: readonly RecordUnit[]): RecordUnit | undefined {
   return units.find((unit) => unit.key.endsWith(".copy")) ?? (units.length === 1 ? units[0] : undefined)
 }
 
-/** A backward scan pins the version by hash. Only an unfinished line crosses a chunk boundary. */
-export interface CopyScan {
-  hashes: string[]
-  first: Uint8Array
-  before: number
-  end: number
-  suffix: Uint8Array
-}
-
 type Held = { copy: HeldCopy | null; readAt: number; used: number }
 
 export class CopyReader {
@@ -240,42 +231,6 @@ export class CopyReader {
       this.#reading.set(key, reading)
     }
     return reading
-  }
-
-  /**
-   * One bounded read for a history search. Unlike a window it never fills the copy or pulls past versions.
-   * The caller can use a fresh reader and credential each time. No decoded tail has to stay in memory.
-   */
-  async scan(device: string, harness: string, nativeId: string, cursor?: CopyScan): Promise<{ entries: Entry[]; next?: CopyScan } | null> {
-    const remote = this.#options.remote(device)
-    let scan = cursor
-    if (!scan) {
-      const head = await remote.head?.(harness, nativeId)
-      const unit = head && copyUnit(head.units)
-      if (!unit) return null
-      const hashes = currentVersions(unit.versions).flatMap(versionChunks)
-      if (!hashes.length || hashes.length > 16_384) return null
-      const { chunks } = await this.#chunks(remote, [hashes[0]!])
-      const first = chunks.get(hashes[0]!)!
-      const newline = first.indexOf(NEWLINE)
-      if (newline < 0) return null
-      const header = CopyHeaderSchema.parse(JSON.parse(decoder.decode(first.subarray(0, newline))))
-      if (header.nativeId !== nativeId || header.harness !== harness) return null
-      scan = { hashes, first, before: hashes.length, end: header.total, suffix: new Uint8Array() }
-    }
-    const { hashes, before, end, suffix } = scan
-    const from = Math.max(0, before - 2)
-    const wanted = hashes.slice(from, before)
-    const { chunks } = await this.#chunks(remote, wanted.filter((hash) => hash !== hashes[0]))
-    chunks.set(hashes[0]!, scan.first)
-    const bytes = concat([...wanted.map((hash) => chunks.get(hash)!), suffix])
-    const first = bytes.indexOf(NEWLINE)
-    const cut = first < 0 ? bytes.length : first + 1
-    if (cut > 512 * 1024) throw new Error("A copy entry exceeds the history scan limit.")
-    const entries = decoder.decode(bytes.subarray(cut)).split("\n").filter(Boolean).map((line) => EntrySchema.parse(JSON.parse(line)))
-    const start = end - entries.length
-    if (start < 0 || (!from && start !== 0)) throw new Error("The copy and its entry count disagree.")
-    return { entries, ...(from && { next: { hashes, first: scan.first, before: from, end: start, suffix: bytes.slice(0, cut) } }) }
   }
 
   /** How the last read of each copy went, newest first: what Diagnostics says. */
