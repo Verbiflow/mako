@@ -62,13 +62,14 @@ function cloud() {
   /** The accounts the person's cloud Threads are pinned to, as their own devices started or moved them there. */
   const pinned: CloudWantedAccount[] = []
   const calls: string[] = []
+  const otherDevice = new Set<string>()
   return {
-    put, kept, calls, accounts, wanted, pinned,
+    put, kept, calls, accounts, wanted, pinned, otherDevice,
     store: {
       blocked: async () => undefined,
       list: async () => ({
         signIns: [...put.values()].map((signIn) => ({ harness: signIn.harness, label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: true })), kept: [...kept.values()],
-        accounts: [...accounts].map(([key, signIn]) => ({ harness: signIn.harness, account: key.slice(signIn.harness.length + 1), label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: true })),
+        accounts: [...accounts].map(([key, signIn]) => ({ harness: signIn.harness, account: key.slice(signIn.harness.length + 1), label: signIn.label, expiresAt: signIn.expiresAt, savedAt: "", mine: !otherDevice.has(key) })),
         wanted: [...wanted],
         pinned: [...pinned],
       }),
@@ -218,9 +219,22 @@ try {
   assert.deepEqual(fake.accounts.get(`claude:${pinnedTo}`)?.payload, { savedApiKey: CLAUDE_KEY }, "the pinned account's own sign-in goes, by its name")
   assert.ok(!fake.accounts.has("claude:on-another-mac"), "an account this Mac doesn't have is another device's to send")
   assert.ok(!fake.accounts.has(`antigravity:${unpinned}`), "an account this Mac has that no cloud Thread is pinned to isn't sent, though a machine asks for it")
-  const accountPuts = fake.calls.filter((call) => call.startsWith(`put claude:`)).length
+  const slot = `claude:${pinnedTo}`
+  const namedPuts = () => fake.calls.filter((call) => call === `put ${slot}`).length
+  fake.otherDevice.add(slot)
   await sync.check()
-  assert.equal(fake.calls.filter((call) => call.startsWith(`put claude:`)).length, accountPuts, "unchanged, it isn't sent again")
+  assert.equal(namedPuts(), 1, "a peer filling the same slot must not trigger a new upload")
+  fake.pinned.length = 0
+  await sync.check()
+  assert.ok(fake.accounts.has(slot), "the peer alone can withdraw its upload")
+  fake.pinned.push({ harness: "claude", account: pinnedTo })
+  fake.accounts.set(slot, { ...fake.accounts.get(slot)!, expiresAt: new Date(0).toISOString() })
+  await sync.check()
+  assert.equal(namedPuts(), 2, "an expired peer can be replaced")
+  fake.otherDevice.delete(slot)
+  fake.accounts.delete(slot)
+  await sync.check()
+  assert.equal(namedPuts(), 3, "a missing slot is filled even if the local sign-in has not changed")
   fake.pinned.length = 0
   await sync.check()
   assert.ok(!fake.accounts.has(`claude:${pinnedTo}`), "once no cloud Thread is pinned to it, it's taken back, though a machine still asks")
@@ -283,6 +297,11 @@ try {
   assert.equal(row(state, "antigravity")?.status, "sent")
   assert.deepEqual(fake.put.get("antigravity")?.payload, { savedApiKey: AGY_NEXT })
   console.log("ok  Antigravity signed in with Google still sends a key account kept here, for the cloud")
+  fake.wanted.push({ harness: "claude", account: pinnedTo })
+  await sync.check()
+  assert.ok(fake.accounts.has(slot))
+  await sync.share(false)
+  assert.ok(!fake.accounts.has(slot), "turning sharing off also withdraws the named sign-in")
   sync.stop()
 
   // A second Mac: no Antigravity key here, and the account has one from the first. This Mac keeps it as a key account

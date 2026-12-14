@@ -210,7 +210,7 @@ export class CloudSignInSync {
   #state: CloudSignInsState = { sharing: true, harnesses: [] }
   readonly #sent = new Map<CloudSignInHarness, Sent>()
   /** What was last sent of each account a machine asked for, by `harness:account`. */
-  readonly #accountsSent = new Map<string, Sent>()
+  readonly #accountsSent = new Map<string, string>()
   /** By harness, or by `harness:account` for an account a machine asked for. */
   readonly #renewedAt = new Map<string, number>()
   #timer: NodeJS.Timeout | undefined
@@ -454,12 +454,16 @@ export class CloudSignInSync {
     hostLog("cloud", sharing ? "sharing sign-ins with Mako Cloud" : "no longer sharing sign-ins")
     if (!sharing) {
       this.#rest()
+      // A publication already in flight must land before we read back what to withdraw.
+      await this.#checking
       if ((await this.#store.blocked()) === undefined) {
         const listed = await this.#store.list()
         for (const listing of listed.signIns) if (listing.mine) await this.#store.remove(listing.harness)
+        for (const listing of listed.accounts ?? []) if (listing.mine) await this.#store.removeAccount(listing.harness, listing.account)
         for (const kept of listed.kept) if (kept.source === "shared" && kept.mine) await this.#store.disconnect(kept.harness)
       }
       this.#sent.clear()
+      this.#accountsSent.clear()
       this.#inStep = {}
       await this.#save()
     }
@@ -955,12 +959,19 @@ export class CloudSignInSync {
     const pinned = new Set((listed.pinned ?? []).map(({ harness, account }) => `${harness}:${account}`))
     const asked = listed.wanted
     if (!asked) return
-    for (const { harness, account } of asked)
-      if (!pinned.has(`${harness}:${account}`)) hostWarn("cloud", "a machine asked for an account's sign-in no cloud Thread is pinned to; not sent", { harness, account })
-    const wanted = asked.filter(({ harness, account }) => pinned.has(`${harness}:${account}`))
-    const mine = new Map((listed.accounts ?? []).filter((listing) => listing.mine).map((listing) => [`${listing.harness}:${listing.account}`, listing]))
-    for (const { harness, account } of wanted) {
+    const wanted = new Map<string, CloudWantedAccount>()
+    for (const request of asked) {
+      const { harness, account } = request
       const key = `${harness}:${account}`
+      if (pinned.has(key)) wanted.set(key, request)
+      else hostWarn("cloud", "a machine asked for an account's sign-in no cloud Thread is pinned to; not sent", { harness, account })
+    }
+    const published = new Map((listed.accounts ?? []).map((listing) => [`${listing.harness}:${listing.account}`, listing]))
+    for (const [key, { harness, account }] of wanted) {
+      // Reclaiming a peer's slot on every event makes the two devices upload forever. The owner
+      // refreshes it. Only a missing or expired entry needs another device to read its local store.
+      const held = published.get(key)
+      if (held && !held.mine && (!held.expiresAt || Date.parse(held.expiresAt) > Date.now())) continue
       const capability = this.#capabilities.get(harness)
       const adapter = capability?.cloudSignIn
       if (!capability || !adapter || capability.mode !== "selectable") continue
@@ -983,16 +994,19 @@ export class CloudSignInSync {
         if (!exported) continue
         const signIn = CloudSignInSchema.parse({ harness, ...exported, label: exported.label ?? here.email ?? null })
         const fingerprint = credentialFingerprint([JSON.stringify(signIn)])
-        if (this.#accountsSent.get(key)?.fingerprint === fingerprint && mine.has(key)) continue
+        if (held?.mine && this.#accountsSent.get(key) === fingerprint) continue
+        if (signIn.expiresAt && Date.parse(signIn.expiresAt) <= Date.now()) continue
+        if (!this.#shares || this.#checkedScope !== this.#currentScope()) return
         await this.#store.putAccount(harness, account, signIn)
-        this.#accountsSent.set(key, { fingerprint, at: new Date().toISOString() })
+        this.#accountsSent.set(key, fingerprint)
         hostLog("cloud", "sent the sign-in of an account a cloud Thread is pinned to", { harness, account, lapses: signIn.expiresAt ?? "never" })
       } catch (error) {
         hostWarn("cloud", "an account's sign-in a machine asked for wasn't sent", { harness, account, problem: problemOf(error) })
       }
     }
-    for (const [key, listing] of mine) {
-      if (wanted.some((each) => `${each.harness}:${each.account}` === key)) continue
+    for (const [key, listing] of published) {
+      if (!listing.mine || wanted.has(key)) continue
+      if (this.#checkedScope !== this.#currentScope()) return
       try {
         await this.#store.removeAccount(listing.harness, listing.account)
         this.#accountsSent.delete(key)

@@ -453,3 +453,10 @@ A desk’s sign-in report belongs to its current account and device. A switch in
 the previous listing and the record of what was already sent. The next report comes
 from the new context. A cloud machine discards expired entries before installing a set
 and rechecks a named account before a running Session accepts new input.
+
+Two devices may both hold a named account a Thread is pinned to. While
+one holds a valid published entry, that device alone refreshes it. An
+unchanged local sign-in is sent again if the entry disappears or the peer’s
+entry expires. Only the device that supplied the
+current entry takes it back when the pin or request ends or sharing is
+turned off.
