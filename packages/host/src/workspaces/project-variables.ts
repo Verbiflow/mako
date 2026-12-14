@@ -1,20 +1,24 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { Git } from "@mako/git"
+import { realpath } from "node:fs/promises"
+import { recipeRepositoryKey } from "@mako/protocol/recipes"
 import { variablesInEffect, variableNameProblem, variableValueProblem, VARIABLE_PRECEDENCE, type VariableListing, type VariablePut, type VariableScope, type VariablesAnswer, type VariablesTaken } from "@mako/protocol/variables"
 import { hostWarn } from "../base/host-log.js"
+import { onWindows } from "../base/platform.js"
 import { localWords } from "@mako/protocol/computer-words"
 import type { MethodTable } from "../base/methods.js"
 import { placedVariableNames, type VariableValues } from "../base/variable-values.js"
 import { namesWords, VARIABLES_ASKED_MAX, type AgentAsk, type VariablesWant } from "../contracts/agent-asks.js"
 import type { ProjectVariableRemove, ProjectVariableRow, ProjectVariablesView, ProjectVariableWrite } from "../contracts/project-variables.js"
 import { projectRoot } from "./thread-recipe.js"
+import { recipeProjectKey } from "./recipe-approvals.js"
 
 /**
  * A project's environment variables, as this Mac reaches them in the account (`@mako/protocol/variables`): Settings
  * lists them by name, writes and deletes them, and turns the project on here, which gives this Mac's own Threads of it
  * the project's and the person's variables. A value is sent up once and never comes back to anything a person, a
- * window or an agent reads; the one way one reaches this Mac is `prepare`, for a Thread's processes, into memory.
+ * window or an agent reads. A launch takes values into memory for an agent or an approved app process.
  */
 
 /** Which project's or Thread's variable a removal names, beside its scope. */
@@ -63,6 +67,7 @@ export class ProjectVariables {
   readonly #options: ProjectVariablesOptions
   readonly #taken = new Map<string, LaunchRead>()
   #sequence = 0
+  #revision = 0
 
   constructor(options: ProjectVariablesOptions) {
     this.#options = options
@@ -155,10 +160,46 @@ export class ProjectVariables {
   }
 
   #forget(repository?: string, onlyThread?: string): void {
+    if (!onlyThread) this.#revision++
     for (const [thread, entry] of this.#taken) {
       if ((repository && entry.repository !== repository) || (onlyThread && thread !== onlyThread)) continue
       this.#taken.delete(thread)
       this.#options.values.hold(thread, {})
+    }
+  }
+
+  /** An app can outlive its caller and be shared. Take only the device's personal and project grants, without a Thread. */
+  async prepareApp(checkout: string, cwd: string, approved: () => Promise<boolean>): Promise<Record<string, string>> {
+    const { git, repositoryOf, values } = this.#options
+    const revision = this.#revision
+    try {
+      const scope = await this.#account()
+      if ("blocked" in scope || !scope.device || !scope.account) return {}
+      const current = async () => sameAccount(scope, await this.#account()) && this.#revision === revision
+      // A mirrored parent can point at any project. Require the process itself to be in the approved Git checkout,
+      // even after setup or a change to a link, nested repository, or worktree-specific origin.
+      const resolve = async () => {
+        if (await realpath(cwd) !== cwd || await realpath(checkout) !== checkout) return
+        const root = await git.output(cwd, ["rev-parse", "--show-toplevel"])
+        if (!root || await realpath(root) !== checkout) return
+        const repository = await repositoryOf(cwd)
+        if (await recipeProjectKey(git, checkout) === recipeRepositoryKey(repository)) return repository
+      }
+      const repository = await resolve()
+      if (!repository || !await current()) return {}
+      const listing = await withDeadline(scope.store.list(repository), TAKE_WAIT_MS)
+      if (!listing?.local?.devices.includes(scope.device) || !await current()) return {}
+      const taken = await withDeadline(scope.store.take(repository), TAKE_WAIT_MS)
+      const names = new Set(listing.variables.filter((row) => row.scope !== "thread").map((row) => row.name))
+      const entries = Object.entries(taken.variables).filter(([name, value]) =>
+        names.has(name) && !variableNameProblem(onWindows() ? name.toUpperCase() : name) && !variableValueProblem(value))
+      if (!entries.length || !await current()) return {}
+      await values.remember(entries.map(([name, value]) => ({ name, value })))
+      if (!await approved() || await resolve() !== repository || !await current()) return {}
+      return Object.fromEntries(entries)
+    } catch {
+      // A missing origin, sign-out or refused lease leaves this launch without account values.
+      return {}
     }
   }
 

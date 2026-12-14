@@ -681,6 +681,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
       }
     },
     folder: (cwd, claim) => environments.forFolder(cwd, claim),
+    ...(deps.variables?.projects && { variables: deps.variables.projects }),
     processes,
     ...(deps.buildSlots && { buildSlots: deps.buildSlots }),
     ...(deps.leaseOf && { leaseOf: deps.leaseOf }),
