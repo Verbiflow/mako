@@ -9,6 +9,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { parse as parseYaml } from "yaml"
 import { z } from "zod"
+import { HostStopping } from "@mako/host/base/host-stopping"
+import { forgetGitHubReads } from "@mako/host/git/github"
 import { gitActionPrompt, gitCommands, gitRepositoryName, PULL_REQUEST_WRITING, pullBaseFor, type GitCommandFacts } from "@mako/host/contracts/git-actions"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { pullRequestTools, registerPullRequestTools, type ReachableRepository, type RepositoryPlace } from "@mako/host/git/pull-request-tools"
@@ -52,7 +54,24 @@ save()
 const [a, b] = args
 if (a === "--version") out("gh version 2.0.0")
 else if (a === "api" && b === "user") out({ login: "you" })
-else if (a === "api" && b === "graphql") out({ data: { repository: { pullRequest: { reviewThreads: { nodes: db.threads } } } } })
+else if (a === "api" && b === "graphql") {
+  const query = args.find(arg => arg.startsWith("query="))
+  if (query.includes("enqueuePullRequest")) {
+    if (!query.includes("expectedHeadOid: $head")) fail("missing head guard")
+    out({ data: { enqueuePullRequest: { mergeQueueEntry: { position: 2 } } } })
+  } else if (query.includes("pullRequests(")) out({ data: { repository: { pullRequests: { nodes: db.pulls } } } })
+  else if (query.includes("reviewThreads(")) out({ data: { repository: { pullRequest: { reviewThreads: { nodes: db.threads } } } } })
+  else {
+    const pull = db.pulls.find(entry => args.includes("number=" + entry.number))
+    const fields = query.split("pullRequest(number:")[1].split("{")[1].trim().split(/\\s+/)
+    const contexts = { pageInfo: { hasNextPage: false }, nodes: pull.statusCheckRollup }
+    out({ data: { repository: { pullRequest: {
+      ...pull, latestReviews: null, commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+      id: fields.includes("id") ? "PR_fixture" : undefined,
+      headRefOid: fields.includes("headRefOid") ? pull.headRefOid : undefined,
+    } } } })
+  }
+}
 else if (a === "api" && b === "repos/{owner}/{repo}") out({ full_name: "o/r", html_url: "https://github.com/o/r", default_branch: "main", allow_squash_merge: db.methods.squashMergeAllowed, allow_merge_commit: db.methods.mergeCommitAllowed, allow_rebase_merge: db.methods.rebaseMergeAllowed })
 else if (a === "pr" && b === "view" && /^\\d+$/.test(args[2])) {
   const pull = db.pulls.find((entry) => entry.number === Number(args[2]) && entry.repo === repo())
@@ -321,6 +340,25 @@ try {
   setGithub((db) => Object.assign(db.pulls[0]!, { reviewDecision: "APPROVED", statusCheckRollup: [{ name: "test", conclusion: "SUCCESS" }] }))
   setGithub((db) => { db.methods = { squashMergeAllowed: false, mergeCommitAllowed: true, rebaseMergeAllowed: false } })
   await assert.rejects(mergePullRequest(project, "squash"), /doesn't allow squash merges\. It allows: merge\./)
+  // Run through the host's GraphQL projection. Another push and cache eviction while taking our turn
+  // must never substitute a new head for the one whose checks we read.
+  const host = new HostStopping()
+  try {
+    setGithub(db => Object.assign(db.pulls[0]!, { headRefOid: pushed }))
+    const result = await host.run(() => mergePullRequest(project, undefined, undefined, false, {
+      async begin(pull) {
+        assert.equal(pull.checks[0]?.state, "passed")
+        setGithub(db => Object.assign(db.pulls[0]!, { headRefOid: "b".repeat(40) }))
+        forgetGitHubReads()
+        return { queue: true }
+      },
+      async end(_pull, _repository, merged) { assert.equal(merged, false) },
+    }))
+    assert.deepEqual(result.queued, { position: 2 })
+    const writes = github().calls.filter(call => call.includes("id=PR_fixture"))
+    assert.equal(writes.length, 1)
+    assert.ok(writes[0]!.includes(`head=${pushed}`))
+  } finally { await host.stop() }
   const merged = await mergePullRequest(project)
   assert.deepEqual([merged.method, merged.pull.state, github().merged], ["merge", "merged", ["--merge"]])
   await assert.rejects(mergePullRequest(project), /no open pull request/)

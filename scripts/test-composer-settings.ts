@@ -25,6 +25,8 @@ const {
   composerModelLabel,
   composerProfile,
   currentSettingsTarget,
+  settingsForSend,
+  settingsTargetKey,
   resolveComposerSettingsInput,
   resolveSettingsTarget,
   threadSettingsTarget,
@@ -126,6 +128,48 @@ assert.equal(
   "unknown",
   "a profile without defaults leaves an unrecorded model unknown"
 )
+
+// The destination reports the model. A local store at the same path and the local provider's defaults have no say.
+{
+  const { applyLiveSnapshot, hydrateLiveSummaries } = await import("../src/state/live-recovery.ts")
+  const remote: import("../src/lib/types.ts").LiveSnapshot = {
+    session: { id: starting.key, harness: "claude", cwd, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] },
+    elsewhere: "build-box", elsewhereKind: "runtime", threadPath: "/same/path",
+    revision: 1, createdAt: 1, blocks: [], base: null, requests: [], permissions: [],
+  }
+  applyLiveSnapshot(remote)
+  const target = currentSettingsTarget("claude")
+  assert.ok(target.kind === "live" && target.elsewhere === "build-box")
+  assert.notEqual(settingsTargetKey(target), settingsTargetKey({ kind: "thread", path: "/same/path", cwd, harness: "claude" }))
+  assert.equal(resolveComposerSettingsInput({ target, profile }).resolved.model.kind, "unknown")
+  assert.deepEqual(await settingsForSend(target), {})
+  const tuned = { model: "owner-only", options: { effort: "high" } }
+  const reported = { ...remote, revision: 2, elsewhere: undefined, session: { ...remote.session, settings: tuned } }
+  applyLiveSnapshot(reported)
+  assert.deepEqual(await settingsForSend(currentSettingsTarget()), tuned)
+  acpStore.set({ activeKey: null })
+  const resumed = { model: "resumed", options: { effort: "low" } }
+  hydrateLiveSummaries([{ ...reported, revision: 3, session: { ...reported.session, settings: resumed } }], true)
+  assert.deepEqual(await settingsForSend(target), resumed)
+}
+
+// Device choices are independent of both the local defaults and the other device's same-named account.
+{
+  const { deviceStartLoadout, placeHarnessFix } = await import("../src/state/device-harness-fix.ts")
+  const { chooseDeviceSetting } = await import("../src/state/device-harnesses.ts")
+  const catalog = { harnesses: [{ harness: "fixture", ready: true, models: [{ id: "deep" }], accounts: [{ name: "work" }] }] }
+  const reading = Promise.withResolvers<typeof catalog>()
+  assert.ok(window.mako)
+  Object.assign(window.mako, { deviceHarnesses: () => reading.promise })
+  chooseDeviceSetting("one", "fixture", "model", "deep")
+  chooseDeviceSetting("one", "fixture", "account", "work")
+  const pending = deviceStartLoadout("one", "fixture")
+  placeHarnessFix("one", "Desk", { kind: "defaults", choice: "account", harness: "fixture", line: "" })
+  reading.resolve(catalog)
+  assert.equal(await pending, undefined, "a change during preflight holds the send")
+  assert.deepEqual(await deviceStartLoadout("one", "fixture"), { device: "one", tuning: { model: "deep" } })
+  assert.deepEqual(await deviceStartLoadout("two", "fixture"), { device: "two", tuning: {} })
+}
 
 // A stored target from another provider is never borrowed.
 const foreign = resolveSettingsTarget({

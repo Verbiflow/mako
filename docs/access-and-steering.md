@@ -174,6 +174,25 @@ includes any local edits still waiting to go out. A settings change waits for
 the write it queued because the answer already includes the full preferences.
 Moving a Thread still requires a fresh answer before the destination starts.
 
+A fresh page waits for the browser sign-in before it reads or displays an
+account's list, settings, palette or recent projects. While connecting it
+uses the system theme. If offline, the page offers another try. An already
+connected page can keep editing offline. Older browser-wide theme and
+identity hints have no verified owner, so the page ignores them.
+
+A browser keeps unsent edits under the account ID. It ignores snapshots older
+than the last event it applied. When a stream skips a revision, events arriving
+during the refresh share one follow-up read. A new sign-in or enrollment ends
+the old page's requests before a retry can use the new identity.
+
+On the web and phone, New uses the same model and option resolution for the
+chip and for the request sent to the device or machine. An explicit draft
+choice wins over the account's saved default. A choice the destination no
+longer offers needs another pick. Without a saved model, the browser can use a
+recent model still offered there. Recent projects and models stay local to
+that account and place. Clearing the last saved model sends an empty map so a
+desk can clear its own copy too.
+
 A window shows edits to model order, prices and spending limits immediately.
 Every host snapshot supersedes outstanding saves, even when it matches the
 value on screen. A refusal can only undo a pending edit in that snapshot,

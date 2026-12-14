@@ -310,6 +310,13 @@ said 14 a minute, of which about 8 were checkouts that were gone, failing in
 a millisecond, and under one a minute at rest reached GitHub.
 `test-github-idle.ts` holds a minute at rest over such a world.
 
+When a base uses GitHub's merge queue, the full pull request query reads the
+node ID and head commit alongside the checks. The Git sidebar and
+`pull_request_merge` send that same pair to `enqueuePullRequest` even if a
+push invalidates the cached answer while they wait. GitHub checks
+`expectedHeadOid` against the current head. If either field is missing, Mako
+stops before sending the mutation. A lost reply never triggers a second write.
+
 ### Rate limits
 
 GitHub keeps a login's budget in separate pools, named in each answer's

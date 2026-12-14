@@ -8,7 +8,7 @@ import {
   failedRunLog,
   failedRuns,
   jobLog,
-  pullByNumber,
+  pullSnapshot,
   forgetGitHubReads,
   githubStatus,
   listRemoteBranches,
@@ -141,12 +141,6 @@ async function ready(cwd: string) {
   return status
 }
 
-/** The branch's pull request while it's open; a merged or closed one doesn't count. */
-async function openPull(cwd: string): Promise<PullRequest | null> {
-  const pull = await pullForBranch(cwd)
-  return pull?.state === "open" ? pull : null
-}
-
 const TEMPLATE_NAMES = ["pull_request_template.md", "pull_request_template.txt"]
 
 /** The repository's pull request template, from `.github`, `docs` or the root, in any case; the first of a folder of them. */
@@ -211,8 +205,8 @@ export async function openPullRequest(git: Git, cwd: string, draft: PullRequestD
   const acting = await actingAs(personOf, draft.as === "app", status.repo)
   const author = acting && { author: acting.author }
   const writing = <T>(work: Promise<T>) => work.catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
-  const [existing, remote, left] = await Promise.all([openPull(cwd), pushedRef(git, cwd, branch), uncommitted(git, cwd, true)])
-  if (existing) {
+  const [existing, remote, left] = await Promise.all([pullForBranch(cwd), pushedRef(git, cwd, branch), uncommitted(git, cwd, true)])
+  if (existing?.state === "open") {
     const pushed = remote ? (await count(git, cwd, `${remote}..HEAD`)) ?? 0 : 0
     await push(git, cwd, branch, acting, status.repo)
     forgetGitHubReads()
@@ -257,8 +251,9 @@ export async function mergePullRequest(cwd: string, method?: MergeMethod, person
   forgetGitHubReads()
   const status = await ready(cwd)
   const acting = await actingAs(personOf, asApp, status.repo)
-  const pull = await openPull(cwd)
-  if (!pull) throw new Error("This branch has no open pull request. pull_request_open opens one.")
+  const snapshot = await pullSnapshot(cwd)
+  if (snapshot?.pull.state !== "open") throw new Error("This branch has no open pull request. pull_request_open opens one.")
+  const { pull, id, headRefOid } = snapshot
   const reason = pullMergeReason(pull)
   if (reason) throw new Error(`#${pull.number} can't merge yet. ${reason}.`)
   const allowed = (await mergeMethods(cwd)) ?? [...MERGE_METHODS]
@@ -271,13 +266,14 @@ export async function mergePullRequest(cwd: string, method?: MergeMethod, person
   let merged = false
   let queued: { position?: number } | undefined
   try {
-    if (turn.queue) queued = await queuePull(cwd, pull.number, { repository: repository ?? "", base: pull.base }, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
+    if (turn.queue) queued = await queuePull(cwd, pull.number, { repository: repository ?? "", base: pull.base, id, headRefOid }, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
     else await mergePull(cwd, pull.number, chosen, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
     merged = !turn.queue
   } finally {
     if (landing && repository) await landing.end(pull, repository, merged)
   }
-  return { pull: (await pullForBranch(cwd)) ?? pull, method: chosen, ...acting && { author: acting.author }, ...queued && { queued } }
+  // A queue entry confirms this pull. Resolving the branch again could name a different pull or lose that confirmation.
+  return { pull: queued ? pull : (await pullForBranch(cwd)) ?? pull, method: chosen, ...acting && { author: acting.author }, ...queued && { queued } }
 }
 
 /** The commit GitHub has for the branch: its copy on origin's, else `HEAD`. */
@@ -434,12 +430,13 @@ export async function pullRequestByNumber(cwd: string, number: number, options: 
   const status = await githubStatus(cwd)
   const reason = pullSetupReason(status)
   if (reason) return { github: reason }
-  const pull = await pullByNumber(cwd, number)
-  if (!pull) throw new Error(`${status.repo ?? "This repository"} has no pull request #${number} that gh could read. A pull request of another repository is read from a checkout of that repository.`)
+  const snapshot = await pullSnapshot(cwd, number)
+  if (!snapshot) throw new Error(`${status.repo ?? "This repository"} has no pull request #${number} that gh could read. A pull request of another repository is read from a checkout of that repository.`)
+  const { pull, headRefOid } = snapshot
   const threads = pull.state === "open" && status.repo ? await openReviewThreads(cwd, status.repo, pull.number) : null
   const view: NonNullable<PullByNumberReport["pullRequest"]> = { ...pullView(pull, threads, options.checks), head: pull.head }
-  if (pull.headCommit) view.headCommit = pull.headCommit
-  if (options.logs) view.failedLogs = pull.headCommit ? await failedLogs(cwd, pull.head, pull.headCommit) : "GitHub didn't say which commit is its head, so its runs can't be matched."
+  if (headRefOid) view.headCommit = headRefOid
+  if (options.logs) view.failedLogs = headRefOid ? await failedLogs(cwd, pull.head, headRefOid) : "GitHub didn't say which commit is its head, so its runs can't be matched."
   return { pullRequest: view }
 }
 

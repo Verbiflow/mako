@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer, connect, type AddressInfo, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -29,7 +29,13 @@ import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-
 import { Git } from "@mako/git"
 import type { PlaceCheckout } from "@mako/host/contracts/place-checkout"
 import { CloudConversations, folderRepository, type CloudConversationsOptions, type CloudCopies } from "@mako/host/conversations/cloud-conversations"
-import { CloudRecoveryError, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { readMessage, writeMessage } from "@mako/sessions/context-wire"
+import { stageBytes } from "@mako/host/workspaces/staging"
+import { localStageRead, openStaged } from "@mako/host/base/staged-attachments"
+import { LiveAssets } from "@mako/host/conversations/live-assets"
+import { bindAttachments } from "@mako/host/conversations/prompt-chips"
+import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
+import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { CLOUD_REPEAT_MS, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { SyncRecorder } from "@mako/host/contracts/sync-readings"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
@@ -43,7 +49,13 @@ import { folderUnmade, githubRepositoryUrl, startFailure } from "@mako/host/cont
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
-import type { LiveBatch, LiveSummary } from "@mako/host/contracts/live-conversations"
+import { finLocation } from "@mako/host/conversations/fin-location"
+import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { LiveHistoryReadSchema } from "@mako/host/contracts/live-history"
+import { listedSummary } from "@mako/host/contracts/listed-conversations"
+import { finsAsChildren } from "@mako/host/contracts/children"
+import type { LiveBatch, LiveSummary, LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { TURN_CHANGES_VERSION } from "@mako/host/contracts/turn-changes"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { withHostClient } from "@mako/host/base/host-client"
@@ -116,6 +128,7 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
   const runtimeId = "m-0123456789abcdef.g1"
   const threads = new RuntimeThreads()
   const calls: Array<{ channel: string; args: unknown[] }> = []
+  const uploads = new LiveAssets(join(scratch, randomUUID(), "assets"))
   /** By fork: the Session the machine's store put it in. */
   const forkSessions = new Map<string, string>()
   /** Set to make the machine's store file the next forks into this Session, as one was seen to (its parent's). */
@@ -126,8 +139,12 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
     runtimeId,
     build: "test",
     threads,
-    invoke: async (channel, args) => {
+    invoke: async (channel, args, client) => {
       calls.push({ channel, args })
+      if (channel === "mako:prompt-upload" && client) {
+        const [input] = new HostCallInputs().of(channel).parse(args)
+        return withHostClient(client, async () => JSON.stringify(await uploads.upload(input)))
+      }
       if (channel === "mako:boot") {
         if (folder.unmade) throw new Error(folderUnmade(folder.unmade))
         return JSON.stringify({ activeTabId: "tab-1", tabs: [{ id: "tab-1", session: { meta: { cwd: CLONE } } }] })
@@ -200,7 +217,7 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
     const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, updates: [], sessionChanges: { status }, ...more } } as never)
     return threads.emit(threadId, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)))
   }
-  return { account, calls, created, asked, machineState, bases, batch, network, served, wake, app, forkSessions, filing, gateway, folder }
+  return { account, calls, uploads, created, asked, machineState, bases, batch, network, served, wake, app, forkSessions, filing, gateway, folder }
 }
 
 /**
@@ -343,9 +360,16 @@ test("another device's conversation keeps where it runs through its live batches
   const onBox = randomUUID()
   const onStudio = randomUUID()
   const watched: string[][] = []
+  const app = { kind: "ready", phase: "running", processes: [], checks: [] } as const
   const runtimes = new Map<string, Awaited<ReturnType<typeof serveHostThroughGateway>>>()
   for (const device of [box, studio]) {
-    const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${device}`, build: "test", invoke: async (channel) => JSON.stringify({ channel }), watch: (conversations) => watched.push([...conversations]) })
+    const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+      runtimeId: `d-${device}`, build: "test",
+      invoke: async (channel) => JSON.stringify(channel === "mako:thread-app"
+        ? { ...app, project: device, address: { host: "app.thread.localhost", port: 20000 } }
+        : { channel }),
+      watch: (conversations) => watched.push([...conversations]),
+    })
     after(() => runtime.close())
     runtimes.set(device, runtime)
   }
@@ -370,6 +394,12 @@ test("another device's conversation keeps where it runs through its live batches
 
   // A window watches each, and each device sends a batch of its turn, through the gateway and the router.
   for (const [conversation, device] of [[onBox, box], [onStudio, studio]] as const) {
+    const folder = await router.folder(conversation)
+    assert.ok(folder)
+    const reply = await folder.call("mako:thread-app", [CLONE])
+    assert.ok(reply !== "here")
+    assert.deepEqual(decodeRuntimeValue(reply.value), { ...app, project: device }, "the device answers without offering its loopback address here")
+    assert.equal(folder.where, placed(conversation)?.where)
     assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
     await until("its device told it's watched", () => watched.some((conversations) => conversations.includes(conversation)))
     // SAFETY: a batch as the device's live driver sends it, filled only as far as the router and summary read it.
@@ -392,6 +422,161 @@ test("another device's conversation keeps where it runs through its live batches
 const DeviceStartSchema = z.tuple([z.string(), z.string(), z.object({ conversationId: z.string() }).loose()])
 const StartedThereSchema = z.object({ session: z.object({ id: z.string(), cwd: z.string() }).loose(), elsewhere: z.string(), elsewhereKind: z.string() }).loose()
 const SentStartSchema = z.tuple([z.string(), z.string(), z.record(z.string(), z.unknown())])
+
+test("remote prompts carry staged bytes to either owner and leave local paths on the sender", async () => {
+  const machine = await cloudMachine()
+  const staged = join(scratch, "sender", "attachments")
+  const assets = new LiveAssets(join(scratch, "receiver", "assets"))
+  const device = randomUUID()
+  const id = randomUUID()
+  const cloud = randomUUID()
+  const inputs = new HostCallInputs()
+  let fault: Error | undefined
+  const parts: number[] = []
+  let onStored: (() => Promise<void>) | undefined
+  let calls = 0
+  const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${device}`, build: "test",
+    invoke: async (channel, args, client) => {
+      assert.ok(!JSON.stringify(args).includes(staged))
+      if (channel === "mako:prompt-upload" && client) {
+        const [input] = inputs.of(channel).parse(args)
+        const result = await withHostClient(client, () => assets.upload(input))
+        if (input.kind === "part") {
+          parts.push(input.offset)
+          await onStored?.()
+        }
+        return JSON.stringify(result)
+      }
+      if (channel === "mako:place-checkout") return JSON.stringify({ folder: CLONE })
+      if (channel === "mako:live-start") return JSON.stringify({ session: { id, harness: "codex", cwd: CLONE, status: "ready" }, revision: 1, createdAt: 1, requests: [] })
+      assert.equal(channel, "mako:live-prompt")
+      calls++
+      if (fault) throw fault
+      const [, key, text, files] = inputs.of("mako:live-prompt").parse(args)
+      assert.ok(files && files.every(file => file.path === undefined))
+      assert.ok(client && client.startsWith("gateway:"))
+      return withHostClient(client, async () => {
+        await assets.hold(key, files)
+        const request = { text, attachments: assets.retainPrompt(files, key) }
+        if (files.length > 1) {
+          await checkReceived(request.attachments)
+          return JSON.stringify({ id: key })
+        }
+        bindAttachments(request)
+        const path = request.attachments[0]!.path!
+        assert.equal(readMessage(request.text).items[0]?.attrs.path, path)
+        assert.equal(readMessage(request.text).items[0]?.body, `Saved at ${path}`)
+        assert.equal((await readFile(path)).toString("base64"), data)
+        return JSON.stringify({ id: key })
+      })
+    },
+  })
+  after(() => runtime.close())
+  machine.account.sessionListings = async () => ({ sessions: [], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: device, name: "Studio", kind: "desktop" }], current: (await machine.account.deviceId())! })
+  const { router } = conversations(machine.account, join(scratch, "remote-prompt.json"), undefined, undefined, undefined,
+    { staged, folderRemote: async () => REPOSITORY.url })
+  const data = Buffer.from("small synthetic image").toString("base64")
+  const name = "Pasted image 08:34 AM.png"
+  const fresh = await stageBytes(staged, name, data)
+  assert.ok(!fresh.name.includes(":"))
+  const path = join(staged, `abc-123-${name}`)
+  await writeFile(path, data, "base64")
+  const file = { path, size: fresh.size, name, mimeType: "image/png" }
+  const text = writeMessage({ body: "Inspect", items: [{ n: 1, kind: "file", attrs: { path, name }, body: `Saved at ${path}` }] })
+  const initialRequest = { id: randomUUID(), text, attachments: [file] }
+  await router.route("mako:live-start", ["codex", CLONE, { conversationId: cloud, cloud: { repository: REPOSITORY }, initialRequest }])
+  await router.route("mako:live-start", ["codex", CLONE, { conversationId: id, device }])
+  await router.route("mako:live-continue", [cloud, "binding", randomUUID(), text, [file]])
+  await router.route("mako:live-action", [cloud, { kind: "steer", id: randomUUID(), requestId: initialRequest.id, text, attachments: [file] }])
+  for (const call of machine.calls.filter(call => call.channel.startsWith("mako:live-"))) {
+    assert.ok(!JSON.stringify(call.args).includes(staged))
+    assert.ok(JSON.stringify(call.args).includes(data), call.channel)
+  }
+  assert.equal(initialRequest.attachments[0]!.path, path, "the caller keeps the durable reference")
+  assert.equal(localStageRead(staged, "mako:read-live-file", [id, path]), path)
+  assert.equal(localStageRead(staged, "mako:read-file", [path]), path)
+  const held = await openStaged(staged, path)
+  try { assert.equal(await held.readFile("base64"), data) } finally { await held.close() }
+  const send = (source = file) => router.route("mako:live-prompt", [id, randomUUID(), source === file ? text : "Inspect", [source]])
+  await send()
+  await withHostClient("gateway:desktop:another", async () => {
+    assert.equal(localStageRead(staged, "mako:read-file", [path]), undefined)
+    await assert.rejects(send(), AdmissionRefusedError)
+  })
+  const outside = join(scratch, "abc-123-private")
+  await writeFile(outside, data, "base64")
+  const linked = join(staged, "abc-123-link")
+  const hard = join(staged, "abc-123-hard")
+  await symlink(outside, linked)
+  await link(outside, hard)
+  for (const bad of [outside, linked, hard, join(staged, "abc-123-missing"), join(staged, "abc-123-any:stream")])
+    await assert.rejects(send({ ...file, path: bad }), AdmissionRefusedError)
+  await assert.rejects(send({ ...file, size: 1 }), AdmissionRefusedError)
+  await assert.rejects(router.route("mako:live-prompt", [id, randomUUID(), "界".repeat(240_000), [file]]), /too large/)
+  assert.equal(calls, 1, "no rejected source reached the owner")
+  fault = new AdmissionRefusedError("Refused")
+  await assert.rejects(send(), AdmissionRefusedError)
+  fault = new Error("Refused")
+  await assert.rejects(send(), error => error instanceof RuntimeDisconnectedError && error.unconfirmed)
+  assert.equal(calls, 3, "an unknown outcome isn't retried")
+  fault = undefined
+  const pair = []
+  for (const value of [7, 8]) {
+    const stagedFile = await stageBytes(staged, "chunk.png", Buffer.alloc(360_000, value).toString("base64"))
+    pair.push({ ...stagedFile, mimeType: "image/png" })
+  }
+  async function checkReceived(files: readonly { path?: string; data?: string }[]) {
+    assert.equal(files.length, 2)
+    for (const [index, received] of files.entries()) {
+      assert.ok(received.path && !received.data)
+      assert.deepEqual(await readFile(received.path), Buffer.alloc(360_000, 7 + index))
+    }
+  }
+  for (const conversation of [id, cloud]) {
+    const result = await router.route("mako:prepare-prompt-files", [conversation, pair, randomUUID()])
+    assert.ok(result.handled)
+    const prepared = decodeRuntimeValue(result.value)
+    assert.ok(JSON.stringify(prepared).includes(staged), "local chip paths stay local until the final call")
+    await router.route("mako:live-prompt", [conversation, randomUUID(), "Both", prepared])
+  }
+  assert.equal(calls, 4)
+  const attempt = randomUUID()
+  const same = await Promise.all([1, 2].map(async () => ({
+    ...await stageBytes(staged, "same.bin", Buffer.alloc(800_000, 31).toString("base64")),
+    mimeType: "application/octet-stream",
+  })))
+  parts.length = 0
+  // Abort after the first range lands. The other request resumes it even when the first reply was lost.
+  const stored = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  onStored = async () => {
+    stored.resolve()
+    await release.promise
+  }
+  const first = router.route("mako:prepare-prompt-files", [id, [same[0]], attempt])
+  await Promise.race([stored.promise, first.then(() => assert.fail("Expected a staged part"))])
+  onStored = undefined
+  const unrelated = await router.route("mako:prepare-prompt-files", [id, pair, randomUUID()])
+  assert.ok(unrelated.handled, "a held acknowledgement cannot block unrelated files")
+  const other = router.route("mako:prepare-prompt-files", [id, [same[1]], randomUUID()])
+  const stopped = assert.rejects(first, AdmissionRefusedError)
+  await router.route("mako:cancel-prompt-files", [attempt])
+  release.resolve()
+  await stopped
+  assert.ok((await other).handled)
+  assert.equal(parts.length, 3)
+  assert.equal(new Set(parts).size, 3, "no verified offset went over the gateway twice")
+  assert.equal(calls, 4, "transferring bytes did not admit a message")
+  const call = machine.calls.findLast(item => item.channel === "mako:live-prompt")
+  const [, key, , uploaded] = inputs.of("mako:live-prompt").parse(call?.args)
+  assert.ok(uploaded && uploaded.every(file => file.upload))
+  await withHostClient(`gateway:desktop:${await machine.account.deviceId()}`, async () => {
+    await machine.uploads.hold(key, uploaded)
+    await checkReceived(machine.uploads.retainPrompt(uploaded, key))
+  })
+})
 
 test("a new Thread started here on another device starts in that device's checkout of the folder's remote, and is followed as that device's from its first batch", async () => {
   const machine = await cloudMachine()
@@ -2192,6 +2377,293 @@ for (const signal of ["account", "move check"]) test(`a returning owner heard th
   assert.equal(calls.at(-1)?.args[1], next)
 })
 
+for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin on its parent's ${destination} from a roster alone`, async (t) => {
+  const { account, gateway, created } = await cloudMachine()
+  const mac = randomUUID()
+  const machine = "t-00000000000000af"
+  const runtimeId = destination === "device" ? `d-${mac}` : "m-fedcba9876543210.g1"
+  const parent = randomUUID()
+  const conversation = randomUUID()
+  const thread = randomUUID()
+  const session = randomUUID()
+  const at = new Date().toISOString()
+  const row: ListedSession = {
+    thread: randomUUID(), session: randomUUID(), conversation: parent, harness: "claude", state: "idle",
+    createdAt: at, activityAt: at, listedAt: at, generation: 1,
+    runsOn: destination === "device" ? { kind: "device", deviceId: mac } : { kind: "cloud", threadId: machine },
+    fins: [{ thread, name: "reader", harness: "codex", startedAt: at, state: { kind: "idle" } }],
+  }
+  const where = destination === "device" ? "Studio Mac" : "a cloud machine"
+  const owner = { ...listedSummary(row, where, undefined), accountListed: undefined, elsewhere: undefined, elsewhereKind: undefined, fins: undefined }
+  const agent = finsAsChildren(row.fins)[0]!
+  const roster = { ...agent, child: { ...agent.child!, conversation, session, nativeId: "native-fin", path: "/Users/someone/fin.jsonl" } }
+  const agents = [...Array.from({ length: 94 }, () => ({ ...agent, child: { ...agent.child!, thread: randomUUID() } })), roster]
+  const requests: LiveSnapshot["requests"] = Array.from({ length: 512 }, (_, i) => ({
+    id: String(i), text: "x".repeat(8192), status: "completed", attachments: [], createdAt: i,
+  }))
+  const snapshot: LiveSnapshot = { ...owner, nativeAgents: { agents, limited: false }, requests, permissions: [], blocks: [], base: null }
+  const fin: LiveSnapshot = {
+    ...owner, threadId: thread, sessionId: session, parent: { thread: row.thread, session: row.session },
+    session: { ...owner.session, harness: "codex", id: conversation }, requests: [], permissions: [],
+    blocks: [{ id: "reply", type: "text", text: "Only this Fin" }], base: null,
+  }
+  const next = { ...roster, child: { ...roster.child, session: randomUUID(), conversation: randomUUID(), nativeId: "next" } }
+  const second: LiveSnapshot = {
+    ...fin, sessionId: next.child.session, session: { ...fin.session, id: next.child.conversation },
+    blocks: [{ id: "new", type: "text", text: "Second Session" }],
+  }
+  const calls: string[] = []
+  const passive: boolean[] = []
+  let response: "awake" | "asleep" | "legacy" | "refused" | "unknown" = "awake"
+  const open = account.session
+  account.session = () => {
+    const opened = open()
+    return { ...opened, call: async (operation, signal) => {
+      if (operation.op === "host.live-fin") {
+        passive.push(operation.passive === true)
+        if (response === "refused") return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+          problem: problem("forbidden", "No access", operation.correlationId, "not-applied", { status: 403 }) }
+        if (response === "legacy") return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+          problem: problem("not-found", "This host has no such call", operation.correlationId, "not-applied", { status: 404, detail: operation.op }) }
+        if ((response === "asleep" || response === "unknown") && operation.passive) return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+          problem: problem("owner-unavailable", "Unavailable", operation.correlationId, response === "unknown" ? "unknown" : "not-applied", { status: 503 }) }
+      }
+      return opened.call(operation, signal)
+    } }
+  }
+  const asking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let changing = false
+  const bytes: number[] = []
+  const reader = new LiveHistoryReader()
+  const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
+    runtimeId, build: "test", threads: new RuntimeThreads(),
+    invoke: async (channel, args) => {
+      const id = String(args[0])
+      calls.push(`${channel} ${id}`)
+      if (channel === "mako:live-fin") {
+        assert.equal(id, parent)
+        const location = finLocation(row, agents, String(args[1]))
+        const encoded = encodeRuntimeValue(location)
+        if (changing) {
+          asking.resolve()
+          await release.promise
+        }
+        bytes.push(Buffer.byteLength(encoded!))
+        return encoded
+      }
+      if (channel === "mako:live-read") {
+        const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () =>
+          [snapshot, fin, second].find((item) => item.session.id === id) ?? null)
+        bytes.push(Buffer.byteLength(chunk.data))
+        return encodeRuntimeValue(chunk)
+      }
+      return encodeRuntimeValue({ id })
+    },
+  })
+  let served = await serve()
+  t.after(() => served.close())
+  if (destination === "cloud") await gateway.assign(machine, runtimeId)
+  const windows = await account.deviceId()
+  account.devices = async () => ({ devices: [{ id: mac, name: "Studio Mac" }], current: windows! })
+  account.cloudBlocked = async () => destination === "device" ? "no-cloud" : undefined
+  let change: ((event: "account-changed" | "linked") => void) | undefined
+  account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  account.onThreadListings = (listener) => ((change = listener), () => {})
+  const pages: number[] = []
+  let copied = false
+  const { router, events } = conversations(account, join(scratch, destination, "remote-fin.json"), {
+    page: async (device, harness, nativeId, before, limit) => {
+      assert.deepEqual([device, harness, nativeId], [mac, "codex", "native-fin"])
+      if (!copied) return null
+      pages.push(limit)
+      const end = before ?? 101
+      const start = Math.max(0, end - limit)
+      return { header: { copy: 1, harness, nativeId, translator: "t-1", stamp: "old", total: 101, at: 1000 },
+        entries: Array.from({ length: end - start }, (_, i) => ({ id: String(start + i), type: "text", text: "Saved reply" })), start, total: 101 }
+    },
+  }, 100)
+  await router.start()
+  await until("the parent listed", () => router.summaries().length === 1)
+  const { acpStore, removeAcpConversation } = await import("../src/state/acp-state")
+  const { childConversation, finOpening, openFinInApex, threadChildren, apexViewStore, backToApex } = await import("../src/state/apex-fins")
+  const { listLive, applyLiveSnapshot, loadEarlierLive } = await import("../src/state/live-recovery")
+  const held = Promise.withResolvers<void>()
+  const decided = Promise.withResolvers<void>()
+  let hold = false
+  const bridge = createMakoBridge({
+    async invoke<Result>(channel: string, ...args: unknown[]) {
+      const result = await router.route(channel, args)
+      assert.ok(result.handled)
+      if (channel === "mako:remote-fin" && hold) {
+        held.resolve()
+        await decided.promise
+      }
+      // SAFETY: the same router and bridge pair these results in the desktop.
+      return decodeRuntimeValue(result.value) as Result
+    },
+    onEvent: () => () => {}, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
+  })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: bridge } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    acpStore.set({ activeKey: null, conversations: {} })
+    apexViewStore.set({ open: null })
+  })
+  listLive(router.summaries())
+  const child = threadChildren(acpStore.get(), row.thread)[0]!
+  assert.deepEqual(finOpening(acpStore.get(), child), { kind: "remote", parent })
+  assert.deepEqual([calls, created, pages], [[], [], []], "listing reads no histories and starts no machine")
+  openFinInApex(row.thread, "Parent", child)
+  await until("the selected Fin hydrated", () => !!acpStore.get().conversations[conversation]?.hydrated)
+  assert.equal(acpStore.get().activeKey, conversation)
+  const opened = acpStore.get().conversations[conversation]!
+  assert.equal(opened.elsewhere, where)
+  assert.equal(opened.parent?.thread, row.thread)
+  assert.deepEqual(opened.blocks, fin.blocks)
+  assert.deepEqual(calls, [`mako:live-fin ${parent}`, `mako:live-read ${conversation}`])
+  assert.deepEqual(passive, [true])
+  assert.ok(bytes[0]! < 1024)
+  t.diagnostic(`95 agents, ${requests.length} requests: ${bytes[0]} bytes in one passive lookup + ${bytes[1]} bytes for the selected Fin`)
+  assert.equal(await bridge.remoteFin(parent, randomUUID()), null, "unknown child has no route")
+  change?.("linked")
+  assert.ok((await router.route("mako:live-continue", [conversation, "binding", randomUUID(), "Next"])).handled)
+  assert.equal(calls.at(-1), `mako:live-continue ${conversation}`)
+  if (destination === "device") {
+    served.close()
+    await assert.rejects(bridge.liveRead(conversation, { kind: "snapshot" }), /Studio Mac is off.*no copy/)
+    copied = true
+    acpStore.set({ activeKey: null })
+    openFinInApex(row.thread, "Parent", threadChildren(acpStore.get(), row.thread)[0]!)
+    await until("an explicit offline reopen reads the saved copy", () => !!acpStore.get().conversations[conversation]?.copy)
+    assert.equal(acpStore.get().activeKey, conversation)
+    assert.equal(acpStore.get().conversations[conversation]?.copy?.at, 1000)
+    await loadEarlierLive(conversation)
+    await loadEarlierLive(conversation)
+    assert.equal(acpStore.get().conversations[conversation]?.base?.entries[0]?.id, "0")
+    assert.deepEqual(pages, [100, 100])
+    const before = events.length
+    served = await serve()
+    const returned = () => events.slice(before).find((event) => event.type === "live-listed")
+    await until("the returning owner relisted the Fin", () => !!returned())
+    const { summaries } = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(returned()!.payload)
+    assert.ok(summaries.some((summary) => summary.session.id === conversation))
+    listLive(summaries)
+    await until("the desk replaced the copy", () => !acpStore.get().conversations[conversation]?.copy)
+    assert.deepEqual(acpStore.get().conversations[conversation]?.blocks, fin.blocks)
+    assert.equal(calls.at(-1), `mako:live-read ${conversation}`)
+    assert.deepEqual(created, [])
+  }
+  agents[agents.length - 1] = next
+  // Return to the listing without opening the parent. Its compact roster has no Session or conversation.
+  acpStore.set({ activeKey: null })
+  apexViewStore.set({ open: null })
+  // Only the account list can grant an independent row. A later snapshot can update its owner, never restore
+  // that row after withdrawal, even if the snapshot was made while the row was still listed.
+  listLive([{ ...fin, elsewhere: "previous device", elsewhereKind: "runtime", accountListed: true }])
+  const current = { ...fin, elsewhere: where, elsewhereKind: destination === "device" ? "desktop" : undefined }
+  applyLiveSnapshot(current)
+  const independent = acpStore.get().conversations[conversation]!
+  assert.deepEqual([independent.accountListed, independent.elsewhere, independent.elsewhereKind], [true, where, current.elsewhereKind])
+  listLive([current])
+  applyLiveSnapshot({ ...current, accountListed: true })
+  assert.equal(acpStore.get().conversations[conversation]?.accountListed, undefined)
+  const start = calls.length
+  const lookups = passive.length
+  listLive(router.summaries().filter((summary) => summary.session.id === parent))
+  assert.ok(!acpStore.get().conversations[parent]?.hydrated)
+  assert.ok(acpStore.get().conversations[conversation]?.hydrated)
+  const listed = threadChildren(acpStore.get(), row.thread)[0]!
+  assert.equal(listed.child?.conversation, undefined, "a prior visit is not a separately placed row")
+  assert.deepEqual(finOpening(acpStore.get(), listed), { kind: "remote", parent })
+  assert.equal(calls.length, start, "returning to the listing reads nothing")
+  assert.equal(passive.length, lookups)
+  openFinInApex(row.thread, "Parent", listed)
+  await until("the current Session hydrated", () => !!acpStore.get().conversations[next.child.conversation]?.hydrated)
+  assert.equal(acpStore.get().activeKey, next.child.conversation)
+  assert.equal(childConversation(acpStore.get(), thread)?.key, next.child.conversation)
+  assert.deepEqual(acpStore.get().conversations[next.child.conversation]?.blocks, second.blocks)
+  assert.ok((await router.route("mako:live-continue", [acpStore.get().activeKey, "binding", randomUUID(), "Continue"])).handled)
+  assert.deepEqual(passive.slice(lookups), [true])
+  t.diagnostic(`Unopened parent, cached A → B: ${calls.slice(start).map((call) => call.split(" ")[0]).join(", ")}. B alone was read and continued.`)
+  assert.deepEqual(calls.slice(start), [`mako:live-fin ${parent}`, `mako:live-read ${next.child.conversation}`, `mako:live-continue ${next.child.conversation}`])
+
+  response = "refused"
+  await assert.rejects(bridge.remoteFin(parent, thread), /No access/)
+  assert.equal(calls.includes(`mako:live-read ${parent}`), false, "no fallback after a refusal")
+  if (destination === "device") {
+    response = "asleep"
+    await assert.rejects(bridge.remoteFin(parent, thread), "a refusal invalidated the previous route for offline opens")
+  }
+  response = "awake"
+
+  // With the parent open, a late answer for B must not override a newer roster.
+  removeAcpConversation(next.child.conversation)
+  snapshot.requests = []
+  snapshot.revision++
+  backToApex()
+  await until("back at the updated parent", () => threadChildren(acpStore.get(), row.thread).at(-1)?.child?.session === next.child.session)
+  assert.equal(acpStore.get().activeKey, parent)
+  const fromOwner = threadChildren(acpStore.get(), row.thread).at(-1)!
+  assert.equal(fromOwner.child?.path, roster.child.path)
+  assert.deepEqual(finOpening(acpStore.get(), fromOwner), { kind: "remote", parent }, "the owner's path stays there")
+  hold = true
+  openFinInApex(row.thread, "Parent", fromOwner)
+  await held.promise
+  applyLiveSnapshot({ ...snapshot, revision: snapshot.revision + 1, nativeAgents: { agents: [roster], limited: false } })
+  decided.resolve()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(acpStore.get().activeKey, parent)
+  assert.equal(acpStore.get().conversations[next.child.conversation], undefined)
+  hold = false
+  const sessionOnly = { ...next, child: { ...next.child, conversation: undefined } }
+  applyLiveSnapshot({ ...snapshot, revision: snapshot.revision + 2, nativeAgents: { agents: [sessionOnly], limited: false } })
+  assert.equal(threadChildren(acpStore.get(), row.thread)[0]?.child?.conversation, undefined, "the old conversation cannot fill the new Session")
+  assert.deepEqual(finOpening(acpStore.get(), sessionOnly), { kind: "remote", parent })
+  agents.pop()
+  assert.equal(await bridge.remoteFin(parent, thread), null, "a withdrawn Fin cannot reopen a cached conversation")
+  agents.push(next)
+  if (destination === "cloud") {
+    response = "asleep"
+    assert.equal((await bridge.remoteFin(parent, thread))?.session.id, next.child.conversation)
+    assert.deepEqual(passive.slice(-2), [true, false], "an explicit open can wake an asleep sandbox")
+  }
+  response = "legacy"
+  assert.equal((await bridge.remoteFin(parent, thread))?.session.id, next.child.conversation)
+  assert.equal(calls.at(-1), `mako:live-read ${parent}`)
+  response = "unknown"
+  const attempts = passive.length
+  await assert.rejects(bridge.remoteFin(parent, thread))
+  assert.deepEqual(passive.slice(attempts), [true], "an uncertain answer neither opens a cached Fin nor wakes the owner")
+  response = "awake"
+  changing = true
+  const pending = bridge.remoteFin(parent, thread)
+  await asking.promise
+  const oldList = Promise.withResolvers<void>()
+  const requested = Promise.withResolvers<void>()
+  const newList = Promise.withResolvers<void>()
+  account.sessionListings = async () => {
+    requested.resolve()
+    await oldList.promise
+    return { sessions: [row], seq: 2 }
+  }
+  change?.("linked")
+  await requested.promise
+  account.sessionListings = async () => {
+    newList.resolve()
+    return { sessions: [], seq: 1 }
+  }
+  change?.("account-changed")
+  const removed = events.length
+  oldList.resolve()
+  release.resolve()
+  assert.equal(await pending, null, "a lookup that outlives its account cannot return a route")
+  await newList.promise
+  assert.equal(events.slice(removed).some((event) => event.type === "live-listed"), false, "a late listing cannot restore old routes")
+  assert.equal((await router.route("mako:live-read", [conversation, { kind: "snapshot" }])).handled, false)
+  assert.deepEqual(router.summaries(), [])
+})
+
 test("another Mac's conversation while that Mac is off reads from the copy it keeps in the account, saying so, a page at a time; anything else is refused, saying why", async () => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
@@ -2270,6 +2742,9 @@ test("another Mac's conversation while that Mac is off reads from the copy it ke
   assert.deepEqual(waited, [["wait", listed.session, requestId, { conversation, text: "Merge it once CI is green" }]], "kept by the account, for the Session, by the conversation the list named")
   assert.ok(events.filter((event) => event.type === "live-listed").length > listedBeforeWait, "windows read it again")
   await assert.rejects(router.route("mako:live-prompt", [conversation, randomUUID(), "look", [{ name: "shot.png", mimeType: "image/png", data: "AA==" }], undefined]), /A message with files can't wait for it/)
+  await assert.rejects(router.route("mako:live-edit-queued", [conversation, {
+    requestId, expectedText: "Merge it once CI is green", change: { kind: "edit", text: "Look", attachments: [{ name: "shot.png", mimeType: "image/png", path: "local" }] },
+  }]), /A message with files can't wait for it/)
   // The account's stream says it waits: the copy's snapshot has it queued. Then it's edited and taken back on the account's.
   tell?.({ seq: 2, event: { type: "messages-waiting", session: listed.session, messages: held } })
   const queued = await router.route("mako:live-snapshot", [conversation])

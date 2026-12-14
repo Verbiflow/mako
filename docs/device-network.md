@@ -25,6 +25,28 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 ## 1. Every place is equal
 
+A Fin running beside its parent appears in the parent's roster. Listing that roster reads no transcripts.
+When you select the Fin on another desktop, the desk sends its parent’s conversation ID and the Fin’s
+Thread ID. The owner looks up that one Fin in its roster and returns its current Session and conversation,
+without reading either journal. The compact roster names only the Fin’s Thread, so opening it again asks the
+owner for the current Session even when an older one is still on the desk. A Fin placed separately opens
+through its own account listing.
+
+The lookup is passive. Only an explicit open that finds the machine asleep can wake it. The first lookup
+needs the owner online. After that, an offline device’s reading copy can supply earlier pages until the
+device comes back. The desk uses the last owner answer only when the gateway confirms the device is off
+and the account still lists the Fin. A refusal or withdrawal clears that answer. The route lasts only in
+memory and goes away with the parent or account.
+
+The desk’s local call (`mako:remote-fin`) uses a narrow owner read (`mako:live-fin`) over the existing host
+link. This is additive. Only an owner that explicitly reports the new call missing needs the compatibility
+read of the parent’s newest history page. An empty answer, a refusal or a dropped connection never triggers
+that larger read.
+
+The desktop asks the current owner for app status, even when the window opened the folder before a move.
+A device answers on its runtime connection. The viewer shows the processes and checks but omits the device's
+loopback address, which would open a port on the viewing computer. Cloud machines use the preview route.
+
 **Today.** A Mac's Thread moves to the cloud and comes back; it moves to a Linux machine only as a cloud Thread run in
 that machine's slots ("Run cloud Threads here", `placeOn`), and comes back only to the Mac it left. A Thread a Linux
 machine or another Mac runs shows its place on the desk (`DeviceRunPlace`) and offers nothing. A Thread can't go
@@ -268,6 +290,26 @@ Mac's harnesses from that Mac (`macCatalog`). A harness is signed in there when 
 a login and its active account isn't read signed out (`HarnessAccount.signedOut`): Codex lists its models whatever its
 login, so its own login with no credentials and no other provider in its config is read signed out. A key in the
 host's environment doesn't count, since no launch passes it on (docs/multiple-accounts.md, rule 5). The live proof found a Codex with no login there read ready.
+
+The desktop checks the chosen device again on Send. If it cannot answer, or a model or account chosen there is
+gone or signed out, the message stays in the composer. Choosing a replacement or accepting that device’s default
+for the missing choice keeps the other choice. The destination checks explicit choices again before starting.
+A paired device needs no cloud subscription for these checks.
+
+An open Thread takes its model and tuning from its owner. A matching local folder or native session ID says
+nothing about that remote Session. A move carries the running model and its options ahead of older saved settings.
+The source checks each tab’s settings and account again when it releases ownership. The move plan keeps the
+live access mode separately from the grant it sends. A harness reporting no mode can use the saved grant.
+If the tab and the saved grant disagree, either may be newer. Open the tab on its device and choose its
+access level again before moving. The source also checks a recovered release before sending a handoff
+that has no answer yet. After restart or eviction, the host
+reads the pin from the active binding in the journal listing, without opening the transcript. The pin stays
+on the host. A missing binding stops the move until the tab reconnects.
+
+A named account is local to one device. Switch the Thread to the harness’s default account before moving
+between devices. An explicit default requires the destination’s own default login, even when a named account
+is active. The destination reports a missing login as it prepares and checks again before claiming the Thread.
+An unpinned tab can use the destination’s active account. Cloud moves use their own provisioned sign-ins.
 
 ## 4. What stops a place, and the one action for each
 

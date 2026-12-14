@@ -3,9 +3,10 @@ import { z } from "zod"
 import { exceeds, opensTurn, PAYLOAD_LIMITS, previewLines, PROSE_LIMITS, steeredMessages, steersShown, type Thread, type ThreadPage, type ThreadRef } from "@mako/sessions"
 import { attachmentDescription, describeToolDetails } from "@mako/sessions/content"
 import type { Entry } from "@mako/sessions/entries"
+import { isPartial } from "../contracts/history-pages.js"
 import type { LiveSnapshot, LiveSummary } from "../contracts/live-conversations.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
-import { pathInside, projectFolder } from "../contracts/worktree-paths.js"
+import { BATCH_LIMIT, LIST_LIMIT, projectHistory, projectOf, type ProjectReads } from "./project-history.js"
 import type { ThreadCatalog, ThreadStore } from "../threads/index.js"
 import { resumed } from "./resumed-history.js"
 import { heldReferences, treeEdges, type HeldReference } from "./thread-tree.js"
@@ -61,7 +62,7 @@ const RECORD_INDEXES = 64
 /** Nor one record past this many characters: it serves the call that opened it and isn't kept, whatever else is. */
 const OPENED_RECORD_CHARS = 64 * 1024 * 1024
 
-const ACTIONS = ["turns", "read", "search", "payload", "export"] as const
+const ACTIONS = ["turns", "read", "search", "payload", "export", "list", "batch"] as const
 /** `thread` for a search of the caller's whole tree. */
 const WHOLE_TREE = "tree"
 /** `thread` for a search of every Thread of the caller's project on this device. */
@@ -71,6 +72,7 @@ const CallArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 type Action = (typeof ACTIONS)[number]
 
 export interface ThreadHistoryDeps {
+  project?: ProjectReads
   /** Every conversation this host keeps, loaded or not, with the Thread and Session it belongs to. */
   conversations(): readonly LiveSummary[]
   /** A conversation once its history is read (`LiveConversations.historySnapshot`). */
@@ -124,6 +126,11 @@ export interface ColdRead {
 
 export interface ThreadHistoryInput {
   action: Action
+  since?: string
+  until?: string
+  limit?: number
+  cursor?: string
+  sessions?: { session: string; cursor?: string }[]
   thread?: string | undefined
   turns?: string | undefined
   query?: string | undefined
@@ -612,18 +619,14 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
    * and the store's worktrees, nothing of a journal. The caller's own Thread is one of them.
    */
   function project(conversationId: string): { thread: string; title?: string }[] {
-    const store = deps.store()
-    const listed = deps.conversations()
-    const own = listed.find((summary) => summary.session.id === conversationId)
-    if (!store || !own) return []
-    const worktrees = store.worktrees()
-    const home = projectFolder(worktrees, own.session.cwd) ?? own.session.cwd
+    const scope = projectOf(deps, conversationId)
+    if (!scope) return []
+    const { store, listed, includes } = scope
     const found = new Map<string, { worked: number; title?: string }>()
     for (const summary of listed) {
       const thread = summary.threadId
       if (!thread || summary.elsewhere !== undefined || deps.archived?.(summary.session.id)) continue
-      const folder = projectFolder(worktrees, summary.session.cwd) ?? summary.session.cwd
-      if (folder !== home && !pathInside(home, folder) && !pathInside(folder, home)) continue
+      if (!includes(summary.session.cwd)) continue
       const worked = Math.max(summary.promptedAt ?? 0, summary.createdAt)
       const held = found.get(thread)
       if (!held || worked > held.worked) found.set(thread, { worked, ...(summary.session.title && { title: summary.session.title }) })
@@ -731,8 +734,24 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     return [`${read.title ?? "This Thread"}, whole, as files with their payloads beside them:`, ...lines].join("\n")
   }
 
+  const pages = projectHistory(deps, (entry, pattern) => {
+    const kind = kindOf(entry)
+    const stamp = entry.at === undefined || entry.at > 8.64e15 ? "" : new Date(entry.at).toISOString() + " "
+    const label = stamp + kind.slice(0, 100)
+    if (!pattern) return [label, ...fields(entry).map((field) => field.text.slice(0, 140))].join(" ")
+    for (const field of [{ name: "", text: kind }, ...fields(entry)]) {
+      const hit = pattern.exec(field.text)
+      if (hit) return label + " " + field.name + " " + snippet(field.text, hit.index, hit[0].length)
+    }
+    return undefined
+  })
+
   return {
     async answer(conversationId, input) {
+      if (input.action === "list" || input.action === "batch")
+        return pages(conversationId, input, input.query ? searchPattern({ ...input, regex: false }) : undefined)
+      if (input.sessions || input.cursor || input.since || input.until || input.limit !== undefined)
+        throw new Error("Use list with thread project for date ranges and batch for selected Sessions.")
       const whole = input.thread?.trim()
       if (whole === WHOLE_TREE || whole === WHOLE_PROJECT) {
         if (input.action !== "search") throw new Error(`thread: "${whole}" is for search; read one Thread by its ID${whole === WHOLE_TREE ? " or a Fin's name" : ""}.`)
@@ -866,12 +885,6 @@ function kindOf(entry: Entry): string {
 
 function toolName(entry: Extract<Entry, { type: "tool" }>): string {
   return entry.name ?? entry.title ?? "call"
-}
-
-/** A page shortened this entry; the catalog reads it whole by its id. */
-function shortened(entry: Entry): boolean {
-  if (entry.type === "unread") return Boolean(entry.rawOmitted)
-  return entry.type === "tool" && (Boolean(entry.contentOmitted) || (entry.outputLength ?? 0) > (entry.output?.length ?? 0))
 }
 
 const count = (value: number) => value.toLocaleString("en-US")
@@ -1133,7 +1146,7 @@ function renderEntry(entry: Entry, ref: string): string {
   } else for (const field of fields(entry)) lines.push(renderField(field, ref, entry))
   if (entry.type === "user" || entry.type === "tool")
     for (const attachment of entry.attachments ?? []) lines.push(`  attachment ${attachmentDescription(attachment)} (${attachment.mimeType})`)
-  if (entry.type === "tool" && shortened(entry))
+  if (entry.type === "tool" && isPartial(entry))
     lines.push(`  output whole: ${count(entry.outputLength ?? 0)} chars → payload ref="${ref}/output"`)
   return lines.join("\n")
 }
@@ -1356,7 +1369,7 @@ async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<Thre
   if (k >= turn.end - turn.start) throw new Error(`Turn ${at}${turn.number} has entries ${turn.number}.0–${turn.number}.${turn.end - turn.start - 1}.`)
   const index = turn.start + k
   let entry = part.entries[index]!
-  if (shortened(entry) && entry.id && part.path && index < part.baseLength) entry = (await catalog.entry(part.path, entry.id)) ?? entry
+  if (isPartial(entry) && entry.id && part.path && index < part.baseLength) entry = (await catalog.entry(part.path, entry.id)) ?? entry
   const all = fields(entry)
   const name = found[4] ?? (all.find((field) => field.name === "output") ?? all[0])?.name
   const field = all.find((candidate) => candidate.name === name)
@@ -1389,7 +1402,7 @@ const DESCRIPTION = [
   "Read history whole, every session and harness of it: this Thread's, a thread its messages referenced (a <mako_context> item), any Thread of its tree (its Fins, its Apex, the Fins beside it), and with search over thread project, every Thread of this project (\"what did we decide about X in the other thread\"). Turns are numbered as in a transcript Mako gave you.",
 ].join("\n")
 /** What each action does, said with the field that picks it. */
-const ACTION_WORDS = "turns: one line per turn, newest first. read: turns whole (\"12\", \"40-45\", \"12.7-14\", another session's as \"2:12\"); refs like 12.7, and a field too long to show gives its size and a ref like 12.7/output. search: text, or a regex with regex: true, over prompts, replies, thinking and tools; hits newest first with refs. payload: a ref's whole content, a page at a time. export: the transcript as a file per session."
+const ACTION_WORDS = "turns: one line per turn, newest first. read: turns whole (\"12\", \"40-45\", \"12.7-14\", another session's as \"2:12\"); refs like 12.7, and a field too long to show gives its size and a ref like 12.7/output. search: text, or a regex with regex: true, over prompts, replies, thinking and tools; hits newest first with refs. payload: a ref's whole content, a page at a time. export: the transcript as a file per session. With thread project, list active Session metadata by last activity including older account rows, then batch for one page of excerpts per selected Session. Follow each next cursor even on empty pages. partial means coverage was incomplete."
 
 /** `thread_history` on a conversation's `mako` server, for the Thread the calling conversation belongs to. */
 export function registerThreadHistoryTools(server: McpServer, tools: ThreadHistoryTools, conversationId: () => string): void {
@@ -1399,9 +1412,14 @@ export function registerThreadHistoryTools(server: McpServer, tools: ThreadHisto
       description: DESCRIPTION,
       inputSchema: z.object({
         action: z.enum(ACTIONS).describe(ACTION_WORDS),
+        since: z.iso.datetime({ offset: true }).optional().describe("list: earliest last activity, inclusive, ISO with timezone."),
+        until: z.iso.datetime({ offset: true }).optional().describe("list: latest last activity, exclusive."),
+        limit: z.int().positive().max(LIST_LIMIT).optional().describe("list: up to 20 Sessions, newest first."),
+        cursor: z.uuid().optional().describe("list: previous next, without dates. All cursors last up to five minutes."),
+        sessions: z.array(z.strictObject({ session: z.uuid(), cursor: z.uuid().optional() })).min(1).max(BATCH_LIMIT).optional().describe("batch: 1–4 Session IDs from list, each with its own next as cursor to page back. Repeat the same optional literal query."),
         thread: z.string().max(1024).optional().describe("A referenced thread, as its item's ref names it (thread:<harness>:<id>), or a Thread of this one's tree: its Fins, its Apex and the Fins beside it, by Thread ID or a Fin's name; for search, tree searches all of them and project every Thread of this project here, newest first, each hit with its Thread's ID to read. Omit for this Thread."),
         turns: z.string().max(64).optional().describe("A turn or range: 12, 40-60, 12.7-14, 2:5-9."),
-        query: z.string().min(1).max(1024).optional().describe("search: text, or a JavaScript regex with regex: true."),
+        query: z.string().min(1).max(1024).optional().describe("search: text, or a JavaScript regex with regex: true. batch: optional case-insensitive literal."),
         regex: z.boolean().optional(),
         ref: z.string().max(64).optional().describe("payload: a ref from read or search, such as 12.7/output."),
         offset: z.number().int().nonnegative().optional().describe("payload: the character to start at. search: hits to skip."),

@@ -1,0 +1,266 @@
+import { HistoryQuerySchema, type HistoryQuery, type HistoryResults } from "@mako/protocol/session-history"
+import assert from "node:assert/strict"
+import { createHash, randomUUID } from "node:crypto"
+import { z } from "zod"
+import { newKeyPair, signGrant, signKeyEntry, signRevoke, softwareSigner, type DeviceTrust } from "@mako/protocol/device-trust"
+import { encodeChunkPack } from "@mako/protocol/records"
+import type { ListedSession } from "@mako/protocol/thread-listing"
+import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import type { LiveSummary } from "@mako/host/contracts/live-conversations"
+import { threadHistoryTools, type ThreadHistoryDeps, type ThreadHistoryInput } from "@mako/host/conversations/thread-history"
+
+const ViewRequest = z.object({ kind: z.enum(["snapshot", "earlier"]) })
+const ChunkRequest = z.object({ hashes: z.array(z.string()).max(2) })
+const Listing = z.object({ sessions: z.array(z.object({ session: z.uuid(), thread: z.uuid() })), next: z.uuid().optional(), partial: z.boolean() })
+const Batch = z.object({ results: z.array(z.object({ session: z.uuid(), entries: z.array(z.string()).optional(), next: z.uuid().optional(), unavailable: z.boolean().optional() })), partial: z.boolean() })
+
+export async function checkProjectHistory(own: LiveSummary, store: ReturnType<ThreadHistoryDeps["store"]>, catalog: ThreadHistoryDeps["catalog"]) {
+  const account = randomUUID()
+  const env = "https://example.com"
+  const self = randomUUID()
+  const device = randomUUID()
+  const now = Date.now()
+  const signer = await softwareSigner(await newKeyPair())
+  const key = { device, id: signer.id, spki: signer.spki, name: "test", posture: "file" as const }
+  const genesis = await signKeyEntry({ env, account, seq: 0, prev: "", op: "genesis", key, at: now }, signer)
+  const grant = await signGrant({ id: randomUUID(), env, account, device, scope: { kind: "thread", thread: own.threadId!, label: "test" }, caps: ["files"], at: now, expires: now + 60_000 }, signer)
+  const trust: DeviceTrust = { keys: [genesis], grants: [grant], revokes: [], revision: 1, pairings: [] }
+  const revoked = await signRevoke({ id: randomUUID(), env, account, device, grant: grant.id, at: now }, signer)
+  const old = "2025-12-01T00:00:00Z"
+  const since = "2026-10-14T00:00:00Z"
+  const until = "2026-10-15T00:00:00Z"
+  const row = (runsOn: ListedSession["runsOn"]): ListedSession => ({
+    conversation: randomUUID(), harness: "test-alpha", thread: randomUUID(), session: randomUUID(), runsOn,
+    generation: 1, state: "idle", folder: own.session.cwd, createdAt: old, activityAt: since, listedAt: until,
+  })
+  const peer = row({ kind: "device", deviceId: device })
+  const machine = { ...row({ kind: "cloud", threadId: randomUUID() }), thread: peer.thread, folder: "/work/checkout", repository: { url: "https://github.com/example/project" } }
+  const copy = { ...row({ kind: "device", deviceId: self }), nativeId: randomUUID() }
+  const missing = row({ kind: "device", deviceId: self })
+  const foreign = { ...peer, session: randomUUID(), folder: own.session.cwd + "-other" }
+  const later = { ...peer, session: randomUUID(), activityAt: until }
+  const archived = row({ kind: "cloud", threadId: randomUUID() })
+  const archives = new Map([[archived.thread, { thread: archived.thread, move: randomUUID(), archivedAt: until, sessions: [archived] }]])
+  const rows = [peer, peer, machine, missing, foreign, later, copy, archived]
+  const token = randomUUID()
+  let active = account
+  let hosted = false
+  let heard = true
+  let duringRead = () => {}
+  const calls: string[] = []
+  const views = new Map<string, ListedSession>([[machine.conversation, machine], [peer.conversation, peer]])
+  let older: ((query: HistoryQuery) => Promise<HistoryResults | undefined>) | undefined
+  const summaries = [own]
+  const tools = threadHistoryTools({
+    conversations: () => summaries,
+    store: () => store,
+    snapshot: async () => assert.fail("must not hydrate a journal"),
+    catalog,
+    project: {
+      local: async (id) => {
+        assert.equal(id, copy.conversation, "must not read an unrelated journal")
+        return { record: randomUUID(), offset: 0, next: null, data: "null" }
+      },
+      lastMoved: () => undefined, origin: () => undefined, hide: (value) => value,
+      places: {
+        cloud: () => ({
+          accountId: () => active, deviceId: async () => self, accountHeard: () => heard, cloudOrigin: () => env,
+          cloudBlocked: async () => hosted ? undefined : "no-cloud",
+          deviceTrust: async () => trust,
+          historyPage: older,
+          deviceRecords: async (id) => {
+            assert.ok(id === self || id === device)
+            return { id, base: env, authorization: "" }
+          },
+        }),
+        listed: () => ({ account, rows, archived: archives }),
+        projectKey: async () => "github.com/example/project",
+        paired: (id, pinned) => id === device && pinned === key.id,
+        link: { call: async (target, channel, args, how) => {
+          assert.equal(channel, "mako:live-read")
+          assert.ok(how?.passive)
+          const found = views.get(String(args[0]))!
+          assert.equal(target.kind, found.runsOn.kind)
+          const { kind } = ViewRequest.parse(args[1])
+          calls.push(target.kind + " " + kind)
+          duringRead()
+          const newest = kind === "snapshot"
+          const data = JSON.stringify({
+            ...(newest && { session: { id: found.conversation }, threadId: found.thread, sessionId: found.session }),
+            history: { token, before: newest ? { blocks: 1, base: 0 } : null },
+            blocks: [{ type: "text", text: newest ? "MCP newest" : "MCP earlier" }],
+          })
+          return { record: randomUUID(), offset: 0, next: null, data }
+        } },
+      },
+    },
+  })
+  const ask = (input: ThreadHistoryInput) => tools.answer(own.session.id, { thread: "project", ...input })
+  const list = async () => Listing.parse(JSON.parse(await ask({ action: "list", since, until })))
+  const batch = (session: string, cursor?: string) => ask({ action: "batch", query: "mcp", sessions: [{ session, cursor }] })
+  assert.deepEqual((await list()).sessions.map((item) => item.session).sort(), [peer.session, missing.session, copy.session].sort())
+  await assert.rejects(batch(machine.session), /unavailable/)
+  await assert.rejects(batch(foreign.session), /unavailable/)
+  assert.deepEqual(calls, [])
+  const first = Batch.parse(JSON.parse(await batch(peer.session)))
+  assert.match(JSON.stringify(first), /newest/)
+  const cursor = first.results[0]!.next!
+  assert.ok(cursor)
+  hosted = true
+  await assert.rejects(batch(archived.session), /unavailable/)
+  const start = performance.now()
+  const metadata = await ask({ action: "list", since, until, limit: 2 })
+  const listed = Listing.parse(JSON.parse(metadata))
+  const arriving = row(peer.runsOn)
+  rows.push(arriving)
+  const rest = Listing.parse(JSON.parse(await ask({ action: "list", cursor: listed.next })))
+  const ids = [...listed.sessions, ...rest.sessions].map((item) => item.session)
+  assert.deepEqual(ids.sort(), [peer.session, machine.session, copy.session, missing.session].sort())
+  assert.equal(rest.next, undefined)
+  assert.deepEqual(calls, ["device snapshot"])
+  console.log("history list fixture", { ms: performance.now() - start, firstBytes: Buffer.byteLength(metadata) })
+  await assert.rejects(batch(machine.session, cursor), /another Session/)
+  const readAt = performance.now()
+  const answer = await ask({ action: "batch", query: "mcp", sessions: [{ session: peer.session, cursor }, { session: machine.session }, { session: missing.session }, { session: machine.session }] })
+  const result = Batch.parse(JSON.parse(answer))
+  assert.equal(result.partial, true)
+  assert.equal(result.results.length, 3)
+  assert.equal(result.results[2]?.unavailable, true)
+  assert.match(JSON.stringify(result.results[0]), /earlier/)
+  assert.doesNotMatch(JSON.stringify(result.results[0]), /newest/)
+  assert.deepEqual(calls, ["device snapshot", "device earlier", "cloud snapshot"])
+  console.log("history mixed batch fixture", { ms: performance.now() - readAt, bytes: Buffer.byteLength(answer) })
+  machine.generation++
+  await assert.rejects(batch(machine.session, result.results[1]!.next), /another Session/)
+  duringRead = () => { throw new OwnerUnavailableError(false) }
+  const offline = Batch.parse(JSON.parse(await batch(machine.session)))
+  assert.equal(offline.partial, true)
+  assert.equal(offline.results[0]?.unavailable, true)
+  assert.equal(calls.filter((call) => call === "cloud snapshot").length, 2, "one read for each selection, no wake or retries")
+  heard = false
+  assert.deepEqual(await list(), { sessions: [], partial: true })
+  heard = true
+  // No current row of the peer, no journal here, and a different root on the paired device.
+  const liveRows = rows.splice(0)
+  const backed = { ...copy, project: "github.com/example/project", activity: Date.parse(since), device }
+  const aged = { session: backed.session, thread: backed.thread, nativeId: backed.nativeId, project: backed.project,
+    activity: backed.activity, device, generation: 1, conversation: backed.conversation, harness: backed.harness }
+  let pages = 0
+  hosted = false
+  const today = Date.now() - 60_000
+  older = async (query) => {
+    HistoryQuerySchema.parse(query)
+    assert.ok(query.devices.includes(device))
+    assert.equal(query.project, aged.project)
+    if (query.since === today) return { rows: [{ ...aged, activity: today }], through: 1, partial: false }
+    pages++
+    return { rows: [aged], through: 1, partial: false }
+  }
+  const todayList = await ask({ action: "list", since: new Date(today).toISOString(), until: new Date(today + 1).toISOString() })
+  assert.deepEqual(Listing.parse(JSON.parse(todayList)).sessions.map(item => item.session), [aged.session])
+  const before = calls.length
+  const started = performance.now()
+  const quietList = await ask({ action: "list", since, until })
+  assert.deepEqual(Listing.parse(JSON.parse(quietList)).sessions.map((item) => item.session), [aged.session])
+  console.log("history quiet list fixture", { ms: performance.now() - started, bytes: Buffer.byteLength(quietList) })
+  assert.equal(pages, 1)
+  await checkCopy(aged.nativeId, (cursor) => batch(aged.session, cursor))
+  assert.equal(calls.length, before, "no wake, owner read or journal for a quiet copy")
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async () => new Response(null, { status: 404 })
+    assert.equal(Batch.parse(JSON.parse(await batch(aged.session))).results[0]?.unavailable, true)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  summaries.push({ ...own, threadId: copy.thread, sessionId: copy.session, createdAt: aged.activity, promptedAt: undefined,
+    session: { ...own.session, id: copy.conversation, nativeId: copy.nativeId, harness: copy.harness } })
+  older = async () => ({ rows: [{ ...aged, device: self }], through: 2, partial: false })
+  assert.equal((await list()).sessions.length, 1, "an old local summary and its backup count once")
+  await checkCopy(aged.nativeId, (cursor) => batch(aged.session, cursor))
+  summaries.pop()
+  rows.push({ ...missing, activityAt: new Date(aged.activity + 1).toISOString() })
+  older = async ({ before }) => {
+    if (before) assert.deepEqual(before, { through: 3, activity: aged.activity + 1, session: missing.session })
+    return { rows: [aged], through: 3, partial: false }
+  }
+  const recent = Listing.parse(JSON.parse(await ask({ action: "list", since, until, limit: 1 })))
+  assert.equal(recent.sessions[0]?.session, missing.session)
+  assert.ok(recent.next)
+  rows.push(arriving)
+  const online = older
+  older = async () => { throw new Error("offline") }
+  const paused = Listing.parse(JSON.parse(await ask({ action: "list", cursor: recent.next })))
+  assert.deepEqual(paused, { sessions: [], partial: true, next: recent.next })
+  older = online
+  const resumed = Listing.parse(JSON.parse(await ask({ action: "list", cursor: recent.next })))
+  assert.deepEqual(resumed.sessions.map((item) => item.session), [aged.session])
+  assert.equal(resumed.next, undefined)
+  rows.length = 0
+  older = async () => { throw new Error("offline") }
+  assert.equal((await list()).partial, true)
+  await assert.rejects(batch(aged.session), /unavailable/)
+  older = undefined
+  hosted = true
+  rows.push(...liveRows)
+  duringRead = () => { trust.revokes.push(revoked) }
+  await assert.rejects(batch(peer.session), /changed/)
+  await assert.rejects(batch(peer.session, cursor), /unavailable/)
+  duringRead = () => { active = randomUUID() }
+  await assert.rejects(batch(machine.session), /changed/)
+  assert.deepEqual(await list(), { sessions: [], partial: true })
+  active = account
+  await checkCopy(copy.nativeId, (cursor) => batch(copy.session, cursor))
+}
+
+/** A device's listed copy with no journal here. Split a UTF-8 message across several chunks. */
+async function checkCopy(nativeId: string, batch: (cursor?: string) => Promise<string>) {
+  const header = { copy: 1, harness: "test-alpha", nativeId, translator: "1", total: 40, stamp: "1", at: 1 }
+  const entries = Array.from({ length: header.total }, (_, i) => ({ type: "text", text: "MCP issue-" + i + " " + "ø".repeat(400) }))
+  const bytes = Buffer.from([header, ...entries].map((value) => JSON.stringify(value)).join("\n") + "\n")
+  const chunks = new Map<string, Buffer>()
+  for (let i = 0; i < bytes.length; i += 4097) {
+    const body = bytes.subarray(i, i + 4097)
+    chunks.set(createHash("sha256").update(body).digest("hex"), body)
+  }
+  const version = { seq: 0, kind: "replace", at: 1, size: bytes.length, digest: null, tail: null, chunks: [...chunks.keys()].join(""), detail: null, writer: null, writerSource: null }
+  const unit = { key: "a.copy", role: "file", path: null, places: null, versions: [version] }
+  const original = globalThis.fetch
+  let reads = 0
+  let transferred = 0
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith("https://example.com/sessions/head?")) {
+      reads++
+      return Response.json({ head: { through: 1, units: [unit] } })
+    }
+    assert.equal(String(url), "https://example.com/chunks/read")
+    const { hashes } = ChunkRequest.parse(JSON.parse(String(init?.body)))
+    const pack = encodeChunkPack(hashes.map((hash) => {
+      const body = chunks.get(hash)!
+      transferred += body.length
+      return { hash, codec: 0, size: body.length, body }
+    }))
+    return new Response(pack)
+  }
+  try {
+    const start = performance.now()
+    const found: number[] = []
+    let cursor: string | undefined
+    do {
+      const response = await batch(cursor)
+      const result = Batch.parse(JSON.parse(response)).results[0]!
+      assert.ok(!result.unavailable)
+      if (!cursor) {
+        assert.ok(transferred < bytes.length / 2)
+        console.log("history first copy page fixture", { ms: performance.now() - start, bytes: Buffer.byteLength(response), transferred, full: bytes.length })
+      }
+      for (const line of result.entries!) found.push(Number(/issue-(\d+)/.exec(line)?.[1]))
+      cursor = result.next
+    } while (cursor)
+    assert.equal(reads, 1)
+    assert.equal(transferred, bytes.length)
+    assert.deepEqual(found, entries.map((_, i) => i).reverse())
+  } finally {
+    globalThis.fetch = original
+  }
+}
