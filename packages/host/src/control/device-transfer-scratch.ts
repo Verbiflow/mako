@@ -37,12 +37,12 @@ export function selected(path: string, select: string[]) {
 /** Hash-only requests stream one piece at a time. A larger window avoids a round trip for every 8 MiB already present. */
 export const VERIFY_BYTES = 128 * 1024 ** 2
 
-export function checkRanges(ranges: Slice[], lookup: (path: string) => Item | undefined, limit = DEVICE_TRANSFER_BATCH_BYTES) {
+export function checkRanges(ranges: Slice[], lookup: (path: string) => Item | undefined, limit = DEVICE_TRANSFER_BATCH_BYTES, chunk = MAX_CHUNK) {
   let bytes = 0
   for (const { path, offset, size } of ranges) {
     const file = lookup(path)
     bytes += size
-    if (!file || file.kind !== "file" || offset % MAX_CHUNK || size !== Math.min(MAX_CHUNK, file.size - offset)
+    if (!file || file.kind !== "file" || offset % chunk || size !== Math.min(chunk, file.size - offset)
       || (!size && file.size) || bytes > limit) throw new Error("Invalid scratch range.")
   }
 }

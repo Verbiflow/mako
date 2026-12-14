@@ -32,7 +32,7 @@ import {
 } from "../contracts/conversation-control.js"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { z } from "zod"
 import { ExecutionContextSchema } from "../contracts/execution-context.js"
@@ -2069,6 +2069,43 @@ function dropRowsAhead(path: string): void {
     }
   } catch (error) {
     hostWarn("journal", "a journal's history rows couldn't be dropped", { path, error: errorMessage({ error }) })
+  }
+}
+
+/** Look up a retained file without reading any transcript blocks or waking an idle conversation. */
+export function promptFile(root: string, id: string, real: string, resident?: LiveSnapshot) {
+  const match = (file: { path?: string }) => file.path === real
+  const fromControl = (control: LiveSnapshot["control"]) => {
+    for (const transfer of control?.transfers ?? []) {
+      const file = transfer.input.attachments.find(match)
+      if (file) return file
+    }
+    for (const action of control?.actions ?? []) {
+      if (action.input.kind === "compact") continue
+      const file = action.input.attachments.find(match)
+      if (file) return file
+    }
+  }
+  if (resident) {
+    for (const request of resident.requests) {
+      const file = request.attachments.find(match)
+      if (file) return file
+    }
+    return fromControl(resident.control)
+  }
+  const path = join(root, `${id}.sqlite`)
+  if (!existsSync(path)) return
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const name = basename(real)
+    for (const row of db.prepare("SELECT value FROM requests WHERE instr(value, ?) > 0").iterate(name)) {
+      const file = StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value)).attachments.find(match)
+      if (file) return file
+    }
+    const metadata = metadataRow(db)
+    if (metadata?.includes(name)) return fromControl(MetadataSchema.parse(JSON.parse(metadata)).control)
+  } finally {
+    db.close()
   }
 }
 

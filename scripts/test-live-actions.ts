@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
+import { withHostClient } from "@mako/host/base/host-client"
 import { nativeCheckpoint } from "@mako/host/harnesses/native-continuation"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
@@ -23,6 +24,7 @@ const root = mkdtempSync(join(tmpdir(), "mako-live-actions-"))
 const states = new Map<string, LiveSessionState>()
 const sent: string[] = []
 let steeringCalls = 0
+let steeredImage: string | undefined
 let compactionCalls = 0
 let compactionId: string | undefined
 let answer: () => Promise<ProviderSteerResult> = async () => ({
@@ -33,6 +35,7 @@ const driver: ProviderLiveDriver = {
   resume: fixtureResume(),
   steering: { kind: "supported", hears: "at its next step", lands: "step", via: "Injected driver fixture", steer: async (id, input) => {
     steeringCalls++
+    steeredImage = input.attachments[0]?.data
     assert.equal(input.expectedRunId, states.get(id)?.nativeRunId)
     return answer()
   } },
@@ -177,11 +180,24 @@ try {
     throw new Error("response lost after write")
   }
   const uncertain = steering(second)
-  assert.equal((await owner.act(id, uncertain)).state.kind, "uncertain")
+  assert.ok(uncertain.kind === "steer")
+  const data = Buffer.alloc(2048, 19).toString("base64")
+  uncertain.attachments.push({ name: "image.png", mimeType: "image/png", data })
+  const lost = await withHostClient("gateway:desktop:fixture", async () => {
+    await owner.holdAttachments(uncertain.id, uncertain.attachments)
+    return owner.act(id, uncertain)
+  })
+  assert.equal(lost.state.kind, "uncertain")
+  assert.equal(steeredImage, data)
+  assert.ok(!JSON.stringify([lost, owner.snapshot(id)]).includes(data))
   assert.equal(steeringCalls, 2)
   await owner.stop()
   owner = new LiveConversations(dependencies)
-  assert.equal((await owner.act(id, uncertain)).state.kind, "uncertain")
+  const reopened = await owner.act(id, uncertain)
+  assert.equal(reopened.digest, lost.digest)
+  assert.deepEqual(reopened.input, lost.input)
+  assert.deepEqual(reopened.state, lost.state)
+  assert.ok(!JSON.stringify(owner.snapshot(id)).includes(data))
   assert.equal(steeringCalls, 2, "restart cannot resend an uncertain action")
   const originalOutcome = owner.snapshot(id)?.control?.actions?.at(-1)?.state
   const failedAckSave = mock.method(LiveJournal.prototype, "commit", () => { throw new Error("acknowledgement disk full") })

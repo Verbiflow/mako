@@ -2,12 +2,14 @@ import { existsSync } from "node:fs"
 import { mkdir, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
+import { hostClient } from "../base/host-client.js"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { decodeOperation } from "@mako/protocol"
 import { MOVE_ANSWER_WAIT_MS, MOVE_ARRIVAL_OP, MOVE_HANDOVER_OPS, MOVE_REASON_MAX, MoveCheckpointSchema, MoveHandOverRequestSchema, type MoveCheckpoint, type MoveAnswer, type MoveHandOverRequest } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { fromHostOperation } from "../contracts/host-operations.js"
 import type { JsonValue } from "../contracts/json.js"
 import { HandoffSchema, MoveIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type SessionExecution } from "../contracts/thread-execution.js"
@@ -44,6 +46,8 @@ import { arriveMove, FollowingFinSchema, MoveArrivalInputSchema, readyForMove, s
 /** The hand-over as this device keeps it: the device's request, and how far it ran. */
 const HandOverSchema = z.lazy(() => z.object({
   request: MoveHandOverRequestSchema,
+  client: z.string().optional(),
+  pendingPrompt: z.string().optional(),
   phase: z.enum(["arriving", "running", "done", "refused", "failed"]),
   /** The operations run so far, by id. */
   done: z.array(z.string()).default([]),
@@ -150,7 +154,8 @@ export type DeviceArrivalsDeps = {
    */
   harness(harness: string): Promise<{ label: string; installed: boolean; ready: boolean; resumesElsewhere: boolean }>
   /** This host's own methods, as a client calls them: each operation after the arrival. */
-  invoke(channel: string, args: unknown[]): Promise<void>
+  received?(conversation: string, request: string): boolean
+  invoke(channel: string, args: unknown[], client?: string): Promise<void>
   /** The conversations that arrived are this device's now: nothing here routes them to the device they left. */
   arrived(conversationIds: readonly string[]): Promise<void>
   /** This device's name as people read it, for what's said: "build-box". */
@@ -233,7 +238,7 @@ export class DeviceArrivals {
       if (!record || record.from !== input.from) throw new Error("This device didn't get ready for that move.")
       if (record.refused !== undefined) return stateOf(record, { request: input.request, phase: "refused", done: [], lastError: record.refused, since: this.#now() })
       if (!record.handOver) {
-        record.handOver = { request: input.request, phase: "arriving", done: [], since: this.#now() }
+        record.handOver = { client: hostClient(), request: input.request, phase: "arriving", done: [], since: this.#now() }
         await this.#write(record)
       }
       if (record.handOver.phase === "arriving" || record.handOver.phase === "running") void this.#run(record.move)
@@ -538,7 +543,8 @@ export class DeviceArrivals {
       if (!MOVE_HANDOVER_OPS.includes(operation.op)) throw new Error(`A hand-over carries no ${operation.op}.`)
       const call = fromHostOperation(operation)
       if (call.kind !== "call") throw new Error(call.problem.detail ?? call.problem.title)
-      return { id: operation.id, op: operation.op, channel: call.channel, args: call.args }
+      const prompt = call.channel === "mako:live-prompt" ? hostCallSchema(call.channel).parse(call.args) : undefined
+      return { id: operation.id, op: operation.op, channel: call.channel, args: call.args, prompt }
     })
     const [arrival, ...rest] = calls
     if (!arrival || arrival.op !== MOVE_ARRIVAL_OP) throw new Error("A hand-over begins with its arrival.")
@@ -587,13 +593,26 @@ export class DeviceArrivals {
     for (const call of rest) {
       if (handOver.done.includes(call.id)) continue
       const args = call.channel === "mako:live-start" ? mapStart(record, call.args) : call.args
+      const { prompt } = call
+      const received = () => prompt && this.#deps.received?.(prompt[0], prompt[1])
+      const uncertain = () => said({ phase: "failed", lastError: "Check the destination Thread before resending this waiting message." })
+      if (prompt && handOver.pendingPrompt) {
+        if (handOver.pendingPrompt !== call.id || !received()) return uncertain()
+        await said({ done: [...handOver.done, call.id], pendingPrompt: undefined })
+        continue
+      }
+      if (prompt) await said({ pendingPrompt: call.id })
       let tried = 0
       for (;;) {
         if (!current()) return superseded()
         try {
-          await this.#deps.invoke(call.channel, args)
+          await this.#deps.invoke(call.channel, args, prompt ? handOver.client ?? "gateway:legacy-move" : undefined)
           break
         } catch (error) {
+          if (prompt) {
+            if (received()) break
+            return uncertain()
+          }
           tried += 1
           if (tried >= OPERATION_TRIES) {
             // Claimed: the Thread is this device's, and the next message starts it again.
@@ -603,7 +622,7 @@ export class DeviceArrivals {
           await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** tried))
         }
       }
-      await said({ done: [...handOver.done, call.id] })
+      await said({ done: [...handOver.done, call.id], pendingPrompt: undefined })
     }
     await said({ phase: "done" })
     hostLog("moves", "a Thread from another device runs here now", { move, from: record.from, operations: calls.length })
