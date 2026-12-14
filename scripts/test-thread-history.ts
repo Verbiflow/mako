@@ -10,6 +10,8 @@ import { z } from "zod"
 import { buildTranscript, STEER_LINES, type Thread, type ThreadPage, type ThreadRef } from "@mako/sessions"
 import { writeMessage } from "@mako/sessions/context-wire"
 import type { Entry } from "@mako/sessions/entries"
+import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { checkProjectHistory } from "./lib/project-history.ts"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { copiedBaseBytes, LiveJournal } from "@mako/host/conversations/live-journal"
 import { registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryInput } from "@mako/host/conversations/thread-history"
@@ -271,7 +273,14 @@ async function main() {
   await waitFor(() => live.snapshot(idA)?.session.status === "running", "A's turn runs")
   const binding = live.snapshot(idA)!.control!.activeBindingId
 
+  const reader = new LiveHistoryReader()
   const tools = threadHistoryTools({
+    project: {
+      local: (id, input) => reader.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, true)),
+      lastMoved: () => undefined,
+      origin: () => undefined,
+      hide: (value) => value,
+    },
     conversations: () => live.summaries(),
     snapshot: (id) => live.historySnapshot(id),
     store: () => threads,
@@ -435,6 +444,18 @@ async function main() {
     assert.ok(archived.isError, "an archived Thread isn't readable by the project's door")
     const readAll = await call({ action: "read", thread: "project" })
     assert.ok(readAll.isError && /thread: "project" is for search/.test(readAll.content[0]!.text))
+
+    const listing = await text({ action: "list", thread: "project" })
+    assert.match(listing, /Worktree fix/)
+    assert.doesNotMatch(listing, /Archived work|Another project|ZEPHYR/)
+    const selected = [idC, idW].map((id) => ({ session: placed(id)!.sessionId! }))
+    const results = await text({ action: "batch", thread: "project", sessions: selected, query: "zephyr" })
+    assert.match(results, /ship on Friday/)
+    assert.match(results, /came up in the worktree/)
+    assert.ok((await call({ action: "batch", thread: "project", sessions: [{ session: placed(idZ)!.sessionId! }] })).isError)
+    assert.ok((await call({ action: "list", thread: "project", since: "yesterday" })).isError)
+    assert.ok((await call({ action: "batch", thread: "project", sessions: [...selected, ...selected, ...selected] })).isError)
+    await checkProjectHistory(placed(idA)!, threads, catalog)
 
     // A grant whose binding isn't running a turn reads nothing.
     const stale = await connect(bB, idB)
