@@ -6,8 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { Git } from "@mako/git"
-import { localProjectPath } from "@mako/host/contracts/local-folder"
-import { followFolder, isFolder, nearestFolder, unmountedVolume } from "@mako/host/base/folder-return"
+import { followFolder, nearestFolder, unmountedVolume } from "@mako/host/base/folder-return"
 import { folderHeld, folderPause, holdForFolder, releaseFolder, type FolderHold } from "@mako/host/contracts/folder-hold"
 import { folderHoldWords } from "@mako/host/contracts/folder-hold-words"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
@@ -120,8 +119,6 @@ try {
     const service = new ThreadWorktreeService(git, join(root, "worktrees"), store)
     const conversation = randomUUID()
     store.registerJournal({ conversationId: conversation, createdAt: Date.now(), bindings: [], harness: "codex" }, { kind: "service", name: "migration" })
-    const otherPlatform = localProjectPath(repo, true) ? "/Users/someone/shop" : "C:/src/shop"
-    await assert.rejects(service.prepare(randomUUID(), otherPlatform, "No project here"), /Choose a project folder on this computer/)
     const made = await service.prepare(conversation, repo, "Fix the cart")
     await service.attach(conversation)
     writeFileSync(join(made.path, "cart.ts"), "export const fixed = true\n")
@@ -189,7 +186,7 @@ try {
 
   // ── The conversation ──
   {
-    const fixture = (provider: string, deps: Pick<ConstructorParameters<typeof LiveConversations>[0], "restoreWorktree" | "tools"> = {}) => {
+    const fixture = (provider: string, deps: { restoreWorktree?: (id: string, cwd: string) => Promise<WorktreeRestored | undefined> | undefined } = {}) => {
       const starts: { cwd: string; options: ProviderStartOptions }[] = []
       let owner: LiveConversations | undefined
       const state = (cwd: string, id: string): LiveSessionState => ({ id, nativeId: `native-${provider}`, nativePath: join(root, `${provider}.jsonl`), harness: provider, cwd, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] })
@@ -224,7 +221,7 @@ try {
         history: async () => null, emit() {}, providerIdleMs: 60_000, providerWarmLimit: 10,
         checkpoint: async () => "checkpoint",
         resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
-        folderMissing: (cwd) => !isFolder(cwd),
+        folderMissing: (cwd) => !existsSync(cwd),
         ...deps,
       })
       owners.push(owner)
@@ -244,45 +241,6 @@ try {
       rmSync(folder, { recursive: true })
       return { ...made, id }
     }
-
-    // A synced project can name another computer's checkout. Nothing should reach an adapter
-    // that might substitute the home folder, even if a checkout with the same name exists here.
-    const foreign = "/Users/someone/.mako/worktrees/example/simulator"
-    assert.equal(localProjectPath(foreign, true), false)
-    assert.equal(localProjectPath("C:/src/simulator", false), false)
-    assert.equal(localProjectPath("C:/src/simulator", true), true)
-    assert.equal(localProjectPath(String.raw`D:\projects\simulator`, true), true)
-    const local = join(root, "simulator")
-    mkdirSync(local)
-    const first = fixture("first")
-    const conversationId = randomUUID()
-    const initialRequest = { id: randomUUID(), text: "first message", attachments: [] }
-    await first.owner.start("first", foreign, { conversationId, initialRequest })
-    await until("first message waiting", () => first.owner.snapshot(conversationId)?.requests[0]?.status === "held")
-    assert.equal(first.starts.length, 0)
-    assert.equal(first.owner.snapshot(conversationId)?.requests[0]?.folder?.path, foreign)
-    assert.deepEqual(await first.owner.folderChoose(conversationId, local), { kind: "back" })
-    await until("first message sent in the folder chosen", () => first.owner.snapshot(conversationId)?.requests[0]?.status === "completed")
-    assert.deepEqual(first.starts.map((start) => start.cwd), [local])
-    assert.deepEqual(first.owner.snapshot(conversationId)?.requests.map((each) => each.id), [initialRequest.id])
-
-    // A previous preflight failure already has a receipt. Seeing that start again or a late folder
-    // choice must leave it failed, even after the folder disappears. Only a new held request can go.
-    const old = join(root, "previous")
-    mkdirSync(old)
-    const failed = fixture("failed", { tools: () => { throw new Error("Preflight failed") } })
-    const previous = { conversationId: randomUUID(), initialRequest: { ...initialRequest, id: randomUUID() } }
-    await failed.owner.start("failed", old, previous)
-    const failedRequest = () => failed.owner.snapshot(previous.conversationId)?.requests[0]
-    await until("the failed preflight", () => failedRequest()?.status === "failed")
-    const delivery = failedRequest()?.nativeDelivery
-    assert.equal(delivery?.evidence.kind, "not-accepted")
-    rmSync(old, { recursive: true })
-    await failed.owner.start("failed", old, previous)
-    await failed.owner.folderChoose(previous.conversationId, local)
-    assert.equal(failedRequest()?.status, "failed")
-    assert.deepEqual(failedRequest()?.nativeDelivery, delivery)
-    assert.equal(failed.starts.length, 0)
 
     // Gone, then put back: the message waits for it, and sends by itself.
     const shelf = join(root, "shelf", "billing-api")

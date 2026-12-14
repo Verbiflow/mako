@@ -83,7 +83,7 @@ import {
   selectSessionOwners,
 } from "@/state/acp-presence"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
-import { useWindowRoutes } from "@/state/window-routes"
+import { useWindowRoutes, windowRoutesStore } from "@/state/window-routes"
 import { prefsStore, setPref, setProjectHidden, toggleApexOpen, toggleGroupCollapsed, togglePinnedProject, usePrefs } from "@/state/prefs"
 import { openProjectSettings } from "@/state/project-settings"
 import { SlidersHorizontalIcon } from "lucide-react"
@@ -232,6 +232,12 @@ function foldByKey(event: ReactKeyboardEvent<HTMLElement>): void {
 
 function toggleFolder(folder: ThreadFolder): void {
   toggleGroupCollapsed(`ws:${folder.key}`)
+}
+
+function newThreadIn(cwd: string): void {
+  const { routes } = windowRoutesStore.get()
+  if (routes) routes.newThreadIn(cwd)
+  else void actions.newConversationIn(cwd)
 }
 
 function useLiveTime(): number {
@@ -1348,7 +1354,7 @@ const FolderSection = memo(function FolderSection({
     if (press.toggle) toggleFolder(folder)
   }
   const cwd = folder.cwd
-  const onNew = cwd === null ? undefined : () => void actions.newConversationIn(cwd)
+  const onNew = cwd === null ? undefined : () => newThreadIn(cwd)
   const onPin = cwd === null ? undefined : () => togglePinnedProject(cwd)
   const head = useCheckoutHead(folder.cwd ?? undefined)
   const contentId = `folder-${folder.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`

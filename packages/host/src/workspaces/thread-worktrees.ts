@@ -3,7 +3,6 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { summaryRows, summaryTips, summaryChanges } from "./worktree-summary-rows.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { localFolderPath } from "../base/folder-return.js"
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path"
@@ -2920,7 +2919,6 @@ export class ThreadWorktreeService {
 
   private async create(conversationId: string, cwd: string, name: string | undefined, from: WorktreeFrom, onStep?: (step: WorktreeStep) => void, branch?: string): Promise<Receipt> {
     const began = performance.now()
-    if (!localFolderPath(cwd)) throw new Error("Choose a project folder on this computer before making a worktree.")
     const source = await realpath(cwd)
     let receipt = await this.receipt(conversationId)
     if (receipt && receipt.source !== source) throw new Error("This conversation's worktree was made from another folder")

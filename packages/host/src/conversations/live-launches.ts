@@ -2,7 +2,7 @@ import { failureEvidenceOf } from "../contracts/provider-failure.js"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { MissingWorkingDirectoryError, type AdmittedLiveDriver } from "../harnesses/index.js"
+import type { AdmittedLiveDriver } from "../harnesses/index.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
 import { folderHeld } from "../contracts/folder-hold.js"
 import { startNamesThread, type LiveSnapshot, type LiveStartOptions } from "../contracts/live-conversations.js"
@@ -298,8 +298,6 @@ export class LiveLaunches {
       .then(async () => {
         // A Thread's worktree gone since the last start (a relaunch's, a first start's) is made again first.
         await this.access.remakeWorktree(resident, cwd)
-        // Check before tools or a provider can substitute the home folder for a missing checkout.
-        if (dependencies.folderMissing?.(cwd)) throw new MissingWorkingDirectoryError(cwd)
         const conversationTools = await dependencies.tools?.(id, conversation)
         const threadEnvironment = await dependencies.threadEnvironment?.(conversation, options.title, cwd)
         noteStartedWith(resident, id, cwd, options.title, threadEnvironment)

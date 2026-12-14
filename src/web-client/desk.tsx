@@ -65,7 +65,7 @@ import { followListing } from "./desk-listing"
 import { FinOfApexContext, childSession, placedSessionOf } from "./fin-of-apex"
 import { PhoneApexDigest } from "./apex-digest"
 import { StartForm, StartSheet, type AddingTo, type StartIn } from "./new-thread"
-import { projectPlace } from "./places"
+import { CLOUD_PLACE } from "./places"
 import type { ScreenRoute, WebRoute } from "./route"
 import { routeHref } from "./route"
 import type { Started } from "./start"
@@ -151,7 +151,9 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
         newSession: () => addSession.current?.() ?? false,
         newThreadIn: (cwd) => {
           revealFolder(cwd, null)
-          latest.current.newThread({ place: projectPlace(latest.current.list.rows, cwd), project: cwd })
+          // Where the folder's Sessions run: its Mac, or the cloud.
+          const row = latest.current.list.rows.find((each) => each.folder === cwd)
+          latest.current.newThread(row ? { place: row.runsOn.kind === "cloud" ? CLOUD_PLACE : row.runsOn.deviceId, project: cwd } : undefined)
         },
         threadMenu: (thread, conversation) => <DeskThreadMenu thread={thread} conversation={conversation} />,
         agents: toggleAgents,
@@ -214,7 +216,7 @@ export default function Desk({ route, navigate, back, onStarted }: { route: WebR
         ) : null}
         <main ref={pane} className="relative flex min-w-0 flex-1 flex-col bg-surface">
           {starting ? (
-            <DeskStart key={JSON.stringify(startIn) ?? "new"} startIn={startIn} onDismiss={back} onStarted={onStarted} />
+            <DeskStart key="new" startIn={startIn} onDismiss={back} onStarted={onStarted} />
           ) : under.kind === "thread" ? (
             <DeskThread key={under.thread} threadId={under.thread} sessionId={under.session} addSessionRef={addSession} onArchived={back} onSession={(session) => navigate({ kind: "thread", thread: under.thread, session }, { replace: true })} onOpenThread={(thread) => navigate({ kind: "thread", thread })} />
           ) : under.kind === "settings" || under.kind === "setup" ? (

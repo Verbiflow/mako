@@ -59,7 +59,7 @@ export interface AddingTo {
 
 /** A new Thread asked for in one project (a rail folder's +): where it runs and its folder, chosen to begin with. */
 export interface StartIn {
-  place: PlaceKey | undefined
+  place: PlaceKey
   project: string
 }
 
@@ -219,10 +219,8 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     }
   }, [key, client, signedIn])
 
-  // A routed folder that isn't offered here needs an explicit choice. Only a generic start can use a default.
-  const chosenProject = pickedProject && (projects?.some((each) => each.id === pickedProject) || typedRepository(pickedProject)) ? pickedProject : undefined
-  const defaultProject = startIn ? undefined : (projects?.find((each) => each.id === remembered?.project) ?? projects?.[0])?.id
-  const project = adding?.folder ?? chosenProject ?? defaultProject
+  // A choice made for this draft stays selected even if the destination changes. Only remembered choices can yield.
+  const project = adding?.folder ?? (pickedProject && (projects?.some((each) => each.id === pickedProject) || typedRepository(pickedProject)) ? pickedProject : (projects?.find((each) => each.id === remembered?.project) ?? projects?.[0])?.id)
   const offered = useMemo(() => (catalog ? orderedHarnesses(catalog, list.rows) : []), [catalog, list.rows])
   const usable = offered.filter((each) => each.available || each.pending)
   const preferred = picked

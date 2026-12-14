@@ -6,7 +6,7 @@ import { configureOpenCodeCalls, openCodeRequestsFolder } from "./call-plugin.js
 import { openCodePersonCodeRuns } from "./person-code.js"
 import { OpenCodeCallBounds } from "./call-bounds.js"
 import { randomBytes, randomUUID } from "node:crypto"
-import { realpathSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
@@ -743,7 +743,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       applyLayerEnvironment(env, options)
       const installation = await trace.step("runtime-discovery", () => resolveOpenCodeInstallation(env, versions))
       const nativePath = options.resume ? await trace.step("session-resume", () => verifyOpenCodeSession(stores, options.resume!, options.threadPath, env)) : undefined
-      const cwd = requestedCwd || homedir()
+      const cwd = requestedCwd && existsSync(requestedCwd) ? requestedCwd : homedir()
       // Mako's MCP servers are prepared while the server starts, which takes them only once its plugins are active.
       const preparing = trace.step("mcp-preparation", () => mcpServers(options))
       const rooting = dependencies.approvalRoot()
