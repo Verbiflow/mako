@@ -208,6 +208,13 @@ async function attemptSend(
       settleMessage(requestId)
       return true
     }
+    // A restored message no longer has a composer to put its words and files back into.
+    if (current.pendingPrompts?.some(prompt => prompt.id === requestId && prompt.unconfirmed)) {
+      refusedDelivery(requestId, "prompt", true)
+      markWaiting(id, requestId, "This message wasn’t sent")
+      toast.error(error instanceof Error ? error.message : String(error))
+      return true
+    }
     settleMessage(requestId)
     removePendingPrompt(id, requestId)
     updateLive(id, (conversation) => ({
@@ -457,9 +464,11 @@ export function sendWaitingNow(conversation: string, requestId?: string): Promis
  * reached it: then the host's queue shows it, where it can be removed too.
  */
 export function discardWaiting(conversation: string, requestId: string): boolean {
-  if (deliveries.has(requestId)) return false
+  if (deliveries.has(requestId) || dispatched.has(requestId)) return false
   settleMessage(requestId)
   removePendingPrompt(conversation, requestId)
+  // A receipt-only row may already have exhausted its automatic checks. Resume the rows behind it now.
+  void sendWaitingNow(conversation)
   return true
 }
 

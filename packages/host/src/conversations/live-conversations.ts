@@ -1,3 +1,5 @@
+import { REMOTE_PROMPT_BYTES } from "../contracts/prompt-attachments.js"
+import { bindAttachments } from "./remote-prompt.js"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
 import { withinFolder } from "../base/real-folders.js"
@@ -947,6 +949,19 @@ export class LiveConversations {
     return this.stamp(resident.snapshot)
   }
 
+  /** The sender may preview a file this conversation actually received, never another conversation's assets. */
+  async keptPrompt(id: string, real: string): Promise<boolean> {
+    const snapshot = this.records.load(id)?.snapshot
+    if (!snapshot) return false
+    const match = (file: PromptAttachment) => file.path === real
+    const file = snapshot.requests.find(request => request.attachments.some(match))?.attachments.find(match)
+      ?? snapshot.control?.transfers.flatMap(transfer => transfer.input.attachments).find(match)
+      ?? snapshot.control?.actions?.flatMap(action => action.input.kind === "compact" ? [] : action.input.attachments).find(match)
+    if (!file) return false
+    const bytes = await this.assets.forMove(file, REMOTE_PROMPT_BYTES).catch(() => undefined)
+    return Buffer.isBuffer(bytes)
+  }
+
   refreshedSnapshot(id: string): Promise<LiveSnapshot | null> {
     return this.sources.refreshedSnapshot(id)
   }
@@ -1630,6 +1645,7 @@ export class LiveConversations {
   /** Record a new request in the journal and start it when the session is free. */
   private admit(resident: Resident, request: LiveRequest): LiveRequest {
     request.attachments = this.assets.retainPrompt(request.attachments, request.id)
+    bindAttachments(request)
     const previousSnapshot = resident.snapshot
     const control = request.continues?.auto || request.preserveQuestions ? conversationControl(resident) : retireQuestionsForInput(conversationControl(resident), request.id)
     // A fork's first request is the version of the prompt it was made before: kept with its ancestry, and indexed.
@@ -2081,6 +2097,7 @@ export class LiveConversations {
           nativeDelivery: undefined,
           nativePrompt: undefined,
         }
+        bindAttachments(next)
         break
     }
     const previous = resident.snapshot

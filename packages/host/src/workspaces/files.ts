@@ -1,3 +1,4 @@
+import { openStaged, REATTACH } from "../base/staged-attachments.js"
 import type { Git } from "@mako/git"
 import { confinedRoots, openConfined } from "./confined-read.js"
 import { diagnosticFormat, officeFormat } from "../contracts/file-preview.js"
@@ -182,6 +183,16 @@ export class WorkspaceFiles {
       return await this.readAt(path, confined?.real ?? located.absolute, options, confined?.handle)
     } finally {
       await confined?.handle.close()
+    }
+  }
+
+  async readStaged(root: string, path: string): Promise<FileContents> {
+    const file = await openStaged(root, path).catch(() => undefined)
+    if (!file) throw new Error(REATTACH)
+    try {
+      return await this.readAt(path, path, undefined, file)
+    } finally {
+      await file.close()
     }
   }
 

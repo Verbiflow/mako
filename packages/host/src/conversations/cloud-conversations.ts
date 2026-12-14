@@ -1,3 +1,5 @@
+import { HostCallInputs } from "../contracts/host-call-inputs.js"
+import { remotePromptArgs } from "./remote-prompt.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
@@ -248,6 +250,8 @@ export type CloudConversationsOptions = {
   liveLag?(heard: { heardMs: number; prompt: boolean; compact: boolean }): void
   /** Where the cloud conversations this Mac started are remembered. */
   file: string
+  /** Only this host’s staging folder can supply bytes for a local composer. */
+  staged?: string
   /** Sends an event to this host's windows, as its own conversations' events go. */
   emit(event: RuntimeEvent): void
   /** The GitHub repository a folder of this Mac's works in, for a start that names none. */
@@ -430,6 +434,7 @@ export async function folderRepository(git: { output(cwd: string, args: readonly
  * one it relayed; nothing here wakes a machine except a call to it.
  */
 export class CloudConversations {
+  readonly #inputs = new HostCallInputs()
   readonly #options: CloudConversationsOptions
   #lookups = new WeakMap<Entry, Map<string, Promise<EncodedValue>>>()
   readonly #entries = new Map<string, Entry>()
@@ -1893,7 +1898,8 @@ export class CloudConversations {
     if (how.ahead) calls.ahead = true
     if (how.passive) calls.passive = true
     if (how.refuseUnstarted) calls.refuseUnstarted = true
-    const send = gatewayHostCalls(session, calls).call(channel, args)
+    const outgoing = await remotePromptArgs(this.#inputs, channel, args, this.#options.staged)
+    const send = gatewayHostCalls(session, calls).call(channel, outgoing)
     // A call kept for the machine's next wake (a close) neither wakes it nor, answered by the cloud, says it's awake.
     const wakes = !deferredWhenAsleep.has(channel)
     const ended = wakes && !how.passive ? this.#calling(threadId) : undefined

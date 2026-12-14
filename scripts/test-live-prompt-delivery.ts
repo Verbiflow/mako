@@ -1,3 +1,5 @@
+import { withHostClient } from "@mako/host/base/host-client"
+import { writeMessage } from "@mako/sessions/context-wire"
 import { registeredHarnessIds } from "./registered-harnesses.ts"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -373,6 +375,21 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
     emit({ type: "live-session", session: { ...state!, status: "ready" } })
     await tick()
     assert.equal(request(waiting)?.status, "completed")
+
+    const remote = randomUUID()
+    const files = [{ name: "image.png", mimeType: "image/png", data: Buffer.from("small image").toString("base64") }]
+    const text = writeMessage({ body: "Look", items: [{ n: 1, kind: "file", attrs: { name: "image.png", path: "mako:attachment:1" }, body: "Saved at mako:attachment:1" }] })
+    await withHostClient("gateway:desktop:fixture", async () => {
+      await owner.holdAttachments(remote, files)
+      const accepted = owner.submit(id, remote, text, files)
+      const path = accepted.attachments[0]?.path
+      assert.ok(path && accepted.text.includes(path))
+      assert.ok(await owner.keptPrompt(id, path))
+      assert.equal(await owner.keptPrompt(id, join(root, "other.png")), false)
+      assert.equal(await owner.keptPrompt(randomUUID(), path), false)
+      owner.submit(id, remote, text, files)
+      assert.equal(calls.length, 4, "the portable input still matches its receipt after the owner binds its own path")
+    })
   } finally {
     await stopped(owner)
     rmSync(root, { recursive: true, force: true })

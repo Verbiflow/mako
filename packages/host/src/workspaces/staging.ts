@@ -1,12 +1,12 @@
 import { constants } from "node:fs"
 import { copyFile, mkdir, open, stat, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import type { StagedFile } from "../contracts/git-workspace-search.js"
 
 /** The most base64 one staged piece carries: the window sends 510 KiB of the file at a time (`STAGED_PART_BYTES`), with room to spare. */
 const STAGED_PART_CHARS = 1024 * 1024
 
-const safeName = (name: string) => name.replace(/[/\\]/g, "_").slice(0, 120) || "attachment"
+const safeName = (name: string) => name.replace(/[/\\:<>"|?*]/g, "_").slice(0, 120).replace(/[. ]+$/, "") || "attachment"
 
 /** Where a file named `name` is staged in `dir`: its name kept legible but collision-free, and never escaping the folder. */
 function stagedTarget(dir: string, name: string) {
@@ -25,7 +25,7 @@ export async function stageBytes(dir: string, name: string, base64: string): Pro
   await mkdir(dir, { recursive: true })
   const { target, safe } = stagedTarget(dir, name)
   const bytes = Buffer.from(base64, "base64")
-  await writeFile(target, bytes)
+  await writeFile(target, bytes, { flag: "wx", mode: 0o600 })
   return { path: target, name: safe, size: bytes.byteLength }
 }
 
@@ -60,10 +60,10 @@ export async function stagePart(dir: string, name: string, base64: string, into?
  */
 export async function stagePath(dir: string, sourcePath: string): Promise<StagedFile> {
   await mkdir(dir, { recursive: true })
-  const { target, safe } = stagedTarget(dir, sourcePath.split("/").pop() ?? "attachment")
+  const { target, safe } = stagedTarget(dir, basename(sourcePath))
   // A clone where the volume makes them: no byte of the file is read or written, and its blocks are shared until
   // either copy changes. Elsewhere, and across volumes, an ordinary copy.
-  await copyFile(sourcePath, target, constants.COPYFILE_FICLONE)
+  await copyFile(sourcePath, target, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
   const info = await stat(target)
   return { path: target, name: safe, size: info.size }
 }

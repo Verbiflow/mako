@@ -39,6 +39,7 @@ import type { HostJobs, JobDemand } from "./base/host-jobs.js"
 import type { Foreground } from "./base/foreground.js"
 import { heavy } from "./base/heavy-packages.js"
 import { CommandGroupLedger, endLeftCommandGroups } from "./base/command-groups.js"
+import { localStageRead } from "./base/staged-attachments.js"
 import { stagedAttachmentsFolder } from "./base/host-environment.js"
 import { processKeychain } from "./base/keychain.js"
 import { heldPrintsWriter, redactHeld, VariableValues } from "./base/variable-values.js"
@@ -621,7 +622,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const answer = await proofLink.call({ kind: "device", device, name: device }, channel, [{ kind: "apex", device: self, thread: apex, session: apex, access: "full" }, channel === "mako:agents-list" ? { scope: "children" } : { child: apex }])
     return ProofAnswer.parse(answer ?? null)
   }))
-  const workspaceClients = new WorkspaceClients(emit, { git, previews, watch: watchBackend, attachments: stagedAttachmentsFolder(environment.userRoot) })
+  const staged = stagedAttachmentsFolder(environment.userRoot)
+  const workspaceClients = new WorkspaceClients(emit, { git, previews, watch: watchBackend, attachments: staged })
   /** Start the first tab once, however many callers race for it. */
   const ready = (): Promise<HostPool> => workspaceClients.ready(hostClient())
   /**
@@ -1681,6 +1683,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const cloudConversations: CloudConversations | undefined = fixtureDesk || config.machineAgentFd !== undefined
     ? undefined
     : new CloudConversations({
+        staged,
         account: () => late.cloud,
         harnessCloud: {
           of: (harness) => harnessCloud(providerHost, harness),
@@ -4457,6 +4460,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           return { handled: true, value: encodeRuntimeValue([...here, ...(await remoteTerminals.list(front))]) }
         }
       }
+      const attachment = localStageRead(staged, channel, args)
+      if (attachment) return { handled: true, value: encodeRuntimeValue(await withHost(host => host.readStaged(attachment))) }
       const tab = workspaceClients.opened(hostClient())?.active
       const elsewhere = tab?.elsewhere
       if (tab && elsewhere) {

@@ -1,3 +1,4 @@
+import { bindAttachments } from "./remote-prompt.js"
 import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import { compactionRecovering } from "../contracts/conversation-control.js"
 import type { LiveCompactions } from "./live-compactions.js"
@@ -357,12 +358,14 @@ export class LiveActions {
       if (!expectedRunId) throw new AdmissionRefusedError("The selected turn is no longer running or has not started yet")
       const attachments = this.host.retainAttachments(input.attachments, input.id)
       retained = { ...input, attachments }
+      bindAttachments(retained)
+      const { text, displayText } = retained
       const send = () => stagedCall(id, "driver.steer", () =>
         steer(bindingId, {
           id: input.id,
           expectedRunId,
-          text: input.text,
-          ...input.displayText !== undefined && input.displayText !== input.text && { shown: input.displayText },
+          text,
+          ...displayText !== undefined && displayText !== text && { shown: displayText },
           attachments,
         }))
       const native = () => {
@@ -474,38 +477,30 @@ export class LiveActions {
       .control(resident)
       .actions?.find((item) => item.input.id === input.id)
     if (current?.state.kind !== "dispatching") return current ?? action
-    if (result.kind === "accepted" && input.kind !== "compact" && !restarted) {
+    if (result.kind === "accepted" && retained.kind !== "compact" && !restarted) {
       // A delayed acknowledgement cannot retire questions that arrived after
       // this input was sent. A question answer is not an ordinary follow-up.
-      const id = input.kind === "steer-queued" ? input.queuedRequestId : input.id
+      const id = retained.kind === "steer-queued" ? retained.queuedRequestId : retained.id
       const steered = resident.snapshot.requests.find((request) => request.id === id)
       if (!steered?.preserveQuestions) resident.snapshot = { ...resident.snapshot,
-        control: retireQuestionsForInput(this.host.control(resident), input.id, control.questions ?? []),
+        control: retireQuestionsForInput(this.host.control(resident), retained.id, control.questions ?? []),
       }
-      if (input.kind === "steer" || input.kind === "steer-queued") {
-        this.host.dependencies.agents?.()?.inputDelivered?.(resident.snapshot.session.id, { id, text: input.text, ...steered?.actor && { actor: steered.actor }, ...steered?.preserveQuestions && { preserveQuestions: true } }, "steer")
-        this.host.dependencies.steered?.(resident.snapshot.session.id, { ...steered?.actor && { actor: steered.actor } })
-      }
+      this.host.dependencies.agents?.()?.inputDelivered?.(resident.snapshot.session.id, { id, text: retained.text, ...steered?.actor && { actor: steered.actor }, ...steered?.preserveQuestions && { preserveQuestions: true } }, "steer")
+      this.host.dependencies.steered?.(resident.snapshot.session.id, { ...steered?.actor && { actor: steered.actor } })
       resident.updates.push({
         kind: "user",
         at: Date.now(),
-        requestId: input.id,
-        steeringFor: input.requestId,
-        text: input.displayText ?? input.text,
-        attachments:
-          retained.kind !== "compact"
-            ? retained.attachments.map((attachment) => ({
-                type: "attachment",
-                name: attachment.name,
-                mimeType: attachment.mimeType,
-                source: attachment.path
-                  ? { kind: "file", path: attachment.path }
-                  : {
-                      kind: "unavailable",
-                      reason: "Attachment bytes were not retained",
-                    },
-              }))
-            : [],
+        requestId: retained.id,
+        steeringFor: retained.requestId,
+        text: retained.displayText ?? retained.text,
+        attachments: retained.attachments.map((attachment) => ({
+          type: "attachment",
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          source: attachment.path
+            ? { kind: "file", path: attachment.path }
+            : { kind: "unavailable", reason: "Attachment bytes were not retained" },
+        })),
       })
     }
     try {

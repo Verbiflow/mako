@@ -48,6 +48,24 @@ rule too. A reload, a timeout, an owner reconnect and a snapshot missing the mes
 dispatch. An older outbox entry without proof of non-delivery needs a receipt as well. The transport follows this
 rule even when the operation carries a stable ID.
 
+### Attachments sent to another owner
+
+A desktop draft and its outbox keep references to the sender’s staged files. A preview of a pending attachment
+opens that staged file locally, even when the selected project lives elsewhere. On each permitted attempt the
+sender opens only regular files in its staging folder and sends their bytes over the same call to either a device
+or a cloud Thread. The encoded call with attachments must fit in 700 KiB. A larger send needs smaller files
+or separate messages. A remote caller cannot use this path to request a local file.
+
+The call uses the existing inline attachment fields. File chips refer to their attachment number until the owner
+retains the bytes and fills in its own path. This needs no new wire field. Older owners still receive inline bytes.
+A remote preview of a retained attachment must match a file belonging to that conversation and its content hash.
+
+An old row marked **Check status** might have reached the owner. Checking cannot send it again. **Dismiss**
+removes only the local row and resumes the messages behind it in order. A definite refusal during recovery
+leaves the unsent message available for **Send now** or **Remove**.
+
+### Refusals and lost replies
+
 An admission rule can reject the current input before any write. It marks the refusal at its source so the socket
 and gateway both preserve the reason and the definite outcome. This includes an ID already taken the other way,
 as a steer or a message. An unexpected exception with identical words still leaves delivery unknown.

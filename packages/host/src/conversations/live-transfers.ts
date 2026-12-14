@@ -1,3 +1,4 @@
+import { bindAttachments } from "./remote-prompt.js"
 import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import type { AccessTier } from "../contracts/access.js"
 import { childMode } from "../contracts/agents.js"
@@ -169,6 +170,7 @@ export class LiveTransfers {
         `${command.provider} has no available interactive transport`
       )
     command.attachments = this.host.retainAttachments(command.attachments, command.id)
+    bindAttachments(command)
     const previous = resident.snapshot
     resident.snapshot = {
       ...previous,
