@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
 import { join } from "node:path"
 import { CapacityGovernor, cloudCapacity, deviceCapacity, PRIOR_COST, DEVICE_CEILING } from "@mako/host/conversations/fin-capacity"
+import { FinRestarts } from "@mako/host/conversations/fin-restarts"
 import { FinCapacity, pressureOf } from "@mako/host/conversations/fin-capacity-host"
 import { FinCostModel } from "@mako/host/conversations/fin-cost"
 import { FinCostSampler } from "@mako/host/conversations/fin-cost-sampler"
@@ -271,10 +272,89 @@ const GB = 1024 ** 3
     await capacity.observe(5, { claude: 5 })
   }
   const pressed = capacity.reading()
-  assert.ok(pressed.atOnce < 17 && pressed.atOnce >= 9, JSON.stringify(pressed))
+  assert.equal(pressed.atOnce, 1, "a memory warning still holds after the slow governor reacts")
   assert.match(pressed.pressure ?? "", /memory pressure/)
   const fixed = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), own: () => 3, fixed: 8 })
   assert.equal(fixed.atOnce(), 8, "MAKO_FIN_SLOTS sets a test host's whatever else")
+}
+
+// A shortage takes effect on the first reading. Starts that share a reading cannot reopen the floodgates.
+for (const pressure of [{ memoryPressure: true }, { swapFreeBytes: 100 * 1024 ** 2 }, { diskFreeBytes: 5 * GB }]) {
+  let now = 0
+  const hardware = { cores: 64, memoryBytes: 256 * GB }
+  let reading: MacReading = { ...hardware, ...pressure }
+  const capacity = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), own: () => 3, hardware: () => hardware, now: () => now })
+  let wakes = 0
+  capacity.subscribe(() => { wakes += 1 })
+  await capacity.observe(10, {})
+  assert.equal(capacity.atOnce(), 1)
+  assert.equal(capacity.builds(), 1)
+  reading = hardware
+  now += 10_000
+  for (let i = 0; i < 10; i += 1) await capacity.observe(1, {})
+  assert.equal(capacity.atOnce(), 2)
+  assert.equal(wakes, 1)
+  now += 10_000
+  await capacity.observe(1, {})
+  assert.equal(capacity.atOnce(), 3, "the person's lower limit still holds")
+}
+
+// A large compiler launched outside a managed app check still spends the build reserve.
+for (const build of [true, false]) {
+  let now = 0
+  const hardware = { cores: 14, memoryBytes: 36 * GB }
+  const capacity = new FinCapacity({
+    read: async () => hardware,
+    costs: new FinCostModel(),
+    own: () => undefined,
+    hardware: () => hardware,
+    now: () => now,
+    sampler: { sample: async () => [{ harness: "test", cores: 1, memoryBytes: 6 * GB, build }] },
+  })
+  await capacity.observe(1, { test: 1 }, [{ conversation: "worker", harness: "test" }])
+  assert.equal(capacity.atOnce(), 1)
+  now += 10_000
+  await capacity.observe(1, { test: 1 })
+  assert.equal(capacity.atOnce(), 1, "a start shares the recent process reading")
+  now += 10_000
+  await capacity.observe(0, {})
+  assert.equal(capacity.atOnce(), 2, "the last compiler released its place")
+}
+
+// Ten siblings left both a cut turn and paused work. Only a free place admits a restart.
+{
+  const queue = new FinRestarts()
+  let running = 0
+  const sent: string[] = []
+  const stopped = new Set<string>()
+  for (let i = 0; i < 10; i += 1) {
+    const id = String(i)
+    const current = () => !stopped.has(id)
+    queue.hold(id, current, "turn", () => { running += 1; sent.push(id) })
+    queue.hold(id, current, "paused", () => { sent.push("paused " + id) })
+  }
+  const drain = () => queue.drain(() => running < 2, () => running > 0)
+  drain()
+  drain()
+  assert.deepEqual(sent, ["0", "paused 0"])
+  stopped.add("1")
+  queue.observed()
+  drain()
+  assert.deepEqual(sent, ["0", "paused 0", "2", "paused 2"])
+  queue.observed()
+  drain()
+  assert.equal(queue.size, 7, "the device limit still holds")
+  running = 0
+  drain()
+  assert.equal(queue.size, 6)
+  while (queue.size) {
+    running = 0
+    const before = queue.size
+    drain()
+    assert.equal(queue.size, before - 1, "one Fin can always progress on an idle device")
+  }
+  assert.equal(new Set(sent).size, 18)
+  assert.equal(sent.length, 18)
 }
 
 // ── What a Fin costs here is learned from its processes, read only on the looks that pass the Fins at work.

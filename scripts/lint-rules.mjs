@@ -63,7 +63,8 @@ function run(command) {
 }
 
 const waiting = [...CHECKS]
-const lanes = Math.max(1, Math.min(availableParallelism(), waiting.length))
+// Local checkouts share a machine. Only the dedicated CI runner can give each rule its own core.
+const lanes = process.env.GITHUB_ACTIONS === "true" ? Math.min(availableParallelism(), waiting.length) : 1
 await Promise.all(Array.from({ length: lanes }, async () => {
   for (let command = waiting.shift(); command; command = waiting.shift()) {
     await run(command)

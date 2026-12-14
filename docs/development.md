@@ -4,6 +4,10 @@ This page holds lint, disk space, checks that hold on a loaded runner, and runni
 
 ## Zero lint debt
 
+Locally, `npm run lint` runs ESLint in one process and checks the repository
+rules in sequence. This keeps separate checkouts from each starting a
+worker per core. GitHub Actions runs the checks in parallel.
+
 Every source change must leave both ESLint and Oxlint clean. Run `npm run lint`
 before handoff; `npm run lint:anti-slop` must report zero warnings and zero
 errors. Do not disable, downgrade, or bypass anti-slop rules. A narrowly scoped

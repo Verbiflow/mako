@@ -107,7 +107,7 @@ async function capacityReads(): Promise<void> {
   now += 10_000
   await capacity.observe(0, {})
   assert.equal(heard, 2, "swap nearly gone is memory pressure too, and the engine's look says so as well")
-  assert.equal(capacity.atOnce(), 17, "one pressed reading leaves the Fins' number where the governor has it")
+  assert.equal(capacity.atOnce(), 1, "an engine reading short of swap limits starts at once")
   reading = { cores: 14, memoryBytes: 36 * GB }
   now += WARM_RELIEF_MS - 1
   await capacity.look()
