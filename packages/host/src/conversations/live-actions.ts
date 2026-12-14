@@ -1,4 +1,4 @@
-import { bindAttachments } from "./remote-prompt.js"
+import { bindAttachments } from "./prompt-chips.js"
 import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import { compactionRecovering } from "../contracts/conversation-control.js"
 import type { LiveCompactions } from "./live-compactions.js"
@@ -356,7 +356,7 @@ export class LiveActions {
       // A queued steer uses the owner's exact request checked above. A fresh one must pass source validation.
       const attachments = queued?.attachments ?? this.host.retainAttachments(input.attachments, input.id)
       retained = { ...input, attachments }
-      bindAttachments(retained)
+      bindAttachments(retained, input.attachments)
       const { text, displayText } = retained
       const send = (files: SteerInput["attachments"]) => stagedCall(id, "driver.steer", () =>
         steer(bindingId, {

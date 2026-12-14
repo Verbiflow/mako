@@ -16,9 +16,11 @@ export function localStageRead(root: string, channel: string, args: readonly unk
   if (path.startsWith(root + sep) && !hostClient().startsWith(GATEWAY_CLIENT)) return path
 }
 
+export const safeStagedName = (name: string) => name.replace(/[/\\:<>"|?*]/g, "_").slice(0, 120).replace(/[. ]+$/, "") || "attachment"
+
 // Older Windows pastes wrote the minutes into an NTFS stream. Only that exact timestamp form can name one.
-function stagedName(name: string): boolean {
-  return /^[0-9a-z]{1,12}-[0-9a-z]{1,8}-(?:[^/\\:]+|Pasted image \d{1,2}:\d{2}(?:[ \u202f](?:AM|PM))?\.[a-zA-Z0-9+-]+)$/.test(name)
+export function stagedName(name: string): string | undefined {
+  return /^[0-9a-z]{1,12}-[0-9a-z]{1,8}-([^/\\:]+|Pasted image \d{1,2}:\d{2}(?:[ \u202f](?:AM|PM))?\.[a-zA-Z0-9+-]+)$/.exec(name)?.[1]
 }
 
 /** Only a file the local composer staged, opened once. No gateway caller can turn a path into a read here. */

@@ -1,4 +1,4 @@
-import { readMessage, writeMessage } from "@mako/sessions/context-wire"
+import { portableChips, type PromptMessage } from "./prompt-chips.js"
 import { openStaged, REATTACH } from "../base/staged-attachments.js"
 import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import type { HostCallInputs } from "../contracts/host-call-inputs.js"
@@ -37,43 +37,9 @@ async function inline(file: PromptAttachment, root: string | undefined, left: nu
   }
 }
 
-type Message = { text: string; attachments?: PromptAttachment[]; displayText?: string }
-const reference = (index: number) => `mako:attachment:${index + 1}`
-
-/** File chips name a path twice, in their attributes and their prose. Neither is authority to read a file. */
-function replacePaths(text: string, paths: Map<string, string>): string {
-  const message = readMessage(text)
-  if (!message.items.length) return text
-  for (const item of message.items) {
-    for (const key of ["path", "screenshot", "window-text"]) {
-      const path = item.attrs[key]
-      if (!path) continue
-      const to = paths.get(path)
-      if (to) {
-        item.attrs[key] = to
-        item.body = item.body.replaceAll(path, () => to)
-      } else if (key === "window-text") {
-        // A window outline can already be inline. Its separate local cache isn't an attached file.
-        delete item.attrs[key]
-        item.body = item.body.replaceAll(path, "the sending device")
-      }
-    }
-  }
-  return writeMessage(message)
-}
-
-/** After admission, the transcript and the harness see the owner's retained files. The digest still covers the input. */
-export function bindAttachments(message: Message): void {
-  if (!message.attachments?.length || !message.text.includes("mako:attachment:") && !message.displayText?.includes("mako:attachment:")) return
-  const paths = new Map<string, string>()
-  message.attachments.forEach(({ path }, index) => { if (path) paths.set(reference(index), path) })
-  message.text = replacePaths(message.text, paths)
-  if (message.displayText) message.displayText = replacePaths(message.displayText, paths)
-}
-
 /** Keep the outbox and the local host's arguments as references. Only the outgoing call gets a bounded copy. */
 export async function remotePromptArgs(inputs: HostCallInputs, channel: string, args: readonly unknown[], root?: string): Promise<readonly unknown[]> {
-  let message: Message | undefined
+  let message: PromptMessage | undefined
   let outgoing: unknown[]
   let display: { displayPrompt?: string } | undefined
   let carried: { displayText?: string } | undefined
@@ -106,16 +72,13 @@ export async function remotePromptArgs(inputs: HostCallInputs, channel: string, 
   const files = message?.attachments
   if (!message || !files?.length) return args
   if (files.length > 100) throw new AdmissionRefusedError(TOO_LARGE)
-  const paths = new Map<string, string>()
-  files.forEach(({ path }, index) => { if (path) paths.set(path, reference(index)) })
-  if (paths.size) {
-    message.text = replacePaths(message.text, paths)
-    if (message.displayText) message.displayText = replacePaths(message.displayText, paths)
-    if (display?.displayPrompt) display.displayPrompt = replacePaths(display.displayPrompt, paths)
-    if (carried?.displayText) carried.displayText = replacePaths(carried.displayText, paths)
-    if (channel === "mako:live-prompt") outgoing[2] = message.text
-    if (channel === "mako:live-continue") outgoing[3] = message.text
-  }
+  const portable = portableChips(files)
+  message.text = portable(message.text)
+  if (message.displayText) message.displayText = portable(message.displayText)
+  if (display?.displayPrompt) display.displayPrompt = portable(display.displayPrompt)
+  if (carried?.displayText) carried.displayText = portable(carried.displayText)
+  if (channel === "mako:live-prompt") outgoing[2] = message.text
+  if (channel === "mako:live-continue") outgoing[3] = message.text
   const sources = files.splice(0)
   for (const { name, mimeType } of sources) files.push({ name, mimeType, size: REMOTE_PROMPT_BYTES, data: "" })
   const metadata = hostCallInput(outgoing, true).text

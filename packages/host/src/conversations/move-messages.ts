@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { hostCallInput } from "../contracts/host-operations.js"
+import { portableChips } from "./prompt-chips.js"
 import type { LiveAssets } from "./live-assets.js"
 import type { LiveRequest, RequestWake } from "../contracts/live-conversations.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
@@ -34,8 +35,10 @@ export async function promptArgs(conversation: string, prompt: WaitingPrompt, op
   device?: boolean
 } = {}): Promise<unknown[]> {
   const files: PromptAttachment[] = []
-  const args: unknown[] = [conversation, prompt.id, prompt.text, files, prompt.tuning]
+  const portable = portableChips(prompt.attachments)
+  const args: unknown[] = [conversation, prompt.id, portable(prompt.text), files, prompt.tuning]
   const details = promptDetails(prompt, options.pausedHere)
+  if (details?.displayText) details.displayText = portable(details.displayText)
   if (details) args.push(undefined, details)
   if (!prompt.attachments.length) return args
 

@@ -1,16 +1,15 @@
 import { constants } from "node:fs"
 import { copyFile, mkdir, open, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
+import { safeStagedName } from "../base/staged-attachments.js"
 import type { StagedFile } from "../contracts/git-workspace-search.js"
 
 /** The most base64 one staged piece carries: the window sends 510 KiB of the file at a time (`STAGED_PART_BYTES`), with room to spare. */
 const STAGED_PART_CHARS = 1024 * 1024
 
-const safeName = (name: string) => name.replace(/[/\\:<>"|?*]/g, "_").slice(0, 120).replace(/[. ]+$/, "") || "attachment"
-
 /** Where a file named `name` is staged in `dir`: its name kept legible but collision-free, and never escaping the folder. */
 function stagedTarget(dir: string, name: string) {
-  const safe = safeName(name)
+  const safe = safeStagedName(name)
   const stamp = `${Date.now().toString(36)}-${Math.round(Math.random() * 1e6).toString(36)}`
   return { target: join(dir, `${stamp}-${safe}`), safe }
 }
@@ -46,7 +45,7 @@ export async function stagePart(dir: string, name: string, base64: string, into?
   const file = await open(target, "r+")
   try {
     await file.write(bytes, 0, bytes.byteLength, into.offset)
-    return { path: target, name: safeName(name), size: (await file.stat()).size }
+    return { path: target, name: safeStagedName(name), size: (await file.stat()).size }
   } finally {
     await file.close()
   }

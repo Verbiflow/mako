@@ -1,5 +1,5 @@
 import { promptFingerprint } from "./live-assets.js"
-import { bindAttachments } from "./remote-prompt.js"
+import { bindAttachments } from "./prompt-chips.js"
 import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import type { AccessTier } from "../contracts/access.js"
 import { childMode } from "../contracts/agents.js"
@@ -172,7 +172,7 @@ export class LiveTransfers {
       )
     const requestDigest = command.attachments.length ? promptFingerprint(command.text, command.attachments, command.tuning) : undefined
     command.attachments = this.host.retainAttachments(command.attachments, command.id)
-    bindAttachments(command)
+    bindAttachments(command, input.attachments)
     const previous = resident.snapshot
     resident.snapshot = {
       ...previous,

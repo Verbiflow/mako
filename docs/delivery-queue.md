@@ -22,6 +22,11 @@ The link version alone cannot tell whether a destination understands these detai
 the source checks the queue before pausing the turn for handoff and again before releasing ownership. A move from
 the main checkout may already have paused to get its own branch before the destination was known.
 
+Every move converts file chips in both the message and its display text back to attachment numbers before
+measuring the call. The source keeps its own text. The destination fingerprints the portable message, then
+fills in its retained paths just as it does on a first send. Older chips can still name a local staged file.
+Only a unique matching attachment travels for one of those chips. The chip itself never grants a file read.
+
 Only the bytes admitted with the message can travel. A remote sender supplies bytes, never a path for this host to
 open. For a local file the host keeps a copy named by its SHA-256 digest. The move reads one retained file at a
 time, checks the digest and sends the bytes without the path. An old path without a digest, a link, a missing copy

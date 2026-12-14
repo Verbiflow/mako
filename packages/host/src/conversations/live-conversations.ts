@@ -1,5 +1,5 @@
 import { REMOTE_PROMPT_BYTES } from "../contracts/prompt-attachments.js"
-import { bindAttachments } from "./remote-prompt.js"
+import { bindAttachments } from "./prompt-chips.js"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
 import { withinFolder } from "../base/real-folders.js"
@@ -1647,8 +1647,9 @@ export class LiveConversations {
 
   /** Record a new request in the journal and start it when the session is free. */
   private admit(resident: Resident, request: LiveRequest): LiveRequest {
-    request.attachments = this.assets.retainPrompt(request.attachments, request.id)
-    bindAttachments(request)
+    const sources = request.attachments
+    request.attachments = this.assets.retainPrompt(sources, request.id)
+    bindAttachments(request, sources)
     const previousSnapshot = resident.snapshot
     const control = request.continues?.auto || request.preserveQuestions ? conversationControl(resident) : retireQuestionsForInput(conversationControl(resident), request.id)
     // A fork's first request is the version of the prompt it was made before: kept with its ancestry, and indexed.
@@ -2100,7 +2101,7 @@ export class LiveConversations {
           nativeDelivery: undefined,
           nativePrompt: undefined,
         }
-        bindAttachments(next)
+        bindAttachments(next, command.change.attachments)
         break
     }
     const previous = resident.snapshot
