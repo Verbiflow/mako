@@ -1004,7 +1004,9 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     if (patch.nativeRunId) live.resolveTurnStart?.()
     if (patch.status && patch.status !== "running") {
       for (const settle of live.settling.splice(0)) settle()
-      if (live.canceling && patch.status !== "closed") {
+      // Stop publishes the turn's outcome after cleanup only while the transport lives.
+      // An exit must reach the host now or queued messages wait for a turn that is gone.
+      if (live.canceling && !live.exited && patch.status !== "closed") {
         live.deferredStop = { ...live.deferredStop, ...patch }
         return
       }
