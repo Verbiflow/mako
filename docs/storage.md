@@ -19,6 +19,11 @@ Settings › Maintenance shows it, and agents read and run it through the `setti
 
 ## Waste, on every plan
 
+When the disk runs low, Mako runs its collectors and warns once if space is still low.
+With automatic cleanup on, it checks what can go immediately and again every hour while
+space stays low. That gives a busy checkout or a failed cloud verification another chance.
+Each pass checks eligibility again and leaves anything needing approval alone.
+
 | Store | Goes by itself | Goes with the person's OK |
 | --- | --- | --- |
 | Worktrees | A finished Fin's or archived Thread's checkout. It must be clean, quiet for the worktree days, and pushed, landed by a squash merge, or holding no commit of its own. A checkout of several repositories goes whole. | A quiet checkout whose commits are only on this Mac. A ref of Mako's (`refs/mako/retired/<thread>`) keeps those commits from branch deletion and garbage collection. |

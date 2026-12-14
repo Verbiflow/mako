@@ -26,6 +26,8 @@ const run = hostCommand
 const COLLECT_EVERY_MS = 6 * 60 * 60_000
 const FIRST_COLLECT_MS = 10 * 60_000
 const DISK_EVERY_MS = 10 * 60_000
+/** Recheck eligibility at the cold stores' hourly cadence while the disk stays low. */
+const RECLAIM_EVERY_MS = 60 * 60_000
 /** Once warned, free space must climb this far over the line before Mako warns again. */
 const REARM_BYTES = 2 * 1024 ** 3
 /** A part smaller than this is counted under the rest. */
@@ -138,7 +140,7 @@ export class MakoStorage {
   #disk: StorageReport["disk"] = null
   #measuring: Promise<void> | undefined
   #collecting: Promise<StorageCollection[]> | undefined
-  #warned = false
+  #lastLowPass: number | undefined
   #plan: ReclaimPlan | null = null
   #planning: Promise<ReclaimPlan> | undefined
   #reclaiming: Promise<void> | undefined
@@ -341,7 +343,8 @@ export class MakoStorage {
 
   /**
    * Under the low line (`storageLowBytes`) Mako collects, then frees what is expendable now, oldest first, and says what
-   * it freed; still under it, it warns. Once an episode: again only after the disk has had room since.
+   * it freed. Notify once per episode. Cloud verification can recover or a busy checkout can become idle
+   * without the disk ever crossing the line, so keep checking what can go.
    */
   async watch(): Promise<void> {
     const [root] = this.#deps.roots
@@ -350,17 +353,20 @@ export class MakoStorage {
     if (!disk) return
     this.#disk = disk
     const low = storageLowBytes(disk.totalBytes)
-    if (disk.freeBytes >= low + REARM_BYTES) this.#warned = false
-    // Once an episode: the preview measures every store's folders, and the person is told once.
-    if (disk.freeBytes >= low || this.#warned) return
-    this.#warned = true
-    await this.collect("low disk")
+    if (disk.freeBytes >= low + REARM_BYTES) this.#lastLowPass = undefined
+    if (disk.freeBytes >= low) return
+    const now = Date.now()
+    const last = this.#lastLowPass
+    if (last !== undefined && now >= last && now - last < RECLAIM_EVERY_MS) return
+    this.#lastLowPass = now
+    // The independent collectors already have their own schedule. Only bring them forward on first crossing.
+    if (last === undefined) await this.collect("low disk")
     if ((await this.budget()).autoFree) {
       const freed = await this.#freeForDisk(low).catch((error) => {
         hostWarn("storage", "the low-disk pass failed", { error: errorMessage({ error }) })
         return undefined
       })
-      if (freed) {
+      if (freed && last === undefined) {
         this.#deps.emit({
           type: "notice",
           level: "info",
@@ -371,7 +377,7 @@ export class MakoStorage {
       disk = await this.#readDisk(root) ?? disk
       this.#disk = disk
     }
-    if (disk.freeBytes >= low) return
+    if (disk.freeBytes >= low || last !== undefined) return
     hostWarn("storage", "the disk is nearly full", { free: disk.freeBytes, total: disk.totalBytes })
     // The person is asked for the rest, in the one place that shows what's kept and what needs their OK.
     this.#deps.emit({
