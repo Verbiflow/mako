@@ -163,7 +163,7 @@ export async function claimDaemon(
   const server = createServer((socket) => socket.destroy())
   await new Promise<void>((resolve, reject) => {
     server.once("error", (error: NodeJS.ErrnoException) => reject(error.code === "EADDRINUSE" ? taken() : error))
-    server.listen(onWindows() ? `\\\\.\\pipe\\mako-syncd-claim-${id}` : `\0mako-syncd-claim-${id}`, resolve)
+    server.listen(`\0mako-syncd-claim-${id}`, resolve)
   })
   server.unref()
   return { release: () => new Promise((done) => server.close(() => done())) }
@@ -285,8 +285,8 @@ export type DaemonLogger = (
   fields?: Record<string, string | number | boolean | undefined>
 ) => void
 
-/** Why a serving catalog retires: its last client left long enough ago, its memory stayed over its limits with its uploads shed (`MemoryGuard`), or a client asked (a newer build, or a host that saw its memory). */
-export type DaemonRetireReason = "no clients" | "memory" | "asked"
+/** Why a serving catalog retires: its last client left long enough ago, its memory stayed over its limits with its uploads shed (`MemoryGuard`), discovery failed, or a client asked (a newer build, or a host that saw its memory). */
+export type DaemonRetireReason = "no clients" | "memory" | "asked" | "discovery failed"
 
 /** Serve one catalog over the socket. Resolves once listening. */
 export interface ServeCatalogOptions {
@@ -638,8 +638,8 @@ export async function serveCatalog(
 
   server.once("close", () => {
     service.dispose()
+    // Node removes the Unix socket when its listener closes. A later unlink could remove a successor's socket.
     void ownership.release()
-    if (!onWindows()) void unlink(socketPath).catch(() => {})
     if (drawn) retractFamilyPipe(socketPath, drawn)
   })
   try {
@@ -649,6 +649,8 @@ export async function serveCatalog(
     })
     if (!onWindows()) await chmod(socketPath, 0o600)
     if (drawn) publishFamilyPipe(socketPath, drawn)
+    // Closing the listener alone leaves connected clients holding a failed reader's claim indefinitely.
+    void options.discovery?.catch(() => service.retire("discovery failed"))
     return server
   } catch (error) {
     service.dispose()
@@ -810,9 +812,16 @@ export async function connectDaemon(
 
 async function connectProvenDaemon(family: string, timeoutMs: number): Promise<DaemonClient> {
   let timer: ReturnType<typeof setTimeout> | undefined
+  const connecting = connectFamily(family)
   const socket = await Promise.race([
-    connectFamily(family),
-    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The sync daemon did not answer")), timeoutMs) }),
+    connecting,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        // Proof can finish after the caller gave up. Don't leave an idle client attached to the daemon.
+        void connecting.then((late) => late.destroy(), () => {})
+        reject(new Error("The sync daemon did not answer"))
+      }, timeoutMs)
+    }),
   ]).finally(() => clearTimeout(timer))
   socket.setNoDelay(true)
   try {
@@ -954,6 +963,8 @@ async function connectDaemonLink(
     reject: (error: Error) => void,
     requestTimeout = timeoutMs
   ): ReturnType<typeof setTimeout> => {
+    // Closing rejected every pending request. A new one on the same client would wait out its entire deadline.
+    if (dead || closedHere) throw new Error("The sync daemon went away")
     let due = performance.now() + requestTimeout
     const fire = () => {
       const waiter = pending.get(id)
