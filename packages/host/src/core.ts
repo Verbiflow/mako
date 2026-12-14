@@ -3501,6 +3501,19 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   if (workspaceMovers.outputHints) shell.stopping.register("app output watches", () => workspaceMovers.outputHints!.close())
   late.movers = workspaceMovers
   const history = threadHistoryTools({
+    project: {
+      local: (id, input) => opened.history.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, true)),
+      origin: (folder) => threads.origins.projectFolder(folder),
+      lastMoved: (id, revision) => live.lastMoved(id, revision),
+      hide: (text) => redactHeld(text, variableValues.redaction()),
+      ...(cloudConversations && deviceTrust && { places: {
+        cloud: () => late.cloud,
+        listed: () => accountArchived && { ...accountArchived, rows: cloudConversations.listedRows() },
+        link: devicesLink,
+        projectKey: (folder) => folderProject(git, folder),
+        paired: (device, key, caller, apex) => !!deviceTrust.trust.deviceToolCaller(device, key, caller, apex),
+      } }),
+    },
     conversations: () => live.summaries(),
     snapshot: (id) => live.historySnapshot(id),
     resident: (id) => live.loaded(id),
