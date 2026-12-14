@@ -231,7 +231,8 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const resolved = chosenHarness && startTuning(chosenHarness, defaults?.[chosenHarness.harness], picked?.model, !picked && remembered?.harness === chosenHarness.harness ? remembered.model : undefined)
   const tuning = resolved?.settings
   const model = tuning?.model
-  const modelLabel = chosenHarness && (modelByIdentity(chosenHarness.models, model)?.label ?? model ?? "Default model")
+  const listedModel = chosenHarness && modelByIdentity(chosenHarness.models, model)
+  const modelLabel = listedModel?.label ?? model ?? "Default model"
   const issue = picked && catalog && !preferred?.pending && !chosenHarness
     ? `${webHarnessLabel(picked.harness)} isn't available here. Choose another harness or place.`
     : resolved?.issues[0]?.message
@@ -328,7 +329,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const how = (
     <Chip label="Harness and model" onClick={pick("loadout")} shrinks>
       {preferred ? <WebHarnessIcon harness={preferred.harness} className="size-3.5" /> : null}
-      {chosenHarness ? <span className="font-semibold text-foreground">{modelLabel ?? webHarnessLabel(chosenHarness.harness)}</span> : preferred?.pending || !catalog ? <Skeleton className="h-3 w-16" /> : <span>Choose a model</span>}
+      {chosenHarness ? <span className="font-semibold text-foreground">{modelLabel}</span> : preferred?.pending || !catalog ? <Skeleton className="h-3 w-16" /> : <span>Choose a model</span>}
     </Chip>
   )
 
@@ -401,7 +402,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
         onDismiss={() => setPicking(undefined)}
         offered={offered}
         harness={preferred?.harness}
-        model={chosenHarness && modelByIdentity(chosenHarness.models, model)?.id}
+        model={listedModel?.id}
         onPick={(nextHarness, nextModel) => {
           setPicked({ harness: nextHarness, model: nextModel })
           setPicking(undefined)
@@ -612,7 +613,7 @@ function LoadoutSheet({ anchor, open, onDismiss, offered, harness, model, onPick
         ) : null}
         {current?.available
           ? current.models.map((each) => (
-              <Choice key={each.id} chosen={current.harness === harness && (model ?? current.defaultModel) === each.id} onClick={() => pick(current.harness, each.id)} detail={each.id === current.defaultModel ? "Default" : undefined}>
+              <Choice key={each.id} chosen={current.harness === harness && model === each.id} onClick={() => pick(current.harness, each.id)} detail={each.id === current.defaultModel ? "Default" : undefined}>
                 <span className="truncate">{each.label}</span>
               </Choice>
             ))
