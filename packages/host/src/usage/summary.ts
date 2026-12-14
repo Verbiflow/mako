@@ -11,7 +11,6 @@ import { USAGE_WINDOWS, type UsageAmount, type UsageModelPeriod, type UsagePerio
 import { USAGE_DIGEST_HOURS } from "@mako/protocol/account-usage"
 import { HELPER_RUNS } from "./helper-runs.js"
 import { JOURNALS, UsageLedger, type LedgerEvent } from "./ledger.js"
-import { movedSessions } from "./moved-sessions.js"
 import { CallPricer } from "./pricing.js"
 import { OWN_PRICE_TABLE, type OwnPrices } from "../contracts/own-prices.js"
 import { addBilled, BILLING_UNITS, type BilledUnits } from "../contracts/usage-ledger.js"
@@ -63,8 +62,6 @@ export interface UsageHarness {
 export interface UsageSummaryOptions {
   /** Kept between summaries so each reads only what changed; a summary without one reads everything once. */
   ledger?: UsageLedger
-  /** Only this enrollment's calls go to the account. The local windows still cover every record here. */
-  digestSince?: number
   now?: number
   /** The environment harnesses run with; the process's own for the default home, none for another (a fixture's). */
   env?: NodeJS.ProcessEnv
@@ -103,7 +100,7 @@ export async function usageSummary(
   const ledger = options.ledger ?? new UsageLedger()
   try {
     const env = options.env ?? (homeRoot === homedir() ? process.env : {})
-    return await ledger.exclusive(() => summarize(ledger, harnesses, { homeRoot, env, userRoot }, conversationsRoot, options.helperRuns, options.now ?? Date.now(), options.prices, options.digestSince))
+    return await ledger.exclusive(() => summarize(ledger, harnesses, { homeRoot, env, userRoot }, conversationsRoot, options.helperRuns, options.now ?? Date.now(), options.prices))
   } finally {
     if (!options.ledger) ledger.close()
   }
@@ -116,8 +113,7 @@ async function summarize(
   conversationsRoot: string | undefined,
   helperRuns: string | undefined,
   now: number,
-  prices: OwnPrices | undefined,
-  digestSince = 0
+  prices: OwnPrices | undefined
 ): Promise<HostUsageSummary> {
   const spans = windowSpans(now)
   const since = spans.at(-1)?.since ?? now
@@ -136,10 +132,9 @@ async function summarize(
   for (const { source, path, reason } of unread.slice(0, 20)) hostWarn("usage", "Usage record unread", { source, path, reason })
   if (unread.length > 20) hostWarn("usage", "More usage records unread", { count: unread.length - 20 })
   const harnessOf = new Map(harnesses.map(({ provider, label }) => [label, provider]))
-  const moved = movedSessions(home.userRoot, since, harnesses)
-  const hours = new HourDigest(now, spans.at(-1)?.starts ?? [], digestSince)
+  const hours = new HourDigest(now, spans.at(-1)?.starts ?? [])
   return {
-    windows: aggregate(spans, ledger.events(since, moved), ledger.sessions(since, moved), harnessOf, new CallPricer(prices), hours),
+    windows: aggregate(spans, ledger.events(since), ledger.sessions(since), harnessOf, new CallPricer(prices), hours),
     truncated: unread.length > 0 || ledger.unreadFiles() > 0,
     ...hours.done(),
   }
@@ -677,16 +672,12 @@ class HourDigest {
   readonly #index = new Map<string, number>()
   readonly #rows = new Map<string, [number, number, number, number, number, number]>()
 
-  readonly #since: number
-
-  constructor(now: number, days: readonly number[], since: number) {
-    this.#since = since
+  constructor(now: number, days: readonly number[]) {
     this.#byHour = Math.floor(now / HOUR) - USAGE_DIGEST_HOURS
     this.#days = days
   }
 
   add(event: LedgerEvent, at: number, tokens: number, estimate: number | null): void {
-    if (at < this.#since) return
     const exact = Math.floor(at / HOUR)
     const hour = exact >= this.#byHour ? exact : Math.floor((this.#days[periodOf(this.#days, at)] ?? at) / HOUR)
     let index = this.#index.get(event.source)

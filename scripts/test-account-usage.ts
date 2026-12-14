@@ -986,10 +986,8 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
   const upload = new UsageDigestUpload({
     read: async () => summary,
     limits: () => harnessAccounts.usage.held(),
-    destination: () => ({
-      name: "Studio Mac", since: 0,
-      send: async (digest) => { sent.push({ at: Date.now(), readAt: digest.limits.map((limit) => limit.readAt) }); return "sent" },
-    }),
+    name: async () => "Studio Mac",
+    send: async (digest) => { sent.push({ at: Date.now(), readAt: digest.limits.map((limit) => limit.readAt) }); return "sent" },
   })
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: LOOK })
   const even = mock.method(Math, "random", () => 0.5)

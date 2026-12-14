@@ -10,17 +10,15 @@ export const LOOKED_SETTLE_MS = 3_000
 /** And how often it's said then at most: about each round of the host's minute of readings. */
 export const LOOKED_EVERY_MS = 30_000
 
-/** Captured before reading the ledger. Only the enrollment that asked for the read can receive it. */
-export interface UsageDestination {
-  name: string
-  since: number
-  send(digest: UsageDigest): Promise<"sent" | "unserved">
-}
-
 export interface UsageDigestDeps {
-  destination(): UsageDestination | undefined
-  read(digestSince: number): Promise<UsageSummary>
+  /** This place's usage summary, from the worker's ledger (`mako:usage`'s reader). */
+  read(): Promise<UsageSummary>
+  /** The plan limits this place last read, per harness account. */
   limits(): UsageLimitReading[]
+  /** What the person calls this place. */
+  name(): Promise<string>
+  /** Sends it; `unserved` from a cloud without the route, or with no account to send to. */
+  send(digest: UsageDigest): Promise<"sent" | "unserved">
   log?(message: string, fields?: { error: string }): void
   now?(): number
 }
@@ -39,8 +37,6 @@ export class UsageDigestUpload {
   #unservedAt = -Infinity
   #sending: Promise<void> | undefined
   #closed = false
-  #missed = false
-  #generation = 0
 
   constructor(deps: UsageDigestDeps) {
     this.#deps = deps
@@ -48,7 +44,16 @@ export class UsageDigestUpload {
 
   /** This place spent (a turn ended, or its limits moved): the account hears of it once things settle. */
   spent(): void {
-    this.#schedule(DIGEST_SETTLE_MS, DIGEST_EVERY_MS)
+    if (this.#closed || this.#timer) return
+    const now = this.#now()
+    if (now - this.#unservedAt < 60 * 60_000) return
+    const wait = Math.max(DIGEST_SETTLE_MS, this.#sentAt + DIGEST_EVERY_MS - now)
+    this.#due = now + wait
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined
+      void this.sendNow()
+    }, wait)
+    this.#timer.unref?.()
   }
 
   /**
@@ -56,20 +61,16 @@ export class UsageDigestUpload {
    * looks, reach the account within seconds, not at the next spend's ten minutes.
    */
   soon(): void {
-    this.#schedule(LOOKED_SETTLE_MS, LOOKED_EVERY_MS)
-  }
-
-  #schedule(settle: number, every: number): void {
     if (this.#closed) return
     const now = this.#now()
     if (now - this.#unservedAt < 60 * 60_000) return
-    const wait = Math.max(settle, this.#sentAt + every - now)
+    const wait = Math.max(LOOKED_SETTLE_MS, this.#sentAt + LOOKED_EVERY_MS - now)
     if (this.#timer && this.#due <= now + wait) return
     clearTimeout(this.#timer)
     this.#due = now + wait
     this.#timer = setTimeout(() => {
       this.#timer = undefined
-      this.fresh()
+      void this.sendNow()
     }, wait)
     this.#timer.unref?.()
   }
@@ -85,11 +86,8 @@ export class UsageDigestUpload {
     if (this.#now() - this.#unservedAt < 60 * 60_000) return
     clearTimeout(this.#timer)
     this.#timer = undefined
-    const generation = this.#generation
-    if (this.#sending) void this.#sending.then(() => {
-      if (generation === this.#generation) return this.sendNow()
-    })
-    else void this.sendNow()
+    const sending = this.#sending
+    void (sending ? sending.then(() => this.sendNow()) : this.sendNow())
   }
 
   /** Reads and sends at once; one at a time. */
@@ -98,51 +96,18 @@ export class UsageDigestUpload {
     return this.#sending
   }
 
-  /** A new enrollment gets its own schedule. Discard reads and pending work from the previous one. */
-  changed(): void {
-    this.#generation++
-    this.#missed = false
-    this.#sentAt = 0
-    this.#unservedAt = -Infinity
-    clearTimeout(this.#timer)
-    this.#timer = undefined
-  }
-
-  /** On reconnect, publish a new snapshot only if a previous read or send failed. */
-  linked(): void {
-    const generation = this.#generation
-    const check = () => {
-      if (generation === this.#generation && this.#missed) this.soon()
-    }
-    if (this.#sending) void this.#sending.then(check)
-    else check()
-  }
-
   close(): void {
     this.#closed = true
-    this.changed()
+    clearTimeout(this.#timer)
   }
 
   async #send(): Promise<void> {
-    const generation = this.#generation
-    if (this.#closed) return
     try {
-      const target = this.#deps.destination()
-      if (!target) {
-        this.#missed = true
-        return
-      }
-      const summary = await this.#deps.read(target.since)
-      if (generation !== this.#generation) return
-      const limits = this.#deps.limits().filter((reading) => reading.readAt >= target.since)
-      const sent = await target.send(digestOf(summary, limits, target.name, this.#now()))
-      if (generation !== this.#generation) return
-      this.#missed = false
+      const digest = digestOf(await this.#deps.read(), this.#deps.limits(), await this.#deps.name(), this.#now())
+      const sent = await this.#deps.send(digest)
       this.#sentAt = this.#now()
       if (sent === "unserved") this.#unservedAt = this.#now()
     } catch (error) {
-      if (generation !== this.#generation) return
-      this.#missed = true
       this.#deps.log?.("this place's usage wasn't told to the account", { error: error instanceof Error ? error.message : String(error) })
     }
   }

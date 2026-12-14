@@ -62,7 +62,7 @@ const STORE_SPEND_THROTTLE_MS = 60_000
 /** The usage ledger, opened by the first `mako:usage` call. */
 export interface Usage {
   /** This place's summary, from the same reader `mako:usage` answers from. */
-  read(digestSince: number): Promise<UsageSummary>
+  read(): Promise<UsageSummary>
   close(): Promise<void>
 }
 
@@ -80,7 +80,7 @@ export interface UsageDeps {
 
 export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, worker, strictStores, prices }: UsageDeps): Usage {
   let reader: UsageReader | undefined
-  const read = (digestSince?: number) => {
+  const read = () => {
     reader ??= new UsageReader(worker, {
       ledgerPath: join(dataRoot, "usage-ledger.sqlite"),
       strictStores,
@@ -89,9 +89,9 @@ export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, 
       conversationsRoot: join(dataRoot, "conversations"),
       helperRuns: helperRunsRoot(dataRoot),
     })
-    return reader.read(prices?.(), digestSince)
+    return reader.read(prices?.())
   }
-  methods.handle("mako:usage", () => read())
+  methods.handle("mako:usage", read)
   return { read, close: async () => reader?.close() }
 }
 

@@ -36,5 +36,5 @@ export const UsageWorkerReplySchema = z.lazy(() => z.discriminatedUnion("type", 
 export type UsageWorkerReply = z.infer<typeof UsageWorkerReplySchema>
 
 /** What the host asks of the worker: a summary, at the person's own prices for models no list names. */
-export const UsageReadSchema = z.lazy(() => z.object({ type: z.literal("read"), prices: OwnPricesSchema.optional(), digestSince: z.number().optional() }))
+export const UsageReadSchema = z.lazy(() => z.object({ type: z.literal("read"), prices: OwnPricesSchema.optional() }))
 export type UsageRead = z.infer<typeof UsageReadSchema>
