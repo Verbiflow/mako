@@ -111,6 +111,11 @@ Claude's captured messages and covers the state, the ranking and the
 conflation; Settings > Diagnostics lists each session's background work with
 its sources.
 
+If the Codex app-server exits during Stop, its disconnect reaches the host
+immediately. Cleanup can no longer confirm how the turn ended. The session
+shows the failure so the next message can resume the same thread without
+repeating the interrupted request.
+
 Work Mako runs for a turn that nothing wakes its agent from is named once
 (`UnwaitedWork`, `conversations/unwaited-work.ts`): a turn that ends with its
 app check running or waiting for a build slot (`EnvironmentTools.checksUnderWay`),
@@ -324,7 +329,18 @@ costs there, its light cores and memory outside builds, learned per harness
 on that machine (`FinCostModel`, 75th percentiles moving over days, priors
 from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). That is 17 on
 a 14-core, 36 GB Mac, 2 on a 2 vCPU 8 GB box, and at most `DEVICE_CEILING`
-(64). `CapacityGovernor` lowers it only under pressure that holds (memory
+(64). When memory or swap runs short or disk falls below the worktree
+reserve, admission immediately limits this device to one Fin and one
+managed build. The same holds when sampled build processes inside
+harnesses exceed the memory reserved for builds. A lower user limit still holds. A healthy reading opens at
+most one more place per ten seconds. A restarting host reads pressure
+before releasing local Fins. Their exit and crash continuations reacquire
+a place, one per room reading while busy, or immediately when idle.
+Stop and closure still win, and ordinary Threads need no Fin place.
+When the account replays changes to cloud Fin limits, all changes during
+one pending read share a single follow-up. The earlier answer stays out of
+the cache. Signing out cancels the follow-up.
+The slower `CapacityGovernor` also responds to sustained pressure (memory
 pressure or swap, heat, the person's own work, disk; a 5-minute average,
 held 3 minutes, then a Fin a minute, never below half) and brings it back
 after relief holds 5 minutes; running Fins are never touched. A machine's
@@ -332,8 +348,9 @@ work is CPU time really spent since the last reading (`coresBusy`), never the
 load average, and the person's own work, the busy cores the Fins' own
 processes weren't measured to take, presses only while it leaves fewer idle
 cores than their reserve: on 2026-11-05 six short `git status` at a time
-held this 14-core Mac's load at 18 with 5 cores idle. Every check run holds
-one of the builds capacity keeps room for (`BuildSlots`). What's shared (the
+held this 14-core Mac's load at 18 with 5 cores idle. Every Mako app check holds
+one of the builds capacity keeps room for (`BuildSlots`). A suite started
+directly by a harness shell runs outside those slots. What's shared (the
 device's room for Fins, its build slots, a base to land on) speaks one
 vocabulary (`contracts/leases.ts`): a holder, a hold limit, release when the
 work ends, and a line served by priority class, then round robin across
@@ -1089,7 +1106,11 @@ repeat is `deduped`, a stale owner's is refused) and wakes the Apex through
 the same digest as a Fin's here (`noticeOf`). One that isn't taken is tried
 again after 5 s, doubling to 5 minutes, on a job that runs only while one
 waits; it never expires, so a device away for weeks takes them when it's
-back. The Apex's device tells its places it's back when its runtime's link
+back. If the sending host shuts down while a notice is in flight, a late reply
+leaves the stored report alone. The next host sends it with the same notice ID
+so the recipient can recognize a repeat.
+
+The Apex's device tells its places it's back when its runtime's link
 opens and when its host starts (`knock`), and a place that hears from it
 sends at once; it asks each how its Fins stand then too, which no notice
 says of a Fin with nothing to report. A Fin on a cloud machine has no device's sign-in to call its

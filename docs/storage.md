@@ -17,7 +17,16 @@ Settings › Maintenance shows it, and agents read and run it through the `setti
   - On the cloud plan it lives in the account.
   - Its local copy goes only once the account provably holds it whole.
 
+Reading a journal at startup can create an empty SQLite write-ahead log. That leaves
+the Thread's quiet time unchanged. A write to the journal or a nonempty log counts
+as activity, and a pending request keeps the Thread local.
+
 ## Waste, on every plan
+
+When the disk runs low, Mako runs its collectors and warns once if space is still low.
+With automatic cleanup on, it checks what can go immediately and again every hour while
+space stays low. That gives a busy checkout or a failed cloud verification another chance.
+Each pass checks eligibility again and leaves anything needing approval alone.
 
 | Store | Goes by itself | Goes with the person's OK |
 | --- | --- | --- |
@@ -51,7 +60,15 @@ workspace protects its parents and children on every platform.
 
 Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).
 
+Each hour Mako checks up to four eligible worktrees and three Threads' records, oldest first.
+If a backup or verification fails, Mako keeps that copy locally and gives the rest of the
+list a turn before retrying. Every pass checks activity again. A restart begins a fresh
+round with the oldest eligible items.
+
 A worktree goes to the account when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and the ignored files only it holds. Installs and build output are not captured; they're made again.
+
+The preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
+open files and retention settings. Explicitly kept checkouts stay local, including when you choose to keep finished Fins.
 
 The checkpoint is sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The account's own size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message makes the checkout again from its branch and lays the checkpoint back. If the account can't be read, nothing is made and the record waits.
 

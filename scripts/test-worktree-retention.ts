@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, mkdir, readFile, realpath, rename, rm, rmdir, symlink, utimes, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, rmdir, stat, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
@@ -76,11 +76,28 @@ try {
     // Actual global Thread records and read-only journals, including a top-level Thread with no Fin edge.
     const dataRoot = join(root, "host"), id = randomUUID()
     let snapshot = { ...auditSnapshot(0, "fixture", 0, 0), session: { ...auditSnapshot(0, "fixture", 0, 0).session, id, status: "closed" as const, connection: "disconnected" as const } }
-    const journal = new LiveJournal(join(dataRoot, "conversations"), id)
+    const journals = join(dataRoot, "conversations")
+    const file = join(journals, id + ".sqlite")
+    const original = new LiveJournal(journals, id)
     try {
-      journal.commit(snapshot)
-      const placed = store.registerJournal({ conversationId: id, createdAt: 1, harness: "codex", bindings: [] }, { kind: "service", name: "migration" })
-      const state = new WorktreeThreadState({ store, dataRoot })
+      original.commit(snapshot)
+    } finally { await original.close() }
+    const placed = store.registerJournal({ conversationId: id, createdAt: 1, harness: "codex", bindings: [] }, { kind: "service", name: "migration" })
+    const state = new WorktreeThreadState({ store, dataRoot })
+    const old = new Date(Date.now() - 10 * 86_400_000)
+    await utimes(file, old, old)
+    await writeFile(file + "-wal", "", { flag: "wx" })
+    const written = (await stat(file)).mtimeMs
+    assert.equal(state.quietSince(placed.thread), written, "opening an idle journal can leave a new empty WAL without any work")
+    assert.equal(state.finished(placed.thread), written, "checking again must not postpone retirement")
+    const journal = new LiveJournal(journals, id)
+    try {
+      const first = snapshot
+      snapshot = { ...first, revision: first.revision + 1, requests: [{ id: "done", text: "fixture", createdAt: Date.now(), status: "completed", attachments: [] }] }
+      journal.commit(snapshot, first)
+      const wal = await stat(file + "-wal")
+      assert.ok(wal.size > 0 && wal.mtimeMs > written)
+      assert.ok(state.quietSince(placed.thread)! >= wal.mtimeMs, "a fresh commit keeps its Thread local before checkpoint")
       assert.ok(state.finished(placed.thread) !== undefined, "an ended top-level Thread qualifies without a Shiver or Fin edge")
       assert.ok(state.quietSince(placed.thread) !== undefined, "a settled local journal can age out registered scratch")
       const active = new WorktreeThreadState({ store, dataRoot, busy: () => true })

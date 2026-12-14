@@ -4,7 +4,7 @@ import { decide, harnessOf, isBump, plan, queued, redMarker, RED_LABEL, regenera
 /** The lander's decisions on planted pull requests and checks: what lands, what stays red, what waits. */
 
 const BOT = "mako-by-verbiflow[bot]"
-const REQUIRED = ["harness-bump/drift", "harness-bump/macos", "pr-gate"]
+const REQUIRED = ["harness-bump/drift", "harness-bump/macos", "public-text"]
 const repo = { full_name: "Verbiflow/mako" }
 const pull = (overrides = {}) => ({
   number: 7, title: "Move codex to 0.175.0", html_url: "https://github.com/Verbiflow/mako/pull/7", state: "open", draft: false,
@@ -15,7 +15,7 @@ let id = 0
 const run = (name, conclusion, status = "completed", suite = 1) => ({ id: ++id, name, status, conclusion, check_suite: { id: suite }, details_url: `https://example.com/${name}` })
 const status = (context, state) => ({ context, state, description: `${context} ${state}`, target_url: `https://example.com/${context}` })
 const green = () => ({
-  checkRuns: [run("pr-gate", "success"), run("gate (1)", "success"), run("suites", "skipped"), run("CodeQL", "neutral", "completed", 2)],
+  checkRuns: [run("public-text", "success"), run("gate (1)", "success"), run("suites", "skipped"), run("CodeQL", "neutral", "completed", 2)],
   statuses: [status("harness-bump/drift", "success"), status("harness-bump/macos", "success")],
   required: REQUIRED, mergeable: true,
 })
@@ -32,6 +32,7 @@ assert.ok(!isBump(pull({ draft: true }), BOT))
 console.log("PASS: only the bot's own open harness-versions/* pull requests on main (or a proof base) are bumps")
 
 // Green: every check and status passed, skipped or neutral, each required one there, and it merges.
+assert.equal(decide({ ...green(), checkRuns: [run("public-text", "success")] }).verdict, "merge", "a bump needs no build or typecheck on its pull request")
 const merge = decide(green())
 assert.equal(merge.verdict, "merge")
 assert.deepEqual(plan(pull(), merge, { labels: [], comments: [] }), [{ kind: "merge", sha: "a".repeat(40), title: "Move codex to 0.175.0 (#7)" }])
@@ -44,8 +45,8 @@ for (const [what, input] of [
   ["a failed drift status", { ...green(), statuses: [status("harness-bump/drift", "failure"), status("harness-bump/macos", "pending")] }],
   ["an errored status", { ...green(), statuses: [status("harness-bump/drift", "success"), status("harness-bump/macos", "error")] }],
   ["a cancelled check run", { ...green(), checkRuns: [...green().checkRuns, run("mac-host (1)", "cancelled")] }],
-  ["a timed-out check run, with others still running", { ...green(), checkRuns: [run("gate (2)", "timed_out"), run("pr-gate", null, "in_progress")] }],
-  ["a red one that doesn't even merge", { ...green(), mergeable: false, checkRuns: [run("pr-gate", "failure")] }],
+  ["a timed-out check run, with others still running", { ...green(), checkRuns: [run("gate (2)", "timed_out"), run("public-text", null, "in_progress")] }],
+  ["a red one that doesn't even merge", { ...green(), mergeable: false, checkRuns: [run("public-text", "failure")] }],
 ]) {
   const decision = decide(input)
   assert.equal(decision.verdict, "red", what)
@@ -80,10 +81,10 @@ console.log("PASS: a bump with anything pending, a required result missing or un
 
 // A person's fix pushed to a bump: their head carries no bump statuses, and its own checks decide.
 assert.deepEqual(requiredFor(REQUIRED, BOT, BOT), REQUIRED)
-assert.deepEqual(requiredFor(REQUIRED, "someone", BOT), ["pr-gate"])
-assert.deepEqual(requiredFor(REQUIRED, undefined, BOT), ["pr-gate"])
+assert.deepEqual(requiredFor(REQUIRED, "someone", BOT), ["public-text"])
+assert.deepEqual(requiredFor(REQUIRED, undefined, BOT), ["public-text"])
 assert.equal(decide({ ...green(), statuses: [], required: requiredFor(REQUIRED, "someone", BOT) }).verdict, "merge")
-assert.equal(decide({ ...green(), statuses: [], checkRuns: [run("gate (1)", "success")], required: requiredFor(REQUIRED, "someone", BOT) }).verdict, "wait", "still waits for the gate")
+assert.equal(decide({ ...green(), statuses: [], checkRuns: [run("gate (1)", "success")], required: requiredFor(REQUIRED, "someone", BOT) }).verdict, "wait", "still waits for the privacy scan")
 console.log("PASS: a person's fix on a bump lands once its own checks pass, without the bump's statuses")
 
 // A rerun replaces the failure it reran: only the newest run of a name in its suite counts.
@@ -114,7 +115,7 @@ const greenPlan = plan(pull(), decide(green()), { labels: [RED_LABEL], comments:
 assert.deepEqual(queued(greenPlan, { queue: false, inQueue: false }), greenPlan, "no queue: it merges as before")
 assert.deepEqual(queued(greenPlan, { queue: true, inQueue: false }), [{ kind: "unlabel" }, { kind: "enqueue", sha: "a".repeat(40) }])
 assert.deepEqual(queued(greenPlan, { queue: true, inQueue: true }), [{ kind: "unlabel" }], "already queued: nothing more")
-const redPlan = plan(pull(), decide({ ...green(), checkRuns: [run("pr-gate", "failure")] }), { labels: [], comments: [] })
+const redPlan = plan(pull(), decide({ ...green(), checkRuns: [run("public-text", "failure")] }), { labels: [], comments: [] })
 assert.deepEqual(queued(redPlan, { queue: true, inQueue: false }), redPlan, "a red bump is labelled and commented on, queue or not")
 console.log("PASS: a green bump joins main's merge queue at its head, once")
 

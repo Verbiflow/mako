@@ -415,6 +415,22 @@ desk: an open Thread's chip lists every other device of the account that runs Th
 there, Use Claude Code). A Thread another device runs has the same chip (`DeviceRunPlace`): this Mac, the other devices and the
 cloud, its moves asked of the device that runs it (`CloudConversations` relays `mako:thread-move` and its check to
 that device), which takes it straight there. `test-thread-move-ui.mjs` scenes 16 and 17.
+
+Sending to a Thread on another device and moving it are separate actions. The owner can accept a message or
+steer while a move is blocked. An offline copy hides the picker. When the account reports that a quiet
+device is back, the window reads the live Thread again without waiting for the next wake probe. A move
+check from an open picker can also reach the owner while the host remembers it as offline. Even a refusal
+to move proves it answered. A failed check leaves the copy in place. These reads never resend a message
+or move a Thread.
+
+When the live Thread is running a turn, choosing a device asks its owner to hand off that turn. The owner
+checks the worktree, the destination and the Fin routes before pausing. Picking the cloud from another
+device still moves between turns. An offline copy cannot request a pause based on stale activity.
+
+When the account reconnects during a session list request, it needs a fresh list for the new connection.
+The host combines overlapping requests into one follow-up read even if the earlier read failed. A failure
+alone does not schedule a retry. See `test-cloud-conversations.ts` and `test-owner-check.ts`.
+
 PR 9, on the phone and in the laptop's browser: a Thread a Mac or a machine runs offers Move to… when the account has
 another device or the cloud; its sheet (`MoveSheet`) lists the cloud and every other device (`places`), each awake one
 weighed by the Thread's device as the sheet opens (`mako:thread-move-check`, `checkDeviceMove`) and said on its row:

@@ -2,8 +2,6 @@ name: Host on Linux x64
 
 on:
   workflow_dispatch:
-  # Every change the host on Linux could feel, after it merges; main also keeps the computer-use driver's build for
-  # pull requests, whose own caches no other branch reads.
   push:
     branches: [main]
     paths:
@@ -35,26 +33,12 @@ on:
       - scripts/driver-third-party-notices.mjs
       - runtime/host/Dockerfile
       - vendor/cua-driver/**
-  # A pull request runs it only for what is Linux's own: the image and its kit, the driver it builds, the video helper
-  # it compiles, and the Linux tests. It ran on any packages/** change, 10 minutes of most pull requests' wait.
-  pull_request:
-    paths:
-      - .github/workflows/host-linux-x64.yml
-      - runtime/host/**
-      - vendor/cua-driver/**
-      - vendor/spdx-licenses/**
-      - scripts/driver-third-party-notices.mjs
-      - scripts/linux-host/**
-      - native/video-linux/**
-      - native/video-composite/**
-      - scripts/test-host-linux.mjs
-      - scripts/test-linux-locks.mjs
 
 permissions:
   contents: read
 
 concurrency:
-  group: host-linux-x64-${{ github.event.pull_request.number || github.ref }}
+  group: host-linux-x64-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -88,7 +72,7 @@ jobs:
         # as is, with no /proc, with no AF_UNIX, and two containers sharing one store.
         run: npm run test:linux-locks
       # The computer-use driver as the image last built it from the same pin, patch and Dockerfile: compiled from Cua's
-      # source it was 405 s of the run. Main saves it when those change (the push below), so every pull request finds it.
+      # source it was 405 s of the run. Main saves it when those change (the push below), so later runs can reuse it.
       - id: driver
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

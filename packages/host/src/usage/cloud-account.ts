@@ -507,7 +507,7 @@ export class CloudAccounts {
   #finLimitsAttempt: { epoch: number; at: number } | undefined
   /** The revision the account said last, and the epoch of the read asked for it. */
   #finLimitsAsked: { epoch: number; revision: number } | undefined
-  #finLimitsPending: { epoch: number; task: Promise<CloudFinStatus | null> } | undefined
+  #finLimitsPending: { epoch: number; task: Promise<CloudFinStatus | null>; again?: Promise<CloudFinStatus | null> } | undefined
   #finLimits: { account: string; refreshAt: number; status: CloudFinStatus } | undefined
   #state: CloudAccountState = { status: "signed-out" }
   #stored: Stored | undefined
@@ -971,7 +971,7 @@ export class CloudAccounts {
     const account = this.#state.status === "signed-in" ? this.#state.account.id : undefined
     if (!account) return null
     const epoch = this.#finLimitsEpoch
-    if (this.#finLimitsPending?.epoch === epoch) return this.#finLimitsPending.task
+    if (this.#finLimitsPending?.epoch === epoch) return this.#finLimitsPending.again ?? this.#finLimitsPending.task
     const held = this.heldCloudFinLimits()
     if (held && (this.#finLimits?.refreshAt ?? 0) > Date.now() + dueWithinMs) return held
     if (this.#finLimitsAttempt?.epoch === epoch && Date.now() - this.#finLimitsAttempt.at < CLOUD_FIN_LIMITS_MS) return held ?? null
@@ -981,7 +981,7 @@ export class CloudAccounts {
       try {
         const response = await this.#call("cloud.fins.read", "GET", CLOUD_FINS_PATH, undefined, false, [404])
         const status = response.status === 404 ? null : CloudFinStatusSchema.parse(await response.json())
-        if (epoch !== this.#finLimitsEpoch || this.#state.status !== "signed-in" || this.#state.account.id !== account) return null
+        if (epoch !== this.#finLimitsEpoch || this.#closed || this.#finLimitsPending?.again || this.#state.status !== "signed-in" || this.#state.account.id !== account) return null
         this.#finLimits = status ? { account, refreshAt: finLimitsRefreshAt(status, Date.now()), status } : undefined
         if (status) this.#finLimitsAttempt = undefined
         this.#options.onFinLimitsChanged?.()
@@ -992,7 +992,7 @@ export class CloudAccounts {
         }
         throw error
       } finally {
-        if (this.#finLimitsPending?.epoch === epoch) this.#finLimitsPending = undefined
+        if (this.#finLimitsPending?.epoch === epoch && !this.#finLimitsPending.again) this.#finLimitsPending = undefined
       }
     })
     this.#finLimitsPending = { epoch, task }
@@ -1008,10 +1008,23 @@ export class CloudAccounts {
     if (held?.revision !== undefined && revision !== undefined && revision <= held.revision) return
     // A read already asked for after this revision was said reads it: the same word twice reads once.
     if (revision !== undefined && this.#finLimitsAsked?.epoch === this.#finLimitsEpoch && revision <= this.#finLimitsAsked.revision) return
-    // A read already on its way may have been answered before the change: it's left behind, as a reserve leaves it.
-    this.#finLimitsEpoch += 1
-    if (revision !== undefined) this.#finLimitsAsked = { epoch: this.#finLimitsEpoch, revision }
     if (this.#finLimits) this.#finLimits.refreshAt = 0
+    const epoch = this.#finLimitsEpoch
+    if (revision !== undefined) this.#finLimitsAsked = { epoch, revision }
+    const pending = this.#finLimitsPending
+    if (pending?.epoch === epoch) {
+      // Replaying a backlog can announce thousands of revisions before one read returns.
+      // Discard its stale answer and take one fresh reading after it settles, even if it failed.
+      if (pending.again) return
+      pending.again = pending.task.catch(() => null).then(() => {
+        if (this.#finLimitsPending === pending) this.#finLimitsPending = undefined
+        if (this.#closed || this.#finLimitsEpoch !== epoch) return null
+        this.#finLimitsAttempt = undefined
+        return this.cloudFinLimits()
+      })
+      void pending.again.catch(() => {})
+      return
+    }
     this.#finLimitsAttempt = undefined
     void this.cloudFinLimits().catch(() => {})
   }
