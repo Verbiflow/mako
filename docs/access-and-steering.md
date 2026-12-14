@@ -151,6 +151,13 @@ through its host (`PreferenceStore`, `mako:preferences`, `mako:preference-set`,
 `<user root>/preferences.json` with what it couldn't send yet laid over it);
 the web app and the phone read and write the account directly
 (`src/web-client/account-preferences.ts`), so they show with every Mac asleep.
+
+When a host misses a revision, it reads the full preferences again. Changes
+replayed while a request is in flight share one queued refresh. That refresh
+includes any local edits still waiting to go out. A settings change waits for
+the write it queued because the answer already includes the full preferences.
+Moving a Thread still requires a fresh answer before the destination starts.
+
 What a device kept before is offered once (`offer`), at 0: no file says when a
 choice in it was made (`fin-defaults.json` is written at nearly every session
 start), so a first sync only fills what the account holds nothing for and

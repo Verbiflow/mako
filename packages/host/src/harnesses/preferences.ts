@@ -68,6 +68,7 @@ export class PreferenceStore {
   #stored: Stored = { held: {}, unsent: {}, offered: [] }
   #readAt = -1
   #syncing: Promise<void> = Promise.resolve()
+  #queued = false
   #last: string | undefined
 
   constructor(deps: PreferenceDeps) {
@@ -111,7 +112,7 @@ export class PreferenceStore {
   /** The person changed `name` here (null: back to the default): in effect at once, and the account's once it takes it. */
   async set<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null): Promise<PreferenceValues> {
     this.change(name, value)
-    await this.sync()
+    await this.#syncing
     return this.values()
   }
 
@@ -202,14 +203,19 @@ export class PreferenceStore {
 
   /**
    * Sends the account what it hasn't taken and reads its preferences back: at start, on signing in, and when its stream
-   * may have missed an event. One at a time; a failure leaves what's unsent for the next.
+   * may have missed an event. A replay can bring many changes past the same gap before the first answer.
+   * They share the next read. Once it starts, a later change can queue another because the answer may miss it.
    */
   sync(): Promise<void> {
-    const run = this.#syncing.then(() => this.#sync()).catch((error: Error) => {
+    if (this.#queued) return this.#syncing
+    this.#queued = true
+    this.#syncing = this.#syncing.then(() => {
+      this.#queued = false
+      return this.#sync()
+    }).catch((error: Error) => {
       this.#deps.log?.("the account's preferences couldn't be read or written; kept here until the next sync", { error: this.#read().unsent["mcp.list"] ? "MCP list pending" : error.message })
     })
-    this.#syncing = run
-    return run
+    return this.#syncing
   }
 
   /** Background sync can keep working offline. A move needs a positive answer before warming the destination. */
