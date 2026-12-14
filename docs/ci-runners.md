@@ -10,8 +10,8 @@ to add, remove or tear down that capacity. Nothing in the workflows routes to th
 ## Before opening a pull request
 
 Run `npm run typecheck`, `npm run build`, `npm run lint` and the affected tests locally. The build, typecheck and
-test workflows run after a merge to main or on manual dispatch. Pull requests retain the public text privacy scan
-and GitHub's code scanning. The timing studies below describe the earlier pull request workflows.
+test workflows run after a merge to main or on manual dispatch. Pull requests retain the public text privacy scan.
+The timing studies below describe the earlier pull request workflows.
 
 ## Where a UI pull request's time went
 
