@@ -22,6 +22,22 @@ SIGTERM if it stays (`retireForeignDaemon`); `scripts/test-daemon-vintage.ts`
 starts a daemon of another protocol, one that leaves and one that doesn't, and
 shows this build's daemon then takes the links the other refused.
 
+A detached sync reader can answer before discovery finishes. If discovery
+fails, the reader retires every connection, including clients that never
+requested a list. Closing just the listener let the failed reader keep
+answering pings and block its replacement. A login reader still exits
+cleanly so launchd won't keep starting it. An on-demand reader reports
+failure so its launcher can stop waiting. Neither reader starts its own
+replacement.
+
+On macOS and Linux, Node removes the Unix socket when the listener closes.
+The next claim holder clears a stale socket left by a crash before binding.
+On Windows, a private pipe that finishes proving itself after the client's
+deadline is closed immediately, so it cannot keep an idle reader alive.
+After a socket or worker port closes, new requests fail immediately just
+like pending ones. The client never resends them. These are local lifecycle
+changes and the daemon's request and response frames are unchanged.
+
 The terminal daemon frames a shell's output (`frameOutput`): output after a quiet
 spell goes at once, so a keystroke's echo waits for nothing, and what follows
 within `TERMINAL_OUTPUT_WINDOW_MS` (2 ms) waits for that deadline or a full
