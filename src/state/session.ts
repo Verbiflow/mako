@@ -42,6 +42,8 @@ import { hostWords, mend, type Mend } from "@/lib/mend"
 import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
 import { bootMachine } from "@mako/host/contracts/desktop-boot"
+import { localProjectPath } from "@mako/host/contracts/local-folder"
+import { worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import type { ProcessPlatform } from "@mako/host/contracts/platform"
 import { hostSaidPlatform } from "@mako/protocol/computer-words"
 import { admitProfile, admitRuntimeUpdates, providers } from "@/state/providers"
@@ -1255,7 +1257,17 @@ export const actions = {
    * the previous tab's empty launcher on screen after a failed open, which
    * looks exactly like a new thread — in the wrong project.
    */
-  async newConversationIn(folder: string) {
+  async newConversationIn(folder: string, picked = false): Promise<boolean> {
+    const { platform } = store.get()
+    if (!picked && platform !== "unknown" && folder && folder !== "/") {
+      // A listing names the owner's folder. Even identical absolute paths can point at unrelated
+      // repositories. Only an explicit choice here makes one of them the local project.
+      const key = worktreePathKey(folder)
+      const elsewhere = Object.values(acpStore.get().conversations).some((session) =>
+        session.elsewhere && (worktreePathKey(session.cwd) === key || (session.rail?.project && worktreePathKey(session.rail.project.folder) === key)))
+      if (elsewhere || !localProjectPath(folder, platform === "win32"))
+        return actions.pickWorkspace()
+    }
     const opened = await actions.openTab({ cwd: folder })
     if (!opened) return false
     const cwd = store.get().meta?.cwd
@@ -1316,15 +1328,15 @@ export const actions = {
   },
 
   /** The system's folder chooser, opened at `defaultPath` when given; the folder picked gets a new Thread. */
-  async pickWorkspace(defaultPath?: string) {
+  async pickWorkspace(defaultPath?: string): Promise<boolean> {
     const { machine } = store.get()
     if (!machine.chooseFolder) {
       toast(machine.missing ?? "No folder chooser is available here.", { id: "machine-missing" })
-      return
+      return false
     }
     const currentOpen = inboxView.pendingOpen()
     const folder = await guard(() => getMako().pickFolder(defaultPath))
-    if (folder && currentOpen()) await actions.newConversationIn(folder)
+    return folder && currentOpen() ? actions.newConversationIn(folder, true) : false
   },
 
   /**

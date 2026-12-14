@@ -6,7 +6,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { Git } from "@mako/git"
-import { followFolder, nearestFolder, unmountedVolume } from "@mako/host/base/folder-return"
+import { localProjectPath } from "@mako/host/contracts/local-folder"
+import { followFolder, isFolder, nearestFolder, unmountedVolume } from "@mako/host/base/folder-return"
 import { folderHeld, folderPause, holdForFolder, releaseFolder, type FolderHold } from "@mako/host/contracts/folder-hold"
 import { folderHoldWords } from "@mako/host/contracts/folder-hold-words"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
@@ -221,7 +222,7 @@ try {
         history: async () => null, emit() {}, providerIdleMs: 60_000, providerWarmLimit: 10,
         checkpoint: async () => "checkpoint",
         resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
-        folderMissing: (cwd) => !existsSync(cwd),
+        folderMissing: (cwd) => !isFolder(cwd),
         ...deps,
       })
       owners.push(owner)
@@ -241,6 +242,27 @@ try {
       rmSync(folder, { recursive: true })
       return { ...made, id }
     }
+
+    // A synced project can name another computer's checkout. Nothing should reach an adapter
+    // that might substitute the home folder, even if a checkout with the same name exists here.
+    const foreign = "/Users/someone/.mako/worktrees/example/simulator"
+    assert.equal(localProjectPath(foreign, true), false)
+    assert.equal(localProjectPath("C:/src/simulator", false), false)
+    assert.equal(localProjectPath("C:/src/simulator", true), true)
+    assert.equal(localProjectPath(String.raw`D:\projects\simulator`, true), true)
+    const local = join(root, "simulator")
+    mkdirSync(local)
+    const first = fixture("first")
+    const conversationId = randomUUID()
+    const initialRequest = { id: randomUUID(), text: "first message", attachments: [] }
+    await first.owner.start("first", foreign, { conversationId, initialRequest })
+    await until("first message waiting", () => first.owner.snapshot(conversationId)?.requests[0]?.status === "held")
+    assert.equal(first.starts.length, 0)
+    assert.equal(first.owner.snapshot(conversationId)?.requests[0]?.folder?.path, foreign)
+    assert.deepEqual(await first.owner.folderChoose(conversationId, local), { kind: "back" })
+    await until("first message sent in the folder chosen", () => first.owner.snapshot(conversationId)?.requests[0]?.status === "completed")
+    assert.deepEqual(first.starts.map((start) => start.cwd), [local])
+    assert.deepEqual(first.owner.snapshot(conversationId)?.requests.map((each) => each.id), [initialRequest.id])
 
     // Gone, then put back: the message waits for it, and sends by itself.
     const shelf = join(root, "shelf", "billing-api")

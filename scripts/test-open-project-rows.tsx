@@ -17,6 +17,7 @@ import {
   type CloneView,
   type RecentProject,
 } from "../src/state/open-project"
+import { acpStore } from "../src/state/acp-state"
 import { actions, store } from "../src/state/session"
 import { draftText, projectDraftKey, rememberDraft } from "../src/state/drafts"
 import { FirstProject } from "../src/components/rail/first-project"
@@ -169,6 +170,37 @@ console.log("PASS: New empty project names, makes and opens the folder")
   assert.deepEqual(listed.map((each) => [each.name, each.path]), [["mako", `${HOME}/mako`], ["api", `${HOME}/api`]])
 }
 console.log("PASS: recent projects are the folders worked in, newest first")
+
+// A project from another computer needs a local choice, even if a folder here has the same path.
+{
+  const before = store.get()
+  const original = actions.openTab
+  const tabs: Array<string | undefined> = []
+  actions.openTab = async (options) => { tabs.push(options?.cwd); return false }
+  let picked: string | null = null
+  let choices = 0
+  Object.assign(globalThis, { window: { mako: { pickFolder: async () => { choices++; return picked } } } })
+  store.set({ platform: "win32", machine: { fileManager: null, chooseFolder: true } })
+  const foreign = "/Users/someone/.mako/worktrees/example/simulator"
+  await actions.newConversationIn(foreign)
+  assert.deepEqual(tabs, [], "cancel keeps the current tab")
+  picked = "D:/src/simulator"
+  await actions.newConversationIn(foreign)
+  const cwd = "C:/other/simulator"
+  acpStore.set({ conversations: { remote: {
+    kind: "starting", key: "remote", draftKey: "remote", cwd, harness: "fixture", elsewhere: "Other device",
+    settingsTarget: { kind: "new", harness: "fixture", cwd }, blocks: [], queued: [], hiddenUserPrompt: null, createdAt: 1, updatedAt: 1,
+  } } })
+  await actions.newConversationIn("c:/other/simulator")
+  await actions.newConversationIn("C:/local/simulator")
+  await actions.newConversationIn("/")
+  assert.deepEqual(tabs, [picked, picked, "C:/local/simulator", "/"])
+  assert.equal(choices, 3)
+  acpStore.set({ conversations: {} })
+  store.set(before)
+  actions.openTab = original
+}
+console.log("PASS: foreign roots and ambiguous project paths ask for a local folder, a projectless start does not")
 
 // The window's side, on a stand-in bridge: what opens a project is recorded rather than run.
 const opened: string[] = []

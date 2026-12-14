@@ -1,11 +1,12 @@
 import { statSync, watch, type FSWatcher } from "node:fs"
 import { dirname, parse } from "node:path"
 import { hostWarn } from "./host-log.js"
-import { nodePlatform } from "./platform.js"
+import { localProjectPath } from "../contracts/local-folder.js"
+import { nodePlatform, onWindows } from "./platform.js"
 
 /** Whether `path` is a folder now. */
 export function isFolder(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false
+  return localProjectPath(path, onWindows()) && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
 }
 
 /**
@@ -53,6 +54,8 @@ export function nearestFolder(path: string): string {
  * mounts appear in (`/Volumes`), where macOS and udisks add it. Returns how to stop following.
  */
 export function followFolder(path: string, back: () => void): () => void {
+  // A path on another OS can return only through Choose folder. Never watch the local drive for it.
+  if (!localProjectPath(path, onWindows())) return () => {}
   let watcher: FSWatcher | undefined
   let watched: string | undefined
   let stopped = false

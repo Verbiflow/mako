@@ -43,7 +43,6 @@ import { adapters } from "./heavy.js"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { closeProviderProcess, endProviderProcess, killedForMemory, MEMORY_KILL, providerProcessGone, spawnProviderProcess } from "./provider-process.js"
 import { CommandGroups, type CommandGroupLedger } from "../base/command-groups.js"
-import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { acpPromptBlocks, stagedReadOption } from "./acp-prompt.js"
 import { acpReadable, acpWritable, inWireOrder, screenSessionUpdates, type LossySessionUpdate, type RefusedSessionUpdate } from "./acp-stream.js"
@@ -485,7 +484,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const launchAccess =
       launchTier && policy?.launch?.includes(launchTier) ? launchTier : null
     const { env, account } = options.accountLaunch
-    const workingDir = cwd && existsSync(cwd) ? cwd : homedir()
+    const workingDir = cwd || homedir()
     const launchOptions: AcpLaunchOptions = {
       cwd: workingDir,
       appPath: dependencies.appRoot,
