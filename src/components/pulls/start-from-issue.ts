@@ -4,8 +4,7 @@ import { issueDetail } from "@/lib/pull-request-mentions"
 import { addContext } from "@/state/composer-context"
 import { pullsPane } from "@/state/inbox-view"
 import { readBoardIssue } from "@/state/project-board"
-import { actions } from "@/state/session"
-import { windowRoutesStore } from "@/state/window-routes"
+import { actions, draftStillOpen } from "@/state/session"
 
 /** How long the new Thread's composer has to appear and take the issue's chip. */
 const CHIP_WAIT_MS = 3_000
@@ -21,12 +20,12 @@ export async function startThreadFromIssue(issue: BoardIssue, folder: string): P
   const { number, title, state, url, labels, author } = issue
   const detail = issueDetail({ number, title, state, url, labels, ...(author && { author }) }, issue.repository, body && body.length > ISSUE_BODY_CHARS ? `${body.slice(0, ISSUE_BODY_CHARS)}\n\n(The rest is on GitHub.)` : body)
   pullsPane.close()
-  const { routes } = windowRoutesStore.get()
-  if (routes) routes.newThreadIn(folder)
-  else if (!(await actions.newConversationIn(folder))) return
+  if (!(await actions.newConversationIn(folder))) return
+  const current = draftStillOpen(folder)
   // The new Thread's composer mounts a frame or two later: offer the chip from the next frame until it's taken.
   const until = Date.now() + CHIP_WAIT_MS
   const offer = () => {
+    if (!current()) return
     if (addContext({ detail, label: `#${issue.number} ${issue.title}` })) return
     if (Date.now() < until) requestAnimationFrame(offer)
   }

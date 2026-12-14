@@ -4,9 +4,12 @@ import { hostWarn } from "./host-log.js"
 import { localProjectPath } from "../contracts/local-folder.js"
 import { nodePlatform, onWindows } from "./platform.js"
 
+/** Check the root before stat or realpath can add the current drive. */
+export const localFolderPath = (path: string): boolean => localProjectPath(path, onWindows())
+
 /** Whether `path` is a folder now. */
 export function isFolder(path: string): boolean {
-  return localProjectPath(path, onWindows()) && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
+  return localFolderPath(path) && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
 }
 
 /**
@@ -55,7 +58,7 @@ export function nearestFolder(path: string): string {
  */
 export function followFolder(path: string, back: () => void): () => void {
   // A path on another OS can return only through Choose folder. Never watch the local drive for it.
-  if (!localProjectPath(path, onWindows())) return () => {}
+  if (!localFolderPath(path)) return () => {}
   let watcher: FSWatcher | undefined
   let watched: string | undefined
   let stopped = false

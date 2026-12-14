@@ -294,10 +294,13 @@ still needs its own receipt after recovery. A status check never sends a message
     its conversation's folder gone (`MissingWorkingDirectoryError`) sent nothing,
     so the queued rows wait, held in their place, for the folder (`FolderHold`,
     `LiveRequest.folder`), and nothing sent after goes ahead of them. The session
-    reads ready, not failed. A project listed from another computer needs an explicit local
-    folder choice, even when its path also exists here. The host checks the folder
-    before preparing tools or starting the agent. A foreign path waits for Choose
-    folder, without watching the current drive for a similarly named checkout.
+    reads ready, not failed. A project listed only from another computer needs an
+    explicit local folder choice. Choosing another folder opens a blank Thread
+    there without carrying the first project's recipe, issue or setup. In a
+    browser, multiple owners of the same path require a destination choice.
+    The host checks the folder before preparing tools or starting the agent.
+    A foreign path waits for Choose folder, without watching the current drive
+    for a similarly named checkout.
     A new chat without a project still gets its own chat folder.
     Before that start, a Thread's own worktree that's gone,
     retired from a finished Fin or removed outside Mako by hand or by `git worktree

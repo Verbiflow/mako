@@ -1,3 +1,4 @@
+import { windowRoutesStore } from "@/state/window-routes"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { deviceTrust } from "@/state/device-trust"
 import { finDefaultsStore } from "./fin-defaults"
@@ -970,6 +971,57 @@ async function loadWorktrees() {
   await quietly("worktrees", refreshWorktrees).catch((error) => unread("worktrees", { error }))
 }
 
+/** A listing alone can't vouch for a local checkout, even if its path looks local. */
+function listedOnlyElsewhere(folder: string): boolean {
+  const key = worktreePathKey(folder)
+  let listed = false
+  for (const session of Object.values(acpStore.get().conversations)) {
+    if (worktreePathKey(session.cwd) !== key && (!session.rail?.project || worktreePathKey(session.rail.project.folder) !== key)) continue
+    if (session.elsewhere) listed = true
+    else if (session.kind === "live" && session.session.nativeId) return false
+  }
+  return listed && !threadsStore.get().threads.some((thread) => thread.cwd && worktreePathKey(thread.cwd) === key)
+}
+
+async function chooseWorkspace(defaultPath?: string) {
+  const { machine, platform } = store.get()
+  if (!machine.chooseFolder) {
+    toast(machine.missing ?? "No folder chooser is available here.", { id: "machine-missing" })
+    return
+  }
+  const currentOpen = inboxView.pendingOpen()
+  const folder = await guard(() => getMako().pickFolder(defaultPath))
+  if (folder && currentOpen() && (platform === "unknown" || localProjectPath(folder, platform === "win32"))) return folder
+}
+
+/** A delayed attachment belongs only to the new tab that asked for it. */
+export function draftStillOpen(folder: string) {
+  const tab = tabsStore.get().activeId
+  const generation = workspaceGeneration
+  return () => generation === workspaceGeneration && tab === tabsStore.get().activeId &&
+    store.get().meta?.cwd === folder && !activeAcp(acpStore.get()) && !threadsStore.get().viewing
+}
+
+async function openLocalThread(folder: string): Promise<boolean> {
+  const opened = await actions.openTab({ cwd: folder })
+  if (!opened) return false
+  const cwd = store.get().meta?.cwd
+  if (cwd !== folder) {
+    report(
+      `The new thread opened in ${cwd ?? "an unknown folder"} instead of ${folder}. Check the folder still exists before sending a prompt.`
+    )
+    return false
+  }
+  revealWorkedProject(folder)
+  revealFolder(folder, tabsStore.get().activeId || null)
+  viewer.close()
+  stage.close()
+  requestAnimationFrame(() =>
+    window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+  )
+  return true
+}
+
 export const actions = {
   /** `attempt`: how many tries in a row have failed since the host said it was back. */
   async reconnect(attempt = 0) {
@@ -1257,34 +1309,21 @@ export const actions = {
    * the previous tab's empty launcher on screen after a failed open, which
    * looks exactly like a new thread — in the wrong project.
    */
-  async newConversationIn(folder: string, picked = false): Promise<boolean> {
-    const { platform } = store.get()
-    if (!picked && platform !== "unknown" && folder && folder !== "/") {
-      // A listing names the owner's folder. Even identical absolute paths can point at unrelated
-      // repositories. Only an explicit choice here makes one of them the local project.
-      const key = worktreePathKey(folder)
-      const elsewhere = Object.values(acpStore.get().conversations).some((session) =>
-        session.elsewhere && (worktreePathKey(session.cwd) === key || (session.rail?.project && worktreePathKey(session.rail.project.folder) === key)))
-      if (elsewhere || !localProjectPath(folder, platform === "win32"))
-        return actions.pickWorkspace()
-    }
-    const opened = await actions.openTab({ cwd: folder })
-    if (!opened) return false
-    const cwd = store.get().meta?.cwd
-    if (cwd !== folder) {
-      report(
-        `The new thread opened in ${cwd ?? "an unknown folder"} instead of ${folder}. Check the folder still exists before sending a prompt.`
-      )
+  async newConversationIn(folder: string): Promise<boolean> {
+    // A routed window opens a destination sheet. It hasn't confirmed a local composer for scoped callers.
+    const { routes } = windowRoutesStore.get()
+    if (routes) {
+      routes.newThreadIn(folder)
       return false
     }
-    revealWorkedProject(folder)
-    revealFolder(folder, tabsStore.get().activeId || null)
-    viewer.close()
-    stage.close()
-    requestAnimationFrame(() =>
-      window.dispatchEvent(new CustomEvent("mako:focus-composer"))
-    )
-    return true
+    const { platform } = store.get()
+    const project = folder && folder !== "/" && folder !== chatFoldersStore.get().root
+    if (project && platform !== "unknown" && (!localProjectPath(folder, platform === "win32") || listedOnlyElsewhere(folder))) {
+      const chosen = await chooseWorkspace()
+      // A different folder gets a blank Thread, never the requested project's recipe, issue or setup.
+      return chosen ? await openLocalThread(chosen) && chosen === folder : false
+    }
+    return openLocalThread(folder)
   },
 
   async newSession() {
@@ -1329,14 +1368,8 @@ export const actions = {
 
   /** The system's folder chooser, opened at `defaultPath` when given; the folder picked gets a new Thread. */
   async pickWorkspace(defaultPath?: string): Promise<boolean> {
-    const { machine } = store.get()
-    if (!machine.chooseFolder) {
-      toast(machine.missing ?? "No folder chooser is available here.", { id: "machine-missing" })
-      return false
-    }
-    const currentOpen = inboxView.pendingOpen()
-    const folder = await guard(() => getMako().pickFolder(defaultPath))
-    return folder && currentOpen() ? actions.newConversationIn(folder, true) : false
+    const folder = await chooseWorkspace(defaultPath)
+    return folder ? openLocalThread(folder) : false
   },
 
   /**
