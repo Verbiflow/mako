@@ -493,10 +493,6 @@ test("a row in a worktree made from a worktree is filed under the project, live 
   const made = [
     { thread: thread(1), path: `${trees}/api-1/apex`, repoRoot: "/Users/ana/api", project: "/Users/ana/api", branch: "mako/apex", base, createdAt: 0 },
     { thread: thread(2), path: `${trees}/apex-2/fin`, repoRoot: `${trees}/api-1/apex`, project: `${trees}/api-1/apex`, branch: "mako/fin", base, createdAt: 0 },
-    ...["web", "api"].flatMap((name) => [
-      { thread: thread(5), path: `${trees}/suite-1/parent/${name}`, repoRoot: `/Users/someone/suite/${name}`, project: "/Users/someone/suite", branch: "mako/parent", base, createdAt: 0 },
-      { thread: thread(6), path: `${trees}/parent-2/retry/${name}`, repoRoot: `${trees}/suite-1/parent/${name}`, project: `${trees}/suite-1/parent`, branch: "fix/retry", base, createdAt: 0 },
-    ]),
     { thread: thread(3), path: `${trees}/old-3/fin/web`, repoRoot: `${trees}/suite-1/old/web`, project: `${trees}/suite-1/old`, branch: "mako/left", base, createdAt: 0 },
   ]
   // What hosts remember of checkouts that are gone: the removed Apex's, and a Fin's of it retired since.
@@ -512,7 +508,6 @@ test("a row in a worktree made from a worktree is filed under the project, live 
         summary("c-2", NOW - 2_000, { cwd: `${trees}/old-3/fin` }),
         summary("c-3", NOW - 3_000, { cwd: `${trees}/old-3/retired` }),
         summary("c-4", NOW - 4_000, { cwd: "/Users/ana/site" }),
-        summary("c-5", NOW - 5_000, { cwd: `${trees}/parent-2/retry` }),
       ], { native: [nativeRow(51, NOW - 5_000, { cwd: `${trees}/old-3/retired/web`, worktrees: [{ path: `${trees}/old-3/retired`, repoRoot: `${trees}/suite-1/old`, mirrors: true }] })] }),
       // As the host answers them (`core.ts`): the store's worktrees followed to the project, then what hosts remember.
       worktree: (at) => {
@@ -526,8 +521,6 @@ test("a row in a worktree made from a worktree is filed under the project, live 
     assert.deepEqual(project("c-1"), { folder: "/Users/ana/api/src" }, "a Fin's worktree, made from its Apex's: the project's same folder")
     assert.deepEqual(project("c-2"), { folder: "/Users/ana/suite" }, "a Fin's checkout whose Apex's is gone: the project that one mirrored, as hosts remember it")
     assert.deepEqual(project("c-3"), { folder: "/Users/ana/suite" }, "a conversation in a checkout that's gone itself, which carries no worktrees")
-    const nested = rows.find((each) => each.conversation === "c-5")
-    assert.deepEqual([nested?.folder, nested?.project, nested?.worktree], [`${trees}/parent-2/retry`, { folder: "/Users/someone/suite" }, { branch: "fix/retry" }])
     assert.deepEqual(project("c-4"), { folder: "/Users/ana/site" }, "a project stays itself")
     assert.deepEqual(rows.find((each) => each.capture)?.project, { folder: "/Users/ana/suite/web" }, "a terminal's session told what its checkout was made from")
     assert.deepEqual(rows.find((each) => each.conversation === "c-2")?.worktree, { branch: "mako/left" }, "and its worktree is still its own")

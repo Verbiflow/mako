@@ -1,6 +1,6 @@
 import { workspaceName } from "@/lib/format"
 import type { ThreadRef } from "@/lib/types"
-import { projectFolder, worktreePathKey } from "@mako/host/contracts/worktree-paths"
+import { projectFolder } from "@mako/host/contracts/worktree-paths"
 import { nativeStartedAt, workedAt } from "@mako/host/contracts/worked-at"
 import type { RailSortBy } from "@/state/prefs"
 import type { AcpPresence, SessionOwner } from "@/state/acp-presence"
@@ -111,7 +111,8 @@ export function listedThreadFolders(folders: readonly ThreadFolder[], rest: Fold
 }
 
 function normalizedPath(path: string | undefined): string {
-  return worktreePathKey(path ?? "").replace(/\/+$/, "")
+  const normalized = (path ?? "").replaceAll("\\", "/").replace(/\/+$/, "")
+  return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized
 }
 
 /** The project folder a Thread worktree's folder stands for, when it is one. */
@@ -175,7 +176,7 @@ export function threadBelongsToWorkspace(
 }
 
 /** A session in a linked worktree files under the project it belongs to, as its host found. */
-export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "worktrees"> & Pick<AcpPresence, "elsewhere">, folderMap: FolderMap = currentFolderMap()): string {
+export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "worktrees">, folderMap: FolderMap = currentFolderMap()): string {
   // A row is one object while it stands, and the rail asks for every row's folder each time it groups them.
   let held = folderKeys.get(folderMap)
   if (!held) {
@@ -185,8 +186,7 @@ export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "work
   let key = held.get(ref)
   if (key === undefined) {
     const folder = ref.workspace ?? ref.cwd
-    // Another computer owns this path. The local checkout at the same spelling may belong to a different project.
-    key = ref.elsewhere && folder ? filedUnder(folder, NO_FOLDERS) : folderPath(projectFolder(ref.worktrees, folder) ?? folder, folderMap)
+    key = folderPath(projectFolder(ref.worktrees, folder) ?? folder, folderMap)
     held.set(ref, key)
   }
   return key
@@ -448,7 +448,6 @@ export function groupThreadFolders({
   refs,
   live = [],
   currentCwd,
-  listedProject,
   pinnedThreads,
   pinnedFolders,
   priorities = {},
@@ -460,8 +459,6 @@ export function groupThreadFolders({
   refs: ThreadRef[]
   live?: AcpPresence[]
   currentCwd?: string
-  /** The focused conversation's project on its owner, separate from the folder its tools work in. */
-  listedProject?: string
   pinnedThreads: string[]
   pinnedFolders: string[]
   priorities?: Record<string, number>
@@ -494,7 +491,7 @@ export function groupThreadFolders({
     if (present) present.push(presence)
     else liveByCwd.set(key, [presence])
   }
-  const normalizedCurrent = listedProject ? filedUnder(listedProject, NO_FOLDERS) : folderPath(currentCwd, folderMap)
+  const normalizedCurrent = folderPath(currentCwd, folderMap)
   const currentKey =
     [...byCwd.keys()]
       .filter(

@@ -685,11 +685,6 @@ export interface LiveSummary {
  */
 export type ListedRail = Pick<ReportedSession, "project" | "worktree" | "lineage" | "background" | "openElsewhere" | "forkOf">
 
-// Live batches carry the Session's cwd. Only the owner's listing says which project and branch that checkout belongs to.
-export function sameListedFolder(left: ListedRail | undefined, right: ListedRail | undefined): boolean {
-  return left?.project?.folder === right?.project?.folder && left?.worktree?.branch === right?.worktree?.branch
-}
-
 /**
  * Whether a quiet device's Thread may continue in the cloud now (no `refusal` when it may), the tree of agents a
  * refusal for one names (`continueTreeCut`), and the continue the account carries of it.

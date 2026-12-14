@@ -357,14 +357,10 @@ test("another device's conversation keeps where it runs through its live batches
     runtimes.set(device, runtime)
   }
   const row = (conversation: string, deviceId: string, title: string): ListedSession => ({ session: randomUUIDFor(conversation), thread: randomUUID(), conversation, harness: "codex", title, state: "working", folder: CLONE, createdAt: "2026-11-06T18:00:00.000Z", activityAt: "2026-11-06T18:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId }, listedAt: "2026-11-06T18:00:00.000Z" })
-  const folder = "/Users/someone/.mako/worktrees/suite-1234/retry"
-  const rail = { project: { folder: "/Users/someone/suite" }, worktree: { branch: "fix/retry" } }
-  const mac = { ...row(onStudio, studio, "Bisect the upload timeout"), folder, ...rail }
-  machine.account.sessionListings = async () => ({ sessions: [row(onBox, box, "Rebuild the search index"), mac], seq: 1 })
+  machine.account.sessionListings = async () => ({ sessions: [row(onBox, box, "Rebuild the search index"), row(onStudio, studio, "Bisect the upload timeout")], seq: 1 })
   machine.account.devices = async () => ({ devices: [{ id: box, name: "build-box", kind: "runtime" }, { id: studio, name: "Studio", kind: "desktop" }], current: (await machine.account.deviceId())! })
   machine.account.onThreadListings = () => () => {}
-  const file = join(scratch, "placed", "conversations.json")
-  const { router } = conversations(machine.account, file)
+  const { router } = conversations(machine.account, join(scratch, "placed", "conversations.json"))
   await router.start()
   // What a window lists when it opens: the router's summaries, as the host hands them to it at boot.
   const placed = (conversation: string) => {
@@ -392,13 +388,6 @@ test("another device's conversation keeps where it runs through its live batches
   // Another window opens after the batches: its first list still says the machine and the Mac, with their kinds.
   assert.deepEqual(placed(onBox), { where: "build-box", kind: "runtime", revision: 2 }, "a machine's conversation stays the machine's after its batch")
   assert.deepEqual(placed(onStudio), { where: "Studio", kind: "desktop", revision: 2 }, "and a Mac's the Mac's")
-  const listed = (host: CloudConversations) => host.summaries().find((each) => each.session.id === onStudio)
-  assert.deepEqual([listed(router)?.session.cwd, listed(router)?.rail], [folder, rail], "another window still sees both the checkout and its project")
-  await router.dispose()
-  const restarted = conversations(machine.account, file).router
-  await restarted.start()
-  await until("the single Session listed again", () => listed(restarted) !== undefined)
-  assert.deepEqual([listed(restarted)?.session.cwd, listed(restarted)?.rail], [folder, rail], "a fresh host reads the same project from the account")
 })
 
 /** A device's host reading a start, and what a start on it answers and was sent, as `#startOn`'s test reads them. */
@@ -1741,8 +1730,7 @@ test("every Session the account lists is listed here, unopened and waking nothin
   const terminalConversation = randomUUID()
   const terminalPath = "/Users/ana/.claude/projects/-Users-ana-api/0b7e.jsonl"
   const inTerminal = row(terminalConversation, { kind: "device", deviceId: studio }, "waiting", { waitingOn: "Approve: rm -rf dist", nativeId: "0b7e", capture: { path: terminalPath } })
-  say({ seq: 8, event: { type: "sessions-listed", sessions: [inTerminal, onStudio("idle", { project: { folder: "/Users/someone/renamed" } })] } })
-  assert.equal(shown(studioConversation)?.rail?.project?.folder, "/Users/someone/renamed", "a correction from the account reaches an open Session even when its title stays put")
+  say({ seq: 8, event: { type: "sessions-listed", sessions: [inTerminal] } })
   await until("the terminal's session listed", () => shown(terminalConversation) !== undefined)
   assert.deepEqual([shown(terminalConversation)?.elsewhere, shown(terminalConversation)?.waitingOn], ["Studio", "Approve: rm -rf dist"])
   assert.equal(captures.length, 0, "listing it opens nothing on the Studio")
