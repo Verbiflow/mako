@@ -1,10 +1,12 @@
+import { SESSION_HISTORY_PATH, HistoryReceiptSchema, HistoryResultsSchema, type HistoryHeads, type HistoryReceipt, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
 import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRunBoundAnswerSchema, ApiRunBoundAskSchema, ApiRunHandedAnswerSchema, ApiRunHandedSchema, type ApiRunBoundAnswer, type ApiRunBoundAsk, type ApiRunHanded, type ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AccountPullsSchema, AUTOMATIONS_PATH, AUTOMATIONS_RUNS_VERSION, CloudClaimSchema, CloudHookSchema, CloudRunSchema, PullClaimAnswerSchema, PULLS_PATH, type AccountPull, type PullClaimAnswer, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type PullClaim, type ReportedPull } from "@mako/protocol/automations-cloud"
-import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
+import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer } from "@mako/protocol/account-usage"
+import type { UsageDestination } from "./account-digest.js"
 import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadDesktopPath, ThreadDesktopSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadDesktop, type ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
@@ -800,6 +802,21 @@ export class CloudAccounts {
     return SessionListingsSchema.parse(await (await this.#call("sessions.list", "GET", "/v1/sessions")).json())
   }
 
+  async historyHeads(check: HistoryHeads): Promise<HistoryReceipt | undefined> {
+    const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH + "/heads", check, false, [404])
+    return response.status === 404 ? undefined : HistoryReceiptSchema.parse(await response.json())
+  }
+
+  async publishHistory(page: HistoryWrite): Promise<HistoryReceipt> {
+    const response = await this.#call("sessions.list", "PUT", SESSION_HISTORY_PATH, page)
+    return HistoryReceiptSchema.parse(await response.json())
+  }
+
+  async historyPage(query: HistoryQuery): Promise<HistoryResults | undefined> {
+    const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH, query, false, [404])
+    return response.status === 404 ? undefined : HistoryResultsSchema.parse(await response.json())
+  }
+
   /** A message for a Session whose owner is off, kept by the account until its owner takes it (`waiting.ts`). */
   async waitMessage(session: string, id: string, input: WaitingInput): Promise<WaitingMessage[]> {
     const answer = await this.#call("messages.wait", "PUT", `/v1/sessions/${encodeURIComponent(session)}/waiting/${encodeURIComponent(id)}`, WaitingInputSchema.parse(input))
@@ -907,20 +924,31 @@ export class CloudAccounts {
     await this.#call("borrow.revoke", "DELETE", `${BORROW_PATHS.grants}/${encodeURIComponent(grant)}`)
   }
 
-  /** What this device spent, told to the account (`@mako/protocol/account-usage`); `unserved` from a cloud that doesn't keep it, or signed out. */
-  async putUsageDigest(digest: UsageDigest): Promise<"sent" | "unserved"> {
-    await this.#ready
-    if (this.#state.status !== "signed-in") return "unserved"
-    const response = await this.#call("usage.put", "PUT", ACCOUNT_USAGE_PATH, digest, false, [404])
-    return response.status === 404 ? "unserved" : "sent"
+  /** Keep the same enrollment from before the ledger read through delivery, even across token rotation. */
+  usageDestination(): UsageDestination | undefined {
+    if (!this.#stored || this.#closed) return undefined
+    const scope = eventScope(this.#stored)
+    const since = Date.parse(scope.createdAt)
+    if (!Number.isFinite(since)) return undefined
+    return {
+      name: this.#stored.device.name,
+      since,
+      send: async (digest) => {
+        if (!this.#stored || !hasEventScope(this.#stored, scope) || this.#closed) return "unserved"
+        const response = await this.#call("usage.put", "PUT", ACCOUNT_USAGE_PATH, digest, false, [404])
+        return response.status === 404 ? "unserved" : "sent"
+      },
+    }
   }
 
-  /** Every place's usage as the account keeps it; null from a cloud that doesn't keep it, or signed out. */
+  /** A read started under another enrollment can no longer fill this window. */
   async accountUsage(): Promise<AccountUsageAnswer | null> {
     await this.#ready
-    if (this.#state.status !== "signed-in") return null
+    if (!this.#stored) return null
+    const scope = eventScope(this.#stored)
     const response = await this.#call("usage.read", "GET", ACCOUNT_USAGE_PATH, undefined, false, [404])
-    return response.status === 404 ? null : AccountUsageAnswerSchema.parse(await response.json())
+    const answer = response.status === 404 ? null : AccountUsageAnswerSchema.parse(await response.json())
+    return this.#stored && hasEventScope(this.#stored, scope) ? answer : null
   }
 
   /** The account's cloud machine time by Thread over the last week; null from a cloud that doesn't keep it, or signed out. */
@@ -1182,6 +1210,11 @@ export class CloudAccounts {
   /** The cloud this Mac is signed in to, by its origin: what every device-trust object names as its `env`. */
   cloudOrigin(): string | undefined {
     return this.#stored ? this.#cloud?.origin : undefined
+  }
+
+  /** The device that can withdraw a publication, even if its compute grant is temporarily absent. */
+  signInEnrollment(): string | undefined {
+    return this.#stored && JSON.stringify(eventScope(this.#stored))
   }
 
   /**
@@ -1457,6 +1490,16 @@ export class CloudAccounts {
     return z.object({ removed: z.array(z.string()) }).parse(await response.json()).removed
   }
 
+  /** Even a successful reply belongs to the original enrollment, including while reading its body. */
+  async #variableRequest(route: Extract<CloudRoute, `variables.${string}`>, method: CloudRequest["method"], path: string, body?: JsonValue) {
+    if (!this.#stored) throw new CloudAccountError("Check your sign-in first.")
+    const scope = eventScope(this.#stored)
+    const response = await this.#call(route, method, path, body, false, route === "variables.list" ? [404] : [], undefined, scope)
+    const answer = response.status === 404 ? undefined : await response.json()
+    this.#checkEnrollment(scope)
+    return answer
+  }
+
   /**
    * The environment variables a project's Threads get (`@mako/protocol/variables`): the person's own, the project's
    * (`repository`) and a Thread's (`thread`), each by name, scope, writer and time, never a value. Undefined from a
@@ -1466,16 +1509,15 @@ export class CloudAccounts {
     const query = new URLSearchParams()
     if (repository) query.set("repository", repository)
     if (thread) query.set("thread", thread)
-    const response = await this.#call("variables.list", "GET", `${VARIABLES_PATHS.list(this.#accountId())}${query.size ? `?${query}` : ""}`, undefined, false, [404])
-    if (response.status === 404) return undefined
-    return VariablesAnswerSchema.parse(await response.json())
+    const answer = await this.#variableRequest("variables.list", "GET", `${VARIABLES_PATHS.list(this.#accountId())}${query.size ? `?${query}` : ""}`)
+    return answer === undefined ? undefined : VariablesAnswerSchema.parse(answer)
   }
 
   /** Writes one variable, new or replacing; answered with its listing. The value goes up once and never comes back. */
   async putVariable(put: VariablePut, owner: ProjectVariableOwner | undefined): Promise<VariableListing> {
-    if (!owner) throw new CloudAccountError("Check your sign-in before saving.")
-    const response = await this.#call("variables.put", "PUT", VARIABLES_PATHS.list(owner.account), put, false, [], undefined, owner)
-    return VariablePutAnswerSchema.parse(await response.json()).variable
+    if (!owner || owner.account !== this.#stored?.account.id || owner.device !== this.#stored.device.id)
+      throw new CloudAccountError("Check your sign-in before saving.")
+    return VariablePutAnswerSchema.parse(await this.#variableRequest("variables.put", "PUT", VARIABLES_PATHS.list(owner.account), put)).variable
   }
 
   /** Deletes one variable at its scope; whether there was one. */
@@ -1483,14 +1525,14 @@ export class CloudAccounts {
     const query = new URLSearchParams({ name, scope })
     if (where.repository) query.set("repository", where.repository)
     if (where.thread) query.set("thread", where.thread)
-    const response = await this.#call("variables.remove", "DELETE", `${VARIABLES_PATHS.list(this.#accountId())}?${query}`)
-    return VariableRemoveAnswerSchema.parse(await response.json()).removed
+    const answer = await this.#variableRequest("variables.remove", "DELETE", `${VARIABLES_PATHS.list(this.#accountId())}?${query}`)
+    return VariableRemoveAnswerSchema.parse(answer).removed
   }
 
   /** This Mac takes (or stops taking) a project's variables for its own Threads; the devices that do now. */
   async variablesHere(repository: string, on: boolean): Promise<string[]> {
-    const response = await this.#call("variables.local", "PUT", VARIABLES_PATHS.local(this.#accountId()), { repository, on })
-    return VariablesLocalAnswerSchema.parse(await response.json()).devices
+    const answer = await this.#variableRequest("variables.local", "PUT", VARIABLES_PATHS.local(this.#accountId()), { repository, on })
+    return VariablesLocalAnswerSchema.parse(answer).devices
   }
 
   /**
@@ -1498,8 +1540,8 @@ export class CloudAccounts {
    * project gets: kept in the host's memory and given to the processes it starts, never shown, logged or answered.
    */
   async takeVariables(repository: string, thread?: string): Promise<VariablesTaken> {
-    const response = await this.#call("variables.take", "POST", VARIABLES_PATHS.take(this.#accountId()), thread ? { repository, thread } : { repository })
-    return VariablesTakenSchema.parse(await response.json())
+    const answer = await this.#variableRequest("variables.take", "POST", VARIABLES_PATHS.take(this.#accountId()), thread ? { repository, thread } : { repository })
+    return VariablesTakenSchema.parse(answer)
   }
 
   /**
@@ -2551,14 +2593,15 @@ export class CloudAccounts {
     })
     if (response.status === 401) {
       const reused = /used somewhere else/.test(await problemOf(response, ""))
+      if (this.#stored !== stored) throw new Removed()
       await this.#removed(reused ? REUSED : REMOVED)
       throw new Removed()
     }
     if (!response.ok) throw new CloudAccountError(await problemOf(response, "The Mako cloud didn't answer."))
     const refreshed = RefreshSchema.parse(await response.json())
-    if (this.#stored !== stored) throw new Removed()
-    this.#token = hold(refreshed.connection)
     let next: Stored = { ...stored, account: refreshed.account, device: refreshed.device }
+    if (this.#stored !== stored || !hasEventScope(next, eventScope(stored))) throw new Removed()
+    this.#token = hold(refreshed.connection)
     if (refreshed.credential) {
       // The successor is kept before it's used, so a restart never brings back a credential the cloud retired. One
       // that can't be kept is left: the old credential works until the successor's first use, and the next refresh
@@ -2580,17 +2623,26 @@ export class CloudAccounts {
     return refreshed.connection.token
   }
 
+  #checkEnrollment(scope: AccountEventScope | undefined): void {
+    if (scope && (!this.#stored || !hasEventScope(this.#stored, scope))) throw new CloudAccountError("The account changed.")
+  }
+
   /**
    * A call as this Mac; a status in `answers` (any, for `"any"`) is an answer to read, not a refusal. `correlationId`:
    * the one a caller keeps, else a fresh one.
    */
-  async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, owner?: ProjectVariableOwner): Promise<CloudResponse> {
+  async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, scope?: AccountEventScope): Promise<CloudResponse> {
+    const usageScope = path === ACCOUNT_USAGE_PATH && this.#stored && eventScope(this.#stored)
+    if (!scope && route.startsWith("sign-ins.")) {
+      if (!this.#stored) throw new Removed()
+      scope = eventScope(this.#stored)
+    }
+    this.#checkEnrollment(scope)
     const token = await this.#connectionToken().catch((error) => {
       throw error instanceof Removed ? new CloudAccountError(localWords("This Mac isn't signed in to Mako.")) : error
     })
-    // A sign-in can change while obtaining a token, including after an explicit refusal.
-    if (owner && (this.#stored?.account.id !== owner.account || this.#stored.device.id !== owner.device))
-      throw new CloudAccountError("The account changed. Check Environment before saving.")
+    // A sign-out while acquiring the token invalidates it even before the first dispatch.
+    if (scope && this.#token?.token !== token) throw new Removed()
     const init: CloudRequest = {
       method,
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
@@ -2611,11 +2663,14 @@ export class CloudAccounts {
       init.headers["content-type"] = "application/json"
       init.body = JSON.stringify(body)
     }
-    const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers)
-    // The token can lapse between being handed out and arriving; one fresh one settles it.
+    const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers, scope)
+    // A 401 can renew the same enrollment, never dispatch the previous device's request as its replacement.
+    this.#checkEnrollment(scope)
     if (response.status === 401 && !retried) {
+      // A fresh token for a different sign-in must never carry the previous device's usage.
+      if (usageScope && (!this.#stored || !hasEventScope(this.#stored, usageScope))) throw new Removed()
       if (this.#token?.token === token) this.#token = undefined
-      return this.#call(route, method, path, body, true, answers, correlationId, owner)
+      return this.#call(route, method, path, body, true, answers, correlationId, scope)
     }
     if (!response.ok && answers !== "any" && !answers.includes(response.status)) {
       const document = await response.json().catch(() => undefined)
@@ -2632,7 +2687,7 @@ export class CloudAccounts {
    * Every call to the cloud: sent under a fresh correlation ID, and reported when it ends. `expected`: the answers its
    * caller asked for (a checkpoint the cloud doesn't have yet, a move nobody answered yet), reported as ok with their status.
    */
-  async #fetch(route: CloudRoute, url: URL, init: CloudRequest, correlationId: string = randomUUID(), expected: readonly number[] = []): Promise<CloudResponse> {
+  async #fetch(route: CloudRoute, url: URL, init: CloudRequest, correlationId: string = randomUUID(), expected: readonly number[] = [], scope?: AccountEventScope): Promise<CloudResponse> {
     const started = performance.now()
     const report = (outcome: DiagnosticEvents["cloud.request"]["outcome"], status: number | undefined, how: { error?: string; reached: string }) => {
       const ms = Math.round(performance.now() - started)
@@ -2645,6 +2700,7 @@ export class CloudAccounts {
     try {
       const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
       if (this.#closed) throw new CloudAccountError("The account connection is closed.")
+      this.#checkEnrollment(scope)
       this.#pool ??= new Agent()
       response = await fetchWith(url, { ...init, signal: stoppingSignal(init.signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher: this.#pool })
     } catch (error) {

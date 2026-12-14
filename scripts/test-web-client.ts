@@ -4,6 +4,8 @@ import { createHash } from "node:crypto"
 import { zstdCompressSync } from "node:zlib"
 import { test } from "node:test"
 import type { ListedFin, ListedSession } from "@mako/protocol/thread-listing"
+import { answerVariables, setVariablesWriter } from "../src/state/project-variables"
+import { webVariablesWriter } from "../src/web-client/variables-writer"
 import { threadChildren } from "../src/state/apex-fins"
 import { rollup } from "@mako/host/contracts/children"
 import { foldThreads, openingSession, subtitle } from "../src/web-client/threads"
@@ -11,15 +13,17 @@ import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
 import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
 import { typedRepository } from "../src/web-client/account"
-import { webVariablesWriter } from "../src/web-client/variables-writer"
-import { Gateway, GatewayError } from "../src/web-client/gateway"
+import { applyPreferenceWrites, PreferenceWritesSchema, type PreferencesAnswer } from "@mako/protocol/preferences"
+import { WebPreferences, webPreference, webPreferencesStore } from "../src/web-client/account-preferences"
+import { WebClient } from "../src/web-client/client"
+import { Gateway, GatewayError, SignedOutError, type WebConnection } from "../src/web-client/gateway"
 import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { rowDetail } from "../src/web-client/rows"
-import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, startable } from "../src/web-client/places"
+import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable } from "../src/web-client/places"
 import { placeLine } from "@mako/host/contracts/run-places"
-import { withInstead, type OfferedHarness } from "../src/web-client/start"
+import { startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
@@ -238,31 +242,56 @@ function signedToken(asked: number, issuedAt: number, lifeSeconds: number) {
   return { token: `${head}.${claims}.sig${asked}`, expiresAt: (issuedAt + lifeSeconds) * 1000 }
 }
 
-test("a variable write cannot follow a renewed browser connection onto another device", async () => {
-  let requests = 0
+for (const change of ["account", "device", "neither"]) test(`a separate browser renewal during the final variable write changes ${change}`, async (t) => {
+  let account = uuid(2)
+  let device = uuid(1)
+  let connections = 0
   const gateway = new Gateway({
     origin: "https://example.test",
     connect: async () => ({
-      ...signedToken(requests, Math.floor(Date.now() / 1000), 300),
-      deviceId: requests ? uuid(3) : uuid(1),
-      account: { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] },
+      ...signedToken(++connections, Math.floor(Date.now() / 1000), 300),
+      deviceId: device,
+      account: { id: account, name: "Ana", email: "ana@example.com", image: null, entitlements: [] },
     }),
   })
-  const before = globalThis.fetch
-  globalThis.fetch = async () => {
-    requests++
-    return new Response(null, { status: 401 })
-  }
+  const end = setVariablesWriter(webVariablesWriter(gateway, account, device))
+  gateway.onSignedOut(end)
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let writes = 0
+  let approvals = 0
+  t.mock.method(globalThis, "fetch", async (_url: URL, init: RequestInit) => {
+    if (init.method === "GET") return new Response(null, { status: connections === 1 ? 401 : 204 })
+    if (++writes === 2) {
+      held.resolve()
+      await release.promise
+    }
+    return new Response(null, { status: 204 })
+  })
   try {
-    const write = webVariablesWriter(gateway, uuid(2), uuid(1))
-    const field = { name: "CARD_KEY", value: "fixture", scope: "thread" as const, thread: uuid(4) }
-    await assert.rejects(write(field, () => false), /sign-in changed/)
-    await assert.rejects(webVariablesWriter(gateway, uuid(5), uuid(1))(field, () => true), /sign-in changed/)
-    assert.equal(requests, 0)
-    await assert.rejects(write(field, () => true), /sign-in changed/)
-    assert.equal(requests, 1)
+    if (change === "neither") {
+      const field = { name: "FIELD", value: "fixture", scope: "thread" as const, thread: uuid(4) }
+      await assert.rejects(webVariablesWriter(gateway, account, device)(field, () => false), /sign-in changed/)
+      await assert.rejects(webVariablesWriter(gateway, uuid(5), device)(field, () => true), /sign-in changed/)
+      await assert.rejects(webVariablesWriter(gateway, account, uuid(5))(field, () => true), /sign-in changed/)
+      assert.equal(writes, 0)
+    }
+    const saving = answerVariables({ names: ["ONE", "TWO"], scope: "thread", thread: uuid(4), cwd: "/demo" },
+      { ONE: "one", TWO: "two" }, true, async () => { approvals++; return true })
+    await held.promise
+    assert.equal(connections, 1, "both writes use one connection")
+    if (change === "account") account = uuid(5)
+    if (change === "device") device = uuid(3)
+    const renewal = gateway.rest("GET", "/refresh")
+    if (change === "neither") await renewal
+    else await assert.rejects(renewal, SignedOutError)
+    release.resolve()
+    assert.equal(await saving, change === "neither")
+    assert.equal(approvals, change === "neither" ? 1 : 0)
+    assert.equal(writes, 2)
   } finally {
-    globalThis.fetch = before
+    end()
+    setVariablesWriter(undefined)
     gateway.close()
   }
 })
@@ -611,7 +640,7 @@ test("a row swiped left opens on Archive past 42% of it, and archives past the f
 })
 
 /** A page's `localStorage`, for the drafts a composer keeps. */
-function withStorage<T>(run: (storage: Map<string, string>) => T): T {
+async function withStorage(run: (storage: Map<string, string>) => void | Promise<void>): Promise<void> {
   const storage = new Map<string, string>()
   const held = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
   Object.defineProperty(globalThis, "localStorage", {
@@ -619,16 +648,160 @@ function withStorage<T>(run: (storage: Map<string, string>) => T): T {
     value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
   })
   try {
-    return run(storage)
+    await run(storage)
   } finally {
     if (held) Object.defineProperty(globalThis, "localStorage", held)
     else Reflect.deleteProperty(globalThis, "localStorage")
   }
 }
 
-test("a list painted from this browser's last one answers for what it shows until the gateway's is followed, so a Thread opened by a reload is read at once", () => {
+test("a phone recovers unsent edits, keeps newer events over delayed reads, and refetches a gap once", () => withStorage(async (storage) => {
+  let state: PreferencesAnswer = { revision: 0, preferences: {} }
+  let online = false
+  let reads = 0
+  let writes = 0
+  const delayed = Promise.withResolvers<void>()
+  const reading = Promise.withResolvers<void>()
+  const account: Pick<Gateway, "rest"> = {
+    async rest(method, _path, body) {
+      if (!online) throw new Error("offline")
+      if (method === "PATCH") {
+        writes++
+        const { preferences } = applyPreferenceWrites(state.preferences, PreferenceWritesSchema.parse(body).preferences, Date.now())
+        state = { preferences, revision: state.revision + 1 }
+      } else if (++reads === 1) {
+        const before = state
+        reading.resolve()
+        await delayed.promise
+        return before
+      }
+      return state
+    },
+  }
+  const first = new WebPreferences(account, "ana")
+  await first.set("theme", "dark")
+  first.stop()
+  const phone = new WebPreferences(account, "ana")
+  assert.equal(webPreference("theme"), "dark")
+  online = true
+  await phone.sync()
+  assert.equal(writes, 1)
+  const pending = phone.sync()
+  await reading.promise
+  state = { revision: 2, preferences: { theme: { op: "desk", at: Date.now() + 1, value: "light" } } }
+  phone.heard(state)
+  delayed.resolve()
+  await pending
+  assert.equal(webPreference("theme"), "light")
+  state = { revision: 42, preferences: { theme: { op: "another", at: Date.now() + 2, value: null } } }
+  for (let revision = 4; revision <= 42; revision++) phone.heard({ revision, preferences: {} })
+  await phone.sync()
+  assert.equal(reads, 2)
+  assert.equal(writes, 1)
+  assert.equal(webPreference("theme"), undefined)
+  assert.ok(webPreferencesStore.get().held.has("theme"))
+  await phone.set("models.defaults", {})
+  assert.deepEqual(webPreference("models.defaults"), {}, "resetting the last choice has an explicit value for a desk")
+  const closing = phone.set("theme", "dark")
+  phone.stop()
+  const other = new WebPreferences(account, "ben")
+  await closing
+  phone.heard({ revision: 43, preferences: { theme: { op: "old", at: 1, value: "light" } } })
+  assert.equal(webPreference("theme"), undefined)
+  assert.equal(webPreferencesStore.get().read, false)
+  assert.equal(writes, 2, "the queued edit stays with its original account")
+  other.stop()
+  storage.set("mako:web:start", JSON.stringify({ place: "legacy" }))
+  rememberStart("ana", "here", { project: "demo", harness: "example", model: "small" })
+  assert.equal(readStartMemory("ana").loadouts.here?.model, "small")
+  assert.deepEqual(readStartMemory("ben"), { loadouts: {} })
+}))
+
+test("a fresh page reads no account cache until its one connection confirms the browser", (t) => withStorage(async (storage) => {
+  const account = { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] }
+  storage.set("mako:web:who", JSON.stringify({ account, deviceId: uuid(1) }))
+  storage.set("mako:web:theme", "dark")
+  const previous = `mako:web:preferences:${account.id}`
+  const edits = JSON.stringify({ held: {}, unsent: { theme: { value: "dark", at: 1, op: uuid(5) } } })
+  storage.set(previous, edits)
+  const reads = t.mock.method(localStorage, "getItem")
+  const follow = t.mock.method(AccountList.prototype, "start", () => {})
+  Object.assign(globalThis, { window: new EventTarget(), document: new EventTarget() })
+  try {
+    for (const failure of [new SignedOutError(), new Error("offline"), undefined]) {
+      const pending = Promise.withResolvers<WebConnection>()
+      const connect = t.mock.fn(() => pending.promise)
+      const opening = WebClient.start({ origin: "https://example.test", base: "/", connect, signOut: async () => {}, signInUrl: () => "/" })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.equal(reads.mock.callCount(), 0)
+      assert.equal(follow.mock.callCount(), 0)
+      if (failure) {
+        pending.reject(failure)
+        await assert.rejects(opening, failure)
+        assert.equal(reads.mock.callCount(), 0)
+        continue
+      }
+      const next = { ...account, id: uuid(4) }
+      pending.resolve({ token: "t", expiresAt: Date.now() + 600_000, account: next, deviceId: uuid(3) })
+      const client = await opening
+      try {
+        assert.equal(client.account.id, next.id)
+        assert.equal(follow.mock.callCount(), 1)
+        assert.ok(reads.mock.calls.every(({ arguments: [key] }) => key.endsWith(next.id)))
+        assert.equal(webPreferencesStore.get().values.theme, undefined)
+        await client.gateway.connection()
+        assert.equal(connect.mock.callCount(), 1)
+        t.mock.method(client.gateway, "rest", async () => { throw new Error("offline") })
+        await client.preferences.set("theme", "light")
+        assert.equal(webPreferencesStore.get().values.theme, "light")
+        assert.ok(storage.has(`mako:web:preferences:${next.id}`))
+        assert.equal(storage.get(previous), edits)
+      } finally {
+        client.stop()
+      }
+    }
+  } finally {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "document")
+  }
+}))
+
+test("a refused write cannot retry under another account or enrollment", async () => {
+  const real = globalThis.fetch
+  let writes = 0
+  globalThis.fetch = async () => {
+    writes++
+    return new Response("{}", { status: 401 })
+  }
+  try {
+    const account = { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] }
+    for (const changeAccount of [true, false]) {
+      let renewed = false
+      const gateway = new Gateway({
+        origin: "https://example.test",
+        connect: async () => {
+          const deviceId = renewed && !changeAccount ? uuid(3) : uuid(1)
+          const id = renewed && changeAccount ? uuid(4) : uuid(2)
+          renewed = true
+          return { token: "t", expiresAt: Date.now() + 600_000, deviceId, account: { ...account, id } }
+        },
+      })
+      try {
+        await assert.rejects(gateway.rest("PATCH", "/v1/preferences", {}), SignedOutError)
+        await assert.rejects(gateway.connection(), SignedOutError)
+      } finally {
+        gateway.close()
+      }
+    }
+    assert.equal(writes, 2)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a list painted from this browser's last one answers for what it shows until the gateway's is followed, so a Thread opened by a reload is read at once", async () => {
   const before = accountListStore.get()
-  withStorage((storage) => {
+  await withStorage((storage) => {
     const shown = row(40, { runsOn: { kind: "device", deviceId: STUDIO } })
     storage.set("mako:web:list:ana", JSON.stringify({ at: Date.parse(at(0)), listings: { sessions: [shown], seq: 7, quiet: [{ deviceId: STUDIO, since: at(-5) }] }, devices: [...devices.values()] }))
     try {
@@ -645,8 +818,8 @@ test("a list painted from this browser's last one answers for what it shows unti
   })
 })
 
-test("a draft is kept by place and by account, and outlives the composer until its message is confirmed sent", () => {
-  withStorage((storage) => {
+test("a draft is kept by place and by account, and outlives the composer until its message is confirmed sent", async () => {
+  await withStorage((storage) => {
     const here = threadDraftKey("ana", "c1")
     const elsewhere = threadDraftKey("ana", "c2")
     writeDraft(here, "Half a thought about")
@@ -1636,6 +1809,47 @@ const catalog: SessionModel[] = [
   { id: "sonnet", label: "Sonnet 5", options: [effortOption(["low", "medium", "high"])] },
   { id: "haiku", label: "Haiku 4.5", options: [] },
 ]
+test("a new Session uses the saved model and effort over a local recent, while a draft pick survives a handoff", () => {
+  const place = { harness: "example", available: true, pending: false, models: catalog, defaultModel: "haiku" }
+  const saved = { source: "saved" as const, settings: { model: "opus", options: { effort: "high" } } }
+  assert.deepEqual(startTuning(place, saved, undefined, "sonnet").settings, saved.settings)
+  assert.deepEqual(startTuning(place, saved, "sonnet", undefined).settings, { model: "sonnet" })
+  assert.equal(startTuning(place, undefined, undefined, "old").settings.model, "haiku")
+  const away = { ...place, models: catalog.slice(1) }
+  assert.equal(startTuning(away, saved, undefined, undefined).issues[0]?.kind, "model")
+  assert.equal(startTuning(away, undefined, "opus", undefined).issues[0]?.kind, "model")
+  assert.deepEqual(startTuning(away, saved, "haiku", undefined).issues, [])
+})
+
+const StartOptionsSchema = z.object({ tuning: z.unknown() })
+
+test("the model and reasoning on a new Session reach both hosts through live-start", async t => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const requests = t.mock.method(gateway, "rest", async () => undefined)
+  const launches: unknown[] = []
+  t.mock.method(gateway.session, "call", async (operation: Operation): Promise<Reply> => {
+    if (operation.op === "host.live-start") {
+      const args = MacCallArgsSchema.parse(operation.input.decode()).args
+      launches.push(StartOptionsSchema.parse(args[2]?.value).tuning)
+    } else assert.equal(operation.op, "host.boot")
+    const answer = operation.op === "host.boot" ? { activeTabId: "a", tabs: [{ id: "a", session: { meta: { cwd: "/demo" } } }] } : { threadId: "demo" }
+    return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue(answer)!) }
+  })
+  try {
+    const settings = { model: "opus", options: { effort: "high" } }
+    const offered = { harness: "example", available: true, pending: false, models: catalog }
+    const tuning = startTuning(offered, { source: "saved", settings }, undefined, "haiku").settings
+    const start = { harness: offered.harness, tuning, mode: undefined, message: { text: "Hello", attachments: [] } }
+    await startOnDevice(gateway, uuid(1), STUDIO, { ...start, folder: "/demo" })
+    assert.equal(requests.mock.callCount(), 0, "a paired device needs no hosted resource")
+    await startInCloud(gateway, uuid(1), { ...start, repository: typedRepository("example/demo")! }, () => undefined)
+    assert.equal(requests.mock.callCount(), 1, "only the hosted start asks for a machine")
+    assert.deepEqual(launches, [settings, settings])
+  } finally {
+    gateway.close()
+  }
+})
+
 /** What the chip and sheet read when `model` is chosen at `effort`, as `useComposerSettings` resolves it. */
 function reading(model: SessionModel | undefined, effort?: string, models: readonly SessionModel[] = catalog): SettingsReading {
   return {

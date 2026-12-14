@@ -77,6 +77,12 @@ devices or browser sessions clears the fields. Each write checks the original si
 after token renewal. A change while saving stops subsequent fields and withholds approval. A write
 already sent may have landed. Check Environment before entering it again.
 
+The host binds listing, reading, writing, deleting and device access changes to the device
+enrollment that started them. An explicit 401 permits one retry under that same enrollment.
+A replacement device on the same account cannot inherit the request or its reply. In a browser,
+a renewal that discovers a different account or device ends the old session, even if another
+request triggered the renewal while the card was saving.
+
 Launches for the same account, device, repository and Thread can share a read only if they started
 before the account answered. A later launch asks for fresh authorization for the whole set, even while
 the first launch is saving redaction prints. An earlier success saves the preliminary listing only.

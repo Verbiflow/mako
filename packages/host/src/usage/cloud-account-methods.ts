@@ -1,3 +1,4 @@
+import type { HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
 import type { WakeFacts } from "@mako/protocol/wake"
 import type { ShareAudience } from "@mako/protocol/shares"
 import type { ApiKeyCreate } from "@mako/protocol/public-api"
@@ -19,7 +20,7 @@ import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import type { MacBanners } from "../contracts/notice-route.js"
 import { FileAccountEventCursors, memoryAccountEventCursors } from "./account-event-cursor.js"
-import type { UsageDigest } from "@mako/protocol/account-usage"
+import type { UsageDestination } from "./account-digest.js"
 import type { MachineTime, ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_LIMITS_MS, CloudAccounts, cloudLegacyFiles, cloudSignInName, type BorrowArtifact, type CloudAccountOptions, type CloudThreadMaking, type RuntimeOutbox, type WaitingClaim } from "./cloud-account.js"
 import { isAccountListEvent, type AccountListHeard } from "@mako/protocol/account-sessions"
@@ -227,6 +228,9 @@ export interface CloudAccount {
   threadTaking?(threadId: string): Promise<ThreadTaking | undefined>
   /** The account's Sessions as every device lists them (`GET /v1/sessions`), and the account stream's number then. */
   sessionListings?(): Promise<SessionListings>
+  historyHeads?(check: HistoryHeads): Promise<HistoryReceipt | undefined>
+  publishHistory?(page: HistoryWrite): Promise<HistoryReceipt>
+  historyPage?(query: HistoryQuery): Promise<HistoryResults | undefined>
   /** Tells the account's list what changed of this host's Sessions (`SessionPublisher`); called on a tick. */
   reportSessions?(): void
   /** A watched conversation's update went out: a silent runtime link is probed (`CloudAccount.liveSent`). */
@@ -253,8 +257,7 @@ export interface CloudAccount {
   moveAccounts?(): Promise<CloudAccountListing[]>
   cloudFinLimits?(): Promise<CloudFinStatus | null>
   heldCloudFinLimits?(): CloudFinStatus | undefined
-  /** This device's usage digest, told to the account (`CloudAccounts.putUsageDigest`). */
-  putUsageDigest?(digest: UsageDigest): Promise<"sent" | "unserved">
+  usageDestination?(): UsageDestination | undefined
   reserveCloudFin?(input: CloudFinStart): Promise<CloudFinAnswer>
   cancelCloudFin?(input: CloudFinStart): Promise<CloudFinAnswer>
   startCloudFin?(input: CloudFinPlace): Promise<CloudFinPlaced>
@@ -350,6 +353,7 @@ export interface CloudAccount {
 /** The account's store of shared sign-ins in Mako Cloud, through this Mac's device sign-in. */
 export interface HarnessSignInStore {
   scope?(): string | undefined
+  enrollment?(): string | undefined
   /** Why nothing can be sent now, or undefined when it can. */
   blocked(): Promise<CloudSignInsState["blocked"]>
   list(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[] }>
@@ -394,6 +398,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   emit,
   fixture,
   signedIn,
+  signedOut,
   finLimitsChanged,
   request,
   harnessSignIns,
@@ -434,6 +439,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   /** Each device's Mako as it said it lately, by device, which `mako:cloud-devices` lists in place of the account's record. */
   liveVersions?: () => ReadonlyMap<string, string> | undefined
   signedIn?: () => void
+  signedOut?: () => void
   finLimitsChanged?: () => void
   request?: (call: DiagnosticEvents["cloud.request"]) => void
   /** Shares this Mac's harness sign-ins with the account's cloud machines; a fixture desk shares none. */
@@ -477,6 +483,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     dataRoot,
     store: {
       scope: () => standing,
+      enrollment: () => cloud.signInEnrollment(),
       blocked: () => cloud.signInsBlocked(),
       list: () => cloud.signIns(),
       put: (signIn) => cloud.saveSignIn(signIn),
@@ -536,6 +543,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     fixture,
     onChange: (account) => {
       if (status === "signing-in" && account.state.status === "signed-in") signedIn?.()
+      if (status === "signed-in" && account.state.status !== "signed-in") signedOut?.()
       status = account.state.status
       directFollows(account)
       emit({ type: "cloud-account", account })
@@ -802,6 +810,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     returnState: (threadId, move) => cloud.returnState(threadId, move),
     threadTaking: (threadId) => cloud.threadTaking(threadId),
     sessionListings: () => cloud.sessionListings(),
+    historyHeads: (check) => cloud.historyHeads(check),
+    publishHistory: (page) => cloud.publishHistory(page),
+    historyPage: (query) => cloud.historyPage(query),
     waitMessage: (session, id, input) => cloud.waitMessage(session, id, input),
     editWaiting: (session, id, expectedText, text) => cloud.editWaiting(session, id, expectedText, text),
     unwaitMessage: (session, id) => cloud.unwaitMessage(session, id),
@@ -817,7 +828,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     moveAccounts: async () => (await cloud.signIns()).accounts ?? [],
     cloudFinLimits: () => cloud.cloudFinLimits(),
     heldCloudFinLimits: () => cloud.currentCloudFinLimits(),
-    putUsageDigest: (digest) => cloud.putUsageDigest(digest),
+    usageDestination: () => cloud.usageDestination(),
     reserveCloudFin: (input) => cloud.reserveCloudFin(input),
     cancelCloudFin: (input) => cloud.cancelCloudFin(input),
     startCloudFin: (input) => cloud.startCloudFin(input),
