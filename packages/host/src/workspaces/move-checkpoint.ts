@@ -28,7 +28,6 @@ export class MoveCheckpointError extends Error {
 }
 
 const REFS = { head: "refs/mako/head", index: "refs/mako/index", work: "refs/mako/work" } as const
-const ARRIVED = "refs/mako/arrived"
 
 /** Capture's commits are Mako's, at a fixed moment, so the same checkout makes the same commits. */
 const FIXED = {
@@ -260,6 +259,15 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
  * ignore are cleared, as the checkpoint's own are what stands; ignored files (installs, builds) stay.
  */
 export async function applyMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: { replace?: boolean } = {}): Promise<void> {
+  const apply = await prepareMoveCheckpoint(git, checkout, file, checkpoint, options)
+  await apply()
+}
+
+/**
+ * Import the objects without touching the working tree, index or any refs. A project can discard this bundle
+ * before downloading the next and wait for every import to succeed before applying the first.
+ */
+export async function prepareMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: { replace?: boolean } = {}): Promise<() => Promise<void>> {
   if ((await fileSha256(file)) !== checkpoint.sha256) throw new MoveCheckpointError("mismatch", "The checkpoint's bytes aren't the ones it names.")
   const verify = () => git.run({ cwd: checkout, args: ["bundle", "verify", "--quiet", file], codes: [0, 1], timeoutMs: TIMEOUT_MS })
   let verified = await verify()
@@ -269,8 +277,16 @@ export async function applyMoveCheckpoint(git: Git, checkout: string, file: stri
     verified = await verify()
   }
   if (verified.code !== 0) throw new MoveCheckpointError("missing-base", `This clone lacks a commit the checkpoint builds on: ${verified.stderr.trim().split("\n").at(-1) ?? "Git refused the bundle"}`)
-  await run(git, { cwd: checkout, args: ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", file, `refs/mako/*:${ARRIVED}/*`] })
-  try {
+  const refs = (await run(git, { cwd: checkout, args: ["bundle", "unbundle", file] })).split("\n")
+  // A HEAD already on the remote can be excluded by the sender. The two synthetic commits must be present.
+  if (!refs.includes(checkpoint.index + " " + REFS.index) || !refs.includes(checkpoint.work + " " + REFS.work))
+    throw new MoveCheckpointError("mismatch", "The bundle doesn't name the checkpoint's index and files.")
+  const parents = await run(git, { cwd: checkout, args: ["rev-parse", checkpoint.index + "^", checkpoint.work + "^"] })
+  if (parents !== checkpoint.head + "\n" + checkpoint.head)
+    throw new MoveCheckpointError("mismatch", "The bundle's index and files aren't based on the expected HEAD.")
+  if (checkpoint.branch && await run(git, { cwd: checkout, args: ["check-ref-format", "--branch", checkpoint.branch] }) !== checkpoint.branch)
+    throw new MoveCheckpointError("mismatch", "The checkpoint must name its branch directly.")
+  return async () => {
     const force = options.replace ? ["--force"] : []
     await run(git, { cwd: checkout, args: checkpoint.branch ? ["checkout", "--quiet", ...force, "-B", checkpoint.branch, checkpoint.head] : ["checkout", "--quiet", ...force, "--detach", checkpoint.head] })
     if (options.replace) await run(git, { cwd: checkout, args: ["clean", "--quiet", "-d", "--force"] })
@@ -281,11 +297,8 @@ export async function applyMoveCheckpoint(git: Git, checkout: string, file: stri
     // rather than hashing every file again.
     await run(git, { cwd: checkout, args: ["read-tree", "--reset", checkpoint.index] })
     if (checkpoint.branch) await trackPushed(git, checkout, checkpoint.branch)
-  } finally {
-    const input = Object.keys(REFS).map((ref) => "delete " + ARRIVED + "/" + ref + "\n").join("")
-    await run(git, { cwd: checkout, args: ["update-ref", "--stdin"], input }).catch(() => undefined)
+    await verifyMoveCheckpoint(git, checkout, checkpoint)
   }
-  await verifyMoveCheckpoint(git, checkout, checkpoint)
 }
 
 /**

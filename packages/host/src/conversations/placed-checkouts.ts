@@ -44,6 +44,13 @@ export function remoteKey(remote: string): string {
   return `file:${text}`
 }
 
+/** A full filesystem can interrupt both cloning and importing a returning checkout. */
+export function checkoutSpaceFailure(message: string): string | undefined {
+  if (/ENOSPC|EDQUOT|no space left|disk quota exceeded|not enough space on the disk/i.test(message))
+    return "There isn’t enough space on this device for the full checkout. Free up space or choose an existing project on another device."
+  return undefined
+}
+
 /** Compare in the sender's path style. Join only the relative components on this device. */
 export function memberPath(project: string, path: string): string {
   const root = kept(project)
@@ -203,8 +210,8 @@ export class PlacedCheckouts {
     } catch (error) {
       const message = errorMessage({ error })
       hostWarn("agents", "a project couldn't be cloned", { project: base, error: message })
-      if (/ENOSPC|EDQUOT|no space left|disk quota exceeded|not enough space on the disk/i.test(message))
-        return { refused: "There isn’t enough space on this device for the full checkout. Free up space or choose an existing project on another device." }
+      const space = checkoutSpaceFailure(message)
+      if (space) return { refused: space }
       return { refused: "git clone failed (" + message + "). Clone it on this device, or give this device access to " + (members.length > 1 ? "the remotes." : "the remote.") }
     }
   }

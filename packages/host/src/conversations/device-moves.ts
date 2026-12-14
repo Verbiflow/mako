@@ -5,17 +5,17 @@ import { z } from "zod"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { decodeOperation } from "@mako/protocol"
-import { MOVE_ANSWER_WAIT_MS, MOVE_ARRIVAL_OP, MOVE_HANDOVER_OPS, MOVE_REASON_MAX, MoveHandOverRequestSchema, type MoveAnswer, type MoveHandOverRequest } from "@mako/protocol/moves"
+import { MOVE_ANSWER_WAIT_MS, MOVE_ARRIVAL_OP, MOVE_HANDOVER_OPS, MOVE_REASON_MAX, MoveCheckpointSchema, MoveHandOverRequestSchema, type MoveCheckpoint, type MoveAnswer, type MoveHandOverRequest } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { fromHostOperation } from "../contracts/host-operations.js"
 import type { JsonValue } from "../contracts/json.js"
 import { HandoffSchema, MoveIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type SessionExecution } from "../contracts/thread-execution.js"
 import type { Actor, SessionId, ThreadId } from "../contracts/thread-identity.js"
-import { nameOf } from "../base/path-style.js"
+import { joined, nameOf } from "../base/path-style.js"
 import { projectMembers, memberPath } from "./placed-checkouts.js"
 import { worktreeCheckout } from "../contracts/thread-worktrees.js"
-import { captureMoveCheckpoint, reattachWorktree } from "../workspaces/index.js"
+import { captureMoveCheckpoint, verifyMoveCheckpoint, reattachWorktree } from "../workspaces/index.js"
 import { MovePlanSchema, namedUuid } from "./cloud-moves.js"
 import { arriveMove, FollowingFinSchema, MoveArrivalInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveReadyInput, type MoveStage, type MoveStageInput } from "./move-arrival.js"
 
@@ -61,6 +61,8 @@ const ArrivalRecordSchema = z.lazy(() => z.object({
   asked: z.string(),
   /** A Thread that left this device can reuse only its own unchanged repositories. */
   departure: MoveIdSchema.optional(),
+  /** A crash during non-checkout placement must not repeat effects whose outcome cannot be read back. */
+  placing: z.literal(true).optional(),
   /** This device's folder for it: the worktree the Thread runs in here, or the folder mirroring its project. */
   here: z.string(),
   repoRoot: z.string(),
@@ -78,6 +80,12 @@ const ArrivalRecordSchema = z.lazy(() => z.object({
   handOver: HandOverSchema.optional(),
 }))
 type ArrivalRecord = z.infer<typeof ArrivalRecordSchema>
+
+/** One intent per repository and departure. It proves what was attempted, never that the write completed. */
+const ReplacementSchema = z.lazy(() => z.object({
+  departure: MoveIdSchema, move: MoveIdSchema, path: z.string(), url: z.string(), checkpoint: MoveCheckpointSchema,
+}).strict())
+type ReturnStep = { move: MoveId; checkpoint: MoveCheckpoint; step: "inspect" | "begin" } | { move: MoveId; step: "finished" }
 
 export const DeviceHandOverInputSchema = z.lazy(() => z.object({ from: z.uuid(), move: z.uuid(), request: MoveHandOverRequestSchema }).strict())
 export type DeviceHandOverInput = z.infer<typeof DeviceHandOverInputSchema>
@@ -325,7 +333,7 @@ export class DeviceArrivals {
     if (!departure) throw new Error("This device cannot verify the previous checkout. Choose another device.")
     const previous = await this.#previous(thread, departure)
     if (previous.size !== members.length) throw new Error("The project’s repositories changed. Choose another device.")
-    for (const member of members) await this.#unchanged(member.path, previous.get(member.path), member.remote)
+    for (const member of members) await this.#checkReturn(departure, member.path, previous.get(member.path), member.remote)
     return departure
   }
 
@@ -336,15 +344,57 @@ export class DeviceArrivals {
     return new Map([primary, ...plan.others].map((member) => [member.path, member]))
   }
 
-  async #unchanged(path: string, previous: z.infer<typeof MovePlanSchema>["others"][number] | undefined, remote?: string): Promise<void> {
+  /** On restart an intent is complete only if this exact checkout reads as its target. A new move can
+   * build on that verified state after the original attempt was definitively refused. */
+  async #checkReturn(departure: MoveId, path: string, previous: z.infer<typeof MovePlanSchema>["others"][number] | undefined, remote?: string, attempt?: ReturnStep): Promise<"replace" | "applied"> {
     const origin = await this.#deps.repositoryOf(path).catch(() => undefined)
     if (!previous?.checkpoint || !previous.trees || !origin || origin.toLowerCase() !== previous.url.toLowerCase() || (remote && origin.toLowerCase() !== remote.toLowerCase()))
       throw new Error(`The repository at ${path} doesn’t match the previous move. Restore its original checkout or choose another device.`)
+    const file = join(this.#deps.folder, "returns", departure, namedUuid(path) + ".json")
+    const saved = existsSync(file) ? ReplacementSchema.parse(JSON.parse(await readFile(file, "utf8"))) : undefined
+    const same = saved && attempt && saved.move === attempt.move
+    if (saved) {
+      const record = await this.#read(saved.move)
+      if (saved.path !== path || saved.departure !== departure || saved.url !== previous.url || record?.departure !== departure ||
+          record.move !== saved.move || !record.handOver || handoffOf(record.handOver.request).move !== saved.move)
+        throw new Error("An earlier checkout could not be verified. Keep the Thread on its current device.")
+      if (same && attempt.step !== "finished" && JSON.stringify(attempt.checkpoint) !== JSON.stringify(saved.checkpoint))
+        throw new Error("The checkpoint changed during recovery. Keep the Thread on its current device.")
+      if (!same && (await this.#answerOf(saved.move))?.kind !== "refused")
+        throw new Error("The previous return is unresolved. Wait for its device to answer before moving the Thread again.")
+    }
+    let atTarget = false
     try {
-      await captureMoveCheckpoint(this.#deps.git, path, this.#deps.departures, undefined, undefined, { checkpoint: previous.checkpoint, trees: previous.trees, verifyOnly: true })
+      const original = { checkpoint: previous.checkpoint, trees: previous.trees, verifyOnly: true }
+      const atDeparture = () => captureMoveCheckpoint(this.#deps.git, path, this.#deps.departures, undefined, undefined, original)
+      if (!saved) await atDeparture()
+      else {
+        try {
+          await verifyMoveCheckpoint(this.#deps.git, path, saved.checkpoint)
+          atTarget = true
+        } catch (error) {
+          // Never repeat an interrupted attempt. After refusal a fresh move can use an explicitly restored original.
+          if (same) throw error
+          await atDeparture().catch(() => { throw error })
+        }
+      }
     } catch (error) {
       throw new Error(`Can’t replace ${path}. Save your local changes elsewhere and restore the worktree as it was when the Thread left, or choose another device. ${errorMessage({ error })}`, { cause: error })
     }
+    if (same) return "applied"
+    if (attempt?.step === "finished") throw new Error(`The return to ${path} couldn't be verified. Keep the Thread on its current device.`)
+    const branch = attempt?.checkpoint.branch
+    if (branch && branch !== (atTarget ? saved?.checkpoint.branch : previous.checkpoint.branch)) {
+      const ref = await this.#deps.git.run({ cwd: path, args: ["show-ref", "--verify", "--quiet", "refs/heads/" + branch], codes: [0, 1] })
+      if (!ref.code) throw new Error(`The branch ${branch} already exists in ${path}. Choose a different branch before returning.`)
+    }
+    if (attempt?.step === "begin") {
+      const intent = ReplacementSchema.parse({ move: attempt.move, departure, path, url: previous.url, checkpoint: attempt.checkpoint })
+      await mkdir(join(this.#deps.folder, "returns", departure), { recursive: true })
+      await writeFileAtomically(file, JSON.stringify(intent))
+      if (atTarget && saved && JSON.stringify(attempt.checkpoint) === JSON.stringify(saved.checkpoint)) return "applied"
+    }
+    return "replace"
   }
 
   async #fetch(repoRoot: string, failure: string): Promise<void> {
@@ -354,11 +404,19 @@ export class DeviceArrivals {
   async #arrivalDeps(record: ArrivalRecord): Promise<MoveArrivalDeps> {
     const threads = this.#store()
     if (record.following) await this.#deps.finAccess?.load()
+    const { departure, move } = record
+    const previous = departure && await this.#previous(record.thread, departure)
+    const paths = record.project?.members.map((member) => member.path) ?? [record.here]
     const deps = await this.#deps.arrival({
       from: record.from,
       folder: workspaceOf(record),
       take: async (handoff, adopt) => {
         if (record.thread !== handoff.thread.id) throw new Error("This handoff names another Thread.")
+        if (departure && previous) {
+          if (threads.lastDeparture(record.thread) !== departure) throw new Error("The Thread has moved on. Keep its current checkout.")
+          // Even a completed move marker may predate a crash and an independent edit.
+          for (const path of paths) await this.#checkReturn(departure, path, previous.get(path), undefined, { move, step: "finished" })
+        }
         const attach = await this.#prepareWorktree(record, handoff.thread.id, threads)
         if (record.following && !this.#deps.finAccess?.allowed()) throw new Error("Device access changed before the Fin arrived.")
         threads.claim({
@@ -379,7 +437,6 @@ export class DeviceArrivals {
         throw new Error("The Fin needs a newer harness to resume its native Session on this device.")
       return records
     }
-    const previous = record.departure && await this.#previous(record.thread, record.departure)
     return {
       ...deps, receive,
       here: (path) => {
@@ -388,7 +445,20 @@ export class DeviceArrivals {
           throw new Error("The move names a repository outside the prepared project.")
         return folder
       },
-      ...previous && { beforeReplace: (path: string) => this.#unchanged(path, previous.get(path)) },
+      ...departure && previous && { returning: {
+        root: record.here,
+        paths,
+        check: ({ path, checkpoint, url }, step) => {
+          if (threads.lastDeparture(record.thread) !== departure || threads.arrivalAnswer(move))
+            throw new Error("The Thread has moved on. Keep its current checkout.")
+          return this.#checkReturn(departure, path, previous.get(path), url, { move, checkpoint, step })
+        },
+        placing: async () => {
+          if (record.placing) throw new Error("Placement was interrupted. Check the project files before moving the Thread again.")
+          record.placing = true
+          await this.#write(record)
+        },
+      } },
     }
   }
 
@@ -435,7 +505,7 @@ export class DeviceArrivals {
       if (!before) {
         try {
           const input = MoveArrivalInputSchema.parse(arrival.args[0])
-          if (input.move !== handoff.move || (input.handoff && input.handoff.move !== handoff.move)) throw new Error("The arrival names another move than its hand-over.")
+          if (record.move !== handoff.move || record.thread !== handoff.thread.id || input.move !== handoff.move || (input.handoff && input.handoff.move !== handoff.move)) throw new Error("The arrival names another move than its hand-over.")
           await arriveMove(await this.#arrivalDeps(record), mapArrival(record, { ...input, handoff }))
         } catch (error) {
           const reason = errorMessage({ error }).slice(0, MOVE_REASON_MAX)
@@ -563,8 +633,8 @@ function workspaceOf(record: ArrivalRecord): string {
 }
 
 /** A folder a call names, as this device has it: its worktree for the device's folder, and the same below it. */
-function mapFolder(record: Pick<ArrivalRecord, "asked" | "here">, path: string): string {
-  return path === record.asked ? record.here : join(record.here, memberPath(record.asked, path))
+export function mapFolder(record: Pick<ArrivalRecord, "asked" | "here">, path: string): string {
+  return path === record.asked ? record.here : joined(record.here, memberPath(record.asked, path))
 }
 
 function mapArrival(record: ArrivalRecord, input: z.infer<typeof MoveArrivalInputSchema>): z.infer<typeof MoveArrivalInputSchema> {

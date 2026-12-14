@@ -284,9 +284,17 @@ without a Cloud entitlement. Cloud projects are read separately when Cloud is ch
 
 Device moves and Cloud returns map each project member relative to its original root, preserving the primary
 repository and rejecting overlapping paths. The picker and mapping understand Windows drives and shares.
-A move still needs paths supported by its carry format. Before reusing a returning device worktree, Mako checks
-its origin and compares the branch, commit, index and working tree with the saved departure. It checks again
-before replacing a checkout. If verification fails, restore the original worktree or choose another device.
+A Windows destination can map the members of a POSIX project onto its own drive. The current carry format
+still requires absolute POSIX paths at the source. A drive or share cannot be serialized as a source root.
+
+The receiver reads the carry and imports each verified bundle into Git before replacing any returning checkout.
+It reuses one bounded bundle file. Before writing, it checks all the old worktrees, then each again in turn.
+It records the intended move, departure, path, origin and checkpoint before each replacement. After an interruption
+it skips a replacement only if that exact worktree has the expected branch, HEAD, index and files. An uncertain
+write stops the return. A later move can build on a verified replacement only after a definite refusal. Independent
+edits stay in place. Save them elsewhere and restore the original worktree before trying again, or choose another
+device. The repositories do not share a filesystem transaction, so an interruption can leave a verified member
+ahead of the others until recovery.
 
 ## 4. What stops a place, and the one action for each
 

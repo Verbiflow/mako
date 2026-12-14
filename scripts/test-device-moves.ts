@@ -8,11 +8,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
+import { MoveCarrySchema } from "@mako/protocol/moves"
 import type { ReceivedRecords } from "@mako/sessions/record-sync"
-import { CloudMoves, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { CloudMoves, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import { PlacedCheckouts, projectMembers } from "@mako/host/conversations/placed-checkouts"
 import { deviceCallArgs } from "@mako/host/conversations/place-link"
-import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveRefuseInputSchema } from "@mako/host/conversations/device-moves"
+import { DeviceArrivals, mapFolder, DeviceHandOverInputSchema, DeviceMoveRefuseInputSchema } from "@mako/host/conversations/device-moves"
 import { MoveReadyInputSchema, type MoveArrivalDeps } from "@mako/host/conversations/move-arrival"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
@@ -59,6 +60,9 @@ type Device = {
   arrivals: DeviceArrivals
   handed?: z.infer<typeof DeviceHandOverInputSchema>
   readHead?: (path: string) => Promise<void>
+  dropSecond?: boolean
+  beforeGit?: (cwd: string, args: readonly string[]) => void
+  beforeRefuse?: () => void
   failOpen?: boolean
   failAttach?: boolean
   onArrived?: () => void
@@ -124,6 +128,10 @@ const devices = new Map<string, Device>()
 const device = (name: string): Device => {
   const id = randomUUID()
   const store = new class extends ThreadStore {
+    override refuse(...args: Parameters<ThreadStore["refuse"]>) {
+      made.beforeRefuse?.()
+      return super.refuse(...args)
+    }
     override attachWorktree(...args: Parameters<ThreadStore["attachWorktree"]>): void {
       super.attachWorktree(...args)
       if (made.failAttach) throw new Error("Interrupted after writing checkout rows")
@@ -151,7 +159,12 @@ const device = (name: string): Device => {
     }(),
     threads: () => store,
     arrival: async ({ from, folder, take }): Promise<MoveArrivalDeps> => ({
-      git,
+      git: new class extends Git {
+        override run(options: Parameters<Git["run"]>[0]) {
+          made.beforeGit?.(options.cwd, options.args)
+          return super.run(options)
+        }
+      }(),
       records: () => ({ id: originals(from), base: originals(from), authorization: "Bearer test" }),
       workspace: () => folder,
       workspaceProblem: () => undefined,
@@ -239,6 +252,7 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
 
 /** `from`'s side of a move: its own `CloudMoves`, with the account's originals and the other device's host. */
 const mover = (from: Device, checkout: (conversation: string) => string | { path: string; project?: string; worktrees: Array<{ path: string }> } | undefined, steps: ThreadMoveStep[] = [], hooks: Partial<CloudMovesOptions> = {}): CloudMoves => {
+  let sentCheckpoints = 0
   const account: ReturnType<CloudMovesOptions["account"]> = {
     token: async () => "token",
     gateway: () => new URL("https://gateway.test"),
@@ -252,7 +266,8 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
     sendDeviceCheckpoint: async (checkpoint: { sha256: string }, file: string) => {
       const key = `/v1/devices/${from.id}/originals/checkpoints/${checkpoint.sha256}`
       const sent = !bundles.has(key)
-      bundles.set(key, readFileSync(file))
+      if (from.dropSecond && ++sentCheckpoints === 2) bundles.delete(key)
+      else bundles.set(key, readFileSync(file))
       return { sent }
     },
     handOverMove: async () => { throw new Error("the cloud carries no move to a device") },
@@ -812,7 +827,128 @@ try {
     assert.deepEqual(linux.store.execution(shopPlaced.session), before)
     sh(secondary, "remote", "set-url", "origin", remoteWeb)
     writeFileSync(join(project, "web", "page.html"), "independent main checkout")
-    const back = await returnShop()
+    const api = join(thread, "api")
+    const first = join(api, "a.txt")
+    const sent = join(here, "api")
+    const initial = readFileSync(first)
+    writeFileSync(join(sent, "a.txt"), "staged on build-box")
+    sh(sent, "add", "a.txt")
+    writeFileSync(join(sent, "a.txt"), "changed on build-box")
+
+    // Exercise the real carry encoding with the two checkpoints from this move. Destination mapping can
+    // use a Windows root independently of whether that same root can be serialized by the sender.
+    const manifest = MoveCarrySchema.parse(JSON.parse(readFileSync(join(sh(sent, "rev-parse", "--absolute-git-dir"), "mako-carry.json"), "utf8")))
+    assert.equal(manifest.repositories.length, 2)
+    const target = { asked: manifest.folder, here: "D:\\worktrees\\shop" }
+    assert.deepEqual(manifest.repositories.map(({ path }) => mapFolder(target, path)), [target.here + "\\api", target.here + "\\web"])
+    for (const folder of ["D:\\projects\\shop", "D:/projects/shop", "\\\\server\\share\\shop"]) {
+      const separator = folder.includes("/") ? "/" : "\\"
+      const repositories = manifest.repositories.map((member, at) => ({ ...member, path: folder + separator + (at ? "web" : "api") }))
+      const encoded = JSON.stringify({ ...manifest, folder, repositories })
+      const rejected = MoveCarrySchema.safeParse(JSON.parse(encoded))
+      assert.deepEqual(rejected.error?.issues.map((issue) => issue.path), [["folder"], ["repositories", 0, "path"], ["repositories", 1, "path"]])
+    }
+
+    linux.dropSecond = true
+    const missing = await returnShop()
+    linux.dropSecond = false
+    assert.match(missing.kind === "kept-here" ? missing.reason : "", /404/)
+    assert.deepEqual(readFileSync(first), initial, "a missing second bundle cannot change the first worktree")
+    assert.deepEqual(readFileSync(local), original)
+    mac.beforeGit = (path, args) => {
+      if (path === secondary && args.includes("unbundle")) throw new Error("ENOSPC importing web")
+    }
+    const full = await returnShop()
+    assert.match(full.kind === "kept-here" ? full.reason : "", /Free up space/)
+    assert.deepEqual(readFileSync(first), initial)
+    assert.deepEqual(readFileSync(local), original)
+
+    // Change the second worktree after all imports and before its replacement.
+    let writes = 0
+    mac.beforeGit = (path, args) => {
+      if (path !== api) return
+      if (args.includes("checkout")) writes++
+      if (writes && args.includes("rev-parse") && args.at(-1) === "HEAD") {
+        assert.equal(readFileSync(first, "utf8"), "changed on build-box")
+        writeFileSync(local, "independent edit")
+      }
+    }
+    const edited = await returnShop()
+    assert.match(edited.kind === "kept-here" ? edited.reason : "", /Save your local changes/)
+    assert.equal(writes, 1)
+    assert.equal(readFileSync(first, "utf8"), "changed on build-box")
+    assert.equal(readFileSync(local, "utf8"), "independent edit")
+    assert.equal(linux.store.execution(shopPlaced.session)?.state, "here")
+    mac.beforeGit = undefined
+    writeFileSync(local, original)
+    const receipt = join(root, mac.name, "moves", "devices", "returns", id, namedUuid(api) + ".json")
+    const saved = readFileSync(receipt, "utf8")
+    assert.ok(mac.handed)
+    for (const altered of [saved.replace(JSON.stringify(api), JSON.stringify(secondary)), saved.replace(mac.handed.move, randomUUID())]) {
+      assert.notEqual(altered, saved)
+      writeFileSync(receipt, altered)
+      const mismatch = await returnShop()
+      assert.match(mismatch.kind === "kept-here" ? mismatch.reason : "", /earlier checkout/)
+      assert.equal(mac.store.arrivalAnswer(MoveIdSchema.parse(mac.handed.move))?.kind, "refused")
+    }
+    writeFileSync(receipt, saved)
+    sh(api, "add", "a.txt")
+    const staged = await returnShop()
+    assert.match(staged.kind === "kept-here" ? staged.reason : "", /the index/)
+    assert.equal(sh(api, "show", ":a.txt"), "changed on build-box")
+    writeFileSync(first, "staged on build-box")
+    sh(api, "add", "a.txt")
+    writeFileSync(first, "changed on build-box")
+
+    const branch = sh(api, "branch", "--show-current")
+    sh(api, "switch", "--quiet", "-c", "independent")
+    const switched = await returnShop()
+    assert.match(switched.kind === "kept-here" ? switched.reason : "", /the branch/)
+    assert.equal(sh(api, "branch", "--show-current"), "independent")
+    if (branch) sh(api, "switch", "--quiet", branch)
+    else sh(api, "switch", "--quiet", "--detach")
+    const head = sh(api, "rev-parse", "HEAD")
+    const committed = sh(api, "commit-tree", "HEAD^{tree}", "-p", head, "-m", "independent")
+    sh(api, "update-ref", "HEAD", committed)
+    const advanced = await returnShop()
+    assert.match(advanced.kind === "kept-here" ? advanced.reason : "", /HEAD/)
+    assert.equal(sh(api, "rev-parse", "HEAD"), committed)
+    sh(api, "update-ref", "HEAD", head)
+
+    // A new attempt can build only on the verified state of the definitively refused one. Lose the
+    // host after its first write, before any answer. The original hand-over resumes from its journal.
+    writeFileSync(join(sent, "a.txt"), "newer change on build-box")
+    const crashed = Promise.withResolvers<void>()
+    let applied = false
+    mac.beforeGit = (path, args) => {
+      if (path !== api) return
+      if (args.includes("checkout")) writes++
+      if (args.includes("read-tree") && args.at(-2) === "--reset" && !args.includes("-u")) applied = true
+      if (applied && args.includes("rev-parse") && args.at(-1) === "HEAD") {
+        applied = false
+        mac.beforeGit = (cwd, command) => { if (cwd === api && command.includes("checkout")) writes++ }
+        mac.beforeRefuse = () => {
+          mac.beforeRefuse = undefined
+          crashed.resolve()
+          throw new Error("Stopped before recording a refusal")
+        }
+        throw new Error("Stopped after the first repository was replaced")
+      }
+    }
+    const returning = returnShop()
+    await Promise.race([crashed.promise, returning.then((result) => assert.fail(JSON.stringify(result)))])
+    assert.equal(readFileSync(first, "utf8"), "newer change on build-box")
+    assert.deepEqual(readFileSync(local), original)
+    assert.ok(mac.handed)
+    const returningId = MoveIdSchema.parse(mac.handed.move)
+    assert.equal(mac.store.arrivalAnswer(returningId), undefined)
+    mac.arrivals = mac.restart()
+    await mac.arrivals.resume()
+    const back = await returning
+    assert.equal(mac.store.arrivalAnswer(returningId)?.kind, "claimed", JSON.stringify(back))
+    assert.equal(writes, 2, "each attempt wrote the first member once, including recovery")
+    assert.equal(sh(api, "show", ":a.txt"), "staged on build-box")
+    assert.equal(readFileSync(first, "utf8"), "newer change on build-box")
     assert.equal(readFileSync(join(project, "web", "page.html"), "utf8"), "independent main checkout")
     assert.equal(back.kind, "moved", JSON.stringify(back))
     assert.equal(readFileSync(join(thread, "web", "page.html"), "utf8"), "<p>changed again on build-box</p>\n", "back into the project worktree it left on the studio")
