@@ -10,6 +10,7 @@ import { MOVE_CHECKPOINT_MAX_BYTES, MoveAnswerSchema, MoveCarrySchema, MoveCheck
 import { RECIPE_WIRE_BYTES, recipeFits } from "../dist/recipes.js"
 import { recipesOverHttp } from "../dist/recipes-http.js"
 import { createFakeGateway } from "../dist/fake-gateway.js"
+import { directRoutedSession } from "../dist/direct-routes.js"
 import { sessionStream, streamConversation } from "../dist/socket.js"
 import { AccountEventSchema } from "../dist/account-events.js"
 import { AccessChoicesAnswerSchema, AccessChoosingSchema, applyAccessChoosing, sameAccessChoices } from "../dist/access-choices.js"
@@ -1259,6 +1260,116 @@ function socketPair() {
   })
   return [near, far]
 }
+
+describe("direct route selection", () => {
+  const lan = { kind: "lan", url: "wss://one.example.com" }
+  const other = { kind: "lan", url: "wss://two.example.com" }
+  const tail = { kind: "tailnet", url: "wss://tail.example.com" }
+  const turn = () => new Promise((resolve) => setImmediate(resolve))
+
+  async function start(t, open) {
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    const gateway = []
+    const opened = []
+    const session = directRoutedSession({
+      async call(operation) {
+        gateway.push(operation.id)
+        return answer(operation, "gateway")
+      },
+      wake() {},
+      close() {},
+    }, {
+      learn: async () => ({ runtimeId: laptop.runtimeId, routes: [lan, other, tail, lan] }),
+      usable: () => true,
+      open(route) {
+        opened.push(route)
+        return open(route)
+      },
+    })
+    t.after(() => session.close())
+    const first = call(laptop, {})
+    await session.call(first)
+    await turn()
+    return { session, first, gateway, opened }
+  }
+
+  test("a healthy LAN needs one socket, released even if no direct call follows", async (t) => {
+    const [near, peer] = socketPair()
+    const { session, opened } = await start(t, () => near)
+    peer.send(PONG)
+    await turn()
+    t.mock.timers.tick(3_000)
+    assert.deepEqual(opened, [lan])
+    assert.equal(session.routeOf(laptop.runtimeId).kind, "lan")
+    session.close()
+    assert.equal(peer.readyState, 3)
+  })
+
+  test("a silent LAN yields to the tailnet and only the winning socket carries new calls", async (t) => {
+    const [local, silent] = socketPair()
+    const [remote, peer] = socketPair()
+    const received = []
+    peer.addEventListener("message", ({ data }) => received.push(data))
+    const { session, first, gateway, opened } = await start(t, (route) => route === lan ? local : remote)
+    assert.deepEqual(opened, [lan])
+    session.wake()
+    t.mock.timers.tick(500)
+    await turn()
+    assert.deepEqual(opened, [lan, tail])
+    assert.deepEqual(received, [PING])
+    peer.send(PONG)
+    silent.send(PONG)
+    await turn()
+    assert.equal(silent.readyState, 3)
+    t.mock.timers.tick(3_000)
+    const next = call(laptop, {})
+    const lost = session.call(next)
+    await turn()
+    assert.deepEqual(opened, [lan, tail])
+    assert.deepEqual(received, [PING, encodeClientFrame({ type: "call", operation: next })])
+    peer.close()
+    assert.equal((await lost).problem.outcome, "unknown")
+    assert.deepEqual(gateway, [first.id], "a disconnect never replays the new operation")
+  })
+
+  test("removal cancels both probes and closes a late socket without pinging it", async (t) => {
+    const [local] = socketPair()
+    const [late, peer] = socketPair()
+    const pending = Promise.withResolvers()
+    const sent = t.mock.method(late, "send")
+    const { session, opened } = await start(t, (route) => route === lan ? local : pending.promise)
+    t.mock.timers.tick(500)
+    assert.deepEqual(opened, [lan, tail])
+    session.removed(laptop.runtimeId)
+    assert.equal(local.readyState, 3)
+    pending.resolve(late)
+    await turn()
+    assert.equal(sent.mock.callCount(), 0)
+    assert.equal(peer.readyState, 3)
+    session.wake()
+    t.mock.timers.tick(10_000)
+    assert.deepEqual(opened, [lan, tail])
+    assert.equal(session.routeOf(laptop.runtimeId).why, "removed")
+  })
+
+  test("a failure frees its place immediately and a pending open cannot hold up backoff", async (t) => {
+    const pending = Promise.withResolvers()
+    const { session, opened } = await start(t, (route) => {
+      if (route === tail) return pending.promise
+      throw new Error("unreachable")
+    })
+    assert.deepEqual(opened, [lan, tail])
+    t.mock.timers.tick(3_000)
+    assert.deepEqual(opened, [lan, tail, other], "each address was tried once")
+    const state = session.routeOf(laptop.runtimeId)
+    assert.equal(state.why, "unreachable")
+    assert.equal(state.failures, 1)
+    const [late] = socketPair()
+    pending.resolve(late)
+    await turn()
+    assert.equal(late.readyState, 3)
+  })
+})
 
 /** Serves a gateway's runtime links and client sessions over the far ends of socket pairs. */
 function servedOverSockets(gateway) {

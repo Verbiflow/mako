@@ -29,7 +29,7 @@ import type { SshOpenRequest, SshStream } from "./ssh.js"
  * - **Credentials.** A direct connection offers the same connection token the gateway takes, as the same subprotocol,
  *   and renews it in the socket the same way; the device checks it against the account's published keys. Nothing a
  *   direct listener answers is open without one.
- * - **Choosing.** Each route is tried in turn (`lan` first), opened and pinged; one that answers within
+ * - **Choosing.** LAN gets a head start. At most two routes open and ping at once. The first to answer within
  *   `DIRECT_PROBE_MS` carries the runtime's calls and live streams from then on.
  * - **Falling back.** A direct connection that closes or goes silent ends: its subscriptions end, and their followers
  *   follow again at once, on the gateway; a call lost with it is answered unknown, as on any dropped connection, and its
@@ -78,6 +78,8 @@ export const DIRECT_SEQ_BASE = 2 ** 52
 
 /** A route that doesn't open and answer a ping in this long isn't taken. */
 export const DIRECT_PROBE_MS = 2_500
+/** Give a nearby listener time to answer without making a second connection on every healthy LAN. */
+const HEAD_START_MS = 100
 /** After a route failed, or none answered, it's tried again after each of these in turn, the last repeating. */
 export const DIRECT_RETRY_MS = [2_000, 10_000, 30_000, 60_000, 300_000] as const
 /** A device with no direct route (an older build, or none on this network) is asked again this often. */
@@ -123,8 +125,8 @@ type Device = {
   runtimeId: string
   state: DirectRouteState
   session: ClientSessionOverSockets | undefined
-  /** The ask or probe under way, so a runtime is asked one way at a time. */
-  pending: boolean
+  /** One lookup and its probes per runtime, cancelled together on removal or close. */
+  pending?: AbortController
   timer: ReturnType<typeof setTimeout> | undefined
   failures: number
   routed: Set<Routed>
@@ -153,9 +155,9 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     options.changed?.(device.runtimeId, state)
   }
 
-  const schedule = (device: Device, ms: number) => {
+  const schedule = (device: Device, ms: number, run: () => void) => {
     clearTimeout(device.timer)
-    device.timer = setTimeout(() => void reach(device), ms)
+    device.timer = setTimeout(run, ms)
     device.timer.unref?.()
   }
 
@@ -179,32 +181,46 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const wait = why === "none" ? DIRECT_RELEARN_MS : retryMs[Math.min(device.failures - 1, retryMs.length - 1)]!
     set(device, { via: "gateway", why, retryAt: now() + wait, failures: device.failures })
     moveStreams(device)
-    if (!device.closed && !closed) schedule(device, wait)
+    if (!device.closed && !closed) schedule(device, wait, () => void reach(device))
   }
 
-  /** Asks the device how it's reached and tries each route it can use in turn; the first that answers carries it. */
   const reach = async (device: Device) => {
     if (device.pending || device.closed || closed) return
-    device.pending = true
+    const pending = new AbortController()
+    device.pending = pending
     clearTimeout(device.timer)
-    try {
-      if (device.state.via === "gateway") set(device, { ...device.state, why: device.state.why === "none" ? "none" : "asking" })
-      const said = await options.learn(device.runtimeId).catch(() => undefined)
-      const routes = (said?.runtimeId === device.runtimeId ? said.routes : []).filter((route) => options.usable(route))
-      routes.sort((a, b) => DIRECT_ROUTE_KINDS.indexOf(a.kind) - DIRECT_ROUTE_KINDS.indexOf(b.kind))
-      if (!routes.length) return down(device, "none")
-      for (const route of routes) {
-        const socket = await probe(() => options.open(route, { kind: "runtime", runtimeId: device.runtimeId }), probeMs)
-        if (!socket || device.closed || closed) {
-          socket?.close(1000, "done")
-          continue
-        }
-        return up(device, route, socket)
-      }
-      down(device, "unreachable")
-    } finally {
-      device.pending = false
+    if (device.state.via === "gateway") set(device, { ...device.state, why: device.state.why === "none" ? "none" : "asking" })
+    const said = await options.learn(device.runtimeId).catch(() => undefined)
+    if (pending.signal.aborted) return
+    const routes = (said?.runtimeId === device.runtimeId ? said.routes : []).filter((route) => options.usable(route))
+    // Try one of each kind before a second interface on the same network.
+    const preferred = DIRECT_ROUTE_KINDS.map((kind) => routes.find((route) => route.kind === kind))
+    const order: DirectRoute[] = []
+    for (const route of [...preferred, ...routes]) {
+      if (route && !order.some((other) => other.url === route.url)) order.push(route)
     }
+    let active = 0
+    const next = () => {
+      if (pending.signal.aborted) return
+      clearTimeout(device.timer)
+      const route = order.shift()
+      if (!route) {
+        if (active) return
+        device.pending = undefined
+        return down(device, routes.length ? "unreachable" : "none")
+      }
+      active += 1
+      if (active < 2 && order.length) schedule(device, HEAD_START_MS, next)
+      void probe(() => options.open(route, { kind: "runtime", runtimeId: device.runtimeId }), probeMs, pending.signal, (socket) => {
+        active -= 1
+        if (!socket) return next()
+        clearTimeout(device.timer)
+        device.pending = undefined
+        pending.abort()
+        up(device, route, socket)
+      })
+    }
+    next()
   }
 
   const up = (device: Device, route: DirectRoute, first: MessageSocket) => {
@@ -213,7 +229,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const lost = () => {
       if (device.session === session) down(device, "unreachable", now() - since)
     }
-    const session: ClientSessionOverSockets = clientSessionOverSockets(async (endpoint) => {
+    const connected = clientSessionOverSockets(async (endpoint) => {
       // The probed socket is the session's first; a later one is opened only while the route is still the one up.
       const socket = handed ?? (device.session === session ? await options.open(route, endpoint) : undefined)
       handed = undefined
@@ -225,6 +241,14 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       // The device said why it's closing (a token that ran out): the gateway carries on while a fresh one is fetched.
       onClosing: lost,
     })
+    const session: ClientSessionOverSockets = {
+      ...connected,
+      close() {
+        // The session only takes the probed socket on its first call or subscription.
+        handed?.close(1000, "done")
+        connected.close()
+      },
+    }
     // Watched from the probe on, whether or not the session has used it yet.
     first.addEventListener("close", lost)
     device.session = session
@@ -232,10 +256,19 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     moveStreams(device)
   }
 
+  const stop = (device: Device) => {
+    device.closed = true
+    clearTimeout(device.timer)
+    device.pending?.abort()
+    const session = device.session
+    device.session = undefined
+    session?.close()
+  }
+
   const deviceOf = (runtimeId: string): Device => {
     let device = devices.get(runtimeId)
     if (device) return device
-    device = { runtimeId, state: { via: "gateway", why: "asking", failures: 0 }, session: undefined, pending: false, timer: undefined, failures: 0, routed: new Set(), closed: false }
+    device = { runtimeId, state: { via: "gateway", why: "asking", failures: 0 }, session: undefined, timer: undefined, failures: 0, routed: new Set(), closed: false }
     devices.set(runtimeId, device)
     void reach(device)
     return device
@@ -310,11 +343,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     },
     close() {
       closed = true
-      for (const device of devices.values()) {
-        device.closed = true
-        clearTimeout(device.timer)
-        device.session?.close()
-      }
+      for (const device of devices.values()) stop(device)
       gateway.close()
     },
     routeOf(runtimeId) {
@@ -322,54 +351,64 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     },
     removed(runtimeId) {
       // Held closed, so a later call or stream for it never asks it for routes again.
-      const device = devices.get(runtimeId) ?? { runtimeId, state: { via: "gateway", why: "removed", failures: 0 }, session: undefined, pending: false, timer: undefined, failures: 0, routed: new Set<Routed>(), closed: true }
+      const device = devices.get(runtimeId) ?? { runtimeId, state: { via: "gateway", why: "removed", failures: 0 }, session: undefined, timer: undefined, failures: 0, routed: new Set<Routed>(), closed: true }
       devices.set(runtimeId, device)
-      device.closed = true
-      clearTimeout(device.timer)
-      const session = device.session
-      device.session = undefined
-      session?.close()
+      stop(device)
       set(device, { via: "gateway", why: "removed", failures: device.failures })
       moveStreams(device)
     },
   }
 }
 
-/**
- * Opens a socket and pings it: the socket once it answers within `ms` (anything heard counts), else undefined, closed.
- * A device's direct listener answers nothing before it took the token, so an answer is the device taking this client.
- */
-async function probe(open: () => MessageSocket | Promise<MessageSocket>, ms: number): Promise<MessageSocket | undefined> {
-  let socket: MessageSocket
+/** Only a pong on the authenticated socket qualifies. Its deadline includes waiting for open() itself. */
+async function probe(
+  open: () => MessageSocket | Promise<MessageSocket>,
+  ms: number,
+  signal: AbortSignal,
+  answer: (socket?: MessageSocket) => void
+) {
+  let socket: MessageSocket | undefined
+  let settled = false
+  const discard = () => {
+    try {
+      socket?.close(1000, "done")
+    } catch {
+      // A socket that never opened may already be gone.
+    }
+  }
+  const finish = (winner?: MessageSocket) => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    signal.removeEventListener("abort", fail)
+    if (!winner) discard()
+    if (!signal.aborted) answer(winner)
+  }
+  const fail = () => finish()
+  const timer = setTimeout(fail, ms)
+  timer.unref?.()
+  signal.addEventListener("abort", fail, { once: true })
   try {
     socket = await open()
   } catch {
-    return undefined
+    return fail()
   }
-  return new Promise((resolve) => {
-    let settled = false
-    const settle = (answer: MessageSocket | undefined) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (!answer) {
-        try {
-          socket.close(1000, "done")
-        } catch {
-          // Closing one that never opened: nothing to close.
-        }
-      }
-      resolve(answer)
-    }
-    const timer = setTimeout(() => settle(undefined), ms)
-    timer.unref?.()
-    socket.addEventListener("open", () => socket.send(PING))
-    socket.addEventListener("message", (event) => {
-      if (event.data === PONG) settle(socket)
-    })
-    socket.addEventListener("close", () => settle(undefined))
-    socket.addEventListener("error", () => settle(undefined))
-    if (socket.readyState === 1) socket.send(PING)
+  // Closing a connecting socket can emit an error, even if it arrived after cancellation.
+  socket.addEventListener("error", fail)
+  if (settled) return discard()
+  socket.addEventListener("close", fail)
+  socket.addEventListener("message", (event) => {
+    if (event.data === PONG) finish(socket)
   })
+  const ping = () => {
+    if (settled || !socket) return
+    try {
+      socket.send(PING)
+    } catch {
+      fail()
+    }
+  }
+  if (socket.readyState === 1) ping()
+  else if (socket.readyState === 0) socket.addEventListener("open", ping)
+  else fail()
 }
-

@@ -52,7 +52,7 @@ way in to a cloud machine.
 
 A client asks the device itself, through the gateway, with the passive host
 call `mako:direct-routes` (`contracts/direct-routes.ts`). The answer
-(`DirectRoutesSchema`, `@mako/protocol/direct-routes`) lists up to two routes:
+(`DirectRoutesSchema`, `@mako/protocol/direct-routes`) lists routes of two kinds:
 
 - **`lan`**: `wss://<private IPv4>:<port>`, with the device's own self-signed
   certificate.
@@ -196,16 +196,21 @@ answers.
 session. The person never sees which way a call went.
 
 1. **First contact.** The first call to a runtime goes through the gateway
-   while the routes are asked for. The client tries `lan` first, then
-   `tailnet`. It opens each, pings it, and waits up to `DIRECT_PROBE_MS`
-   (2.5 s). The first route that answers carries the runtime's calls and live
-   streams. Streams that were on the gateway end, and their followers follow
-   again on the direct route.
+   while the client asks for routes. A LAN address gets a 100 ms head start.
+   If it stays silent, the client tries the tailnet before any additional LAN
+   addresses. A failed probe frees its place immediately. The client probes
+   at most two addresses at once per runtime, each for up to 2.5 seconds
+   (`DIRECT_PROBE_MS`), including opening the authenticated socket.
+   Only probes race. The first socket to answer the ping carries new calls
+   and live streams. The client closes the others and cancels outstanding
+   probes on removal or shutdown. Streams that were on the gateway end,
+   and their followers follow again on the direct route.
 2. **Falling back.** The direct connection may close, go silent past the
    heartbeat, or be told `closing`. Then its streams end, and their followers
    follow again at once through the gateway. A call in flight is answered
-   unknown, as on any dropped socket, and the caller repeats it under the same
-   operation ID. The repeat goes through the gateway. The device runs one
+   unknown, as on any dropped socket. The router never resends it. If the
+   caller repeats the same operation ID while the route is down, the repeat
+   goes through the gateway. The device runs one
    operation once, whichever way it came (`CarriedOperations` is shared by the
    gateway link and the direct listener), so the repeat joins the run already
    under way. A call that went first through the gateway stays there for its
@@ -236,6 +241,9 @@ loopback (`npm run bench:sync-latency -- --direct`).
 
 ## Tests and proof
 
+- `packages/protocol/test/run.mjs` uses paired sockets and a fake clock to
+  cover the LAN head start, a silent LAN, cancellation, late socket opens
+  and no automatic replay on disconnect.
 - `scripts/test-direct-routes.ts` (in `test:cloud-conversations`) runs a real
   listener on loopback with tokens signed as the gateway signs them. It covers:
   - token refusals: none, another account, another key, expired, another
