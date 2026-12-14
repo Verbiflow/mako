@@ -1,7 +1,8 @@
-import { constants } from "node:fs"
+import { constants, linkSync, rmSync } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
 import { copyFile, mkdir, readdir, rename, rm, stat, utimes } from "node:fs/promises"
 import { join } from "node:path"
+import { onWindows } from "./platform.js"
 import { makoUserRoot } from "./mako-root.js"
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite"
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib"
@@ -385,14 +386,42 @@ function newerView(db: DatabaseSync): boolean {
   }
 }
 
-/** Whether the view file at `file` is a newer Mako's (`newerView`); false when there's none or it can't be read. */
+/**
+ * Windows locks the name SQLite opens against replacement. Each reader opens a private hard link to the finished
+ * database, so a writer can still rename a new view into place and this reader can finish paging the old one.
+ * Views never change in place. A link left by a crash goes with the cache's other temporary files.
+ */
+class ViewReader extends DatabaseSync {
+  private constructor(file: string, private readonly link?: string) {
+    super(link ?? file, { readOnly: true })
+  }
+
+  static forFile(file: string): ViewReader {
+    if (!onWindows()) return new ViewReader(file)
+    const link = `${file}.${randomUUID()}.tmp`
+    linkSync(file, link)
+    try {
+      return new ViewReader(file, link)
+    } catch (error) {
+      rmSync(link, { force: true })
+      throw error
+    }
+  }
+
+  override close(): void {
+    super.close()
+    if (this.link) rmSync(this.link, { force: true })
+  }
+}
+
+/** Leave a newer build's view alone. Where we can't open a reader to check, keep our decode in memory. */
 function newerViewFile(file: string): boolean {
   let db: DatabaseSync | undefined
   try {
-    db = new DatabaseSync(file, { readOnly: true })
+    db = ViewReader.forFile(file)
     return newerView(db)
-  } catch {
-    return false
+  } catch (error) {
+    return onWindows() && !(error instanceof Error && "code" in error && error.code === "ENOENT")
   } finally {
     db?.close()
   }
@@ -463,8 +492,8 @@ function memoryBytes(db: DatabaseSync): number {
  */
 export class ViewCache {
   private writes: Promise<void> = Promise.resolve()
-  /** Views open for reading, by session path, with the file each was opened from; newest use last. */
-  private open = new Map<string, { view: View; ino: number }>()
+  /** Readers by path and file identity. A replacement can leave the previous reader in use until it ages out. */
+  private open = new Map<string, View>()
   /** A catalog without a folder keeps its views here, newest use last. */
   private memory = new Map<string, { view: View | WholeView; bytes: number }>()
 
@@ -482,11 +511,6 @@ export class ViewCache {
     const view = await this.opened(path)
     if (!view) return null
     if (!sameStamp(view.meta, stamp) || (current && view.meta.translator !== this.translator(view.meta.ref.harness))) return null
-    const open = this.open.get(path)
-    if (open) {
-      this.open.delete(path)
-      this.open.set(path, open)
-    }
     if (this.folder) {
       const now = new Date()
       await utimes(this.file(path), now, now).catch(() => undefined)
@@ -573,7 +597,7 @@ export class ViewCache {
     for (const file of await this.files()) {
       let db: DatabaseSync | undefined
       try {
-        db = new DatabaseSync(file.path, { readOnly: true })
+        db = ViewReader.forFile(file.path)
         const meta = readMeta(db)
         if (meta) views.push({ ...meta, file: file.path, size: file.size, usedAt: file.usedAt })
       } catch {
@@ -612,7 +636,7 @@ export class ViewCache {
 
   /** Closes every view held open. */
   close(): void {
-    for (const { view } of this.open.values()) view.close()
+    for (const view of this.open.values()) view.close()
     this.open.clear()
     for (const held of this.memory.values()) held.view.close()
     this.memory.clear()
@@ -624,15 +648,18 @@ export class ViewCache {
     if (held) return held.view
     if (!this.folder) return null
     const file = this.file(path)
-    const info = await stat(file).catch(() => null)
-    const open = this.open.get(path)
-    // A view written again is a new file: the one open is of what was there.
-    if (open && info?.ino === open.ino) return open.view
-    if (open) this.forget(path)
+    const info = await stat(file, { bigint: true }).catch(() => null)
     if (!info) return null
+    const key = `${path}\0${info.ino}`
+    const open = this.open.get(key)
+    if (open) {
+      this.open.delete(key)
+      this.open.set(key, open)
+      return open
+    }
     let db: DatabaseSync
     try {
-      db = new DatabaseSync(file, { readOnly: true })
+      db = ViewReader.forFile(file)
     } catch {
       return null
     }
@@ -644,18 +671,26 @@ export class ViewCache {
       return null
     }
     const view = new View(meta, db)
-    this.open.set(path, { view, ino: info.ino })
+    this.open.set(key, view)
     while (this.open.size > OPEN_VIEWS) {
       const [oldest] = this.open.keys()
       if (oldest === undefined) break
-      this.forget(oldest)
+      this.open.get(oldest)?.close()
+      this.open.delete(oldest)
     }
     return view
   }
 
   private forget(path: string): void {
-    this.open.get(path)?.view.close()
-    this.open.delete(path)
+    for (const [key, view] of this.open) {
+      if (view.meta.path !== path) continue
+      view.close()
+      this.open.delete(key)
+    }
+    this.forgetMemory(path)
+  }
+
+  private forgetMemory(path: string): void {
     this.memory.get(path)?.view.close()
     this.memory.delete(path)
   }
@@ -702,7 +737,7 @@ export class ViewCache {
       await rm(temporary, { force: true })
       throw error
     }
-    this.forget(meta.path)
+    this.forgetMemory(meta.path)
     await this.evict()
   }
 
@@ -725,7 +760,7 @@ export class ViewCache {
       await rm(temporary, { force: true })
       throw error
     }
-    this.forget(meta.path)
+    this.forgetMemory(meta.path)
     if (this.unread) {
       // The kept part's unread records and the tail's: what the view holds now, read from it.
       const view = await this.opened(meta.path)
@@ -768,7 +803,15 @@ export class ViewCache {
       if (name.endsWith(".tmp")) {
         // A write a crash cut short; one under way is younger than a minute.
         const info = await stat(path).catch(() => null)
-        if (info && Date.now() - info.mtimeMs > 60_000) await rm(path, { force: true })
+        if (info && Date.now() - info.mtimeMs > 60_000) {
+          try {
+            await rm(path, { force: true })
+          } catch (error) {
+            // A reader's link shares the view's timestamp and stays locked until that reader closes.
+            if (onWindows() && error instanceof Error && "code" in error && error.code === "EBUSY") return null
+            throw error
+          }
+        }
         return null
       }
       if (!name.endsWith(EXTENSION)) return null
