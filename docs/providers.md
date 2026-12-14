@@ -332,6 +332,9 @@ most one more place per ten seconds. A restarting host reads pressure
 before releasing local Fins. Their exit and crash continuations reacquire
 a place, one per room reading while busy, or immediately when idle.
 Stop and closure still win, and ordinary Threads need no Fin place.
+When the account replays changes to cloud Fin limits, all changes during
+one pending read share a single follow-up. The earlier answer stays out of
+the cache. Signing out cancels the follow-up.
 The slower `CapacityGovernor` also responds to sustained pressure (memory
 pressure or swap, heat, the person's own work, disk; a 5-minute average,
 held 3 minutes, then a Fin a minute, never below half) and brings it back
