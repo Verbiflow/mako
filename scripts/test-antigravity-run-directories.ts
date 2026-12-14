@@ -4,7 +4,9 @@
 // `scripts/prove-antigravity-concurrent-turns.ts`; this one runs no agy.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises"
+import fs, { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
+import { mock } from "node:test"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -14,6 +16,12 @@ import { SIGN_IN_FILE, withAgyUsageHome } from "@mako/host/harnesses/antigravity
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { antigravityAccounts } from "@mako/host/harnesses/antigravity/accounts"
+import { antigravityMcp } from "@mako/host/harnesses/antigravity/mcp"
+import { codexMcpSource } from "@mako/host/harnesses/codex/mcp"
+import { codexAccountCapability } from "@mako/host/harnesses/codex/accounts"
+import { createProviderHost } from "@mako/host/harnesses/host"
+import { toolHarnesses } from "@mako/host/harnesses/tool-harnesses"
+import { mcpRegistry } from "@mako/host/tools/mcp-registry"
 import { AGY_CLI_DATA, AGY_RUNS, AntigravityProvider, agyConversationPath, agyRunDirectory } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
@@ -54,6 +62,43 @@ async function replace(path: string, value: string) {
   await rename(path + ".next", path)
 }
 
+// Before Codex starts its app-server, MCP discovery prepares every source's account, including a
+// selected Antigravity key. Use real account selection but never look up or start either executable.
+async function codexPreparation(key: string) {
+  const userRoot = join(scratch, "mcp")
+  const host = createProviderHost({ userRoot })
+  const root = new AccountRoot(userRoot)
+  const accounts = antigravityAccounts(root, memorySecrets())
+  host.accountCapabilities.register(codexAccountCapability(root, host.discovery))
+  host.accountCapabilities.register(accounts)
+  for (const source of [codexMcpSource, antigravityMcp]) host.mcpSources.register({ ...source, command: () => null, cliList: null })
+  await accounts.addApiKey!(key, "fixture")
+  await root.writeSelection("antigravity", key)
+  const previous = process.env.GEMINI_HOME
+  const native = fs.symlink
+  try {
+    process.env.GEMINI_HOME = gemini
+    if (windows) {
+      // Even when the runner permits ordinary symlinks, only a real junction may succeed here.
+      mock.method(fs, "symlink", async (...args: Parameters<typeof native>) => {
+        if (args[2] !== "junction") throw Object.assign(new Error("symlink denied"), { code: "EPERM" })
+        return native(...args)
+      })
+      syncBuiltinESMExports()
+    }
+    const snapshot = await mcpRegistry(toolHarnesses(host)).discover(scratch, "codex")
+    assert.deepEqual(snapshot.providers.map(({ id, account }) => [id, account]), [["codex", "default"], ["antigravity", key]])
+    console.log("PASS: Codex MCP preparation includes the selected Antigravity account")
+  } finally {
+    if (windows) {
+      mock.restoreAll()
+      syncBuiltinESMExports()
+    }
+    if (previous === undefined) delete process.env.GEMINI_HOME
+    else process.env.GEMINI_HOME = previous
+  }
+}
+
 try {
   if (standardUser) {
     assert.ok(windows)
@@ -72,11 +117,12 @@ try {
     if (allowed) await unlink(probe)
     console.log(`This Windows user ${allowed ? "can" : "cannot"} make ordinary directory symlinks`)
   }
-  const keyed = "mako-antigravity-key." + RUNNING
+  const key = "key." + RUNNING
+  const keyed = "mako-antigravity-" + key
   const old = join(gemini, keyed, "conversations")
   await mkdir(old, { recursive: true })
   await writeFile(join(old, "legacy"), "keep")
-  await ensureAgyAccountDirectory(gemini, keyed)
+  await codexPreparation(key)
   await Promise.all([ensureAgyAccountDirectory(gemini, keyed), ensureAgyAccountDirectory(gemini, keyed)])
   assert.equal(await readFile(join(shared, "conversations", "legacy"), "utf8"), "keep")
   const elsewhere = join(scratch, "other")

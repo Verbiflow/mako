@@ -418,6 +418,10 @@ what proves it.
 
 ### Antigravity on Windows
 
+A Codex start prepares its MCP server list before starting the app-server. Discovery resolves the account for each
+source, including a selected Antigravity key. A failure to prepare that key's folders can therefore stop Codex
+before it starts. The account test exercises this path with both executables disabled.
+
 A standard Windows account can share the conversation store without Developer Mode. Directory junctions connect
 each account’s conversations, artifacts, annotations and implicit context to the default store. Concurrent launches
 and idle model lookups get separate summaries and logs. Their other directories point to the selected account’s
