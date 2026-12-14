@@ -1,6 +1,6 @@
-import { constants, linkSync, rmSync } from "node:fs"
+import { constants, rmSync } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
-import { copyFile, mkdir, readdir, rename, rm, stat, utimes } from "node:fs/promises"
+import { copyFile, link, mkdir, readdir, rename, rm, stat, utimes } from "node:fs/promises"
 import { join } from "node:path"
 import { onWindows } from "./platform.js"
 import { makoUserRoot } from "./mako-root.js"
@@ -392,33 +392,56 @@ function newerView(db: DatabaseSync): boolean {
  * Views never change in place. A link left by a crash goes with the cache's other temporary files.
  */
 class ViewReader extends DatabaseSync {
-  private constructor(file: string, private readonly link?: string) {
-    super(link ?? file, { readOnly: true })
+  private constructor(file: string, private readonly snapshot?: string) {
+    super(snapshot ?? file, { readOnly: true })
   }
 
-  static forFile(file: string): ViewReader {
+  static async forFile(file: string): Promise<ViewReader> {
     if (!onWindows()) return new ViewReader(file)
-    const link = `${file}.${randomUUID()}.tmp`
-    linkSync(file, link)
+    const snapshot = `${file}.${randomUUID()}.tmp`
     try {
-      return new ViewReader(file, link)
+      await link(file, snapshot)
     } catch (error) {
-      rmSync(link, { force: true })
+      if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "EEXIST")) throw error
+      // Some volumes cannot make hard links. Keep the same private name and copy off the daemon's event loop.
+      await copyFile(file, snapshot, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
+    }
+    try {
+      return new ViewReader(file, snapshot)
+    } catch (error) {
+      discardSnapshot(snapshot)
       throw error
     }
   }
 
   override close(): void {
-    super.close()
-    if (this.link) rmSync(this.link, { force: true })
+    try {
+      super.close()
+    } catch {
+      // A read-only handle has no pending writes. Other readers must still be closed.
+    }
+    if (this.snapshot) discardSnapshot(this.snapshot)
   }
 }
 
+/** The next sweep can remove a leftover. Cleanup must never replace a read or publication error. */
+function discardSnapshot(path: string): void {
+  try {
+    rmSync(path, { force: true })
+  } catch {
+    // The file can still be locked on Windows.
+  }
+}
+
+async function discardFile(path: string): Promise<boolean> {
+  return rm(path, { force: true }).then(() => true, () => false)
+}
+
 /** Leave a newer build's view alone. Where we can't open a reader to check, keep our decode in memory. */
-function newerViewFile(file: string): boolean {
+async function newerViewFile(file: string): Promise<boolean> {
   let db: DatabaseSync | undefined
   try {
-    db = ViewReader.forFile(file)
+    db = await ViewReader.forFile(file)
     return newerView(db)
   } catch (error) {
     return onWindows() && !(error instanceof Error && "code" in error && error.code === "ENOENT")
@@ -560,6 +583,7 @@ export class ViewCache {
   async continued(path: string, stamp: ViewStamp, read: (from: ResumePoint, after: string | undefined) => Promise<ThreadTail | null>): Promise<View | WholeView | null> {
     if (!this.folder) return null
     await this.writes
+    if (this.memory.has(path)) return null
     const previous = await this.opened(path)
     const from = previous?.meta.resume
     if (!previous || !from || previous.meta.translator !== this.translator(previous.meta.ref.harness) || stamp.bytes < previous.meta.bytes || sameStamp(previous.meta, stamp)) return null
@@ -597,7 +621,7 @@ export class ViewCache {
     for (const file of await this.files()) {
       let db: DatabaseSync | undefined
       try {
-        db = ViewReader.forFile(file.path)
+        db = await ViewReader.forFile(file.path)
         const meta = readMeta(db)
         if (meta) views.push({ ...meta, file: file.path, size: file.size, usedAt: file.usedAt })
       } catch {
@@ -659,15 +683,21 @@ export class ViewCache {
     }
     let db: DatabaseSync
     try {
-      db = ViewReader.forFile(file)
+      db = await ViewReader.forFile(file)
     } catch {
       return null
+    }
+    // Another request can finish opening this same view while Windows makes the snapshot.
+    const opened = this.open.get(key)
+    if (opened) {
+      db.close()
+      return opened
     }
     const meta = readMeta(db)
     if (!meta || meta.path !== path) {
       const newer = newerView(db)
       db.close()
-      if (!newer) await rm(file, { force: true })
+      if (!newer) await discardFile(file)
       return null
     }
     const view = new View(meta, db)
@@ -697,7 +727,7 @@ export class ViewCache {
 
   private async writeNow(meta: Omit<ViewMeta, "total" | "chars">, thread: Thread): Promise<void> {
     this.noteUnread(meta, thread.entries)
-    if (!this.folder || newerViewFile(this.file(meta.path))) {
+    if (!this.folder || await newerViewFile(this.file(meta.path))) {
       const chars = thread.entries.reduce((sum, entry) => sum + entryChars(entry), 0)
       if (chars <= WHOLE_VIEW_CHARS) {
         this.forget(meta.path)
@@ -722,45 +752,40 @@ export class ViewCache {
       return
     }
     await mkdir(this.folder, { recursive: true })
-    const file = this.file(meta.path)
+    await this.publish(meta.path, "build", (db) => build(db, meta, thread))
+    await this.evict()
+  }
+
+  /** Only a completed, closed database replaces the published view. */
+  private async publish(path: string, mode: "build" | "extend", write: (db: DatabaseSync) => Steps<ViewMeta>): Promise<void> {
+    const file = this.file(path)
     const temporary = `${file}.${randomUUID()}.tmp`
     try {
+      if (mode === "extend") await copyFile(file, temporary, constants.COPYFILE_FICLONE)
       const db = new DatabaseSync(temporary)
       try {
         db.exec("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF")
-        await inSlices(build(db, meta, thread))
-      } finally {
-        db.close()
+        await inSlices(write(db))
+      } catch (error) {
+        try {
+          db.close()
+        } catch {
+          // Keep the original write error.
+        }
+        throw error
       }
+      db.close()
       await rename(temporary, file)
     } catch (error) {
-      await rm(temporary, { force: true })
+      await discardFile(temporary)
       throw error
     }
-    this.forgetMemory(meta.path)
-    await this.evict()
+    this.forgetMemory(path)
   }
 
   /** `continued`'s write: a copy of the view's file with the entries from `from` on replaced, put in its place. */
   private async continueNow(kept: ViewMeta, meta: Omit<ViewMeta, "total" | "chars">, from: number, tail: ThreadTail): Promise<void> {
-    const file = this.file(meta.path)
-    const temporary = `${file}.${randomUUID()}.tmp`
-    try {
-      // A clone where the file system makes one, so the copy costs the pages it changes.
-      await copyFile(file, temporary, constants.COPYFILE_FICLONE)
-      const db = new DatabaseSync(temporary)
-      try {
-        db.exec("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF")
-        await inSlices(extend(db, meta, kept, from, tail))
-      } finally {
-        db.close()
-      }
-      await rename(temporary, file)
-    } catch (error) {
-      await rm(temporary, { force: true })
-      throw error
-    }
-    this.forgetMemory(meta.path)
+    await this.publish(meta.path, "extend", (db) => extend(db, meta, kept, from, tail))
     if (this.unread) {
       // The kept part's unread records and the tail's: what the view holds now, read from it.
       const view = await this.opened(meta.path)
@@ -784,8 +809,7 @@ export class ViewCache {
     let total = files.reduce((sum, file) => sum + file.size, 0)
     for (const file of files.sort((a, b) => a.usedAt - b.usedAt)) {
       if (total <= this.budget) return
-      await rm(file.path, { force: true })
-      total -= file.size
+      if (await discardFile(file.path)) total -= file.size
     }
   }
 
@@ -797,21 +821,13 @@ export class ViewCache {
     const files = await Promise.all(names.map(async (name) => {
       const path = join(folder, name)
       if (name.endsWith(LEGACY_EXTENSION)) {
-        await rm(path, { force: true })
+        await discardFile(path)
         return null
       }
       if (name.endsWith(".tmp")) {
-        // A write a crash cut short; one under way is younger than a minute.
+        // An open Windows reader can still lock a link with an old timestamp. A later sweep tries it again.
         const info = await stat(path).catch(() => null)
-        if (info && Date.now() - info.mtimeMs > 60_000) {
-          try {
-            await rm(path, { force: true })
-          } catch (error) {
-            // A reader's link shares the view's timestamp and stays locked until that reader closes.
-            if (onWindows() && error instanceof Error && "code" in error && error.code === "EBUSY") return null
-            throw error
-          }
-        }
+        if (info && Date.now() - info.mtimeMs > 60_000) await discardFile(path)
         return null
       }
       if (!name.endsWith(EXTENSION)) return null

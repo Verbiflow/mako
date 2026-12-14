@@ -48,9 +48,11 @@ Windows requires write access for that flush. Mako opens the existing log withou
 push if the flush fails.
 
 A cached Session view is a completed SQLite database. On Windows each reader opens it through a private hard
-link. Mako can then replace the published file while the reader finishes paging its previous version. Closing
-the reader removes the link. The cache sweeps links left by a crash. The cross-platform workflow checks both
-uploads and view replacement with synthetic Sessions in `packages/sessions/test/session-files.mjs`.
+link. On volumes without hard links it makes a private copy instead, at the cost of extra disk space and I/O.
+Mako can then replace the published file while the reader finishes paging its previous version. Closing the
+reader removes its link or copy. A later sweep retries cleanup if the file is still locked or the process exits.
+The cross-platform workflow checks uploads, view replacement and cleanup with synthetic Sessions in
+`packages/sessions/test/session-files.mjs`.
 
 ## Joining an account from Windows
 

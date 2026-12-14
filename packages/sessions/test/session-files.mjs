@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, open, readdir, rm, utimes, writeFile } from "node:fs/promises"
+import fs from "node:fs"
+import files, { mkdir, mkdtemp, open, readdir, rm, utimes, writeFile } from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
+import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { mock } from "node:test"
@@ -87,6 +90,54 @@ try {
   writer.close()
   reader.close()
   assert.deepEqual(await readdir(folder), [basename(initial.file)])
+
+  // Simulate a Windows volume without hard links on every runner. The decoder and the catalog can be separate
+  // processes, so an in-memory view in the writer alone would leave the reader with nothing.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  Object.defineProperty(process, "platform", { value: "win32" })
+  const unsupported = mock.method(files, "link", async () => { throw Object.assign(new Error("unsupported"), { code: "ENOTSUP" }) })
+  syncBuiltinESMExports()
+  try {
+    const [before, same] = await Promise.all([reader.view(path, stamp(3)), reader.view(path, stamp(3))])
+    assert.equal(before, same)
+    await writer.write(path, stamp(4), { ref, entries: [first], resume }, 50)
+    assert.deepEqual((await reader.view(path, stamp(4))).entries(), [first])
+    await writer.continued(path, stamp(5), async () => ({ ref, entries: [second] }))
+    assert.deepEqual((await reader.view(path, stamp(5))).entries(), [first, second])
+    assert.deepEqual(before.entries(), [second])
+    assert.ok(unsupported.mock.callCount() > 0)
+
+    const busy = Object.assign(new Error("still in use"), { code: "EBUSY" })
+    const failed = new Error("publication failed")
+    const remove = mock.method(fs, "rmSync", () => { throw busy })
+    const sweep = mock.method(files, "rm", async () => { throw busy })
+    const publish = mock.method(files, "rename", async () => { throw failed })
+    syncBuiltinESMExports()
+    await assert.rejects(writer.write(path, stamp(6), { ref, entries: [] }, 50), (error) => error === failed)
+    assert.ok(publish.mock.callCount() > 0)
+    assert.ok(sweep.mock.callCount() > 0)
+    assert.deepEqual((await reader.view(path, stamp(5))).entries(), [first, second])
+    const close = DatabaseSync.prototype.close
+    const refused = mock.method(DatabaseSync.prototype, "close", function () {
+      close.call(this)
+      throw busy
+    })
+    reader.close()
+    writer.close()
+    assert.ok(refused.mock.callCount() >= 3, "one close error does not interrupt the rest")
+    assert.ok(remove.mock.callCount() >= 3, "cleanup still runs after a close failure")
+    for (const name of await readdir(folder)) {
+      if (name.endsWith(".tmp")) await utimes(join(folder, name), 1, 1)
+    }
+    assert.equal((await reader.stats()).views, 1, "locked leftovers do not break the sweep")
+  } finally {
+    mock.restoreAll()
+    syncBuiltinESMExports()
+    Object.defineProperty(process, "platform", platform)
+  }
+  assert.equal((await reader.stats()).views, 1)
+  assert.deepEqual(await readdir(folder), [basename(initial.file)], "a later sweep removes the leftovers")
+  console.log("PASS: copies stand in for unavailable hard links and cleanup failures preserve the published view and original error")
   console.log("PASS: originals and reading copies push after a real flush, failed flushes block sends, and open views survive continuation and replacement")
 } finally {
   writer.close()
