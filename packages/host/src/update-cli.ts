@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { parseArgs } from "node:util"
 import { PlaceUpdateSchema, type PlaceUpdate } from "./contracts/place-update.js"
 import { errorMessage } from "./base/error-message.js"
-import { appDataFolder, invokeRuntime, probeRuntime, runtimeDataRoot, runtimeLocation } from "./transport/index.js"
+import { appDataFolder, invokeRuntime, runtimeDataRoot, runtimeLocation, settleRuntime } from "./transport/index.js"
 
 const USAGE = `Usage: mako-host update [--json]
 
@@ -43,13 +43,14 @@ export async function updateCommand(args: string[]): Promise<number> {
     return 64
   }
   const socket = process.env.MAKO_WEB_SOCKET ?? runtimeLocation(runtimeDataRoot(appDataFolder(process.env), process.env)).socket
-  const probe = await probeRuntime(socket, { timeoutMs: 5_000 }).catch(() => undefined)
-  if (probe?.state !== "ready") {
-    if (json) console.log(JSON.stringify({ kind: "failed", why: "No Mako host is running here." }))
-    else console.error("mako-host update: no Mako host is running here")
-    return 2
-  }
   try {
+    const probe = await settleRuntime(socket, { timeoutMs: 5_000 })
+    if (probe.state === "absent") {
+      if (json) console.log(JSON.stringify({ kind: "failed", why: "No Mako host is running here." }))
+      else console.error("mako-host update: no Mako host is running here")
+      return 2
+    }
+    if (probe.state === "closing") throw new Error("The host is still closing.")
     const update = PlaceUpdateSchema.parse(await invokeRuntime(socket, randomUUID(), "mako:place-update", [], 1, { timeoutMs: 10 * 60_000 }))
     console.log(json ? JSON.stringify(update) : said(update))
     return 0
