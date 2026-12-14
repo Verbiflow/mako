@@ -10,7 +10,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { noteFinAsks, noteListedOutcome, syncThreadStatus } from "@/state/acp-live"
 import { threadsStore } from "@/state/thread-store"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
-import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, sessionAfter, type HeardLiveBatch, type LiveAhead } from "@mako/host/contracts/live-conversations"
+import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, sameListedFolder, sessionAfter, type HeardLiveBatch, type LiveAhead } from "@mako/host/contracts/live-conversations"
 import { laterPrompt, personPromptedAt, promptedAfter } from "@mako/host/contracts/worked-at"
 import { projectAcp, projectLive, shownBlocks } from "@/state/live-projection"
 import { windowShown } from "@/lib/window-shown"
@@ -1018,9 +1018,9 @@ function admitLiveSummaries(summaries: LiveSummary[], reconnect: boolean): void 
 function admitSummary(summary: LiveSummary, reconnect: boolean): void {
   const previous = acpStore.get().conversations[summary.session.id]
   if (previous?.hydrated && !reconnect) {
-    // Opened here, it reads its owner's stream; its Fins still come from the list while this window holds no roster of them.
-    if (previous.kind === "live" && summary.elsewhere !== undefined && previous.fins !== summary.fins)
-      replaceAcpConversation(summary.session.id, { ...previous, fins: summary.fins, children: summary.children ?? previous.children })
+    // Opening it doesn't move the project or its Fins onto the live stream. Keep taking those from the owner's list.
+    if (previous.kind === "live" && summary.elsewhere !== undefined && (previous.fins !== summary.fins || !sameListedFolder(previous.rail, summary.rail)))
+      replaceAcpConversation(summary.session.id, { ...previous, rail: summary.rail, fins: summary.fins, children: summary.children ?? previous.children })
     return
   }
   if (reconnect && previous?.kind === "live") {

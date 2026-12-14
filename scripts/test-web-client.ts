@@ -46,7 +46,8 @@ import { presenceThreadStatus } from "../src/lib/thread-fold"
 import { acpStore } from "../src/state/acp-state"
 import { readingLive, receivingLive } from "../src/state/live-door"
 import { failAroundTheDoor } from "./live-door-watch"
-import { applyLiveSnapshot, listLive } from "../src/state/live-recovery"
+import { threadFolderKey, threadBelongsToWorkspace } from "../src/lib/thread-folders"
+import { applyLiveSnapshot, hydrateLiveSummaries, listLive } from "../src/state/live-recovery"
 import type { ToolCall } from "../src/extend/slots"
 import { diagnose, diagnosisText, lastSeen, type ReachInput } from "../src/web-client/diagnosis"
 import { longestWaitingFirst, type WebFinAsk } from "../src/web-client/inbox"
@@ -1738,10 +1739,31 @@ test("what a Mac's rail shows of a row reaches the desk's rail: its project and 
   assert.equal(quiet.rail?.background, undefined, "nothing on a quiet device is shown at work")
 })
 
+test("a single open Session takes its owner's project when an older listing only gave its checkout", () => {
+  const folder = "/Users/someone/.mako/worktrees/suite-1234/retry"
+  const project = "/Users/someone/suite"
+  const entry = row(63, { thread: uuid(630), runsOn: { kind: "device", deviceId: STUDIO }, folder })
+  const list = { rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map() }
+  const [old] = listedSummaries(list)
+  listLive([old!])
+  const presence = () => selectAcpPresence(acpStore.get()).find((each) => each.key === "c63")!
+  assert.equal(threadFolderKey(presence()), folder, "without an owner's project, never guess from a worktree name")
+  applyLiveSnapshot({ ...old!, session: { ...old!.session, connection: "connected", status: "running" }, revision: 2, base: null, permissions: [], requests: [], blocks: [] })
+  const corrected = listedSummaries({ ...list, rows: [{ ...entry, project: { folder: project }, worktree: { branch: "fix/retry" } }] })
+  hydrateLiveSummaries(corrected)
+  const live = presence()
+  assert.deepEqual([live.cwd, live.workspace, live.worktreeBranch, live.status], [folder, project, "fix/retry", "running"])
+  assert.equal(threadFolderKey(live, () => "D:/unrelated"), project, "a local mapping cannot reinterpret a remote project")
+  assert.equal(threadBelongsToWorkspace(live, project), true)
+  assert.equal(threadBelongsToWorkspace(live, "/home/someone/suite"), false)
+  hydrateLiveSummaries(corrected, true)
+  assert.equal(threadFolderKey(presence()), project, "a reconnect keeps the owner's project")
+})
+
 test("a browser reads a Mac's copy as a Mac's window does: its newest page from the account at once, earlier pages as it scrolls, and a message sent waits in the account", async () => {
   const mac = uuid(901)
   const session = uuid(31)
-  const listed = row(31, { session, conversation: "c31", harness: "codex", nativeId: "s-31", runsOn: { kind: "device", deviceId: mac } })
+  const listed = row(31, { session, conversation: "c31", harness: "codex", nativeId: "s-31", runsOn: { kind: "device", deviceId: mac }, folder: "/Users/someone/.mako/worktrees/suite-1234/retry", project: { folder: "/Users/someone/suite" }, worktree: { branch: "fix/retry" } })
   // A copy as a Mac's `ReadingCopies` writes it, cut at byte offsets that fall inside lines, some chunks zstd and some plain.
   const entries = Array.from({ length: 260 }, (_, n) => ({ id: `e-${n}`, type: "text" as const, text: `Answer ${n}: ${"the retry schema ".repeat(n % 7 + 1)}` }))
   const header = { copy: 1, harness: "codex", nativeId: "s-31", title: "Retry the webhooks", cwd: "/Users/ana/api", translator: "t-1", total: entries.length, stamp: "n:7", at: Date.parse(at(-20)) }
@@ -1791,8 +1813,9 @@ test("a browser reads a Mac's copy as a Mac's window does: its newest page from 
     return JsonSchema.parse(JSON.parse(data))
   }
   try {
-    const snapshot = z.object({ copy: z.object({ at: z.number() }), elsewhere: z.string(), session: z.object({ connection: z.string(), title: z.string() }), base: z.object({ start: z.number(), total: z.number(), entries: z.array(z.object({ id: z.string() })) }), history: z.object({ token: z.string(), before: z.object({ blocks: z.number(), base: z.number() }).nullable() }), requests: z.array(z.object({ id: z.string(), status: z.string() })) })
+    const snapshot = z.object({ copy: z.object({ at: z.number() }), elsewhere: z.string(), rail: z.object({ project: z.unknown(), worktree: z.unknown() }), session: z.object({ cwd: z.string(), connection: z.string(), title: z.string() }), base: z.object({ start: z.number(), total: z.number(), entries: z.array(z.object({ id: z.string() })) }), history: z.object({ token: z.string(), before: z.object({ blocks: z.number(), base: z.number() }).nullable() }), requests: z.array(z.object({ id: z.string(), status: z.string() })) })
     const opened = snapshot.parse(await copies.call(listed, "mako:live-snapshot", ["c31"]))
+    assert.deepEqual([opened.session.cwd, opened.rail.project, opened.rail.worktree], [listed.folder, listed.project, listed.worktree])
     assert.deepEqual([opened.copy.at, opened.elsewhere, opened.session.connection, opened.session.title], [header.at, "Studio", "hibernated", "Retry the webhooks"], "the Mac's copy, said as its, from when it was written")
     assert.equal(opened.base.total, 260)
     assert.equal(opened.base.entries.at(-1)?.id, "e-259", "it opens at the newest entry")

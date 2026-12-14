@@ -21,7 +21,7 @@ import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepa
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
 import { OwnerUnavailableError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
-import { sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
+import { sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { ListedContinue } from "@mako/protocol/continues"
 import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, readEventLine, type EncodedValue, type RuntimeEvent } from "../contracts/runtime-value.js"
@@ -2378,9 +2378,9 @@ export class CloudConversations {
           listed.push(summary)
           continue
         }
-        // Nor do they carry its Thread's name: the list is the one word on it on every device, followed or not.
-        if (!held || held.threadTitle === summary.threadTitle) continue
-        const named: LiveSummary = { ...held }
+        // Only the account lists its Thread's name and the project its checkout stands for, even while followed.
+        if (!held || (held.threadTitle === summary.threadTitle && sameListedFolder(held.rail, summary.rail))) continue
+        const named: LiveSummary = { ...held, rail: summary.rail }
         if (summary.threadTitle === undefined) delete named.threadTitle
         else named.threadTitle = summary.threadTitle
         known.summary = named
@@ -2627,6 +2627,7 @@ function summaryOf(snapshot: LiveSummary): LiveSummary {
   if (snapshot.threadId) summary.threadId = snapshot.threadId
   if (snapshot.sessionId) summary.sessionId = snapshot.sessionId
   if (snapshot.threadTitle) summary.threadTitle = snapshot.threadTitle
+  if (snapshot.rail) summary.rail = snapshot.rail
   if (snapshot.epoch) summary.epoch = snapshot.epoch
   if (snapshot.threadPath) summary.threadPath = snapshot.threadPath
   if (snapshot.nativePaths) summary.nativePaths = snapshot.nativePaths
