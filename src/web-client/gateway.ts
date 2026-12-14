@@ -111,7 +111,7 @@ export class Gateway {
     this.session = directRoutedSession(gateway, {
       learn: async (runtimeId) => askDirectRoutes(gateway, runtimeId, { kind: "client", client: "web", deviceId: (await this.connection()).deviceId }),
       usable: (route) => options.direct !== false && route.kind === "tailnet",
-      open: (route, endpoint) => this.#openDirect(route, endpoint),
+      open: (route, endpoint, signal) => this.#openDirect(route, endpoint, signal),
       session: { heartbeatMs: HEARTBEAT_MS, credential },
       changed: (runtimeId, state) => CONSOLE_LOG.info("a device is reached another way", { runtime: runtimeId, via: state.via, ...(state.via === "direct" ? { kind: state.kind } : { why: state.why }) }),
     })
@@ -218,8 +218,9 @@ export class Gateway {
   }
 
   /** A connection straight to a device on the person's tailnet, offering the same token as the gateway's. */
-  async #openDirect(route: DirectRoute, endpoint: ClientEndpoint): Promise<MessageSocket> {
+  async #openDirect(route: DirectRoute, endpoint: ClientEndpoint, signal: AbortSignal): Promise<MessageSocket> {
     const { token } = await this.connection()
+    signal.throwIfAborted()
     const path = clientEndpointPath(endpoint, LIVE_FORM, true)
     const socket = new WebSocket(new URL(path, route.url), subprotocols(token))
     socket.binaryType = "arraybuffer"

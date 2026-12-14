@@ -2514,7 +2514,7 @@ export class CloudAccounts {
       },
       // A host trusts a device's own certificate on its local-network route, having learned it from the device.
       usable: (route) => route.kind === "tailnet" || route.cert !== undefined,
-      open: async (route, endpoint) => directSocket(route, new URL(clientEndpointPath(endpoint, LIVE_FORM), route.url), await this.#connectionToken()),
+      open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, LIVE_FORM), route.url), await this.#connectionToken(), signal),
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
       changed: (runtimeId, state) => this.#options.log?.("another device is reached another way", { runtime: runtimeId, ...routeFields(state) }),
     })
@@ -2935,8 +2935,10 @@ function sameJson(a: CloudPerson | CloudDevice, b: CloudPerson | CloudDevice): b
  * A direct connection's socket: on a local-network route the device's own certificate, learned from the device through
  * the account, is the only one taken, whatever address answers; on a tailnet route, Tailscale's public one for its name.
  */
-async function directSocket(route: DirectRoute, url: URL, token: string): Promise<WebSocketClient> {
+async function directSocket(route: DirectRoute, url: URL, token: string, signal: AbortSignal): Promise<WebSocketClient> {
+  signal.throwIfAborted()
   const { WebSocket: WebSocketClient } = await heavy.ws.load("a direct route to another device")
+  signal.throwIfAborted()
   if (!route.cert) return new WebSocketClient(url, subprotocols(token), { handshakeTimeout: 5_000 })
   const pinned = new X509Certificate(route.cert).fingerprint256
   // Its own certificate is the route's only trust anchor, and the one certificate it may present, at any address.

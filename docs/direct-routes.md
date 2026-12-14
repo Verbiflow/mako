@@ -203,8 +203,14 @@ session. The person never sees which way a call went.
    (`DIRECT_PROBE_MS`), including opening the authenticated socket.
    Only probes race. The first socket to answer the ping carries new calls
    and live streams. The client closes the others and cancels outstanding
-   probes on removal or shutdown. Streams that were on the gateway end,
-   and their followers follow again on the direct route.
+   probes on removal or shutdown. A probe that expires or loses while
+   waiting for a shared credential refresh or module load skips socket
+   creation. Other callers can still use the result. Streams that were on
+   the gateway end, and their followers follow again on the direct route.
+
+   A LAN that takes longer to connect can still be faster once open. If the
+   tailnet wins, the client keeps it while it stays healthy. A late LAN
+   response cannot interrupt an active call or move streams a second time.
 2. **Falling back.** The direct connection may close, go silent past the
    heartbeat, or be told `closing`. Then its streams end, and their followers
    follow again at once through the gateway. A call in flight is answered

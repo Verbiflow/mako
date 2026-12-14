@@ -97,8 +97,8 @@ export type DirectRoutingOptions = {
   learn(runtimeId: string): Promise<DirectRoutes | undefined>
   /** Whether this client can use a route: a browser can't trust a device's own certificate, so it takes only `tailnet`. */
   usable(route: DirectRoute): boolean
-  /** Opens a connection to `endpoint` on `route`, offering the connection's token as the gateway's does. */
-  open(route: DirectRoute, endpoint: ClientEndpoint): MessageSocket | Promise<MessageSocket>
+  /** Check the signal after shared credential or module loads, before constructing the socket. */
+  open(route: DirectRoute, endpoint: ClientEndpoint, signal: AbortSignal): MessageSocket | Promise<MessageSocket>
   /** The direct sessions' own: their heartbeat, their token's renewal in the socket. */
   session?: Pick<ClientSessionOptions, "heartbeatMs" | "credential" | "silentMs" | "quietMs" | "quietCheckMs" | "quietProbeMs">
   /** Told each time a runtime's route changes, for the log and Diagnostics. */
@@ -211,7 +211,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       }
       active += 1
       if (active < 2 && order.length) schedule(device, HEAD_START_MS, next)
-      void probe(() => options.open(route, { kind: "runtime", runtimeId: device.runtimeId }), probeMs, pending.signal, (socket) => {
+      void probe((signal) => options.open(route, { kind: "runtime", runtimeId: device.runtimeId }, signal), probeMs, pending.signal, (socket) => {
         active -= 1
         if (!socket) return next()
         clearTimeout(device.timer)
@@ -225,13 +225,14 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
 
   const up = (device: Device, route: DirectRoute, first: MessageSocket) => {
     const since = now()
+    const lifetime = new AbortController()
     let handed: MessageSocket | undefined = first
     const lost = () => {
       if (device.session === session) down(device, "unreachable", now() - since)
     }
     const connected = clientSessionOverSockets(async (endpoint) => {
       // The probed socket is the session's first; a later one is opened only while the route is still the one up.
-      const socket = handed ?? (device.session === session ? await options.open(route, endpoint) : undefined)
+      const socket = handed ?? (device.session === session ? await options.open(route, endpoint, lifetime.signal) : undefined)
       handed = undefined
       if (!socket) throw new Error("The direct route is down")
       if (socket !== first) socket.addEventListener("close", lost)
@@ -244,6 +245,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const session: ClientSessionOverSockets = {
       ...connected,
       close() {
+        lifetime.abort()
         // The session only takes the probed socket on its first call or subscription.
         handed?.close(1000, "done")
         connected.close()
@@ -362,11 +364,13 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
 
 /** Only a pong on the authenticated socket qualifies. Its deadline includes waiting for open() itself. */
 async function probe(
-  open: () => MessageSocket | Promise<MessageSocket>,
+  open: (signal: AbortSignal) => MessageSocket | Promise<MessageSocket>,
   ms: number,
   signal: AbortSignal,
   answer: (socket?: MessageSocket) => void
 ) {
+  // A single probe can time out while its siblings still need the same credentials.
+  const opening = new AbortController()
   let socket: MessageSocket | undefined
   let settled = false
   const discard = () => {
@@ -381,7 +385,10 @@ async function probe(
     settled = true
     clearTimeout(timer)
     signal.removeEventListener("abort", fail)
-    if (!winner) discard()
+    if (!winner) {
+      opening.abort()
+      discard()
+    }
     if (!signal.aborted) answer(winner)
   }
   const fail = () => finish()
@@ -389,7 +396,7 @@ async function probe(
   timer.unref?.()
   signal.addEventListener("abort", fail, { once: true })
   try {
-    socket = await open()
+    socket = await open(opening.signal)
   } catch {
     return fail()
   }

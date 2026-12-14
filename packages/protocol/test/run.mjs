@@ -1267,7 +1267,7 @@ describe("direct route selection", () => {
   const tail = { kind: "tailnet", url: "wss://tail.example.com" }
   const turn = () => new Promise((resolve) => setImmediate(resolve))
 
-  async function start(t, open) {
+  async function start(t, open, routes = [lan, other, tail, lan]) {
     t.mock.timers.enable({ apis: ["setTimeout"] })
     const gateway = []
     const opened = []
@@ -1279,11 +1279,11 @@ describe("direct route selection", () => {
       wake() {},
       close() {},
     }, {
-      learn: async () => ({ runtimeId: laptop.runtimeId, routes: [lan, other, tail, lan] }),
+      learn: async () => ({ runtimeId: laptop.runtimeId, routes }),
       usable: () => true,
-      open(route) {
+      open(route, endpoint, signal) {
         opened.push(route)
-        return open(route)
+        return open(route, endpoint, signal)
       },
     })
     t.after(() => session.close())
@@ -1330,6 +1330,55 @@ describe("direct route selection", () => {
     peer.close()
     assert.equal((await lost).problem.outcome, "unknown")
     assert.deepEqual(gateway, [first.id], "a disconnect never replays the new operation")
+  })
+
+  for (const stop of ["device removal", "session close"]) {
+    test(`expired probes and ${stop} prevent socket construction after shared authorization`, async (t) => {
+      const routes = Array.from({ length: 6 }, (_, i) => ({ kind: "lan", url: `wss://lan${i}.example.com` }))
+      const auth = Promise.withResolvers()
+      const signals = []
+      const constructed = []
+      const { session, first, gateway } = await start(t, async (route, _, signal) => {
+        signals.push(signal)
+        await auth.promise
+        signal.throwIfAborted()
+        constructed.push(route)
+        return socketPair()[0]
+      }, routes)
+      for (let i = 0; i < 55; i++) {
+        t.mock.timers.tick(100)
+        await turn()
+      }
+      assert.deepEqual(signals.map((signal) => signal.aborted), [true, true, true, true, false, false])
+      if (stop === "device removal") session.removed(laptop.runtimeId)
+      else session.close()
+      auth.resolve()
+      await turn()
+      assert.ok(signals.every((signal) => signal.aborted))
+      assert.deepEqual(constructed, [])
+      assert.deepEqual(gateway, [first.id])
+    })
+  }
+
+  test("the winner cancels another probe still loading its socket implementation", async (t) => {
+    const loading = Promise.withResolvers()
+    const [near, peer] = socketPair()
+    const constructed = []
+    const { session } = await start(t, async (route, _, signal) => {
+      if (route === lan) await loading.promise
+      signal.throwIfAborted()
+      constructed.push(route)
+      return near
+    })
+    t.mock.timers.tick(100)
+    await turn()
+    peer.send(PONG)
+    await turn()
+    loading.resolve()
+    await turn()
+    assert.deepEqual(constructed, [tail])
+    assert.equal(session.routeOf(laptop.runtimeId).kind, "tailnet")
+    assert.equal(peer.readyState, 1)
   })
 
   test("removal cancels both probes and closes a late socket without pinging it", async (t) => {
