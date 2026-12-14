@@ -299,8 +299,8 @@ reach their Apex and the person once.
     limits left and resets. What's missing is machine slots: add `room.machines` (used of allowed).
 12. **Versioned `show` artifacts.** `show {files, name}`: the same name records a new version (`media/show-tool.ts`'s
     `shown` table gains `name`, `version`), and the earlier card links the newer.
-13. **Cross-Thread search.** `thread_history search {tree: "project"}` over the person's Threads in this project,
-    read-only, excerpts and refs, the same `SEARCH_CHARS` budget.
+13. **Cross-Thread search.** `thread_history` with `action: "search", thread: "project"` searches this device's
+    project with the same `SEARCH_CHARS` budget. For a date range or work on other devices, use the project pages below.
 14. **Captions on browser and app actions.** A `say` option on control-SDK actions, shown in the person's live view
     and the transcript.
 15. **One retained-output helper.** Over 32,000 characters, a tool's text goes to the Thread's scratch folder and the
@@ -348,3 +348,54 @@ without raising a ceiling; `npm run harness:checklist` and each harness's contra
 with the scripted model in scratch HOMEs on pinned builds for every harness the part changes (a skill made with
 `skill create` loaded by each harness; a server added once called from each); UI by mock-desk tests and screenshots
 from a scratch HOME, kept local.
+
+## Project history pages
+
+Use `thread_history` with `thread: "project"` for both steps. The current Session supplies the project. The agent
+cannot supply a path, device or account. Archived Sessions stay out of the results.
+
+1. `action: "list"` reads the local listing, the signed-in account's recent rows and a page of older backed-up Sessions, without opening transcripts.
+   Optional ISO timestamps `since` (inclusive) and `until` (exclusive) select each Session by its **last activity**.
+   A Session created in March and active yesterday belongs to yesterday. The range selects Sessions, not messages.
+   The list includes each Session once, with its Thread ID. It orders by last activity, then Session ID. Pass
+   `next` as `cursor` without dates to continue the same selection. A new arrival appears on a fresh list.
+   The default and maximum `limit` are 20. Narrow the dates if the local and recent selection exceeds 8,192 Sessions.
+2. `action: "batch"` accepts `sessions: [{session: "…"}, {session: "…"}]` with up to four IDs. Each returns a page
+   of newest-first excerpts. An optional literal `query` matches case-insensitively. For each Session with a
+   `next`, pass it as that item's `cursor` and repeat the same query. An empty page can have a next page.
+   Results say `limited` when a tool preview left content out. `unavailable` means the page could not be read.
+   Keep that Session's cursor for a retry. An expired view needs a fresh read. The host keeps up to 32 cursors
+   for five minutes, scoped to the calling conversation, project and account. Each page checks access again.
+
+The owner serves a retained history page (up to 80 entries, normally 192 Ki characters, at most four 256 Ki
+character frames). A passive read never wakes a sleeping machine. A paired device needs a current file grant for
+the Thread or its Apex. Hosted machines also require access to Cloud. A missing journal or an offline device can
+use a listed reading copy, two chunks per step after checking its header. The reader never restores raw originals
+or fills an archive in the background. Discovery depends on the metadata available here and on the account.
+A missing listing, sleeping owner or missing copy can leave gaps. `partial` signals known gaps in a response.
+
+The recent feed keeps Threads active in the last seven days, including their older Sessions, up to
+2,000 Sessions per owner. A full owner report also identifies backed-up Sessions outside the feed,
+including those beyond that limit. Even a search for today checks for those copies. A matching feed
+row hides the copy while listed. The owner sends only coordinates, activity and a project key in pages
+of 32. A Thread's removal from the feed alone says nothing about why it left.
+The account checks for a reading copy before indexing coordinates. The initial inventory replaces the
+previous one when complete. Unchanged confirmed rows remain readable during a replacement. Later reports
+send only changes, including explicit withdrawals for archived or removed Sessions. A report already in
+progress finishes before the newest waiting report starts.
+
+If a backup arrives late, the next slow check asks about up to 32 missing heads. The owner rotates
+through them on full sweeps at least five minutes apart. Only a newly confirmed copy needs another
+metadata write. These checks never start an upload. A missing head or an unfinished inventory makes
+coverage partial. A fresh list sees newly confirmed copies. If a list returns the same cursor with no
+rows and partial coverage, resume from that cursor when the account connection has recovered.
+
+A project matches across devices by its GitHub repository and folder within it, even when the checkout
+roots differ. A folder without a portable key has only its usual local and recent coverage. The search
+asks for up to 20 older rows at a time from up to 32 device owners, including this one. A new list sees
+changes made since the previous list began. A query never opens a device, a machine or a copy. Selecting a
+quiet Session reads only its indexed copy and checks the owner and grant again. A missing, damaged or
+incomplete copy can leave gaps. Owners running an older build must report before their old rows appear.
+
+This uses a separate HTTP resource. Older gateways return 404 and the host still lists the metadata it
+already has with partial coverage. It changes no negotiated link frames, public API events or daemon calls.

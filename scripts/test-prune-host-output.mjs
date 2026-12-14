@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
-import { bundledOutputs } from "./build-preload.mjs"
+import { buildWindowsIcon, bundledOutputs } from "./build-preload.mjs"
+import pkg from "../package.json" with { type: "json" }
 import { pruneCompilerOutput } from "./prune-host-output.mjs"
 import { testScratch } from "./lib/test-scratch.mjs"
 
@@ -26,9 +27,17 @@ const bundled = bundledOutputs(root).map((path) => relative(root, path))
 for (const path of bundled) write(path)
 // The packaged main bundle is another step's too.
 write("dist-electron/main/index.js")
+// A development window gives Explorer a real icon file. Rebuilding the host must leave that file usable.
+mkdirSync(join(root, "public/icons"), { recursive: true })
+copyFileSync("public/icons/app-icon.png", join(root, "public/icons/app-icon.png"))
+await buildWindowsIcon(root)
 
 const removed = await pruneCompilerOutput({ root })
 
+const icon = readFileSync(join(root, pkg.build.win.icon))
+assert.equal(icon.readUInt16LE(2), 1)
+const widths = Array.from({ length: icon.readUInt16LE(4) }, (_, i) => icon[6 + 16 * i] || 256)
+assert.deepEqual(widths, [16, 20, 24, 32, 40, 48, 64, 256])
 assert.deepEqual(removed.sort(), ["dist-electron/gone.js", "packages/host/dist/control/gone.d.ts.map", "packages/host/dist/control/gone.js", "packages/host/dist/moved/only.js"])
 for (const path of ["dist-electron/kept.js", "packages/host/dist/control/kept.js", "packages/host/dist/control/kept.d.ts", "dist-electron/main/index.js", ...bundled])
   assert.ok(existsSync(join(root, path)), `${path} stays`)

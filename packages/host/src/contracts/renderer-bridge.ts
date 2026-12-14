@@ -103,7 +103,7 @@ import type { RecordRef } from "@mako/sessions/entries"
 import type { NativeRequest, NativeRequestInput } from "./native-requests.js"
 import type { ForkInput, TransferInput } from "./conversation-control.js"
 import type { HarnessDescriptor, ContextBreakdown, HarnessProfile, LivePermissionResponse, PromptAttachment } from "./providers-acp.js"
-import type { LiveStartOptions, LiveSnapshot, LiveRequest, SignInReadiness, SignInResume, FolderRecovery } from "./live-conversations.js"
+import type { LiveStartOptions, LiveSnapshot, LiveSummary, LiveRequest, SignInReadiness, SignInResume, FolderRecovery } from "./live-conversations.js"
 import type { ConversationSettings } from "./turn-continuation.js"
 import type { KeepAwakeSettings, KeepAwakeState } from "./keep-awake.js"
 import type { LiveHistoryRead, LiveHistoryChunk } from "./live-history.js"
@@ -595,6 +595,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     liveFilesGrep: (id: string, query: string, options?: FileGrepOptions) => invokeTrustedHost<FileGrepResults>("mako:live-files-grep", id, query, options),
     liveAttach: (path: string) =>
       invokeTrustedHost<LiveSnapshot | null>("mako:live-attach", path),
+    remoteFin: (parent: string, thread: string) =>
+      invokeTrustedHost<LiveSummary | null>("mako:remote-fin", parent, thread),
     liveSnapshot: (id: string) =>
       invokeTrustedHost<LiveSnapshot | null>("mako:live-snapshot", id),
     liveContextBreakdown: (id: string) =>
@@ -606,6 +608,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<import("./prompt-suggestions.js").PromptSuggestion | null>("mako:live-suggest", id),
     liveRead: (id: string, input: LiveHistoryRead) =>
       invokeTrustedHost<LiveHistoryChunk>("mako:live-read", id, input),
+    preparePromptFiles: (id: string, files: PromptAttachment[], attempt: string) => invokeTrustedHost<PromptAttachment[]>("mako:prepare-prompt-files", id, files, attempt),
+    cancelPromptFiles: (attempt: string) => invokeTrustedHost<void>("mako:cancel-prompt-files", attempt),
     liveContinue: (id: string, bindingId: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-continue", id, bindingId, requestId, text, attachments, tuning),
     livePrompt: (

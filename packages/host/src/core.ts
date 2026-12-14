@@ -39,6 +39,7 @@ import type { HostJobs, JobDemand } from "./base/host-jobs.js"
 import type { Foreground } from "./base/foreground.js"
 import { heavy } from "./base/heavy-packages.js"
 import { CommandGroupLedger, endLeftCommandGroups } from "./base/command-groups.js"
+import { localStageRead } from "./base/staged-attachments.js"
 import { stagedAttachmentsFolder } from "./base/host-environment.js"
 import { processKeychain } from "./base/keychain.js"
 import { heldPrintsWriter, redactHeld, VariableValues } from "./base/variable-values.js"
@@ -106,7 +107,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
+import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, QuietSessions, historyProject, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, McpAccount, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
@@ -621,7 +622,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const answer = await proofLink.call({ kind: "device", device, name: device }, channel, [{ kind: "apex", device: self, thread: apex, session: apex, access: "full" }, channel === "mako:agents-list" ? { scope: "children" } : { child: apex }])
     return ProofAnswer.parse(answer ?? null)
   }))
-  const workspaceClients = new WorkspaceClients(emit, { git, previews, watch: watchBackend, attachments: stagedAttachmentsFolder(environment.userRoot) })
+  const staged = stagedAttachmentsFolder(environment.userRoot)
+  const workspaceClients = new WorkspaceClients(emit, { git, previews, watch: watchBackend, attachments: staged })
   /** Start the first tab once, however many callers race for it. */
   const ready = (): Promise<HostPool> => workspaceClients.ready(hostClient())
   /**
@@ -1057,6 +1059,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   // The account's rows of this Mac's Sessions: every one, or (`only`) those of a few conversations whose batches came, with
   // no native row, which no batch moves.
+  const quietSessions = new QuietSessions(() => late.cloud, (folder) => historyProject(checkoutRepositories, folder))
   const reportedRows = (only?: ReadonlySet<string>, nativeAt?: ReadonlySet<string>): { rows: ReportedSession[]; sessions: Set<string> } | undefined => {
     const live = late.conversations?.live
     const store = threads.store
@@ -1105,6 +1108,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       fins: (id) => listedFins(late.conversations?.agents?.roster(id)),
       apex: (thread, id) => late.conversations?.apexes?.listed(thread, id),
       now: Date.now,
+    }, only || nativeAt || config.machineAgentFd !== undefined ? undefined : (quiet) => {
+      void quietSessions.update(quiet).catch(() => hostWarn("history", "Older Session metadata will be checked again on the next full report."))
     })
     // The folders a whole making asks for are the ones read again (`listing`); a few rows' making leaves them as they are.
     const rows = only || nativeAt ? make() : repositories.listing(make)
@@ -1580,6 +1585,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     emit,
     fixture: fixtureDesk,
     signedIn: () => void telemetry.signedIn(),
+    signedOut: () => telemetry.signedOut(),
     request: (call) => telemetry.cloudRequest(call),
     // A host isolated from the person's Mako (a test's, a proof's) that still runs in their own home would read their
     // harnesses' sign-ins, the Keychain's among them, to send to an account that isn't theirs: it shares none. One in
@@ -1681,6 +1687,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const cloudConversations: CloudConversations | undefined = fixtureDesk || config.machineAgentFd !== undefined
     ? undefined
     : new CloudConversations({
+        staged,
         account: () => late.cloud,
         harnessCloud: {
           of: (harness) => harnessCloud(providerHost, harness),
@@ -3501,6 +3508,19 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   if (workspaceMovers.outputHints) shell.stopping.register("app output watches", () => workspaceMovers.outputHints!.close())
   late.movers = workspaceMovers
   const history = threadHistoryTools({
+    project: {
+      local: (id, input) => opened.history.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, true)),
+      origin: (folder) => threads.origins.projectFolder(folder),
+      lastMoved: (id, revision) => live.lastMoved(id, revision),
+      hide: (text) => redactHeld(text, variableValues.redaction()),
+      ...(cloudConversations && deviceTrust && { places: {
+        cloud: () => late.cloud,
+        listed: () => accountArchived && { ...accountArchived, rows: cloudConversations.listedRows() },
+        link: devicesLink,
+        projectKey: (folder) => folderProject(git, folder),
+        paired: (device, key, caller, apex) => !!deviceTrust.trust.deviceToolCaller(device, key, caller, apex),
+      } }),
+    },
     conversations: () => live.summaries(),
     snapshot: (id) => live.historySnapshot(id),
     resident: (id) => live.loaded(id),
@@ -3851,25 +3871,28 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   // What this place spent, told to the account so every device shows every place: a cloud machine on its credential.
   const usageDigest = new UsageDigestUpload({
-    read: () => usage.read(),
+    read: usage.read,
     limits: () => providerHost.accounts.usage.held(),
-    // A device says the name it has in the account: a machine set up as `build-box` is that, not its hostname.
-    name: async () => machineLink ? "Cloud machine" : ((await late.cloud?.deviceName?.().catch(() => undefined)) ?? (await describeThisDevice(environment.version)).name),
-    send: async (digest) => {
+    destination: () => {
+      if (config.machineAgentFd === undefined) return late.cloud?.usageDestination?.()
       const linked = machineLink
-      if (linked) {
-        const response = await fetch(new URL(machineUsagePath(linked.machine), linked.gatewayUrl), {
-          method: "PUT",
-          headers: { authorization: `Bearer ${linked.credential}`, "content-type": "application/json" },
-          body: JSON.stringify(digest),
-          redirect: "error",
-          signal: AbortSignal.timeout(15_000),
-        })
-        if (response.status === 404) return "unserved"
-        if (!response.ok) throw new Error(`The account answered ${response.status}`)
-        return "sent"
+      if (!linked) return undefined
+      return {
+        name: "Cloud machine",
+        since: 0,
+        send: async (digest) => {
+          const response = await fetch(new URL(machineUsagePath(linked.machine), linked.gatewayUrl), {
+            method: "PUT",
+            headers: { authorization: `Bearer ${linked.credential}`, "content-type": "application/json" },
+            body: JSON.stringify(digest),
+            redirect: "error",
+            signal: AbortSignal.timeout(15_000),
+          })
+          if (response.status === 404) return "unserved"
+          if (!response.ok) throw new Error(`The account answered ${response.status}`)
+          return "sent"
+        },
       }
-      return (await late.cloud?.putUsageDigest?.(digest)) ?? "unserved"
     },
     log: (message, fields) => hostLog("usage", message, fields),
   })
@@ -3882,6 +3905,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     usageDigest.spent()
   })
   late.usageDigest = usageDigest
+  if (config.machineAgentFd === undefined) late.cloud?.onThreadListings?.((notice) => {
+    if (notice === "account-changed") usageDigest.changed()
+    if (notice === "linked") usageDigest.linked()
+  })
   // While another device shows the account's usage, what this host reads reaches the account within seconds, and a
   // round read for its look at once.
   digestFollowsReadings(usageDigest, { onChange: (listener) => providerHost.accounts.usage.onChange(listener), onShownRound: (listener) => providerHost.accounts.onShownRound(listener) }, harnesses.usageViewers)
@@ -4084,7 +4111,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         resumesElsewhere: driver?.resume?.kind === "native" && driver.resume.elsewhere !== undefined,
       }
     },
-    invoke: async (channel, args) => void await methods.invoke(channel, args, "move"),
+    received: (conversation, request) => {
+      const snapshot = live.snapshot(conversation)
+      return !!snapshot && (snapshot.requests.some(row => row.id === request) ||
+        snapshot.control?.transfers.some(transfer => transfer.input.id === request) === true)
+    },
+    invoke: async (channel, args, client) => void await methods.invoke(channel, args, client ?? "move"),
     arrived: async (conversations) => cloudConversations?.arrived(conversations),
     name: async () => (await late.cloud?.deviceName?.()) ?? "this device",
   })
@@ -4444,6 +4476,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           return { handled: true, value: encodeRuntimeValue([...here, ...(await remoteTerminals.list(front))]) }
         }
       }
+      const attachment = localStageRead(staged, channel, args)
+      if (attachment) return { handled: true, value: encodeRuntimeValue(await withHost(host => host.readStaged(attachment))) }
       const tab = workspaceClients.opened(hostClient())?.active
       const elsewhere = tab?.elsewhere
       if (tab && elsewhere) {
@@ -4698,6 +4732,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     machineLinked: async (link) => {
       machineLink = link
+      if (link) usageDigest.linked()
       // Linked, or its credential renewed: the notices a Fin here kept for its Apex go now, not at their next retry.
       if (link) late.conversations?.agents?.accountLinked()
       if (link) machinePeers?.linked()

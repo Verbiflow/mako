@@ -598,25 +598,17 @@ function toPull(raw: RawPull): PullRequest {
 
 /** The pull request for the branch you are on, if there is one. */
 export async function pullForBranch(cwd: string): Promise<PullRequest | null> {
-  const raw = await ghJson(
-    cwd,
-    ["pr", "view", "--json", PULL_FIELDS],
-    parseRawPull
-  )
-  return raw ? toPull(raw) : null
+  return (await pullSnapshot(cwd))?.pull ?? null
 }
 
-/**
- * A pull request of the folder's repository by its number, whatever branch it's on, with its head commit; null when
- * the repository has none of that number. Read only.
- */
-export async function pullByNumber(cwd: string, number: number): Promise<(PullRequest & { headCommit?: string }) | null> {
-  const raw = await ghJson(cwd, ["pr", "view", String(number), "--json", `${PULL_FIELDS},headRefOid`], (value) => {
-    const pull = parseRawPull(value)
-    return pull && { pull, head: isJsonObject(value) ? stringValue(value.headRefOid) : undefined }
+/** Read the id and head with the checks. A second lookup after taking a turn could pick up a later push. */
+export async function pullSnapshot(cwd: string, number?: number) {
+  const selector = number === undefined ? [] : [String(number)]
+  return ghJson(cwd, ["pr", "view", ...selector, "--json", `${PULL_FIELDS},id,headRefOid`], value => {
+    if (!isJsonObject(value)) return null
+    const raw = parseRawPull(value)
+    return raw && { pull: toPull(raw), id: stringValue(value.id), headRefOid: stringValue(value.headRefOid) }
   })
-  if (!raw) return null
-  return { ...toPull(raw.pull), ...(raw.head && { headCommit: raw.head }) }
 }
 
 export async function listPulls(
@@ -860,7 +852,7 @@ export async function readPull(target: PullTarget, runner: GitHubRunner = gh, re
 
 // The queue's last word on the pull request, added or removed, and for a removal the merge group's checks: its
 // `beforeCommit` is the group's head, whose failed checks name what to fix and link the run.
-const QUEUE_ENTRY_QUERY = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { isInMergeQueue autoMergeRequest { enabledAt } mergeStateStatus mergeable reviewDecision timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { statusCheckRollup { contexts(first: 50) { nodes { __typename ... on CheckRun { name conclusion checkSuite { workflowRun { url } } } ... on StatusContext { context state targetUrl } } } } } } } } } } }"
+const QUEUE_ENTRY_QUERY = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid isInMergeQueue autoMergeRequest { enabledAt } mergeStateStatus mergeable reviewDecision timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { statusCheckRollup { contexts(first: 50) { nodes { __typename ... on CheckRun { name conclusion checkSuite { workflowRun { url } } } ... on StatusContext { context state targetUrl } } } } } } } } } } }"
 
 const GroupCheckSchema = z.lazy(() => z.looseObject({
   __typename: z.string().optional(),
@@ -877,6 +869,7 @@ const QueueEntrySchema = z.lazy(() => z.object({
     repository: z.object({
       pullRequest: z.object({
         isInMergeQueue: z.boolean(),
+        headRefOid: z.string().optional(),
         autoMergeRequest: z.looseObject({}).nullish(),
         mergeStateStatus: z.string().nullish(),
         mergeable: z.string().nullish(),
@@ -908,6 +901,7 @@ function groupFailures(nodes: readonly (z.infer<typeof GroupCheckSchema> | null)
 /** An open pull request's place with its base's merge queue, as `readQueueEntry` reads it. */
 interface QueueEntry {
   entry: NonNullable<PullReading["mergeQueue"]>
+  headRefOid?: string
   /** Auto-merge is on: it joins the queue once GitHub lets it, which `gh pr merge` and older Macs rely on. */
   armed: boolean
   /** GraphQL's `mergeStateStatus` (`BLOCKED`, `DIRTY`, `CLEAN` …), `mergeable` and `reviewDecision`, as given. */
@@ -946,6 +940,7 @@ async function readQueueEntry(cwd: string, repository: string, number: number, r
       ...(at !== undefined && { removed: { at, ...(removal?.reason && { reason: removal.reason }), ...group } }),
     },
     armed: Boolean(pull.autoMergeRequest),
+    headRefOid: pull.headRefOid,
     ...(pull.mergeStateStatus && { state: pull.mergeStateStatus }),
     ...(pull.mergeable && { mergeable: pull.mergeable }),
     ...(pull.reviewDecision && { reviewDecision: pull.reviewDecision }),
@@ -1308,9 +1303,16 @@ export async function mergeQueueRequired(cwd: string, repository: string, branch
 
 const ENQUEUE_MUTATION = "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head }) { mergeQueueEntry { position } } }"
 
-const EnqueuedSchema = z.lazy(() => z.object({ data: z.object({ enqueuePullRequest: z.object({ mergeQueueEntry: z.looseObject({ position: z.number().int().positive().optional() }).nullish() }) }) }))
+const EnqueuedSchema = z.lazy(() => z.object({ data: z.object({ enqueuePullRequest: z.object({ mergeQueueEntry: z.looseObject({ position: z.number().int().positive().optional() }).nullable() }) }) }))
 /** The pull request `queuePull` pins: its node id and the head its checks passed on. */
-const QueueTargetSchema = z.lazy(() => z.object({ id: z.string().min(1), headRefOid: z.string().regex(/^[a-f0-9]{40,64}$/) }))
+const QueueTargetSchema = z.lazy(() => z.object({ id: z.string().regex(/^\S+$/), headRefOid: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/) }))
+
+interface QueueTarget {
+  repository: string
+  base: string
+  id: string | undefined
+  headRefOid: string | undefined
+}
 
 /**
  * Adds the pull request to its base's merge queue, pinned to the head its checks passed on, and says its place in line.
@@ -1319,28 +1321,30 @@ const QueueTargetSchema = z.lazy(() => z.object({ id: z.string().min(1), headRef
  * the queue's entry to show for it, read back if the answer had none; otherwise refused, naming what holds it back
  * (`mergeBlockers`). No method: the queue's own setting decides.
  */
-export async function queuePull(cwd: string, number: number, target: { repository: string; base: string }, env?: Readonly<Record<string, string>>, runner: GitHubRunner = (at, args) => gh(at, args, env)): Promise<{ position?: number }> {
-  const view = await runner(cwd, ["pr", "view", String(number), "--json", "id,headRefOid"]).catch((cause) => { throw ghFailure(cause) })
-  const pull = QueueTargetSchema.safeParse(JSON.parse(view))
-  if (!pull.success) throw new Error(`GitHub didn't say which commit #${number} is at, so it wasn't queued. Call pull_request_merge again.`)
-  let said: string | undefined
-  let output = ""
+export async function queuePull(cwd: string, number: number, target: QueueTarget, env?: Readonly<Record<string, string>>, runner: GitHubRunner = (at, args) => gh(at, args, env)): Promise<{ position?: number }> {
+  const pull = QueueTargetSchema.safeParse(target)
+  if (!pull.success) throw new Error(`GitHub didn't return a valid pull request ID and head commit for #${number}. Nothing was queued. Check pull_request_status before trying again.`)
+  const uncertain = `GitHub didn't confirm whether #${number} joined the merge queue. Check its queue entry on GitHub before attempting another merge.`
+  let output: string
   try {
     output = await runner(cwd, ["api", "graphql", "-f", `id=${pull.data.id}`, "-f", `head=${pull.data.headRefOid}`, "-f", `query=${ENQUEUE_MUTATION}`])
   } catch (cause) {
     if (cause instanceof GitHubRateLimitError) throw cause
-    said = ghFailure(cause).message
+    const said = ghFailure(cause).message
+    if (!/\(enqueuePullRequest\)|HTTP (?:401|403|404|422)\b/.test(said)) throw new Error(uncertain, { cause })
+    throw new Error(await notQueuedWords(cwd, number, target, said, runner), { cause })
   }
-  if (said === undefined) {
-    let answer: unknown
-    try { answer = JSON.parse(output) } catch { answer = undefined }
-    const parsed = EnqueuedSchema.safeParse(answer)
-    const entry = parsed.success ? parsed.data.data.enqueuePullRequest.mergeQueueEntry : undefined
-    if (entry) return entry.position === undefined ? {} : { position: entry.position }
-    // No entry in the answer: queued only if GitHub says so when asked.
-    if ((await readQueueEntry(cwd, target.repository, number, runner))?.entry.queued) return {}
-  }
-  throw new Error(await notQueuedWords(cwd, number, target, said, runner))
+  let answer: unknown
+  try { answer = JSON.parse(output) } catch { answer = undefined }
+  const parsed = EnqueuedSchema.safeParse(answer)
+  const entry = parsed.success ? parsed.data.data.enqueuePullRequest.mergeQueueEntry : undefined
+  if (entry) return entry.position === undefined ? {} : { position: entry.position }
+  // A lost reply can follow a successful write. Only a read can confirm it, and only for the checked head.
+  const current = await readQueueEntry(cwd, target.repository, number, runner)
+  if (current?.headRefOid !== pull.data.headRefOid) throw new Error(uncertain)
+  if (current.entry.queued) return {}
+  if (!parsed.success) throw new Error(uncertain)
+  throw new Error(await notQueuedWords(cwd, number, target, undefined, runner))
 }
 
 /** "#371 isn't in main's merge queue: code scanning alert #731 (…) at …. Fix …": what holds it back, read now. */

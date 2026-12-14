@@ -32,7 +32,7 @@ import {
 } from "../contracts/conversation-control.js"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { z } from "zod"
 import { ExecutionContextSchema } from "../contracts/execution-context.js"
@@ -642,13 +642,13 @@ export type MakoLogEntry = Omit<z.infer<typeof LogRowSchema>, "value"> & MakoLog
 
 /**
  * Kept in their own tables, or by this host only; `revision` is in `progress`, which every flush moves; `wakeAt` is
- * read from `requests`, and `promptedAt` from `prompted`, which each commit of the requests keeps. `elsewhere`, `elsewhereKind`, `placedOn`, `via`, `order`,
+ * read from `requests`, and `promptedAt` from `prompted`, which each commit of the requests keeps. `accountListed`, `elsewhere`, `elsewhereKind`, `placedOn`, `via`, `order`,
  * `waitingOn`, `waitingFor`, `attention`, `threadTitle`, `quietSince`, `cloudContinue`, `movedAt`, `rail` and `copy` are a cloud
  * router's word on a conversation it relays or reads from the account's copy, never a journal's; a journal's own
  * conversation says `waitingOn` and `waitingFor` from its control's asks (`askedListing`), read, never stored. `parent` is its
  * Thread's edge, read from the Thread store whenever it's listed, and `children` its children's count, read from them.
  */
-type UnstoredMetadata = "hasCompactionRecovery" | "hasSignInHold" | "folderHold" | "parent" | "children" | "fins" | "blocks" | "requests" | "harnessTurns" | "spentThrough" | "base" | "revision" | "activityAt" | "nativeActivity" | "side" | "turnWait" | "suggestion" | "historyFailure" | "elsewhere" | "elsewhereKind" | "placedOn" | "via" | "waitingOn" | "waitingFor" | "attention" | "threadTitle" | "quietSince" | "quietWhy" | "cloudContinue" | "movedAt" | "rail" | "copy" | "wakeAt" | "promptedAt" | "order"
+type UnstoredMetadata = "hasCompactionRecovery" | "hasSignInHold" | "folderHold" | "parent" | "children" | "fins" | "blocks" | "requests" | "harnessTurns" | "spentThrough" | "base" | "revision" | "activityAt" | "nativeActivity" | "side" | "turnWait" | "suggestion" | "historyFailure" | "accountListed" | "elsewhere" | "elsewhereKind" | "placedOn" | "via" | "waitingOn" | "waitingFor" | "attention" | "threadTitle" | "quietSince" | "quietWhy" | "cloudContinue" | "movedAt" | "rail" | "copy" | "wakeAt" | "promptedAt" | "order"
 
 /**
  * Whether `next` holds metadata `previous` did not. Fields are compared by
@@ -2069,6 +2069,43 @@ function dropRowsAhead(path: string): void {
     }
   } catch (error) {
     hostWarn("journal", "a journal's history rows couldn't be dropped", { path, error: errorMessage({ error }) })
+  }
+}
+
+/** Look up a retained file without reading any transcript blocks or waking an idle conversation. */
+export function promptFile(root: string, id: string, real: string, resident?: LiveSnapshot) {
+  const match = (file: { path?: string }) => file.path === real
+  const fromControl = (control: LiveSnapshot["control"]) => {
+    for (const transfer of control?.transfers ?? []) {
+      const file = transfer.input.attachments.find(match)
+      if (file) return file
+    }
+    for (const action of control?.actions ?? []) {
+      if (action.input.kind === "compact") continue
+      const file = action.input.attachments.find(match)
+      if (file) return file
+    }
+  }
+  if (resident) {
+    for (const request of resident.requests) {
+      const file = request.attachments.find(match)
+      if (file) return file
+    }
+    return fromControl(resident.control)
+  }
+  const path = join(root, `${id}.sqlite`)
+  if (!existsSync(path)) return
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const name = basename(real)
+    for (const row of db.prepare("SELECT value FROM requests WHERE instr(value, ?) > 0").iterate(name)) {
+      const file = StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value)).attachments.find(match)
+      if (file) return file
+    }
+    const metadata = metadataRow(db)
+    if (metadata?.includes(name)) return fromControl(MetadataSchema.parse(JSON.parse(metadata)).control)
+  } finally {
+    db.close()
   }
 }
 

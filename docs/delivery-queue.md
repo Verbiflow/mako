@@ -22,6 +22,11 @@ The link version alone cannot tell whether a destination understands these detai
 the source checks the queue before pausing the turn for handoff and again before releasing ownership. A move from
 the main checkout may already have paused to get its own branch before the destination was known.
 
+Every move converts file chips in both the message and its display text back to attachment numbers before
+measuring the call. The source keeps its own text. The destination fingerprints the portable message, then
+fills in its retained paths just as it does on a first send. Older chips can still name a local staged file.
+Only a unique matching attachment travels for one of those chips. The chip itself never grants a file read.
+
 Only the bytes admitted with the message can travel. A remote sender supplies bytes, never a path for this host to
 open. For a local file the host keeps a copy named by its SHA-256 digest. The move reads one retained file at a
 time, checks the digest and sends the bytes without the path. An old path without a digest, a link, a missing copy
@@ -29,7 +34,8 @@ or changed content needs the person to attach the file again. The source checks 
 messages together, including base64 and JSON escaping, before pausing. Each cloud prompt also has to fit as one
 stored operation, including when the text needs two bytes per character. The source checks the complete handover
 once the claim exists. When ownership has already moved, a file that cannot travel stays with its message as unsent.
-A restart never submits it on the strength of an older snapshot.
+A restart never submits it on the strength of an older snapshot. A receiving device records each pending
+prompt before admission. A lost answer or a restart at that point needs a receipt to continue the handoff.
 
 When a device joins a Thread already continued elsewhere, the account has already handed over its own waiting IDs.
 A quiet note records the exact automatic continue responsible for its parked turns. A device joining that continue
@@ -47,6 +53,50 @@ message needs a receipt. The first message of a start, a follow-up on a selected
 rule too. A reload, a timeout, an owner reconnect and a snapshot missing the message cannot authorize another
 dispatch. An older outbox entry without proof of non-delivery needs a receipt as well. The transport follows this
 rule even when the operation carries a stable ID.
+
+### Attachments sent to another owner
+
+A desktop draft and its outbox keep references to the sender’s staged files. A preview of a pending attachment
+opens that staged file locally, even when the selected project lives elsewhere. On each permitted attempt the
+sender opens only regular files in its staging folder. For an existing remote Thread the desktop prepares
+large staged files while the outbox still says ready. A restart can repeat that step. Preparing a file cannot
+admit a message. The desktop checks the delivery state again before asking for admission. Once it asks,
+a lost answer needs a receipt. A start that includes a first message follows the same receipt rule as any start.
+
+A small message can carry files inline. The 700 KiB budget covers the encoded message, including its text,
+metadata and any inline bytes. Larger attachments travel separately, up to the composer's 256 MiB per file
+and 100 files per message. A handoff keeps its existing budget for the operations that carry the references.
+A paired device and a cloud Thread use the same upload calls through their usual authenticated routes.
+A destination without that method refuses preparation before any large message can be sent. No existing
+link message changes. The optional upload field is used only after the destination has verified the file.
+
+When two messages send the same bytes to the same owner, each hashes its own file. On one signed-in
+connection they share the transfer. Admissions and receipts stay separate. Removing a ready row cancels
+that attempt on the sender. Another message can resume the verified ranges from its own staged file.
+A piece already in flight may still reach the owner. A removed row cannot ask for admission.
+
+The sender hashes the opened file in 384 KiB pieces. The recipient checks capacity, verifies earlier ranges
+on disk and asks only for missing offsets. Each piece and the complete file have a SHA-256 digest.
+Only the uploading desktop may attach the result by digest. The recipient verifies the bytes again and
+links them into its asset store. A later upload sweeps private transfer directories idle for at least a day.
+Neither side accepts a remote path as a source. An edit can keep an existing attachment of that request.
+
+File chips refer to their attachment number until the owner
+retains the bytes and fills in its own path. The owner fingerprints the original input before replacing it. Only
+the retained reference goes into new remote requests, transfers and steer receipts. An optional `inlineImage`
+flag tells the owner to restore a small inline image for the harness call. A separately transferred file
+reaches the harness by its retained path just like a file staged on that computer. Older readers can ignore the flag and
+still see the file, and old rows that already carry bytes still work. A transfer can also keep the original
+prompt digest for duplicate checks after reconnecting. Both additions are optional on existing records.
+
+A remote preview verifies membership in that conversation and the content hash on the same open file it
+reads. An idle conversation needs only matching request rows or the control record, never transcript blocks.
+
+An old row marked **Check status** might have reached the owner. Checking cannot send it again. **Dismiss**
+removes only the local row and resumes the messages behind it in order. A definite refusal during recovery
+leaves the unsent message available for **Send now** or **Remove**.
+
+### Refusals and lost replies
 
 An admission rule can reject the current input before any write. It marks the refusal at its source so the socket
 and gateway both preserve the reason and the definite outcome. This includes an ID already taken the other way,

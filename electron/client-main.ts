@@ -16,7 +16,7 @@ import { FixtureDeskRefusedError, fixtureDeskRefusal } from "@mako/host/contract
 import { AGENT_VIEWS_CLIENT, clientRoot, ensureRuntime, hostCommand, runtimeDataRoot, runtimeLocation } from "@mako/host/transport/service"
 import { hostLockHolder, hostLockName } from "@mako/host/base/host-lock"
 import { hostProbe } from "@mako/host/base/host-command"
-import { desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, type DesktopDisconnect } from "./desktop-launch.js"
+import { desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
 import { elapsedMs, endHungHost, holdsAny, HostReconnect, later, shareAttachment } from "./host-reconnect.js"
 import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, requestPreviewFrame, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { decodeRuntimeValue, encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -131,6 +131,7 @@ let menuBar: MenuBar | null = null
 const WindowThemeSchema = z.tuple([z.enum(["light", "dark"])])
 /** Windows: the caption buttons are drawn by the system over the title strip, not by macOS beside it. */
 const windowsChrome = process.platform === "win32"
+const taskbar = windowsChrome ? windowsTaskbar(app.getAppPath(), app.isPackaged ? process.execPath : undefined) : undefined
 /** Started by Windows at sign-in (the login item): the host starts, the first window stays hidden until asked for. */
 let hideFirstWindow = false
 /** A window of the person's has opened: until one has, no window closing is theirs. */
@@ -542,8 +543,8 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
       backgroundColor: DESK_BACKGROUND,
       show: false,
       // The same frameless strip on both: macOS's traffic lights inset into it, Windows's caption buttons over its end.
-      ...(windowsChrome
-        ? { titleBarStyle: "hidden" as const, titleBarOverlay: { ...DESK_TITLE_BAR_OVERLAY.dark } }
+      ...(taskbar
+        ? { icon: taskbar.icon, titleBarStyle: "hidden" as const, titleBarOverlay: { ...DESK_TITLE_BAR_OVERLAY.dark } }
         : { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { ...DESK_TRAFFIC_LIGHTS } }),
       webPreferences,
     })
@@ -554,6 +555,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
     clearTimeout(agentViewsIdle)
     guardDeskNavigation(window.webContents, isDeskUrl, (url) => hostLog("desktop", "blocked agent view navigation", { url }))
   } else {
+    if (taskbar) window.setAppDetails(taskbar.details)
     watchRendererHealth(window, crashes, { closing: () => shuttingDown || closingLocally || shutdownAction !== null })
     trackCover(window)
   }
@@ -675,11 +677,11 @@ async function start() {
     else if (windowsChrome) showMako()
     else if (runtime) void openWindow()
   })
-  if (windowsChrome) {
+  if (taskbar) {
     const { link, hidden } = desktopLaunch(process.argv, true)
     hideFirstWindow = hidden
     // Toasts are attributed to the Start menu entry the installer made, which carries the app's id.
-    app.setAppUserModelId("dev.mako.app")
+    app.setAppUserModelId(taskbar.details.appId)
     if (installedDesktop(app.isPackaged, app.commandLine.hasSwitch("background"), process.env)) {
       // `mako:` links open here; the uninstaller removes the registration (`build/installer.nsh`).
       // `"Mako.exe" "--" "%1"`: after `--` Chromium reads no switch, so a link can't pass one.

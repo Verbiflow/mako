@@ -1,3 +1,5 @@
+import { PROMPT_FILE_BYTES, type PromptUpload } from "../contracts/prompt-attachments.js"
+import { bindAttachments } from "./prompt-chips.js"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
 import { withinFolder } from "../base/real-folders.js"
@@ -6,6 +8,7 @@ import { z } from "zod"
 import type { FolderRecovery, PromptVersions, PromptVersionsByRequest } from "../contracts/live-conversations.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import type { UnopenedConversation } from "../contracts/unopened-conversations.js"
+import type { FileHandle } from "node:fs/promises"
 import { existsSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { LastMovedStamps } from "./last-moved.js"
@@ -92,7 +95,7 @@ import { LiveForks } from "./live-forks.js"
 import { LiveGoals, turnReply, type TurnReply } from "./live-goals.js"
 import { LiveSideQuestions } from "./live-side-questions.js"
 import { LiveHibernation } from "./live-hibernation.js"
-import { JournalWriteError, LiveRequestSchema, type ColdJournal } from "./live-journal.js"
+import { JournalWriteError, LiveRequestSchema, promptFile, type ColdJournal } from "./live-journal.js"
 import { JournalReclaims } from "./journal-reclaim.js"
 import { LiveLaunches, nativeStart } from "./live-launches.js"
 import { syncMemory } from "./live-ledger.js"
@@ -363,6 +366,7 @@ export class LiveConversations {
       takeUpdates: (resident, updates) => this.events.take(resident, updates),
       driverEvents: (resident, bindingId) => driverEvents(resident, bindingId, observe),
       nativeStart,
+      driverAttachments: attachments => this.assets.forDriver(attachments),
       retainAttachments: (attachments, key) => this.assets.retainPrompt(attachments, key),
       holdAttachments: (key, attachments) => this.assets.hold(key, attachments),
       reconcileQuestions: (resident) => this.questions.reconcile(resident),
@@ -947,6 +951,18 @@ export class LiveConversations {
     return this.stamp(resident.snapshot)
   }
 
+  /** The sender may preview a file this conversation actually received, never another conversation's assets. */
+  keptPrompt(id: string, real: string) {
+    if (!this.assets.owns(real)) return undefined
+    if (!this.records.session(id)) return false
+    const file = promptFile(this.dependencies.root, id, real, this.records.get(id)?.snapshot)
+    if (!file) return false
+    return async (held: FileHandle) => {
+      const bytes = await this.assets.readRetained(file, PROMPT_FILE_BYTES, held)
+      return Buffer.isBuffer(bytes) ? bytes : undefined
+    }
+  }
+
   refreshedSnapshot(id: string): Promise<LiveSnapshot | null> {
     return this.sources.refreshedSnapshot(id)
   }
@@ -1213,6 +1229,15 @@ export class LiveConversations {
     return attachments?.length ? this.assets.hold(requestId, attachments) : Promise.resolve()
   }
 
+  uploadPrompt(input: PromptUpload) {
+    return this.assets.upload(input)
+  }
+
+  holdEditAttachments(id: string, requestId: string, key: string, files: PromptAttachment[]) {
+    const previous = this.records.require(id).snapshot.requests.find(request => request.id === requestId)
+    return this.assets.hold(key, files, previous?.attachments)
+  }
+
   /** Lets go of what `holdAttachments` kept for a message that was admitted or refused. */
   releaseAttachments(requestId: string): void {
     this.assets.release(requestId)
@@ -1360,7 +1385,7 @@ export class LiveConversations {
       return accepted
     }
     if (!resident.driver) {
-      this.transfer(id, {
+      const snapshot = this.transfer(id, {
         id: requestId,
         provider: resident.snapshot.session.harness,
         bindingId: targetBindingId,
@@ -1371,7 +1396,9 @@ export class LiveConversations {
         ...marks.grants && { grants: marks.grants },
         ...marks.notification && { notification: marks.notification },
       }, actor, undefined, marks.preserveQuestions)
-      return request
+      const transfer = snapshot.control?.transfers.find(item => item.input.id === requestId)
+      if (!transfer) throw new RuntimeDisconnectedError(true, id)
+      return { ...request, text: transfer.input.text, displayText: transfer.input.displayText, attachments: transfer.input.attachments, inputDigest }
     }
     request.inputDigest = inputDigest
     return this.admit(resident, request)
@@ -1629,7 +1656,9 @@ export class LiveConversations {
 
   /** Record a new request in the journal and start it when the session is free. */
   private admit(resident: Resident, request: LiveRequest): LiveRequest {
-    request.attachments = this.assets.retainPrompt(request.attachments, request.id)
+    const sources = request.attachments
+    request.attachments = this.assets.retainPrompt(sources, request.id)
+    bindAttachments(request, sources)
     const previousSnapshot = resident.snapshot
     const control = request.continues?.auto || request.preserveQuestions ? conversationControl(resident) : retireQuestionsForInput(conversationControl(resident), request.id)
     // A fork's first request is the version of the prompt it was made before: kept with its ancestry, and indexed.
@@ -2081,6 +2110,7 @@ export class LiveConversations {
           nativeDelivery: undefined,
           nativePrompt: undefined,
         }
+        bindAttachments(next, command.change.attachments)
         break
     }
     const previous = resident.snapshot
@@ -2482,18 +2512,21 @@ export class LiveConversations {
    * what was queued, and the stop reads as `steered`, so that message tells the agent what the stopped turn left
    * (`pendingInterruption`). A queued message steered goes as itself, from wherever the steer's receipt had put it.
    */
-  private steerByRestart(id: string, running: string, input: SteerInput): void {
+  private steerByRestart(id: string, running: string, input: SteerInput): SteerInput {
+    let retained = input
     const own = input.kind === "steer-queued" ? input.queuedRequestId : input.id
     if (input.kind === "steer") {
       // Its receipt may already be the steer's, as one unconfirmed in time is: these words are that steer's own.
       this.restarting.add(input.id)
       try {
-        this.submit(id, input.id, input.text, input.attachments, undefined, undefined, input.displayText)
+        const request = this.submit(id, input.id, input.text, input.attachments, undefined, undefined, input.displayText)
+        retained = { ...input, text: request.text, displayText: request.displayText, attachments: request.attachments }
       } finally {
         this.restarting.delete(input.id)
       }
     }
     this.stopFor(id, running, own, "steer")
+    return retained
   }
 
   /**

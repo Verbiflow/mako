@@ -28,7 +28,7 @@ function clipboardFiles(data: DataTransfer): File[] {
   return files.map((file) =>
     file.name && file.name !== "image.png"
       ? file
-      : new File([file], `Pasted image ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.${file.type.split("/")[1] || "png"}`, { type: file.type })
+      : new File([file], `Pasted image ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }).replaceAll(":", "-")}.${file.type.split("/")[1] || "png"}`, { type: file.type })
   )
 }
 
