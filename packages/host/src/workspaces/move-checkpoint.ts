@@ -375,7 +375,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
       expected = identity
       if (options.merge && !merge) merge = await planReturnMerge(git, checkout, { ...options.merge, theirs: checkpoint })
       const target = merge ? { ...checkpoint, work: merge.tree } : checkpoint
-      await protectLocalFiles(read, work, target, !!before?.created)
+      await protectLocalFiles(read, work, target)
       if (!apply) return
 
       // Use a private detached HEAD for the one worktree update. Git itself rechecks tracked
@@ -444,10 +444,13 @@ export async function prepareProjectCheckpoints(git: Git, members: readonly Proj
  * roots without exclusions so Git stops at an untracked directory, even a huge ignored install.
  * Refuse both directions of a file/directory collision and changes to applicable ignore rules.
  */
-async function protectLocalFiles(read: (...args: string[]) => Promise<string>, work: string, incoming: MoveCheckpoint, fresh: boolean): Promise<void> {
+async function protectLocalFiles(read: (...args: string[]) => Promise<string>, work: string, incoming: CheckoutState, purpose: "replace" | "verify" | "discard" = "replace"): Promise<void> {
   const local = await read("ls-files", "--others", "--directory", "-z")
   if (!local) return
-  if (fresh) throw unexpectedFiles()
+  // Discard removes everything. A fresh verification may tolerate only ignored
+  // extras. During replacement the staged tree already accounts for visible files.
+  if (purpose === "discard" || purpose === "verify" && await read("ls-files", "--others", "--directory", "--no-empty-directory", "--exclude-standard", "-z"))
+    throw unexpectedFiles()
   const normalize = (path: string) => path.normalize("NFC").toLowerCase()
   const files = new Set<string>(), parents = new Set<string>()
   for (const entry of local.split("\0")) {
@@ -460,6 +463,7 @@ async function protectLocalFiles(read: (...args: string[]) => Promise<string>, w
     }
   }
   for (const tree of new Set([incoming.head, incoming.index, incoming.work])) {
+    if (work === tree) continue
     const changes = (await read("diff-tree", "-r", "-z", "--name-status", "--no-renames", work, tree)).split("\0")
     for (let i = 0; i + 1 < changes.length; i += 2) {
       let path = normalize(changes[i + 1]!)
@@ -492,8 +496,7 @@ function unexpectedFiles() {
   return new MoveCheckpointError("mismatch", "The new worktree contains local files. Save them elsewhere before retrying.")
 }
 
-/** A newly created worktree has no local extras to preserve. Compare the
- * expected files without adding new local bytes to Git. A whole ignored
+/** Compare a new worktree without adding local bytes to Git. A whole ignored
  * install counts as one path. This works with the real index locked too. */
 async function verifyFresh(git: Git, cwd: string, expected: CheckoutState, created: CreatedCheckout, discard: boolean): Promise<void> {
   const [index, head] = (await run(git, { cwd, args: ["rev-parse", "--path-format=absolute", "--git-path", "index", "HEAD"] })).split("\n")
@@ -511,7 +514,8 @@ async function verifyFresh(git: Git, cwd: string, expected: CheckoutState, creat
     if (!discard) await copyGitIndex(index, env.GIT_INDEX_FILE)
     await run(git, { cwd, args: ["read-tree", "--reset", expected.work], env })
     const changed = await git.run({ cwd, args: ["-c", "core.fsmonitor=false", "diff", "--quiet", "--no-ext-diff", expected.work, "--"], env, codes: [0, 1], timeoutMs: TIMEOUT_MS })
-    if (changed.code || await run(git, { cwd, args: ["ls-files", "--others", "--directory", "-z"], env })) throw unexpectedFiles()
+    if (changed.code) throw unexpectedFiles()
+    await protectLocalFiles((...args) => run(git, { cwd, args, env }), expected.work, expected, discard ? "discard" : "verify")
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }

@@ -331,8 +331,9 @@ made while importing a checkpoint.
 
 A device taking a Thread for the first time records each linked worktree's Git directory identity
 and initial detached commit. On device moves it checks the origin and every repository at readiness,
-staging, import, replacement and claim. A new file, including one Git ignores, a local commit or a
-staging change stops the move. Older preparations without evidence need a new move. Only a verified
+staging, import, replacement and claim. A visible local edit, a new commit or a staging change stops
+the move. Unrelated ignored files stay in place, including after a restart. New and returning worktrees
+use the same collision and ignore-rule checks. Older preparations without evidence need a new move. Only a verified
 copy from a definitively refused handover can be reused. Hosted machines can still stage their own
 checkout ahead of handover.
 

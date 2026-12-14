@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, renameSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, renameSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -557,6 +557,10 @@ try {
     sh(root, "clone", "--quiet", remote, source)
     sh(source, "checkout", "--quiet", "-b", "mako/fix")
     writeFileSync(join(source, "a.txt"), "incoming")
+    if (change === "ignored") {
+      mkdirSync(join(source, "local.txt"))
+      writeFileSync(join(source, "local.txt", "child"), "incoming")
+    }
     const conversation = randomUUID()
     const placed = sender.store.registerJournal({ conversationId: conversation, createdAt: now(), harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1", path: "/codex/n-1.jsonl" }] }, sender.store.person())
     sender.sessions.set(conversation, { harness: "codex", nativeId: "n-1", nativePath: "/codex/n-1.jsonl", cwd: source, currentMode: null })
@@ -826,6 +830,7 @@ try {
     }
     writeFileSync(join(thread, "api", "a.txt"), "one, changed in the api\n")
     writeFileSync(join(thread, "web", "page.html"), "<p>changed in the web</p>\n")
+    writeFileSync(join(thread, "web", "memo.txt"), "incoming memo")
     const shop = randomUUID()
     const shopPlaced = mac.store.registerJournal({ conversationId: shop, createdAt: now(), harness: "codex", bindings: [{ provider: "codex", nativeId: "n-shop", path: "/codex/n-shop.jsonl" }] }, mac.store.person())
     const studioMembers = studioRows.map((row) => ({ ...row, base: sh(row.path, "rev-parse", "HEAD") }))
@@ -838,27 +843,43 @@ try {
     assert.deepEqual(older, { kind: "update", reason: "build-box runs a Mako that takes a Thread of one repository only. Update Mako there, then move it again." })
     linux.moves = 2
 
-    // The second member is edited during its own import. Neither repository
-    // has been checked out yet, including the primary after staging.
-    const other = device("fresh-project")
-    const fresh = join(root, other.name, "worktrees", "shop-fix")
-    const otherWeb = join(fresh, "web")
-    let checkouts = 0
-    other.beforeGit = (path, args) => {
-      if (args.includes("checkout")) checkouts++
-      if (path === otherWeb && args.includes("unbundle")) writeFileSync(join(otherWeb, "new.txt"), "local edit")
+    // Independent ignored bytes survive both a refusal and an eventual claim.
+    // Restart after staging so every comparison uses the persisted evidence.
+    const independent = Buffer.from([0, 12, 34, 255])
+    const afterStage = (target: Device, file: string) => {
+      const web = join(root, target.name, "worktrees", "shop-fix", "web")
+      target.afterStage = () => {
+        delete target.afterStage
+        appendFileSync(join(sh(web, "rev-parse", "--path-format=absolute", "--git-common-dir"), "info", "exclude"), "\n" + file + "\n")
+        writeFileSync(join(web, file), independent)
+        target.arrivals = target.restart()
+      }
+      return web
     }
-    const freshConflict = await mover(mac, () => shopCheckout).move(shop, move(), undefined, { to: { device: other.id, name: other.name } })
-    assert.equal(freshConflict.kind, "kept-here", JSON.stringify(freshConflict))
-    assert.equal(checkouts, 0)
-    assert.equal(readFileSync(join(fresh, "api", "a.txt"), "utf8"), "one\n")
-    assert.equal(readFileSync(join(otherWeb, "new.txt"), "utf8"), "local edit")
-    assert.equal(mac.store.execution(shopPlaced.session)?.state, "here")
-    await other.arrivals.resume()
-    other.store.close()
+    for (const collision of [false, true]) {
+      const other = device(collision ? "fresh-ignored" : "fresh-project")
+      const file = collision ? "memo.txt" : "different.log"
+      const otherWeb = afterStage(other, file)
+      let checkouts = 0
+      other.beforeGit = (path, args) => {
+        if (args.includes("checkout")) checkouts++
+        if (!collision && path === otherWeb && args.includes("unbundle")) writeFileSync(join(otherWeb, "new.txt"), "local edit")
+      }
+      const attempt = move()
+      const freshConflict = await mover(mac, () => shopCheckout).move(shop, attempt, undefined, { to: { device: other.id, name: other.name } })
+      assert.equal(freshConflict.kind, "kept-here", JSON.stringify(freshConflict))
+      assert.equal(checkouts, 0)
+      assert.equal(readFileSync(join(otherWeb, "..", "api", "a.txt"), "utf8"), "one\n")
+      assert.deepEqual(readFileSync(join(otherWeb, file)), independent)
+      if (!collision) assert.equal(readFileSync(join(otherWeb, "new.txt"), "utf8"), "local edit")
+      assert.equal(mac.store.execution(shopPlaced.session)?.state, "here")
+      assert.equal(other.store.arrivalAnswer(attempt)?.kind, "refused")
+      await other.arrivals.resume()
+      other.store.close()
+    }
 
     const moveShop = (id: MoveId) => mover(mac, (cid) => (cid === shop ? shopCheckout : undefined)).move(shop, id, undefined, { to: { device: linux.id, name: linux.name } })
-    const web = join(root, "build-box", "worktrees", "shop-fix", "web")
+    const web = afterStage(linux, "different.log")
     linux.readHead = async (path) => {
       if (path === web) throw new Error("Could not read web HEAD")
     }
@@ -867,6 +888,7 @@ try {
     assert.ok(failed.kind === "kept-here" && failed.reason.includes("Could not read web HEAD"), JSON.stringify(failed))
     assert.equal(mac.store.execution(shopPlaced.session)?.state, "here")
     assert.equal(linux.store.arrivalAnswer(refused)?.kind, "refused")
+    assert.deepEqual(readFileSync(join(web, "different.log")), independent)
     assert.deepEqual(linux.store.worktrees().filter((row) => row.thread === shopPlaced.thread), [])
     await linux.arrivals.resume()
     assert.ok(linux.handed && linux.handed.move === refused)
@@ -892,6 +914,10 @@ try {
     const outcome = await heldCheckout(linux, id, web, () => moveShop(id))
     assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
     await interrupted.promise
+    assert.deepEqual(readFileSync(join(web, "different.log")), independent)
+    assert.equal(readFileSync(join(web, "memo.txt"), "utf8"), "incoming memo")
+    assert.equal(mac.store.execution(shopPlaced.session)?.state, "elsewhere")
+    assert.equal(linux.store.execution(shopPlaced.session)?.state, "here")
     linux.onArrived = undefined
     const here = join(root, "build-box", "worktrees", "shop-fix")
     assert.equal(readFileSync(join(here, "api", "a.txt"), "utf8"), "one, changed in the api\n", "the first repository's change came")
