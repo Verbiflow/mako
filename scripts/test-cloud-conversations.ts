@@ -432,6 +432,8 @@ test("remote prompts carry staged bytes to either owner and leave local paths on
   const cloud = randomUUID()
   const inputs = new HostCallInputs()
   let fault: Error | undefined
+  const parts: number[] = []
+  let onStored: (() => Promise<void>) | undefined
   let calls = 0
   const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
     runtimeId: `d-${device}`, build: "test",
@@ -439,7 +441,12 @@ test("remote prompts carry staged bytes to either owner and leave local paths on
       assert.ok(!JSON.stringify(args).includes(staged))
       if (channel === "mako:prompt-upload" && client) {
         const [input] = inputs.of(channel).parse(args)
-        return withHostClient(client, async () => JSON.stringify(await assets.upload(input)))
+        const result = await withHostClient(client, () => assets.upload(input))
+        if (input.kind === "part") {
+          parts.push(input.offset)
+          await onStored?.()
+        }
+        return JSON.stringify(result)
       }
       if (channel === "mako:place-checkout") return JSON.stringify({ folder: CLONE })
       if (channel === "mako:live-start") return JSON.stringify({ session: { id, harness: "codex", cwd: CLONE, status: "ready" }, revision: 1, createdAt: 1, requests: [] })
@@ -528,13 +535,40 @@ test("remote prompts carry staged bytes to either owner and leave local paths on
     }
   }
   for (const conversation of [id, cloud]) {
-    const result = await router.route("mako:prepare-prompt-files", [conversation, pair])
+    const result = await router.route("mako:prepare-prompt-files", [conversation, pair, randomUUID()])
     assert.ok(result.handled)
     const prepared = decodeRuntimeValue(result.value)
     assert.ok(JSON.stringify(prepared).includes(staged), "local chip paths stay local until the final call")
     await router.route("mako:live-prompt", [conversation, randomUUID(), "Both", prepared])
   }
   assert.equal(calls, 4)
+  const attempt = randomUUID()
+  const same = await Promise.all([1, 2].map(async () => ({
+    ...await stageBytes(staged, "same.bin", Buffer.alloc(800_000, 31).toString("base64")),
+    mimeType: "application/octet-stream",
+  })))
+  parts.length = 0
+  // Abort after the first range lands. The other request resumes it even when the first reply was lost.
+  const stored = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  onStored = async () => {
+    stored.resolve()
+    await release.promise
+  }
+  const first = router.route("mako:prepare-prompt-files", [id, [same[0]], attempt])
+  await Promise.race([stored.promise, first.then(() => assert.fail("Expected a staged part"))])
+  onStored = undefined
+  const unrelated = await router.route("mako:prepare-prompt-files", [id, pair, randomUUID()])
+  assert.ok(unrelated.handled, "a held acknowledgement cannot block unrelated files")
+  const other = router.route("mako:prepare-prompt-files", [id, [same[1]], randomUUID()])
+  const stopped = assert.rejects(first, AdmissionRefusedError)
+  await router.route("mako:cancel-prompt-files", [attempt])
+  release.resolve()
+  await stopped
+  assert.ok((await other).handled)
+  assert.equal(parts.length, 3)
+  assert.equal(new Set(parts).size, 3, "no verified offset went over the gateway twice")
+  assert.equal(calls, 4, "transferring bytes did not admit a message")
   const call = machine.calls.findLast(item => item.channel === "mako:live-prompt")
   const [, key, , uploaded] = inputs.of("mako:live-prompt").parse(call?.args)
   assert.ok(uploaded && uploaded.every(file => file.upload))

@@ -428,8 +428,9 @@ const replays = [
   "mako:storage-free",
   /** Sets the same low-disk switch. */
   "mako:storage-budget-set",
+  /** Only the outbox can start another preparation after a disconnect. A cancelled row must stay removed. */
+  "mako:cancel-prompt-files",
   /** A verified range is written once and a completed upload never admits a prompt. */
-  "mako:prepare-prompt-files",
   "mako:prompt-upload",
   /** `LiveConversations.submit`: the request id; content is fingerprinted. */
   "mako:live-prompt",

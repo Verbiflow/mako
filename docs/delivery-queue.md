@@ -70,6 +70,11 @@ A paired device and a cloud Thread use the same upload calls through their usual
 A destination without that method refuses preparation before any large message can be sent. No existing
 link message changes. The optional upload field is used only after the destination has verified the file.
 
+When two messages send the same bytes to the same owner, each hashes its own file. On one signed-in
+connection they share the transfer. Admissions and receipts stay separate. Removing a ready row cancels
+that attempt on the sender. Another message can resume the verified ranges from its own staged file.
+A piece already in flight may still reach the owner. A removed row cannot ask for admission.
+
 The sender hashes the opened file in 384 KiB pieces. The recipient checks capacity, verifies earlier ranges
 on disk and asks only for missing offsets. Each piece and the complete file have a SHA-256 digest.
 Only the uploading desktop may attach the result by digest. The recipient verifies the bytes again and

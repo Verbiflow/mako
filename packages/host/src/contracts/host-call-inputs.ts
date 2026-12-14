@@ -2330,6 +2330,7 @@ const inputs = {
     z.tuple([
       z.union([z.literal("upstream"), z.literal("checkout")]).optional(),
     ]),
+  "mako:cancel-prompt-files": () => z.tuple([z.string()]),
   "mako:capabilities": () => z.tuple([]),
   "mako:change-usage": () => z.tuple([]),
   "mako:chat-folders": () => z.tuple([z.array(z.string())]),
@@ -4676,6 +4677,7 @@ const inputs = {
           upload: z.string().optional(),
         })
       ),
+      z.string(),
     ]),
   "mako:project-app-setup": () => z.tuple([z.string()]),
   "mako:project-board": () =>
@@ -5809,6 +5811,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:browser-control-status", "control"],
   ["mako:browser-extension-setup", "control"],
   ["mako:build-update", "application"],
+  ["mako:cancel-prompt-files", "conversations"],
   ["mako:capabilities", "workspaces"],
   ["mako:change-usage", "attribution"],
   ["mako:chat-folders", "threads"],

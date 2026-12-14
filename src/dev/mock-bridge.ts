@@ -3286,6 +3286,7 @@ export function installMockBridge() {
       return snapshot
     },
     preparePromptFiles: async (_id, files) => files,
+    cancelPromptFiles: async () => undefined,
     livePrompt: async (
       id: string,
       requestId: string,

@@ -29,7 +29,7 @@ import { beginDelivery, commandId, deliveryState, durableAttachments, pendingMes
 // The timer changes what the person sees. The durable record, set before the bridge is called, stays
 // until a receipt or a definite refusal, even if the answer comes after the timer or this desk closes.
 const dispatched = new Set<string>()
-const preparing = new Set<string>()
+const preparing = new Map<string, string>()
 async function dispatch<T>(id: string, requestId: string, kind: "prompt" | "steer", files: PromptAttachment[], send: (prepared: PromptAttachment[]) => Promise<T>): Promise<T> {
   dispatched.add(requestId)
   const deliver = async () => {
@@ -37,9 +37,10 @@ async function dispatch<T>(id: string, requestId: string, kind: "prompt" | "stee
     // Only the host knows the current owner. A restored window can still be missing the account listing.
     if ((separatePromptFiles(files) || files.some(file => file.size === undefined)) &&
         files.every(file => file.path && file.data === undefined) && deliveryState(requestId) === "ready" && !cloudHold(id)) {
-      preparing.add(requestId)
+      const attempt = crypto.randomUUID()
+      preparing.set(requestId, attempt)
       try {
-        files = await getMako().preparePromptFiles(id, files)
+        files = await getMako().preparePromptFiles(id, files, attempt)
       } catch (error) {
         if (!deliveryState(requestId)) throw new DeliveryWaitError()
         if (!deliveries.has(requestId) && error instanceof Error && !waitsFor(error)) {
@@ -486,10 +487,14 @@ export function sendWaitingNow(conversation: string, requestId?: string): Promis
  */
 export function discardWaiting(conversation: string, requestId: string): boolean {
   // Removing a preparing row prevents beginDelivery from taking it, even if the upload finishes later.
-  if ((deliveries.has(requestId) || dispatched.has(requestId)) &&
-      !(preparing.has(requestId) && deliveryState(requestId) === "ready")) return false
+  const attempt = preparing.get(requestId)
+  if ((deliveries.has(requestId) || dispatched.has(requestId)) && !(attempt && deliveryState(requestId) === "ready")) return false
   settleMessage(requestId)
-  if (preparing.has(requestId)) updateLive(conversation, live => ({ ...live, sending: false }))
+  if (attempt) {
+    // Removing the row is authoritative even if the local host has already gone away.
+    void getMako().cancelPromptFiles(attempt).catch(() => undefined)
+    updateLive(conversation, live => ({ ...live, sending: false }))
+  }
   removePendingPrompt(conversation, requestId)
   // A receipt-only row may already have exhausted its automatic checks. Resume the rows behind it now.
   void sendWaitingNow(conversation)

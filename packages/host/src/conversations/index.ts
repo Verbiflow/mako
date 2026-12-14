@@ -1260,7 +1260,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return rewound
   })
   methods.handle("mako:live-rewind-recover", () => live.recoverRewinds())
-  methods.handle("mako:prepare-prompt-files", (_id: string, files: PromptAttachment[]) => files)
+  // Only the remote router starts transfers. Local messages keep the staged paths they already have.
+  const localFiles: (id: string, files: PromptAttachment[], attempt: string) => PromptAttachment[] = (_id, files) => files
+  const nothingUploading: (attempt: string) => void = () => undefined
+  methods.handle("mako:prepare-prompt-files", localFiles)
+  methods.handle("mako:cancel-prompt-files", nothingUploading)
   methods.handle("mako:prompt-upload", (input: PromptUpload) => live.uploadPrompt(input))
   methods.handle("mako:live-prompt-versions", (id: string) => live.promptVersions(id))
   methods.handle("mako:unopened-conversations", () => live.unopened())

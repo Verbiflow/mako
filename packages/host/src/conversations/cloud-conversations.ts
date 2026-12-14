@@ -465,6 +465,7 @@ export class CloudConversations {
   readonly #prepared = new Map<string, Prepared>()
   /** A Send that finishes checking the folder first cancels a preparation still checking it. */
   readonly #preparing = new Map<string, symbol>()
+  readonly #fileAttempts = new Map<string, AbortController>()
   /** By repository: how many made ahead in a row went unused. */
   readonly #unused = new Map<string, number>()
   #offering: Promise<CloudProjectsOffer> | undefined
@@ -627,8 +628,30 @@ export class CloudConversations {
       return { handled: true, value: encodeRuntimeValue(this.controlPreviews.preview(id)) }
     }
     if (channel === "mako:thread-move" || channel === "mako:thread-move-check") return this.#ownerMove(channel, args)
-    // Only this sender may open its staged paths. The preparation call itself never crosses the gateway.
-    const id = channel === "mako:prepare-prompt-files" ? this.#inputs.of(channel).parse(args)[0] : conversationCallId(channel, args)
+    // Only this sender may open its staged paths. Neither preparation nor cancellation crosses the gateway.
+    if (channel === "mako:cancel-prompt-files") {
+      const [attempt] = this.#inputs.of(channel).parse(args)
+      this.#fileAttempts.get(JSON.stringify([hostClient(), attempt]))?.abort()
+      return { handled: true, value: undefined }
+    }
+    if (channel === "mako:prepare-prompt-files") {
+      const [id, , attempt] = this.#inputs.of(channel).parse(args)
+      const key = JSON.stringify([hostClient(), attempt])
+      const controller = new AbortController()
+      this.#fileAttempts.get(key)?.abort()
+      this.#fileAttempts.set(key, controller)
+      try {
+        await this.start()
+        const entry = await this.#current(id)
+        if (!entry) return { handled: false }
+        if (entry.runtime && (this.#asleep.get(entry.runtime) ?? 0) > Date.now()) throw new OwnerUnavailableError(false, id)
+        const how = { conversationId: id, runtime: entry.runtime, signal: controller.signal }
+        return { handled: true, value: await this.#callThread(entry.threadId, channel, args, how) }
+      } finally {
+        if (this.#fileAttempts.get(key) === controller) this.#fileAttempts.delete(key)
+      }
+    }
+    const id = conversationCallId(channel, args)
     if (!id) return { handled: false }
     await this.start()
     const entry = await this.#current(id)
@@ -2010,7 +2033,7 @@ export class CloudConversations {
   }
 
   /** `#call` to a Thread by its ID, for its conversation when it has one, or made ahead of a person's message. */
-  async #callThread(threadId: string, channel: string, args: readonly unknown[], how: { conversationId?: string; runtime?: string | undefined; ahead?: boolean; passive?: boolean; refuseUnstarted?: boolean }, connection?: Connection): Promise<EncodedValue> {
+  async #callThread(threadId: string, channel: string, args: readonly unknown[], how: { conversationId?: string; runtime?: string | undefined; ahead?: boolean; passive?: boolean; refuseUnstarted?: boolean; signal?: AbortSignal }, connection?: Connection): Promise<EncodedValue> {
     const { session, deviceId } = connection ?? await this.#connected()
     const actor: Actor = { kind: "client", client: "desktop", deviceId }
     // Another device's conversation is answered by that device's runtime, through the cloud.
@@ -2019,13 +2042,20 @@ export class CloudConversations {
     if (how.passive) calls.passive = true
     if (how.refuseUnstarted) calls.refuseUnstarted = true
     const gateway = gatewayHostCalls(session, calls)
-    const upload: UploadCall = (op, parts) => sendWithRepeats(op, gateway.call(op, parts), { ...how, threadId, log: CALL_LOG })
+    const upload: UploadCall = (op, parts) => {
+      const send = gateway.call(op, parts)
+      return sendWithRepeats(op, attempt => {
+        how.signal?.throwIfAborted()
+        return send(attempt, how.signal)
+      }, { ...how, threadId, log: CALL_LOG })
+    }
+    upload.destination = { session, key: JSON.stringify([deviceId, how.runtime, how.runtime ? undefined : threadId]) }
     if (channel === "mako:prepare-prompt-files") {
       const [, staged] = this.#inputs.of(channel).parse(args)
       if (staged.length > 100 || staged.some(file => !file.path || file.upload || file.data !== undefined))
         throw new AdmissionRefusedError("Attach up to 100 files from this device.")
       const files: PromptAttachment[] = []
-      await prepareFiles(files, staged, 0, { staged: this.#options.staged, upload })
+      await prepareFiles(files, staged, 0, { staged: this.#options.staged, upload, signal: how.signal })
       // Keep the sender's path just until remotePromptArgs replaces its chip.
       return encodeRuntimeValue(files.map((file, index) => ({ ...file, path: staged[index]?.path })))
     }

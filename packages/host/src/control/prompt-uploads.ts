@@ -6,7 +6,7 @@ import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import { PROMPT_CHUNK, PROMPT_FILE_BYTES, PromptUploadSchema, type PromptUpload } from "../contracts/prompt-attachments.js"
 import { ScratchReceiver, type Capacity } from "./device-transfer-receive.js"
 import { checkParents, existing, statKey } from "./device-transfer-write.js"
-import { digest } from "./device-transfer-scratch.js"
+import { digest, readRange } from "./device-transfer-scratch.js"
 import { hashPromptFile } from "../base/prompt-file.js"
 
 const SPACE = "The receiving device needs more space for this attachment. Free space there and try again."
@@ -20,7 +20,8 @@ export class PromptUploads {
   readonly #root: string
   readonly #capacity?: Capacity
   readonly #plans = new Map<string, Plan>()
-  readonly #busy = new Set<string>()
+  readonly #tails = new Map<string, Promise<void>>()
+  #pending = 0
   #cleaned = 0
 
   constructor(root: string, capacity?: Capacity) {
@@ -32,16 +33,27 @@ export class PromptUploads {
     const caller = hostClient()
     if (!caller.startsWith("gateway:desktop:") || !/^[a-f0-9]{64}$/.test(hash)) throw new AdmissionRefusedError(RESUME)
     const dir = join(this.#root, digest(JSON.stringify([caller, hash])))
-    if (this.#busy.has(dir)) throw new AdmissionRefusedError(RESUME)
-    this.#busy.add(dir)
-    try {
+    return this.#serial(dir, async () => {
       await checkParents(join(dir, "file"))
-      return await run(dir)
+      return run(dir)
+    })
+  }
+
+  // Queue only operations on the same private file. Bound even the waiting calls, since each can hold a part.
+  async #serial<T>(key: string, work: () => Promise<T>): Promise<T> {
+    if (this.#pending >= 64) throw new AdmissionRefusedError(RESUME)
+    this.#pending++
+    const result = (this.#tails.get(key) ?? Promise.resolve()).then(work)
+    const tail = result.then(() => undefined, () => undefined)
+    this.#tails.set(key, tail)
+    try {
+      return await result
     } catch (error) {
       if (error instanceof AdmissionRefusedError) throw error
       throw new AdmissionRefusedError(RESUME)
     } finally {
-      this.#busy.delete(dir)
+      this.#pending--
+      if (this.#tails.get(key) === tail) this.#tails.delete(key)
     }
   }
 
@@ -53,14 +65,11 @@ export class PromptUploads {
       if (!item.isDirectory() || !/^[a-f0-9]{64}$/.test(item.name)) continue
       const dir = join(this.#root, item.name)
       const info = await existing(dir)
-      if (!info || now - info.mtimeMs < DAY || this.#busy.has(dir)) continue
-      this.#busy.add(dir)
-      try {
+      if (!info || now - info.mtimeMs < DAY || this.#tails.has(dir)) continue
+      await this.#serial(dir, async () => {
         this.#plans.delete(dir)
         await rm(dir, { recursive: true, force: true })
-      } finally {
-        this.#busy.delete(dir)
-      }
+      })
     }
   }
 
@@ -71,6 +80,12 @@ export class PromptUploads {
       if (command.kind === "plan") {
         const { size, hashes } = command
         if (hashes.length !== Math.max(1, Math.ceil(size / PROMPT_CHUNK))) throw new AdmissionRefusedError(RESUME)
+        const current = this.#plans.get(dir)
+        if (current) {
+          if (size !== current.size || hashes.some((hash, index) => current.hashes[index] !== hash))
+            throw new AdmissionRefusedError(RESUME)
+          return { missing: [...current.missing] }
+        }
         await mkdir(dir, { recursive: true, mode: 0o700 })
         await this.#clean()
         const now = new Date()
@@ -86,28 +101,46 @@ export class PromptUploads {
         }
         const [file] = (await receiver.estimate()).files
         if (!file?.fit) throw new AdmissionRefusedError(SPACE)
-        const missing = new Set(file.reuse.includes(-1) ? [] : offsets.filter(offset => !file.reuse.includes(offset)))
-        this.#plans.delete(dir)
+        if (file.reuse.includes(-1)) {
+          // Retention changes the inode's timestamps. Close the verified plan before another message can link it.
+          await receiver.commit(async () => {}).write()
+          return { missing: [] }
+        }
+        const missing = new Set(offsets.filter(offset => !file.reuse.includes(offset)))
         this.#plans.set(dir, { receiver, hashes, size, missing })
         if (this.#plans.size > 32) this.#plans.delete(this.#plans.keys().next().value!)
         return { missing: [...missing] }
       }
       const plan = this.#plans.get(dir)
       if (command.kind === "part") {
-        if (!plan) throw new AdmissionRefusedError(RESUME)
         const { offset, data } = command
+        if (!plan) {
+          // A delayed duplicate can follow another sender's finish. Acknowledge only the identical stored range.
+          const file = join(dir, path)
+          const info = await lstat(file)
+          const size = Math.min(PROMPT_CHUNK, info.size - offset)
+          if (offset % PROMPT_CHUNK || size <= 0 || !info.isFile() ||
+              (await readRange(file, statKey(info), { path, size, offset })).toString("base64") !== data)
+            throw new AdmissionRefusedError(RESUME)
+          return { received: offset }
+        }
         if (offset % PROMPT_CHUNK || offset >= Math.max(1, plan.size)) throw new AdmissionRefusedError(RESUME)
         if (!plan.missing.has(offset)) return { received: offset }
         const size = Math.min(PROMPT_CHUNK, plan.size - offset)
-        const result = await plan.receiver.stage([{ path, offset, size }], [plan.hashes[offset / PROMPT_CHUNK]!], [data], async () => {})
-        if (result.skipped.length) throw new AdmissionRefusedError(SPACE)
+        try {
+          const result = await plan.receiver.stage([{ path, offset, size }], [plan.hashes[offset / PROMPT_CHUNK]!], [data], async () => {})
+          if (result.skipped.length) throw new AdmissionRefusedError(SPACE)
+        } catch (error) {
+          this.#plans.delete(dir)
+          throw error
+        }
         plan.missing.delete(offset)
         return { received: offset }
       }
       if (plan) {
         if (plan.missing.size) throw new AdmissionRefusedError(RESUME)
-        await plan.receiver.commit(async () => {}).write()
         this.#plans.delete(dir)
+        await plan.receiver.commit(async () => {}).write()
       }
       // A caller can send individually valid pieces under an incorrect whole-file hash. Keep a
       // subsequent honest plan for that hash usable without waiting for the cleanup pass.
@@ -135,7 +168,8 @@ export class PromptUploads {
 
   /** Publication and admission may be separated by a restart. Recheck the actual bytes and the caller. */
   async retain(hash: string, size: number, dest: string) {
-    return this.#exclusive(hash, async dir => {
+    // Different authorized senders can publish the same asset name. Verify each one's own source first.
+    return this.#serial(dest, () => this.#exclusive(hash, async dir => {
       const file = join(dir, "file")
       const info = await this.#verified(file, hash)
       if (info.size !== size) throw new AdmissionRefusedError(RESUME)
@@ -147,6 +181,6 @@ export class PromptUploads {
       const now = new Date()
       await utimes(dest, now, now)
       return dest
-    })
+    }))
   }
 }

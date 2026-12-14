@@ -65,9 +65,16 @@ try {
     await assert.rejects(low.receive(plan), /more space/)
     await assert.rejects(assets.upload({ ...plan, size: PROMPT_FILE_BYTES + 1 }))
     assert.deepEqual((await readdir(root)).sort(), ["low", basename(staged)])
+    const part = { kind: "part" as const, digest: one, offset: 0, data: "YQ==" }
+    const finish = { kind: "finish" as const, digest: one }
     await assets.upload(plan)
     await assert.rejects(assets.upload({ kind: "part", digest: one, offset: 0, data: "Yg==" }), AdmissionRefusedError)
-    await assert.rejects(assets.upload({ kind: "finish", digest: one }), AdmissionRefusedError)
+    await assert.rejects(assets.upload(finish), AdmissionRefusedError)
+    // Distinct connections to the same owner may overlap or lose a reply after another connection finished.
+    await Promise.all([assets.upload(plan), assets.upload(plan)])
+    await Promise.all([assets.upload(part), assets.upload(part)])
+    await Promise.all([assets.upload(finish), assets.upload(finish), assets.upload(part)])
+    await assert.rejects(assets.upload({ ...part, data: "Yg==" }), AdmissionRefusedError)
   })
   await assert.rejects(withHostClient("gateway:runtime:machine", () => assets.upload(plan)), AdmissionRefusedError)
   await assert.rejects(prepare(), error => error instanceof RuntimeDisconnectedError && !error.unconfirmed)
@@ -131,6 +138,33 @@ try {
       assert.equal(await fileSha256(there[0]!.path!), hash)
     })
   }
+  // Two different Threads attach the same content. Each message has its own receipt, path and ID.
+  const bytes = Buffer.alloc(800_000, 42)
+  const shared = createHash("sha256").update(bytes).digest("hex")
+  const paths = [join(staged, "abc-1-file.bin"), join(staged, "abc-2-file.bin")]
+  for (const source of paths) await writeFile(source, bytes)
+  for (const cold of [true, false]) {
+    offsets.length = 0
+    const requests = paths.map(path => ({ path, conversation: randomUUID(), request: randomUUID() }))
+    const prepared = await Promise.all(requests.map(({ path, conversation, request }) =>
+      remotePromptArgs(inputs, "mako:live-prompt", [conversation, request, "read", [
+        { path, name: "file.bin", mimeType: "application/octet-stream", size: bytes.length },
+      ]], staged, deliver)))
+    assert.deepEqual(offsets, cold ? [0, PROMPT_CHUNK, 2 * PROMPT_CHUNK] : [])
+    const results = await withHostClient(client, () => Promise.all(prepared.map(async (args, index) => {
+      const [conversation, request, , files] = inputs.of("mako:live-prompt").parse(args)
+      assert.equal(conversation, requests[index]!.conversation)
+      assert.equal(request, requests[index]!.request)
+      assert.ok(files && files[0]?.upload === shared)
+      await assets.hold(request, files)
+      const [kept] = assets.retainPrompt(files, request)
+      assert.ok(kept?.path)
+      return kept.path
+    })))
+    assert.equal(results[0], results[1])
+    assert.equal(await fileSha256(results[0]!), shared)
+  }
+  console.log("PASS concurrent distinct Threads and staged paths, one cold payload, zero warm parts, both retained")
   await truncate(saved, 1)
   await assert.rejects(promptArgs(id, prompt, { upload: deliver }), AdmissionRefusedError)
   await writeFile(path, "changed")

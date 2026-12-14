@@ -129,6 +129,7 @@ export const HOST_CHANNELS = [
   "mako:browser-control-status",
   "mako:browser-extension-setup",
   "mako:build-update",
+  "mako:cancel-prompt-files",
   "mako:capabilities",
   "mako:change-usage",
   "mako:chat-folders",

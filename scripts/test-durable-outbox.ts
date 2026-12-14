@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { toast } from "sonner"
 import { z } from "zod"
-import type { LiveAction, LiveActionInput, LiveSnapshot } from "@/lib/types"
+import type { LiveAction, LiveActionInput, LiveSnapshot, PromptAttachment } from "@/lib/types"
 import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
@@ -378,22 +378,25 @@ if (!reloaded) {
     assert.equal(transfer.mock.callCount(), 2)
     transfer.mock.restore()
     const cancelled = crypto.randomUUID()
-    const began = Promise.withResolvers<void>()
-    const finished = Promise.withResolvers<void>()
-    const blocked = mock.method(bridge, "preparePromptFiles", async () => {
-      began.resolve()
+    const began = Promise.withResolvers<string>()
+    const finished = Promise.withResolvers<string>()
+    const blocked = mock.method(bridge, "preparePromptFiles", async (_id: string, _files: PromptAttachment[], attempt: string) => {
+      began.resolve(attempt)
       await finished.promise
-      return files
+      throw new Error("Cancelled")
     })
+    const stop = mock.method(bridge, "cancelPromptFiles", async (attempt: string) => finished.resolve(attempt))
     const pendingFile = sendTo(conversation, "cancelled", [{ ...files[0]!, size: 1024 * 1024 }], cancelled)
-    await began.promise
+    const attempt = await began.promise
     assert.ok(discardWaiting(conversation, cancelled))
-    finished.resolve()
+    assert.equal(stop.mock.callCount(), 1)
+    assert.equal(await finished.promise, attempt)
     await pendingFile
+    stop.mock.restore()
     blocked.mock.restore()
     assert.deepEqual(host.took.map(row => row.id), [large])
     assert.deepEqual(outbox(), [])
-    console.log("Durable outbox: an interrupted upload stays ready and resumes before admission")
+    console.log("Durable outbox: interrupted uploads resume before admission and removal cancels the exact attempt")
 
     // 6. The page restarts mid-delivery: the reloaded page sends what the outbox kept once, and nothing the host already took.
     reset()
