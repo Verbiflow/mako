@@ -504,6 +504,24 @@ scenario("a read begun before the account's link opened again isn't the account'
   await until(() => w.router.ownerCheck() === undefined, "the read after the link does")
 })
 
+scenario("a failed read cannot swallow the next connection's ownership check", async () => {
+  const w = await world("relinked")
+  const first = gate<SessionListings>()
+  w.answer(() => first.promise)
+  w.router.wake()
+  await until(() => w.reads() === 2, "the wake reads the list")
+  const current = gate<SessionListings>()
+  w.answer(() => current.promise)
+  w.say("linked")
+  w.say("linked")
+  first.fail(new Error("429"))
+  await until(() => w.reads() === 3, "the current link gets its own read")
+  assert.notEqual(w.router.ownerCheck(), undefined)
+  current.open({ sessions: [w.row()], seq: 2 })
+  await until(() => w.router.ownerCheck() === undefined, "the current read settled ownership")
+  assert.equal(w.reads(), 3, "overlapping reconnects shared one follow-up")
+})
+
 // A list that holds this Mac quiet (its runtime link isn't back yet) says a continue may begin any moment: the check
 // waits for the account to say this Mac is reachable.
 scenario("a list holding this Mac quiet waits for the account to say it's reachable", async () => {
