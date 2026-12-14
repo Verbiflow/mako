@@ -203,30 +203,28 @@ function keptApp({ kind, project, phase, processes, startedAt, address }: Looked
  */
 type Prepared = {
   revision: string | void
-  owner: string
-  /** A Send arriving during boot takes the folder read over before a message-free start goes out. */
-  boot?: Promise<string>
+  discarded?: boolean
   threadId: string
   repository: CloudRepository
   since: number
   /** When this Mac last asked (`Date.now()`), and whether its machine was ready then. */
   askedAt: number
   ready: boolean
-  /** Concurrent asks share one creation. Only the first answer gates Send. */
-  asking?: Promise<void>
+  /** The last ask; the Thread is made once one has answered. */
+  asking: Promise<void>
   made: boolean
   /** The conversation started on its machine once it was ready, its harness running before the first message. */
   started?: StartedAhead
   /** The composer's latest choice of harness, and the next ask while its machine comes up. */
-  launch?: CloudPrepareLaunch | undefined
+  launch?: CloudPrepareLaunch
   watching?: ReturnType<typeof setTimeout>
 }
 
 /**
- * A conversation started ahead on a Thread made ahead: the harness and settings the composer had (`key`), and its
- * start, which resolves to whether it went.
+ * A conversation started ahead on a Thread made ahead: the harness and settings the composer had (`key`), its folder
+ * on the machine, and its start, which resolves to whether it went.
  */
-type StartedAhead = { conversationId: string; key: string; starting: Promise<boolean> }
+type StartedAhead = { conversationId: string; key: string; cwd: string | undefined; starting: Promise<boolean> }
 
 const StoredSchema = z.lazy(() => z.object({ conversations: z.array(EntrySchema) }))
 
@@ -387,12 +385,7 @@ const CHANGED_MS = 1_000
 /** The sessions this Mac's stores keep changed: what changed in this long is looked at together, one look at a time. */
 const NATIVE_CHANGED_MS = 250
 
-/** A sign-in or device change ends the old preparation, even for the same repository. */
-async function preparationOwner(account: CloudAccount | undefined): Promise<string | undefined> {
-  if (!account) return undefined
-  const [id, device] = await Promise.all([account.id(), account.deviceId()]).catch(() => [])
-  return id && device ? JSON.stringify([id, device]) : undefined
-}
+/** The folder the machine's host works in: its tab in front, which is the clone. */
 
 /** A harness with its settings, as two starts that would begin the same compare. */
 function launchKey(harness: string, modeId: string | undefined, tuning: LiveStartOptions["tuning"]): string {
@@ -447,8 +440,6 @@ export class CloudConversations {
   readonly #pauses = new Set<() => void>()
   /** By repository: one made ahead at a time for each. */
   readonly #prepared = new Map<string, Prepared>()
-  /** A Send that finishes checking the folder first cancels a preparation still checking it. */
-  readonly #preparing = new Map<string, symbol>()
   /** By repository: how many made ahead in a row went unused. */
   readonly #unused = new Map<string, number>()
   #offering: Promise<CloudProjectsOffer> | undefined
@@ -1070,8 +1061,6 @@ export class CloudConversations {
     clearTimeout(this.#saving)
     this.#saving = undefined
     for (const prepared of this.#prepared.values()) clearTimeout(prepared.watching)
-    this.#prepared.clear()
-    this.#preparing.clear()
     for (const subscription of this.#following.values()) subscription?.close()
     for (const timer of this.#changes.values()) clearTimeout(timer)
     this.#changes.clear()
@@ -1093,26 +1082,14 @@ export class CloudConversations {
    * message comes (`#startAhead`).
    */
   async prepare(folder: string, composingMs: number, composed?: CloudPrepareLaunch): Promise<CloudPrepareOutcome> {
-    if (this.#closed) return "none"
-    const checking = Symbol()
-    this.#preparing.set(folder, checking)
-    try {
-      return await this.#prepare(folder, composingMs, composed, checking)
-    } finally {
-      if (this.#preparing.get(folder) === checking) this.#preparing.delete(folder)
-    }
-  }
-
-  async #prepare(folder: string, composingMs: number, composed: CloudPrepareLaunch | undefined, checking: symbol): Promise<CloudPrepareOutcome> {
     // A harness a machine doesn't run isn't started ahead: the send refuses it (`#cloudTakes`).
     const placement = composed && this.#options.harnessCloud?.of(composed.harness)
     const launch = placement && !runsInCloud(placement) ? undefined : composed
     await this.start()
     const account = this.#options.account()
-    const owner = await preparationOwner(account)
-    if (!account || !owner) return "none"
+    if (!account || !(await account.deviceId())) return "none"
     const repository = await this.#options.repositoryOf(folder).catch(() => undefined)
-    if (!repository || this.#preparing.get(folder) !== checking) return "none"
+    if (!repository) return "none"
     const key = repositoryKey(repository)
     if (!this.#fresh(key) && (this.#unused.get(key) ?? 0) >= UNUSED_BEFORE_WARY && composingMs < WARY_COMPOSING_MS) return "later"
     let revision: string | void
@@ -1121,53 +1098,43 @@ export class CloudConversations {
     } catch {
       return "none"
     }
-    if (owner !== await preparationOwner(this.#options.account()) || this.#preparing.get(folder) !== checking) return "none"
     let prepared = this.#fresh(key)
-    if (prepared && (prepared.revision !== revision || prepared.owner !== owner)) {
+    if (prepared && prepared.revision !== revision) {
       this.#discard(key)
       prepared = undefined
     }
     if (!prepared) {
-      prepared = { revision, owner, threadId: newThreadId(), repository, since: Date.now(), askedAt: Date.now(), ready: false, made: false }
+      prepared = { revision, threadId: newThreadId(), repository, since: Date.now(), askedAt: Date.now(), ready: false, asking: Promise.resolve(), made: false }
       this.#prepared.set(key, prepared)
       hostLog("cloud-conversations", "making a cloud Thread ahead of its first message", { threadId: prepared.threadId, repository: repository.url })
       this.#options.turnOnChanged?.()
     }
-    prepared.launch = launch
-    try {
-      await this.#askPrepared(account, prepared, launch)
-    } catch (error) {
-      // Never made: the next ask starts afresh. Made already, it stays for its next ask or its first message.
-      if (!prepared.made && this.#prepared.get(key) === prepared) this.#discard(key)
-      hostWarn("cloud-conversations", "a cloud Thread wasn't made ahead", { threadId: prepared.threadId, error: error instanceof Error ? error.message : String(error) })
-      return "none"
-    }
-    if (this.#prepared.get(key) !== prepared) return "none"
-    if (prepared.ready && prepared.launch) void this.#startAhead(prepared, prepared.launch)
-    else if (prepared.launch) this.#watchReady(prepared)
-    return prepared.ready ? "ready" : "preparing"
-  }
-
-  #askPrepared(account: CloudAccount, prepared: Prepared, launch?: CloudPrepareLaunch): Promise<void> {
-    if (prepared.asking) return prepared.asking
-    prepared.askedAt = Date.now()
+    const asked = prepared
+    asked.askedAt = Date.now()
     const making: CloudThreadMaking = { prepare: true }
     if (launch) making.harness = launch.harness
-    prepared.asking = account.createThread(prepared.threadId, prepared.repository, making).then(({ ready, ended }) => {
-      prepared.made = !ended
-      const changed = prepared.ready !== ready
-      prepared.ready = ready
-      const key = repositoryKey(prepared.repository)
-      if (this.#prepared.get(key) !== prepared) return
-      if (ended) this.#discard(key)
-      else if (changed) this.#options.turnOnChanged?.()
-    }).finally(() => { delete prepared.asking })
-    return prepared.asking
-  }
-
-  async #stillPreparing(prepared: Prepared): Promise<boolean> {
-    const owner = await preparationOwner(this.#options.account())
-    return owner === prepared.owner && this.#prepared.get(repositoryKey(prepared.repository)) === prepared
+    asked.asking = account.createThread(asked.threadId, repository, making).then(({ ready }) => {
+      asked.made = true
+      const was = asked.ready
+      asked.ready = ready
+      if (ready !== was) this.#options.turnOnChanged?.()
+    })
+    try {
+      await asked.asking
+    } catch (error) {
+      // Never made: the next ask starts afresh. Made already, it stays for its next ask or its first message.
+      if (!asked.made && this.#prepared.get(key) === asked) {
+        this.#prepared.delete(key)
+        this.#options.turnOnChanged?.()
+      }
+      hostWarn("cloud-conversations", "a cloud Thread wasn't made ahead", { threadId: asked.threadId, error: error instanceof Error ? error.message : String(error) })
+      return "none"
+    }
+    if (this.#prepared.get(key) !== asked) return "none"
+    if (launch) asked.launch = launch
+    if (asked.ready && launch) this.#startAhead(asked, launch)
+    else if (launch) this.#watchReady(asked)
+    return asked.ready ? "ready" : "preparing"
   }
 
   /** Asks again every `READY_ASK_MS` while its machine comes up, and starts its harness once the machine is ready. */
@@ -1178,15 +1145,17 @@ export class CloudConversations {
     const ask = async () => {
       prepared.watching = undefined
       const account = this.#options.account()
+      if (this.#closed || !account || this.#prepared.get(key) !== prepared || prepared.ready || Date.now() > until) return
       try {
-        if (!account || !(await this.#stillPreparing(prepared)) || prepared.ready || !prepared.launch || Date.now() > until) return
-        await this.#askPrepared(account, prepared)
+        prepared.askedAt = Date.now()
+        prepared.ready = (await account.createThread(prepared.threadId, prepared.repository, { prepare: true })).ready
+        if (prepared.ready) this.#options.turnOnChanged?.()
       } catch (error) {
         return hostWarn("cloud-conversations", "a cloud Thread made ahead wasn't asked again", { threadId: prepared.threadId, error: error instanceof Error ? error.message : String(error) })
       }
       if (this.#prepared.get(key) !== prepared) return
-      if (prepared.ready && prepared.launch) void this.#startAhead(prepared, prepared.launch)
-      else if (prepared.launch && !prepared.watching) prepared.watching = setTimeout(() => void ask(), READY_ASK_MS)
+      if (prepared.ready && prepared.launch) this.#startAhead(prepared, prepared.launch)
+      else prepared.watching = setTimeout(() => void ask(), READY_ASK_MS)
     }
     prepared.watching = setTimeout(() => void ask(), READY_ASK_MS)
   }
@@ -1197,45 +1166,30 @@ export class CloudConversations {
    * Thread stays made ahead. A different choice since replaces it; one that didn't start is left for the send to do.
    * A harness's start uses no model, so this costs nothing beyond the machine already running.
    */
-  async #startAhead(prepared: Prepared, launch: CloudPrepareLaunch): Promise<void> {
+  #startAhead(prepared: Prepared, launch: CloudPrepareLaunch): void {
     const key = launchKey(launch.harness, launch.modeId, launch.tuning)
     if (prepared.started?.key === key) return
-    const { threadId } = prepared
+    const previous = prepared.started
+    const started: StartedAhead = { conversationId: randomUUID(), key, cwd: undefined, starting: Promise.resolve(false) }
     const ahead = { ahead: true }
-    try {
-      if (!(await this.#stillPreparing(prepared)) || prepared.launch !== launch) return
-      const previous = prepared.started
-      if (previous) {
-        delete prepared.started
-        await this.#closeAhead(prepared, previous)
-      }
-      prepared.boot ??= this.#callThread(threadId, "mako:boot", [], ahead).then(bootFolder)
-      const cwd = await prepared.boot
-      // Send or a newer choice may have taken over while boot was reading the folder.
-      if (!(await this.#stillPreparing(prepared)) || prepared.launch !== launch || prepared.started) return
-      const conversationId = randomUUID()
-      const options: LiveStartOptions = { conversationId }
-      if (launch.modeId) options.modeId = launch.modeId
-      if (launch.tuning) options.tuning = launch.tuning
-      const starting = this.#callThread(threadId, "mako:live-start", [launch.harness, cwd, options], ahead).then(() => {
-        hostLog("cloud-conversations", "started a harness ahead of its first message", { threadId, conversationId, harness: launch.harness })
+    started.starting = (async () => {
+      try {
+        if (previous) await this.#callThread(prepared.threadId, "mako:live-close", [previous.conversationId], ahead).catch(() => undefined)
+        started.cwd = bootFolder(await this.#callThread(prepared.threadId, "mako:boot", [], ahead))
+        if (prepared.discarded) return false
+        const options: LiveStartOptions = { conversationId: started.conversationId }
+        if (launch.modeId) options.modeId = launch.modeId
+        if (launch.tuning) options.tuning = launch.tuning
+        await this.#callThread(prepared.threadId, "mako:live-start", [launch.harness, started.cwd, options], ahead)
+        hostLog("cloud-conversations", "started a harness ahead of its first message", { threadId: prepared.threadId, conversationId: started.conversationId, harness: launch.harness })
         return true
-      }, (error: Error) => {
-        if (prepared.started?.conversationId === conversationId) delete prepared.started
-        hostWarn("cloud-conversations", "a harness wasn't started ahead; the send starts it", { threadId, harness: launch.harness, error: error instanceof Error ? error.message : String(error) })
+      } catch (error) {
+        hostWarn("cloud-conversations", "a harness wasn't started ahead; the send starts it", { threadId: prepared.threadId, harness: launch.harness, error: error instanceof Error ? error.message : String(error) })
+        if (prepared.started === started) delete prepared.started
         return false
-      })
-      prepared.started = { conversationId, key, starting }
-    } catch (error) {
-      delete prepared.boot
-      hostWarn("cloud-conversations", "the folder wasn't ready for a start ahead", { threadId, error: error instanceof Error ? error.message : String(error) })
-    }
-  }
-
-  async #closeAhead(prepared: Prepared, started: StartedAhead): Promise<void> {
-    if (!(await started.starting) || this.#closed) return
-    if (await preparationOwner(this.#options.account()) !== prepared.owner) return
-    await this.#callThread(prepared.threadId, "mako:live-close", [started.conversationId], { ahead: true }).catch(() => undefined)
+      }
+    })()
+    prepared.started = started
   }
 
   /**
@@ -1314,10 +1268,11 @@ export class CloudConversations {
     return prepared.ready ? "ready" : "warming"
   }
 
-  #discard(key: string) {
+  #discard(key: string, taking = false) {
     const prepared = this.#prepared.get(key)
     if (!prepared) return
     this.#prepared.delete(key)
+    if (!taking) prepared.discarded = true
     clearTimeout(prepared.watching)
     this.#options.turnOnChanged?.()
   }
@@ -1338,10 +1293,10 @@ export class CloudConversations {
     const key = repositoryKey(repository)
     const prepared = this.#fresh(key)
     if (!prepared) return undefined
-    this.#discard(key)
+    this.#discard(key, prepared.revision === revision)
     if (prepared.revision !== revision) return undefined
-    if (!prepared.made) await prepared.asking?.catch(() => undefined)
-    if (!prepared.made || prepared.owner !== await preparationOwner(this.#options.account())) return undefined
+    await prepared.asking.catch(() => undefined)
+    if (!prepared.made) return undefined
     this.#unused.delete(key)
     hostLog("cloud-conversations", "a new conversation takes up the cloud Thread made ahead", { threadId: prepared.threadId, aheadMs: Date.now() - prepared.since, sinceAskedMs: Date.now() - prepared.askedAt, ready: prepared.ready })
     return prepared
@@ -1354,13 +1309,8 @@ export class CloudConversations {
   async #aheadFor(prepared: Prepared, harness: string, options: LiveStartOptions): Promise<StartedAhead | undefined> {
     const started = prepared.started
     if (!started) return undefined
-    // A one-time account, a separate launch mode and bringing changes all require a fresh launch.
-    const fresh = options.account !== undefined || options.launchModeId !== undefined || options.cloud?.bring
-    if (!fresh && started.key === launchKey(harness, options.modeId, options.tuning)) {
-      return await started.starting ? started : undefined
-    }
-    const closing = this.#closeAhead(prepared, started)
-    if (options.cloud?.bring) await closing
+    if (started.key === launchKey(harness, options.modeId, options.tuning) && (await started.starting)) return started
+    void this.#callThread(prepared.threadId, "mako:live-close", [started.conversationId], {}).catch(() => undefined)
     hostLog("cloud-conversations", "the send's harness or settings changed since one was started ahead; it starts its own", { threadId: prepared.threadId })
     return undefined
   }
@@ -1400,18 +1350,15 @@ export class CloudConversations {
     await this.start()
     let entry = this.#entries.get(options.conversationId) ?? [...this.#entries.values()].find((known) => known.startedAs === options.conversationId)
     let step: CloudStartStep = "preparing"
-    let prepared: Prepared | undefined
+    let ahead: StartedAhead | undefined
     if (!entry) {
       const named = options.cloud?.repository
       const desktop = options.cloud?.desktop === true
       const repository = named ? CloudRepositorySchema.parse(named) : await this.#options.repositoryOf(folder)
       // A Thread made ahead has no desktop: one asked for makes its own.
       const revision = await this.#carried(folder, "a cloud Thread started", repository)
-      if (!desktop) {
-        this.#preparing.delete(folder)
-        prepared = await this.#take(repository, revision)
-      }
-      const ahead = prepared && (await this.#aheadFor(prepared, harness, options))
+      const prepared = desktop ? undefined : await this.#take(repository, revision)
+      ahead = prepared && (await this.#aheadFor(prepared, harness, options))
       // Ready a moment ago, it's ready now: the window goes straight to the harness starting.
       if (ahead || (prepared?.ready && Date.now() - prepared.askedAt < READY_AFTER_ASK_MS)) step = "starting"
       this.#step(options.conversationId, step, repository)
@@ -1446,7 +1393,7 @@ export class CloudConversations {
     // Made now, or taken up from one made ahead: this Mac's first cloud Thread may be this one.
     this.#options.turnOnChanged?.()
     this.#follow(entry)
-    const cwd = (await prepared?.boot?.catch(() => undefined)) ?? bootFolder(await this.#call(entry, "mako:boot", []))
+    const cwd = ahead?.cwd ?? bootFolder(await this.#call(entry, "mako:boot", []))
     if (options.cloud?.bring && !entry.brought) await this.#bring(entry, folder, cwd, options.conversationId, repository)
     if (step !== "starting") this.#step(options.conversationId, "starting", repository)
     // The machine's own start: in its clone, with nothing of this Mac's folders or Thread store. Repeated for a

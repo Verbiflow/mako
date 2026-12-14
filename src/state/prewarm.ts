@@ -1,12 +1,10 @@
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { getMako } from "@/lib/bridge"
-import { acpStore, activeAcp, activeLiveAcp } from "@/state/acp-state"
+import { acpStore, activeAcp, activeLiveAcp } from "@/state/acp"
 import { store as sessionStore } from "@/state/session"
 import { openSessionDraft, threadGroupsStore } from "@/state/thread-groups"
 import { runPlaceStore } from "@/state/run-place"
-import { pendingPlan, withNativePlan } from "@/state/plan-choice"
-import { startAccountStore } from "@/state/start-account"
-import { settingsForSend } from "@/state/composer-settings"
+import { currentSettingsTarget, settingsForSend } from "@/state/composer-settings"
 import { chosenAccessModes } from "@/state/access-choices"
 import { threadsStore } from "@/state/thread-store"
 import type { CloudPrepareLaunch } from "@mako/host/contracts/cloud-threads"
@@ -59,15 +57,9 @@ export function noteComposing(text: string, now = Date.now()): void {
     return
   }
   if (activeAcp(acpState)) return
-  const tab = openSessionDraft(threadGroupsStore.get())
-  const cwd = tab?.cwd ?? sessionStore.get().meta?.cwd
+  const cwd = openSessionDraft(threadGroupsStore.get())?.cwd ?? sessionStore.get().meta?.cwd
   if (!cwd) return
-  if (runPlaceStore.get().cloud) {
-    // Replies and new tabs run where their Thread lives, regardless of the new Thread picker.
-    const { opening, viewing } = threadsStore.get()
-    if (tab || opening || viewing) return
-    return prepareCloud(cwd, text, now)
-  }
+  if (runPlaceStore.get().cloud) return prepareCloud(cwd, text, now)
   // Another device starts its own harness: nothing here is warmed for it.
   if (runPlaceStore.get().device) return
   const key = `folder\0${cwd}`
@@ -86,7 +78,7 @@ function prepareCloud(cwd: string, text: string, now: number): void {
     composingSince.set(cwd, composingSince.get(cwd) ?? now)
     return
   }
-  prepareCloudNow(cwd, now)
+  askCloudPrepare(cwd, now)
 }
 
 /**
@@ -94,33 +86,32 @@ function prepareCloud(cwd: string, text: string, now: number): void {
  * (turning the cloud on's Start, pressed). Asked as the composer asks, and the draft that follows is timed from here.
  */
 export function prepareCloudNow(cwd: string, now = Date.now()): void {
+  askCloudPrepare(cwd, now)
+}
+
+/**
+ * The one way a window asks for a cloud Thread made ahead in `cwd`: at most every half minute, with how long the new
+ * Thread's draft has been written. "Later" (a few made ahead in a row went unused, so the host waits for more writing)
+ * lets it ask again shortly, as the person goes on; a failed ask may be asked again at once.
+ */
+function askCloudPrepare(cwd: string, now: number): void {
   const began = composingSince.get(cwd) ?? now
   composingSince.set(cwd, began)
   const key = `cloud\0${cwd}`
   if (!due(key, now)) return
-  void composerLaunch(cwd).then((launch) => getMako().cloudPrepare(cwd, now - began, launch)).then(
+  void composerLaunch().then((launch) => getMako().cloudPrepare(cwd, now - began, launch)).then(
     (outcome) => {
-      if (signalled.get(key) === now && outcome === "later") signalled.set(key, now - PREWARM_EVERY_MS + CLOUD_LATER_MS)
+      if (outcome === "later") signalled.set(key, now - PREWARM_EVERY_MS + CLOUD_LATER_MS)
     },
-    () => { if (signalled.get(key) === now) signalled.delete(key) }
+    () => signalled.delete(key)
   )
 }
 
-/** Send takes this draft's preparation. The next draft in this folder gets its own writing time and signal. */
-export function sendingCloudDraft(cwd: string): void {
-  composingSince.delete(cwd)
-  signalled.delete(`cloud\0${cwd}`)
-}
-
-/** Use Send's plan without consuming it. A launch the preparation cannot express waits for Send. */
-async function composerLaunch(cwd: string): Promise<CloudPrepareLaunch | undefined> {
+/** The harness and settings a send from the composer would start with now (`launch` in `acp-start.ts`). */
+async function composerLaunch(): Promise<CloudPrepareLaunch> {
   const harness = threadsStore.get().composerHarness
-  if (startAccountStore.get().chosen[harness] || runPlaceStore.get().bring) return undefined
-  const target = { kind: "new" as const, cwd, harness }
-  const start = withNativePlan(pendingPlan(target), {
-    modeId: chosenAccessModes()[harness],
-    tuning: await settingsForSend(target),
-  })
-  if (start.launchModeId) return undefined
-  return { harness, ...start }
+  const launch: CloudPrepareLaunch = { harness, tuning: await settingsForSend(currentSettingsTarget(harness)) }
+  const modeId = chosenAccessModes()[harness]
+  if (modeId) launch.modeId = modeId
+  return launch
 }

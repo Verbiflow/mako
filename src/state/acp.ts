@@ -76,7 +76,6 @@ import {
 } from "@/state/acp-state"
 import { prefsStore, setPref } from "@/state/prefs"
 import { chosenAccessModes } from "@/state/access-choices"
-import { sendingCloudDraft } from "@/state/prewarm"
 import { runPlaceStore } from "@/state/run-place"
 import { chooseWorktreeStart, refreshWorktrees, worktreeStartChoices } from "@/state/worktrees"
 import {
@@ -559,7 +558,6 @@ export const acp = {
    */
   async startThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[] = []): Promise<boolean> {
     if (runPlaceStore.get().cloud) {
-      sendingCloudDraft(cwd)
       const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, false, undefined, true)
       // Bringing the folder's changes is asked per start: the next one starts from what's pushed until asked again.
       if (sent) runPlaceStore.set({ bring: false })
